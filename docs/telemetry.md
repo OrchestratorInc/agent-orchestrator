@@ -1443,7 +1443,7 @@ be compared: `topbar.new_task` (`new-session`), `sidebar.settings`
 label:
 
 - Sidebar: `sidebar.home`, `sidebar.collapse`, `sidebar.new_project`,
-  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.devices`, `sidebar.project_row`,
+  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.devices`, `sidebar.notifications`, `sidebar.project_row`,
   `sidebar.project_toggle`, `sidebar.project_new_session`,
   `sidebar.project_lanes`, `sidebar.project_graph`, `sidebar.project_gantt`, `sidebar.project_orchestrator`,
   `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,

@@ -2278,12 +2278,12 @@ textarea,
 	mask-image: linear-gradient(100deg, transparent 35%, rgb(0 0 0 / calc(var(--working-shimmer) * 100%)) 50%, transparent 65%);
 	mask-repeat: no-repeat;
 	mask-size: 100% 100%;
-	animation: chat-working-sweep 2.4s ease-in-out infinite;
+	animation: chat-working-sweep 2.4s steps(9) infinite;
 }
 
 .chat-working-sweep > span {
 	display: block;
-	animation: chat-working-sweep-counter 2.4s ease-in-out infinite;
+	animation: chat-working-sweep-counter 2.4s steps(9) infinite;
 }
 
 .chat-working-sweep > span > span {
@@ -2300,13 +2300,27 @@ textarea,
 }
 
 @keyframes chat-working-sweep {
-	from { transform: translateX(6%); }
-	to { transform: translateX(-66%); }
+	0% { transform: translateX(6%); }
+	12.5% { transform: translateX(2.83%); }
+	25% { transform: translateX(-5.23%); }
+	37.5% { transform: translateX(-17.04%); }
+	50% { transform: translateX(-30%); }
+	62.5% { transform: translateX(-42.96%); }
+	75% { transform: translateX(-54.77%); }
+	87.5% { transform: translateX(-62.83%); }
+	100% { transform: translateX(-66%); }
 }
 
 @keyframes chat-working-sweep-counter {
-	from { transform: translateX(-6%); }
-	to { transform: translateX(66%); }
+	0% { transform: translateX(-6%); }
+	12.5% { transform: translateX(-2.83%); }
+	25% { transform: translateX(5.23%); }
+	37.5% { transform: translateX(17.04%); }
+	50% { transform: translateX(30%); }
+	62.5% { transform: translateX(42.96%); }
+	75% { transform: translateX(54.77%); }
+	87.5% { transform: translateX(62.83%); }
+	100% { transform: translateX(66%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2328,12 +2342,12 @@ textarea,
 	user-select: none;
 	mask-image: linear-gradient(100deg, transparent 0, black 20.8%, transparent 41.7%);
 	mask-repeat: no-repeat;
-	animation: sidebar-working-shimmer 2.4s ease-in-out infinite;
+	animation: sidebar-working-shimmer 2.4s steps(9) infinite;
 }
 
 .sidebar-working-shimmer > span {
 	display: block;
-	animation: sidebar-working-shimmer-counter 2.4s ease-in-out infinite;
+	animation: sidebar-working-shimmer-counter 2.4s steps(9) infinite;
 }
 
 .sidebar-working-shimmer > span > span {
@@ -2360,26 +2374,12 @@ textarea,
 
 @media (prefers-reduced-motion: no-preference) {
 	.session-spinner {
-		overflow: clip;
-	}
-
-	.session-spinner > span {
-		display: none;
-	}
-
-	.session-spinner::before {
-		content: "";
-		position: absolute;
-		inset: 0 auto 0 0;
-		width: 9600%;
-		background: currentColor;
-		mask: url("./assets/session-spinner.svg") center / 100% 100% no-repeat;
-		animation: session-spinner-frames 0.8s steps(96) infinite;
+		animation: session-spinner-rotate 0.8s steps(8) infinite;
 	}
 }
 
-@keyframes session-spinner-frames {
-	to { transform: translateX(-100%); }
+@keyframes session-spinner-rotate {
+	to { transform: rotate(360deg); }
 }
 
 .session-spinner > span {
@@ -2394,37 +2394,43 @@ textarea,
 	background-color: currentColor;
 }
 
-.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); }
-.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); }
-.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); }
-.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); }
-.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); }
-.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); }
-.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); }
-.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); }
+.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); opacity: 1; }
+.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); opacity: 0.18; }
+.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); opacity: 0.28; }
+.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); opacity: 0.4; }
+.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); opacity: 0.52; }
+.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); opacity: 0.64; }
+.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); opacity: 0.76; }
+.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); opacity: 0.88; }
 
 @media (prefers-reduced-motion: reduce) {
-	.session-spinner > span {
+	.session-spinner {
 		animation: none;
 	}
-	.session-spinner > span:nth-child(1) { opacity: 1; }
-	.session-spinner > span:nth-child(2) { opacity: 0.28; }
-	.session-spinner > span:nth-child(3) { opacity: 0.38; }
-	.session-spinner > span:nth-child(4) { opacity: 0.48; }
-	.session-spinner > span:nth-child(5) { opacity: 0.58; }
-	.session-spinner > span:nth-child(6) { opacity: 0.68; }
-	.session-spinner > span:nth-child(7) { opacity: 0.78; }
-	.session-spinner > span:nth-child(8) { opacity: 0.88; }
 }
 
 @keyframes sidebar-working-shimmer {
-	from { transform: translateX(100%); }
-	to { transform: translateX(0); }
+	0% { transform: translateX(100%); }
+	12.5% { transform: translateX(95.6%); }
+	25% { transform: translateX(84.4%); }
+	37.5% { transform: translateX(68%); }
+	50% { transform: translateX(50%); }
+	62.5% { transform: translateX(32%); }
+	75% { transform: translateX(15.6%); }
+	87.5% { transform: translateX(4.4%); }
+	100% { transform: translateX(0); }
 }
 
 @keyframes sidebar-working-shimmer-counter {
-	from { transform: translateX(-100%); }
-	to { transform: translateX(0); }
+	0% { transform: translateX(-100%); }
+	12.5% { transform: translateX(-95.6%); }
+	25% { transform: translateX(-84.4%); }
+	37.5% { transform: translateX(-68%); }
+	50% { transform: translateX(-50%); }
+	62.5% { transform: translateX(-32%); }
+	75% { transform: translateX(-15.6%); }
+	87.5% { transform: translateX(-4.4%); }
+	100% { transform: translateX(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2746,115 +2752,32 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
    every frame matches the delayed version. */
 .chat-lattice-dot[data-trail-step] {
 	opacity: 0.2;
-	animation: chat-lattice-trail-0 1200ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+	animation: chat-lattice-trail-0 1200ms steps(1) infinite;
 }
 
-@keyframes chat-lattice-trail-0 {
-	0% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	12% { opacity: 1; }
-	22% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	40% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-0 { 0% { opacity: 0.2; } 4.1667% { opacity: 0.334; } 8.3333% { opacity: 0.906; } 12.5% { opacity: 1; } 25% { opacity: 0.978; } 29.1667% { opacity: 0.801; } 33.3333% { opacity: 0.361; } 37.5% { opacity: 0.215; } 41.6667% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="0"] { animation-name: chat-lattice-trail-0; }
-@keyframes chat-lattice-trail-1 {
-	0% { opacity: 0.2; }
-	8.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	20.3333% { opacity: 1; }
-	30.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	48.3333% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-1 { 0% { opacity: 0.2; } 12.5% { opacity: 0.334; } 16.6667% { opacity: 0.906; } 20.8333% { opacity: 1; } 33.3333% { opacity: 0.978; } 37.5% { opacity: 0.801; } 41.6667% { opacity: 0.361; } 45.8333% { opacity: 0.215; } 50% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="1"] { animation-name: chat-lattice-trail-1; }
-@keyframes chat-lattice-trail-2 {
-	0% { opacity: 0.2; }
-	16.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	28.6667% { opacity: 1; }
-	38.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	56.6667% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-2 { 0% { opacity: 0.2; } 20.8333% { opacity: 0.334; } 25% { opacity: 0.906; } 29.1667% { opacity: 1; } 41.6667% { opacity: 0.978; } 45.8333% { opacity: 0.801; } 50% { opacity: 0.361; } 54.1667% { opacity: 0.215; } 58.3333% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="2"] { animation-name: chat-lattice-trail-2; }
-@keyframes chat-lattice-trail-3 {
-	0% { opacity: 0.2; }
-	25% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	37% { opacity: 1; }
-	47% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	65% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-3 { 0% { opacity: 0.2; } 29.1667% { opacity: 0.334; } 33.3333% { opacity: 0.906; } 37.5% { opacity: 1; } 50% { opacity: 0.978; } 54.1667% { opacity: 0.801; } 58.3333% { opacity: 0.361; } 62.5% { opacity: 0.215; } 66.6667% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="3"] { animation-name: chat-lattice-trail-3; }
-@keyframes chat-lattice-trail-4 {
-	0% { opacity: 0.2; }
-	33.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	45.3333% { opacity: 1; }
-	55.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	73.3333% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-4 { 0% { opacity: 0.2; } 37.5% { opacity: 0.334; } 41.6667% { opacity: 0.906; } 45.8333% { opacity: 1; } 58.3333% { opacity: 0.978; } 62.5% { opacity: 0.801; } 66.6667% { opacity: 0.361; } 70.8333% { opacity: 0.215; } 75% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="4"] { animation-name: chat-lattice-trail-4; }
-@keyframes chat-lattice-trail-5 {
-	0% { opacity: 0.2; }
-	41.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	53.6667% { opacity: 1; }
-	63.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	81.6667% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-5 { 0% { opacity: 0.2; } 45.8333% { opacity: 0.334; } 50% { opacity: 0.906; } 54.1667% { opacity: 1; } 66.6667% { opacity: 0.978; } 70.8333% { opacity: 0.801; } 75% { opacity: 0.361; } 79.1667% { opacity: 0.215; } 83.3333% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="5"] { animation-name: chat-lattice-trail-5; }
-@keyframes chat-lattice-trail-6 {
-	0% { opacity: 0.2; }
-	50% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	62% { opacity: 1; }
-	72% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	90% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-6 { 0% { opacity: 0.2; } 54.1667% { opacity: 0.334; } 58.3333% { opacity: 0.906; } 62.5% { opacity: 1; } 75% { opacity: 0.978; } 79.1667% { opacity: 0.801; } 83.3333% { opacity: 0.361; } 87.5% { opacity: 0.215; } 91.6667% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="6"] { animation-name: chat-lattice-trail-6; }
-@keyframes chat-lattice-trail-7 {
-	0% { opacity: 0.2; }
-	58.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	70.3333% { opacity: 1; }
-	80.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	98.3333% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-7 { 0% { opacity: 0.2; } 62.5% { opacity: 0.334; } 66.6667% { opacity: 0.906; } 70.8333% { opacity: 1; } 83.3333% { opacity: 0.978; } 87.5% { opacity: 0.801; } 91.6667% { opacity: 0.361; } 95.8333% { opacity: 0.215; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="7"] { animation-name: chat-lattice-trail-7; }
-@keyframes chat-lattice-trail-8 {
-	0% { opacity: 0.36056; animation-timing-function: cubic-bezier(0.20246, 0.58756, 0.49507, 1); }
-	6.6667% { opacity: 0.2; }
-	66.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	78.6667% { opacity: 1; }
-	88.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.73533, 0, 0.70516, 0.63475); }
-	100% { opacity: 0.36056; }
-}
+@keyframes chat-lattice-trail-8 { 0% { opacity: 0.361; } 4.1667% { opacity: 0.215; } 8.3333% { opacity: 0.2; } 70.8333% { opacity: 0.334; } 75% { opacity: 0.906; } 79.1667% { opacity: 1; } 91.6667% { opacity: 0.978; } 95.8333% { opacity: 0.801; } 100% { opacity: 0.361; } }
 .chat-lattice-dot[data-trail-step="8"] { animation-name: chat-lattice-trail-8; }
-@keyframes chat-lattice-trail-9 {
-	0% { opacity: 0.97812; animation-timing-function: cubic-bezier(0.51999, 0.16499, 0.29706, 1); }
-	15% { opacity: 0.2; }
-	75% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	87% { opacity: 1; }
-	97% { opacity: 1; animation-timing-function: cubic-bezier(0.3853, 0, 0.71497, 0.35684); }
-	100% { opacity: 0.97812; }
-}
+@keyframes chat-lattice-trail-9 { 0% { opacity: 0.978; } 4.1667% { opacity: 0.801; } 8.3333% { opacity: 0.361; } 12.5% { opacity: 0.215; } 16.6667% { opacity: 0.2; } 79.1667% { opacity: 0.334; } 83.3333% { opacity: 0.906; } 87.5% { opacity: 1; } 100% { opacity: 0.978; } }
 .chat-lattice-dot[data-trail-step="9"] { animation-name: chat-lattice-trail-9; }
-@keyframes chat-lattice-trail-10 {
-	0% { opacity: 1; }
-	5.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	23.3333% { opacity: 0.2; }
-	83.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	95.3333% { opacity: 1; }
-	100% { opacity: 1; }
-}
+@keyframes chat-lattice-trail-10 { 0% { opacity: 1; } 8.3333% { opacity: 0.978; } 12.5% { opacity: 0.801; } 16.6667% { opacity: 0.361; } 20.8333% { opacity: 0.215; } 25% { opacity: 0.2; } 87.5% { opacity: 0.334; } 91.6667% { opacity: 0.906; } 95.8333% { opacity: 1; } 100% { opacity: 1; } }
 .chat-lattice-dot[data-trail-step="10"] { animation-name: chat-lattice-trail-10; }
-@keyframes chat-lattice-trail-11 {
-	0% { opacity: 0.90565; animation-timing-function: cubic-bezier(0.23146, 0.61115, 0.54443, 1); }
-	3.6667% { opacity: 1; }
-	13.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	31.6667% { opacity: 0.2; }
-	91.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.73555, 0, 0.62629, 0.70013); }
-	100% { opacity: 0.90565; }
-}
+@keyframes chat-lattice-trail-11 { 0% { opacity: 0.906; } 4.1667% { opacity: 1; } 16.6667% { opacity: 0.978; } 20.8333% { opacity: 0.801; } 25% { opacity: 0.361; } 29.1667% { opacity: 0.215; } 33.3333% { opacity: 0.2; } 95.8333% { opacity: 0.334; } 100% { opacity: 0.906; } }
 .chat-lattice-dot[data-trail-step="11"] { animation-name: chat-lattice-trail-11; }
 
 
@@ -4465,26 +4388,6 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 /* Dragging remains visible without changing the composer's structural edge. */
 .cursor-chat-composer[data-dragging] {
 	background: color-mix(in oklch, var(--composer-bg) 94%, var(--color-logo-accent));
-}
-
-/* The session header arriving in the new chat page's empty strip. */
-@keyframes chat-header-slide-in {
-	from {
-		opacity: 0;
-		transform: translateY(-10px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-.chat-header-slide-in {
-	animation: chat-header-slide-in var(--duration-slow) var(--ease-out) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.chat-header-slide-in { animation: none; }
 }
 
 @keyframes queue-dock-in {
@@ -9761,8 +9664,8 @@ html[data-new-desktop-ui] .menu-search-input {
 /* The composer's `/` and `@` menu is a listbox in a plain panel rather than a
  * role="menu", so it opts into the overlay family by name: the panel's nested
  * corner and 5% edge, menu-row corners and the menus' 12% highlight. Its rows
- * stay 32px tall. */
-html[data-new-desktop-ui] [data-composer-suggest-menu] {
+ * stay 32px tall. The notifications panel shares the corner and edge. */
+html[data-new-desktop-ui] :is([data-composer-suggest-menu], [data-notifications-panel]) {
 	border-radius: var(--radius-overlay);
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
@@ -10480,8 +10383,8 @@ html[data-window-hidden="true"] *::after {
 	animation-play-state: paused !important;
 }
 
-[data-working-offscreen] .session-spinner::before,
-html[data-window-inactive="true"] .session-spinner::before,
+[data-working-offscreen] .session-spinner,
+html[data-window-inactive="true"] .session-spinner,
 [data-working-offscreen] :is(.sidebar-working-shimmer, .sidebar-working-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
@@ -10510,4 +10413,99 @@ html[data-window-inactive="true"] .animate-attention-card-pulse::before {
 
 html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	animation-play-state: running, paused !important;
+}
+
+/* The toast deck (ui/toast-stack.tsx). Opening and closing share one
+ * ease-out, so every card fans out at once and settles back together. A card
+ * behind the front one keeps only its edge: its contents fade only once the
+ * deck has closed over it, and come back the moment it opens. */
+.toast-stack {
+	transition: height var(--duration-slow) var(--ease-out), translate var(--duration-moderate) var(--ease-out);
+}
+
+.toast-slot {
+	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+
+.toast-slot[data-hidden] {
+	opacity: 0;
+	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out) var(--duration-moderate);
+}
+
+.toast-body {
+	transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.toast-slot[data-behind] .toast-body {
+	opacity: 0;
+	transition: opacity var(--duration-fast) var(--ease-out) var(--duration-slow);
+}
+
+/* A toast is a transient overlay, so it takes the menus' surface: the popover
+ * fill (lifted in translucent dark, like every floating menu), their faint
+ * edge and their shadow. Corners nest: the card is the overlay radius, and
+ * the tile one padding inside its corner is that radius less the padding.
+ * The action and × are controls and keep the control radius. */
+.toast-card {
+	--toast-pad: 8px;
+	--toast-radius: var(--radius-overlay, var(--radius-lg));
+	padding: var(--toast-pad);
+	border-radius: var(--toast-radius);
+	transition: height var(--duration-slow) var(--ease-out);
+	background-color: var(--popover);
+	color: var(--popover-foreground);
+	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .toast-card {
+	--popover: var(--ao-float-fill);
+}
+
+/* A card that opens something brightens under the pointer, and shows the
+ * focus ring of its title button around the whole card. */
+.toast-card[data-openable]:hover {
+	background-color: color-mix(in oklab, var(--popover), var(--foreground) 4%);
+}
+
+.toast-card[data-openable]:has([data-toast-open]:focus-visible) {
+	outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent);
+	outline-offset: -2px;
+}
+
+/* The tile at the start of a card. The agent's badge sits on its lower right
+ * in the card's colour. */
+.toast-tile {
+	position: relative;
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	border-radius: max(var(--radius-xs), calc(var(--toast-radius) - var(--toast-pad)));
+	background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
+.toast-tile-badge {
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: var(--radius-full);
+	background-color: var(--popover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.toast-stack,
+	.toast-slot,
+	.toast-slot[data-hidden],
+	.toast-body,
+	.toast-slot[data-behind] .toast-body,
+	.toast-card {
+		transition: none;
+	}
 }

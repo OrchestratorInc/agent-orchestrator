@@ -2454,9 +2454,10 @@ const LIVE_RECONNECT_CHIP =
  *
  * It sits at the end of the turn and follows the work down. It says only what the
  * reader cannot see for themselves: the orb is the liveness, the label the current
- * step (or the retry the provider is on) and its time, the total the turn's. No
- * "Working for": when the turn settles this row fades out where it is and "Worked for" opens at the
- * top of the turn, so nothing appears to travel between the two.
+ * step (or the retry the provider is on), and one time beside it: the step's own
+ * while a step runs, the turn's otherwise. No "Working for": when the turn settles
+ * this row fades out where it is and "Worked for" opens at the top of the turn, with
+ * the turn's total, so nothing appears to travel between the two.
  */
 export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, stepStartedAt, replies = 0, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
@@ -2613,19 +2614,22 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						)}
 					</span>
 				) : null}
-				{/* "Waiting 6s · 10s": the dot keeps the step's own numbers apart from its time. */}
-				{!startupLabel && Number.isFinite(labelStarted) ? (
+				{/* One time, beside the label: the step's or the compaction's own while one
+				    runs, the turn's otherwise ("Thinking · 31s"). "Waiting 6s · 10s": the dot
+				    keeps the step's own numbers apart from its time. "Compacting conversation
+				    1m" has no numbers of its own. */}
+				{startupLabel ? null : (
 					<>
-						{compacting ? null : (
+						{label && labelKind && !compacting ? (
 							<span aria-hidden="true" className="shrink-0 text-xs text-passive">
 								·
 							</span>
-						)}
-						<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")}>
-							{elapsed(labelStarted)}
+						) : null}
+						<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
+							{elapsed(Number.isFinite(labelStarted) ? labelStarted : started)}
 						</span>
 					</>
-				) : null}
+				)}
 			</span>
 			{expandable ? (
 				<ChevronRight
@@ -2636,11 +2640,6 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 					)}
 				/>
 			) : null}
-			{startupLabel ? null : (
-				<span className="ml-auto shrink-0 text-xs tabular-nums text-passive" data-testid="live-working-timer">
-					{t("chat.live.total", { time: elapsed(started) })}
-				</span>
-			)}
 		</>
 	);
 	return (
