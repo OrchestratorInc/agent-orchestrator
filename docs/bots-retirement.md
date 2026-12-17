@@ -14,16 +14,16 @@ them now return 404.
 `400 INVALID_QUERY`. It does not ignore it and return every session. The
 `parentSessionId` filter stays: it lists the sessions a session started.
 
-The upgrade deletes each bot's name, colour, objective and repo list. It does
+The upgrade deletes each bot's name, colour, objective, settings and repo list. It does
 not turn a bot into a project. Rolling the database back recreates the empty
 bot tables, but not their rows.
 
 ## Before you upgrade
 
-If you use bots, write down each bot's name, colour, objective, repos, and each
-repo's setup settings (such as `postCreate`, `preRemove`, `symlinks`, and
-default branch — including for the repo that will become the project's root
-repo). Use `GET /api/v1/bots` and `GET /api/v1/bots/{botId}` on the old build.
+If you use bots, write down each bot's name, colour, objective, settings (such
+as `autoReview`, reviewer settings, and worker agent overrides), repos, and each
+repo's setup commands (`postCreate`, `preRemove`, `symlinks`) and default
+branch. Use `GET /api/v1/bots` and `GET /api/v1/bots/{botId}` on the old build.
 
 ## After you upgrade
 
@@ -34,10 +34,27 @@ To recreate a bot as a project:
 2. Add any of the bot's repos that the project does not already include with
    `ao project repo add` or `POST /api/v1/projects/{id}/repos` (skip the
    project's own root repo, which is already represented).
-3. Restore any saved repo setup commands and default branches: apply the root
-   repo's setup in Project Settings (or `PUT /api/v1/projects/{id}/config`),
-   and apply each added repo's setup with `PATCH /api/v1/projects/{id}/repos/{name}`.
-4. Set the bot's name, colour and objective with
+3. Restore each repo's saved setup (`postCreate`, `preRemove`, `symlinks`):
+   - If the project has multiple repos (including when adding a repo converts
+     the original project root into a child repo — check
+     `GET /api/v1/projects/{id}/repos`), restore setup on every repo — including
+     that converted child repo — with `PATCH /api/v1/projects/{id}/repos/{name}`
+     rather than on the project config (project-level setup runs in the
+     workspace root, not inside the repo checkout). Note that
+     `PATCH /api/v1/projects/{id}/repos/{name}` accepts `setup` only (and
+     `POST /api/v1/projects/{id}/repos` accepts `path`, `name`, and `setup`);
+     custom per-repo default branches cannot be restored on added or converted
+     child repos.
+   - If the project stays single-repo, restore the root repo's setup and default
+     branch in Project Settings (or in the merged config in step 4).
+4. Restore the bot's settings (such as `autoReview`, reviewer settings, and
+   worker agent overrides, which default to off/empty on a new project) in
+   Project Settings or with `PUT /api/v1/projects/{id}/config`. Because
+   `PUT /api/v1/projects/{id}/config` replaces the entire project configuration
+   and clears omitted fields, read the current project from
+   `GET /api/v1/projects/{id}`, merge your changes into its `config`, and send
+   the complete `config` along with `baseRevision` set to `configRevision`.
+5. Set the bot's name, colour and objective with
    `PATCH /api/v1/projects/{id}/identity`.
 
 ## What happens to existing bot sessions
