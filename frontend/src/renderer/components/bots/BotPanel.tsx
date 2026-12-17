@@ -59,7 +59,7 @@ function NameField({ bot }: { bot: BotView }) {
 				value={name}
 				maxLength={64}
 				disabled={ops.updating}
-				// Plain text at rest; a field only while it is being edited.
+				// Plain text, with no fill even while it is being edited.
 				data-field="none"
 				onChange={(event) => setName(event.target.value)}
 				onBlur={save}
@@ -71,7 +71,7 @@ function NameField({ bot }: { bot: BotView }) {
 						event.currentTarget.blur();
 					}
 				}}
-				className="h-8 max-w-full rounded-md border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:bg-(--field-fill) focus-visible:ring-1 focus-visible:ring-(--field-edge-focus)"
+				className="h-8 max-w-full rounded-md border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:ring-1 focus-visible:ring-(--field-edge-focus)"
 			/>
 			<ErrorText error={ops.updateError ? apiErrorMessage(ops.updateError, t("bots.saveFailed")) : undefined} />
 		</div>
