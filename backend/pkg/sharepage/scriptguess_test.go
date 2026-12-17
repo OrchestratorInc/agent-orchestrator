@@ -2,6 +2,7 @@ package sharepage
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -102,5 +103,31 @@ func TestFilesKeepsAGuesssPatternsOnAFileThePageNames(t *testing.T) {
 	}
 	if got := UnfilledScriptPaths(ScriptPaths(page), []File{*logo}); len(got) != 0 {
 		t.Fatalf("UnfilledScriptPaths = %+v", got)
+	}
+}
+
+func TestScriptGuessesRefuseQueriesAndLongParts(t *testing.T) {
+	for _, name := range []string{"notes.md?x.png", "data.json#a.svg"} {
+		if guessable(name) {
+			t.Fatalf("guessable(%q)", name)
+		}
+	}
+	guesses, loaded := scriptGuesses("const n = 'a.png'; img.src = `" + strings.Repeat("d", 201) + "/${n}`;")
+	if len(loaded) != 0 || len(guesses) != 1 || guesses[0].url != "a.png" {
+		t.Fatalf("guesses = %+v, loaded = %v", guesses, loaded)
+	}
+}
+
+func TestFilesMergesTheBuiltPathsOfAGuessSpelledTwice(t *testing.T) {
+	page := "<script>const a = 'icons/logo.png'; const b = '%6cogo.png'; img.src = 'icons/' + b;</script>"
+	files, _ := Files("index.html", page)
+	var logo []File
+	for _, file := range files {
+		if file.Served == "icons/logo.png" {
+			logo = append(logo, file)
+		}
+	}
+	if len(logo) != 1 || !logo[0].Guessed || !reflect.DeepEqual(logo[0].Patterns, []string{"icons/…"}) {
+		t.Fatalf("icons/logo.png = %+v", logo)
 	}
 }

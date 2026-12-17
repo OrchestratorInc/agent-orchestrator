@@ -1260,6 +1260,22 @@ const icon = new Image(); icon.src = "icons/" + kind;
 		expect(outside).not.toHaveBeenCalled();
 	});
 
+	it("looks a guessed file up again as named once a later file names it", async () => {
+		const js = `fetch("linked.png");`;
+		const outside = vi.fn(async () => true);
+		const resolveAll = async (relative: string) => {
+			if (relative === "proto/app.js") return { relativePath: relative, size: js.length };
+			// A symlink in the page's folder that leads beside it.
+			if (relative === "proto/linked.png") return { relativePath: "shared/linked.png", size: 3 };
+			throw new CloudShareError("file_missing", "gone");
+		};
+		const read = async (file: { relativePath: string }) => (file.relativePath === "proto/app.js" ? { text: js } : null);
+		const html = `<script>const a = "linked.png";</script><script src="app.js"></script>`;
+		const found = await findPageFiles("proto/index.html", html, resolveAll, read, { outside });
+		expect(found.files.map((file) => file.path)).toEqual(["app.js", "linked.png"]);
+		expect(outside).toHaveBeenCalledTimes(1);
+	});
+
 	it("fills in a built path only from the page its script runs in", async () => {
 		const frame = `<script>const n = "star.svg"; icon.src = "icons/" + n;</script>`;
 		const html = `<iframe src="sub/frame.html"></iframe>${frame}`;
@@ -1291,6 +1307,10 @@ describe("scriptBuiltReferences", () => {
 	it("guesses nothing that climbs out of the page's folder escaped", () => {
 		expect(scriptBuiltReferences(`const a = ["%2e%2e/private.png", "%2E%2E%2Fp.png", "%zz.png"];`)).toEqual([]);
 		expect(scriptBuiltReferences(`const a = "my%20photo.png";`)).toEqual([{ url: "my%20photo.png", fromDocument: true, guessed: true }]);
+	});
+	it("guesses no name with a query or fragment, nor a built path too long to be one", () => {
+		expect(scriptBuiltReferences(`const a = ["notes.md?x.png", "data.json#a.svg"];`)).toEqual([]);
+		expect(scriptBuiltReferences(`const n = "a.png"; img.src = \`${"d".repeat(201)}/\${n}\`;`)).toEqual([{ url: "a.png", fromDocument: true, guessed: true }]);
 	});
 	it("names a built path only where the page loads it", () => {
 		const js = `const route = \`users/\${id}\`; const cls = \`chip-\${kind}\`;`;

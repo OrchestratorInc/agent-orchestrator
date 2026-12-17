@@ -12,6 +12,11 @@ const (
 	// MaxScriptGuessTries is the most built path and name pairs one script's
 	// guessing tries, so a script with many of both stays quick to scan.
 	MaxScriptGuessTries = 20000
+	// MaxScriptBuiltPaths is the most "${" one script's guessing reads.
+	MaxScriptBuiltPaths = 2000
+	// maxPathPart is the longest folder or ending a built path may have: a
+	// longer one is no path a page writes, and each guess stays short to build.
+	maxPathPart = 200
 )
 
 var (
@@ -46,7 +51,8 @@ func guessable(relative string) bool {
 		return false
 	}
 	decoded = strings.ReplaceAll(decoded, `\`, "/")
-	if decoded == "" || strings.HasPrefix(decoded, "/") || schemePattern.MatchString(decoded) {
+	// A query or fragment is no part of the file looked up: its type is the path's alone.
+	if decoded == "" || strings.ContainsAny(relative, "?#") || strings.HasPrefix(decoded, "/") || schemePattern.MatchString(decoded) {
 		return false
 	}
 	for _, segment := range strings.Split(decoded, "/") {
@@ -103,7 +109,7 @@ func scriptGuesses(js string) ([]scriptGuess, []string) {
 	var patterns []*pattern
 	byShown := map[string]*pattern{}
 	addPattern := func(prefix, suffix, ahead string) {
-		if !guessable(prefix+"x"+suffix) || (!strings.Contains(prefix, "/") && !guessedTypes.MatchString(suffix)) {
+		if len(prefix) > maxPathPart || len(suffix) > maxPathPart || !guessable(prefix+"x"+suffix) || (!strings.Contains(prefix, "/") && !guessedTypes.MatchString(suffix)) {
 			return
 		}
 		shown := prefix + "…" + suffix
@@ -116,15 +122,16 @@ func scriptGuesses(js string) ([]scriptGuess, []string) {
 		byShown[shown] = p
 		patterns = append(patterns, p)
 	}
-	for offset := 0; ; {
+	for offset, read := 0, 0; read < MaxScriptBuiltPaths; read++ {
 		found := strings.Index(js[offset:], "${")
 		if found < 0 {
 			break
 		}
 		at := offset + found
 		offset = at + 2
+		// Each walk stops one past maxPathPart, so addPattern refuses what is longer.
 		start := at
-		for start > 0 && isPathChar(js[start-1]) {
+		for start > 0 && at-start <= maxPathPart && isPathChar(js[start-1]) {
 			start--
 		}
 		closing := closingBrace(js, at+2)
@@ -132,7 +139,7 @@ func scriptGuesses(js string) ([]scriptGuess, []string) {
 			continue
 		}
 		end := closing + 1
-		for end < len(js) && isPathChar(js[end]) {
+		for end < len(js) && end-closing <= maxPathPart+1 && isPathChar(js[end]) {
 			end++
 		}
 		addPattern(js[start:at], js[closing+1:end], before(js, start))
@@ -177,7 +184,8 @@ func scriptGuesses(js string) ([]scriptGuess, []string) {
 fill:
 	for _, p := range patterns {
 		for _, name := range names {
-			if tries++; tries > MaxScriptGuessTries {
+			tries++
+			if tries > MaxScriptGuessTries {
 				break fill
 			}
 			if fillName.MatchString(name) {

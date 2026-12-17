@@ -659,6 +659,10 @@ const GUESSED_TYPES = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|bmp|apng|mp4|webm|m4
 export const MAX_SCRIPT_GUESSES = 300;
 /** The most built path and name pairs one script's guessing tries, so a script with many of both stays quick to scan. */
 export const MAX_SCRIPT_GUESS_TRIES = 20_000;
+/** The most "${" one script's guessing reads. */
+export const MAX_SCRIPT_BUILT_PATHS = 2000;
+/** The longest folder or ending a built path may have: a longer one is no path a page writes, and each guess stays short to build. */
+const MAX_PATH_PART = 200;
 /** A character of a relative path as a script writes it. */
 const PATH_CHAR = /[\w\-.~%@+/]/;
 /** A string with no space or markup in it: a file name, maybe. */
@@ -682,7 +686,8 @@ function guessable(relative: string): boolean {
 	} catch {
 		return false;
 	}
-	return decoded !== "" && !decoded.startsWith("/") && !decoded.split("/").includes("..") && !SCHEME.test(decoded);
+	// A query or fragment is no part of the file looked up: its type is the path's alone.
+	return decoded !== "" && !/[?#]/.test(relative) && !decoded.startsWith("/") && !decoded.split("/").includes("..") && !SCHEME.test(decoded);
 }
 
 /** From just inside a "${", the index of the "}" that closes it, or -1. */
@@ -702,7 +707,8 @@ function closingBrace(js: string, from: number): number {
  * img.src = "icons/" + name. A string that is itself an image's or other
  * media file's name ("hero.png") is a guess too. Only images, video, audio
  * and fonts are guessed, in the page's own folder, at most
- * MAX_SCRIPT_GUESSES, from at most MAX_SCRIPT_GUESS_TRIES tries. Each guess is resolved from the page, as the
+ * MAX_SCRIPT_GUESSES, from at most MAX_SCRIPT_GUESS_TRIES tries of at most
+ * MAX_SCRIPT_BUILT_PATHS built paths. Each guess is resolved from the page, as the
  * browser resolves a path a script sets, and goes only when the file is
  * there. Each built path a page loads (src="…${…}", img.src = …) is named
  * too, with an empty url, so one that no file fills in can be reported.
@@ -712,20 +718,22 @@ export function scriptBuiltReferences(js: string): PageReference[] {
 	for (const match of js.matchAll(NAME_LITERAL)) names.add(match[2]);
 	const patterns = new Map<string, { prefix: string; suffix: string; loads: boolean }>();
 	const addPattern = (prefix: string, suffix: string, before: string) => {
-		if (!guessable(`${prefix}x${suffix}`) || (!prefix.includes("/") && !GUESSED_TYPES.test(suffix))) return;
+		if (prefix.length > MAX_PATH_PART || suffix.length > MAX_PATH_PART || !guessable(`${prefix}x${suffix}`) || (!prefix.includes("/") && !GUESSED_TYPES.test(suffix))) return;
 		const shown = `${prefix}…${suffix}`;
 		const loads = LOADS_BEFORE.test(before);
 		const earlier = patterns.get(shown);
 		if (earlier) earlier.loads ||= loads;
 		else patterns.set(shown, { prefix, suffix, loads });
 	};
-	for (let at = js.indexOf("${"); at !== -1; at = js.indexOf("${", at + 2)) {
+	let read = 0;
+	for (let at = js.indexOf("${"); at !== -1 && read < MAX_SCRIPT_BUILT_PATHS; at = js.indexOf("${", at + 2), read += 1) {
+		// Each walk stops one past MAX_PATH_PART, so addPattern refuses what is longer.
 		let start = at;
-		while (start > 0 && PATH_CHAR.test(js[start - 1])) start -= 1;
+		while (start > 0 && at - start <= MAX_PATH_PART && PATH_CHAR.test(js[start - 1])) start -= 1;
 		const close = closingBrace(js, at + 2);
 		if (close === -1) continue;
 		let end = close + 1;
-		while (end < js.length && PATH_CHAR.test(js[end])) end += 1;
+		while (end < js.length && end - close <= MAX_PATH_PART + 1 && PATH_CHAR.test(js[end])) end += 1;
 		addPattern(js.slice(start, at), js.slice(close + 1, end), js.slice(Math.max(0, start - 40), start));
 	}
 	for (const match of js.matchAll(CONCAT_PREFIX)) addPattern(match[2], "", js.slice(Math.max(0, (match.index ?? 0) - 40), match.index));
@@ -1564,7 +1572,11 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				if ("skip" in earlier) {
 					if (!guessed) earlier.namers.set(namerKey(namer), namer);
 				} else {
-					if (!guessed) earlier.guessed = false;
+					// Named now, not only guessed: looked up again as named, with the room, limits and outside-files question a named file gets.
+					if (!guessed && earlier.guessed) {
+						earlier.guessed = false;
+						lookups.push(earlier);
+					}
 					for (const pattern of patterns ?? []) earlier.patterns.add(builtKey(scanned.documentServed, pattern));
 					earlier.writings.push(writing);
 					if (runs && !earlier.runs) {
@@ -1647,7 +1659,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		waiting();
 	};
 	while (scanning.length > 0 && !stopped()) {
-		const lookups = scanning.flatMap(take);
+		// Once each: a guess named in the same round is one lookup.
+		const lookups = [...new Set(scanning.flatMap(take))];
 		// Past what a page has without asking: whether it may have more is asked once.
 		const named = lookups.filter((lookup) => !lookup.guessed).length;
 		if (askLimits && (lookedUp + named > limits.lookups || includable + named > limits.files)) {
