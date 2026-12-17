@@ -6156,7 +6156,7 @@ func (d *Driver) useTestProcess(spawn spawnFunc) {
 			}
 			cfg.Env = env
 		}
-		launch, err := d.cfg.Launch(ctx, cfg)
+		launch, err := d.launch(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
