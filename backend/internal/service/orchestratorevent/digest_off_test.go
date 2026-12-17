@@ -179,3 +179,36 @@ func TestHeldRoutineTellIsNotSwallowedByTheDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldTellTurnsIntoOneDigestLineOnRetry(t *testing.T) {
+	r := newOutcomeRig(t)
+	for range 2 {
+		if err := r.o.toDigestLine(r.ctx, "proj", "wk_1", "Brief is in.", heldDigestPrefix+"abc", r.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Brief is in." {
+		t.Fatalf("pending digest = %v, want one line", got)
+	}
+}
+
+func TestOrphanedHeldTellWaitsWhileTheUserWrites(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.userWrites()
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."})
+	r.o.mu.Lock()
+	r.o.held = nil
+	r.o.mu.Unlock()
+	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+	r.userWrites()
+	r.tick(r.h)
+	if len(r.notes) != 0 {
+		t.Fatalf("sent while the user writes: %+v", r.notes)
+	}
+	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+	r.tick(r.h)
+	if len(r.notes) != 1 {
+		t.Fatalf("after the user stopped: notes %+v, want the tell", r.notes)
+	}
+}

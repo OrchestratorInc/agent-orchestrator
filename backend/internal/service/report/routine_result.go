@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -121,7 +122,9 @@ func openInside(roots []artifactRoot, reference string) (*os.File, string, bool)
 		if !ok || rel == "." {
 			continue
 		}
-		f, err := r.root.Open(filepath.FromSlash(rel))
+		// O_NONBLOCK: a FIFO would otherwise block the open until a writer appears, and the path can be swapped
+		// for one at any time. A regular file's reads ignore it; what was opened is checked on the handle.
+		f, err := r.root.OpenFile(filepath.FromSlash(rel), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			continue
 		}

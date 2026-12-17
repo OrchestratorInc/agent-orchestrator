@@ -691,6 +691,10 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		if !isHeldStandIn(item) || held[item.ID] || now.Sub(item.CreatedAt) < domain.TellQuietWindow {
 			continue
 		}
+		// A user writing again since the restart keeps it waiting, as the quiet window would have.
+		if o.userActive(ctx, openWake{ProjectID: item.ProjectID}, now) {
+			continue
+		}
 		project, _, err := o.d.Store.GetProject(ctx, string(item.ProjectID))
 		if err != nil {
 			errs = append(errs, err)
@@ -733,10 +737,15 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 	return errors.Join(errs...)
 }
 
-// toDigestLine queues a held tell's headline as a digest line and retires its stand-in.
+// toDigestLine queues a held tell's headline as a digest line and retires its stand-in. The line's ID comes from
+// the stand-in's, so a retry after a failed retire, or a restart between the two, adds no second line.
 func (o *Outcomes) toDigestLine(ctx context.Context, projectID domain.ProjectID, wakeKey, text, standIn string, now time.Time) error {
-	if _, err := o.queue(ctx, projectID, wakeKey, text); err != nil {
+	if on, err := o.digestOn(ctx, projectID); err != nil {
 		return err
+	} else if on {
+		if _, err := o.createDigestItem(ctx, "dg_"+strings.TrimPrefix(standIn, heldDigestPrefix), projectID, wakeKey, text, ""); err != nil {
+			return err
+		}
 	}
 	_, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{standIn}, "digest-line", now)
 	return err
