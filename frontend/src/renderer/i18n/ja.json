@@ -2839,6 +2839,8 @@
 	"artifacts.copyMarkdown": "Markdownとしてコピー",
 	"artifacts.copyContents": "内容をコピー",
 	"artifacts.download": "ダウンロード",
+	"artifacts.media.saveVideo": "動画を保存",
+	"artifacts.media.saveVideoFailed": "動画を保存できませんでした",
 	"artifacts.notText": "このファイルはテキストではないため、コピーできません。",
 	"artifacts.delete": "アーティファクトを削除",
 	"artifacts.deleteTitle": "アーティファクトを削除しますか？",

@@ -9,6 +9,7 @@
  * `blob:` sources are read in place.
  */
 
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
 import { aoBridge } from "../../lib/bridge";
 
@@ -24,9 +25,13 @@ const EXTENSION_BY_MIME: Record<string, string> = {
 
 type ImageBytes = { bytes: Uint8Array; mimeType: string };
 
+function isLoopback(resolved: URL): boolean {
+	return resolved.protocol === "http:" && (resolved.hostname === "127.0.0.1" || resolved.hostname.endsWith(".localhost"));
+}
+
 async function loadChatImage(url: string): Promise<ImageBytes> {
 	const resolved = new URL(url, window.location.href);
-	const loopback = resolved.protocol === "http:" && (resolved.hostname === "127.0.0.1" || resolved.hostname.endsWith(".localhost"));
+	const loopback = isLoopback(resolved);
 	if ((resolved.protocol === "http:" || resolved.protocol === "https:") && !loopback) {
 		return aoBridge.chatImage.fetch(resolved.toString());
 	}
@@ -82,6 +87,33 @@ export function chatImageSaveName(url: string, label: string, mimeType: string):
 
 export async function copyChatImage(url: string): Promise<void> {
 	await aoBridge.clipboard.writeImage(await toPng(await loadChatImage(url)));
+}
+
+/** The name to offer for a saved video: the label's file name, else the URL's, else a generic one. */
+export function videoSaveName(url: string, label: string): string {
+	const named = (value: string) => /\.[A-Za-z0-9]{2,5}$/.test(value) ? value : "";
+	let fromUrl = "";
+	try {
+		const { pathname } = new URL(url, "http://localhost/");
+		fromUrl = decodeURIComponent(pathname.slice(pathname.lastIndexOf("/") + 1));
+	} catch {
+		// An unparsable URL falls back to a generic name.
+	}
+	return named(label.slice(label.lastIndexOf("/") + 1)) || named(fromUrl) || "video.mp4";
+}
+
+/** Saves an artifact video: loopback files are read here, Cloud files by the main process. Resolves false on cancel. */
+export async function saveArtifactVideo(url: string, label: string): Promise<boolean> {
+	const resolved = new URL(url, window.location.href);
+	let bytes: Uint8Array;
+	if ((resolved.protocol === "http:" || resolved.protocol === "https:") && !isLoopback(resolved)) {
+		bytes = await aoBridge.cloudArtifact.fetch(resolved.toString());
+	} else {
+		const response = await fetch(resolved);
+		if (!response.ok) throw new AoError("ARTIFACT_VIDEO_FETCH_FAILED", `Video request failed (${response.status})`);
+		bytes = new Uint8Array(await response.arrayBuffer());
+	}
+	return aoBridge.chatImage.save({ name: videoSaveName(url, label), bytes });
 }
 
 /** Resolves false when the user cancels the save dialog. */

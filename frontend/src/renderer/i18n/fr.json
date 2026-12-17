@@ -2895,6 +2895,8 @@
 	"artifacts.copyMarkdown": "Copier en Markdown",
 	"artifacts.copyContents": "Copier le contenu",
 	"artifacts.download": "Télécharger",
+	"artifacts.media.saveVideo": "Enregistrer la vidéo",
+	"artifacts.media.saveVideoFailed": "Impossible d’enregistrer la vidéo",
 	"artifacts.notText": "Ce fichier n’est pas du texte, il ne peut donc pas être copié.",
 	"artifacts.delete": "Supprimer l'artefact",
 	"artifacts.deleteTitle": "Supprimer l'artefact ?",

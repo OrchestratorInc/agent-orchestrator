@@ -10,6 +10,7 @@ import { mediaPlaybackKey, rememberMediaSource } from "../lib/media-playback";
 import { cn } from "../lib/utils";
 import { ArtifactVideoPlayer } from "./artifact-comments/ArtifactCommentsMedia";
 import { LocalArtifactMediaComments, LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { MediaContextMenu } from "./MediaContextMenu";
 import { PdfPreview } from "./PdfPreview";
 import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -85,9 +86,15 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	return (
 		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", !(kind === "video" && source.kind === "artifact") && "p-3")}>
 			{kind === "image" && imageZoom.controller ? (
-				<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
+				<MediaContextMenu kind="image" label={path} src={src}>
+					<div className="size-full min-h-0 min-w-0">
+						<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
+					</div>
+				</MediaContextMenu>
 			) : kind === "image" ? (
-				<img crossOrigin={crossOrigin} alt={path} aria-label={path} className="size-full min-h-0 min-w-0 object-contain" key={src} onError={onError} src={src} />
+				<MediaContextMenu kind="image" label={path} src={src}>
+					<img crossOrigin={crossOrigin} alt={path} aria-label={path} className="size-full min-h-0 min-w-0 object-contain" key={src} onError={onError} src={src} />
+				</MediaContextMenu>
 			) : kind === "video" && source.kind === "artifact" ? (
 				// The artifact viewer's player is the comment workspace's, so opening comments keeps it.
 				<div className="size-full min-h-0 min-w-0">

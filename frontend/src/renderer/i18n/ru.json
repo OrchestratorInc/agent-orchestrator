@@ -3341,6 +3341,8 @@
 	"artifacts.copyMarkdown": "Копировать как Markdown",
 	"artifacts.copyContents": "Копировать содержимое",
 	"artifacts.download": "Скачать",
+	"artifacts.media.saveVideo": "Сохранить видео",
+	"artifacts.media.saveVideoFailed": "Не удалось сохранить видео",
 	"artifacts.notText": "Этот файл не текстовый, поэтому его нельзя скопировать.",
 	"artifacts.delete": "Удалить артефакт",
 	"artifacts.deleteTitle": "Удалить артефакт?",

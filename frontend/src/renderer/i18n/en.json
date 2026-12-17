@@ -3340,6 +3340,8 @@
 	"artifacts.copyMarkdown": "Copy as Markdown",
 	"artifacts.copyContents": "Copy contents",
 	"artifacts.download": "Download",
+	"artifacts.media.saveVideo": "Save video",
+	"artifacts.media.saveVideoFailed": "Couldn’t save video",
 	"artifacts.notText": "This file isn't text, so it can't be copied.",
 	"artifacts.delete": "Delete artifact",
 	"artifacts.deleteTitle": "Delete artifact?",

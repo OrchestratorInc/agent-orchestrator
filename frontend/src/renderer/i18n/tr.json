@@ -3340,6 +3340,8 @@
 	"artifacts.copyMarkdown": "Markdown olarak kopyala",
 	"artifacts.copyContents": "İçeriği kopyala",
 	"artifacts.download": "İndir",
+	"artifacts.media.saveVideo": "Videoyu kaydet",
+	"artifacts.media.saveVideoFailed": "Video kaydedilemedi",
 	"artifacts.notText": "Bu dosya metin biçiminde olmadığı için kopyalanamaz.",
 	"artifacts.delete": "Çıktıyı sil",
 	"artifacts.deleteTitle": "Çıktı silinsin mi?",

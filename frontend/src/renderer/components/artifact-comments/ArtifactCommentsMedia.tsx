@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
+import { MediaContextMenu } from "../MediaContextMenu";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
 import { TooltipProvider } from "../ui/tooltip";
 import { COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, handleSeekKey, MediaSlider, PLAYBACK_SPEEDS, VideoStageStatus, VOLUME_STEP } from "../VideoPlayer";
@@ -492,8 +493,13 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		</div>
 	) : null;
 
+	// Menus portal to <body>, which a fullscreen element hides; a shared link's file is not offered for saving.
+	const withMediaMenu = (node: ReactElement) => (
+		<MediaContextMenu canSave={!source} disabled={fullscreen} kind={kind} label={title} src={src}>{node}</MediaContextMenu>
+	);
+
 	if (kind === "image") {
-		return (
+		return withMediaMenu(
 			<div className="relative h-full w-full bg-background" ref={rootRef}>
 				<img
 					alt={title}
@@ -584,7 +590,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 			);
 		})
 		: null;
-	return (
+	return withMediaMenu(
 		<div
 			className="@container flex h-full w-full flex-col bg-background"
 			data-video-player=""

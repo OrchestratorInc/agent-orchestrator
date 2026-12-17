@@ -2823,6 +2823,8 @@
 	"artifacts.copyMarkdown": "复制为 Markdown",
 	"artifacts.copyContents": "复制内容",
 	"artifacts.download": "下载",
+	"artifacts.media.saveVideo": "保存视频",
+	"artifacts.media.saveVideoFailed": "无法保存视频",
 	"artifacts.notText": "此文件不是文本，无法复制。",
 	"artifacts.delete": "删除产物",
 	"artifacts.deleteTitle": "删除产物？",
