@@ -460,6 +460,29 @@ describe("ElicitationDock", () => {
 		expect(onResolve).toHaveBeenCalledWith("request-1", "accept", { name: "Alice", name_custom: "Alias" });
 	});
 
+	it("omits a cleared optional number but still requires an integer and accepts zero", async () => {
+		const user = userEvent.setup();
+		const onResolve = vi.fn();
+		const schema = {
+			required: ["limit"],
+			properties: {
+				ratio: { type: "number", title: "Ratio" },
+				limit: { type: "integer", title: "Limit" },
+			},
+		};
+		render(<ElicitationDock activity={activity({ inputMode: "form", schema })} onResolve={onResolve} />);
+		const ratio = screen.getByLabelText("Ratio");
+		await user.type(ratio, "3");
+		await user.clear(ratio);
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(screen.getByText("This field is required.")).toBeVisible();
+		expect(onResolve).not.toHaveBeenCalled();
+
+		await user.type(screen.getByLabelText(/^Limit/), "0");
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "accept", { limit: 0 });
+	});
+
 	it("keeps required fields actionable instead of sending an invalid form", async () => {
 		const user = userEvent.setup();
 		const onResolve = vi.fn();
