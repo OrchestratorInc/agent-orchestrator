@@ -929,6 +929,28 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(document.querySelector("[data-orchestrator-starter]")).toHaveAttribute("data-orchestrator-starter", "proj-0");
 	});
 
+	it("preloads the recently used orchestrators until the list is edited", async () => {
+		const user = userEvent.setup();
+		const messaged = (id: string, at: string): WorkspaceSummary => ({
+			...workspace,
+			id,
+			name: id,
+			path: `/tmp/${id}`,
+			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
+		});
+		useSidebarViewStore.setState({ orchestratorProjectIds: null });
+		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-b", "2026-03-10T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
+		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		expect(rows()).toEqual(["proj-a", "proj-b"]);
+		expect(document.querySelector("[data-orchestrator-starter]")).toBeNull();
+
+		await user.click(within(document.querySelector<HTMLElement>('[data-orchestrator-row="proj-a"]')!).getByRole("button", { name: "Project actions for proj-a" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
+
+		expect(rows()).toEqual(["proj-b"]);
+		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-b"]);
+	});
+
 	it("offers a New orchestrator row for the last project while none are listed", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
