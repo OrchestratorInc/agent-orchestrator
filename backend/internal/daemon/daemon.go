@@ -560,9 +560,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SkillSharingEnabled: settingsSvc.SkillSharingEnabled,
 		ReconcileOutputType: lcStack.LCM.ReconcileSessionOutputType,
 		HibernationEnabled:  settingsSvc.ChatHibernationEnabled,
-		OrchestratorsCannotEdit: func(ctx context.Context) bool {
-			return settingsSvc.OrchestratorMode(ctx) == domain.OrchestratorModeV2
-		},
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},
@@ -1686,6 +1683,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
 		LatestMessages:     store,
+		SessionReads:       store,
 		Telemetry:          telemetrySink,
 		TelemetryIdentity:  telemetryIdentity,
 		LifetimeSessions:   store.LifetimeSessions,

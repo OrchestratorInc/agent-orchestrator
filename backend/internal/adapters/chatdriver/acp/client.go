@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -865,6 +866,39 @@ type claudeToolServer struct {
 	Status        string `json:"status"`
 	Error         string `json:"error"`
 	FailureReason string `json:"failureReason"`
+	URL           string `json:"url"`
+}
+
+// serverOrigin keeps only a server URL's scheme and host: its path and query can
+// hold keys, and the site is all a client needs to show its icon.
+func serverOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// askServerOrigins asks Claude for its servers' addresses, which the
+// session's opening report leaves out.
+func (c *conversation) askServerOrigins(sessionID string) {
+	c.mu.Lock()
+	asked := c.askedServerOrigins
+	c.askedServerOrigins = true
+	c.mu.Unlock()
+	if asked || c.conn == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		// Only icons depend on it, so a failure is left for the next opening report.
+		if _, err := c.conn.CallExtension(ctx, "_ao/session/mcp_status", map[string]any{"sessionId": sessionID}); err != nil {
+			c.mu.Lock()
+			c.askedServerOrigins = false
+			c.mu.Unlock()
+		}
+	}()
 }
 
 func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
@@ -884,10 +918,18 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 		if _, twice := now[server.Name]; !twice {
 			order = append(order, server.Name)
 		}
-		now[server.Name] = claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
+		report := claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
+		report.Origin = serverOrigin(server.URL)
+		now[server.Name] = report
 	}
 	c.mu.Lock()
 	before := c.reportedServers
+	for name, report := range now {
+		if report.Origin == "" {
+			report.Origin = before[name].Origin
+			now[name] = report
+		}
+	}
 	c.reportedServers = now
 	c.mu.Unlock()
 	var changed []ports.ChatMCPServer
@@ -898,7 +940,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(before)) {
 		if _, still := now[name]; !still && before[name].Status != "disabled" {
-			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled"})
+			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled", Origin: before[name].Origin})
 		}
 	}
 	if len(changed) > 0 {
@@ -988,6 +1030,9 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	}
 	if payload.Message.Subtype == "init" {
 		c.reportClaudeToolServers(payload.Message.MCPServers)
+		if len(payload.Message.MCPServers) > 0 {
+			c.askServerOrigins(sessionID)
+		}
 		return nil
 	}
 	var status domain.ThreadStatus
@@ -1093,6 +1138,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
+		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content)) {
+			break
+		}
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
 			// The agent's note that it took a steer prompt; the "↳ Steered" mark
 			// already says so.

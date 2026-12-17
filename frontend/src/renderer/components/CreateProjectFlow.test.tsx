@@ -2917,8 +2917,12 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 
 		await user.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
-		// The failed read is retried after 1 s before the browser opens, which is waitFor's whole default timeout.
-		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"), { timeout: 5_000 });
+		// When the connect read itself gets the 503 (not a background refetch), it waits
+		// 1s before retrying, so the browser opens just past waitFor's 1s default.
+		await waitFor(
+			() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"),
+			{ timeout: 5_000 },
+		);
 		await waitFor(
 			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
 			{ timeout: 12_000 },
