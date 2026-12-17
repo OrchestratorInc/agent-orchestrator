@@ -1,4 +1,4 @@
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
+import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
 import { BrowserImportStart } from "./BrowserImportStart";
@@ -81,7 +81,7 @@ import { useLendHosts } from "../hooks/useLendHosts";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
-import type { WorkspaceSession } from "../types/workspace";
+import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
@@ -408,8 +408,8 @@ export function BrowserPanel({
 		poppedOut,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
-		terminated: sessionBrowserUnavailable(session),
-		sessionEnded: session.isTerminated,
+		previewUnavailable: sessionPreviewUnavailable(session),
+		sessionEnded: !sessionIsActive(session),
 	});
 	const annotationQueue = useBrowserAnnotationQueue({
 		sessionId: session.id,
@@ -443,10 +443,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 }: BrowserPanelProps & { annotationQueue: BrowserAnnotationQueueModel; browserView: BrowserViewModel }) {
 	const { t } = useTranslation();
 	const prefersReducedMotion = useReducedMotion();
-	const browserUnavailable = sessionBrowserUnavailable(session);
+	const sessionEnded = Boolean(session && !sessionIsActive(session));
 	// Approval mode belongs to this machine's daemon; Cloud sessions keep theirs,
-	// and a panel without a session (the Settings login browser) has none.
-	const approvalSessionId = session && !session.cloud ? session.id : undefined;
+	// and an ended or sessionless browser has no active agent to approve.
+	const approvalSessionId = session && !session.cloud && !sessionEnded ? session.id : undefined;
 	const {
 		viewId,
 		navState,
@@ -501,12 +501,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const showStaticPreview = !hasNativeBrowser && navState.url !== "";
 	// Not on an agent tab: its page is its viewer's picture of the agent's page.
 	const onAgentTab = Boolean(tabs.find((tab) => tab.active)?.remote);
-	const canAnnotate = Boolean(session && window.ao?.browser && viewId && navState.url && !onAgentTab);
+	const canAnnotate = Boolean(session && !sessionEnded && window.ao?.browser && viewId && navState.url && !onAgentTab);
 	// An agent tab's localhost page is the host's: opened here it would be this
 	// computer's own. Before the viewer's first report the tab shows the viewer
 	// itself, an ao-preview-….localhost address, so that is held back too.
 	const pageOnHost = onAgentTab ? isHostLocalWebLink(navState.url) : Boolean(session?.hostId && hostLoopbackUrl(navState.url));
-	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) }) && !browserUnavailable;
+	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) });
 	const canRetryAnnotation = status === "error" && queuedCount > 0;
 	const [devicePreset, setDevicePreset] = useState<string | null>(null);
 	// Counts a person picking a different device frame, not re-picking the same one.
@@ -1096,7 +1096,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							aria-haspopup="listbox"
 							aria-label={t("browser.url")}
 							className="browser-panel__url-input h-browser-url text-xs"
-							disabled={browserUnavailable}
 							onBlur={endUrlEditing}
 							onChange={(event) => handleURLChange(event.target.value)}
 							onClick={() => urlInputRef.current?.select()}
@@ -1247,7 +1246,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<Button
 						aria-label={t("browser.openNewTab")}
 						className={cn(draggedTopTabId && "browser-panel__tab-new--dragging")}
-						disabled={browserUnavailable}
 						onClick={() => void handleOpenTab()}
 						size="icon-sm"
 						type="button"
@@ -1437,7 +1435,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							<Button
 								aria-label={t("browser.back")}
 								className="browser-panel__navigation-btn"
-								disabled={!navState.canGoBack || browserUnavailable}
+								disabled={!navState.canGoBack}
 								onClick={() => void goBack()}
 								size="icon-sm"
 								type="button"
@@ -1452,7 +1450,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							<Button
 								aria-label={t("browser.forward")}
 								className="browser-panel__navigation-btn"
-								disabled={!navState.canGoForward || browserUnavailable}
+								disabled={!navState.canGoForward}
 								onClick={() => void goForward()}
 								size="icon-sm"
 								type="button"
@@ -1465,7 +1463,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				<BrowserControlTooltip label={navState.isLoading ? t("browser.stop") : t("browser.reload")}>
 					<Button
 							aria-label={navState.isLoading ? t("browser.stop") : t("browser.reload")}
-							disabled={browserUnavailable}
 							className="browser-panel__navigation-btn"
 							onClick={() => void (navState.isLoading ? stop() : reload())}
 							size="icon-sm"
@@ -1941,11 +1938,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						blank={navState.url === ""}
 						fallback={
 							<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
-								<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
+								<p>{t("browser.emptyUrl")}</p>
 							</div>
 						}
 						onUseProfile={switchToImportedProfile}
-						profileId={hasNativeBrowser && !browserUnavailable ? profileState.profileId : null}
+						profileId={hasNativeBrowser ? profileState.profileId : null}
 					/>
 					{navState.error ? (
 						<p

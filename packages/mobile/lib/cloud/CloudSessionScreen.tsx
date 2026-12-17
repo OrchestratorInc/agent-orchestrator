@@ -63,7 +63,7 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
-import { agentModelCatalog } from "./modelCatalog";
+import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
@@ -431,7 +431,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	);
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
-			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model: requestedSwitchModel(pick.model) });
+			const model = requestedSwitchModel(pick.model);
+			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
+			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
+			if (unavailable) throw new Error(unavailable);
+			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
 			setSwitchedTo(pick.harness);
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
@@ -439,7 +443,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		} finally {
 			setChosenSwitch(undefined);
 		}
-	}, [interfaceSwitch]);
+	}, [client, interfaceSwitch, orgId]);
 	// A finished switch reads the session again: its agent, and that agent's models.
 	const runningSwitchId = agentSwitchRunning?.id;
 	const watchedSwitch = useRef<string | undefined>(undefined);

@@ -5435,7 +5435,8 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
-       conversation_turns.provider_switch_json
+       conversation_turns.provider_switch_json,
+       conversation_messages.authored_by_user
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -5456,6 +5457,7 @@ type SelectQueuedConversationBatchRow struct {
 	SenderProjectID     string
 	SenderDisplayName   string
 	ProviderSwitchJson  string
+	AuthoredByUser      int64
 }
 
 func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversationID string) ([]SelectQueuedConversationBatchRow, error) {
@@ -5477,6 +5479,7 @@ func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversatio
 			&i.SenderProjectID,
 			&i.SenderDisplayName,
 			&i.ProviderSwitchJson,
+			&i.AuthoredByUser,
 		); err != nil {
 			return nil, err
 		}
@@ -6012,6 +6015,28 @@ type SetConversationTurnPlanSupersededParams struct {
 func (q *Queries) SetConversationTurnPlanSuperseded(ctx context.Context, arg SetConversationTurnPlanSupersededParams) error {
 	_, err := q.db.ExecContext(ctx, setConversationTurnPlanSuperseded, arg.Superseded, arg.ID)
 	return err
+}
+
+const setConversationTurnUsageLimitReset = `-- name: SetConversationTurnUsageLimitReset :execrows
+UPDATE conversation_turns
+SET usage_limit_resets_at = ?1
+WHERE id = ?2 AND conversation_id = ?3
+  AND state = 'failed' AND rolled_back_at IS NULL
+  AND usage_limit_resets_at IS NULL
+`
+
+type SetConversationTurnUsageLimitResetParams struct {
+	ResetsAt       sql.NullTime
+	ID             string
+	ConversationID string
+}
+
+func (q *Queries) SetConversationTurnUsageLimitReset(ctx context.Context, arg SetConversationTurnUsageLimitResetParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setConversationTurnUsageLimitReset, arg.ResetsAt, arg.ID, arg.ConversationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setQueuedConversationTurnProviderSwitch = `-- name: SetQueuedConversationTurnProviderSwitch :exec

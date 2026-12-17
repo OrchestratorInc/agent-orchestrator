@@ -67,6 +67,7 @@ import type {
   DataRetentionChange,
   PutAgentProviderConnectionInput,
   PutDataRetentionInput,
+  PutDefaultInterfaceInput,
   RedactedProviderConnection,
   RequestOptions,
   Session,
@@ -193,6 +194,16 @@ export class CloudClient {
    */
   putDataRetention(input: PutDataRetentionInput, options: RequestOptions = {}): Promise<DataRetentionChange> {
     return this.request("/api/cloud/v1/me/data-retention", {
+      method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  /**
+   * Records the caller's current default worker session interface; the workers
+   * their orchestrators spawn start in it.
+   */
+  putDefaultInterface(input: PutDefaultInterfaceInput, options: RequestOptions = {}): Promise<PutDefaultInterfaceInput> {
+    return this.request("/api/cloud/v1/me/default-interface", {
       method: "PUT", body: input, signal: options.signal,
     });
   }

@@ -1142,6 +1142,15 @@ export interface CloudCpSession {
 	deniedCommands: string[];
 	activityState: string;
 	status: string;
+	/**
+	 * The board lane the control plane derived with the shared Kanban reducer,
+	 * the one the local daemon runs. Absent from older control planes and from
+	 * responses that do not read the session's pull requests; the board then
+	 * places the session from `status`.
+	 */
+	kanbanColumn?: string;
+	/** The phrase on the session's card inside `kanbanColumn`, ready to render. */
+	displayStatus?: string;
 	runtimeConnected: boolean;
 	sandboxProvider?: string;
 	desiredState?: string;
@@ -1768,8 +1777,8 @@ export interface CloudCpWorkspaceReviewSearchQuery {
 	query: string;
 	cursor?: string;
 	limit?: number;
-	/** "content" also returns where each file's text matches; a worker that predates it returns paths only. */
-	mode?: "content";
+	/** "path": ranked paths only; an older control plane refuses it (400). */
+	mode?: "content" | "path";
 }
 
 export interface CloudCpWorkspaceReviewSearchResponse {
@@ -2187,6 +2196,11 @@ export interface CloudCpDataRetention {
 	updatedAt: string | null;
 }
 
+/** PUT /me/default-interface: the user's current default worker session interface. */
+export interface CloudCpPutDefaultInterfaceRequest {
+	interfaceMode: CloudCpInterfaceMode;
+}
+
 /** PUT /me/data-retention. */
 export interface CloudCpPutDataRetentionRequest {
 	/** One of `options`, or null to follow the deployment's default again. */
@@ -2373,6 +2387,7 @@ export interface CloudCpPersonalSkillLibrary {
 
 export interface CloudCpChatModelsResponse {
 	modes?: string[];
+	unavailableModels?: CloudCpChatModelsResponse["models"];
 	model?: string;
 	reasoningEffort?: string;
 	models: Array<{

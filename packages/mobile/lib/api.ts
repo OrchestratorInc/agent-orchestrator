@@ -446,6 +446,7 @@ export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
 // outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
 // as a failure.
 export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
+export const SESSION_SWITCH_TIMEOUT_MS = 45_000;
 // A spawn, an orchestrator start, a restore and a resume run the project's
 // Setup inside the request, and the daemon bounds them by Setup's own step
 // limits (30 minutes each by default) on top of a 2-minute base. Hanging up
@@ -1258,6 +1259,7 @@ export type AgentCatalog = {
 };
 
 export type AgentModelInfo = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	isDefault?: boolean;

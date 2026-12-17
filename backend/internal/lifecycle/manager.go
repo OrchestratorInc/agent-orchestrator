@@ -256,6 +256,7 @@ type Manager struct {
 	guard         *sessionguard.Guard
 	notifications notificationSink
 	agentEvents   ports.AgentEvents
+	turnRecorder  TurnRecorder
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
@@ -279,6 +280,9 @@ type Manager struct {
 	// dataDir backs ReconcileSessionOutputType's artifact-dir fallback for
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
+
+	// batch is the PR feedback each session still owes its agent (batch.go).
+	batch batchState
 
 	mu        sync.Mutex
 	window    time.Duration
@@ -615,6 +619,9 @@ func nonInteractiveNativeEntrypoint(entrypoint string) bool {
 // native agent session id carried alongside it. Metadata-only hooks leave the
 // existing activity and first-signal facts untouched.
 func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, s ports.ActivitySignal) error {
+	// Any state change may free the agent for PR feedback it is owed: a
+	// submitted prompt clears a terminal draft, a resumed agent takes what waited.
+	defer m.KickFeedback(id)
 	// Subagent answers, including prompt suggestions, are not root-conversation
 	// facts. Their usage is collected independently from lifecycle metadata.
 	s.SubagentID = strings.TrimSpace(s.SubagentID)
@@ -1244,6 +1251,13 @@ retryProjection:
 	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
 		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited) &&
 		!next.IsTerminated && canAutoArchiveOnPRMerge(next) && m.completionTerminator != nil
+	// Recorded under the lock, so turn starts and ends land in activity-commit order.
+	if m.turnRecorder != nil && prevState != domain.ActivityActive && !prevState.NeedsInput() && next.Activity.State == domain.ActivityActive {
+		m.turnRecorder.TurnStarted(next, now)
+	}
+	if m.turnRecorder != nil && prevState != domain.ActivityIdle && next.Activity.State == domain.ActivityIdle {
+		m.turnRecorder.TurnEnded(next, now)
+	}
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
