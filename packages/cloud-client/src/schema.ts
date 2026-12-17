@@ -5338,6 +5338,7 @@ export interface components {
             /** Format: date-time */
             manualResetsRenewAt?: string;
             activeOrchestrators: number;
+            /** @description Workers billed to the plan that have not ended. allActiveWorkers counts every one, billed or not. */
             activeWorkers: number;
             runningOrchestrators: number;
             runningWorkers: number;

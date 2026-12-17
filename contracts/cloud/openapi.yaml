@@ -10818,6 +10818,7 @@ components:
           type: integer
         activeWorkers:
           type: integer
+          description: Workers billed to the plan that have not ended. allActiveWorkers counts every one, billed or not.
         runningOrchestrators:
           type: integer
         runningWorkers:
