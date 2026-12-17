@@ -3,10 +3,11 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Loader2, LogOut, MoreHorizontal, Plus, Trash2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
-import { agentMcpApi, agentMcpServersQueryKey, useAgentMcpServers, type AgentMcpServer } from "../../../hooks/useAgentMcpServers";
+import { agentMcpApi, agentMcpServersQueryKey, MCP_SERVER_SOURCES, useAgentMcpServers, type AgentMcpServer } from "../../../hooks/useAgentMcpServers";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { aoBridge } from "../../../lib/bridge";
 import { ConfirmDialog } from "../../ConfirmDialog";
+import { EmptyState } from "../../EmptyState";
 import { Button } from "../../ui/button";
 import { Dialog, DialogContent, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogFooterClass, settingsDialogHeaderClass } from "../../ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../ui/dropdown-menu";
@@ -17,12 +18,6 @@ import { ConnectorSignInDialog } from "../ConnectorSignInDialog";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStateText, type HarnessTone } from "./harness-ui";
 
 const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
-
-const SOURCES = [
-	{ source: "user", title: "settings.harness.mcp.yours" },
-	{ source: "plugin", title: "settings.harness.mcp.plugins" },
-	{ source: "claude.ai", title: "settings.harness.mcp.claudeAi" },
-] as const;
 
 const STATES: Record<string, { key: "settings.connectors.status.connected" | "settings.connectors.status.needsSignIn" | "chat.connectors.failed" | "settings.connectors.status.unchecked" | "settings.connectors.status.off"; tone: HarnessTone }> = {
 	connected: { key: "settings.connectors.status.connected", tone: "ok" },
@@ -66,7 +61,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 			<HarnessDetailGroup title={t("settings.harness.mcp.yours")}>
 				<HarnessDetailRow label={servers.error ? <span role="alert" className="text-error">{servers.error.message}</span> : (
 					<span className="flex items-center gap-2 text-settings-muted" role="status">
-						<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+						<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 						{t("settings.harness.mcp.checking", { agent })}
 					</span>
 				)}>
@@ -110,7 +105,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button type="button" variant="quiet" size="icon" className="shrink-0" aria-label={t("settings.connectors.actions", { name: serverLabel(server) })}>
-								{busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <MoreHorizontal className="size-4" aria-hidden="true" />}
+								{busy ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : <MoreHorizontal className="size-icon-md" aria-hidden="true" />}
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-40">
@@ -139,7 +134,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 
 	return (
 		<div className="flex min-w-0 flex-col gap-5 pb-4">
-			{SOURCES.map(({ source, title }) => {
+			{MCP_SERVER_SOURCES.map(({ source, title }) => {
 				const group = servers.data.filter((server) => server.source === source);
 				if (source !== "user" && group.length === 0) return null;
 				return (
@@ -153,7 +148,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 							</Button>
 						) : undefined}
 					>
-						{group.length > 0 ? group.map(row) : <HarnessDetailRow label={<span className="text-settings-muted">{t("settings.harness.mcp.none")}</span>} />}
+						{group.length > 0 ? group.map(row) : <EmptyState className="px-6 py-8" scene="agentServers" size="panel" title={t("settings.harness.mcp.none")} />}
 					</HarnessDetailGroup>
 				);
 			})}
@@ -218,8 +213,7 @@ function AddServerDialog({ agentId, hostId, onClose }: { agentId: AgentId; hostI
 					</div>
 					<div className={settingsDialogFooterClass}>
 						<Button type="button" variant="secondary" disabled={add.isPending} onClick={() => onClose(false)}>{t("confirm.cancel")}</Button>
-						<Button type="submit" variant="primary" disabled={!name.trim() || !target.trim() || add.isPending}>
-							{add.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
+						<Button loading={add.isPending} loadingLabel={t("issueArtifact.adding")} type="submit" variant="primary" disabled={!name.trim() || !target.trim()}>
 							{t("settings.harness.mcp.addConfirm")}
 						</Button>
 					</div>

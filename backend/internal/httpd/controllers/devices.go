@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -44,6 +45,11 @@ type DeviceService interface {
 	// Watch records a viewer on the session's device of platform until the
 	// returned func runs, so a device someone watches is never put to sleep.
 	Watch(id domain.SessionID, platform ports.DevicePlatform) func()
+	// A QR code an Android phone scans to pair over Wireless debugging, and how
+	// pairing with it goes.
+	StartWirelessPairing(ctx context.Context) (devices.WirelessPairing, error)
+	WirelessPairingStatus(id string) (devices.WirelessPairing, bool)
+	CancelWirelessPairing(id string)
 }
 
 // devicePlatform reads an optional platform, writing a 400 when it is neither
@@ -75,6 +81,7 @@ func (c *DevicesController) Register(r chi.Router) {
 	r.Get("/devices", c.status)
 	r.Put("/devices/availability", c.setAvailability)
 	r.Post("/devices/setup", c.setup)
+	c.registerPairing(r)
 	r.Get("/sessions/{sessionId}/device", c.get)
 	r.Post("/sessions/{sessionId}/device/open", c.open)
 	r.Post("/sessions/{sessionId}/device/install", c.install)
@@ -129,6 +136,58 @@ func (c *DevicesController) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, deviceStatusView(status))
+}
+
+// registerPairing adds the routes that pair an Android phone over Wireless
+// debugging.
+func (c *DevicesController) registerPairing(r chi.Router) {
+	r.Post("/devices/wireless-pairings", c.startPairing)
+	r.Get("/devices/wireless-pairings/{pairingId}", c.getPairing)
+	r.Delete("/devices/wireless-pairings/{pairingId}", c.cancelPairing)
+}
+
+func (c *DevicesController) startPairing(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/devices/wireless-pairings")
+		return
+	}
+	pairing, err := c.Svc.StartWirelessPairing(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusCreated, WirelessPairingResponse{Pairing: wirelessPairingView(pairing)})
+}
+
+func (c *DevicesController) getPairing(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/devices/wireless-pairings/{pairingId}")
+		return
+	}
+	pairing, ok := c.Svc.WirelessPairingStatus(chi.URLParam(r, "pairingId"))
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "DEVICE_PAIRING_NOT_FOUND", "No pairing with that id is under way.", nil)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WirelessPairingResponse{Pairing: wirelessPairingView(pairing)})
+}
+
+func (c *DevicesController) cancelPairing(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodDelete, "/api/v1/devices/wireless-pairings/{pairingId}")
+		return
+	}
+	c.Svc.CancelWirelessPairing(chi.URLParam(r, "pairingId"))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func wirelessPairingView(p devices.WirelessPairing) WirelessPairingView {
+	view := WirelessPairingView{ID: p.ID, QR: p.QR, State: string(p.State), Message: p.Message, ExpiresAt: p.ExpiresAt}
+	if p.Device != nil {
+		device := deviceSummaryView(*p.Device)
+		view.Device = &device
+	}
+	return view
 }
 
 // session loads the routed session. Mutations also need a live session and,
@@ -426,6 +485,12 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 			for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Origin", browserCapabilityHeader} {
 				req.Out.Header.Del(name)
 			}
+			// The catalog is cut down on the way back, so the hub must send it
+			// whole and as plain JSON.
+			if tail == devices.HubCatalogRoute {
+				req.Out.Header.Del("If-None-Match")
+				req.Out.Header.Del("Accept-Encoding")
+			}
 			for name, value := range endpoint.Headers {
 				req.Out.Header.Set(name, value)
 			}
@@ -438,6 +503,9 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(tail, "/stream.mjpeg") && res.StatusCode == http.StatusOK && r.URL.Query().Get("repeat") != "0" {
 				res.Body = devices.StillFrameStream(res.Body, 0)
 			}
+			if tail == devices.HubCatalogRoute && res.StatusCode == http.StatusOK {
+				return ownCatalog(res, lease.Device.ID)
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
@@ -445,6 +513,26 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// ownCatalog swaps the hub's catalog of every simulator for one holding only
+// the session's own.
+func ownCatalog(res *http.Response, deviceID string) error {
+	body, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	_ = res.Body.Close()
+	if err != nil {
+		return err
+	}
+	own, err := devices.HubCatalogFor(body, deviceID)
+	if err != nil {
+		return err
+	}
+	res.Body = io.NopCloser(bytes.NewReader(own))
+	res.ContentLength = int64(len(own))
+	res.Header.Set("Content-Length", strconv.Itoa(len(own)))
+	res.Header.Del("ETag")
+	res.Header.Set("Cache-Control", "no-store")
+	return nil
 }
 
 // decodeOptionalJSON accepts an empty body as the zero value.
@@ -480,7 +568,7 @@ func deviceStatusView(s devices.Status) DeviceStatusResponse {
 		Leases:    make([]DeviceLease, 0, len(s.Leases)),
 	}
 	for _, p := range s.Platforms {
-		out.Platforms = append(out.Platforms, DevicePlatformStatus{Platform: string(p.Platform), Available: p.Available, Reason: p.Reason})
+		out.Platforms = append(out.Platforms, DevicePlatformStatus{Platform: string(p.Platform), Available: p.Available, Reason: p.Reason, Phones: p.Phones})
 	}
 	for _, d := range s.Devices {
 		out.Devices = append(out.Devices, deviceSummaryView(d))
@@ -492,7 +580,7 @@ func deviceStatusView(s devices.Status) DeviceStatusResponse {
 }
 
 func deviceSummaryView(d ports.DeviceInfo) DeviceSummary {
-	return DeviceSummary{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version, Booted: d.Booted}
+	return DeviceSummary{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version, Booted: d.Booted, Physical: d.Physical, Problem: string(d.Problem), Wireless: d.Wireless}
 }
 
 func deviceLeaseView(l devices.Lease) DeviceLease {

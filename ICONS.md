@@ -18,12 +18,12 @@ A quiet, warm monoline chrome icon set fitted to Orchestrator's warm charcoal su
 - **Weight:** `strokeWidth="1.35"` across the cropped `17 × 17` viewBox (equivalent to `~1.55` on `20 × 20`). Single-point dots (exclamation, info, list bullets, eyes) use `strokeWidth="2.0–2.2"` on a `0.01–0.02` horizontal stub so they stay crisp at 14px.
 - **Caps & joins:** `strokeLinecap="round"`, `strokeLinejoin="round"`.
 - **Tones:** Monochrome `currentColor` only (`fill="none"`). No inline `<mask>`, `<clipPath>`, `<filter>`, or hardcoded hex colors.
-- **Minimum gaps:** At least `1.2` viewBox units between adjacent strokes so nothing fills in at `14px` (`--size-icon-md`).
+- **Minimum gaps:** At least `1.2` viewBox units between adjacent strokes so nothing fills in at `14px` (`--size-icon-sm`).
 - **Overlapping shapes:** Back silhouettes (e.g. `Artifacts`, `Copy`, `MessagesSquare`) terminate cleanly at the front silhouette's edge rather than drawing through it.
 
 ## Sizes
 
-- Primary chrome display sizes: `14px` (`--size-icon-md`, sidebar nav rows), `15px` (`--size-icon-lg`, titlebar/topbar buttons), and `16px` (`--size-icon-base`, footer and settings nav).
+- Display sizes come from the four-step icon scale only: `12px` (`--size-icon-xs`), `14px` (`--size-icon-sm`, the default for rows, menus and tabs), `16px` (`--size-icon-md`, icon buttons and top bar) and `18px` (`--size-icon-lg`).
 - Gaps and silhouettes are visually verified at `14px` alongside `24–26px` inspection tiles on `#1c1c1a` (dark) surfaces.
 
 ## Decisions

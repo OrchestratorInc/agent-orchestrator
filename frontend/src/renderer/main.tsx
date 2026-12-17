@@ -6,6 +6,8 @@ import { I18nextProvider } from "react-i18next";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { preloadMarkdownFonts } from "./hooks/useMarkdownFontsReady";
+import { installFocusVisibleWithin } from "./lib/focus-visible-within";
+import { installWindowActivityState } from "./lib/window-activity";
 import { queryClient } from "./lib/query-client";
 import { mergeUnreadNotification, unreadNotificationsQueryKey } from "./lib/notifications";
 import { playNotificationSound } from "./lib/notification-sound-player";
@@ -13,7 +15,9 @@ import { createAppRouter } from "./router";
 import { TelemetryBoundary } from "./components/TelemetryBoundary";
 import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
 import { CloudNotificationRuntime } from "./components/CloudNotificationRuntime";
+import { CloudDefaultInterfaceSync } from "./components/CloudDefaultInterfaceSync";
 import { TelemetryIdentityRuntime } from "./components/TelemetryIdentityRuntime";
+import { CloudSignInLinkPrompt } from "./components/CloudSignInLinkPrompt";
 import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHandlers, clearRendererTelemetryQueues, initTelemetry, isDeniedEvent } from "./lib/telemetry";
 import { aoBridge } from "./lib/bridge";
 import { startDaemonFailureTelemetry } from "./lib/daemon-telemetry";
@@ -25,6 +29,7 @@ import { discardUiUsage, startUiUsageTelemetry } from "./lib/ui-usage-telemetry"
 import { appI18n } from "./i18n";
 import { useLocaleStore } from "./stores/locale-store";
 import { useSoundNotificationsStore } from "./stores/sound-notifications-store";
+import { useNotificationPreferencesStore } from "./stores/notification-preferences-store";
 import { useTelemetryPolicyStore } from "./stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "./stores/analytics-opt-out-store";
 
@@ -32,6 +37,8 @@ import { useAnalyticsOptOutStore } from "./stores/analytics-opt-out-store";
 // render used to fire before TelemetryBoundary's effect bound these. Captures
 // made before the consent policy arrives are held by preload.
 bindRendererErrorHandlers();
+installFocusVisibleWithin();
+installWindowActivityState();
 void preloadMarkdownFonts();
 const router = createAppRouter(queryClient);
 
@@ -138,6 +145,8 @@ async function renderApp(): Promise<void> {
 	// The sound-notifications toggle only needs to be right by the time
 	// Settings renders, so it loads in the background rather than blocking mount.
 	void useSoundNotificationsStore.getState().load();
+	// Read early: the bell and OS alerts follow these from the first notification.
+	void useNotificationPreferencesStore.getState().load();
 	// Do not wrap the desktop root in StrictMode. React 19 enables per-component
 	// performance tracking for that tree in development, which made common route
 	// switches and drag updates spend hundreds of milliseconds recording timings.
@@ -147,7 +156,9 @@ async function renderApp(): Promise<void> {
 				<QueryClientProvider client={queryClient}>
 					<CloudNotificationRuntime />
 					<TelemetryIdentityRuntime />
+					<CloudDefaultInterfaceSync />
 					<RouterProvider router={router} />
+					<CloudSignInLinkPrompt />
 					<CloudOnboardingGate />
 				</QueryClientProvider>
 			</TelemetryBoundary>

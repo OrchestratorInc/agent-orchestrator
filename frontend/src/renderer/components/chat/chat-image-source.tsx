@@ -8,7 +8,9 @@
 
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
-import { isAbsoluteMarkdownAssetSrc, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
+import { isAbsoluteMarkdownAssetSrc, resolveMarkdownAssetPath, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
+import { attachmentURL } from "./messageAttachments";
+import type { ArtifactRow } from "../../lib/artifacts";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
 
 type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded: boolean; cloud?: WorkspaceSession["cloud"] };
@@ -32,6 +34,12 @@ export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = 
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
 }
 
+export function ChatImageSessionScope({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
+	const source = useContext(ChatImageSourceContext);
+	const value = useMemo(() => (source && sessionId ? { ...source, sessionId, artifacts: undefined, artifactsLoaded: false, cloud: undefined } : source), [source, sessionId]);
+	return value ? <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider> : children;
+}
+
 /** Whether the open chat's session artifact list has been read, even if it holds nothing. */
 export function useChatArtifactsLoaded(): boolean {
 	return useContext(ChatImageSourceContext)?.artifactsLoaded ?? false;
@@ -43,6 +51,16 @@ export function useChatImageSrc(src: string | undefined): string | undefined {
 	if (!source) return src;
 	if (source.remoteHost && !source.baseUrl && src && !isAbsoluteMarkdownAssetSrc(src)) return undefined;
 	return resolveMarkdownImageSrc(source.sessionId, "", src, source.version, source.baseUrl);
+}
+
+/** Resolve a workspace-relative video source through the Range-capable preview file route. */
+export function useChatWorkspaceVideoSrc(src: string | undefined): string | undefined {
+	const source = useContext(ChatImageSourceContext);
+	if (!source || !src || isAbsoluteMarkdownAssetSrc(src)) return undefined;
+	if (source.remoteHost && !source.baseUrl) return undefined;
+	const assetPath = resolveMarkdownAssetPath("", src);
+	if (!assetPath) return undefined;
+	return attachmentURL(source.baseUrl ?? "", source.sessionId, assetPath);
 }
 
 /** The session of the open chat, or undefined outside one. */
@@ -90,4 +108,14 @@ export function useChatArtifactLinks(path: string | undefined): { sessionId: str
 	const artifact = path === undefined ? undefined : findChatArtifact(source?.artifacts, path);
 	if (!source || !artifact) return undefined;
 	return { sessionId: source.sessionId, hostId: source.hostId, path: artifact.path };
+}
+
+/** The chat's listed artifact a card names, as the row a drag onto a chat attaches; undefined when not listed. */
+export function useChatArtifactRow(path: string | undefined): ArtifactRow | undefined {
+	const source = useContext(ChatImageSourceContext);
+	return useMemo(() => {
+		const artifact = path === undefined ? undefined : findChatArtifact(source?.artifacts, path);
+		if (!source || !artifact) return undefined;
+		return { ...artifact, sessionId: source.sessionId, sessionTitle: "", cloud: source.cloud, hostId: source.hostId };
+	}, [source, path]);
 }

@@ -1,6 +1,7 @@
 import { beforeEach, expect } from "vitest";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
+import { setLoadingDelayForTest } from "../lib/loading-delay";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
@@ -10,31 +11,73 @@ beforeEach(() => resetAgentLoginLifecycle());
 // tests see the control copy unless one pins another bucket.
 beforeEach(() => resetTileCopyBucketForTest(99));
 
+beforeEach(() => setLoadingDelayForTest(0));
+
 // Guard: Node-environment tests have no DOM, so skip loading jest-dom,
 // i18n catalogs, and DOM stubs unless a window exists.
 if (typeof window !== "undefined") {
 	const [
 		,
 		jestDomMatchersModule,
-		{ appI18n },
-		{ appCatalogs },
+		{ appI18n, APP_LOCALES },
 		{ coerceUiSettings, DEFAULT_UI_SETTINGS },
 		{ appShortcutBus },
+		nodeFs,
+		nodePath,
 	] = await Promise.all([
 		import("@testing-library/jest-dom/vitest"),
 		import("@testing-library/jest-dom/matchers"),
 		import("../i18n"),
-		import("../i18n/all-messages"),
 		import("../../shared/ui-locale"),
 		import("./app-shortcut-bus"),
+		import("node:fs"),
+		import("node:path"),
 	]);
 
-	// The app loads non-English catalogs on demand. Component tests read other
-	// locales synchronously (getFixedT, t after changeLanguage), so give the shared
-	// instance every catalog up front. instance.test.ts covers the lazy path.
-	for (const [locale, catalog] of Object.entries(appCatalogs)) {
-		appI18n.addResourceBundle(locale, "translation", catalog, true, true);
-	}
+	// The app loads non-English catalogs on demand. Component tests occasionally
+	// read other locales synchronously (getFixedT, t after changeLanguage), so
+	// load a non-English catalog synchronously on first request instead of
+	// parsing all 9 non-English JSON bundles (~4.8 MB) on every jsdom test file.
+	const knownLocales = new Set<string>(APP_LOCALES);
+	const i18nDir = nodePath.resolve(import.meta.dirname, "../i18n");
+	const ensureLocaleLoaded = (lng: unknown): void => {
+		const list = typeof lng === "string" ? [lng] : Array.isArray(lng) ? lng : [];
+		for (const code of list) {
+			if (typeof code !== "string" || code === "en" || !knownLocales.has(code)) continue;
+			if (appI18n.hasResourceBundle(code, "translation")) continue;
+			const catalogPath = nodePath.join(i18nDir, `${code}.json`);
+			if (!nodeFs.existsSync(catalogPath)) continue;
+			const catalog = JSON.parse(nodeFs.readFileSync(catalogPath, "utf8")) as Record<string, string | string[]>;
+			appI18n.addResourceBundle(code, "translation", catalog, true, true);
+		}
+	};
+
+	const origChangeLanguage = appI18n.changeLanguage.bind(appI18n);
+	appI18n.changeLanguage = ((lng?: string, callback?: Parameters<typeof origChangeLanguage>[1]) => {
+		ensureLocaleLoaded(lng);
+		return origChangeLanguage(lng, callback);
+	}) as typeof appI18n.changeLanguage;
+
+	const origGetFixedT = appI18n.getFixedT.bind(appI18n) as (...args: unknown[]) => unknown;
+	appI18n.getFixedT = ((...args: unknown[]) => {
+		ensureLocaleLoaded(args[0]);
+		return origGetFixedT(...args);
+	}) as typeof appI18n.getFixedT;
+
+	const origT = appI18n.t.bind(appI18n) as unknown as (...args: unknown[]) => unknown;
+	appI18n.t = ((...args: unknown[]) => {
+		const opts = args[1];
+		if (opts && typeof opts === "object" && "lng" in opts) {
+			ensureLocaleLoaded((opts as { lng?: unknown }).lng);
+		}
+		return origT(...args);
+	}) as unknown as typeof appI18n.t;
+
+	const origGetResourceBundle = appI18n.getResourceBundle.bind(appI18n);
+	appI18n.getResourceBundle = ((lng: string, ns: string) => {
+		ensureLocaleLoaded(lng);
+		return origGetResourceBundle(lng, ns);
+	}) as typeof appI18n.getResourceBundle;
 
 	// Vitest 4 can load the convenience entry against a different matcher
 	// instance. Register the matchers on the active test runtime as well.
@@ -140,10 +183,9 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
-	// Interface v2 is on by default. Existing tests expect the classic UI unless
-	// they opt in, so start with it off; a test that wants it sets
-	// `newDesktopUi: true` on the store (or clears localStorage before booting).
-	localStorageStub.setItem("ao.newDesktopUi", "false");
+	// Modular sidebar is on by default in Developer mode. Existing tests expect the
+	// classic right sidebar unless they set `modularSidebar: true` on the store.
+	localStorageStub.setItem("ao.modularSidebar", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
@@ -237,6 +279,8 @@ if (typeof window !== "undefined") {
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => true,
+			onFocused: () => () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -244,7 +288,6 @@ if (typeof window !== "undefined") {
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
-			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -327,6 +370,10 @@ if (typeof window !== "undefined") {
 			openArtifactInBrowser: async () => undefined,
 			copyWorkspacePath: async () => undefined,
 		},
+		localFile: {
+			inspect: async () => { throw new Error("That file no longer exists."); },
+			openInDefaultApp: async () => ({ outcome: "opened" as const }),
+		},
 		telemetry: {
 			getBootstrap: async () => null,
 			getAnalyticsOptOut: async () => false,
@@ -342,6 +389,7 @@ if (typeof window !== "undefined") {
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			claimWebDownload: async () => null,
 			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
@@ -435,6 +483,7 @@ if (typeof window !== "undefined") {
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),
 			selectTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			closeTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
+			detachAgentTabs: async (viewId: string) => ({ viewId, activeTabId: "", tabs: [] }),
 			muteTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			openTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
 			getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
@@ -495,6 +544,7 @@ if (typeof window !== "undefined") {
 			usage: async () => ({ sessions: [] }),
 			delete: async () => ({}),
 			setDefault: async () => undefined,
+			hasSiteData: async () => true,
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
@@ -517,6 +567,7 @@ if (typeof window !== "undefined") {
 			onOpenSession: () => () => undefined,
 		},
 		appState: {
+			firstRunLaunch: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -581,8 +632,11 @@ if (typeof window !== "undefined") {
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			computerName: async () => "Test computer",
-			setComputerUseTarget: async () => ({}),
+			setLend: async () => undefined,
+			startMove: async () => ({ ok: false, status: 501, body: {} }),
+			onLendChanged: () => () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+			previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
@@ -603,6 +657,9 @@ if (typeof window !== "undefined") {
 				throw new Error("not available in tests");
 			},
 			onSessionChanged: () => () => undefined,
+			onSignInState: () => () => undefined,
+			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+			setSignInLinkPromptOpen: () => undefined,
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,
@@ -610,6 +667,10 @@ if (typeof window !== "undefined") {
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "not available in tests" }),
 			previewFolderUpload: async () => ({ status: "ok", source: "import", leftOut: [] }),
+			prepareBrowserSignins: async () => ({ token: "test", sites: [], warnings: [] }),
+			sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+			discardBrowserSignins: async () => undefined,
+			clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

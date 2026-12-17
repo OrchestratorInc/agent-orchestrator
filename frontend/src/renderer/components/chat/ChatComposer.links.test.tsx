@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writeChatComposerText } from "../../lib/chat-drafts";
 import { aoBridge } from "../../lib/bridge";
+import { composerReferenceTargetFor } from "../../lib/composer-drop-targets";
 import { useUiStore } from "../../stores/ui-store";
 import { lexicalEditorText, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { AppBrowserLinkContext } from "../AppLink";
@@ -258,5 +259,34 @@ describe("composer inline links", () => {
 			expect(links.map((link) => link.getAttribute("href"))).toEqual(["https://outside.example"]);
 		});
 		expect(lexicalEditorText(restored.field)).toBe(text);
+	});
+});
+
+describe("composer references dragged onto its chat", () => {
+	// jsdom lays nothing out; a shown composer has a client rect.
+	beforeEach(() => {
+		vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+		return () => vi.restoreAllMocks();
+	});
+
+	it("puts a dropped pull request in the draft as its chip", async () => {
+		const url = "https://github.com/OrchestratorInc/agent-orchestrator/pull/42";
+		const { field } = renderComposer();
+		const target = composerReferenceTargetFor(field, { kind: "link", href: url });
+		expect(target).toBeDefined();
+		act(() => target?.addReference?.({ kind: "link", href: url }));
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')?.getAttribute("href")).toBe(url));
+	});
+
+	it("puts a dropped session in the draft as its session chip", async () => {
+		const reference = { kind: "session", href: "ao://sessions/proj/other", title: "Fix the login", provider: "codex" } as const;
+		const { field } = renderComposer({ draftSessionId: "mine" });
+		act(() => composerReferenceTargetFor(field, reference)?.addReference?.(reference));
+		await waitFor(() => expect(field.querySelector('[data-composer-token="session"]')?.textContent).toContain("Fix the login"));
+	});
+
+	it("does not take its own session", () => {
+		const { field } = renderComposer({ draftSessionId: "mine" });
+		expect(composerReferenceTargetFor(field, { kind: "session", href: "ao://sessions/proj/mine", title: "Me", provider: "codex" })).toBeUndefined();
 	});
 });

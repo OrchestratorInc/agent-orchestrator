@@ -1,12 +1,12 @@
 package domain
 
 import (
-	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // RepositoryIdentity identifies a provider repository, including its entire namespace.
@@ -117,14 +117,14 @@ func (c ProjectConfig) ValidateCanonicalRepository(origin string) error {
 	upstream, err := ParseRepositoryIdentity(c.CanonicalRepoURL)
 	canonicalURL, urlErr := url.Parse(c.CanonicalRepoURL)
 	if err != nil || urlErr != nil || canonicalURL.Scheme != "https" || canonicalURL.User != nil {
-		return fmt.Errorf("canonicalRepoURL: use an HTTPS repository URL without credentials, query, or fragment")
+		return errors.Errorf("canonicalRepoURL: use an HTTPS repository URL without credentials, query, or fragment")
 	}
 	checkout, err := ParseRepositoryIdentity(origin)
 	if err != nil {
-		return fmt.Errorf("canonicalRepoURL: project must have a valid checkout origin repository")
+		return errors.Errorf("canonicalRepoURL: project must have a valid checkout origin repository")
 	}
 	if upstream.Provider != checkout.Provider || upstream.Host != checkout.Host {
-		return fmt.Errorf("canonicalRepoURL: upstream must use the checkout origin's provider and host (%s)", checkout.Host)
+		return errors.Errorf("canonicalRepoURL: upstream must use the checkout origin's provider and host (%s)", checkout.Host)
 	}
 	return nil
 }

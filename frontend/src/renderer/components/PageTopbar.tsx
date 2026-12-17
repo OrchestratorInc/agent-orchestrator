@@ -5,7 +5,6 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { cn } from "../lib/utils";
 import { NotificationCenter } from "./NotificationCenter";
 import { useSidebarChromeClearanceRef } from "../hooks/useSidebarChromeGeometry";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 
 /**
@@ -38,9 +37,19 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 		const surface = surfaceRef.current;
 		const controls = actionsHost?.parentElement;
 		if (!surface || !controls) return;
-		const measure = () => surface.style.setProperty("--topbar-trailing-width", `${controls.getBoundingClientRect().width}px`);
-		measure();
-		const observer = new ResizeObserver(measure);
+		let lastWidth = -1;
+		const applyWidth = (width: number) => {
+			const rounded = Math.round(width * 2) / 2;
+			if (rounded === lastWidth) return;
+			lastWidth = rounded;
+			surface.style.setProperty("--topbar-trailing-width", `${rounded}px`);
+		};
+		applyWidth(controls.getBoundingClientRect().width);
+		const observer = new ResizeObserver((entries) => {
+			const entry = entries[0];
+			const width = entry?.borderBoxSize?.[0]?.inlineSize ?? controls.getBoundingClientRect().width;
+			applyWidth(width);
+		});
 		observer.observe(controls);
 		return () => {
 			observer.disconnect();
@@ -101,10 +110,9 @@ export function PageTopbar({
 	actions?: ReactNode;
 }) {
 	const paddingLeft = usePageTopbarPaddingLeft();
-	// Interface v2 on macOS: the sidebar's live width, so the title's clearance
+	// On macOS, the sidebar's live width, so the title's clearance
 	// (styles.css) follows the sidebar's animation instead of switching at once.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
-	const clearanceRef = useSidebarChromeClearanceRef<HTMLElement>(isMacPlatform() && newDesktopUi);
+	const clearanceRef = useSidebarChromeClearanceRef<HTMLElement>(isMacPlatform());
 	return (
 		<PageTopbarFrame
 			ref={clearanceRef}

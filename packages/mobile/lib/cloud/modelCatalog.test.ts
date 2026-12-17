@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudError } from "./errors";
 import { forgetCloudAccountCaches } from "./accountCaches";
-import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, MAX_STARTING_WAIT_MS, modelsRetryDelay, readSessionCatalog, releaseCatalogRefreshMs, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
+import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, MAX_STARTING_WAIT_MS, modelsRetryDelay, readSessionCatalog, releaseCatalogRefreshMs, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 
 const error = (code: string) => new CloudError("failed", { status: 503, code });
 
@@ -18,9 +18,9 @@ describe("cloud model catalogs", () => {
 	});
 
 	it("keeps a worker's answer for that worker only", () => {
-		rememberSessionCatalog(sessionCatalogKey("o1", "s1", 2), { models: [] });
-		expect(cachedSessionCatalog(sessionCatalogKey("o1", "s1", 2))).toEqual({ models: [] });
-		expect(cachedSessionCatalog(sessionCatalogKey("o1", "s1", 3))).toBeUndefined();
+		rememberSessionCatalog(sessionCatalogKey("o1", "s1", 2, "codex"), { models: [] });
+		expect(cachedSessionCatalog(sessionCatalogKey("o1", "s1", 2, "codex"))).toEqual({ models: [] });
+		expect(cachedSessionCatalog(sessionCatalogKey("o1", "s1", 3, "codex"))).toBeUndefined();
 	});
 
 	it("asks a connecting worker again quickly, and gives up on what will not clear", () => {
@@ -113,18 +113,33 @@ describe("a release catalog", () => {
 	it("is read again on desktop's schedule: 15s, doubling, at most five minutes", () => {
 		expect([1, 2, 3, 4, 5, 6, 9].map(releaseCatalogRefreshMs)).toEqual([15_000, 30_000, 60_000, 120_000, 240_000, 300_000, 300_000]);
 	});
+
+	it("fences an in-flight read when invalidated so an older answer never overwrites the cache", async () => {
+		let answerStale!: (value: unknown) => void;
+		const listAgentModels = vi.fn()
+			.mockImplementationOnce(() => new Promise((resolve) => { answerStale = resolve; }))
+			.mockResolvedValueOnce(account);
+		const client = { listAgentModels } as never;
+		const stale = agentModelCatalog(client, "i1", "agy");
+		invalidateAgentCatalog("i1", "agy");
+		await expect(agentModelCatalog(client, "i1", "agy")).resolves.toBe(account);
+		expect(listAgentModels).toHaveBeenCalledTimes(2);
+		answerStale(release);
+		await stale;
+		expect(cachedAgentCatalog("i1", "agy")).toBe(account);
+	});
 });
 
 describe("on an account change", () => {
 	it("forgets every catalog, and drops an answer to a request made before it", async () => {
 		const codex = { models: [{ id: "gpt-5.5", displayName: "GPT-5.5", default: true }] };
 		await agentModelCatalog({ listAgentModels: vi.fn(async () => codex) } as never, "a1", "codex");
-		rememberSessionCatalog(sessionCatalogKey("a1", "s1", 1), codex);
+		rememberSessionCatalog(sessionCatalogKey("a1", "s1", 1, "codex"), codex);
 		let answer!: (value: unknown) => void;
 		const late = agentModelCatalog({ listAgentModels: () => new Promise((resolve) => { answer = resolve; }) } as never, "a1", "claude-code");
 		forgetCloudAccountCaches();
 		expect(cachedAgentCatalog("a1", "codex")).toBeUndefined();
-		expect(cachedSessionCatalog(sessionCatalogKey("a1", "s1", 1))).toBeUndefined();
+		expect(cachedSessionCatalog(sessionCatalogKey("a1", "s1", 1, "codex"))).toBeUndefined();
 		answer(codex);
 		await late;
 		expect(cachedAgentCatalog("a1", "claude-code")).toBeUndefined();
@@ -133,9 +148,9 @@ describe("on an account change", () => {
 	it("drops a session's list asked for before the account changed", () => {
 		const asked = catalogAccount();
 		forgetCloudAccountCaches();
-		rememberSessionCatalog(sessionCatalogKey("a2", "s1", 1), { models: [] }, asked);
-		expect(cachedSessionCatalog(sessionCatalogKey("a2", "s1", 1))).toBeUndefined();
-		rememberSessionCatalog(sessionCatalogKey("a2", "s1", 1), { models: [] }, catalogAccount());
-		expect(cachedSessionCatalog(sessionCatalogKey("a2", "s1", 1))).toBeDefined();
+		rememberSessionCatalog(sessionCatalogKey("a2", "s1", 1, "codex"), { models: [] }, asked);
+		expect(cachedSessionCatalog(sessionCatalogKey("a2", "s1", 1, "codex"))).toBeUndefined();
+		rememberSessionCatalog(sessionCatalogKey("a2", "s1", 1, "codex"), { models: [] }, catalogAccount());
+		expect(cachedSessionCatalog(sessionCatalogKey("a2", "s1", 1, "codex"))).toBeDefined();
 	});
 });

@@ -4,8 +4,6 @@ package hermesacp
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -16,6 +14,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -250,7 +249,7 @@ func versionProbe(ctx context.Context, bin string) error {
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("hermes acp --version: %w", err)
+		return errors.Errorf("hermes acp --version: %w", err)
 	}
 	if strings.TrimSpace(string(out)) == "" {
 		return errors.New("hermes acp --version printed no version")

@@ -1,16 +1,24 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
 type hibernationSettingsService struct {
@@ -81,6 +89,106 @@ func TestSettingsSkillSharingRequiresBoolean(t *testing.T) {
 		if code := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.sharing != enabled {
 			t.Fatalf("enabled=%v status=%d stored=%v", enabled, code, svc.sharing)
 		}
+	}
+}
+
+func (s *skillSharingSettingsService) Get(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{SkillSharing: s.sharing}, nil
+}
+
+func TestLocalSkillsListWhatTheyPackAndKeepUnreadableOnes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	skills := filepath.Join(home, ".claude", "skills")
+	for folder, doc := range map[string]string{
+		"deploy": "---\nname: deploy\ndescription: Deploys.\n---\nRun it.\n",
+		"broken": "no frontmatter",
+	} {
+		if err := os.MkdirAll(filepath.Join(skills, folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skills, folder, "SKILL.md"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(skills, "deploy", ".env"), []byte("TOKEN=x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked := runtime.GOOS != "windows"
+	if linked {
+		plugin := filepath.Join(home, ".claude", "plugins", "cache", "aws", "skills", "aws-cdk")
+		for path, body := range map[string]string{
+			filepath.Join(plugin, "SKILL.md"):                             "---\nname: aws-cdk\ndescription: CDK.\n---\nSee references/cdk.md.\n",
+			filepath.Join(plugin, "references", "cdk.md"):                 "cdk",
+			filepath.Join(home, ".codex", "skills", "locked", "SKILL.md"): "---\nname: locked\ndescription: Locked.\n---\nRun it.\n",
+			filepath.Join(home, ".codex", "skills", "locked", "run.sh"):   "#!/bin/sh\n",
+		} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(home, ".agents", "skills"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(plugin, filepath.Join(home, ".agents", "skills", "aws-cdk")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join("..", "..", ".agents", "skills", "aws-cdk"), filepath.Join(skills, "aws-cdk")); err != nil {
+			t.Fatal(err)
+		}
+		if os.Geteuid() != 0 {
+			if err := os.Chmod(filepath.Join(home, ".codex", "skills", "locked", "run.sh"), 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	router := chi.NewRouter()
+	(&SettingsController{Svc: &skillSharingSettingsService{}, DataDir: t.TempDir()}).Register(router)
+	get := func(target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		return w
+	}
+	var list LocalSkillsResponse
+	w := get("/settings/cloud-skills/local")
+	if json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Device) != 32 || strings.Contains(w.Body.String(), home) {
+		t.Fatalf("list = %s", w.Body.String())
+	}
+	files, hashes := map[string]int{}, map[string]string{}
+	for _, skill := range list.Skills {
+		files[skill.Folder], hashes[skill.Folder] = skill.Files, skill.Hash
+	}
+	reasons := map[string]string{}
+	for _, skill := range list.Unreadable {
+		reasons[skill.Folder] = skill.Reason
+	}
+	if files["deploy"] != 1 || reasons["broken"] == "" {
+		t.Fatalf("skills = %v, unreadable = %v", files, reasons)
+	}
+	if linked && files["aws-cdk"] != 2 {
+		t.Fatalf("a skill linked in from a plugin folder: skills = %v, unreadable = %v", files, reasons)
+	}
+	if linked && os.Geteuid() != 0 && reasons["locked"] != "run.sh: permission denied" {
+		t.Fatalf("locked reason = %q, want the file and why", reasons["locked"])
+	}
+	var again LocalSkillsResponse
+	if w := get("/settings/cloud-skills/local"); json.Unmarshal(w.Body.Bytes(), &again) != nil || again.Device != list.Device {
+		t.Fatalf("device changed: %s", w.Body.String())
+	}
+	w = get("/settings/cloud-skills/local/deploy/bundle")
+	info, err := skillbridge.ReadBundle(bytes.NewReader(w.Body.Bytes()), skillbridge.BundleLimits)
+	if w.Code != http.StatusOK || err != nil || info.Hash != hashes["deploy"] || w.Header().Get(localSkillHashHeader) != info.Hash {
+		t.Fatalf("bundle = %d %v %+v", w.Code, err, info)
+	}
+	if !slices.Contains(w.Header().Values("Access-Control-Expose-Headers"), localSkillHashHeader) {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want the renderer allowed to read the hash", w.Header().Values("Access-Control-Expose-Headers"))
+	}
+	if w := get("/settings/cloud-skills/local/broken/bundle"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), home) {
+		t.Fatalf("broken bundle = %d %s", w.Code, w.Body.String())
 	}
 }
 

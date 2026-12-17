@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -23,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -146,6 +146,14 @@ type conversation struct {
 	announcedChanged chan struct{}
 	restoredRuns     []string
 
+	// rollback is the binding's way to discard history, with the launch it
+	// needs to find the agent's copy of the conversation. See rollback.go.
+	rollback       *Rollback
+	rollbackLaunch LaunchConfig
+	// openedWith is how the live session was opened, to reopen it after a
+	// rollback. Guarded by mu.
+	openedWith *sessionParams
+
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
 	handshake       acpsdk.InitializeResponse
@@ -254,6 +262,10 @@ type conversation struct {
 	thoughtSegment     int
 	openUnnamedMessage string
 	openUnnamedThought string
+	// textStreams holds the item each stream is writing; settledText holds items
+	// completed early, which settleOpenItems must not complete again.
+	textStreams map[string]*textStream
+	settledText map[textItem]bool
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.
 	turnCtx context.Context
@@ -294,6 +306,9 @@ type conversation struct {
 	// The agent lists model among its own config options, as well as the older model list.
 	modelConfigOption  bool
 	legacyMode         bool
+	fixedAgentMode     bool
+	emptyTurnNotice    string
+	turnHadOutput      bool
 	liveState          *persistenthost.ACPState
 	hasDurableTurns    bool
 	detaching          bool
@@ -314,6 +329,10 @@ type conversation struct {
 	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
+	nativeTasksUnsupported       atomic.Bool
+	backgroundWatching           atomic.Bool
+	awaitingNativeTasks          atomic.Bool
+	backgroundChanged            func()
 	// compactionMessage: see Config.CompactionMessage.
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
@@ -662,10 +681,10 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	durableBusy := strings.TrimSpace(providerTurnID) != ""
 	switch {
 	case c.liveState.ActivePrompt && !durableBusy:
-		return fmt.Errorf("%w: ACP host has an active prompt but no durable running turn",
+		return errors.Errorf("%w: ACP host has an active prompt but no durable running turn",
 			ports.ErrChatRecoveryInconclusive)
 	case durableBusy && !c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "":
-		return fmt.Errorf("%w: durable turn %q is running but the ACP host is idle",
+		return errors.Errorf("%w: durable turn %q is running but the ACP host is idle",
 			ports.ErrChatRecoveryInconclusive, providerTurnID)
 	case c.liveState.PendingResultEventID != "" && !durableBusy:
 		// The old controller committed the terminal event but died before its ACK.
@@ -678,12 +697,13 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 		if err := c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
 			"eventId": c.liveState.PendingResultEventID,
 		}); err != nil {
-			return fmt.Errorf("acknowledge committed persistent ACP result: %w", err)
+			return errors.Errorf("acknowledge committed persistent ACP result: %w", err)
 		}
 	}
 	c.mu.Lock()
 	if durableBusy {
 		c.activeTurn = providerTurnID
+		c.turnHadOutput = false
 		if c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && !c.liveState.ActiveCompaction {
 			// The host still runs the turn's prompt, so a steer prompt can join
 			// it. Its answers reach this attachment as the host's notifications.
@@ -726,6 +746,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.mu.Unlock()
 	if busy {
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
+	}
+	if err := c.unsettledRollback(); err != nil {
+		return ports.ChatTurnRef{}, err
 	}
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
@@ -770,7 +793,7 @@ func (c *conversation) checkModelSwitch(ctx context.Context, model string) error
 	}
 	if c.validateModel != nil {
 		if err := c.validateModel(ctx, model); err != nil {
-			return fmt.Errorf("%w: %w", ports.ErrChatConfigOptionInvalid, err)
+			return errors.Errorf("%w: %w", ports.ErrChatConfigOptionInvalid, err)
 		}
 	}
 	return c.checkOptionalModelOffered(model)
@@ -806,7 +829,7 @@ func (c *conversation) checkOptionalModelOffered(model string) error {
 		}
 		// A new chat on this model would not run it either: the agent keeps its
 		// own model there too, so the message points only at the models it lists.
-		return fmt.Errorf("%w: this chat can't switch to %q because its agent doesn't offer that model; pick one it lists",
+		return errors.Errorf("%w: this chat can't switch to %q because its agent doesn't offer that model; pick one it lists",
 			ports.ErrChatConfigOptionInvalid, model)
 	}
 	return nil
@@ -886,7 +909,15 @@ func (c *conversation) expandModelVariant(options []SessionOption) []SessionOpti
 			if offered, _ := c.configOptionOffers("model", base); offered {
 				options[i].Value = base
 				options[i].Name = ""
-				options = append(options, c.variantOptionFor(variant))
+				// A required explicit option for the same control outranks the suffix;
+				// an optional one may be rejected, so the suffix stays as the fallback.
+				variant = c.variantOptionFor(variant)
+				explicit := slices.ContainsFunc(options, func(o SessionOption) bool {
+					return o.ID == variant.ID && o.Value != "" && !o.Optional
+				})
+				if !explicit {
+					options = append(options, variant)
+				}
 			}
 		}
 		break
@@ -997,13 +1028,13 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				}
 			}
 			if !ok && !modelOptional {
-				return fmt.Errorf("%w: ACP session model does not offer %q", ports.ErrChatConfigOptionInvalid, model)
+				return errors.Errorf("%w: ACP session model does not offer %q", ports.ErrChatConfigOptionInvalid, model)
 			}
 			model, modelSkipped = resolved, !ok
 			break
 		}
 		if !modelOptionFound {
-			return fmt.Errorf("%w: ACP session does not advertise a model option", ports.ErrChatConfigOptionInvalid)
+			return errors.Errorf("%w: ACP session does not advertise a model option", ports.ErrChatConfigOptionInvalid)
 		}
 		switch {
 		case modelSkipped:
@@ -1013,9 +1044,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		default:
 			if err := c.legacyWire.setModel(ctx, sessionID, model); err != nil {
 				if isACPMethodNotFound(err) {
-					return fmt.Errorf("%w: session/set_model %q", ErrACPSetterUnsupported, model)
+					return errors.Errorf("%w: session/set_model %q", ErrACPSetterUnsupported, model)
 				}
-				return fmt.Errorf("set ACP session model %q: %w", model, err)
+				return errors.Errorf("set ACP session model %q: %w", model, err)
 			}
 			catalogStale = true
 			c.applyAcceptedConfigOption("model", ports.ChatConfigOptionValue{Select: model})
@@ -1092,9 +1123,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
 			}); err != nil {
 				if isACPMethodNotFound(err) {
-					return fmt.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 				}
-				return fmt.Errorf("set ACP session mode %q: %w", mode, err)
+				return errors.Errorf("set ACP session mode %q: %w", mode, err)
 			}
 		}
 	}
@@ -1147,11 +1178,11 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 		// it, which would leave the user believing a choice took effect.
 		offered, known := c.configOptionOffers(option.ID, option.Value)
 		if !known {
-			return fmt.Errorf("%w: ACP session does not advertise option %q",
+			return errors.Errorf("%w: ACP session does not advertise option %q",
 				ports.ErrChatConfigOptionInvalid, option.ID)
 		}
 		if !offered {
-			return fmt.Errorf("%w: ACP session option %q does not offer %q",
+			return errors.Errorf("%w: ACP session option %q does not offer %q",
 				ports.ErrChatConfigOptionInvalid, option.ID, option.Value)
 		}
 	}
@@ -1169,9 +1200,9 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 			return nil
 		}
 		if isACPMethodNotFound(err) {
-			return fmt.Errorf("%w: session/set_config_option %q", ErrACPSetterUnsupported, option.ID)
+			return errors.Errorf("%w: session/set_config_option %q", ErrACPSetterUnsupported, option.ID)
 		}
-		return fmt.Errorf("set ACP session option %q: %w", option.ID, err)
+		return errors.Errorf("set ACP session option %q: %w", option.ID, err)
 	}
 	if len(resp.ConfigOptions) == 0 {
 		c.applyAcceptedConfigOption(option.ID, ports.ChatConfigOptionValue{Select: option.Value})
@@ -1212,6 +1243,7 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 	// so far stays its own, and the turn's output starts fresh items.
 	turn.endedCycle = c.detachProviderCycleLocked()
 	c.activeTurn = turn.id
+	c.turnHadOutput = false
 	c.turnModelID = turn.id
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.settlingTurn = ""
@@ -1349,7 +1381,7 @@ func (c *conversation) finishPrompt(
 			// bring the session back, and reading the turn as interrupted would
 			// leave the dead provider attached.
 			state = domain.TurnStateFailed
-			turnErr = c.markSessionLost(fmt.Errorf("ACP session/prompt: %w", err))
+			turnErr = c.markSessionLost(errors.Errorf("ACP session/prompt: %w", err))
 			sessionLost = true
 		} else if interruptedLocally || errors.Is(err, context.Canceled) || isACPRequestCancelled(err) {
 			state = domain.TurnStateInterrupted
@@ -1401,6 +1433,19 @@ func (c *conversation) finishPrompt(
 			}})
 		}
 	}
+	c.mu.Lock()
+	emptyTurn := c.emptyTurnNotice != "" && !c.turnHadOutput && !isCompaction &&
+		state == domain.TurnStateCompleted && turnErr == nil && !interruptedLocally
+	c.mu.Unlock()
+	if emptyTurn {
+		detail, _ := json.Marshal(map[string]string{"text": c.emptyTurnNotice})
+		c.emit(ports.ChatEvent{
+			Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+			ProviderItemID: c.providerItemID("empty-turn:" + turnID),
+			ActivityKind:   domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusCompleted,
+			Summary: c.emptyTurnNotice, Detail: detail,
+		})
+	}
 	var usageLimitResetsAt time.Time
 	if turnErr != nil && domain.ParseConversationUsageLimit(turnErr.Error(), nil) != nil {
 		usageLimitResetsAt, _ = c.claudeUsageLimitReset(time.Now())
@@ -1411,7 +1456,7 @@ func (c *conversation) finishPrompt(
 		if c.onAuthRejected != nil {
 			c.onAuthRejected()
 		}
-	} else if turnErr == nil && state == domain.TurnStateCompleted {
+	} else if turnErr == nil && state == domain.TurnStateCompleted && !emptyTurn {
 		// A successful provider turn is affirmative recovery evidence, including
 		// after a daemon restart where this conversation has no in-memory memory
 		// of the earlier rejection. The projector ignores this when no durable
@@ -1553,6 +1598,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	id := uuid.NewString()
 	cycle := c.detachProviderCycleLocked()
 	c.activeTurn = id
+	c.turnHadOutput = false
 	c.turnModelID = id
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.compactingTurnID = id
@@ -1577,7 +1623,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 		// the same row with what was reclaimed, or why it could not be.
 		c.emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: id, ProviderItemID: c.compactionItemID(id),
-			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(before, 0, window),
+			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(before, 0, window, false),
 		})
 	}
 	if cycle == nil {
@@ -1642,7 +1688,7 @@ func (c *conversation) settleCompaction(turnID string) {
 		c.emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: turnID, ProviderItemID: c.compactionItemID(turnID),
 			ActivityStatus: domain.ActivityStatusFailed, Summary: "Nothing to compact",
-			Detail: compactionFigures(before, 0, window),
+			Detail: compactionFigures(before, 0, window, false),
 		})
 		return
 	}
@@ -1657,7 +1703,7 @@ func (c *conversation) settleCompaction(turnID string) {
 		ProviderTurnID: turnID,
 		ProviderItemID: c.compactionItemID(turnID),
 		Summary:        summary,
-		Detail:         compactionFigures(before, after, window),
+		Detail:         compactionFigures(before, after, window, false),
 	})
 }
 
@@ -1670,9 +1716,10 @@ func (c *conversation) compactionItemID(turnID string) string {
 
 // providerCompaction is a compaction the agent started inside a turn.
 type providerCompaction struct {
-	turnID string
-	itemID string
-	before int64
+	turnID     string
+	itemID     string
+	before     int64
+	providerID string
 	// measured is set when before was reported inside this turn. Only such a
 	// figure decides when the compaction settles: an attachment that reconnects
 	// to the turn gets the turn's updates replayed, not those of earlier turns,
@@ -1685,10 +1732,13 @@ type providerCompaction struct {
 	finished bool
 	// usageAtFinish is usageReports when it finished.
 	usageAtFinish int
+	// idle is set when the agent compacted on its own while the chat sat idle.
+	idle bool
 }
 
 // CompactionReport is one step of a compaction the agent reported.
 type CompactionReport struct {
+	ProviderID string
 	// Status is "started", "completed" or "failed", or "skipped" when the
 	// agent found nothing to compact: a row already under way says so, and
 	// with none under way there is nothing to report.
@@ -1700,19 +1750,18 @@ type CompactionReport struct {
 	TokensAfter  int64
 	// Reason is why a failed compaction gave up.
 	Reason string
+	// Idle is set when Claude's adapter compacted the chat while it sat idle.
+	Idle bool
 }
 
-// trackCompactionStatus follows the compaction status an agent reports in
-// `_meta`: OpenCode as "opencode/compaction", Claude (patched by AO's ACP
-// runtime build) as "ao/compaction", both {status, error: {message}}. Claude's
-// also sends a second "completed" with tokensBefore/tokensAfter, its own
-// figures, from the compaction's boundary.
 func (c *conversation) trackCompactionStatus(turnID string, meta map[string]any, emit func(ports.ChatEvent)) {
 	compaction := compactionStatusMeta(meta)
 	if compaction == nil {
 		return
 	}
 	report := CompactionReport{}
+	report.ProviderID, _ = compaction["providerID"].(string)
+	report.Idle = compaction["trigger"] == "idle"
 	if before, ok := compaction["tokensBefore"].(float64); ok && before > 0 {
 		report.TokensBefore = int64(before)
 	}
@@ -1757,6 +1806,14 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 	hasFigures := report.Status == "completed" && report.TokensAfter > 0
 	replaying := c.historyReplayActive()
 	c.mu.Lock()
+	if report.ProviderID != "" {
+		for _, known := range []*providerCompaction{c.providerCompaction, c.settledCompaction} {
+			if known != nil && known.providerID == report.ProviderID {
+				turnID = known.turnID
+				break
+			}
+		}
+	}
 	if c.compactingTurnID == turnID {
 		c.compactionFailure = failure
 		// The latest step decides: a start after "nothing to compact" is a new try.
@@ -1798,10 +1855,11 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 			return true
 		}
 		open = &providerCompaction{
-			turnID:   turnID,
-			itemID:   c.nextProviderCompactionIDLocked(turnID),
-			before:   c.contextTokens,
-			measured: c.contextTurn == turnID && c.contextTokens > 0,
+			turnID:     turnID,
+			itemID:     c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
+			providerID: report.ProviderID,
+			before:     c.contextTokens,
+			measured:   c.contextTurn == turnID && c.contextTokens > 0,
 		}
 		if report.TokensBefore > 0 {
 			open.before = report.TokensBefore
@@ -1813,7 +1871,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		c.mu.Unlock()
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
-			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(open.before, 0, window),
+			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(open.before, 0, window, false),
 		})
 		return true
 	case report.Status == "skipped":
@@ -1832,7 +1890,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 			ActivityStatus: domain.ActivityStatusFailed, Summary: "Nothing to compact",
-			Detail: compactionFigures(open.before, 0, window),
+			Detail: compactionFigures(open.before, 0, window, false),
 		})
 		return true
 	case report.Status == "completed" && !hasFigures && open != nil && !c.contextDroppedSince(open):
@@ -1846,6 +1904,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		if report.TokensBefore > 0 {
 			open.before = report.TokensBefore
 		}
+		open.idle = open.idle || report.Idle
 		c.mu.Unlock()
 		return true
 	case report.Status == "completed" && !hasFigures && open == nil:
@@ -1855,10 +1914,12 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		// does, and claim none if the agent moves on without one.
 		c.providerCompaction = &providerCompaction{
 			turnID:        turnID,
-			itemID:        c.nextProviderCompactionIDLocked(turnID),
+			providerID:    report.ProviderID,
+			itemID:        c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
 			before:        report.TokensBefore,
 			finished:      true,
 			usageAtFinish: c.usageReports,
+			idle:          report.Idle,
 		}
 		c.settledCompaction = nil
 		c.mu.Unlock()
@@ -1873,8 +1934,9 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		// No start was seen, and the outcome needs no newer figure: it failed,
 		// or the agent gave its own. It still gets a row of its own.
 		open = &providerCompaction{
-			turnID: turnID,
-			itemID: c.nextProviderCompactionIDLocked(turnID),
+			turnID:     turnID,
+			providerID: report.ProviderID,
+			itemID:     c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
 		}
 	}
 	// A row settled without the agent's own figures stays known, so figures
@@ -1883,7 +1945,8 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 	if report.Status == "completed" && !hasFigures {
 		c.settledCompaction = open
 	}
-	before, after, window := open.before, c.contextTokens, c.contextWindow
+	open.idle = open.idle || report.Idle
+	before, after, window, idle := open.before, c.contextTokens, c.contextWindow, open.idle
 	if report.TokensBefore > 0 {
 		before = report.TokensBefore
 	}
@@ -1895,25 +1958,22 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 			ActivityStatus: domain.ActivityStatusFailed, Summary: failure,
-			Detail: compactionFigures(before, 0, window),
+			Detail: compactionFigures(before, 0, window, false),
 		})
 		return true
 	}
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 		Summary: compactionSummary(before, after),
-		Detail:  compactionFigures(before, after, window),
+		Detail:  compactionFigures(before, after, window, idle),
 	})
 	return true
 }
 
-// nextProviderCompactionIDLocked names the next compaction the agent reported
-// in turnID. They are counted per turn: an attachment that reconnects to a
-// running turn gets every update of that turn replayed by the host, so it
-// numbers the turn's compactions as the attachment before it did. A replayed
-// one reaches the row already stored, and a new one gets a number no earlier
-// attachment used. c.mu must be held.
-func (c *conversation) nextProviderCompactionIDLocked(turnID string) string {
+func (c *conversation) nextProviderCompactionIDLocked(turnID, providerID string) string {
+	if providerID != "" {
+		return c.providerItemID("compaction:" + providerID)
+	}
 	if c.providerCompactionTurn != turnID {
 		c.providerCompactionTurn = turnID
 		c.providerCompactions = 0
@@ -1937,7 +1997,7 @@ func (c *conversation) settleUnreportedCompaction(open *providerCompaction, emit
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(open.turnID), ProviderItemID: open.itemID,
 		ActivityStatus: domain.ActivityStatusFailed, Summary: unreportedCompaction,
-		Detail: compactionFigures(open.before, 0, window),
+		Detail: compactionFigures(open.before, 0, window, false),
 	})
 }
 
@@ -1993,7 +2053,7 @@ func (c *conversation) settleFinishedCompaction(emit func(ports.ChatEvent)) {
 	// Settled without the agent's own figures, whatever a usage report gave:
 	// figures that still follow reach this row instead of opening another.
 	c.settledCompaction = open
-	after, window := c.contextTokens, c.contextWindow
+	after, window, idle := c.contextTokens, c.contextWindow, open.idle
 	if c.usageReports == open.usageAtFinish && !c.contextBelow(open.before) {
 		// Nothing newer than the finish, and nothing lower than the start: the
 		// figure is from before it.
@@ -2003,14 +2063,17 @@ func (c *conversation) settleFinishedCompaction(emit func(ports.ChatEvent)) {
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(open.turnID), ProviderItemID: open.itemID,
 		Summary: compactionSummary(open.before, after),
-		Detail:  compactionFigures(open.before, after, window),
+		Detail:  compactionFigures(open.before, after, window, idle),
 	})
 }
 
 // compactionFigures is what a compaction reclaimed, as far as the token reports
 // either side of it show. Zero means unknown and is left out.
-func compactionFigures(before, after, window int64) []byte {
+func compactionFigures(before, after, window int64, idle bool) []byte {
 	detail := map[string]any{}
+	if idle {
+		detail["idle"] = true
+	}
 	if before > 0 {
 		detail["tokensBefore"] = before
 	}
@@ -2089,7 +2152,7 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		err := prior.err
 		c.mu.Unlock()
 		if err != nil {
-			return fmt.Errorf("ACP session/cancel: %w", err)
+			return errors.Errorf("ACP session/cancel: %w", err)
 		}
 		return nil
 	}
@@ -2108,7 +2171,7 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	}
 	c.mu.Unlock()
 	if err != nil {
-		return fmt.Errorf("ACP session/cancel: %w", err)
+		return errors.Errorf("ACP session/cancel: %w", err)
 	}
 	// Not every provider withdraws its open questions on session/cancel (ACP
 	// leaves answering them to the client), so close them here: otherwise
@@ -2216,6 +2279,13 @@ func (c *conversation) Terminate() error {
 // jobs, so a completion the provider never sends must not block it forever.
 const staleBackgroundTask = 30 * time.Minute
 
+func (c *conversation) IdleTimeout() time.Duration {
+	if c.proc != nil && c.proc.shared {
+		return 2 * time.Minute
+	}
+	return 0
+}
+
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.providerCycleActive(time.Now()) {
 		// The agent is working on its own; hibernating would kill that work.
@@ -2250,7 +2320,7 @@ func (c *conversation) providerSessionLost(err error) error {
 	}
 	lost := c.markSessionLost(err)
 	if stopErr := c.stopLostProvider(); stopErr != nil {
-		return fmt.Errorf("%w; stopping the provider failed: %w", lost, stopErr)
+		return errors.Errorf("%w; stopping the provider failed: %w", lost, stopErr)
 	}
 	return lost
 }
@@ -2265,7 +2335,7 @@ func (c *conversation) markSessionLost(err error) error {
 	c.mu.Unlock()
 	c.log.Warn("chat: ACP provider no longer holds the session; stopping it so the session can be resumed",
 		"providerSession", sessionID, "reconnected", c.proc.reconnected, "error", err)
-	return fmt.Errorf("%w: %w", ports.ErrChatProviderSessionLost, err)
+	return errors.Errorf("%w: %w", ports.ErrChatProviderSessionLost, err)
 }
 
 // stopLostProvider stops the provider without session/close: the agent has no
@@ -2399,6 +2469,13 @@ func (c *conversation) emit(event ports.ChatEvent) {
 	if c.captureHistoryEvent(event) {
 		return
 	}
+	if c.emptyTurnNotice != "" && visibleTurnOutput(event) {
+		c.mu.Lock()
+		if event.ProviderTurnID != "" && event.ProviderTurnID == c.activeTurn {
+			c.turnHadOutput = true
+		}
+		c.mu.Unlock()
+	}
 	c.eventMu.RLock()
 	defer c.eventMu.RUnlock()
 	if c.eventsClosed {
@@ -2430,6 +2507,22 @@ func (c *conversation) emit(event ports.ChatEvent) {
 	}
 }
 
+func visibleTurnOutput(event ports.ChatEvent) bool {
+	switch event.Kind {
+	case ports.ChatEventMessageDelta, ports.ChatEventReasoningDelta, ports.ChatEventActivityText:
+		return strings.TrimSpace(event.Delta) != ""
+	case ports.ChatEventMessageCompleted:
+		return strings.TrimSpace(event.Text) != ""
+	case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted,
+		ports.ChatEventApprovalRequested, ports.ChatEventInputRequested, ports.ChatEventError:
+		return true
+	case ports.ChatEventPlanUpdated:
+		return event.Plan != nil && len(event.Plan.Steps) > 0
+	default:
+		return false
+	}
+}
+
 // keepOpen names tools that outlive the turn (see keepToolsOutlivingTurn);
 // they stay running instead of failing with it.
 func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, turnState ...domain.TurnState) {
@@ -2443,6 +2536,16 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	thoughts := maps.Clone(c.thoughts)
 	thoughtParents := maps.Clone(c.thoughtParents)
 	nestedMessages := maps.Clone(c.nestedMessages)
+	for item := range c.settledText {
+		switch item.kind {
+		case itemMessage:
+			delete(messages, item.id)
+		case itemThought:
+			delete(thoughts, item.id)
+		case itemNested:
+			delete(nestedMessages, item.id)
+		}
+	}
 	liveTools := c.tools
 	tools := make(map[string]toolState, len(liveTools))
 	for id, tool := range liveTools {
@@ -2456,8 +2559,7 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	}
 	messageIDs := sortedKeys(messages)
 	for _, id := range messageIDs {
-		text := messages[id]
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: turnID, ProviderItemID: id, Text: text})
+		c.emit(messageCompletedEvent(turnID, id, messages[id]))
 	}
 	thoughtIDs := sortedKeys(thoughts)
 	for _, id := range thoughtIDs {
@@ -2474,11 +2576,7 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	nestedIDs := sortedKeys(nestedMessages)
 	for _, id := range nestedIDs {
 		item := nestedMessages[id]
-		detail, _ := json.Marshal(map[string]any{"parentProviderItemId": item.parentID, "nestedAgent": true})
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
-			ProviderItemID: id, ActivityKind: domain.ActivityKindMCPTool,
-			ActivityStatus: activityStatus, Summary: "Subagent response",
-			Text: item.text, Detail: detail})
+		c.emit(nestedMessageCompletedEvent(turnID, id, item.text, item.parentID, activityStatus))
 	}
 	toolIDs := sortedKeys(tools)
 	for _, id := range toolIDs {
@@ -2584,7 +2682,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 		switch item.Type {
 		case "image":
 			if !caps.Has(ports.ChatCapabilityImages) {
-				return nil, fmt.Errorf("ACP agent does not support image prompts")
+				return nil, errors.Errorf("ACP agent does not support image prompts")
 			}
 			if item.Data == "" || item.MIMEType == "" {
 				return nil, errors.New("image content requires data and MIME type")
@@ -2597,7 +2695,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 			prompt = append(prompt, acpsdk.ResourceLinkBlock(item.Name, item.URI))
 		case "resource":
 			if !caps.Has(ports.ChatCapabilityEmbeddedContext) {
-				return nil, fmt.Errorf("ACP agent does not support embedded context")
+				return nil, errors.Errorf("ACP agent does not support embedded context")
 			}
 			if item.URI == "" {
 				return nil, errors.New("embedded resource requires a URI")
@@ -2616,7 +2714,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 				TextResourceContents: resource,
 			}))
 		default:
-			return nil, fmt.Errorf("unsupported chat content type %q", item.Type)
+			return nil, errors.Errorf("unsupported chat content type %q", item.Type)
 		}
 	}
 	if len(prompt) == 0 {

@@ -282,6 +282,14 @@ describe("SettingsDialog", () => {
 		expect(putMock).not.toHaveBeenCalled();
 	});
 
+	it("shows General for a page this project does not offer, as an in-app link to Sharing on a local project asks", async () => {
+		useUiStore.getState().openProjectSettings("proj-1", { section: "sharing" });
+		renderSettingsDialog();
+		await screen.findByRole("dialog");
+		expect(await screen.findByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		expect(screen.queryByRole("button", { name: "Sharing" })).toBeNull();
+	});
+
 	it.each(["Start request with invalid draft", "Start saving invalid draft"])("blocks swipes for %s", async (saveAction) => {
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderSettingsDialog();
@@ -526,6 +534,37 @@ describe("SettingsDialog", () => {
 
 		await userEvent.keyboard("{Escape}");
 		expect(useUiStore.getState().settingsModal).toBeNull();
+	});
+
+	it("lets a populated Models filter take Escape before the rail search and before closing Settings", async () => {
+		useUiStore.getState().openGlobalSettings("general");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+		const rail = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(rail, "copy");
+		const filter = document.createElement("input");
+		filter.setAttribute("data-settings-escape-filter", "");
+		filter.value = "model";
+		document.body.append(filter);
+		filter.focus();
+		try {
+			await userEvent.keyboard("{Escape}");
+			// Settings left both the rail query and itself alone: the filter owns this press.
+			expect(rail).toHaveValue("copy");
+			expect(useUiStore.getState().settingsModal).not.toBeNull();
+			filter.value = "";
+			filter.dataset.escapeCleared = "true";
+			fireEvent.keyDown(filter, { key: "Escape", repeat: true });
+			expect(rail).toHaveValue("copy");
+			expect(useUiStore.getState().settingsModal).not.toBeNull();
+			delete filter.dataset.escapeCleared;
+			await userEvent.keyboard("{Escape}");
+			expect(rail).toHaveValue("");
+			await userEvent.keyboard("{Escape}");
+			expect(useUiStore.getState().settingsModal).toBeNull();
+		} finally {
+			filter.remove();
+		}
 	});
 
 	it("shows Remote hosts without Developer mode even while the connection switch is off", async () => {

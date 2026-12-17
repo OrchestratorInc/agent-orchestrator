@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -358,4 +359,9 @@ func TestFileStorePrunesOldAndExcessRecords(t *testing.T) {
 	if len(records) > maxPersistedRecords {
 		t.Fatalf("expected at most %d records, got %d", maxPersistedRecords, len(records))
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&fileStore{}).taskFilePath("../invalid")
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/backgroundtasks")
 }
