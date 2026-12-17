@@ -5,7 +5,7 @@ import type { components } from "../../../api/schema";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
-import { cloudProjectsQueryKey, toWorkspaceSession, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";

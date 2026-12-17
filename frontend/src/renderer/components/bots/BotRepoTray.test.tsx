@@ -57,7 +57,7 @@ describe("BotRepoTray", () => {
 
 	it("says why a removal was refused, below the row", async () => {
 		replace.mockRejectedValue(new Error("Setup step 1 runs in gritgirl; change or remove it in Setup before removing gritgirl"));
-		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
+		render(<TestBotOps bot={bot} saveRepos={replace}><BotRepoTray bot={bot} /></TestBotOps>);
 		await userEvent.click(screen.getByRole("button", { name: /gritgirl/ }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Setup step 1 runs in gritgirl");
 	});

@@ -187,8 +187,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 					<Button
 						variant="quiet"
 						size="icon-sm"
-						aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
-						title={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
+						aria-label={t("orchestratorView.details")}
+						title={t("orchestratorView.details")}
 						aria-pressed={panelOpen}
 						onClick={() => onPanelOpenChange(!panelOpen)}
 					>

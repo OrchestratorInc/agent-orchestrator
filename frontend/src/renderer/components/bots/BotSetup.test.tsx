@@ -75,8 +75,7 @@ function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; wi
 
 /** The bot's operations as a self-hosted orchestrator's on Box B. */
 function OnBoxB({ children }: { children: ReactNode }) {
-	const ops = useStandaloneBotOps(bot);
-	return <BotOpsProvider ops={{ ...ops, host: { id: "box-b", label: "Box B" } }}>{children}</BotOpsProvider>;
+	return <TestBotOps bot={bot} saveRepos={replaceRepos} host={{ id: "box-b", label: "Box B" }}>{children}</TestBotOps>;
 }
 function HostHarness() {
 	const [record, setRecord] = useState<BotSetupRecord>({});
