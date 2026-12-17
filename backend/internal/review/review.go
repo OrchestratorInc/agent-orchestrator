@@ -106,6 +106,7 @@ type Projects interface {
 type ProjectRuleFiles interface {
 	ReadDefaultBranchFile(ctx stdctx.Context, repo, branch, path string, maxBytes int) (string, error)
 }
+
 // Deps wires the engine.
 type Deps struct {
 	// HarnessUse, when set, is held across each reviewer launch.

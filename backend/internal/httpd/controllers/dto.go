@@ -5273,6 +5273,7 @@ type LocalSkillsResponse struct {
 type PackSkillRequest struct {
 	Path string `json:"path" description:"Absolute path of the skill folder or .zip file."`
 }
+
 // UpdateSkillSharingRequest switches skill sharing.
 type UpdateSkillSharingRequest struct {
 	Enabled *bool `json:"enabled"`
