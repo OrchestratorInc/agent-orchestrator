@@ -500,21 +500,38 @@ func (c *conversation) deliver(ev ports.ChatEvent, droppable bool) {
 // configuredServiceTier is the service_tier the user's Codex config sets, or
 // "" for none or when it cannot be read.
 func (c *conversation) configuredServiceTier(ctx context.Context) string {
-	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	var resp struct {
 		Config struct {
 			ServiceTier string `json:"service_tier"`
 		} `json:"config"`
 	}
+	if err := c.readConfig(ctx, &resp); err != nil {
+		return ""
+	}
+	return resp.Config.ServiceTier
+}
+
+// configLeavesUnset reports whether the user's Codex config was read and no
+// layer of it, such as config.toml, sets key.
+func (c *conversation) configLeavesUnset(ctx context.Context, key string) bool {
+	var resp struct {
+		Origins map[string]json.RawMessage `json:"origins"`
+	}
+	if err := c.readConfig(ctx, &resp); err != nil {
+		return false
+	}
+	_, set := resp.Origins[key]
+	return !set
+}
+
+func (c *conversation) readConfig(ctx context.Context, out any) error {
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	params := codexproto.ConfigReadParams{}
 	if c.workspace != "" {
 		params.Cwd = &c.workspace
 	}
-	if err := c.conn.request(readCtx, "config/read", params, &resp); err != nil {
-		return ""
-	}
-	return resp.Config.ServiceTier
+	return c.conn.request(readCtx, "config/read", params, out)
 }
 
 // codexFastServiceTier is the fast tier's id before a model list is read.
