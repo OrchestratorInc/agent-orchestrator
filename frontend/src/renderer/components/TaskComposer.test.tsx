@@ -4785,6 +4785,52 @@ describe("useTaskLaunch Cloud start on send", () => {
 		expect(standalone.environment?.text).toBe("");
 	});
 
+	it("drops a standalone environment draft when the Cloud org changes", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		const { rerender } = render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange("API_TOKEN=abc"));
+		expect(standalone.environment?.count).toBe(1);
+		h.cloudOrgId = "org-2";
+		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		expect(standalone.environment?.text).toBe("");
+		expect(standalone.environment?.count).toBe(0);
+	});
+
+	// Only a flag is saved with a pending send; after a reload its retry waits
+	// for the values, under the same request id, rather than starting without them.
+	it("asks again for a standalone environment a reloaded retry lost", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		h.cloudCreateStandaloneAgent.mockResolvedValue({ project: { id: "agent-e4", standaloneAgent: true }, session: { id: "s-e4", harness: "codex" } });
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange("API_TOKEN=abc"));
+		const replay = standalone.launchSnapshot();
+		expect(replay.withEnvironment).toBe(true);
+		expect(JSON.stringify(replay)).not.toContain("abc");
+		act(() => standalone.environment?.onChange(""));
+		let refused: unknown;
+		await act(async () => { refused = await standalone.launch("Do it", { clientRequestId: "req-e4", replay }).catch((error: unknown) => error); });
+		expect(refused).toMatchObject({ code: "ENVIRONMENT_REQUIRED" });
+		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
+		act(() => standalone.environment?.onChange("API_TOKEN=abc"));
+		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e4", replay }); });
+		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
+			expect.objectContaining({ environment: { API_TOKEN: "abc" } }), { idempotencyKey: "req-e4" });
+	});
+
 	// A project's create never takes an environment: its sessions read the project's.
 	it("never sends an environment with a Cloud project's task", async () => {
 		const queryClient = freestyleFixture();

@@ -6742,6 +6742,7 @@
 	"newTask.environmentPlaceholder": "AD=değer",
 	"newTask.environmentHint": "Her satıra bir AD=değer. Yalnızca bu oturum için şifrelenmiş olarak saklanır; proje ortamının ve kuruluş gizli anahtarlarının yerine geçer.",
 	"newTask.environmentInvalid": "{{line}}. satır geçerli bir adla AD=değer biçiminde değil.",
+	"newTask.environmentReenter": "Bu görevin ortam değişkenleri uygulama yeniden yüklendikten sonra korunmadı. Ortam bölümüne yeniden girip gönderin.",
 	"newTask.environmentCount_one": "{{count}} değişken",
 	"newTask.environmentCount_other": "{{count}} değişken",
 	"settings.apiKeys.revoke": "Anahtarı iptal et",

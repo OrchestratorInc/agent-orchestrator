@@ -246,6 +246,11 @@ export type LaunchReplay = {
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
 	/** The Cloud endpoint the send ran on; absent when it ran on none. */
 	modelConnectionId?: string;
+	/**
+	 * The send carried a Cloud standalone environment. Only this flag is saved,
+	 * never the values: a retry after a reload asks for them again.
+	 */
+	withEnvironment?: boolean;
 };
 
 /**
@@ -344,7 +349,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// A Cloud standalone agent can start with environment variables when the
 	// control plane takes them: its hidden project has no reachable Environment.
 	const offersEnvironment = isCloudStandalone && cloudOffering.features.includes(STANDALONE_ENVIRONMENT_FEATURE);
-	const [environmentText, setEnvironmentText] = useState("");
+	// The draft belongs to the Cloud server, person and org it was typed for:
+	// after a switch it reads empty, so it never goes to another org.
+	const environmentIdentity = `${cloudBaseUrl}|${cloudUserId ?? ""}|${cloudOrg?.id ?? ""}`;
+	const [environmentDraft, setEnvironmentDraft] = useState({ identity: "", text: "" });
+	const environmentText = environmentDraft.identity === environmentIdentity ? environmentDraft.text : "";
+	const setEnvironmentText = (text: string) => setEnvironmentDraft({ identity: environmentIdentity, text });
 	const parsedEnvironment = useMemo(() => parsePastedEnv(environmentText), [environmentText]);
 	// The org's own compute (its default cloud sandbox) is fixed in Settings >
 	// Compute, by owners and admins; a role the renderer does not know may try.
@@ -1414,6 +1424,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const environment = offersEnvironment && parsedEnvironment.rows.length > 0
 				? Object.fromEntries(parsedEnvironment.rows.map((row) => [row.name, row.value]))
 				: undefined;
+			// A retry of a send that carried an environment, after a reload lost it,
+			// waits for it to be entered again; it keeps its request id meanwhile.
+			if (replay?.withEnvironment && !environment) {
+				throw new TaskCreateError(t("newTask.environmentReenter"), "ENVIRONMENT_REQUIRED");
+			}
 			const request: CreateTaskInput = {
 				projectId,
 				brief,
@@ -1734,6 +1749,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
 			modelConnectionId: isCloudProject ? endpointConnection?.id : undefined,
+			...(offersEnvironment && parsedEnvironment.rows.length > 0 ? { withEnvironment: true } : {}),
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,

@@ -6832,6 +6832,7 @@
 	"newTask.environmentPlaceholder": "NAME=值",
 	"newTask.environmentHint": "每行一个 NAME=值。仅为此会话加密存储，优先于项目环境和组织密钥。",
 	"newTask.environmentInvalid": "第 {{line}} 行不是有效名称的 NAME=值。",
+	"newTask.environmentReenter": "此任务的环境变量在应用重新加载后未保留。请在“环境”中重新输入后再发送。",
 	"newTask.environmentCount_one": "{{count}} 个变量",
 	"newTask.environmentCount_other": "{{count}} 个变量",
 	"settings.apiKeys.revoke": "撤销",

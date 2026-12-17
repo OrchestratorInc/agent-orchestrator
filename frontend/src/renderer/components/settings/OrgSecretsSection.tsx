@@ -35,16 +35,21 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 		enabled: ready && orgId !== "",
 		queryFn: ({ signal }) => client.listOrgSecrets(orgId, { signal }),
 	});
+	// A dialog belongs to the org it opened in: after a switch it closes, so it
+	// never saves to or removes from another org.
+	const identity = `${baseUrl}|${userId}|${orgId}`;
 	// "" names a new secret; any other name replaces that one.
-	const [editing, setEditing] = useState<string | null>(null);
+	const [editingState, setEditing] = useState<{ name: string; identity: string } | null>(null);
+	const [removingState, setRemoving] = useState<{ name: string; identity: string } | null>(null);
+	const editing = editingState?.identity === identity ? editingState.name : null;
+	const removing = removingState?.identity === identity ? removingState.name : null;
 	const [name, setName] = useState("");
 	const [value, setValue] = useState("");
-	const [removing, setRemoving] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const editable = secrets.data?.editable === true;
 	const refresh = () => queryClient.invalidateQueries({ queryKey: orgSecretsQueryKey });
-	const open = (secret: string) => { setEditing(secret); setName(secret); setValue(""); setError(""); };
+	const open = (secret: string) => { setEditing({ name: secret, identity }); setName(secret); setValue(""); setError(""); };
 	const close = () => { if (!busy) { setEditing(null); setRemoving(null); setValue(""); setError(""); } };
 	const run = async (action: () => Promise<unknown>) => {
 		setBusy(true);
@@ -104,7 +109,7 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 									<Button
 										aria-label={t("settings.orgSecrets.removeLabel", { name: secret.name })}
 										className="size-control-sm"
-										onClick={() => { setRemoving(secret.name); setError(""); }}
+										onClick={() => { setRemoving({ name: secret.name, identity }); setError(""); }}
 										size="none"
 										type="button"
 										variant="quiet"

@@ -6850,6 +6850,7 @@
 	"newTask.environmentPlaceholder": "NAME=값",
 	"newTask.environmentHint": "한 줄에 NAME=값 하나씩 입력하세요. 이 세션에만 암호화되어 저장되며, 프로젝트 환경과 조직 시크릿보다 우선합니다.",
 	"newTask.environmentInvalid": "{{line}}번째 줄이 올바른 이름의 NAME=값이 아닙니다.",
+	"newTask.environmentReenter": "이 작업의 환경 변수는 앱을 다시 불러온 뒤 유지되지 않았습니다. 환경에 다시 입력한 뒤 보내세요.",
 	"newTask.environmentCount_one": "변수 {{count}}개",
 	"newTask.environmentCount_other": "변수 {{count}}개",
 	"settings.apiKeys.revoke": "키 폐기",

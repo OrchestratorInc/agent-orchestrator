@@ -7059,6 +7059,7 @@
 	"newTask.environmentPlaceholder": "NOME=valor",
 	"newTask.environmentHint": "Uma linha NOME=valor por variável. Armazenadas criptografadas só para esta sessão; substituem o ambiente do projeto e os segredos da organização.",
 	"newTask.environmentInvalid": "A linha {{line}} não é NOME=valor com um nome válido.",
+	"newTask.environmentReenter": "Esta tarefa tinha variáveis de ambiente que não foram mantidas depois que o app recarregou. Digite-as de novo em Ambiente e envie.",
 	"newTask.environmentCount_one": "{{count}} variável",
 	"newTask.environmentCount_many": "{{count}} variáveis",
 	"newTask.environmentCount_other": "{{count}} variáveis",

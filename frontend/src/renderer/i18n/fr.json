@@ -7059,6 +7059,7 @@
 	"newTask.environmentPlaceholder": "NOM=valeur",
 	"newTask.environmentHint": "Une ligne NOM=valeur par variable. Stockées chiffrées pour cette session uniquement ; elles remplacent l'environnement du projet et les secrets de l'organisation.",
 	"newTask.environmentInvalid": "La ligne {{line}} n'est pas NOM=valeur avec un nom valide.",
+	"newTask.environmentReenter": "Cette tâche avait des variables d'environnement qui n'ont pas été conservées après le rechargement de l'app. Saisissez-les à nouveau dans Environnement, puis envoyez.",
 	"newTask.environmentCount_one": "{{count}} variable",
 	"newTask.environmentCount_many": "{{count}} variables",
 	"newTask.environmentCount_other": "{{count}} variables",

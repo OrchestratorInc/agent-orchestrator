@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	listOrgSecrets: vi.fn(),
 	setOrgSecret: vi.fn(),
 	deleteOrgSecret: vi.fn(),
+	orgId: "org-1",
 }));
 
 vi.mock("../../hooks/useCloudCp", () => ({
@@ -21,22 +22,26 @@ vi.mock("../../hooks/useCloudCp", () => ({
 		userId: "user-1",
 	}),
 }));
-vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" } }) }));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId } }) }));
 
 function renderSection() {
-	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const ui = () => (
+		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
 				<OrgSecretsSection />
 			</TooltipProvider>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	const { rerender } = render(ui());
+	return { rerender: () => rerender(ui()) };
 }
 
 describe("OrgSecretsSection", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		vi.clearAllMocks();
+		mocks.orgId = "org-1";
 	});
 
 	it("is listed only for an org admin on a control plane that keeps org secrets", () => {
@@ -107,6 +112,18 @@ describe("OrgSecretsSection", () => {
 		await user.type(screen.getByLabelText("Value"), "x");
 		await user.click(screen.getByRole("button", { name: "Save" }));
 		expect(await screen.findByText("Only owners and admins can change organization secrets.")).toBeTruthy();
+	});
+
+	it("closes an open dialog when the org changes, so it never saves to another org", async () => {
+		const user = userEvent.setup();
+		mocks.listOrgSecrets.mockResolvedValue({ secrets: [{ name: "API_TOKEN" }], editable: true });
+		const { rerender } = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Replace API_TOKEN" }));
+		await user.type(screen.getByLabelText("Value"), "rotated");
+		mocks.orgId = "org-2";
+		rerender();
+		await waitFor(() => expect(screen.queryByLabelText("Value")).toBeNull());
+		expect(mocks.setOrgSecret).not.toHaveBeenCalled();
 	});
 
 	it("takes shell names that are not the app's own", () => {

@@ -6850,6 +6850,7 @@
 	"newTask.environmentPlaceholder": "NAME=Wert",
 	"newTask.environmentHint": "Eine Zeile NAME=Wert pro Variable. Verschlüsselt nur für diese Sitzung gespeichert; sie überschreiben Projektumgebung und Organisations-Secrets.",
 	"newTask.environmentInvalid": "Zeile {{line}} ist nicht NAME=Wert mit gültigem Namen.",
+	"newTask.environmentReenter": "Diese Aufgabe hatte Umgebungsvariablen, die nach dem Neuladen der App nicht erhalten blieben. Gib sie unter Umgebung erneut ein und sende dann.",
 	"newTask.environmentCount_one": "{{count}} Variable",
 	"newTask.environmentCount_other": "{{count}} Variablen",
 	"settings.apiKeys.revoke": "Widerrufen",

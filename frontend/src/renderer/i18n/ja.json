@@ -6850,6 +6850,7 @@
 	"newTask.environmentPlaceholder": "NAME=値",
 	"newTask.environmentHint": "1 行に 1 つ NAME=値 を入力します。このセッション専用に暗号化して保存され、プロジェクトの環境と組織のシークレットより優先されます。",
 	"newTask.environmentInvalid": "{{line}} 行目が有効な名前の NAME=値 ではありません。",
+	"newTask.environmentReenter": "このタスクの環境変数はアプリの再読み込み後に保持されませんでした。「環境」でもう一度入力してから送信してください。",
 	"newTask.environmentCount_one": "{{count}} 個の変数",
 	"newTask.environmentCount_other": "{{count}} 個の変数",
 	"settings.apiKeys.revoke": "取り消す",
