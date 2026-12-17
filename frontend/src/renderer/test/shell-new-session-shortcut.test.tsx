@@ -2108,6 +2108,30 @@ describe("shell session deep links", () => {
 		expect(shellMocks.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
+	it("drops a lookup that answers after the Cloud account signed out", async () => {
+		const answers: Array<(error: unknown) => void> = [];
+		const pending = () => new Promise((_resolve, reject) => { answers.push(reject); });
+		shellMocks.state.cloudClient = { getProject: vi.fn(pending), getSession: vi.fn(pending) };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		const view = await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://projects/proj-private");
+		await waitFor(() => expect(answers).toHaveLength(1));
+
+		// Signed out: the Cloud client is no longer ready.
+		shellMocks.state.cloudReady = false;
+		await act(async () => {
+			view.rerender(
+				<Suspense fallback={null}>
+					<ShellRoute />
+				</Suspense>,
+			);
+		});
+		await act(async () => answers[0]!(new CloudCpError("not found", { status: 404 })));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(useUiStore.getState().globalToast).toBeNull();
+	});
+
 	it("asks someone signed out of Cloud to sign in before a plain link can open", async () => {
 		shellMocks.state.cloudEnabled = true;
 		shellMocks.state.cloudSessionStatus = "unauthenticated";
