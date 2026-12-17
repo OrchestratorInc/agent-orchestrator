@@ -3,7 +3,6 @@ package deepseekharnessacp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // DeepSeek Harness subagents, read back out of its session store.

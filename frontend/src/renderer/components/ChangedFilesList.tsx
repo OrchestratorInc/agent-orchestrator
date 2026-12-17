@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { cn } from "../lib/utils";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
+import { Pressable } from "./ui/pressable";
 
 /** Files listed in place; the rest are left to the full changes view. */
 export const CHANGED_FILES_SHOWN = 8;
@@ -63,27 +64,27 @@ export function ChangedFilesList({ files, id, onOpenAll, onOpenFile }: {
 				const name = file.path.slice(file.path.lastIndexOf("/") + 1);
 				return (
 					<li className="min-w-0" key={file.path}>
-						<button
-							className={rowClass}
+						<Pressable
+							className={cn("text-center", rowClass)}
 							onClick={() => (onOpenFile ? onOpenFile(file.path) : onOpenAll())}
 							title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
 							type="button"
 						>
-							<WorkspaceEntryIcon className="size-icon-2xs" kind="file" name={name} />
+							<WorkspaceEntryIcon className="size-icon-xs" kind="file" name={name} />
 							<span className="flex min-w-0 flex-1">
 								<WorkspacePathSegments path={file.path} />
 							</span>
-							<ChangeCounts additions={file.additions ?? 0} deletions={file.deletions ?? 0} className="text-micro" />
-							<span aria-hidden="true" className={cn("w-3 shrink-0 text-center font-mono text-micro font-semibold", mark.className)}>{mark.letter}</span>
+							<ChangeCounts additions={file.additions ?? 0} deletions={file.deletions ?? 0} className="text-caption" />
+							<span aria-hidden="true" className={cn("w-3 shrink-0 text-center font-mono text-caption font-semibold", mark.className)}>{mark.letter}</span>
 							<span className="sr-only">, {t(`inspector.git.fileStatus.${mark.key}`)}</span>
-						</button>
+						</Pressable>
 					</li>
 				);
 			})}
 			<li className="min-w-0">
-				<button className={cn(rowClass, "text-muted-foreground hover:text-foreground")} onClick={onOpenAll} type="button">
+				<Pressable className={cn("text-center", rowClass, "text-muted-foreground hover:text-foreground")} onClick={onOpenAll} type="button">
 					{hidden > 0 ? t("inspector.git.viewAllChangesMore", { count: hidden }) : t("inspector.git.viewAllChanges")}
-				</button>
+				</Pressable>
 			</li>
 		</ul>
 	);

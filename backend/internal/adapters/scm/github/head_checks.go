@@ -1,9 +1,10 @@
 package github
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -18,12 +19,12 @@ import (
 // no check runs, so a queued suite only means "not started", not "checking".
 func (p *Provider) HeadChecks(ctx context.Context, repo ports.SCMRepo, sha string) (ports.SCMHeadChecks, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMHeadChecks{}, fmt.Errorf("github scm: head checks provider is not configured")
+		return ports.SCMHeadChecks{}, errors.Errorf("github scm: head checks provider is not configured")
 	}
 	var out ports.SCMHeadChecks
 	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits", sha, "check-suites"), url.Values{"per_page": {"100"}}, nil)
 	if err != nil {
-		return ports.SCMHeadChecks{}, fmt.Errorf("github scm: read check suites: %w", err)
+		return ports.SCMHeadChecks{}, errors.Errorf("github scm: read check suites: %w", err)
 	}
 	var suites struct {
 		TotalCount  int `json:"total_count"`
@@ -35,7 +36,7 @@ func (p *Provider) HeadChecks(ctx context.Context, repo ports.SCMRepo, sha strin
 		} `json:"check_suites"`
 	}
 	if err := json.Unmarshal(resp.Body, &suites); err != nil {
-		return ports.SCMHeadChecks{}, fmt.Errorf("github scm: decode check suites: %w", err)
+		return ports.SCMHeadChecks{}, errors.Errorf("github scm: decode check suites: %w", err)
 	}
 	out.Suites = suites.TotalCount
 	for _, suite := range suites.CheckSuites {
@@ -51,20 +52,20 @@ func (p *Provider) HeadChecks(ctx context.Context, repo ports.SCMRepo, sha strin
 
 	resp, err = p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits", sha, "status"), nil, nil)
 	if err != nil {
-		return ports.SCMHeadChecks{}, fmt.Errorf("github scm: read commit statuses: %w", err)
+		return ports.SCMHeadChecks{}, errors.Errorf("github scm: read commit statuses: %w", err)
 	}
 	var status struct {
 		TotalCount int `json:"total_count"`
 	}
 	if err := json.Unmarshal(resp.Body, &status); err != nil {
-		return ports.SCMHeadChecks{}, fmt.Errorf("github scm: decode commit statuses: %w", err)
+		return ports.SCMHeadChecks{}, errors.Errorf("github scm: decode commit statuses: %w", err)
 	}
 	out.Statuses = status.TotalCount
 
 	if out.Since.IsZero() {
 		resp, err = p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits", sha), nil, nil)
 		if err != nil {
-			return ports.SCMHeadChecks{}, fmt.Errorf("github scm: read commit: %w", err)
+			return ports.SCMHeadChecks{}, errors.Errorf("github scm: read commit: %w", err)
 		}
 		var commit struct {
 			Commit struct {
@@ -74,7 +75,7 @@ func (p *Provider) HeadChecks(ctx context.Context, repo ports.SCMRepo, sha strin
 			} `json:"commit"`
 		}
 		if err := json.Unmarshal(resp.Body, &commit); err != nil {
-			return ports.SCMHeadChecks{}, fmt.Errorf("github scm: decode commit: %w", err)
+			return ports.SCMHeadChecks{}, errors.Errorf("github scm: decode commit: %w", err)
 		}
 		out.Since = commit.Commit.Committer.Date
 	}

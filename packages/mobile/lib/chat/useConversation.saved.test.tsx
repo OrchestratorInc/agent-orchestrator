@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config";
+import { UnreachableError } from "../connectionError";
 
 // After the phone closed the app, a chat shows the page saved on the phone
 // until the machine answers. That page is a record: a request it held may be
@@ -100,4 +101,23 @@ it("saves nothing from a read that answers after its machine was forgotten", asy
 	await conversationSaver.flush();
 
 	expect(savedFileNames()).toEqual([]);
+});
+
+// A cold open whose first read fails before the saved page is read from disk:
+// the page then shows, and that read must not leave a refresh error over it
+// that no later unanswered read would clear.
+it("shows the saved page without a refresh error when the first read went unanswered before it loaded", async () => {
+	// Its own chat: nothing of it is in memory, only on disk.
+	const saver = createConversationSaver();
+	saver.schedule("host.a/cold-chat", { ...savedMidTurn, conversationId: "c-cold", sessionId: "cold-chat" } as ConversationPage);
+	await saver.flush();
+	fixture.request.mockReset().mockImplementation(async () => { throw new UnreachableError("offline"); });
+	function QuietHarness() {
+		conversation = useMobileConversation(lan, "host.a", "cold-chat", { quietUnanswered: { machineAnswering: false } });
+		return null;
+	}
+	await act(async () => { renderer = create(<QuietHarness />); });
+	expect(fixture.request).toHaveBeenCalled();
+	expect(conversation.snapshot?.conversationId).toBe("c-cold");
+	expect(conversation.error).toBeUndefined();
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOpenBot } from "../../hooks/useBotCreation";
 import { useRememberPlaceBeforeBots } from "../../hooks/useBotReturnPlace";
@@ -9,11 +9,8 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { type BotCharacter, DEFAULT_BOT_CHARACTER, botLookToken, nextBotColor } from "../../lib/bot-palette";
 import { nextBotName } from "../../lib/bots";
 import { closeBotOnboarding, useBotOnboardingStore } from "../../stores/bot-onboarding-store";
-import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { BotCharacterPicker } from "./BotCharacterPicker";
-import { BotColorPicker } from "./BotColorPicker";
+import { Dialog } from "../ui/dialog";
+import { BotIdentityContent } from "./BotIdentityContent";
 
 /**
  * The first bot starts here: a pop-up over whatever the user was on, with the
@@ -24,6 +21,7 @@ import { BotColorPicker } from "./BotColorPicker";
  * user was before a bot's page, for leaving a bot that is gone.
  */
 export function BotOnboarding() {
+	"use no memo";
 	useRememberPlaceBeforeBots();
 	const open = useBotOnboardingStore((state) => state.open);
 	const enabled = useBotsExperience();
@@ -42,6 +40,13 @@ function BotOnboardingDialog() {
 	const create = useCreateBot();
 	const openBot = useOpenBot();
 	const [name, setName] = useState(() => nextBotName(bots));
+	// The default name follows the bot list until the user types one: the list
+	// can arrive after the pop-up opens, and a stale "Bot 1" would be taken.
+	const [nameEdited, setNameEdited] = useState(false);
+	const defaultName = nextBotName(bots);
+	useEffect(() => {
+		if (!nameEdited) setName(defaultName);
+	}, [defaultName, nameEdited]);
 	const [color, setColor] = useState(() => nextBotColor(bots.map((bot) => bot.color)));
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const [error, setError] = useState<string>();
@@ -70,28 +75,23 @@ function BotOnboardingDialog() {
 	};
 
 	return (
-		<DialogContent className="max-w-[29rem] gap-5 px-5 pt-4 pb-5">
-			<DialogHeader>
-				<DialogTitle className="text-md">{t("bots.onboarding.identityTitle")}</DialogTitle>
-			</DialogHeader>
-			<div className="flex flex-col items-center gap-3.5">
-				<BotCharacterPicker color={look} value={character} onChange={setCharacter} />
-				<BotColorPicker value={color} onChange={setColor} />
-			</div>
-			<div className="flex flex-col gap-1.5">
-				<label htmlFor="bot-onboarding-name" className="text-sm font-medium">{t("bots.name")}</label>
-				<Input
-					id="bot-onboarding-name"
-					value={name}
-					maxLength={64}
-					autoFocus
-					onChange={(event) => setName(event.target.value)}
-				/>
-			</div>
-			{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
-			<DialogFooter className="flex-row justify-end">
-				<Button variant="primary" disabled={busy || agentLoading || !name.trim()} onClick={() => void submit()}>{t("bots.onboarding.create")}</Button>
-			</DialogFooter>
-		</DialogContent>
+		<BotIdentityContent
+			title={t("bots.onboarding.identityTitle")}
+			name={name}
+			onNameChange={(next) => {
+				setNameEdited(true);
+				setName(next);
+			}}
+			color={color}
+			onColorChange={setColor}
+			character={character}
+			onCharacterChange={setCharacter}
+			submitLabel={t("bots.onboarding.create")}
+			submitDisabled={agentLoading}
+			busy={busy}
+			error={error}
+			onSubmit={() => void submit()}
+			onClose={closeBotOnboarding}
+		/>
 	);
 }

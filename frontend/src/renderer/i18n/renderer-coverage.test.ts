@@ -21,9 +21,6 @@ const approvedLiterals: Record<string, readonly string[]> = {
 		"Local: http://localhost:5173/",
 	],
 	"components/CenterPane.tsx": ["px"],
-	// Key-cap hint beside Deny.
-	"components/approvals/ApprovalChatCard.tsx": ["Esc"],
-	"components/approvals/ApprovalPrompt.tsx": ["Esc"],
 	"components/CreateProjectFlow.tsx": [
 		"my-workspace/", "my-project", "web-app", "main",
 		"https://github.com/owner/repo",
@@ -39,6 +36,8 @@ const approvedLiterals: Record<string, readonly string[]> = {
 	"components/RemoteDirectoryPicker.tsx": ["/home/you/code"],
 	"components/SessionInspector.tsx": ["PR #"],
 	"components/Sidebar.tsx": ["Orchestrator", "daemon"],
+	// Left sidebar v2 carries the same brand name and hidden daemon-status marker.
+	"components/SidebarV2.tsx": ["Orchestrator", "daemon"],
 	"components/TitlebarNav.tsx": ["Orchestrator"],
 	"components/WindowTitlebar.tsx": [
 		"Alt+F4",

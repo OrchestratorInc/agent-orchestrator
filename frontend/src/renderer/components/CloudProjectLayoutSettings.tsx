@@ -513,7 +513,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			{t("cloudWorkspace.addFolder", { defaultValue: "Add a local folder" })}
 		</Button>}
 		{choosing?.folder ? <p role="status" className="flex items-center gap-2 text-xs text-settings-muted">
-			<LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" />
+			<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin" />
 			{t("cloudWorkspace.checkingFolder", { defaultValue: "Checking {{folder}}", folder: folderLabel(choosing.folder) })}
 		</p> : null}
 		{atLimit && !pending ? <p className="text-xs text-settings-muted">{t("cloudRepos.problemLimit", { defaultValue: "A project can have at most {{count}} additional repositories.", count: MAX_PROJECT_ADDITIONAL_REPOS })}</p> : null}

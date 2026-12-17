@@ -3,13 +3,12 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -46,6 +45,9 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	c.mu.Unlock()
 	if closed {
 		return nil, errConversationClosed
+	}
+	if c.terminalsUnsupported.Load() {
+		return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
 	}
 	var recoveryTurns []string
 	recoveryIdle := false
@@ -97,10 +99,8 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 		if err := c.conn.request(ctx, "thread/backgroundTerminals/list", params, &response); err != nil {
 			var rpcErr *rpcError
 			if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
-				if tasks := c.backgroundObserved.Snapshot(time.Now()); len(tasks) > 0 {
-					return tasks, ports.ErrBackgroundTasksPartial
-				}
-				return nil, ports.ErrBackgroundTasksUnsupported
+				c.terminalsUnsupported.Store(true)
+				return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
 			}
 			return nil, err
 		}
@@ -139,6 +139,11 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 				if observed.StartedAt == nil && confirmed {
 					observed.StartedAt = previous.StartedAt
 				}
+				if observed.StartedAt == nil && c.backgroundObserved.Store != nil && c.backgroundObserved.SessionID != "" {
+					if stored, ok := c.backgroundObserved.Store.GetStartedAt(c.backgroundObserved.SessionID, task.ProcessID, task.ItemID); ok {
+						observed.StartedAt = &stored
+					}
+				}
 				if observed.CallCompletedAt.IsZero() {
 					observed.CallCompletedAt = time.Now()
 				}
@@ -170,7 +175,7 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 		}
 		cursor = *response.NextCursor
 		if cursors[cursor] {
-			return nil, fmt.Errorf("background-terminal cursor repeated")
+			return nil, errors.Errorf("background-terminal cursor repeated")
 		}
 		cursors[cursor] = true
 	}
@@ -380,9 +385,10 @@ func (c *conversation) observeBackgroundNotification(n notification) {
 		return
 	}
 	var params struct {
-		ThreadID string `json:"threadId"`
-		TurnID   string `json:"turnId"`
-		Turn     struct {
+		ThreadID    string `json:"threadId"`
+		TurnID      string `json:"turnId"`
+		StartedAtMs int64  `json:"startedAtMs"`
+		Turn        struct {
 			ID string `json:"id"`
 		} `json:"turn"`
 		Item struct {
@@ -421,7 +427,12 @@ func (c *conversation) observeBackgroundNotification(n notification) {
 		if n.Method == "item/started" {
 			observed := c.backgroundCommands[params.Item.ID]
 			if observed.StartedAt == nil {
-				observed.StartedAt = &now
+				if params.StartedAtMs > 0 {
+					t := time.UnixMilli(params.StartedAtMs).UTC()
+					observed.StartedAt = &t
+				} else {
+					observed.StartedAt = &now
+				}
 			}
 			if observed.Description == "" {
 				observed.Description = domain.SanitizeTaskDescription(params.Item.Command)
@@ -558,10 +569,10 @@ func (c *conversation) readBackgroundLaunchHistory(ctx context.Context) (codexpr
 	var response codexproto.ThreadReadResponse
 	includeTurns := true
 	if err := c.conn.request(ctx, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: c.threadID, IncludeTurns: &includeTurns}, &response); err != nil {
-		return response.Thread, fmt.Errorf("background launch history: %w", err)
+		return response.Thread, errors.Errorf("background launch history: %w", err)
 	}
 	if response.Thread.ID != c.threadID {
-		return response.Thread, fmt.Errorf("background history returned %q, requested %q", response.Thread.ID, c.threadID)
+		return response.Thread, errors.Errorf("background history returned %q, requested %q", response.Thread.ID, c.threadID)
 	}
 	if response.Thread.Turns == nil {
 		return response.Thread, errors.New("background history is missing turns")

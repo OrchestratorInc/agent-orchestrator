@@ -334,7 +334,8 @@ describe("portable leaf components", () => {
 		expect(tally.querySelector('[data-state="passed"]')).toHaveClass("text-muted-foreground");
 		// Each count has a shape, not only a colour; only the running one spins.
 		expect(tally.querySelector('[data-state="failed"] svg')).toHaveClass("icon-check-failed");
-		expect(tally.querySelector('[data-state="running"] svg')).toHaveClass("motion-safe:animate-spin");
+		expect(tally.querySelector('[data-state="running"] [data-spin-host]')).toHaveClass("motion-safe:animate-spin");
+		expect(tally.querySelector('[data-state="running"] [data-spin-host] > svg')).not.toHaveClass("motion-safe:animate-spin");
 		expect(tally.querySelector('[data-state="passed"] svg')).not.toHaveClass("motion-safe:animate-spin");
 		// Nothing to open, so no button.
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
