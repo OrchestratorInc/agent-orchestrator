@@ -30,7 +30,7 @@ function Section({ id, title, action, hideTitle, children }: { id?: string; titl
 }
 
 /** The rounded box each section's content sits in. */
-const CARD = "overflow-hidden rounded-xl border border-border bg-card";
+const CARD = "overflow-hidden rounded-xl bg-card";
 
 function ErrorText({ error }: { error?: string }) {
 	return error ? <p role="alert" className="text-sm text-error">{error}</p> : null;
@@ -59,8 +59,8 @@ function NameField({ bot }: { bot: BotView }) {
 				value={name}
 				maxLength={64}
 				disabled={ops.updating}
-				// An inline edit: plain text at rest, the field's focus ring while editing.
-				data-field="inline"
+				// Plain text at rest; a field only while it is being edited.
+				data-field="none"
 				onChange={(event) => setName(event.target.value)}
 				onBlur={save}
 				onKeyDown={(event) => {
@@ -71,14 +71,14 @@ function NameField({ bot }: { bot: BotView }) {
 						event.currentTarget.blur();
 					}
 				}}
-				className="h-8 max-w-full rounded-md border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:ring-1"
+				className="h-8 max-w-full rounded-md border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:bg-(--field-fill) focus-visible:ring-1 focus-visible:ring-(--field-edge-focus)"
 			/>
 			<ErrorText error={ops.updateError ? apiErrorMessage(ops.updateError, t("bots.saveFailed")) : undefined} />
 		</div>
 	);
 }
 
-/** A bot's repos as a card: each with its branch and remove, then Add repo. `hideTitle` drops the heading where the page already names it (bot settings). */
+/** A bot's repos as a card: each with its remove, then Add repo. `hideTitle` drops the heading where the page already names it (bot settings). */
 /** `grouped` draws the list as a settings group (the bot settings dialog) instead of the panel's card. */
 export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotView; hideTitle?: boolean; grouped?: boolean; /** Shows the first few repos, then Show more. */ capped?: boolean }) {
 	const { t } = useTranslation();
@@ -104,7 +104,6 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 					<li key={repo.id} className={cn("group flex min-w-0 items-center px-3", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
 						<WorkspaceEntryIcon kind="dir" name={repo.name} />
 						<span className="min-w-0 flex-1 truncate text-sm text-foreground" title={repo.path}>{repo.name}</span>
-						{repo.defaultBranch ? <span className="shrink-0 text-xs text-muted-foreground">{repo.defaultBranch}</span> : null}
 						<Button
 							variant="destructive-ghost"
 							size="icon-xs"

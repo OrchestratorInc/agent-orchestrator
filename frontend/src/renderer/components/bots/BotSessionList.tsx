@@ -58,7 +58,7 @@ export function BotSessionList({ framed = true }: {
 	if (failed) return <p role="alert" className="text-sm text-error">{t("bots.sessions.loadFailed")}</p>;
 	if (!sessions?.length) return <p className="text-sm text-muted-foreground">{t("bots.sessions.empty")}</p>;
 	return (
-		<ul className={framed ? "flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card" : "-mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
+		<ul className={framed ? "flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "-mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
 			{(expanded ? sessions : sessions.slice(0, BOT_PANEL_LIST_LIMIT)).map((session) => {
 				const dot = getSessionStatusDotView(session, t);
 				const status = getDisplayStatusLabel(session.displayStatus ?? "", (key, values) => t(key as never, values));
