@@ -2556,6 +2556,8 @@
 	"settings.modularSidebarHint": "Use the compact Quick Details panel, left-edge chat scrubber, and closable modular tabs in the right sidebar.",
 	"settings.leftSidebarV2": "Left sidebar v2",
 	"settings.leftSidebarV2Hint": "Try the redesigned left sidebar: an Orchestrators section, one Sessions list you can group by project or folder, and two-line session rows.",
+	"settings.notificationsRevamp": "Notifications revamp",
+	"settings.notificationsRevampHint": "Experimental. Try the reworked notifications: the bell in the sidebar footer with simpler rows, popups in the app as notifications arrive, and a notification marked read once you open its session.",
 	"settings.projectInstructions": "Project instructions",
 	"settings.projectInstructionsHint": "Show the Instructions page in local Project Settings for editing worker and orchestrator rules.",
 	"settings.chromeAgents.label": "Use agents in my Chrome",
