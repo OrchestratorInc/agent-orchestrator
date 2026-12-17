@@ -184,7 +184,7 @@ describe("CloudUsageLimits", () => {
 			]}
 			limits={[
 				reading({ accountId: staleId, observedAt: "2026-11-30T09:00:00Z", windows: [
-					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T12:00:00Z" },
+					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" },
 				] }),
 				reading({ accountId: signedOutId, observedAt: "2026-11-30T11:55:00Z", windows: [
 					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" },
@@ -193,7 +193,7 @@ describe("CloudUsageLimits", () => {
 					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" },
 				] }),
 				reading({ accountId: resetId, observedAt: "2026-11-30T11:55:00Z", windows: [
-					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T11:30:00Z" },
+					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T11:58:00Z" },
 				] }),
 			]}
 		/>);
