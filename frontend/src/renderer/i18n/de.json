@@ -5062,6 +5062,7 @@
 	"remote.shareThisComputer": "Zugriff von Ihren Geräten erlauben",
 	"remote.shareThisComputerDescription": "Mit Ihrem Konto angemeldete Geräte können diesen Computer von überall öffnen.",
 	"remote.shareThisComputerOn": "Von überall erreichbar als {{name}}.",
+	"remote.shareThisComputerHeldElsewhere": "Ein anderes Orchestrator-Konto hält diesen Computer, daher sehen deine Geräte ihn als offline. Schalte dies ein, um ihn in dieses Konto zu verschieben.",
 	"remote.shareThisComputerOnTailscale": "Über Tailscale erreichbar als {{name}}.",
 	"remote.shareThisComputerStarting": "Fernzugriff wird gestartet…",
 	"remote.shareThisComputerNeedsCloudflared": "Installieren Sie cloudflared, damit Ihre Geräte diesen Computer erreichen können.",

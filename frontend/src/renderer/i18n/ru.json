@@ -5211,6 +5211,7 @@
 	"remote.shareThisComputer": "Разрешить доступ с ваших устройств",
 	"remote.shareThisComputerDescription": "Устройства, на которых выполнен вход в ваш аккаунт, могут открывать этот компьютер откуда угодно.",
 	"remote.shareThisComputerOn": "Доступен откуда угодно как {{name}}.",
+	"remote.shareThisComputerHeldElsewhere": "Этот компьютер принадлежит другой учётной записи Orchestrator, поэтому ваши устройства видят его офлайн. Включите, чтобы перенести его в эту учётную запись.",
 	"remote.shareThisComputerOnTailscale": "Доступен через Tailscale как {{name}}.",
 	"remote.shareThisComputerStarting": "Запуск удалённого доступа…",
 	"remote.shareThisComputerNeedsCloudflared": "Установите cloudflared, чтобы ваши устройства могли подключаться к этому компьютеру.",

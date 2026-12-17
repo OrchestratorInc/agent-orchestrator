@@ -12,7 +12,17 @@ import { linkThisComputer } from "../lib/link-this-computer";
 const fake = vi.hoisted(() => ({
 	signedIn: false,
 	failNextStatusRead: false,
-	status: { enabled: true, noPublicTunnel: false, accountLinked: false, hostId: "h_this", password: "pw-1", url: "https://quick.trycloudflare.com:443" },
+	status: {
+		enabled: true,
+		noPublicTunnel: false,
+		accountLinked: false,
+		accountOwner: undefined as string | undefined,
+		useTailscale: false,
+		tailnetUrl: undefined as string | undefined,
+		hostId: "h_this",
+		password: "pw-1",
+		url: "https://quick.trycloudflare.com:443",
+	},
 }));
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ session: fake.signedIn ? { user: { id: "user_01" } } : null }) }));
 vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "https://cp.example.test" } }) }));
@@ -30,6 +40,9 @@ vi.mock("../components/settings/ConnectMobileContent", () => ({
 		return { ...fake.status };
 	}),
 	tunnelUrl: (status: { url: string }) => status.url,
+	tailnetUrl: (status: { tailnetUrl?: string }) => status.tailnetUrl ?? null,
+	heldByAnotherAccount: (status: { accountLinked?: boolean; accountOwner?: string }, accountId: string) =>
+		Boolean(status.accountLinked && status.accountOwner && status.accountOwner !== accountId),
 }));
 
 import { fetchMobileStatus } from "../components/settings/ConnectMobileContent";
@@ -43,7 +56,7 @@ beforeEach(() => {
 	vi.mocked(fetchMobileStatus).mockClear();
 	fake.signedIn = false;
 	fake.failNextStatusRead = false;
-	Object.assign(fake.status, { enabled: true, noPublicTunnel: false, accountLinked: false });
+	Object.assign(fake.status, { enabled: true, noPublicTunnel: false, accountLinked: false, accountOwner: undefined, useTailscale: false, tailnetUrl: undefined });
 });
 
 afterEach(() => {
@@ -82,6 +95,44 @@ test("a computer an account already holds is left alone", async () => {
 	// Signing in to another account must not take it from the first, and one
 	// its account removed on another device must not be listed again.
 	Object.assign(fake.status, { accountLinked: true });
+	fake.signedIn = true;
+	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(linkThisComputer).not.toHaveBeenCalled();
+});
+
+test("a computer this account holds is left alone", async () => {
+	Object.assign(fake.status, { accountLinked: true, accountOwner: "user_01" });
+	fake.signedIn = true;
+	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(linkThisComputer).not.toHaveBeenCalled();
+});
+
+test("signing back in takes this computer back from another account, under this account's listing", async () => {
+	// Signed in to another account, linked there, then back: this account's
+	// listing names a token the computer refuses, so its devices see it offline.
+	Object.assign(fake.status, { accountLinked: true, accountOwner: "user_other" });
+	vi.mocked(linkThisComputer).mockResolvedValue({ hostId: "h_this", added: false });
+	fake.signedIn = true;
+	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
+	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: true, url: undefined }));
+	// The connector moves to this account's tunnel at once.
+	await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/mobile/remote-access"));
+	expect(linkThisComputer).toHaveBeenCalledTimes(1);
+});
+
+test("a computer reached only through Tailscale is taken back at its tailnet address", async () => {
+	Object.assign(fake.status, { accountLinked: true, accountOwner: "user_other", noPublicTunnel: true, useTailscale: true, tailnetUrl: "https://this.tail1.ts.net" });
+	vi.mocked(linkThisComputer).mockResolvedValue({ hostId: "h_this", added: false });
+	fake.signedIn = true;
+	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
+	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: true, url: "https://this.tail1.ts.net" }));
+});
+
+test("a computer reached only through Tailscale is not linked on sign-in when no account holds it", async () => {
+	// Only a reclaim lists a Tailscale-only computer by itself; a first link stays with Allow access.
+	Object.assign(fake.status, { noPublicTunnel: true, useTailscale: true, tailnetUrl: "https://this.tail1.ts.net" });
 	fake.signedIn = true;
 	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
 	await new Promise((resolve) => setTimeout(resolve, 20));

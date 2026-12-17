@@ -5045,6 +5045,7 @@
 	"remote.shareThisComputer": "Cihazlarınızdan erişime izin ver",
 	"remote.shareThisComputerDescription": "Hesabınızda oturum açmış cihazlar bu bilgisayarı her yerden açabilir.",
 	"remote.shareThisComputerOn": "{{name}} olarak her yerden erişilebilir.",
+	"remote.shareThisComputerHeldElsewhere": "Bu bilgisayar başka bir Orchestrator hesabında, bu yüzden cihazlarınız onu çevrimdışı görüyor. Bu hesaba taşımak için açın.",
 	"remote.shareThisComputerOnTailscale": "{{name}} olarak Tailscale üzerinden erişilebilir.",
 	"remote.shareThisComputerStarting": "Uzaktan erişim başlatılıyor…",
 	"remote.shareThisComputerNeedsCloudflared": "Cihazlarınızın bu bilgisayara ulaşabilmesi için cloudflared yükleyin.",

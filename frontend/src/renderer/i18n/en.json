@@ -5045,6 +5045,7 @@
 	"remote.shareThisComputer": "Allow access from your devices",
 	"remote.shareThisComputerDescription": "Devices signed in to your account can open this computer from anywhere.",
 	"remote.shareThisComputerOn": "Reachable from anywhere as {{name}}.",
+	"remote.shareThisComputerHeldElsewhere": "Another Orchestrator account holds this computer, so your devices see it offline. Turn this on to move it to this account.",
 	"remote.shareThisComputerOnTailscale": "Reachable through Tailscale as {{name}}.",
 	"remote.shareThisComputerStarting": "Starting remote access…",
 	"remote.shareThisComputerNeedsCloudflared": "Install cloudflared so your devices can reach this computer.",

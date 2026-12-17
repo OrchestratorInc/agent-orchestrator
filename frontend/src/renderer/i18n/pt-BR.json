@@ -5201,6 +5201,7 @@
 	"remote.shareThisComputer": "Permitir acesso dos seus dispositivos",
 	"remote.shareThisComputerDescription": "Dispositivos conectados à sua conta podem abrir este computador de qualquer lugar.",
 	"remote.shareThisComputerOn": "Acessível de qualquer lugar como {{name}}.",
+	"remote.shareThisComputerHeldElsewhere": "Outra conta do Orchestrator detém este computador, então seus dispositivos o veem offline. Ative para movê-lo para esta conta.",
 	"remote.shareThisComputerOnTailscale": "Acessível pelo Tailscale como {{name}}.",
 	"remote.shareThisComputerStarting": "Iniciando o acesso remoto…",
 	"remote.shareThisComputerNeedsCloudflared": "Instale o cloudflared para que seus dispositivos alcancem este computador.",
