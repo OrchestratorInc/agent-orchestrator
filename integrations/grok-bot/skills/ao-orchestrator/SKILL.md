@@ -13,7 +13,7 @@ Follow the ao-rules skill. Send only what the user asked for in this chat.
 Match the user's words with the projects on every host (`project_list`). Two hosts have it: ask which one, unless memory has a default. No match: list the projects and ask.
 
 Then `session_list` with `host`, `projectId`, `kind` `orchestrator` and `active` true.
-- None: ask "There's no orchestrator in <project> on <host>. Start one with your request?"
+- None: ask "There's no orchestrator in <project> on <host>. Start one with your request?" If Orchestrator refuses to start it, ask the user to open the project's orchestrator in Orchestrator, or offer one worker instead (ao-actions).
 - `exited`: ask the user to resume it in Orchestrator.
 - `provisionState` `failed`: say `provisionError` and ask the user to fix it in Orchestrator.
 

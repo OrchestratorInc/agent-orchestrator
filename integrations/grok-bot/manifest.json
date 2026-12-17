@@ -41,10 +41,10 @@
   {
    "id": "ao-orchestrator",
    "path": "published/ao-orchestrator/SKILL.md",
-   "bytes": 2978,
-   "sha256": "5edfbb2bf5ca9bb2fb8ffe6c16501e006404c1c80030826e51efd4ed422a9541",
+   "bytes": 3122,
+   "sha256": "96dc39f82d2e764022081cad469c9c80561922eeb4b3771d388bd574af44ade0",
    "known": [
-    "32b189bbb5d8436bfa57064b35a03fad8be05abcbf8e8da026d665071b1deeae"
+    "05bdfa495cdd813c98889a841ff406cd700f98ac4f816cf0bf5a859c30735a58"
    ]
   },
   {
