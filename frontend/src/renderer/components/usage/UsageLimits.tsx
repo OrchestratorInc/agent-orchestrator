@@ -28,27 +28,52 @@ function formatPercent(value: number, locale: string, digits = 0): string {
 	return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: digits }).format(value / 100);
 }
 
-type PoolStat = { key: string; label: string; value: string; tone?: string };
+/** One answer: a single value, or one part per window, each with its own tone. */
+type StatPart = { text: string; tone?: string };
+type PoolStat = { key: string; label: string; value: string | StatPart[]; tone?: string };
 
 /**
- * What a provider's accounts add up to, in display order. Each answer comes
- * straight from the accounts' reported windows; add, drop or reorder one here.
+ * What a provider's accounts add up to, in display order. Each answer comes from
+ * the accounts' reported windows and the pace they are on; add, drop or reorder one here.
  */
 function poolStats(pool: ProviderPool, peers: readonly AgentAccount[], now: Date, t: TFunction, locale: string): PoolStat[] {
 	const countdown = (at: Date) => formatCountdown(at.toISOString(), now);
 	const { firstEmpty, nextReset } = pool;
 	const firstIn = firstEmpty?.at ? countdown(firstEmpty.at) : null;
 	const resetIn = nextReset ? countdown(nextReset.at) : null;
-	const stats: PoolStat[] = [{
-		key: "firstEmpty",
-		label: t("usage.limits.firstEmpty"),
-		...(!firstEmpty ? { value: t("usage.limits.noneBeforeReset") }
-			: firstIn ? { value: t("usage.limits.accountEmptyIn", { account: agentAccountLabel(firstEmpty.account, peers, t), window: firstEmpty.label, value: firstIn }), tone: "text-warning" }
-			: { value: t("usage.limits.accountEmptyNow", { account: agentAccountLabel(firstEmpty.account, peers, t), window: firstEmpty.label }), tone: "text-error" }),
-	}];
+	const notReported = t("usage.limits.notReported");
+	const perWindow = (part: (window: ProviderPool["windows"][number]) => StatPart | null): string | StatPart[] => {
+		const parts = pool.windows.flatMap((window) => {
+			const value = part(window);
+			return value ? [{ ...value, text: t("usage.limits.windowValue", { window: window.label, value: value.text }) }] : [];
+		});
+		return parts.length > 0 ? parts : notReported;
+	};
+	const emptyPart = (window: ProviderPool["windows"][number]): StatPart | null => {
+		if (window.left <= 0) return { text: t("usage.limits.emptyNow"), tone: "text-error" };
+		if (window.emptyAt === null) return null;
+		if (window.emptyAt === "afterReset") return { text: t("usage.limits.notBeforeReset") };
+		const left = countdown(window.emptyAt);
+		return left ? { text: t("usage.limits.inTime", { value: left }), tone: "text-warning" } : { text: t("usage.limits.emptyNow"), tone: "text-error" };
+	};
+	const stats: PoolStat[] = [
+		{ key: "poolEmpty", label: t("usage.limits.poolEmpty"), value: perWindow(emptyPart) },
+		{
+			key: "firstEmpty",
+			label: t("usage.limits.firstEmpty"),
+			...(!firstEmpty ? { value: t("usage.limits.noneBeforeReset") }
+				: firstIn ? { value: t("usage.limits.accountEmptyIn", { account: agentAccountLabel(firstEmpty.account, peers, t), window: firstEmpty.label, value: firstIn }), tone: "text-warning" }
+				: { value: t("usage.limits.accountEmptyNow", { account: agentAccountLabel(firstEmpty.account, peers, t), window: firstEmpty.label }), tone: "text-error" }),
+		},
+	];
 	if (nextReset && resetIn) {
 		stats.push({ key: "nextReset", label: t("usage.limits.nextReset"), value: t("usage.limits.refill", { window: nextReset.label, value: formatPercent(nextReset.refill, locale), time: resetIn }) });
 	}
+	stats.push({
+		key: "burn",
+		label: t("usage.limits.burn"),
+		value: perWindow((window) => (window.perHour === null ? null : { text: t("usage.limits.burnValue", { value: formatPercent(window.perHour, locale, 1) }) })),
+	});
 	return stats;
 }
 
@@ -154,15 +179,22 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 	);
 }
 
-/** What the accounts add up to: who runs out first, and what the next reset gives back. */
+/** What the accounts add up to: when each pool runs dry, who runs out first, the next reset, and the pace. */
 function PoolAnswers({ pool, peers, now }: { pool: ProviderPool; peers: readonly AgentAccount[]; now: Date }) {
 	const { t, i18n } = useTranslation();
 	return (
-		<dl className="flex flex-wrap gap-x-10 gap-y-2 px-4 py-3" data-usage-pool>
+		<dl className="grid grid-cols-1 gap-x-10 gap-y-3 px-4 py-3 sm:grid-cols-2" data-usage-pool>
 			{poolStats(pool, peers, now, t, i18n.language).map((stat) => (
 				<div key={stat.key} className="flex min-w-0 flex-col gap-0.5" data-usage-pool-stat={stat.key}>
 					<dt className="text-xs text-muted-foreground">{stat.label}</dt>
-					<dd className={cn("break-words text-control tabular-nums", stat.tone ?? "text-foreground")}>{stat.value}</dd>
+					<dd className={cn("break-words text-control tabular-nums", stat.tone ?? "text-foreground")}>
+						{typeof stat.value === "string" ? stat.value : stat.value.map((part, index) => (
+							<span key={part.text}>
+								{index > 0 ? " · " : null}
+								<span className={part.tone}>{part.text}</span>
+							</span>
+						))}
+					</dd>
 				</div>
 			))}
 		</dl>

@@ -56,6 +56,8 @@ export function formatCountdown(resetsAt: string | null | undefined, now: Date):
 export type LimitPace = {
 	atReset: number;
 	runsOutAt: Date | null;
+	/** Points used per hour so far in the window: the rate the projection runs at. */
+	perHour: number;
 };
 
 const HOUR_MS = 3_600_000;
@@ -66,7 +68,7 @@ export function paceToReset(startMs: number, resetMs: number, atMs: number, used
 	const perMs = used / elapsed;
 	const atReset = Math.min(100, used + perMs * (resetMs - atMs));
 	const runsOut = atMs + (100 - used) / perMs;
-	return { atReset, runsOutAt: runsOut < resetMs ? new Date(runsOut) : null };
+	return { atReset, runsOutAt: runsOut < resetMs ? new Date(runsOut) : null, perHour: perMs * HOUR_MS };
 }
 
 export function limitWindowPace(window: Pick<AgentAccountLimitWindow, "resetsAt" | "durationMinutes" | "usedPercent">, fetchedAt: string): LimitPace | null {
@@ -87,6 +89,13 @@ export type WindowPool = {
 	left: number;
 	/** 100 for each of those accounts. */
 	total: number;
+	/** Summed pace of the accounts far enough into this window to have one; null until one is. */
+	perHour: number | null;
+	/**
+	 * When the pool runs dry at that pace: a time, "afterReset" when room comes back
+	 * first, or null while there is no pace yet.
+	 */
+	emptyAt: Date | "afterReset" | null;
 };
 
 export type ProviderPool = {
@@ -108,11 +117,25 @@ export function providerPool(accounts: readonly AgentAccount[], now: Date): Prov
 	if (entries.length === 0) return null;
 
 	const windows: WindowPool[] = [];
-	for (const { window } of entries) {
+	const soonestReset = new Map<string, number>();
+	for (const { account, window } of entries) {
 		let pool = windows.find((candidate) => candidate.label === window.label);
-		if (!pool) windows.push((pool = { label: window.label, left: 0, total: 0 }));
+		if (!pool) windows.push((pool = { label: window.label, left: 0, total: 0, perHour: null, emptyAt: null }));
 		pool.left += 100 - usedPercent(window.usedPercent);
 		pool.total += 100;
+		const fetchedAt = account.limits?.fetchedAt;
+		const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
+		if (pace) pool.perHour = (pool.perHour ?? 0) + pace.perHour;
+		const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+		// Only a window with something used gives room back when it resets.
+		if (Number.isFinite(resetsAt) && resetsAt > now.getTime() && usedPercent(window.usedPercent) > 0) {
+			soonestReset.set(window.label, Math.min(soonestReset.get(window.label) ?? Infinity, resetsAt));
+		}
+	}
+	for (const pool of windows) {
+		if (pool.perHour === null || pool.perHour <= 0) continue;
+		const at = now.getTime() + (pool.left / pool.perHour) * HOUR_MS;
+		pool.emptyAt = at >= (soonestReset.get(pool.label) ?? Infinity) ? "afterReset" : new Date(at);
 	}
 
 	const resets = entries
