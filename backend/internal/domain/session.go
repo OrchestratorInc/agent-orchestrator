@@ -112,6 +112,11 @@ const RequestedOutputArtifact RequestedOutput = "artifact"
 // the onboarding guide (session_manager/onboarding_prompt.go).
 const RequestedOutputOnboarding RequestedOutput = "onboarding"
 
+// RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
+// routine. It is hidden from the user, reports to the orchestrator, and is
+// removed after its result is delivered. Only the daemon sets it.
+const RequestedOutputRoutine RequestedOutput = "routine"
+
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
 	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding

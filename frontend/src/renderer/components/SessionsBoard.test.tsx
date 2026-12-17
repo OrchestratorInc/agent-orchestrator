@@ -1013,7 +1013,7 @@ describe("SessionsBoard", () => {
 		);
 	});
 
-	it("places a no-signal display status alongside idle even with a review column", () => {
+	it("places a local no-signal display status alongside idle even with a review column", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({
@@ -1033,6 +1033,56 @@ describe("SessionsBoard", () => {
 		const building = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "building");
 		expect(building).toBeDefined();
 		expect(within(building!).getByText("silent reviewer")).toBeInTheDocument();
+	});
+
+	it.each([
+		["building", "building"],
+		["validating", "validating"],
+		["needs_review", "needs_review"],
+		["ready", "ready"],
+		[undefined, "validating"],
+	] as const)("places a silent cloud session with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-no-signal-review",
+					title: "silent cloud reviewer",
+					status: "review_pending",
+					kanbanColumn,
+					displayStatus: "No signal",
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
+	});
+
+	it.each([
+		[undefined, "building"],
+		["needs_review", "needs_review"],
+	] as const)("places a cloud no_signal status with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-legacy-no-signal",
+					title: "silent cloud worker",
+					status: "no_signal",
+					kanbanColumn,
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud worker").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
 	});
 
 	it("keeps a PR-less exited session in the building lane with an Exited badge", () => {

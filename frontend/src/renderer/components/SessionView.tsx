@@ -102,7 +102,7 @@ import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
-import { sessionBrowserUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
+import { sessionPreviewUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
@@ -2150,17 +2150,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
 	// A completed session's HTML artifact is static output the daemon keeps
-	// serving, so an artifact preview the user opened stays visible; every other
-	// preview of a terminated session is a stale DB fact and is still torn down.
-	const browserTerminated = sessionBrowserUnavailable(session, hostId);
+	// serving, so an artifact preview stays live; every other preview of a
+	// terminated session is a stale DB fact and is suppressed while keeping manual browsing available.
+	const previewUnavailable = sessionPreviewUnavailable(session, hostId);
 	const browserView = useBrowserView({
 		sessionId: uiSessionId,
 		origin: hostId ? { hostId, sessionId, proxyBase: remoteBase ?? "" } : undefined,
 		cloudAgentBrowser: session?.cloud && cloudCpReady ? { baseUrl: cloudCpBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
+		isCloudSession: Boolean(session?.cloud),
 		active: browserSlotVisible,
 		poppedOut: browserPoppedOut,
-		terminated: browserTerminated,
-		sessionEnded: session?.isTerminated,
+		previewUnavailable,
+		sessionEnded: terminated,
 		previewUrl,
 		previewRevision,
 	});
@@ -2181,11 +2182,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[browserViewId, sessionId, uiSessionId, setInspectorOpenForSession],
 	);
 	const browserUrl = browserView.navState.url.trim();
-	// A terminated session's `previewUrl` is a stale DB fact; useBrowserView
-	// suppresses and destroys the live preview for it, so it must not count as
-	// content here either — otherwise a merged/terminated session with an old
-	// preview auto-opens Browser onto a view the hook has already torn down.
-	const hasBrowserContent = !browserTerminated && Boolean(previewUrl || browserUrl);
+	const hasBrowserContent = Boolean((!previewUnavailable && previewUrl) || browserUrl);
 
 	// Entering a session for the first time ever always starts on Summary. This
 	// must fire exactly once per session's *lifetime*, not once per "was this
@@ -2213,7 +2210,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const renderedSessionMode = interfaceUi.renderedMode;
 	const showChatSurface =
 		session !== undefined &&
-		(renderedSessionMode === "chat" || session.needsResume) &&
+		(renderedSessionMode === "chat" || session.needsResume || (session.cloud && session.isTerminated)) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
@@ -3297,6 +3294,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	const reportSubagentsAvailable = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		[uiSessionId],
+	);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -3869,6 +3870,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									reviewerChatSelected={Boolean(mainReviewerChatId)}
 									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
 									onOpenLinkInBrowser={browserView.openLink}
+									subagentContainer={subagentContainer}
+									onRevealSubagents={revealSubagentsPanel}
+									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
 								</>
 							) : null}

@@ -3,6 +3,7 @@ import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-erro
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
+import { installShellDownloadGuard } from "./main/shell-downloads";
 import type { SideCloseRequest, SideCloseState } from "./shared/side-close";
 import { SideCloseRecovery, type SideSnapshotCoverage } from "./main/side-close";
 import { SideCloseController } from "./main/side-close-controller";
@@ -322,6 +323,7 @@ import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants
 import { watchSettingsWindow } from "./main/settings-window-watch";
 import {
 	alreadyLooking,
+	allowedWhileNotificationsOff,
 	createTaggedToasts,
 	dockBounceType,
 	shouldReplaceBounce,
@@ -736,6 +738,9 @@ let desktopAttention: DesktopAttention | null = null;
 // Live mirror of the persisted `soundNotificationsEnabled` UI setting, kept in sync by the
 // uiSettings:set handler so a toggle flip takes effect without an app restart.
 let soundNotificationsEnabled = DEFAULT_UI_SETTINGS.soundNotificationsEnabled;
+// Live mirror of `notificationsEnabled`. The renderer already drops notifications
+// while it is off; main checks too so no alert, sound or bounce slips through.
+let notificationsEnabled = DEFAULT_UI_SETTINGS.notificationsEnabled;
 
 // Plays the bundled notification sound through the renderer (main has no
 // audio output). `shell.beep()` is only the fallback for when no shell is
@@ -1670,6 +1675,7 @@ async function createWindowInternal(): Promise<void> {
 		clearBrowserProfileData: clearElectronBrowserProfileData,
 		openInUserBrowser: (url) => userBrowser.open(url),
 		describeUserBrowser: () => userBrowser.describe(),
+		openSessionLink: (url) => void handleCloudDeepLinkAndFocus(url),
 		prepareBrowserPartition: (partition) =>
 			applyBrowserIdentity(session.fromPartition(partition), {
 				chromeVersion: process.versions.chrome,
@@ -4881,6 +4887,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 	const result = !runFile ? coerceUiSettings(settings) : await writeUiSettings(path.dirname(runFile), settings);
 	trayController?.setLocale(result.locale);
 	cachedUiLocale = result.locale;
+	notificationsEnabled = result.notificationsEnabled;
 	soundNotificationsEnabled = result.soundNotificationsEnabled;
 	terminalShellPreference = result.terminalShell;
 	shellEnvPromise = null;
@@ -4964,7 +4971,7 @@ ipcMain.handle(
 	"notifications:show",
 	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }): NotificationShowResult => {
 		const none: NotificationShowResult = { toasted: false, heldOut: false };
-		if (!notification.id || !mainWindow) return none;
+		if (!notification.id || !mainWindow || !allowedWhileNotificationsOff(notification.type, notificationsEnabled)) return none;
 		// "Already looking" = the window has focus, or the renderer reports the
 		// prompt itself is on screen (`watched`). Visual signals are skipped then.
 		// A cloud mention or aside reply about a session not on screen alerts
@@ -5789,6 +5796,12 @@ app.whenReady().then(async () => {
 	cachedUiLocale = initialUiSettings.locale;
 
 	registerRendererProtocol();
+	// Frames in the shell show pages the app didn't make, such as other people's shared pages:
+	// one may save a file when clicked, but not start downloads on its own.
+	installShellDownloadGuard(session.defaultSession, [
+		RENDERER_ORIGIN,
+		...(typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== "undefined" && MAIN_WINDOW_VITE_DEV_SERVER_URL ? [new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin] : []),
+	]);
 	// A dev build's renderer is http://localhost, which Cloud file hosts refuse to frame; see dev-frame-ancestors.
 	if (!app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== "undefined" && MAIN_WINDOW_VITE_DEV_SERVER_URL) {
 		installDevRendererFraming(session.defaultSession, MAIN_WINDOW_VITE_DEV_SERVER_URL);
@@ -5823,6 +5836,7 @@ app.whenReady().then(async () => {
 	};
 	bindArtifactSnapshotsAtStartup(0);
 	applyRuntimeAppIcon();
+	notificationsEnabled = initialUiSettings.notificationsEnabled;
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;

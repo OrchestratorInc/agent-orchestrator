@@ -243,7 +243,8 @@ func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
 		"Do not report routine commands; this limits reports, not what you tell the user",
 		"with validation summarized. This does not end the session",
 		"When a decision or missing input blocks progress",
-		"`--artifact <absolute-path>`",
+		"`--artifact <absolute-path>` for finished files the human asked for or needs to review to make a decision",
+		"attach an essential diagnostic without registering it only if `ao artifact ls <session> --json`",
 		"takes only files in the session artifact directory",
 		"the `commands/report.md` guide",
 	} {
@@ -493,6 +494,66 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	} {
 		if !strings.Contains(orchestrator, want) {
 			t.Fatalf("orchestrator prompt missing %q", want)
+		}
+	}
+}
+
+func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	v2 := orchestratorV2SystemPrompt(project)
+	for _, want := range []string{
+		"## How You Are Woken",
+		"You are asleep between turns.",
+		"These do not wake you.",
+		"## Deciding What to Do After a Wake",
+		"## Following Up With the User",
+		"Always end with `ao wake done`.",
+		"When unsure, choose digest over tell.",
+		"The commands and which one to use are in the using-ao skill's commands/follow-up.md.",
+		"Never end a turn promising to check on something later unless something will bring it back to you: a worker's report, a follow-up you set, or a monitor or background task you started that is still running.",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"ao follow-up", "--state", "--timeout", "status.md"} {
+		if strings.Contains(v2, unwanted) {
+			t.Errorf("V2 prompt has %q", unwanted)
+		}
+	}
+	v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: project})
+	if strings.Contains(v1, "a follow-up you set") || !strings.Contains(v1, "something will bring it back to you: a worker's report, or a monitor") {
+		t.Error("the V1 orchestrator's rule changed")
+	}
+	if strings.Contains(v1, "## How You Are Woken") || strings.Contains(v1, "## Deciding What to Do After a Wake") || strings.Contains(v1, "ao wake done") {
+		t.Error("V1 prompt has the V2 wake sections")
+	}
+}
+
+func TestOrchestratorV2PromptTalksQuietlyAndDropsOrientation(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	v2 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: project, V2: true})
+	role := strings.Index(v2, "## Your Role: Orchestrator")
+	talk := strings.Index(v2, "## How You Talk to the User")
+	rules := strings.Index(v2, "## Operating Rules")
+	if role < 0 || talk < role || rules < talk {
+		t.Fatalf("How You Talk to the User should follow the role and come before Operating Rules: role=%d talk=%d rules=%d", role, talk, rules)
+	}
+	if !strings.Contains(v2, orchestratorV2TalkSection) {
+		t.Error("V2 prompt does not carry the talk section verbatim")
+	}
+	if strings.Contains(v2, "## Keeping the User Oriented") {
+		t.Error("V2 orchestrator prompt still has Keeping the User Oriented")
+	}
+
+	v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: project})
+	worker := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, Project: project, OrchestratorSessionID: "mer-orchestrator"})
+	for name, prompt := range map[string]string{"V1 orchestrator": v1, "worker": worker} {
+		if !strings.Contains(prompt, userOrientationPrompt()) {
+			t.Errorf("%s prompt lost Keeping the User Oriented", name)
+		}
+		if strings.Contains(prompt, "## How You Talk to the User") {
+			t.Errorf("%s prompt has the V2 talk section", name)
 		}
 	}
 }

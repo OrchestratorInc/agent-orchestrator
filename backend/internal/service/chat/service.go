@@ -76,12 +76,14 @@ type Service struct {
 	prCreated              func(domain.SessionID, []string)
 	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
+	telemetry              chatTelemetry
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
 	onModelChanged   func(domain.SessionID, string)
 	onEffortChanged  func(domain.SessionID, string)
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
+	userMessage      OrchestratorUserMessage
 	renders          RenderFiles
 	media            MediaFiles
 	dataDir          string
@@ -108,14 +110,20 @@ type Service struct {
 	viewMu                sync.Mutex
 	viewLeases            map[domain.SessionID]map[string]time.Time
 	viewClosedAt          map[domain.SessionID]time.Time
-	wakeMu                sync.Mutex
-	waking                map[domain.SessionID]int
-	wakeRuns              map[domain.SessionID]*wakeRun
-	backgroundWakes       map[domain.SessionID]bool
-	autoResumeMu          sync.Mutex
-	autoResumeRetryAt     map[string]time.Time
-	autoResumeInFlight    map[string]bool
-	autoResumeScanning    bool
+	// drafts holds, per session, the expiry of the app's report that its
+	// composer has unsent text (see SetComposerDraft).
+	draftMu            sync.Mutex
+	drafts             map[domain.SessionID]composerDraft
+	draftGen           uint64
+	draftCleared       func(domain.SessionID)
+	wakeMu             sync.Mutex
+	waking             map[domain.SessionID]int
+	wakeRuns           map[domain.SessionID]*wakeRun
+	backgroundWakes    map[domain.SessionID]bool
+	autoResumeMu       sync.Mutex
+	autoResumeRetryAt  map[string]time.Time
+	autoResumeInFlight map[string]bool
+	autoResumeScanning bool
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's
 	// resume loop then waits longer, and arming a turn wakes it (autoResumeWake).
 	autoResumeIdle bool
@@ -161,7 +169,26 @@ type Service struct {
 	providerSwitches   sync.Map // domain.SessionID -> chan struct{}, one switch at a time
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
+	targetEnv          TargetEnvPreparer
 	botHomeSync        BotHomeSync
+}
+
+// OrchestratorUserMessage hears a message the user is sending an orchestrator. The note it returns travels
+// with the message, hidden from the chat like piggybacked reports; accepted runs once the message is accepted,
+// with noteSent false when the note did not go with it (a steer).
+type OrchestratorUserMessage func(ctx context.Context, orchestrator domain.SessionRecord) (note string, accepted func(noteSent bool))
+
+// SetOrchestratorUserMessage installs the hook for messages the user sends an orchestrator.
+func (s *Service) SetOrchestratorUserMessage(hear OrchestratorUserMessage) {
+	s.userMessage = hear
+}
+
+// heardUser runs the user-message hook for a message the user wrote to an orchestrator; accepted is a no-op otherwise.
+func (s *Service) heardUser(ctx context.Context, record domain.SessionRecord, msg ports.ChatUserMessage) (string, func(bool)) {
+	if s.userMessage == nil || record.Kind != domain.KindOrchestrator || msg.Origin == domain.MessageOriginAutomation || msg.SenderSessionID != "" {
+		return "", func(bool) {}
+	}
+	return s.userMessage(ctx, record)
 }
 
 // SetReportCoordinator installs the report piggyback hook after daemon wiring
@@ -1342,6 +1369,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	controller.turnsDispatched = s.turnsDispatched
+	controller.telemetry = &s.telemetry
+	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
@@ -1788,6 +1817,7 @@ func (s *Service) Send(
 			return domain.ConversationTurn{}, err
 		}
 	}
+	orchestratorNote, heard := s.heardUser(ctx, record, msg)
 	var reports reportsvc.PreparedBatch
 	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation {
 		var err error
@@ -1797,6 +1827,7 @@ func (s *Service) Send(
 		}
 		msg.Text = reports.AppendToUserMessage(msg.Text)
 	}
+	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorNote)
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a
@@ -1842,6 +1873,7 @@ func (s *Service) Send(
 		}
 		return turn, err
 	}
+	heard(turn.ID != "")
 	if s.reports != nil {
 		if turn.ID == "" {
 			// A retried client message did not record the newly claimed reports.
@@ -3588,6 +3620,7 @@ func (s *Service) relayChatTurn(
 		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		SenderDisplayName: options.SenderName,
 		Origin:            domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
+		Parked: ports.ParkedFromContext(ctx),
 	})
 	// A relay never wakes a sleeping session inline: it queues and wakes in the
 	// background, as a user's send does. Waking here would hold the caller
@@ -3625,7 +3658,9 @@ func (s *Service) relayChatTurn(
 				if turn.ID == "" {
 					return s.retriedTurnID(ctx, id, msg), nil
 				}
-				s.startBackgroundWake(id)
+				if !msg.Parked {
+					s.startBackgroundWake(id)
+				}
 				return turn.ID, nil
 			}
 			if !errors.Is(err, ErrNotProvisioning) {

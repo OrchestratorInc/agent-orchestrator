@@ -225,6 +225,61 @@ func TestAgyLogoutRemovesOnlyTheFolderSignIn(t *testing.T) {
 	}
 }
 
+// TestAgyIdentityReadsTheUnifiedSignIn: agy 1.5.30 keeps a folder's sign-in
+// in antigravity-oauth-token-unified, whose format is not documented. A
+// non-empty file is a sign-in; its email is read when it is the older JSON.
+func TestAgyIdentityReadsTheUnifiedSignIn(t *testing.T) {
+	a := &Agy{DeviceHome: t.TempDir(), Binary: func(context.Context) (string, error) { return "", errors.New("no agy here") }}
+	for _, tc := range []struct {
+		name, file, email string
+		signedIn          bool
+	}{
+		{"opaque", "\x00\x01opaque SECRET", "", true},
+		{"json email", `{"token":{"refresh_token":"r"},"id_token_email":"new@example.com"}`, "new@example.com", true},
+		{"empty", "  \n", "", false},
+	} {
+		home := t.TempDir()
+		write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"), tc.file)
+		got, err := a.Identity(context.Background(), home)
+		if err != nil || got.SignedIn != tc.signedIn || got.LoggedIn != tc.signedIn || got.Email != tc.email {
+			t.Fatalf("%s: identity = %+v, %v", tc.name, got, err)
+		}
+	}
+
+	// The unified file wins over an older build's leftover file.
+	home := t.TempDir()
+	write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token"), `{"token":{},"id_token_email":"old@example.com"}`)
+	write(t, filepath.Join(home, "antigravity-acp", "antigravity-oauth-token-unified"), `{"id_token_email":"new@example.com"}`)
+	if got, err := a.Identity(context.Background(), home); err != nil || !got.SignedIn || got.Email != "new@example.com" {
+		t.Fatalf("unified and old files = %+v, %v, want the unified sign-in", got, err)
+	}
+}
+
+// TestAgyUnifiedSignInIsSharedWithACPAndSignedOut: the 1.5.30 sign-in files
+// reach the account's ACP server, and Logout removes them.
+func TestAgyUnifiedSignInIsSharedWithACPAndSignedOut(t *testing.T) {
+	device, home := t.TempDir(), filepath.Join(t.TempDir(), "acct")
+	names := []string{"antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"}
+	for _, name := range names {
+		write(t, filepath.Join(home, "antigravity-cli", name), "x")
+	}
+	if err := (&Agy{DeviceHome: device}).Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		linksTo(t, filepath.Join(home, "antigravity-acp", name), filepath.Join(home, "antigravity-cli", name))
+		absent(t, filepath.Join(device, "antigravity-cli", name))
+	}
+	if err := (&Agy{}).Logout(context.Background(), home); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"antigravity-cli", "antigravity-acp"} {
+		for _, name := range names {
+			absent(t, filepath.Join(home, dir, name))
+		}
+	}
+}
+
 func TestAgyLaunchAndSignInNameTheFolder(t *testing.T) {
 	a := &Agy{Binary: func(context.Context) (string, error) { return "/bin/agy", nil }}
 	if env := a.LaunchEnv(""); env != nil {
@@ -249,4 +304,33 @@ func TestAgyLaunchAndSignInNameTheFolder(t *testing.T) {
 	if !a.OptionalCLI() {
 		t.Fatal("agy's computer login is listed without agy installed")
 	}
+}
+
+// TestAgyShareSignInWithACPReturnsALinkItCannotMake: a sign-in the ACP server
+// cannot be linked to is an error, so Prepare does not report the folder
+// ready; a sign-in file the terminal has not written is skipped.
+func TestAgyShareSignInWithACPReturnsALinkItCannotMake(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user cannot write to")
+	}
+	home := t.TempDir()
+	if err := shareSignInWithACP(home); err != nil {
+		t.Fatalf("a folder with no sign-in = %v, want nothing to link", err)
+	}
+	write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"), "x")
+	acp := filepath.Join(home, "antigravity-acp")
+	if err := os.MkdirAll(acp, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(acp, 0o700) })
+	if err := shareSignInWithACP(home); err == nil {
+		t.Fatal("a link into a read-only ACP folder succeeded")
+	}
+	if err := os.Chmod(acp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := shareSignInWithACP(home); err != nil {
+		t.Fatalf("retry after the folder was fixed = %v", err)
+	}
+	linksTo(t, filepath.Join(acp, "antigravity-oauth-token-unified"), filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"))
 }

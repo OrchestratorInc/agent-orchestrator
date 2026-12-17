@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useTeamsEnabled } from "../../hooks/useTeamsEnabled";
 import { useNavigateToSession } from "../../lib/navigate-to-session";
+import { isSourceAllowed } from "../../lib/notification-preferences";
+import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceShareSource, WorkspaceSummary } from "../../types/workspace";
 
@@ -63,6 +65,7 @@ export function SharedWithYouNotifier() {
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const navigateRef = useRef(navigateToSession);
 	navigateRef.current = navigateToSession;
+	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
 
 	useEffect(() => {
 		if (!teams || !ready || !userId) return;
@@ -76,9 +79,16 @@ export function SharedWithYouNotifier() {
 			}
 			const fresh = arrivals.filter((arrival) => !seen.has(arrival.key));
 			if (fresh.length === 0) return;
+			// Until the saved preferences load, a share waits: they decide whether it is announced.
+			const device = useNotificationPreferencesStore.getState();
+			if (!device.loaded) return;
 			// A link the person opened themselves isn't news to them; only a
 			// share someone else made (directly or through a team) is announced.
-			const announced = fresh.filter((arrival) => arrival.source.source === "direct" || arrival.source.source === "team");
+			// While this device's notifications, or its Cloud machine, are off
+			// (Settings > Notifications), a share is only remembered: it is not announced
+			// then or later, as an OS alert missed while off is not replayed.
+			const quiet = !isSourceAllowed(device, "cloud");
+			const announced = quiet ? [] : fresh.filter((arrival) => arrival.source.source === "direct" || arrival.source.source === "team");
 			for (const arrival of announced.slice(0, MAX_TOASTS)) {
 				const session = arrival.sessionId ? arrival.workspace.sessions.find((candidate) => candidate.id === arrival.sessionId) : undefined;
 				const target = session ?? arrival.workspace.sessions.find((candidate) => candidate.kind === "orchestrator") ?? arrival.workspace.sessions[0];
@@ -106,7 +116,7 @@ export function SharedWithYouNotifier() {
 			const data = event.query.state.data as WorkspaceSummary[] | undefined;
 			if (data) announce(data);
 		});
-	}, [baseUrl, queryClient, ready, showGlobalToast, t, teams, userId]);
+	}, [baseUrl, preferencesLoaded, queryClient, ready, showGlobalToast, t, teams, userId]);
 
 	return null;
 }
