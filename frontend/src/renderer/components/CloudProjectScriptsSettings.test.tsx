@@ -339,7 +339,7 @@ it("keeps a stored rebuild interval that is not one of the offered ones until it
 	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
-	expect(mocks.patch.mock.calls[0][2].config.setupSnapshot).not.toHaveProperty("refreshIntervalMinutes");
+	expect(mocks.patch.mock.calls[0][2].config).not.toHaveProperty("setupSnapshot");
 	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
 	const rebuild = screen.getByRole("button", { name: "Rebuild" });
 	expect(rebuild).toHaveTextContent("Every 45 minutes");
@@ -359,10 +359,12 @@ it("adds the Snapshot tab once the offering includes setup snapshots, keeping un
 	const { rerender } = render(ui());
 	expect(await screen.findByLabelText("Step 1")).toHaveValue("npm ci");
 	expect(screen.queryByRole("tab", { name: "Snapshot" })).toBeNull();
+	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	await waitFor(() => expect(states.at(-1)?.dirty).toBe(true));
 	mocks.features = ["setup-snapshots"];
 	rerender(ui());
-	await waitFor(() => expect(states.at(-1)?.dirty).toBe(false));
-	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	await screen.findByRole("tab", { name: "Snapshot" });
+	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install");
 	await waitFor(() => expect(states.at(-1)?.dirty).toBe(true));
 	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
 	expect(screen.getByLabelText("Step 1")).toHaveValue("pnpm install --prefer-offline");
@@ -403,4 +405,20 @@ it("stays saved when the offering adds snapshots while a save is on its way", as
 	await screen.findByRole("tab", { name: "Snapshot" });
 	await act(async () => answer());
 	await waitFor(() => expect(states.at(-1)).toMatchObject({ phase: "saved", dirty: false }));
+});
+
+it("leaves snapshot settings out of a save that did not change them", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { enabled: true, services: [{ name: "db", command: "docker compose up db" }] } }) });
+	renderScripts();
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config).not.toHaveProperty("setupSnapshot");
+	await userEvent.click(screen.getByRole("tab", { name: "Snapshot" }));
+	await userEvent.click(screen.getByRole("switch", { name: "Start sessions from a setup snapshot" }));
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
+	expect(mocks.patch.mock.calls[1][2].config.setupSnapshot).toMatchObject({ enabled: false });
 });

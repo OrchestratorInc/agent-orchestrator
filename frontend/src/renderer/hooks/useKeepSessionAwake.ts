@@ -29,7 +29,9 @@ export function useKeepSessionAwake() {
 		mutationFn: async ({ session, minutes }: { session: WorkspaceSession; minutes: number | null }) => {
 			const baseUrl = queryClient.getQueryData<Settings>(settingsQueryKey)?.cloudControlPlaneUrl ?? "";
 			if (!session.cloud || baseUrl === "") throw new AoError("CLOUD_CONTROL_PLANE_NOT_CONFIGURED", "The cloud control plane is not configured.");
-			return createRendererCloudCpClient(baseUrl).setSessionKeepAwake(session.cloud.orgId, session.id, minutes);
+			const response = await createRendererCloudCpClient(baseUrl).setSessionKeepAwake(session.cloud.orgId, session.id, minutes);
+			if (minutes !== null && !response.keepAwakeUntil) throw new AoError("KEEP_AWAKE_NO_DEADLINE", "AO Cloud did not say until when the session is kept awake.");
+			return response;
 		},
 		// The menu reads the session from its own list, from its direct lookup
 		// (one beyond the listed ones) or from the shared projects.
@@ -47,6 +49,8 @@ export function useKeepSessionAwake() {
 			for (const queryKey of [cloudSessionsQueryKey, ["cloud-session"], sharedCloudWorkspacesQueryKey]) void queryClient.invalidateQueries({ queryKey });
 		},
 		onError: (error) => {
+			// The change may have been made with its answer lost: read the sessions again.
+			for (const queryKey of [cloudSessionsQueryKey, ["cloud-session"], sharedCloudWorkspacesQueryKey]) void queryClient.invalidateQueries({ queryKey });
 			showGlobalToast(error instanceof Error ? error.message : String(error), undefined, "error");
 		},
 	});

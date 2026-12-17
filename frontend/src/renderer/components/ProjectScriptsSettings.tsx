@@ -393,6 +393,15 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 			error: mutation.error instanceof Error ? mutation.error.message : undefined,
 		});
 	}, [dirty, mutation.error, mutation.isError, mutation.isPending, onSaveState, savedAt]);
+	// Snapshot settings are sent only when they were edited here, so saving
+	// Setup or Cleanup never writes back snapshot settings another admin
+	// changed since this form opened.
+	const submitted = (): ScriptSteps => {
+		const before = JSON.parse(saved) as ScriptSteps;
+		return commands.setupSnapshot && JSON.stringify(commands.setupSnapshot) === JSON.stringify(before.setupSnapshot)
+			? { postCreate: commands.postCreate, ...(commands.preRemove && { preRemove: commands.preRemove }) }
+			: commands;
+	};
 	const locked = mutation.isPending || retry.isPending || cloud?.readOnly === true;
 	const updateSteps = (kind: ScriptKind, steps: ScriptStepDraft[]) => {
 		setDrafts((current) => ({ ...current, [kind]: steps }));
@@ -448,7 +457,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 			<Plus aria-hidden="true" />{t(list === "services" ? "settings.project.snapshotAddService" : "settings.project.snapshotAddCommand")}
 		</Button>
 	</div>;
-	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (!formError) mutation.mutate(commands); }}>
+	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (!formError) mutation.mutate(submitted()); }}>
 		<Tabs className="flex flex-1 flex-col gap-3" value={activeTab} onValueChange={(value) => setActiveTab(value as ScriptKind)}>
 			<TabsList aria-label={t("settings.project.scripts")} className="shrink-0 self-start">
 				<TabsTrigger value="setup">{t("settings.project.scriptSetup")}</TabsTrigger>

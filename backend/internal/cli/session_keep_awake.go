@@ -73,6 +73,9 @@ func (c *commandContext) keepSessionAwake(ctx context.Context, cmd *cobra.Comman
 		if err := c.cloudCall(ctx, http.MethodPost, rel, body, "", &res); err != nil {
 			return err
 		}
+		if res.KeepAwakeUntil == "" {
+			return fmt.Errorf("AO Cloud did not say until when session %s is kept awake; run `ao session keep-awake %s --host cloud` again", id, id)
+		}
 	}
 	if res.SessionID == "" {
 		res.SessionID = id

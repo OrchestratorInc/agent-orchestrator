@@ -35,3 +35,16 @@ it("puts the new keep-awake time on the session wherever the menu can read it", 
 	const [shared] = queryClient.getQueryData<WorkspaceSummary[]>(sharedKey) ?? [];
 	expect(shared.sessions.map((candidate) => candidate.cloud?.keepAwakeUntil)).toEqual([until, undefined]);
 });
+
+it("treats a start answered without a deadline as failed and reads the sessions again", async () => {
+	const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+	queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp.test" });
+	queryClient.setQueryData(directKey, { id: "s-1" });
+	h.setSessionKeepAwake.mockResolvedValue({ sessionId: "s-1" });
+	const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+	const { result } = renderHook(() => useKeepSessionAwake(), { wrapper });
+	await act(async () => { await expect(result.current.mutateAsync({ session, minutes: 240 })).rejects.toThrow("did not say"); });
+	expect(queryClient.getQueryData(directKey)).toEqual({ id: "s-1" });
+	expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session"] });
+});

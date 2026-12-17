@@ -10,11 +10,12 @@ import (
 
 func TestSessionKeepAwakeOnCloud(t *testing.T) {
 	f := newCloudFake(t)
+	noDeadline := false
 	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
 		if path != "/orgs/org_team/sessions/s1/keep-awake" {
 			return false
 		}
-		if r.Method == http.MethodDelete {
+		if r.Method == http.MethodDelete || noDeadline {
 			_, _ = io.WriteString(w, `{"sessionId":"s1"}`)
 			return true
 		}
@@ -33,6 +34,11 @@ func TestSessionKeepAwakeOnCloud(t *testing.T) {
 	if err != nil || !strings.Contains(out, "pauses when idle again") || f.requests[len(f.requests)-1].method != http.MethodDelete {
 		t.Fatalf("--off = %q, %v", out, err)
 	}
+	noDeadline = true
+	if out, err := f.run(t, "session", "keep-awake", "s1"); err == nil || strings.Contains(out, "pauses when idle") {
+		t.Fatalf("a start answered without a deadline: %q %v", out, err)
+	}
+	noDeadline = false
 	for _, args := range [][]string{{"--for", "2m"}, {"--for", "25h"}, {"--for", "90s"}, {"--off", "--for", "1h"}} {
 		if _, err := f.run(t, append([]string{"session", "keep-awake", "s1"}, args...)...); err == nil {
 			t.Fatalf("%v: no usage error", args)
