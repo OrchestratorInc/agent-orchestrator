@@ -3,13 +3,13 @@ import type { Settings } from "../hooks/useSettings";
 /**
  * The model and effort Settings says a new session on `agent` starts with when the composer
  * names none: for a session without a project, the standalone default when it is for this
- * agent and names a model; else the agent's own default model. A project role's model still
+ * agent and names a model or effort; else the agent's own default. A project role's model still
  * wins over both; callers check it first.
  */
 export function settingsDefaultModel(settings: Pick<Settings, "harnessDefaults" | "standaloneDefault"> | undefined, agent: string, standalone: boolean): { model: string; effort: string } {
 	if (!settings || !agent) return { model: "", effort: "" };
 	const own = settings.standaloneDefault;
-	if (standalone && own?.agent === agent && own.model) return { model: own.model, effort: own.effort ?? "" };
+	if (standalone && own?.agent === agent && (own.model || own.effort)) return { model: own.model ?? "", effort: own.effort ?? "" };
 	const saved = settings.harnessDefaults?.[agent];
 	return { model: saved?.defaultModel ?? "", effort: saved?.defaultEffort ?? "" };
 }

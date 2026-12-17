@@ -4952,6 +4952,50 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-c"));
 	});
 
+	it("leaves an untouched Settings default for the daemon, so a refused one falls back, but sends a pick", async () => {
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ agent: "codex", model: undefined, effort: undefined });
+		act(() => ref.task?.chooseTurnSettings({ ...ref.task.turnSettings, model: "gpt-c" }));
+		await waitFor(() => expect(ref.task?.launchSnapshot().model).toBe("gpt-c"));
+	});
+
+	it("keeps the project's effort over the Settings effort", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex", agentConfig: { effort: "low" } } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("low"));
+	});
+
+	it("applies a Settings effort saved without a model", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultEffort: "high" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+	});
+
+	it("starts a mode-list agent on its Settings default mode", async () => {
+		h.agentCatalog = { agents: [agentReadiness("amp", "Amp")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], standaloneDefault: { agent: "amp", model: "low" } } };
+			if (path.includes("/models")) {
+				return { data: { agent: "amp", selectionMode: "mode", allowCustom: false, refreshRecommended: false,
+					models: [{ id: "high", label: "High", isDefault: true }, { id: "low", label: "Low" }] } };
+			}
+			return { data: { status: "ok", project: { config: {} } } };
+		});
+		h.post.mockResolvedValueOnce({ data: { session: { id: "standalone-1" } } });
+		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Low"));
+		fireEvent.click(screen.getByText("Start task"));
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.anything()));
+		const body = h.post.mock.calls.find(([route]) => route === "/api/v1/sessions")?.[1]?.body as { model?: string; harness?: string };
+		expect(body.harness).toBe("amp");
+		expect(body.model).toBeUndefined();
+	});
+
 	it("puts the agent's Settings default ahead of the model last picked in a project that names none", async () => {
 		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
 			"proj-1": { lastAgent: "codex", agents: { codex: { model: "gpt-c", mode: "" } } },

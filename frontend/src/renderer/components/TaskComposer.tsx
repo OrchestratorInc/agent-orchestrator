@@ -1024,10 +1024,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// before the last pick. One the picker lists as unavailable, or does not list
 	// at all, falls through to the last pick and the agent's own default.
 	const settingsDefault = isCloudProject ? { model: "", effort: "" } : settingsDefaultModel(settings, selectedAgent, isStandalone);
-	const settingsModelIsValid = !projectModelIsValid && !catalogUsesModes && isConcreteModelID(settingsDefault.model) && (
+	const projectNamesModel = projectModelIsValid || (isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject);
+	const settingsChoiceListed = isConcreteModelID(settingsDefault.model) && (
 		catalogModels.some((item) => item.id === settingsDefault.model && isModelSelectable(item)) ||
-		(Boolean(modelCatalog?.allowCustom) && !catalogModels.some((item) => item.id === settingsDefault.model))
+		(!catalogUsesModes && Boolean(modelCatalog?.allowCustom) && !catalogModels.some((item) => item.id === settingsDefault.model))
 	);
+	// A mode catalog (Amp) saves its mode as the default model.
+	const settingsModelIsValid = !projectNamesModel && !catalogUsesModes && settingsChoiceListed;
+	const settingsModeIsValid = !projectNamesModel && catalogUsesModes && settingsChoiceListed;
 	// The orchestrator's model, unless the picker shows it as one that cannot be picked.
 	const orchestratorModelIsValid = orchestratorModelForSelectedAgent !== "" &&
 		!catalogModels.some((item) => item.id === orchestratorModelForSelectedAgent && !isModelSelectable(item));
@@ -1049,6 +1053,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		claudeFallbackOption ||
 		(catalogUsesModes ? "" : catalogPick);
 	const defaultModeForSelectedAgent =
+		(settingsModeIsValid ? settingsDefault.model : "") ||
 		(rememberedModeIsValid ? rememberedMode : "") ||
 		(isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject ? projectModeForSelectedAgent : "") ||
 		(catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
@@ -1057,7 +1062,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const selectedMode = mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
 	const selectedModelOrMode = (selectedModel || selectedMode).trim();
 	const projectModelOrMode = projectModelForSelectedAgent || projectModeForSelectedAgent;
-	const requestedModel = isCloudProject
+	// An untouched Settings default is left for the daemon to apply, so one the
+	// agent refuses at launch falls back to its own default instead of failing.
+	const modelFromSettings = !modelTouched &&
+		((settingsModelIsValid && selectedModel === settingsDefault.model) || (settingsModeIsValid && selectedMode === settingsDefault.model));
+	const requestedModel = modelFromSettings ? undefined : isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
 		: isStandalone
@@ -1102,8 +1111,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortWithSelectedModel = projectModelIsValid && selectedModel === projectModelForSelectedAgent
 		? projectEffortForSelectedAgent || orchestratorEffort
 		: orchestratorEffort || projectEffortForSelectedAgent;
-	// The Settings default's effort goes with its model.
-	const settingsEffortApplies = settingsModelIsValid && selectedModel === settingsDefault.model && settingsDefault.effort !== "";
+	// The Settings default's effort goes with its model, or with the model shown
+	// when Settings names an effort alone. A project's own effort or model wins.
+	const settingsEffortApplies = settingsDefault.effort !== "" && !projectNamesModel && !projectEffortForSelectedAgent &&
+		(settingsDefault.model ? modelFromSettings : !modelTouched);
 	const defaultEffortForSelectedAgent = settingsEffortApplies
 		? settingsDefault.effort
 		: rememberedEffortIsExplicit
@@ -1180,6 +1191,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModelTouched(true);
 	};
 	const requestedEffort = listsModelVariants(selectedAgent)
+		? undefined
+		// Like the model, an untouched Settings effort is the daemon's to apply.
+		: !effortTouched && settingsEffortApplies
 		? undefined
 		: isCloudProject
 		? effectiveEffort || undefined
