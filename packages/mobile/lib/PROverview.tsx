@@ -36,7 +36,7 @@ export const PROverview = memo(function PROverview({ pr, details, mergeLine, onO
 	const loaded = details === "loaded";
 	const reviewers = prReviewers({ ...pr, author: pr.author ?? "" });
 	// Hidden markers alone (an untouched template) leave nothing to draw.
-	const description = useDescription(pr.description);
+	const description = useDescription(pr.description, pr.descriptionTruncated);
 	return (
 		<View>
 			<ListSectionHeader label="Status" />

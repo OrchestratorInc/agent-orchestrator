@@ -143,6 +143,17 @@ it("leaves the Description out when it holds nothing but hidden markers", () => 
 	expect(draw("<!-- template: say what changed -->").headings).not.toContain("Description");
 });
 
+it("drops the tag or image a shortened description was cut inside", () => {
+	for (const cut of [`<img src="${RAW}/a.png" wid`, `![Before](${RAW}/a`, "![Bef", "</det", "<!-- mark"]) {
+		const { text, images } = draw(`Fixes the page when a < b.\n\n${cut}`, true);
+		expect(text, cut).toMatch(/Fixes the page when a < b\.\s*Open on GitHub/);
+		expect(images, cut).toEqual([]);
+		act(() => renderer?.unmount());
+	}
+	// A whole one ends as its author wrote it.
+	expect(draw("Keep a <b").text).toContain("a <b");
+});
+
 it("keeps the link to a shortened description whose cut left only a hidden marker", () => {
 	const { text, headings } = draw("<!-- a long marker, cut before it clos", true);
 	expect(headings).toContain("Description");

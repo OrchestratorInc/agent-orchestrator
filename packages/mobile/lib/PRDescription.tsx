@@ -34,11 +34,11 @@ type Gallery = {
 const GalleryContext = createContext<Gallery | undefined>(undefined);
 
 /** The description as it is drawn, or undefined when it holds nothing but hidden markers. */
-export function useDescription(body: string | undefined): GitHubSegment[] | undefined {
+export function useDescription(body: string | undefined, truncated?: boolean): GitHubSegment[] | undefined {
 	return useMemo(() => {
-		const segments = body ? descriptionSegments(body) : [];
+		const segments = body ? descriptionSegments(body, truncated) : [];
 		return segments.some((segment) => segment.kind === "details" || descriptionParts(segment.text).length) ? segments : undefined;
-	}, [body]);
+	}, [body, truncated]);
 }
 
 /**

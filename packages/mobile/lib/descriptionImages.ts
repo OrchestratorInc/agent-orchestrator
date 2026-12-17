@@ -54,8 +54,16 @@ const keepImage: KeepImage = (src, linked) => {
 	return !!address && (address.trusted || !linked);
 };
 
-export function descriptionSegments(body: string): GitHubSegment[] {
-	return githubSegments(body, keepImage);
+/** `truncated` is a body the machine cut short, perhaps inside a tag or an image: half of one would read as text. */
+export function descriptionSegments(body: string, truncated = false): GitHubSegment[] {
+	return githubSegments(truncated ? dropCutMarkup(body) : body, keepImage);
+}
+
+function dropCutMarkup(body: string): string {
+	const tag = body.lastIndexOf("<");
+	if (tag >= 0 && /^<[a-z!/][^>]*$/i.test(body.slice(tag))) return body.slice(0, tag);
+	const image = body.lastIndexOf("![");
+	return image >= 0 && /^!\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$/.test(body.slice(image)) ? body.slice(0, image) : body;
 }
 
 // What GitHub and phones fill in when the author wrote nothing.
