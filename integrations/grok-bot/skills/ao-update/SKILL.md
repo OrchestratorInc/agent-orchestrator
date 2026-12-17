@@ -99,7 +99,7 @@ def plan(sha=None):
     st, merged = {}, {}
     for i, n in rel.items():
         if not has_live:
-            st[i] = "same" if was.get(i) == now[i] else "changed"; continue
+            st[i] = "kept" if kept.get(i) == norm(n) else "same" if was.get(i) == now[i] else "changed"; continue
         l, c = live(i), earlier.get(i, [])
         b = bases[i] = bases[i] or next((x for x in c if norm(x) == norm(l)), None) or (c[0] if old["version"] and c and i not in unresolved else None)
         if l is not None and not l.get("broken") and kept.get(i) == norm(n): st[i] = "kept"
