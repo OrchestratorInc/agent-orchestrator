@@ -122,6 +122,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if utf8.RuneCountInString(strings.TrimSpace(opts.name)) > maxDisplayNameLen {
+				return usageError{fmt.Errorf("--name must be %d characters or fewer", maxDisplayNameLen)}
+			}
 			if cloud {
 				return ctx.spawnOnCloud(cmd, opts, computer)
 			}

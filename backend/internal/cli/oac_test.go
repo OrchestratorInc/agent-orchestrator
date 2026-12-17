@@ -73,6 +73,8 @@ func (f *oacFake) serve(w http.ResponseWriter, r *http.Request, orgPath string, 
 		return true
 	}
 	switch {
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/api/cloud/v1/me/hosts") && f.linked == "fail":
+		f.writeError(w, http.StatusBadGateway, `{"code":"UNAVAILABLE","message":"try later"}`)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/api/cloud/v1/me/hosts"):
 		_, _ = io.WriteString(w, `{"hosts":`+f.linked+`}`)
 	case route == "POST /oac/validate":
@@ -633,6 +635,24 @@ func TestSpawnResolvesCloudComputers(t *testing.T) {
 	if _, _, err = f.exec(t, "spawn", "--host", "qa-box", "--prompt", "x"); !errors.As(err, &apiErr) || apiErr.ErrorBody.Code != "HOST_AMBIGUOUS" {
 		t.Fatalf("a machine linked since the last listing: %v", err)
 	}
+	if login, err = readCLILogin(); err != nil {
+		t.Fatal(err)
+	}
+	login.Hosts = nil
+	if err := writeCLILogin(login); err != nil {
+		t.Fatal(err)
+	}
+	f.linked = "fail"
+	if _, _, err = f.exec(t, "spawn", "--host", "qa-box", "--prompt", "x"); err == nil || !strings.Contains(err.Error(), "--computer qa-box") {
+		t.Fatalf("a failed check of the linked machines: %v", err)
+	}
+	if _, _, err := f.exec(t, "spawn", "--computer", "qa-box", "--prompt", "x"); err != nil {
+		t.Fatalf("--computer needs no check of the linked machines: %v", err)
+	}
+	f.linked = "[]"
+	if _, _, err := f.exec(t, "spawn", "--computer", "qa-box", "--prompt", "x", "--name", strings.Repeat("n", maxDisplayNameLen+1)); ExitCode(err) != 2 {
+		t.Fatalf("a cloud spawn with a long --name: exit %d %v", ExitCode(err), err)
+	}
 	if _, _, err := f.exec(t, "spawn", "--computer", "gone", "--prompt", "x"); ExitCode(err) != 1 || !errors.As(err, &apiErr) || apiErr.ErrorBody.Code != "COMPUTER_NOT_FOUND" {
 		t.Fatalf("unknown computer: exit %d %v", ExitCode(err), err)
 	}
@@ -897,5 +917,46 @@ func TestOACAccountCommandsRefuseAnAgentToken(t *testing.T) {
 	}
 	if _, _, err := f.exec(t, "schema"); err != nil {
 		t.Fatalf("schema: %v", err)
+	}
+}
+
+func TestMergeRefusesToEditWhatAnAliasShares(t *testing.T) {
+	head := "apiVersion: ao/v1\nkind: Setup\nmetadata:\n  name: platform\n"
+	for name, existing := range map[string]string{
+		"an anchored resource": head + "computers:\n  qa-box: &base\n    image: old\n    shared: org\n  other: *base\n",
+		"an anchored field":    head + "computers:\n  qa-box:\n    image: &img old\n    shared: org\n  other:\n    image: *img\n    shared: org\n",
+		"an anchored section":  head + "computers: &all\n  qa-box:\n    image: old\n    shared: org\nx-copy: *all\n",
+	} {
+		for _, adopt := range []*oacfile.Address{nil, {Type: oacfile.TypeComputer, Name: "qa-box"}} {
+			if _, _, err := mergeOACFile([]byte(existing), []byte(oacExported), adopt); ExitCode(err) != exitNeedsInput || !strings.Contains(err.Error(), "YAML anchor") {
+				t.Errorf("%s (adopt %v): exit %d %v", name, adopt != nil, ExitCode(err), err)
+			}
+		}
+	}
+	unused := head + "computers:\n  qa-box: &base\n    image: old\n    shared: org\n"
+	if _, _, err := mergeOACFile([]byte(unused), []byte(oacExported), nil); err != nil {
+		t.Fatalf("an anchor nothing uses: %v", err)
+	}
+}
+
+func TestOACEditsTheFileASymlinkPointsAt(t *testing.T) {
+	f := newOACFake(t)
+	path := writeOACTestFile(t, oacTestFile)
+	target := filepath.Join(filepath.Dir(path), "real.yaml")
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.yaml", path); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	f.export = oacExported
+	if _, _, err := f.exec(t, "adopt", "computer", "scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v %v", info, err)
+	}
+	if data, _ := os.ReadFile(target); !strings.Contains(string(data), "scratch:") {
+		t.Fatalf("the target was not updated:\n%s", data)
 	}
 }

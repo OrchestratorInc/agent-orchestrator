@@ -716,8 +716,12 @@ func (c *commandContext) defaultExportSet(ctx context.Context) (string, error) {
 }
 
 // replaceOACFile writes data beside path and then puts it in path's place, so
-// a write that fails leaves the file as it was. It keeps the file's mode.
+// a write that fails leaves the file as it was. It keeps the file's mode, and
+// through a symlink it replaces the file the link points at.
 func replaceOACFile(path string, data []byte) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()

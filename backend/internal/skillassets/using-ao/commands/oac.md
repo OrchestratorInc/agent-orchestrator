@@ -44,6 +44,10 @@ found by walking up from the working directory to the repository root;
   (`gh pr create --body-file plan.md`; in an AO Cloud session,
   `ao pr-create --body-file plan.md`).
   The plan id (`pln_...`) in it is what a person or CI applies.
+- In an AO Cloud session `ao plan` needs `AO_API_KEY` (the session's own
+  credential cannot plan yet). Without it, open the pull request with the file
+  change and the `ao validate --offline` result, and say a person or CI must
+  run `ao plan`.
 - Keep `x-` keys: they are the file's notes for tools and people, and `ao adopt`
   and `ao export --merge` keep them.
 - Environment variables are names only (`env: [DATABASE_URL]`). Never write a

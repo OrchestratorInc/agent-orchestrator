@@ -407,7 +407,7 @@
 	"computers.sharedAll": "与所有人共享",
 	"computers.sharedWith": "与 {{names}} 共享",
 	"computers.image": "{{name}}@{{version}}",
-	"computers.imageMove": "{{name}}@{{version}}，下次唤醒时为 @{{next}}",
+	"computers.imageMove": "{{name}}@{{version}}，下次从深度睡眠唤醒或重建后为 @{{next}}",
 	"computers.sessions": "会话 {{running}}/{{max}}",
 	"computers.managedBy": "orchestrator.yaml ({{name}})",
 	"computers.actions": "{{name}} 的操作",

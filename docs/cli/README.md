@@ -416,7 +416,7 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. When your organization has cloud computers, they are listed too, with their state, owner, image, sessions and the orchestrator file that manages them (`--kind linked` or `--kind cloud` for one kind). |
 | `ao hosts create\|set\|sleep\|wake\|rebuild\|rm NAME` | Make, change, sleep, wake, move to a new image, or delete a cloud computer (`rm` needs `--force`). |
 | `ao images` | List computer images; `ao images logs NAME[@VERSION]` and `ao images build NAME`. |
-| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` and `spawn`. For `ao spawn` it also takes a cloud computer's name (`--computer NAME` takes only cloud computers); a name a linked machine and a cloud computer share is refused with `HOST_AMBIGUOUS`. |
+| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` and `spawn`. For `ao spawn` it also takes a cloud computer's name (`--computer NAME` takes only cloud computers); a name a linked machine and a cloud computer share is refused with `HOST_AMBIGUOUS`: pass the machine's id from `ao hosts --kind linked`, or `--computer NAME`. |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -446,8 +446,8 @@ take `--org`.
 | --- | --- |
 | `ao validate [-f FILE] [--offline]` | Check the file. `--offline` needs no AO Cloud. Exit `2` when invalid. |
 | `ao schema [--remote]` | Print the file's JSON Schema. |
-| `ao plan [--prune] [--allow-destroy] [--refresh-only] [--markdown]` | Ask AO Cloud what it would change and save that as a plan (`pln_...`). Exit `0` no changes, `6` changes, `2` invalid file, `3` a person must decide. |
-| `ao apply PLAN_ID [-f FILE]` | Apply exactly that plan and follow it (`--wait=false` to return at once). With `-f`, refused unless the plan was made from this file. |
+| `ao plan [--prune] [--allow-destroy] [--refresh-only] [--markdown]` | Ask AO Cloud what it would change and save that as a plan (`pln_...`). Exit `0` no changes, `6` changes, `2` invalid file, `3` a person must decide. A plan that only adopts existing resources exits `0`, yet applying it is what marks them as managed by the file. A `--refresh-only` plan reports drift and cannot be applied. |
+| `ao apply PLAN_ID [-f FILE]` | Apply exactly that plan (not a `--refresh-only` one) and follow it (`--wait=false` to return at once). With `-f`, refused unless the plan was made from this file. |
 | `ao apply [--yes]` | Plan, show the plan, confirm on a terminal (or `--yes`), apply. |
 | `ao export [TYPE NAME] [--set NAME\|--all] [--out FILE] [--merge]` | Write what AO Cloud has as a file; unmanaged resources carry `adopt: true`. `--merge` keeps the file's comments and `x-` keys. |
 | `ao adopt TYPE NAME` | Add one existing resource to the file with `adopt: true`. |

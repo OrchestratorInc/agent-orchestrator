@@ -38,6 +38,9 @@ func mergeOACFile(existing, exported []byte, adopt *oacfile.Address) ([]byte, []
 	if dstRoot.Kind != yaml.MappingNode {
 		return nil, nil, errors.New("the orchestrator file is not a mapping; fix it with `ao validate` first")
 	}
+	// A node another entry reaches through an alias is never edited in place:
+	// the edit would change that entry too, or leave its alias without an anchor.
+	shared := aliasedNodes(dstRoot)
 	var written []oacfile.Address
 	for _, t := range oacfile.Types {
 		name := t.Section()
@@ -51,11 +54,19 @@ func mergeOACFile(existing, exported []byte, adopt *oacfile.Address) ([]byte, []
 			if strings.HasPrefix(key.Value, "x-") || adopt != nil && addr != *adopt {
 				continue
 			}
+			if section := mappingValue(dstRoot, name); section != nil && shared[section] {
+				return nil, nil, sharedAnchorError(name, section)
+			}
 			dstSection := ensureMappingKey(dstRoot, name)
 			at := mappingIndex(dstSection, key.Value)
 			if at >= 0 && dstSection.Content[at].Kind == yaml.AliasNode {
 				// The entry gets its own copy, so the anchor and its other aliases stay as they are.
 				dstSection.Content[at] = unaliasedCopy(dstSection.Content[at])
+			}
+			if at >= 0 {
+				if node := sharedNode(dstSection.Content[at], shared); node != nil {
+					return nil, nil, sharedAnchorError(name+"."+key.Value, node)
+				}
 			}
 			switch {
 			case at >= 0 && dstSection.Content[at].Kind == yaml.MappingNode:
@@ -128,20 +139,59 @@ func mappingIndex(m *yaml.Node, key string) int {
 	return -1
 }
 
-// unaliasedCopy is a deep copy of what alias points at, without its anchor.
+// aliasedNodes is every node an alias in the document points at.
+func aliasedNodes(root *yaml.Node) map[*yaml.Node]bool {
+	shared := map[*yaml.Node]bool{}
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind == yaml.AliasNode && n.Alias != nil {
+			shared[n.Alias] = true
+		}
+		for _, child := range n.Content {
+			walk(child)
+		}
+	}
+	walk(root)
+	return shared
+}
+
+// sharedNode is the first node at or under n that an alias points at.
+func sharedNode(n *yaml.Node, shared map[*yaml.Node]bool) *yaml.Node {
+	if shared[n] {
+		return n
+	}
+	for _, child := range n.Content {
+		if found := sharedNode(child, shared); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func sharedAnchorError(path string, node *yaml.Node) error {
+	return exitError{code: exitNeedsInput, err: fmt.Errorf("%s uses the YAML anchor &%s, which other entries reach through an alias (*%s); editing it would change them too. Copy what the aliases share into each entry, then run the command again", path, node.Anchor, node.Anchor)}
+}
+
+// unaliasedCopy is a deep copy of what alias points at, without anchors.
 func unaliasedCopy(alias *yaml.Node) *yaml.Node {
 	target := alias
 	for target.Kind == yaml.AliasNode && target.Alias != nil {
 		target = target.Alias
 	}
 	out := deepCopyNode(target)
-	out.Anchor = ""
 	out.LineComment = alias.LineComment
 	return out
 }
 
+// deepCopyNode copies n and everything under it, without anchors: the copy
+// never redefines an anchor the original keeps. Aliases in it still point at
+// the original's anchors.
 func deepCopyNode(n *yaml.Node) *yaml.Node {
 	out := *n
+	out.Anchor = ""
 	out.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
 		out.Content[i] = deepCopyNode(child)

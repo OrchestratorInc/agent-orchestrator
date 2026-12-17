@@ -407,7 +407,7 @@
 	"computers.sharedAll": "모두와 공유",
 	"computers.sharedWith": "{{names}}와 공유",
 	"computers.image": "{{name}}@{{version}}",
-	"computers.imageMove": "{{name}}@{{version}}, 다음 깨우기 때 @{{next}}",
+	"computers.imageMove": "{{name}}@{{version}}, 다음 딥 슬립 해제 또는 재구성 때 @{{next}}",
 	"computers.sessions": "세션 {{running}}/{{max}}",
 	"computers.managedBy": "orchestrator.yaml ({{name}})",
 	"computers.actions": "{{name}} 작업",

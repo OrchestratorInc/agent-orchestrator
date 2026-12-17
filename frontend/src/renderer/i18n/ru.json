@@ -419,7 +419,7 @@
 	"computers.sharedAll": "Доступен всем",
 	"computers.sharedWith": "Доступен: {{names}}",
 	"computers.image": "{{name}}@{{version}}",
-	"computers.imageMove": "{{name}}@{{version}}, @{{next}} при следующем пробуждении",
+	"computers.imageMove": "{{name}}@{{version}}, @{{next}} после следующего пробуждения из глубокого сна или пересборки",
 	"computers.sessions": "Сеансы {{running}}/{{max}}",
 	"computers.managedBy": "orchestrator.yaml ({{name}})",
 	"computers.actions": "Действия для {{name}}",

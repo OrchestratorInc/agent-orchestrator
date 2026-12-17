@@ -407,7 +407,7 @@
 	"computers.sharedAll": "全員と共有",
 	"computers.sharedWith": "{{names}} と共有",
 	"computers.image": "{{name}}@{{version}}",
-	"computers.imageMove": "{{name}}@{{version}}、次回起動時に @{{next}}",
+	"computers.imageMove": "{{name}}@{{version}}、次回のディープスリープからの起動か再構築で @{{next}}",
 	"computers.sessions": "セッション {{running}}/{{max}}",
 	"computers.managedBy": "orchestrator.yaml ({{name}})",
 	"computers.actions": "{{name}} の操作",

@@ -407,7 +407,7 @@
 	"computers.sharedAll": "Mit allen geteilt",
 	"computers.sharedWith": "Geteilt mit {{names}}",
 	"computers.image": "{{name}}@{{version}}",
-	"computers.imageMove": "{{name}}@{{version}}, @{{next}} beim nächsten Aufwachen",
+	"computers.imageMove": "{{name}}@{{version}}, @{{next}} nach dem nächsten Aufwachen aus dem Tiefschlaf oder Neuaufbau",
 	"computers.sessions": "Sitzungen {{running}}/{{max}}",
 	"computers.managedBy": "orchestrator.yaml ({{name}})",
 	"computers.actions": "Aktionen für {{name}}",

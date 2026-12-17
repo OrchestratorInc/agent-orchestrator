@@ -104,7 +104,12 @@ func (c *commandContext) spawnPlacement(ctx context.Context, computerFlag string
 	if computer != nil && computer.ID != c.host && !linked {
 		// The saved list of linked machines may predate a machine linked since;
 		// a name is only taken for a cloud computer once the list is current.
-		if login, _, err := c.refreshAccountHostsSession(ctx); err == nil && login != nil {
+		// Without a sign-in (an API key alone) no machine can be linked.
+		if saved, _ := readCLILogin(); saved != nil {
+			login, _, err := c.refreshAccountHostsSession(ctx)
+			if err != nil {
+				return nil, false, fmt.Errorf("could not check whether %q also names one of your linked machines (%w); pass --computer %s for the cloud computer, or the machine's id from `ao hosts --kind linked`", c.host, err, c.host)
+			}
 			if slices.ContainsFunc(login.Hosts, func(h accountHost) bool { return h.HostID == c.host }) {
 				return nil, false, nil
 			}

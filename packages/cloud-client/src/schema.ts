@@ -4754,7 +4754,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Plan an orchestrator file from inside a session (the in-sandbox ao plan), as the session's run-as principal: the same plan as createOacPlan, with createdBy.via worker. Needs the worker:oac scope, which a session's credential carries while orchestrator as code is offered. There is no worker route that applies: a person or CI applies the plan by id. */
+        /** @description Plan an orchestrator file from inside a session, as the session's run-as principal: the same plan as createOacPlan, with createdBy.via worker. Needs the worker:oac scope, which a session's credential carries while orchestrator as code is offered. There is no worker route that applies: a person or CI applies the plan by id. Not yet called by ao: in a session, ao plan works only with AO_API_KEY set. */
         post: operations["createWorkerOacPlan"];
         delete?: never;
         options?: never;

@@ -119,7 +119,7 @@ describe("ComputersSection", () => {
 		const mohak = within(row("mohak-box"));
 		expect(mohak.getByText("Deep sleep")).toBeInTheDocument();
 		expect(mohak.getByText("Owned by mohak@acme.dev")).toBeInTheDocument();
-		expect(mohak.getByText("api-dev@3, @4 at next wake")).toBeInTheDocument();
+		expect(mohak.getByText("api-dev@3, @4 after the next wake from deep sleep or rebuild")).toBeInTheDocument();
 
 		const org = within(row("org-box"));
 		expect(org.getByText("Waking")).toBeInTheDocument();

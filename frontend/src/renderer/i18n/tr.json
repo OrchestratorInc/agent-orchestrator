@@ -407,7 +407,7 @@
 	"computers.sharedAll": "Herkesle paylaşıldı",
 	"computers.sharedWith": "{{names}} ile paylaşıldı",
 	"computers.image": "{{name}}@{{version}}",
-	"computers.imageMove": "{{name}}@{{version}}, bir sonraki uyanışta @{{next}}",
+	"computers.imageMove": "{{name}}@{{version}}, derin uykudan bir sonraki uyanışta veya yeniden oluşturmada @{{next}}",
 	"computers.sessions": "Oturumlar {{running}}/{{max}}",
 	"computers.managedBy": "orchestrator.yaml ({{name}})",
 	"computers.actions": "{{name}} için işlemler",
