@@ -9,37 +9,40 @@ import (
 // (ao.artifacts.registered and ao.artifacts.register_failed). Only these
 // values leave the machine: never a path, file name, extension or session.
 
+// artifactExtensionGroups lists each content category's extensions. An
+// extension belongs to one category only; a test checks.
+var artifactExtensionGroups = map[string]string{
+	"markdown": "md markdown mdx",
+	"html":     "html htm",
+	"image":    "png jpg jpeg gif webp svg avif bmp ico heic tif tiff",
+	"video":    "mp4 mov webm mkv avi m4v",
+	"audio":    "mp3 wav m4a ogg flac aac",
+	"pdf":      "pdf",
+	// Office and OpenDocument files. rtf stays text, as it was first counted.
+	"document":     "doc docx odt",
+	"spreadsheet":  "xls xlsx ods",
+	"presentation": "ppt pptx odp",
+	// Text files, by format. Versions before these count them all as text.
+	"text": "txt rtf",
+	"log":  "log",
+	"csv":  "csv tsv",
+	"json": "json jsonl",
+	"yaml": "yaml yml",
+	"xml":  "xml",
+	"toml": "toml",
+	// Source code, scripts, styles and diffs. Versions before these count
+	// them, notebooks and archives as other.
+	"code": "py js mjs cjs ts tsx jsx go rs java kt kts swift c h cc cpp cxx hpp cs rb php " +
+		"sh bash zsh fish ps1 bat sql r lua pl scala dart vue svelte css scss sass less " +
+		"diff patch",
+	"notebook": "ipynb",
+	"archive":  "zip tar gz tgz bz2 xz zst 7z rar",
+}
+
 // artifactContentCategories maps an extension to its content category.
 var artifactContentCategories = func() map[string]string {
-	groups := map[string]string{
-		"markdown": "md markdown mdx",
-		"html":     "html htm",
-		"image":    "png jpg jpeg gif webp svg avif bmp ico heic tif tiff",
-		"video":    "mp4 mov webm mkv avi m4v",
-		"audio":    "mp3 wav m4a ogg flac aac",
-		"pdf":      "pdf",
-		// Office and OpenDocument files. rtf stays text, as it was first counted.
-		"document":     "doc docx odt",
-		"spreadsheet":  "xls xlsx ods",
-		"presentation": "ppt pptx odp",
-		// Text files, by format. Versions before these count them all as text.
-		"text": "txt rtf",
-		"log":  "log",
-		"csv":  "csv tsv",
-		"json": "json jsonl",
-		"yaml": "yaml yml",
-		"xml":  "xml",
-		"toml": "toml",
-		// Source code, scripts, styles and diffs. Versions before these count
-		// them, notebooks and archives as other.
-		"code": "py js mjs cjs ts tsx jsx go rs java kt kts swift c h cc cpp cxx hpp cs rb php " +
-			"sh bash zsh fish ps1 bat sql r lua pl scala dart vue svelte css scss sass less " +
-			"diff patch",
-		"notebook": "ipynb",
-		"archive":  "zip tar gz tgz bz2 xz zst 7z rar",
-	}
 	out := map[string]string{}
-	for category, extensions := range groups {
+	for category, extensions := range artifactExtensionGroups {
 		for _, extension := range strings.Fields(extensions) {
 			out[extension] = category
 		}

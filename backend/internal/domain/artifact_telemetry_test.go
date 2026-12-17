@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestArtifactContentCategory(t *testing.T) {
 	for path, want := range map[string]string{
@@ -54,6 +57,21 @@ func TestArtifactContentCategory(t *testing.T) {
 	for _, hostile := range []string{"", "HTML", "/Users/alice/a.html", "png", "docx", "Document", "JSON", "yml", "tsv", "py", "ipynb", "zip", "Bundle"} {
 		if ValidArtifactContentCategory(hostile) {
 			t.Errorf("ValidArtifactContentCategory(%q) = true", hostile)
+		}
+	}
+}
+
+func TestArtifactExtensionsBelongToOneCategory(t *testing.T) {
+	seen := map[string]string{}
+	for category, extensions := range artifactExtensionGroups {
+		if !ValidArtifactContentCategory(category) {
+			t.Errorf("category %q is not in ValidArtifactContentCategory", category)
+		}
+		for _, extension := range strings.Fields(extensions) {
+			if other, ok := seen[extension]; ok {
+				t.Errorf("extension %q is in both %q and %q", extension, other, category)
+			}
+			seen[extension] = category
 		}
 	}
 }

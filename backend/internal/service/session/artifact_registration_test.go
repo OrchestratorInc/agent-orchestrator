@@ -92,6 +92,23 @@ func TestRegisterArtifactsReportsOnlyNewFilesBySourceCategoryAndSize(t *testing.
 	}
 }
 
+func TestRegisterArtifactsReportsAnEmptyBundleAsABundle(t *testing.T) {
+	_, st, dir := registrationFixture(t, "brand.html")
+	if err := os.MkdirAll(filepath.Join(dir, "empty.icon"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sink := &fakeTelemetrySink{}
+	svc := NewWithDeps(Deps{Store: st, DataDir: filepath.Dir(filepath.Dir(dir)), Telemetry: sink})
+	if _, err := svc.RegisterArtifacts(context.Background(), "mer-1", "", []string{"empty.icon"}); err != nil {
+		t.Fatal(err)
+	}
+	// The listing has no file inside it, so there is no size band, but
+	// registration saw a bundle directory.
+	if len(sink.events) != 1 || sink.events[0].Payload["content_category"] != "bundle" || sink.events[0].Payload["size_bucket"] != nil {
+		t.Fatalf("events = %+v", sink.events)
+	}
+}
+
 func TestRegisterArtifactsReportsWhyARegistrationWasRefused(t *testing.T) {
 	_, st, dir := registrationFixture(t, "brand.html")
 	if err := os.MkdirAll(filepath.Join(dir, "folder"), 0o700); err != nil {
