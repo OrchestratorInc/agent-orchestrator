@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -33,6 +34,8 @@ import (
 
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
+	// OrchestratorMode is the app's orchestrator mode; in V2 worker sessions cannot run orchestrator-only commands. Nil means V1.
+	OrchestratorMode func(context.Context) domain.OrchestratorMode
 	// SessionForks serves the experimental fork routes. Nil refuses them.
 	SessionForks controllers.SessionForkService
 	UsageFlush   func(context.Context)
@@ -69,6 +72,7 @@ type APIDeps struct {
 	SessionMemory      controllers.SessionMemoryService
 	SessionSteps       controllers.SessionStepsReader
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
+	SessionReads       controllers.SessionReadStateStore      // reply and read positions; optional
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	AutoReview         controllers.AutoReviewInspector
@@ -305,6 +309,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			AgentBrowserToken:        cfg.AgentBrowserToken,
 			HostID:                   deps.HostID,
 			LatestMessages:           deps.LatestMessages,
+			ReadStates:               deps.SessionReads,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},

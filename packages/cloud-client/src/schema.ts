@@ -1296,7 +1296,7 @@ export interface paths {
         /** @description Every repository the project's sessions check out, its main one first, as one list. Empty for a project with no repository. */
         get: operations["listProjectRepositories"];
         put?: never;
-        /** @description Add one repository the organization's GitHub App grants. The first repository a project without one gains becomes its main repository (the project is laid out as a workspace from then on); later ones are additional repositories. Every repository must be granted through the same GitHub App installation as the main one (422 repository_installation_mismatch). Repositories decide what every session checks out, so only the owner of a private orchestrator or an organization owner or admin may add one (403 admin_required). A repository already in the project is refused with 409 repository_already_added; one past the limit with 422 validation_error; one the organization does not grant with 404. Sessions already running keep their checkouts. */
+        /** @description Add one repository the organization's GitHub App grants. The first repository a project without one gains becomes its main repository (the project is laid out as a workspace from then on); later ones are additional repositories. A repository may be granted through any of the GitHub App's installations, not only the main one's. Repositories decide what every session checks out, so only the owner of a private orchestrator or an organization owner or admin may add one (403 admin_required). A repository already in the project is refused with 409 repository_already_added; one past the limit with 422 validation_error; one the organization does not grant with 404. Sessions already running keep their checkouts. */
         post: operations["addProjectRepository"];
         delete?: never;
         options?: never;
@@ -3030,7 +3030,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Set the model, reasoning effort, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream. */
+        /** @description Set the model, reasoning effort, Fast mode, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream. */
         put: operations["sessionSetChatSettings"];
         post?: never;
         delete?: never;
@@ -6388,7 +6388,7 @@ export interface components {
          * @enum {string}
          */
         ProjectLayout: "workspace";
-        /** @description The project's additional repositories, beside its main repository (repositoryUrl). Every session clones each into its own folder beside the main checkout, named after the repository, and checks it out on the session branch, on every sandbox provider. Each must be a github.com repository granted to the organization's GitHub App through the same installation as the main one; none may repeat the main repository or share a folder name with another. Replaces the legacy coder.extraRepos, which is still read when repos is absent. A repository whose name starts with a dot is refused. Only organization owners and admins may set it. */
+        /** @description The project's additional repositories, beside its main repository (repositoryUrl). Every session clones each into its own folder beside the main checkout, named after the repository, and checks it out on the session branch, on every sandbox provider. Each must be a github.com repository granted to the organization's GitHub App, through any of its installations (it need not be the main one's, and may belong to another GitHub account or organization); none may repeat the main repository or share a folder name with another. Git fetch and push, pull request creation and claiming, and pull request status work for a repository from another installation; gh in AO Cloud sessions reaches only the main repository's installation for now. Replaces the legacy coder.extraRepos, which is still read when repos is absent. A repository whose name starts with a dot is refused. Only organization owners and admins may set it. */
         ProjectAdditionalRepositories: components["schemas"]["ProjectRepository"][];
         ProjectRepository: {
             /**
@@ -7648,7 +7648,7 @@ export interface components {
             host?: string;
             /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
             branch?: string;
-            /** @description Coding-agent model the worker runs (harness-native id, or with modelConnectionId one of the connection's models). One the account cannot run is refused with MODEL_UNAVAILABLE. Given without modelConnectionId, the worker runs it on the harness's own login and inherits no connection. With neither field, the worker takes the first of: the project's worker model, on the harness's own login; the orchestrator's custom model connection (customModel) with the orchestrator's model, when the connection still exists, the worker's harness is in its harnesses and the model is still in its models or manualModels; the orchestrator's current model, when the worker runs on the orchestrator's harness and the orchestrator runs on that harness's own login; the orchestrator's creator's custom default for the worker's harness (setCustomModelHarnessDefault); the harness default. */
+            /** @description Coding-agent model the worker runs (harness-native id, or with modelConnectionId one of the connection's models). One the account cannot run is refused with MODEL_UNAVAILABLE. Given without modelConnectionId, the worker runs it on the harness's own login and inherits no connection. With neither field, the worker takes the first of: the project's worker model, on the harness's own login; the orchestrator's custom model connection (customModel) with the orchestrator's model, when the connection still exists, the worker's harness is in its harnesses and the model is still in its models or manualModels; the orchestrator's current model, when the worker runs on the orchestrator's harness and the orchestrator runs on that harness's own login; the orchestrator's creator's custom default for the worker's harness (setCustomModelHarnessDefault); the harness default. With agentAccountId the chain skips the orchestrator's connection and the custom default. */
             model?: string;
             /**
              * Format: uuid
@@ -7660,6 +7660,15 @@ export interface components {
              * @enum {string}
              */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Interface the worker starts in (ao spawn --interface). Optional: omitted, the worker follows its owner's current default session interface. A harness not listed in chatHarnesses starts in tui either way, without an error. A value other than tui or chat is refused with 422 validation_error. No capability advertises this field to a worker: a control plane that predates it rejects the whole create with 400 invalid_request, so a client sends it only when its caller asked for an interface, and reports that error rather than retrying without the field. */
+            interfaceMode?: components["schemas"]["SessionInterfaceMode"];
+            /**
+             * Format: uuid
+             * @description One of the orchestrator's creator's accounts that the worker's harness runs on (ao spawn --account); omitted, the creator's default account for the harness. Naming an account picks the harness's own login: the worker inherits neither the orchestrator's custom model connection nor the creator's custom default for the harness (setCustomModelHarnessDefault). Sent with modelConnectionId it is refused with 400 invalid_request, as on a session create. An account that is not the creator's, is another harness's or is not signed in is refused with 422 AGENT_ACCOUNT_UNUSABLE; a value that is not a UUID, or a control plane without agent accounts, is refused with 400 invalid_request. No capability advertises this field to a worker (CurrentAccount.agentAccounts is read under user auth): a control plane that predates it rejects the whole create with 400 invalid_request, so a client sends it only when its caller named an account.
+             */
+            agentAccountId?: string;
+            /** @description true starts the worker to review a pull request rather than work on it (ao spawn --review): automatic CI and review-comment fixing and AO's automatic review start off, and the worker never takes a pull request from a live session that owns it. Omitted or false keeps the project's defaults. No capability advertises this field to a worker: a control plane that predates it rejects the whole create with 400 invalid_request, so a client sends it only when true. */
+            review?: boolean;
         };
         ChatMessageInput: {
             /** @description The message. It may be empty only when attachmentIds names at least one file. */
@@ -7669,6 +7678,8 @@ export interface components {
             model?: string;
             /** @enum {string} */
             reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Run the turn on the model's faster tier (Claude Code's Fast mode). Send it only for a model whose ChatModel.supportsFast is true; a control plane that predates it refuses the field. Omitted or false, the owner's turn runs at standard speed. Like the model, everyone else's turn runs with the owner's choice (SessionChatSettings), whatever they send. */
+            fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -7727,6 +7738,8 @@ export interface components {
             providerId?: string;
             /** @description On a session's own list, a model its worker added only so the session keeps its own selection. The account's provider did not list it, so it is not kept as the account's. */
             sessionOnly?: boolean;
+            /** @description The model has a faster tier a turn can ask for with fastMode (Claude Code's Fast mode). Absent when it has none, or from an older worker. */
+            supportsFast?: boolean;
         };
         ChatSkill: {
             name: string;
@@ -9897,6 +9910,8 @@ export interface components {
             modelConnectionId?: string | null;
             /** @enum {string} */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Turns run on the model's faster tier (Claude Code's Fast mode), where the model offers one (ChatModel.supportsFast). Send it only when true: a control plane that predates it refuses the field. */
+            fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";

@@ -61,7 +61,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	in := &cobra.Command{
 		Use:   "in <duration> <instruction>",
 		Short: "Wake after a delay, such as 30m or 2h",
-		Long: "With --worker and --state done (or needs_input, stuck, silent), the timer closes early and wakes you as soon as that worker reports it.\n" +
+		Long: "With --worker and --state done (or blocked, silent), the timer closes early and wakes you as soon as that worker reports it.\n" +
 			"With --user the follow-up is with the user. Add --unless <event> to make it a nudge that fires only if the user has not\n" +
 			"replied (user_replied), answered (question_answered) or come back (user_returned) by then; --max-attempts nudges at most that often.",
 		Example: `  ao follow-up in 45m --worker ao-12 --state done "Review the PR and merge if green"
@@ -86,7 +86,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	in.Flags().StringVar(&inWorker, "worker", "", "Worker session the follow-up is about")
-	in.Flags().StringVar(&inState, "state", "", "With --worker: a report state that closes the timer early and wakes you now (done, needs_input, stuck, silent)")
+	in.Flags().StringVar(&inState, "state", "", "With --worker: a report state that closes the timer early and wakes you now (done, blocked, silent; needs_input and stuck also match blocked)")
 	in.Flags().BoolVar(&inUser, "user", false, "Follow up with the user instead of a worker")
 	in.Flags().StringVar(&inUnless, "unless", "", "With --user: fire only if this has not happened by then: user_replied, question_answered or user_returned")
 	in.Flags().IntVar(&inMaxAttempts, "max-attempts", 0, "With --unless: nudge at most this many times (default 1), then move it to the digest")
@@ -98,8 +98,8 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	var watchTimeout time.Duration
 	watch := &cobra.Command{
 		Use:   "watch <worker> <instruction or condition>  |  watch --user --state <event> <instruction>",
-		Short: "Wake when a worker reports done, needs input or stuck, or confirms a condition",
-		Long: "With --state done, needs_input or stuck the text is your instruction, and any such report from the worker fires the watch.\n" +
+		Short: "Wake when a worker reports done or blocked, or confirms a condition",
+		Long: "With --state done or blocked the text is your instruction, and any such report from the worker fires the watch.\n" +
 			"With --state checkpoint or any the text is a condition. The worker is asked to confirm it with ao report --follow-up,\n" +
 			"and only that report fires the watch. If it has not fired by --timeout (default 2h), you are woken anyway.",
 		Example: `  ao follow-up watch ao-12 --state done "Review the PR and merge if green"
@@ -118,7 +118,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 				return usageError{errors.New("usage: ao follow-up watch <worker> <instruction or condition>")}
 			}
 			if !domain.ValidFollowUpMatch(watchState) {
-				return usageError{errors.New("usage: --state must be checkpoint, needs_input, stuck, done, silent or any")}
+				return usageError{errors.New("usage: --state must be checkpoint, blocked, needs_input, stuck, done, silent or any")}
 			}
 			if watchTimeout < 0 || (watchTimeout > 0 && watchTimeout < time.Minute) {
 				return usageError{errors.New("usage: --timeout must be at least 1m, such as 90m or 3h")}
@@ -130,7 +130,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 			return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
 		},
 	}
-	watch.Flags().StringVar(&watchState, "state", "", "Report state to wait for: checkpoint, needs_input, stuck, done, silent (stopped mid-task without reporting) or any")
+	watch.Flags().StringVar(&watchState, "state", "", "Report state to wait for: checkpoint, blocked, needs_input, stuck, done, silent (stopped mid-task without reporting) or any")
 	watch.Flags().BoolVar(&watchUser, "user", false, "Watch for the user instead of a worker; --state is then user_replied, question_answered or user_returned")
 	watch.Flags().StringVar(&watchAbout, "about", "", "With --user: the notification, question or digest item this follows up on")
 	watch.Flags().DurationVar(&watchTimeout, "timeout", 0, "Wake anyway if the watch has not fired by then, such as 90m or 3h (default 2h for checkpoint and any)")

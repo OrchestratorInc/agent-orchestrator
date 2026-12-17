@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal
@@ -66,8 +67,20 @@ func (c *conversation) RequestPermission(
 		return c.handleQwenUserQuestion(ctx, params)
 	}
 	c.mu.Lock()
-	policy, mode := c.permissionFor, c.permissionMode
+	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
 	c.mu.Unlock()
+	if noFileEdits && pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindEdit {
+		if !editsOnlyInside(params.ToolCall, writableDir) {
+			return refuseFileEdit(params), nil
+		}
+		// An edit of the orchestrator's own artifacts follows the user's mode:
+		// any mode that accepts edits accepts it; otherwise the user is asked.
+		if acceptsEdits(mode) {
+			if allow, ok := allowOnceOption(params); ok {
+				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+			}
+		}
+	}
 	if policy != nil {
 		if selected, handled := policy(mode, params); handled {
 			if selected == CancelPermission {
@@ -82,6 +95,13 @@ func (c *conversation) RequestPermission(
 			}
 			return acpsdk.RequestPermissionResponse{}, errors.Errorf(
 				"provider permission policy selected unoffered option %q", selected)
+		}
+	}
+	if noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+		// The provider runs ask-first for a session that may not edit files (see
+		// askingPermission); AO keeps the user's bypass for everything but edits.
+		if allow, ok := allowOnceOption(params); ok {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
 		}
 	}
 	decisions := make([]ports.ChatDecisionOption, 0, len(params.Options))
@@ -107,6 +127,60 @@ func (c *conversation) RequestPermission(
 	return acpsdk.RequestPermissionResponse{
 		Outcome: acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(selected)),
 	}, nil
+}
+
+// refuseFileEdit rejects an edit for a session that may not edit files: once
+// when the agent offers that, otherwise by cancelling the request.
+func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermissionResponse {
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindRejectOnce {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(option.OptionId)}
+		}
+	}
+	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+}
+
+func acceptsEdits(mode ports.PermissionMode) bool {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+		return true
+	}
+	return false
+}
+
+// editsOnlyInside reports an edit whose every target is inside dir. The targets
+// are the call's locations and the paths in its input; an edit naming none is
+// not inside.
+func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
+	var paths []string
+	for _, location := range call.Locations {
+		paths = append(paths, location.Path)
+	}
+	if input, ok := call.RawInput.(map[string]any); ok {
+		for _, key := range []string{"file_path", "filePath", "path", "notebook_path", "notebookPath"} {
+			if path, ok := input[key].(string); ok {
+				paths = append(paths, path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !sessionartifacts.Contains(dir, path) {
+			return false
+		}
+	}
+	return true
+}
+
+func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindAllowOnce {
+			return option.OptionId, true
+		}
+	}
+	return "", false
 }
 
 // RequestApproval parks a provider extension on AO's durable approval flow.
@@ -1019,6 +1093,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
+		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content)) {
+			break
+		}
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
 			// The agent's note that it took a steer prompt; the "↳ Steered" mark
 			// already says so.
