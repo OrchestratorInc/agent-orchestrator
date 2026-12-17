@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -102,6 +104,14 @@ func cuaInputSchema(schema map[string]any) map[string]any {
 	return withType
 }
 
+// ComputerCall binds a CLI or MCP action to the computer named at session start.
+func ComputerCall(tool string, arguments map[string]any) cuaCallRequest {
+	return cuaCallRequest{
+		Tool: tool, Arguments: arguments, SessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
+		Target: strings.TrimSpace(os.Getenv(config.EnvComputerUseTarget)),
+	}
+}
+
 // callCua runs one Cua Driver tool through the daemon and returns its result
 // as text (the window line, the tree or the diff, and the stale snapshots)
 // with each screenshot as an image.
@@ -109,15 +119,10 @@ func (s *server) callCua(ctx context.Context, tool string, raw json.RawMessage) 
 	var arguments map[string]any
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &arguments); err != nil {
-			return mcpToolError(fmt.Errorf("invalid arguments: %w", err))
+			return mcpToolError(errors.Errorf("invalid arguments: %w", err))
 		}
 	}
-	request := cuaCallRequest{
-		Tool: tool, Arguments: arguments, SessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
-		// Where this session was told computer use runs; the daemon refuses the
-		// call if that changed since.
-		Target: strings.TrimSpace(os.Getenv(config.EnvComputerUseTarget)),
-	}
+	request := ComputerCall(tool, arguments)
 	var response cuaCallResponse
 	if err := s.daemon.PostJSON(ctx, "computer-use/call", request, &response); err != nil {
 		return mcpToolError(err)
@@ -152,7 +157,7 @@ func mcpImage(image cuaImage) (*mcp.ImageContent, error) {
 		return nil, err
 	}
 	if info.Size() > maxMCPImageBytes {
-		return nil, fmt.Errorf("%d bytes is over the %d-byte limit", info.Size(), maxMCPImageBytes)
+		return nil, errors.Errorf("%d bytes is over the %d-byte limit", info.Size(), maxMCPImageBytes)
 	}
 	data, err := os.ReadFile(image.Path)
 	if err != nil {

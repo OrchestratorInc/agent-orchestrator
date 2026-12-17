@@ -1,42 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { NORMAL_LENS, pickNormalLens } from "./cameraLens";
+import { NORMAL_LENS, pickNormalLens, type Lens } from "./cameraLens";
 
-// The list a modern multi-lens iPhone reports, sorted as the native side sorts it.
-const TRIPLE = ["Back Camera", "Back Dual Wide Camera", "Back Telephoto Camera", "Back Triple Camera", "Back Ultra Wide Camera"];
+const lens = (type: string, localizedName: string): Lens => ({ deviceType: `AVCaptureDeviceType${type}`, localizedName });
+const WIDE = lens("BuiltInWideAngleCamera", "Back Camera");
+const ULTRA = lens("BuiltInUltraWideCamera", "Back Ultra Wide Camera");
+const TELE = lens("BuiltInTelephotoCamera", "Back Telephoto Camera");
+const DUAL_WIDE = lens("BuiltInDualWideCamera", "Back Dual Wide Camera");
+const TRIPLE = lens("BuiltInTripleCamera", "Back Triple Camera");
 
 describe("pickNormalLens", () => {
 	it("picks the plain 1x lens over the ultra-wide and the virtual devices", () => {
-		expect(pickNormalLens(TRIPLE)).toBe(NORMAL_LENS);
-	});
-
-	it("picks it on a dual-camera phone too", () => {
-		expect(pickNormalLens(["Back Camera", "Back Dual Wide Camera", "Back Ultra Wide Camera"])).toBe(NORMAL_LENS);
+		expect(pickNormalLens([WIDE, DUAL_WIDE, TELE, TRIPLE, ULTRA])).toBe(NORMAL_LENS);
 	});
 
 	it("picks it on a single-camera phone", () => {
-		expect(pickNormalLens(["Back Camera"])).toBe(NORMAL_LENS);
+		expect(pickNormalLens([WIDE])).toBe(NORMAL_LENS);
 	});
 
-	// A selectedLens matching no device leaves the session with no camera, so an
-	// empty or unrecognisable list must defer to the native default.
+	// The device type does not depend on the locale, unlike the name.
+	it("picks it on a non-English device", () => {
+		expect(pickNormalLens([lens("BuiltInUltraWideCamera", "Ultraweitwinkel-Rückkamera"), lens("BuiltInWideAngleCamera", "Rückkamera")])).toBe(NORMAL_LENS);
+	});
+
 	it("returns undefined for an empty list", () => {
 		expect(pickNormalLens([])).toBeUndefined();
 	});
 
-	it("returns undefined when every lens is a specialised optic", () => {
-		expect(pickNormalLens(["Back Ultra Wide Camera", "Back Triple Camera"])).toBeUndefined();
-	});
-
-	describe("non-English devices, where the exact name won't match", () => {
-		it("prefers the unqualified lens by name length", () => {
-			// de-DE style naming: the plain lens carries no qualifier.
-			const german = ["Rückkamera", "Ultraweitwinkel-Rückkamera", "Tele-Rückkamera"];
-			expect(pickNormalLens(german)).toBe("Rückkamera");
-		});
-
-		it("still drops virtual devices in other locales", () => {
-			const fr = ["Appareil arrière", "Appareil arrière triple", "Appareil arrière ultra grand-angle"];
-			expect(pickNormalLens(fr)).toBe("Appareil arrière");
-		});
+	it("returns undefined when the camera reports no plain lens", () => {
+		expect(pickNormalLens([ULTRA, TRIPLE])).toBeUndefined();
 	});
 });

@@ -4,12 +4,12 @@ package persistenthost
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"syscall"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 

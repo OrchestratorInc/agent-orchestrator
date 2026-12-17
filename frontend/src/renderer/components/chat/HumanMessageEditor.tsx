@@ -222,7 +222,7 @@ export function HumanMessageEditor({
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<span aria-hidden="true" className="flex h-6 items-center text-muted-foreground">
-									<Info className="size-3.5" />
+									<Info className="size-icon-sm" />
 								</span>
 							</TooltipTrigger>
 							<TooltipContent side="bottom">{t("chat.edit.branchNote")}</TooltipContent>
@@ -258,7 +258,7 @@ export function HumanMessageEditor({
 							>
 								{/* The spinner sits over the label, so the button keeps its width. */}
 								<span className={cn(pending && "invisible")}>{shownRecoveryLabel ?? t("chat.edit.sendAction")}</span>
-								{pending ? <Loader2 aria-hidden="true" className="absolute size-3.5 animate-spin" /> : null}
+								{pending ? <Loader2 aria-hidden="true" className="absolute size-icon-sm animate-spin" /> : null}
 							</Button>
 						</span>
 					</TooltipTrigger>

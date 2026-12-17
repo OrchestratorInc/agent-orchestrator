@@ -35,10 +35,12 @@ vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		daemon: { onStatus: () => () => {} },
 		notifications: { setBadge, show, onClick: () => () => {} },
+		remotes: { list: async () => [], onLendChanged: () => () => undefined },
 	},
 }));
 
 import { NotificationRuntime } from "./NotificationCenter";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 
 it("updates the launcher badge after an API mark-read while the bell stays closed", async () => {
 	const listeners = new Map<string, () => void>();
@@ -47,6 +49,7 @@ it("updates the launcher badge after an API mark-read while the bell stays close
 		close() {}
 	}
 	vi.stubGlobal("EventSource", EventSourceStub);
+	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = render(<QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>);
 	try {

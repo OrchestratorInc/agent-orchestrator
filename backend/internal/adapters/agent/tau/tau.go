@@ -4,7 +4,6 @@ package tau
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -104,7 +104,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 	// TUI-created sessions use uuid4().hex. Never accept prefixes, paths or aliases.
 	if !nativeIDPattern.MatchString(id) {
-		return nil, false, fmt.Errorf("tau: invalid native session ID")
+		return nil, false, errors.Errorf("tau: invalid native session ID")
 	}
 	cmd, err := p.command(ctx, cfg.Session.WorkspacePath, cfg.Config, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.AllowedTools, cfg.DisallowedTools, cfg.Env)
 	if err != nil {
@@ -124,7 +124,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 func (p *Plugin) validateRestoreWorkspace(ctx context.Context, binary, id, workspace string, env map[string]string) error {
 	output, err := p.probe(ctx, binary, env, "sessions")
 	if err != nil {
-		return fmt.Errorf("tau: read native session metadata: %w", err)
+		return errors.Errorf("tau: read native session metadata: %w", err)
 	}
 	var nativeWorkspace string
 	matches := 0
@@ -139,18 +139,18 @@ func (p *Plugin) validateRestoreWorkspace(ctx context.Context, binary, id, works
 		}
 	}
 	if matches != 1 || !filepath.IsAbs(nativeWorkspace) {
-		return fmt.Errorf("tau: exact native session metadata is missing or ambiguous")
+		return errors.Errorf("tau: exact native session metadata is missing or ambiguous")
 	}
 	expected, err := os.Stat(workspace)
 	if err != nil {
-		return fmt.Errorf("tau: AO workspace is unavailable: %w", err)
+		return errors.Errorf("tau: AO workspace is unavailable: %w", err)
 	}
 	actual, err := os.Stat(nativeWorkspace)
 	if err != nil {
-		return fmt.Errorf("tau: native session workspace is unavailable: %w", err)
+		return errors.Errorf("tau: native session workspace is unavailable: %w", err)
 	}
 	if !expected.IsDir() || !actual.IsDir() || !os.SameFile(expected, actual) {
-		return fmt.Errorf("tau: native session workspace does not match the AO workspace")
+		return errors.Errorf("tau: native session workspace does not match the AO workspace")
 	}
 	return nil
 }
@@ -160,12 +160,12 @@ func (p *Plugin) command(ctx context.Context, workspace string, cfg ports.AgentC
 		return nil, err
 	}
 	if len(allowed) != 0 || len(denied) != 0 {
-		return nil, fmt.Errorf("tau: tool allow/deny restrictions are not supported")
+		return nil, errors.Errorf("tau: tool allow/deny restrictions are not supported")
 	}
 	// Permissions: like Pi, Tau has no tool approval policy or permission flags,
 	// so AO emits none for any mode and defers to Tau's own behavior.
 	if strings.TrimSpace(workspace) == "" {
-		return nil, fmt.Errorf("tau: workspace is required")
+		return nil, errors.Errorf("tau: workspace is required")
 	}
 	binary, err := p.ResolveBinary(ctx)
 	if err != nil {
@@ -173,7 +173,7 @@ func (p *Plugin) command(ctx context.Context, workspace string, cfg ports.AgentC
 	}
 	out, err := p.probe(ctx, binary, env, "--version")
 	if err != nil {
-		return nil, fmt.Errorf("tau: version probe: %w", err)
+		return nil, errors.Errorf("tau: version probe: %w", err)
 	}
 	if err := CheckVersion(string(out)); err != nil {
 		return nil, err
@@ -192,14 +192,14 @@ func (p *Plugin) command(ctx context.Context, workspace string, cfg ports.AgentC
 	if promptFile != "" {
 		info, err := os.Stat(promptFile)
 		if err != nil || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("tau: standing instruction file is unavailable")
+			return nil, errors.Errorf("tau: standing instruction file is unavailable")
 		}
 		cmd = append(cmd, "--append-system-prompt", promptFile)
 	}
 	if model := strings.TrimSpace(cfg.Model); model != "" {
 		if provider, modelID, ok := strings.Cut(model, "/"); ok {
 			if provider == "" || modelID == "" {
-				return nil, fmt.Errorf("tau: model must be provider/model")
+				return nil, errors.Errorf("tau: model must be provider/model")
 			}
 			cmd = append(cmd, "--provider", provider, "--model", modelID)
 		} else {
@@ -256,7 +256,7 @@ func CheckVersion(output string) error {
 			}
 		}
 	}
-	return fmt.Errorf("tau: this adapter requires tau-ai %s or newer", MinimumVersion)
+	return errors.Errorf("tau: this adapter requires tau-ai %s or newer", MinimumVersion)
 }
 
 func (p *Plugin) probe(ctx context.Context, binary string, env map[string]string, args ...string) ([]byte, error) {
@@ -277,7 +277,7 @@ func (p *Plugin) probe(ctx context.Context, binary string, env map[string]string
 func writeManaged(path, content string) error {
 	if old, err := os.ReadFile(path); err == nil { //nolint:gosec // caller-owned workspace path
 		if !strings.Contains(string(old), managedSentinel) {
-			return fmt.Errorf("tau: refusing to overwrite non-AO file %s", path)
+			return errors.Errorf("tau: refusing to overwrite non-AO file %s", path)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
