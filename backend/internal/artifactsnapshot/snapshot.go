@@ -286,22 +286,32 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 	lookups, skipped := sharepage.Files(snap.path, page)
 	snap.versions = map[string]string{}
 	total := snap.main.size
+	// A guess from a script's strings that is left out, most often a file
+	// that isn't there, is no file the page asked for: it is not reported.
+	leave := func(lookup sharepage.File, reason string) {
+		if !lookup.Guessed {
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: reason})
+		}
+	}
+	var included []sharepage.File
 	for index, lookup := range lookups {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if index >= sharepage.MaxLookups || len(snap.pageFiles) >= sharepage.MaxFiles {
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipLimit})
+			leave(lookup, sharepage.SkipLimit)
 			continue
 		}
 		relative, source, info, err := resolve(realRoot, lookup.Relative)
 		switch {
 		case errors.Is(err, ErrNotFound):
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipMissing})
-			snap.versions[lookup.Relative] = ""
+			leave(lookup, sharepage.SkipMissing)
+			if !lookup.Guessed {
+				snap.versions[lookup.Relative] = ""
+			}
 			continue
 		case errors.Is(err, ErrInvalid):
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipOutside})
+			leave(lookup, sharepage.SkipOutside)
 			continue
 		case err != nil:
 			return err
@@ -309,12 +319,12 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		// A symlink in the page's folder may lead out of it: only what is in it goes.
 		if !sharepage.InFolder(snap.path, relative) {
 			_ = source.Close()
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipOutside})
+			leave(lookup, sharepage.SkipOutside)
 			continue
 		}
 		if total+info.Size() > MaxSnapshotBytes {
 			_ = source.Close()
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipLimit})
+			leave(lookup, sharepage.SkipLimit)
 			continue
 		}
 		copied, err := copyInto(ctx, source, info, filepath.Join(snap.dir, fmt.Sprint(len(snap.pageFiles)+1)))
@@ -326,7 +336,9 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		snap.versions[lookup.Relative] = fmt.Sprintf("%s\n%d:%d", relative, info.Size(), info.ModTime().UnixMilli())
 		total += copied.size
 		snap.pageFiles = append(snap.pageFiles, copied)
+		included = append(included, lookup)
 	}
+	skipped = append(skipped, sharepage.UnfilledScriptPaths(sharepage.ScriptPaths(page), included)...)
 	snap.skipped = skipped
 	return nil
 }

@@ -8594,7 +8594,7 @@ export interface components {
              * @description Why it was left out.
              * @enum {string}
              */
-            reason: "outside" | "unservable" | "missing" | "limit" | "svg_use" | "video";
+            reason: "outside" | "unservable" | "missing" | "limit" | "svg_use" | "video" | "script_path";
             /** @description The reference as the page writes it. */
             reference: string;
         };

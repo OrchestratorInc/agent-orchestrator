@@ -20,6 +20,7 @@ import {
 	pageImportMap,
 	readLocalPageFile,
 	resolveImport,
+	scriptBuiltReferences,
 	scriptReferences,
 	servedPath,
 	stylesheetReferences,
@@ -67,7 +68,8 @@ describe("pageFileReferences", () => {
 
 	it("skips comments and markup a script's strings hold", () => {
 		const html = `<!-- <img src="hidden.png"> --><script>const s = '<img src="script.png">';</script><img src="shown.png">`;
-		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }]);
+		// Markup a script holds may still reach the page (innerHTML): its names are only guessed, kept when the file is there.
+		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }, { url: "script.png", fromDocument: true, guessed: true }]);
 	});
 
 	it("finds the stylesheets, scripts, frames, and the pages its links open, not other files they open", () => {
@@ -1156,5 +1158,96 @@ describe("findPageFiles leaving out what the shared page never asks for", () => 
 		expect(found.files.map((file) => file.path)).toEqual(["img/a.png"]);
 		expect(found.skipped).toEqual([{ reference: "../site/img/a.png", reason: "cloud_outdated" }]);
 		expect(outside).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("findPageFiles with paths a script builds", () => {
+	// Like the sidebar prototype in #8614: most images are put on the page by a script, from names in its data.
+	const page = `<img src="sidebar-options/ao-mascot.svg">
+<div id="scroll"></div>
+<script>
+const PROJECTS = {
+	landing: { name: "landing", logo: "org-vercel.png" },
+	api: { name: "api", logo: "org-supabase.png" },
+	docs: { name: "docs", logo: "org-gone.png" },
+};
+const AGENTS = { claude: "claude-code.svg", codex: "codex.svg" };
+const mark = (p) => \`<img class="chip" src="sidebar-options/\${p.logo}" alt="">\`;
+const agent = (a) => \`<span class="marks"><img src="sidebar-options/\${AGENTS[a]}" alt=""></span>\`;
+document.getElementById("scroll").innerHTML = Object.values(PROJECTS).map(mark).join("") + agent("claude");
+</script>`;
+	const tree: Record<string, string> = {
+		"proto/sidebar-options/ao-mascot.svg": "svg",
+		"proto/sidebar-options/org-vercel.png": "png",
+		"proto/sidebar-options/org-supabase.png": "png",
+		"proto/sidebar-options/claude-code.svg": "svg",
+		"proto/sidebar-options/codex.svg": "svg",
+		// Beside the page, but nothing names it: it stays out.
+		"proto/sidebar-options/person-5.jpg": "jpg",
+	};
+	const resolve = async (relative: string) => {
+		if (!(relative in tree)) throw new CloudShareError("file_missing", "gone");
+		return { relativePath: relative, size: tree[relative].length };
+	};
+
+	it("includes the files a script's names complete, and leaves the rest out unreported", async () => {
+		const { files, skipped } = await findPageFiles("proto/sidebar-prototype.html", page, resolve);
+		expect(files.map((file) => file.path)).toEqual([
+			"sidebar-options/ao-mascot.svg",
+			"sidebar-options/org-vercel.png",
+			"sidebar-options/org-supabase.png",
+			"sidebar-options/claude-code.svg",
+			"sidebar-options/codex.svg",
+		]);
+		// org-gone.png, and each bare name guessed beside the page, is not there: no file the page asked for.
+		expect(skipped).toEqual([]);
+	});
+
+	it("reports a built path no name in the script completes", async () => {
+		const html = `<div id="team"></div><script>
+const people = [5, 12];
+team.innerHTML = people.map((n) => \`<img src="photos/person-\${n}.jpg">\`).join("");
+const icon = new Image(); icon.src = "icons/" + kind;
+</script>`;
+		const { files, skipped } = await findPageFiles("proto/index.html", html, resolve);
+		expect(files).toEqual([]);
+		expect(skipped).toEqual([
+			{ reference: "photos/person-….jpg", reason: "script_path" },
+			{ reference: "icons/…", reason: "script_path" },
+		]);
+	});
+
+	it("guesses from a script file the page runs, resolving from the page", async () => {
+		const js = `const LOGOS = ["org-vercel.png"]; el.innerHTML = LOGOS.map((l) => \`<img src="sidebar-options/\${l}">\`).join("");`;
+		const read = vi.fn(async (file: { relativePath: string }) => (file.relativePath === "proto/js/app.js" ? { text: js } : null));
+		const withScript = async (relative: string) => (relative === "proto/js/app.js" ? { relativePath: relative, size: js.length } : resolve(relative));
+		const { files, skipped } = await findPageFiles("proto/index.html", `<script src="js/app.js"></script>`, withScript, read);
+		expect(files.map((file) => file.path)).toEqual(["js/app.js", "sidebar-options/org-vercel.png"]);
+		expect(skipped).toEqual([]);
+	});
+
+	it("lets a path the page writes outrank the same file guessed, and still reports it missing", async () => {
+		const html = `<img src="hero.png"><script>const h = "hero.png";</script>`;
+		const { skipped } = await findPageFiles("proto/index.html", html, resolve);
+		expect(skipped).toEqual([{ reference: "hero.png", reason: "missing", relativePath: "proto/hero.png" }]);
+	});
+});
+
+describe("scriptBuiltReferences", () => {
+	it("fills built paths with the script's names, and guesses media names alone", () => {
+		const js = `const a = { logo: "x.png", label: "Launch" }; el.innerHTML = \`<img src="img/\${a.logo}">\`;`;
+		expect(scriptBuiltReferences(js)).toEqual([
+			{ url: "x.png", fromDocument: true, guessed: true },
+			{ url: "img/x.png", fromDocument: true, guessed: true, patterns: ["img/…"] },
+			{ url: "", fromDocument: true, guessed: true, patterns: ["img/…"] },
+		]);
+	});
+	it("guesses nothing on another site, above the page's folder, or that is not media", () => {
+		const js = `const urls = ["https://cdn.example/a.png", "../up.png", "/abs.png", "data.json", "notes.md"]; img.src = \`\${base}/\${name}\`;`;
+		expect(scriptBuiltReferences(js)).toEqual([]);
+	});
+	it("names a built path only where the page loads it", () => {
+		const js = `const route = \`users/\${id}\`; const cls = \`chip-\${kind}\`;`;
+		expect(scriptBuiltReferences(js)).toEqual([]);
 	});
 });

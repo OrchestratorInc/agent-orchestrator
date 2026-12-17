@@ -125,7 +125,8 @@ func TestPreparePageFiles(t *testing.T) {
 			t.Errorf("%s artifact path = %q", f.Path, f.ArtifactPath)
 		}
 	}
-	want := []string{"img/bg.png", "icon.png", "img/chart.png", "img/chart@2x.png"}
+	// scripted.png is named only in a script, which may still put it on the page (innerHTML): it is there, so it goes.
+	want := []string{"img/bg.png", "icon.png", "img/chart.png", "img/chart@2x.png", "scripted.png"}
 	if len(served) != len(want) {
 		t.Fatalf("files = %v, want %v", served, want)
 	}

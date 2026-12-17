@@ -4696,6 +4696,7 @@
 	"artifacts.share.pageFiles.reason.library_integrity": "무결성 검사와 일치하지 않음",
 	"artifacts.share.pageFiles.reason.library_limit": "라이브러리 한도 초과",
 	"artifacts.share.pageFiles.reason.cloud_session": "클라우드 세션 페이지는 아직 지원되지 않음",
+	"artifacts.share.pageFiles.reason.script_path": "스크립트가 만드는 경로이며 일치하는 파일을 찾을 수 없음",
 	"artifacts.share.pageFiles.hostOutdated": "일부는 이전 버전의 Orchestrator를 실행하는 컴퓨터에 있습니다. 포함하려면 해당 컴퓨터의 Orchestrator를 업데이트하세요.",
 	"artifacts.share.unpublished": "이 파일의 링크는 게시가 취소되었습니다. 게시하면 새 링크가 만들어집니다.",
 	"artifacts.share.upgradeTitle": "업그레이드하여 더 공유하기",

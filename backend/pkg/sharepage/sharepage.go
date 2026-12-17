@@ -32,6 +32,10 @@ const (
 	SkipLimit      = "limit"
 	SkipSVGUse     = "svg_use"
 	SkipVideo      = "video"
+	// SkipScriptPath is a path a script builds at run time ("icons/…") that no
+	// file the script's own strings name fills in: what the page loads there
+	// may be missing. Its Reference is the path, with "…" where the script fills it.
+	SkipScriptPath = "script_path"
 )
 
 type pageReference struct {
@@ -204,6 +208,12 @@ type File struct {
 	Reference string
 	Served    string
 	Relative  string
+	// Guessed is a path put together from an inline script's strings
+	// (scriptGuesses): it goes only when the file is there, and is never
+	// reported when it is left out.
+	Guessed bool
+	// Patterns are the script-built paths a guess fills in, as ScriptPaths shows them.
+	Patterns []string
 }
 
 // Files lists the files the page at pageRelative uses that may go with it, and those that cannot.
@@ -246,7 +256,49 @@ func Files(pageRelative, page string) (files []File, skipped []Skip) {
 		}
 		files = append(files, File{Reference: ref.url, Served: served, Relative: relative})
 	}
+	// Guesses last, so what the page writes is looked up first.
+	guesses, _ := pageScriptGuesses(page)
+	for _, guess := range guesses {
+		served, skip, ok := servedPath(guess.url)
+		if !ok || skip != "" || videoPattern.MatchString(served) || seen["path:"+served] {
+			continue
+		}
+		seen["path:"+served] = true
+		relative := served
+		if folder != "." {
+			relative = folder + "/" + served
+		}
+		if relative == pageRelative {
+			continue
+		}
+		files = append(files, File{Reference: guess.url, Served: served, Relative: relative, Guessed: true, Patterns: guess.patterns})
+	}
 	return files, skipped
+}
+
+// ScriptPaths lists the paths the page's inline scripts build at run time
+// and load ("icons/…"), each once, as UnfilledScriptPaths reports them.
+func ScriptPaths(page string) []string {
+	_, paths := pageScriptGuesses(page)
+	return paths
+}
+
+// UnfilledScriptPaths reports each of paths (ScriptPaths) that no included
+// guessed file fills in, as a SkipScriptPath.
+func UnfilledScriptPaths(paths []string, included []File) []Skip {
+	filled := map[string]bool{}
+	for _, file := range included {
+		for _, pattern := range file.Patterns {
+			filled[pattern] = true
+		}
+	}
+	var skipped []Skip
+	for _, pattern := range paths {
+		if !filled[pattern] {
+			skipped = append(skipped, Skip{Reference: pattern, Reason: SkipScriptPath})
+		}
+	}
+	return skipped
 }
 
 // InFolder reports whether relative is inside the folder of the page at pageRelative.
