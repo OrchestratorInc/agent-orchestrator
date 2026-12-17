@@ -48,6 +48,7 @@ function chat() {
 		setDragging: vi.fn(),
 		acceptsReference: () => true,
 		addReference: vi.fn(),
+		previewReference: vi.fn(),
 	} satisfies ComposerDropTarget;
 	cleanups.push(registerComposerDropTarget(target));
 	return { messages, target };
@@ -84,6 +85,25 @@ describe("startReferenceDrag", () => {
 		fireEvent.drop(messages, { dataTransfer });
 		expect(target.addReference).toHaveBeenCalledWith(pr);
 		expect(target.setDragging).toHaveBeenLastCalledWith(false);
+		fireEvent.dragEnd(row, { dataTransfer });
+	});
+
+	it("previews what the chat under the pointer would get, until the drag leaves or drops", () => {
+		const { messages, target } = chat();
+		const artifact: DraggedReference = { kind: "artifact", row: { path: "report.html", name: "report.html", kind: "html", updatedAt: "", sessionId: "s1", sessionTitle: "" } };
+		const row = source(artifact);
+		const dataTransfer = transfer();
+		fireEvent.dragStart(row, { dataTransfer });
+		fireEvent.dragOver(messages, { dataTransfer });
+		expect(target.previewReference).toHaveBeenLastCalledWith(artifact);
+		// Out of the window: the preview goes until the drag comes back.
+		fireEvent.dragLeave(messages, { dataTransfer, relatedTarget: null });
+		expect(target.previewReference).toHaveBeenLastCalledWith(undefined);
+		fireEvent.dragOver(messages, { dataTransfer });
+		expect(target.previewReference).toHaveBeenLastCalledWith(artifact);
+		fireEvent.drop(messages, { dataTransfer });
+		expect(target.previewReference).toHaveBeenLastCalledWith(undefined);
+		expect(target.addReference).toHaveBeenCalledWith(artifact);
 		fireEvent.dragEnd(row, { dataTransfer });
 	});
 

@@ -20,6 +20,8 @@ export interface ComposerDropTarget {
 	acceptsReference?: (reference: DraggedReference) => boolean;
 	/** Puts a dropped session, pull request or artifact in the draft, as the `@` menu would. */
 	addReference?: (reference: DraggedReference) => void;
+	/** Shows what a drop of the reference held over this chat would add; undefined once it leaves or drops. */
+	previewReference?: (reference: DraggedReference | undefined) => void;
 }
 
 /** A chat's whole surface: its messages and its composer. */

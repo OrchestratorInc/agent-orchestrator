@@ -2,9 +2,11 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageSquarePlus, Play, X } from "@/components/app-icons";
 import { isSupportedImageAttachment } from "../../hooks/useFileAttachments";
+import type { ArtifactRow } from "../../lib/artifacts";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { cn } from "../../lib/utils";
 import { artifactFileIcon } from "../artifact-file-icon";
+import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
@@ -183,11 +185,11 @@ const THUMB_CLASS = "relative flex size-11 shrink-0 items-center justify-center 
  * A file card: its thumbnail, then the name and its type and size. The
  * thumbnail is the first child that draws one, else the file type's icon.
  */
-function FileCard({ name, bytes, children }: { name: string; bytes?: number; children: ReactNode }) {
+function FileCard({ name, bytes, label, status, children }: { name: string; bytes?: number; /** Said before the type, widening the card to keep the size in view. */ label?: string; status?: string; children: ReactNode }) {
 	const Icon = artifactFileIcon({ kind: "file", path: name });
-	const details = [attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes)].filter(Boolean).join(" · ");
+	const details = [label, attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes)].filter(Boolean).join(" · ");
 	return (
-		<li title={name} className={cn(TILE_CLASS, "flex w-50 items-center gap-2.5 p-1.5 pr-4")}>
+		<li title={name} role={status ? "status" : undefined} aria-label={status} className={cn(TILE_CLASS, "flex items-center gap-2.5 p-1.5 pr-4", label ? "w-60" : "w-50")}>
 			{/* The icon shows until a preview paints over it, or when there is none. */}
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-interactive-hover")}>
 				<Icon className="size-5 text-muted-foreground" />
@@ -198,6 +200,25 @@ function FileCard({ name, bytes, children }: { name: string; bytes?: number; chi
 			</span>
 			{children}
 		</li>
+	);
+}
+
+/**
+ * An artifact going with the message: a file card with the artifact's own
+ * thumbnail, saying it is an artifact before its type and size. The same card
+ * shows while the artifact is dragged over the chat, read and staged, so
+ * nothing changes shape when it lands. `status` names it while it is not
+ * attached yet.
+ */
+export function ComposerArtifactTile({ row, name = row.name, bytes, status, children }: { row: ArtifactRow; name?: string; bytes?: number; status?: string; children?: ReactNode }) {
+	const { t } = useTranslation();
+	return (
+		<FileCard name={name} bytes={bytes} label={t("chat.artifact.label")} status={status}>
+			<ThumbnailPage>
+				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={false} row={row} />
+			</ThumbnailPage>
+			{children}
+		</FileCard>
 	);
 }
 

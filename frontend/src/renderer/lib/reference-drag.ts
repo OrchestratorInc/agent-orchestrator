@@ -37,11 +37,13 @@ const blankImage = typeof Image === "undefined" ? undefined : Object.assign(new 
 
 let highlighted: ComposerDropTarget | undefined;
 
-function highlight(target: ComposerDropTarget | undefined): void {
+function highlight(target: ComposerDropTarget | undefined, reference?: DraggedReference): void {
 	if (highlighted === target) return;
 	highlighted?.setDragging(false);
+	highlighted?.previewReference?.(undefined);
 	highlighted = target;
 	target?.setDragging(true);
+	if (reference) target?.previewReference?.(reference);
 }
 
 /** The link a reference is, for a drop outside a chat (a text field, another app). */
@@ -81,7 +83,7 @@ function routeNativeDrag(reference: DraggedReference): void {
 		if (!isReference(event)) return;
 		event.stopPropagation();
 		const target = composerReferenceTargetFor(event.target, reference);
-		highlight(target);
+		highlight(target, reference);
 		if (!target) return;
 		event.preventDefault();
 		if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
@@ -173,7 +175,7 @@ export function liftReferenceFromColumn(
 			options.onLift?.();
 		}
 		const target = targetAt(moveEvent.clientX, moveEvent.clientY);
-		highlight(target);
+		highlight(target, reference);
 		document.documentElement.dataset.referenceDrag = target ? "copy" : "lifted";
 	};
 	const finish = (release?: PointerEvent) => {
