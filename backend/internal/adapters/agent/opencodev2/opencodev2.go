@@ -352,9 +352,10 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 // User-owned providers, top-level permission rules, and unrelated agents remain
 // untouched.
 //
-// noFileEdits (a V2 orchestrator) writes one edit deny rule on the build agent.
-// That replaces any file-defined build-agent rules for this session, which is the
-// price of a provider-enforced denial; AO still answers every other request.
+// noFileEdits (a V2 orchestrator) writes one edit ask rule on the build agent, so
+// every edit reaches AO, which allows only the session's artifacts folder. That
+// replaces any file-defined build-agent rules for this session, the price of
+// a provider-enforced ask; AO still answers every other request.
 func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMode, noFileEdits bool) (string, error) {
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
@@ -382,7 +383,7 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 		agent["system"] = systemPrompt
 	}
 	if noFileEdits {
-		// Keep the inline build-agent rules and add the edit deny last, so it
+		// Keep the inline build-agent rules and add the edit ask last, so it
 		// wins. File-defined build-agent rules cannot be read here and are
 		// replaced for this session only.
 		var rules []any
@@ -393,7 +394,7 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 			}
 			rules = list
 		}
-		agent["permissions"] = append(rules, permissionRule{Action: "edit", Resource: "*", Effect: "deny"})
+		agent["permissions"] = append(rules, permissionRule{Action: "edit", Resource: "*", Effect: "ask"})
 	}
 	raw, err := json.Marshal(agent)
 	if err != nil {

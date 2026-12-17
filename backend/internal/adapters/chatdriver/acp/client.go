@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal
@@ -66,10 +67,19 @@ func (c *conversation) RequestPermission(
 		return c.handleQwenUserQuestion(ctx, params)
 	}
 	c.mu.Lock()
-	policy, mode, noFileEdits := c.permissionFor, c.permissionMode, c.noFileEdits
+	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
 	c.mu.Unlock()
 	if noFileEdits && pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindEdit {
-		return refuseFileEdit(params), nil
+		if !editsOnlyInside(params.ToolCall, writableDir) {
+			return refuseFileEdit(params), nil
+		}
+		// An edit of the orchestrator's own artifacts follows the user's mode:
+		// any mode that accepts edits accepts it; otherwise the user is asked.
+		if acceptsEdits(mode) {
+			if allow, ok := allowOnceOption(params); ok {
+				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+			}
+		}
 	}
 	if policy != nil {
 		if selected, handled := policy(mode, params); handled {
@@ -128,6 +138,40 @@ func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermis
 		}
 	}
 	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+}
+
+func acceptsEdits(mode ports.PermissionMode) bool {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+		return true
+	}
+	return false
+}
+
+// editsOnlyInside reports an edit whose every target is inside dir. The targets
+// are the call's locations and the paths in its input; an edit naming none is
+// not inside.
+func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
+	var paths []string
+	for _, location := range call.Locations {
+		paths = append(paths, location.Path)
+	}
+	if input, ok := call.RawInput.(map[string]any); ok {
+		for _, key := range []string{"file_path", "filePath", "path", "notebook_path", "notebookPath"} {
+			if path, ok := input[key].(string); ok {
+				paths = append(paths, path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !sessionartifacts.Contains(dir, path) {
+			return false
+		}
+	}
+	return true
 }
 
 func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {

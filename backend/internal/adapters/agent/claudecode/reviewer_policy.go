@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -44,9 +45,33 @@ var ReviewerAllowedTools = []string{
 	"Bash(git status:*)",
 }
 
-// FileEditTools are Claude Code's tools that write files. An Orchestrator V2
-// orchestrator launches with them denied: it coordinates workers, who edit.
-var FileEditTools = []string{"Edit", "MultiEdit", "Write", "NotebookEdit"}
+// WorkspaceEditDenials are Claude Code deny rules for every file edit under
+// dirs. An Orchestrator V2 orchestrator launches with them: it coordinates
+// workers, who edit, and writes only its own artifacts, which AO approves edit
+// by edit. Deny rules hold in every permission mode and outrank a user's allow
+// rules, so the workspace stays read-only even then. An Edit rule covers every
+// built-in tool that edits files; Write is named too in case a version does not.
+func WorkspaceEditDenials(dirs ...string) []string {
+	var rules []string
+	for _, dir := range dirs {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		pattern := claudeAbsolutePattern(filepath.Clean(dir)) + "/**"
+		rules = append(rules, "Edit("+pattern+")", "Write("+pattern+")")
+	}
+	return rules
+}
+
+// claudeAbsolutePattern writes an absolute path the way Claude Code permission
+// rules take one: "//" then the path, with a Windows drive as its letter.
+func claudeAbsolutePattern(path string) string {
+	slashed := filepath.ToSlash(path)
+	if volume := filepath.VolumeName(path); len(volume) == 2 && volume[1] == ':' {
+		slashed = "/" + strings.ToLower(volume[:1]) + strings.TrimPrefix(slashed, volume)
+	}
+	return "/" + strings.TrimSuffix(slashed, "/")
+}
 
 // ReviewerDisallowedTools hard-denies the write paths as defense in depth, so a
 // misbehaving model cannot edit files or move the branch even if a future

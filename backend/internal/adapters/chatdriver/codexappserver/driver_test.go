@@ -1326,17 +1326,18 @@ func TestBackgroundReadOnlySandboxPersistsAcrossTurnOverrides(t *testing.T) {
 	}
 }
 
-// A V2 orchestrator may not edit files: whatever the user's mode, its thread and
-// every turn stay in the read-only sandbox (network on for ao and gh), while the
-// mode's approval policy still decides whether anything else asks.
+// A V2 orchestrator writes only its artifacts folder: whatever the user's mode,
+// its thread and every turn stay in the read-only sandbox (network on for ao and
+// gh) and ask, so each artifact patch comes back to AO for a path check.
 func TestNoFileEditsKeepsTheReadOnlySandbox(t *testing.T) {
 	for _, tc := range []struct {
 		mode   ports.PermissionMode
 		policy string
 	}{
-		{ports.PermissionModeBypassPermissions, "never"},
+		{ports.PermissionModeBypassPermissions, "on-request"},
 		{ports.PermissionModeAcceptEdits, "on-request"},
 		{ports.PermissionModeAuto, "on-request"},
+		{ports.PermissionModeAsk, "on-request"},
 	} {
 		policy, sandbox, _ := launchApprovalSettings(tc.mode, false, true)
 		if policy != tc.policy || sandbox != "read-only" {
@@ -1373,19 +1374,53 @@ func TestNoFileEditsThreadStartsReadOnly(t *testing.T) {
 	if err := json.Unmarshal(start.Params, &startParams); err != nil {
 		t.Fatal(err)
 	}
-	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "never" {
+	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "on-request" || startParams["approvalsReviewer"] != "user" {
 		t.Fatalf("no-edit thread settings = %#v", startParams)
 	}
 }
 
 func TestNoFileEditsDeclinesFileChanges(t *testing.T) {
-	conv := &conversation{noFileEdits: true, pending: map[string]*parkedRequest{}}
+	artifacts := t.TempDir()
+	c := &conn{fileChanges: map[string][]string{}}
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"edit-1","status":"inProgress","changes":[{"path":"/work/repo/main.go","diff":"","kind":{"type":"update"}}]}}`))
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"move-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "a.md")+`","diff":"","kind":{"type":"update","move_path":"/work/repo/a.md"}}]}}`))
+	for name, params := range map[string]string{
+		"no conn data":   `{"threadId":"thread-1","turnId":"turn-1","itemId":"unknown"}`,
+		"workspace edit": `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1"}`,
+		"move out":       `{"threadId":"thread-1","turnId":"turn-1","itemId":"move-1"}`,
+		"grant root":     `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1","grantRoot":"/"}`,
+	} {
+		conv := &conversation{noFileEdits: true, writableDir: artifacts, conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		result, err := conv.handleServerRequest(context.Background(), serverRequest{
+			Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`), Params: json.RawMessage(params),
+		})
+		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "decline"}) || len(conv.pending) != 0 {
+			t.Fatalf("%s: file change = %#v, %v, pending = %#v", name, result, err, conv.pending)
+		}
+	}
+}
+
+// A patch that writes only inside the artifacts folder follows the user's mode.
+func TestNoFileEditsAcceptsArtifactPatches(t *testing.T) {
+	artifacts := t.TempDir()
+	c := &conn{fileChanges: map[string][]string{}}
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "plan.md")+`","diff":"","kind":{"type":"add"}}]}}`))
+	conv := &conversation{noFileEdits: true, writableDir: artifacts, conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
 	result, err := conv.handleServerRequest(context.Background(), serverRequest{
 		Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`),
-		Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","availableDecisions":["accept","decline"]}`),
+		Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1"}`),
 	})
-	if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "decline"}) || len(conv.pending) != 0 {
-		t.Fatalf("file change = %#v, %v, pending = %#v", result, err, conv.pending)
+	if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "accept"}) {
+		t.Fatalf("artifact patch = %#v, %v", result, err)
+	}
+	// A later patch update that reaches outside the folder is declined.
+	c.recordFileChange(codexproto.MethodItemFileChangePatchUpdated, json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1","changes":[{"path":"/work/repo/x.go","diff":"","kind":{"type":"add"}}]}`))
+	if conv.patchOnlyInside(json.RawMessage(`{"itemId":"doc-1"}`)) {
+		t.Fatal("a patch update outside the artifacts folder must not be accepted")
+	}
+	c.recordFileChange(codexproto.MethodItemCompleted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"completed","changes":[]}}`))
+	if paths := c.fileChangePaths("doc-1"); len(paths) != 0 {
+		t.Fatalf("a completed item is forgotten, got %v", paths)
 	}
 }
 

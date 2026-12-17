@@ -229,9 +229,11 @@ type conversation struct {
 	unofferedModel string
 	permissionMode ports.PermissionMode
 	permissionFor  PermissionPolicy
-	// noFileEdits refuses every edit-kind tool call, whatever the permission
-	// mode: an Orchestrator V2 orchestrator does not edit files.
+	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
+	// the permission mode: an Orchestrator V2 orchestrator writes only its
+	// artifacts.
 	noFileEdits       bool
+	writableDir       string
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler

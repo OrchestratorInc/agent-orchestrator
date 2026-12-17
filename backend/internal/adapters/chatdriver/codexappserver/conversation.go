@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // eventBuffer bounds the normalized event stream. Deltas are dropped when a
@@ -73,9 +74,13 @@ type conversation struct {
 	asyncCompaction bool
 	readOnly        bool
 	disableNetwork  bool
-	// noFileEdits pins the read-only sandbox for an orchestrator that may not
-	// edit files; unlike readOnly the user's approval policy still applies.
+	// noFileEdits pins the read-only sandbox for an orchestrator that writes only
+	// its artifacts: patches inside writableDir follow the user's mode, others
+	// are declined.
 	noFileEdits bool
+	writableDir string
+	// turnMode is the approval mode the latest turn asked for, if any.
+	turnMode ports.PermissionMode
 	// launchMode is the permission mode the thread started or resumed with;
 	// a turn without its own approval setting runs under it.
 	launchMode ports.PermissionMode
@@ -561,6 +566,11 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
 	applyTurnSettings(params, msg.Settings, c.readOnly, c.noFileEdits, c.disableNetwork)
+	if msg.Settings.Approval != "" {
+		c.mu.Lock()
+		c.turnMode = msg.Settings.Approval
+		c.mu.Unlock()
+	}
 	// A service tier sticks to the thread once set, so leaving the fast tier
 	// has to be said: an explicit null returns the thread to its default.
 	if msg.Settings.Fast {
@@ -638,8 +648,11 @@ func applyTurnSettings(
 		params["sandboxPolicy"] = turnSandboxPolicy(sandbox)
 	}
 	if noFileEdits && !readOnly {
-		// Every turn restates the read-only sandbox, so no approval mode can
-		// reopen workspace writes; network stays on for ao and gh.
+		// Every turn restates the no-edit posture, so no approval mode can reopen
+		// workspace writes or skip AO's patch check; network stays on for ao and gh.
+		policy, _, reviewer := noFileEditsApproval()
+		params["approvalPolicy"] = policy
+		params["approvalsReviewer"] = reviewer
 		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": !disableNetwork}
 	}
 	if readOnly {
@@ -1097,8 +1110,14 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		return nil, errors.New("server request carried no id")
 	}
 	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
-		// An orchestrator that may not edit files never gets a patch applied.
-		return map[string]any{"decision": "decline"}, nil
+		// An orchestrator writes only its artifacts: any other patch is declined,
+		// and an artifact patch follows the user's mode.
+		if !c.patchOnlyInside(req.Params) {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		if c.acceptsEdits() {
+			return map[string]any{"decision": "accept"}, nil
+		}
 	}
 
 	decisions, summary, detail, turnID := parseApproval(req.Method, req.Params)
@@ -1185,6 +1204,38 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 	})
 	return errors.Errorf("%w: this client does not supply ChatGPT auth tokens (reason: %s)",
 		ports.ErrChatAuthRequired, reason)
+}
+
+// patchOnlyInside reports a file-change approval whose patch writes only inside
+// the writable folder. The paths come from the item, read before the request; a
+// request that asks for a broader write root is never inside.
+func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
+	var p codexproto.FileChangeRequestApprovalParams
+	if json.Unmarshal(params, &p) != nil || p.ItemID == "" || c.conn == nil {
+		return false
+	}
+	if p.GrantRoot != nil && *p.GrantRoot != "" {
+		return false
+	}
+	paths := c.conn.fileChangePaths(p.ItemID)
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !sessionartifacts.Contains(c.writableDir, path) {
+			return false
+		}
+	}
+	return true
+}
+
+// acceptsEdits reports whether the user's mode for this turn accepts edits
+// without asking. For Codex only ask mode asks (see approvalSettings).
+func (c *conversation) acceptsEdits() bool {
+	c.mu.Lock()
+	mode := cmp.Or(c.turnMode, c.launchMode)
+	c.mu.Unlock()
+	return ports.NormalizePermissionMode(mode) != ports.PermissionModeAsk
 }
 
 // refuseDynamicToolCall declines a request to run a tool AO never offered.

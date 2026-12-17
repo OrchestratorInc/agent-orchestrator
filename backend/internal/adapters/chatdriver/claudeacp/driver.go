@@ -207,8 +207,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		ValidateModel: func(ctx context.Context, _ acpdriver.LaunchConfig, model string) error {
 			return claudeValidateModel(ctx, plugin, model)
 		},
-		ReadOnly:            claudeReadOnlySession,
-		EnforcesNoFileEdits: true,
+		ReadOnly: claudeReadOnlySession,
 	}, log)}
 }
 
@@ -613,8 +612,10 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// Starting a subagent asks no more than Claude's own Agent tool does.
 		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
 		if cfg.NoFileEdits {
-			// Deny rules hold in every permission mode, bypass included.
-			options["disallowedTools"] = claudecode.FileEditTools
+			// The workspace stays read-only in every mode, bypass included, whatever
+			// the user's own allow rules say. Edits elsewhere ask, and AO allows only
+			// those inside the orchestrator's artifacts folder.
+			options["disallowedTools"] = claudecode.WorkspaceEditDenials(cfg.WorkspacePath)
 		}
 		if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
 			options["extraArgs"] = chrome

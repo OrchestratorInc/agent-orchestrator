@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
@@ -186,11 +187,6 @@ type Config struct {
 	// PermissionPolicy for them; the binding's SessionMeta restricts the tools.
 	// Without it a read-only launch that has tools is refused.
 	ReadOnly func(LaunchConfig) ReadOnlySession
-	// EnforcesNoFileEdits says the binding denies its file-edit tools itself for a
-	// LaunchConfig.NoFileEdits launch (Claude's disallowedTools). Other bindings run
-	// such a launch in the provider's ask-first mode, so every edit reaches
-	// RequestPermission and is refused there.
-	EnforcesNoFileEdits bool
 	// ClientExtension handles provider-defined agent-to-client JSON-RPC methods.
 	ClientExtension ClientExtensionHandler
 	// ClientExtensionAliases maps explicitly supported legacy wire methods onto
@@ -602,9 +598,9 @@ func (d *Driver) sessionPolicy(
 	return askingMode, askingOptions, d.cfg.PermissionPolicy
 }
 
-// launch builds the provider command. A launch that may not edit files on a
-// binding that cannot deny edits itself gets no bypass or auto-edit flag, so
-// the provider asks before every edit.
+// launch builds the provider command. A launch that may write only its
+// artifacts gets no bypass or auto-edit flag, so the provider asks before every
+// edit and AO decides by path.
 func (d *Driver) launch(ctx context.Context, cfg LaunchConfig) (Launch, error) {
 	if d.asksForEdits(cfg) {
 		cfg.Permissions = askingPermission(cfg.Permissions)
@@ -612,24 +608,24 @@ func (d *Driver) launch(ctx context.Context, cfg LaunchConfig) (Launch, error) {
 	return d.cfg.Launch(ctx, cfg)
 }
 
-// checkNoFileEdits refuses a launch that may not edit files on a binding that can
-// neither deny edits itself nor ask before one: nothing would stop an edit.
+// checkNoFileEdits refuses a launch that may write only its artifacts on a binding
+// that cannot ask before an edit: nothing would stop an edit elsewhere.
 func (d *Driver) checkNoFileEdits(noFileEdits, readOnly bool) error {
-	if !noFileEdits || readOnly || d.cfg.EnforcesNoFileEdits || d.cfg.Capabilities[ports.ChatCapabilityApprovals] {
+	if !noFileEdits || readOnly || d.cfg.Capabilities[ports.ChatCapabilityApprovals] {
 		return nil
 	}
 	return errors.Errorf("%s cannot run without file edits because it has no approval channel; choose another agent for this orchestrator", d.cfg.Harness)
 }
 
-// asksForEdits reports a launch that may not edit files on a binding that cannot deny
-// its edit tools itself: the provider then runs in its ask-first mode.
+// asksForEdits reports a launch that may write only its artifacts: the provider
+// runs in its ask-first mode so each edit reaches RequestPermission.
 func (d *Driver) asksForEdits(cfg LaunchConfig) bool {
-	return cfg.NoFileEdits && !cfg.ReadOnly && !d.cfg.EnforcesNoFileEdits
+	return cfg.NoFileEdits && !cfg.ReadOnly
 }
 
 // askingPermission is the provider-side mode for a launch that may not edit files:
 // a mode in which the provider approves edits itself (bypass, accept edits, auto)
-// becomes default, so it asks AO, which refuses edits and applies the user's mode
+// becomes default, so it asks AO, which allows only artifact edits and applies the user's mode
 // to the rest. Default and ask are kept.
 func askingPermission(mode ports.PermissionMode) ports.PermissionMode {
 	switch ports.NormalizePermissionMode(mode) {
@@ -1231,6 +1227,9 @@ func (d *Driver) initialize(
 	conv.backgroundObserved.Log = d.log
 	conv.harness = d.cfg.Harness
 	conv.noFileEdits = cfg.NoFileEdits
+	if cfg.NoFileEdits {
+		conv.writableDir = sessionartifacts.Dir(cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
+	}
 	conv.suppressSessionModes = d.cfg.SuppressSessionModes
 	conv.resetsConversation = d.cfg.ResetsConversation
 	conv.steering = steeringFor(d.cfg)

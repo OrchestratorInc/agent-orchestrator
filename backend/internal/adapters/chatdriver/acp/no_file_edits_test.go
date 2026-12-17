@@ -83,16 +83,14 @@ func TestRefuseFileEditCancelsWithoutARejectOption(t *testing.T) {
 // keeps the user's mode.
 func TestACPNoFileEditsLaunchesAskFirst(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		enforces bool
-		mode     ports.PermissionMode
-		want     ports.PermissionMode
+		name string
+		mode ports.PermissionMode
+		want ports.PermissionMode
 	}{
-		{"bypass asks", false, ports.PermissionModeBypassPermissions, ports.PermissionModeDefault},
-		{"accept edits asks", false, ports.PermissionModeAcceptEdits, ports.PermissionModeDefault},
-		{"auto asks", false, ports.PermissionModeAuto, ports.PermissionModeDefault},
-		{"ask kept", false, ports.PermissionModeAsk, ports.PermissionModeAsk},
-		{"enforcing binding keeps bypass", true, ports.PermissionModeBypassPermissions, ports.PermissionModeBypassPermissions},
+		{"bypass asks", ports.PermissionModeBypassPermissions, ports.PermissionModeDefault},
+		{"accept edits asks", ports.PermissionModeAcceptEdits, ports.PermissionModeDefault},
+		{"auto asks", ports.PermissionModeAuto, ports.PermissionModeDefault},
+		{"ask kept", ports.PermissionModeAsk, ports.PermissionModeAsk},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var launched ports.PermissionMode
@@ -109,7 +107,6 @@ func TestACPNoFileEditsLaunchesAskFirst(t *testing.T) {
 					modes = append(modes, mode)
 					return string(mode)
 				},
-				EnforcesNoFileEdits: tc.enforces,
 			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			driver.useTestProcess(fakeSpawn(&fakeAgent{promptNoPermission: true}))
 			opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
@@ -183,9 +180,9 @@ func TestACPNoFileEditsNeedsAnApprovalChannel(t *testing.T) {
 	if err := driver.checkNoFileEdits(false, false); err != nil {
 		t.Fatalf("a worker launch is refused: %v", err)
 	}
-	enforcing := New(Config{EnforcesNoFileEdits: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := enforcing.checkNoFileEdits(true, false); err != nil {
-		t.Fatalf("a binding that denies edits itself is refused: %v", err)
+	asking := New(Config{Capabilities: ports.ChatCapabilities{ports.ChatCapabilityApprovals: true}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := asking.checkNoFileEdits(true, false); err != nil {
+		t.Fatalf("a binding that asks before edits is refused: %v", err)
 	}
 }
 
@@ -195,8 +192,8 @@ func TestNoFileEditsIsPartOfTheHostIdentity(t *testing.T) {
 	fingerprint := func(noFileEdits bool) string {
 		var got string
 		driver := New(Config{
-			Harness: domain.HarnessClaudeCode, EnforcesNoFileEdits: true,
-			Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			Harness: domain.HarnessClaudeCode,
+			Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		driver.connectHost = func(_ context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
 			got = cfg.OwnershipFingerprint
@@ -213,5 +210,42 @@ func TestNoFileEditsIsPartOfTheHostIdentity(t *testing.T) {
 	}
 	if orchestrator := fingerprint(true); orchestrator == fingerprint(false) || orchestrator == "" {
 		t.Fatalf("no-edit host identity = %q, want one of its own", orchestrator)
+	}
+}
+
+// A V2 orchestrator writes its own artifacts and nothing else: an edit inside
+// its artifacts folder follows the user's mode, any other edit is refused.
+func TestACPNoFileEditsAllowsOnlyArtifactEdits(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "artifacts", "ao-1")
+	options := []acpsdk.PermissionOption{
+		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
+		{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
+	}
+	edit := func(locations []acpsdk.ToolCallLocation, input any) acpsdk.RequestPermissionRequest {
+		return acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
+			ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit), Locations: locations, RawInput: input,
+		}}
+	}
+	inside := filepath.Join(dir, "report.html")
+	outside := filepath.Join(t.TempDir(), "repo", "main.go")
+	for _, tc := range []struct {
+		name string
+		req  acpsdk.RequestPermissionRequest
+		want acpsdk.PermissionOptionId
+	}{
+		{"artifact by location", edit([]acpsdk.ToolCallLocation{{Path: inside}}, nil), "allow-once"},
+		{"artifact by input", edit(nil, map[string]any{"file_path": inside}), "allow-once"},
+		{"workspace file", edit([]acpsdk.ToolCallLocation{{Path: outside}}, nil), "reject-once"},
+		{"one target outside", edit([]acpsdk.ToolCallLocation{{Path: inside}}, map[string]any{"file_path": outside}), "reject-once"},
+		{"no target", edit(nil, nil), "reject-once"},
+		{"relative path", edit(nil, map[string]any{"path": "report.html"}), "reject-once"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := &conversation{noFileEdits: true, writableDir: dir, permissionMode: ports.PermissionModeBypassPermissions}
+			response, err := conv.RequestPermission(context.Background(), tc.req)
+			if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
+				t.Fatalf("response = %#v, %v, want %s", response, err, tc.want)
+			}
+		})
 	}
 }

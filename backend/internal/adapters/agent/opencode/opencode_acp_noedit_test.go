@@ -7,9 +7,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// A V2 orchestrator's AO agents all deny edits, whatever the mode, so a mode
-// switch cannot grant one; other agents keep their mode's rules.
-func TestPrepareACPConfigContentDeniesEditsWithoutFileEdits(t *testing.T) {
+// A V2 orchestrator's AO agents all ask before edits, whatever the mode, so a
+// mode switch cannot grant one and AO checks each path; other agents keep their
+// mode's rules.
+func TestPrepareACPConfigContentAsksForEditsWithoutFileEdits(t *testing.T) {
 	for _, noFileEdits := range []bool{true, false} {
 		content, err := PrepareACPConfigContent("", "AO rules", ports.PermissionModeDefault, noFileEdits)
 		if err != nil {
@@ -24,12 +25,12 @@ func TestPrepareACPConfigContentDeniesEditsWithoutFileEdits(t *testing.T) {
 			t.Fatal(err)
 		}
 		for name, agent := range config.Agent {
-			deny, _ := agent.Permission.(map[string]any)
-			if noFileEdits && deny["edit"] != "deny" {
-				t.Fatalf("%s permission = %v, want edit deny", name, agent.Permission)
+			rules, _ := agent.Permission.(map[string]any)
+			if noFileEdits && rules["edit"] != "ask" {
+				t.Fatalf("%s permission = %v, want edit ask", name, agent.Permission)
 			}
-			if !noFileEdits && deny["edit"] == "deny" {
-				t.Fatalf("worker agent %s denies edits", name)
+			if !noFileEdits && rules["edit"] == "ask" {
+				t.Fatalf("worker agent %s asks for edits", name)
 			}
 		}
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // clientName identifies AO to the provider. It shows up in the app-server's
@@ -430,6 +431,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
 	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
@@ -527,6 +529,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// across the daemon detach without waiting for the active turn to settle.
 		conv.readOnly = cfg.ReadOnly
 		conv.noFileEdits = cfg.NoFileEdits
+		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
 		// Neither the tier nor the collaboration mode the thread was left on is
 		// known; the next turn states both.
@@ -540,6 +543,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
 	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
 		"threadId":          cfg.ProviderConversationID,
@@ -958,11 +962,28 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits boo
 	if readOnly {
 		return "never", "read-only", "user"
 	}
-	policy, sandbox = approvalSettings(mode)
 	if noFileEdits {
-		sandbox = "read-only"
+		return noFileEditsApproval()
 	}
+	policy, sandbox = approvalSettings(mode)
 	return policy, sandbox, approvalReviewer(mode)
+}
+
+// noFileEditsApproval is the posture of an orchestrator that writes only its
+// artifacts, in every mode: the read-only sandbox, and on-request approvals the
+// user answers (never Codex's own reviewer), so each patch reaches AO, which
+// applies it only inside the artifacts folder, and any escalation reaches the user.
+func noFileEditsApproval() (policy, sandbox, reviewer string) {
+	return "on-request", "read-only", "user"
+}
+
+// writableDir is the one folder an orchestrator that may not edit files writes:
+// its session's artifacts folder.
+func writableDir(noFileEdits bool, dataDir string, sessionID, skillSessionID domain.SessionID) string {
+	if !noFileEdits {
+		return ""
+	}
+	return sessionartifacts.Dir(dataDir, ports.SkillsOf(sessionID, skillSessionID))
 }
 
 // appServerArgs are the arguments that start `codex app-server` for env,
@@ -1096,6 +1117,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
 	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
