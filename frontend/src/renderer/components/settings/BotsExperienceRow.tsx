@@ -15,6 +15,7 @@ export function BotsExperienceRow() {
 	const { settings } = useSettings();
 	const { update, saving, error } = useUpdateBotsExperience();
 	const deprecationId = useId();
+	const enabled = settings?.botsExperience ?? false;
 	return (
 		<SettingsRow
 			label={t("settings.botsExperience")}
@@ -30,9 +31,11 @@ export function BotsExperienceRow() {
 			<Switch
 				aria-label={t("settings.botsExperience")}
 				aria-describedby={deprecationId}
-				checked={settings?.botsExperience ?? false}
-				disabled={saving || !settings}
-				onCheckedChange={update}
+				checked={enabled}
+				disabled={saving || !settings || !enabled}
+				onCheckedChange={(next) => {
+					if (!next) update(false);
+				}}
 			/>
 		</SettingsRow>
 	);

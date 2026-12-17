@@ -428,14 +428,28 @@ type BotsExperienceStore interface {
 // ErrBotsExperienceUnsupported reports a store that cannot save the switch.
 var ErrBotsExperienceUnsupported = errors.New("bots experience setting is not supported by this store")
 
+// ErrBotsExperienceDeprecated reports an attempt to enable Bots Experience when it is currently off.
+var ErrBotsExperienceDeprecated = errors.New("bots experience is deprecated and cannot be enabled")
+
 // SetBotsExperience switches whether the app shows the bot UI. It gates
-// nothing in the daemon.
+// nothing in the daemon. Turning it on when currently off is refused so no new
+// users can enable it; users who already have it on can still turn it off.
 func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot, error) {
 	store, ok := s.store.(BotsExperienceStore)
 	if !ok {
 		return Snapshot{}, ErrBotsExperienceUnsupported
 	}
-	if err := store.SetBotsExperience(ctx, enabled, s.now()); err != nil {
+	if enabled {
+		current, err := s.store.GetAppSettings(ctx)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if !current.BotsExperience {
+			return Snapshot{}, ErrBotsExperienceDeprecated
+		}
+		return s.Get(ctx)
+	}
+	if err := store.SetBotsExperience(ctx, false, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

@@ -25,13 +25,14 @@ describe("Bots Experience switch", () => {
 		errorState.current = undefined;
 	});
 
-	it("is off by default and turns bots on", async () => {
+	it("is off and disabled by default so new users cannot turn bots on", async () => {
 		settingsMock.mockReturnValue({});
 		render(<BotsExperienceRow />);
 		const toggle = screen.getByRole("switch", { name });
 		expect(toggle).not.toBeChecked();
+		expect(toggle).toBeDisabled();
 		await userEvent.click(toggle);
-		expect(updateMock).toHaveBeenCalledWith(true);
+		expect(updateMock).not.toHaveBeenCalled();
 	});
 
 	it("reflects the daemon setting and turns bots off", async () => {

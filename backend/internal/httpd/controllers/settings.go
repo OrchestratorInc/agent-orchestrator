@@ -209,6 +209,11 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
 		return
 	}
+	if errors.Is(err, settingssvc.ErrBotsExperienceDeprecated) {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden",
+			"BOTS_EXPERIENCE_DEPRECATED", err.Error(), nil)
+		return
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

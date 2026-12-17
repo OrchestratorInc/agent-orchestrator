@@ -68,3 +68,18 @@ func TestSettingsBotsExperienceNotImplementedWhenStoreCannotSave(t *testing.T) {
 		t.Fatalf("status = %d, want 501", w.Code)
 	}
 }
+
+type deprecatedBotsExperienceService struct{ hibernationSettingsService }
+
+func (s *deprecatedBotsExperienceService) SetBotsExperience(context.Context, bool) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{}, settingssvc.ErrBotsExperienceDeprecated
+}
+
+func TestSettingsBotsExperienceForbiddenWhenDeprecated(t *testing.T) {
+	c := &SettingsController{Svc: &deprecatedBotsExperienceService{}}
+	w := httptest.NewRecorder()
+	c.setBotsExperience(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/bots-experience", strings.NewReader(`{"enabled":true}`)))
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "BOTS_EXPERIENCE_DEPRECATED") {
+		t.Fatalf("status = %d body = %s, want 403 BOTS_EXPERIENCE_DEPRECATED", w.Code, w.Body.String())
+	}
+}
