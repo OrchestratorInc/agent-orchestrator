@@ -810,7 +810,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the live session below the current one on screen. The archived
 	// parent rows the tree view shows for context are skipped.
-	const sidebarSessionOrder = useCallback((includeHidden = false) => {
+	const sidebarSessionOrder = useCallback(() => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
 			workspaces: workspacesRef.current,
@@ -818,7 +818,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			projectOrder,
 			pinnedProjectIds,
 			sessionOrders,
-			includeHidden,
 			tree: useViewPreferencesStore.getState().sessionTree,
 		});
 	}, []);
@@ -837,8 +836,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// tree shows for context still steps to the session below or above it.
 			const shown = Object.values(useSidebarOrderStore.getState().sessionOrders).find((order) => routeParams.sessionId !== undefined && order.includes(routeParams.sessionId));
 			const target = stepSessionNav(
-				// An attention jump also reaches sessions inside a collapsed folder.
-				sidebarSessionOrder(onlyNeedingAttention),
+				sidebarSessionOrder(),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,

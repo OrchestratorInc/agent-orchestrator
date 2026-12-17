@@ -66,28 +66,16 @@ describe("buildSidebarSessionOrder with pins", () => {
 		expect(order.map((entry) => entry.sessionId)).toEqual(["alpha-pin", "alpha-1", "bravo-pin", "bravo-1"]);
 	});
 
-	it("walks the flat or folder view's published order and skips rows it hides", () => {
+	it("walks the flat list's published order and skips rows it does not list", () => {
 		const project = (id: string, sessions: WorkspaceSession[]): WorkspaceSummary => ({ id, name: id, path: `/${id}`, sessions });
 		const order = buildSidebarSessionOrder({
 			workspaces: [project("alpha", [row("alpha-1"), row("alpha-2")]), project("bravo", [row("bravo-1")])],
 			projectOrder: ["alpha", "bravo"],
-			// "alpha-2" sits in a collapsed folder, so the view does not list it.
+			// "alpha-2" is not on the list yet.
 			sessionOrders: { [FLAT_SESSION_ORDER_KEY]: ["bravo-1", "alpha-1"] },
 		});
 		expect(order.map((entry) => [entry.sessionId, entry.projectId])).toEqual([["bravo-1", "bravo"], ["alpha-1", "alpha"]]);
 	});
-
-	it("adds the rows a flat or folder view hides after the shown ones when asked, for the attention jumps", () => {
-		const project = (id: string, sessions: WorkspaceSession[]): WorkspaceSummary => ({ id, name: id, path: `/${id}`, sessions });
-		const order = buildSidebarSessionOrder({
-			workspaces: [project("alpha", [row("alpha-1"), row("alpha-2")]), project("bravo", [row("bravo-1")])],
-			projectOrder: ["alpha", "bravo"],
-			sessionOrders: { [FLAT_SESSION_ORDER_KEY]: ["bravo-1", "alpha-1"] },
-			includeHidden: true,
-		});
-		expect(order.map((entry) => entry.sessionId)).toEqual(["bravo-1", "alpha-1", "alpha-2"]);
-	});
-
 	it("walks a tree in the order its rows show, a pinned child after the session that started it", () => {
 		const sessions = [row("parent"), { ...row("child-pin", "2026-06-30T01:00:00Z"), parentSessionId: "parent" }];
 		const input = {
