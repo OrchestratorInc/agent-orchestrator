@@ -147,8 +147,10 @@ export function useLinkThisComputerOnSignIn(): void {
 			// back, but only under a listing this account already has. A token AO
 			// Cloud refuses is the same state seen from the daemon: no listing
 			// holds it, for example after a take-back stopped between moving the
-			// token and saving it. It too is saved under this account's listing.
-			const reclaim = reclaimBegun || heldByAnotherAccount(status, accountId) || Boolean(status.accountLinked && status.accountLinkRefused);
+			// token and saving it. It too is saved under this account's listing,
+			// when this account holds the token: one issued without an account
+			// is left alone, as before.
+			const reclaim = reclaimBegun || heldByAnotherAccount(status, accountId) || Boolean(status.accountLinked && status.accountLinkRefused && status.accountOwner === accountId);
 			// An account holds this computer already, or removed it: neither is
 			// ours to undo here. Allow access links or relists it.
 			if (status.accountLinked && !reclaim && !linkBegun) {

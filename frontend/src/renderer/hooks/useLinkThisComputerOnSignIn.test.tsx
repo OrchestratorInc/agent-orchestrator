@@ -146,6 +146,14 @@ test("a token AO Cloud refuses is saved again under this account's listing", asy
 	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: true, url: undefined, signal: expect.any(AbortSignal) }));
 });
 
+test("a refused token issued without an account is left alone", async () => {
+	Object.assign(fake.status, { accountLinked: true, accountOwner: undefined, accountLinkRefused: true });
+	fake.signedIn = true;
+	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(linkThisComputer).not.toHaveBeenCalled();
+});
+
 test("a computer this account holds is left alone", async () => {
 	Object.assign(fake.status, { accountLinked: true, accountOwner: "user_01" });
 	fake.signedIn = true;
