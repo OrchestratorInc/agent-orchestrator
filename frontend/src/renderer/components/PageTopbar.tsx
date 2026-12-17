@@ -5,6 +5,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { cn } from "../lib/utils";
 import { NotificationCenter } from "./NotificationCenter";
 import { useIsMobile } from "../hooks/use-mobile";
+import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useSidebarChromeClearanceRef } from "../hooks/useSidebarChromeGeometry";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 
@@ -26,13 +27,16 @@ export const noDragStyle = usesNativeDragRegion ? ({ WebkitAppRegion: "no-drag" 
 
 const TopbarTrailingActionsContext = createContext<HTMLDivElement | null>(null);
 
-/** The panel owns the trailing group and its measured width. The bell lives in the
- * sidebar footer, and joins this group only while the window hides the sidebar. */
+/** The panel owns the trailing group and its measured width. With the Notifications
+ * revamp the bell lives in the sidebar footer, and joins this group only while the
+ * window hides the sidebar. */
 export function PageTopbarSurface({ children, notifications = false }: { children: ReactNode; notifications?: boolean }) {
 	// Global settings replaces the visible page while its routed session stays
 	// mounted: session controls must not portal over it.
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
+	const revamp = useNotificationsRevampEnabled();
 	const sidebarHidden = useIsMobile();
+	const showBell = !revamp || sidebarHidden;
 	const [hasControls, setHasControls] = useState(false);
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
@@ -64,7 +68,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 
 	return (
 		<TopbarTrailingActionsContext.Provider value={notifications && !settingsOpen ? actionsHost : null}>
-			<div className={cn("center-panel-surface relative", hasControls && "has-topbar-controls")} ref={surfaceRef}>
+			<div className={cn("center-panel-surface relative", (revamp ? hasControls : notifications) && "has-topbar-controls")} ref={surfaceRef}>
 				{children}
 				{/* MUST follow the page in the DOM: Electron builds the macOS window-drag
 				    region in document order, so a no-drag group placed before the page
@@ -72,7 +76,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 				{notifications ? (
 					<PageTopbarActions className="panel-topbar-controls" data-testid="panel-topbar-controls">
 						<div className="contents" ref={setActionsHost} />
-						{sidebarHidden ? <NotificationCenter style={noDragStyle} /> : null}
+						{showBell ? <NotificationCenter style={noDragStyle} /> : null}
 					</PageTopbarActions>
 				) : null}
 			</div>

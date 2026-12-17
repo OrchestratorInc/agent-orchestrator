@@ -2988,7 +2988,13 @@ describe("Sidebar", () => {
 		expect(collapsedRailContainer).not.toBe(settingsBackRow);
 	});
 
-	it("keeps one bell in the footer, in Settings and in the collapsed rail", async () => {
+	it("has no bell without the Notifications revamp", () => {
+		renderSidebar();
+		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
+	});
+
+	it("keeps one bell in the footer, in Settings and in the collapsed rail with the Notifications revamp", async () => {
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
 		const user = userEvent.setup();
 		renderSidebar({ withSettingsProvider: true });
 		const bell = () => screen.getByRole("button", { name: "Notifications" });
@@ -3002,6 +3008,7 @@ describe("Sidebar", () => {
 
 		renderSidebar({ initialOpen: false });
 		expect(bell().closest("[data-sidebar-rail-footer]")).not.toBeNull();
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 	});
 
 	it("opens the Mobile settings page from the footer and starts pairing", async () => {

@@ -30,48 +30,60 @@ describe("PageTopbar", () => {
 });
 
 describe("PageTopbarSurface", () => {
-	beforeEach(() => {
-		isMobile.mockReturnValue(false);
-		useUiStore.setState({ settingsModal: null });
-	});
+	beforeEach(() => useUiStore.setState({ settingsModal: null }));
 	afterEach(() => useUiStore.setState({ settingsModal: null }));
 
-	it("leaves the bell to the sidebar while the window shows one", () => {
-		render(<PageTopbarSurface notifications><PageTopbar /></PageTopbarSurface>);
-
-		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
-	});
-
-	it("shows the bell in workspace panels while the window is too narrow for the sidebar", () => {
-		isMobile.mockReturnValue(true);
+	it("only mounts notifications for workspace panels", () => {
 		const view = render(<PageTopbarSurface><PageTopbar /></PageTopbarSurface>);
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 
-		view.rerender(
+		view.rerender(<PageTopbarSurface notifications><PageTopbar /></PageTopbarSurface>);
+		expect(screen.getAllByRole("button", { name: "Notifications" })).toHaveLength(1);
+
+		view.rerender(<PageTopbarSurface><PageTopbar /></PageTopbarSurface>);
+		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
+	});
+
+	it("keeps the same bell when the workspace changes from a board to session tabs", () => {
+		const view = render(<PageTopbarSurface notifications><PageTopbar /></PageTopbarSurface>);
+		const bell = screen.getByRole("button", { name: "Notifications" });
+
+		view.rerender(<PageTopbarSurface notifications><SessionTabsTopbar tabs={<div role="tablist" />} /></PageTopbarSurface>);
+
+		expect(screen.getByRole("button", { name: "Notifications" })).toBe(bell);
+		expect(screen.getAllByRole("button", { name: "Notifications" })).toHaveLength(1);
+	});
+
+	it("places session controls immediately before the panel-owned bell", () => {
+		render(
 			<PageTopbarSurface notifications>
 				<PageTopbarTrailingAction><button type="button">Toggle inspector</button></PageTopbarTrailingAction>
 			</PageTopbarSurface>,
 		);
+
 		expect(within(screen.getByTestId("panel-topbar-controls")).getAllByRole("button")).toEqual([
 			screen.getByRole("button", { name: "Toggle inspector" }),
 			screen.getByRole("button", { name: "Notifications" }),
 		]);
 	});
 
-	it("hides session controls when settings replaces a still-mounted session", () => {
+	it("keeps the bell but hides session controls when settings replaces a still-mounted session", () => {
 		render(
 			<PageTopbarSurface notifications>
 				<SessionTabsTopbar tabs={<div role="tablist" />} />
 				<PageTopbarTrailingAction><button type="button">Toggle inspector</button></PageTopbarTrailingAction>
 			</PageTopbarSurface>,
 		);
+		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
 		expect(screen.getByRole("button", { name: "Toggle inspector" })).toBeVisible();
 
 		act(() => useUiStore.getState().openGlobalSettings("harness"));
 		expect(screen.getByRole("tablist")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Toggle inspector" })).not.toBeInTheDocument();
 
 		act(() => useUiStore.getState().closeSettings());
+		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
 		expect(screen.getByRole("button", { name: "Toggle inspector" })).toBeVisible();
 	});
 });
@@ -100,5 +112,35 @@ describe("SessionTabsTopbar", () => {
 
 		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
+	});
+});
+
+describe("PageTopbarSurface with the Notifications revamp", () => {
+	beforeEach(() => {
+		isMobile.mockReturnValue(false);
+		useUiStore.setState({ settingsModal: null, developerMode: true, notificationsRevamp: true });
+	});
+	afterEach(() => useUiStore.setState({ settingsModal: null, developerMode: false, notificationsRevamp: false }));
+
+	it("leaves the bell to the sidebar while the window shows one", () => {
+		render(<PageTopbarSurface notifications><PageTopbar /></PageTopbarSurface>);
+
+		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
+	});
+
+	it("shows the bell in workspace panels while the window is too narrow for the sidebar", () => {
+		isMobile.mockReturnValue(true);
+		const view = render(<PageTopbarSurface><PageTopbar /></PageTopbarSurface>);
+		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
+
+		view.rerender(
+			<PageTopbarSurface notifications>
+				<PageTopbarTrailingAction><button type="button">Toggle inspector</button></PageTopbarTrailingAction>
+			</PageTopbarSurface>,
+		);
+		expect(within(screen.getByTestId("panel-topbar-controls")).getAllByRole("button")).toEqual([
+			screen.getByRole("button", { name: "Toggle inspector" }),
+			screen.getByRole("button", { name: "Notifications" }),
+		]);
 	});
 });

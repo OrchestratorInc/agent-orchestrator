@@ -4,14 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mockIsMac = vi.hoisted(() => vi.fn(() => false));
 const mockIsLinux = vi.hoisted(() => vi.fn(() => false));
 const mockIsFullScreen = vi.hoisted(() => vi.fn(() => false));
-const mockIsMobile = vi.hoisted(() => vi.fn(() => false));
 const uiState = vi.hoisted(() => ({ isSidebarOpen: true, developerMode: false }));
 vi.mock("../lib/platform", () => ({
 	isMacPlatform: mockIsMac,
 	isLinuxPlatform: mockIsLinux,
 }));
 
-vi.mock("../hooks/use-mobile", () => ({ useIsMobile: mockIsMobile }));
 vi.mock("../hooks/useWindowFullScreen", () => ({ useWindowFullScreen: mockIsFullScreen }));
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button">Notifications</button> }));
 vi.mock("../stores/ui-store", () => ({
@@ -26,7 +24,6 @@ describe("CenterPanelShell platform classes", () => {
 		mockIsMac.mockReturnValue(false);
 		mockIsLinux.mockReturnValue(false);
 		mockIsFullScreen.mockReturnValue(false);
-		mockIsMobile.mockReturnValue(false);
 		uiState.isSidebarOpen = true;
 		uiState.developerMode = false;
 	});
@@ -49,13 +46,11 @@ describe("CenterPanelShell platform classes", () => {
 	});
 
 	it("keeps notifications off utility panels", () => {
-		mockIsMobile.mockReturnValue(true);
 		render(<CenterPanelShell>x</CenterPanelShell>);
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 	});
 
-	it("includes notifications in a workspace panel while the window hides the sidebar", () => {
-		mockIsMobile.mockReturnValue(true);
+	it("includes notifications when a workspace panel opts in", () => {
 		render(<CenterPanelShell notifications>x</CenterPanelShell>);
 		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
 	});

@@ -102,6 +102,6 @@ describe("top bar action clusters on macOS", () => {
 		for (const cluster of screen.getAllByTestId("workspace-topbar-actions")) {
 			expect(appRegion(cluster)).toBeFalsy();
 		}
-		expect(within(controls).getAllByRole("button").map(appRegion)).toEqual(["no-drag"]);
+		expect(within(controls).getAllByRole("button").map(appRegion)).toEqual(["no-drag", "no-drag"]);
 	});
 });

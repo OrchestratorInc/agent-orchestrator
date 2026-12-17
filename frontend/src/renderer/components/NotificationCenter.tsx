@@ -66,6 +66,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { cn } from "../lib/utils";
+import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { NavRowHighlight } from "./NavRowHighlight";
 import { FOOTER_RAIL_BUTTON_CLASS } from "./SidebarUpdate";
 import { Button } from "./ui/button";
@@ -499,6 +500,9 @@ const PANEL_POSITION = {
 
 export const NotificationCenter = memo(function NotificationCenter({ className, placement = "topbar", size = "icon-sm", style }: NotificationCenterProps) {
 	const { t } = useTranslation();
+	const revamp = useNotificationsRevampEnabled();
+	const Row = revamp ? NotificationItem : LegacyNotificationItem;
+	const CloudRow = revamp ? CloudNotificationItem : LegacyCloudNotificationItem;
 	const queryClient = useQueryClient();
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [markReadError, setMarkReadError] = useState<string | null>(null);
@@ -986,8 +990,9 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 	const badge = unreadCount > 0 ? (
 		<span
 			className={cn(
-				"pointer-events-none absolute right-px top-px z-[1] grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1",
+				"pointer-events-none absolute right-px top-px grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1",
 				placement === "topbar" ? "ring-background" : "ring-sidebar",
+				placement === "rail" && "z-[1]",
 			)}
 		>
 			{unreadCount > 99 ? "99+" : unreadCount}
@@ -1008,7 +1013,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 		<Button
 			aria-label={label}
 			className={cn("relative", className)}
-			data-active={open || undefined}
+			data-active={(revamp && open) || undefined}
 			data-telemetry-id={placement === "topbar" ? "topbar.notifications" : "sidebar.notifications"}
 			size={size}
 			style={style}
@@ -1040,12 +1045,16 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 			<PopoverContent
 				{...PANEL_POSITION[placement]}
 				aria-label={t("notify.title")}
-				data-notifications-panel=""
+				data-notifications-panel={revamp ? "" : undefined}
 				data-telemetry-surface="notifications_panel"
-				className={cn("flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-(--radius-overlay) p-0 [&_button]:transition-none [&_a]:transition-none", placement === "footer" && "origin-bottom")}
+				className={cn(
+					"flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0 [&_button]:transition-none [&_a]:transition-none",
+					revamp ? "rounded-(--radius-overlay)" : "rounded-lg",
+					placement === "footer" && "origin-bottom",
+				)}
 				sideOffset={6}
 			>
-				<div className="flex min-h-9 shrink-0 items-center justify-between gap-3 pl-3.5 pr-1 pt-1">
+				<div className={revamp ? "flex min-h-9 shrink-0 items-center justify-between gap-3 pl-3.5 pr-1 pt-1" : "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3"}>
 					<div className="flex min-w-0 items-center gap-2">
 						<Bell className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 						<h2 className="truncate text-control font-medium text-foreground">{t("notify.title")}</h2>
@@ -1143,7 +1152,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
 						ref={attachList}
-						className="board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain p-1"
+						className={cn("board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain", revamp && "p-1")}
 						onScroll={loadEarlierOnScroll}
 						role="list"
 					>
@@ -1160,7 +1169,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 								// (and reads) before the session lists have it: a guest's session in another workspace.
 								const mention = sessionRowMetadata(cloud);
 								return (
-									<CloudNotificationItem
+									<CloudRow
 										highlighted={highlightedIds.has(clearingKey) || cloud.status === "unread"}
 										key={clearingKey}
 										notification={cloud}
@@ -1194,7 +1203,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 							// gated behind a restore action.
 							const offerRestore = sessionReady && terminated && notification.type === "needs_input";
 							return (
-								<NotificationItem
+								<Row
 									highlighted={highlightedIds.has(key) || notification.status === "unread"}
 									key={key}
 									notification={notification}
@@ -1207,7 +1216,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 									restoreDisabled={restoringSessionId !== undefined}
 									hostLabel={label}
 									local={hostId === LOCAL_HOST}
-									projectName={meta?.projectId === STANDALONE_WORKSPACE_ID ? undefined : meta?.projectName}
+									projectName={revamp && meta?.projectId === STANDALONE_WORKSPACE_ID ? undefined : meta?.projectName}
 									sessionName={meta?.sessionName}
 									sessionsReady={sessionReady}
 									terminated={terminated}
@@ -1218,7 +1227,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 						{allQuery.isFetchNextPageError ? (
 							<div
 								aria-live="polite"
-								className="flex items-center justify-center gap-2 px-2.5 py-2 text-caption text-error"
+								className={cn("flex items-center justify-center gap-2 text-caption text-error", revamp ? "px-2.5 py-2" : "border-t border-border bg-surface px-3 py-3")}
 							>
 								{t("notify.earlierLoadFailed")}
 								<Button
@@ -1233,14 +1242,14 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 						) : allQuery.isFetchingNextPage ? (
 							<div
 								aria-live="polite"
-								className="flex items-center justify-center gap-2 px-2.5 py-2 text-caption text-muted-foreground"
+								className={cn("flex items-center justify-center gap-2 text-caption text-muted-foreground", revamp ? "px-2.5 py-2" : "border-t border-border bg-surface px-3 py-3")}
 							>
 								<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 								{t("notify.loadingEarlier")}
 							</div>
 						) : offerLocalEarlier ? (
 							<Pressable
-								className="block w-full rounded-(--radius-overlay-row) px-2.5 py-2 text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground"
+								className={cn("block w-full text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground", revamp ? "rounded-(--radius-overlay-row) px-2.5 py-2" : "border-t border-border bg-surface px-3 py-3")}
 								onClick={() => void allQuery.fetchNextPage()}
 								type="button"
 							>
@@ -1252,7 +1261,7 @@ export const NotificationCenter = memo(function NotificationCenter({ className, 
 							if (!cursor) return null;
 							return (
 								<Pressable
-									className="block w-full rounded-(--radius-overlay-row) px-2.5 py-2 text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground disabled:opacity-50"
+									className={cn("block w-full text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground disabled:opacity-50", revamp ? "rounded-(--radius-overlay-row) px-2.5 py-2" : "border-t border-border bg-surface px-3 py-3")}
 									disabled={remoteLoadingEarlierHost !== null}
 									key={host.hostId}
 									onClick={() => void loadRemoteEarlier(host.hostId, cursor)}
@@ -1637,6 +1646,380 @@ const CloudNotificationItem = memo(function CloudNotificationItem({
 		</div>
 	);
 });
+
+// The rows as they were before the Notifications revamp (lib/notifications-revamp).
+
+/**
+ * The whole row is the click target for live sessions. A terminated session
+ * behind a `needs_input` notification is not navigable — restore is the only
+ * action, since there is a paused agent to resume. PR-outcome notifications
+ * (`offerRestore` false) describe finished work, so a terminated session stays
+ * viewable there instead of being gated behind restore. PR titles stay a real
+ * link so a PR row can open the PR without a separate icon button.
+ */
+const LegacyNotificationItem = memo(function LegacyNotificationItem({
+	highlighted,
+	notification,
+	offerRestore,
+	onOpenSession,
+	onRestore,
+	onClear,
+	hostLabel,
+	local,
+	projectName,
+	clearing,
+	clearDisabled,
+	restoring,
+	restoreDisabled,
+	sessionName,
+	sessionsReady,
+	terminated,
+}: {
+	highlighted: boolean;
+	notification: NotificationDTO;
+	offerRestore: boolean;
+	onOpenSession: (notification: NotificationDTO) => void;
+	onRestore: (notification: NotificationDTO) => void;
+	onClear: (notification: NotificationDTO) => Promise<boolean>;
+	hostLabel?: string;
+	/** This machine's notification (a remote host's opens carry no join keys). */
+	local?: boolean;
+	projectName?: string;
+	clearing: boolean;
+	clearDisabled: boolean;
+	restoring: boolean;
+	restoreDisabled: boolean;
+	sessionName?: string;
+	sessionsReady: boolean;
+	terminated: boolean;
+}) {
+	const { t } = useTranslation();
+	const Icon = notificationIcon(notification.type);
+	const sessionId = notification.target.sessionId || notification.sessionId;
+	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
+	const copy = notificationCopy(notification, sessionName);
+	const titleLink = notificationPRTitleLink(notification, copy.title);
+	const showSessionMeta = Boolean(sessionName) && !notificationMentions(copy, sessionName ?? "");
+	const openRow = () => {
+		if (canOpenSession) onOpenSession(notification);
+	};
+	const rowRef = useRef<HTMLDivElement>(null);
+	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
+	return (
+		<div ref={rowRef} className="touch-pan-y select-none border-b border-border last:border-b-0" role="listitem">
+			<div
+				className={cn(
+					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+					highlighted && "bg-interactive-hover",
+					canOpenSession && "active:bg-interactive-active",
+				)}
+				onClick={openRow}
+				onKeyDown={(event) => {
+					if (!canOpenSession || event.target !== event.currentTarget) return;
+					if (event.key !== "Enter" && event.key !== " ") return;
+					event.preventDefault();
+					openRow();
+				}}
+				role={canOpenSession ? "button" : undefined}
+				tabIndex={canOpenSession ? 0 : undefined}
+				// Row actions set title="" so this native tooltip does not show over them.
+				title={canOpenSession ? t("notify.openSessionTitle") : undefined}
+			>
+				<div
+					className={cn(
+						"flex h-5 shrink-0 items-center justify-center",
+						notificationIconClass(notification.type),
+					)}
+				>
+					<Icon className="size-icon-md" aria-hidden="true" />
+				</div>
+				<div className="min-w-0">
+					<div className="flex min-h-5 items-start">
+						<span
+							aria-label={copy.title}
+							className={cn(
+								"min-w-0 break-words text-control leading-5 text-foreground",
+								highlighted && "font-medium",
+							)}
+						>
+							{titleLink ? (
+								<>
+									{titleLink.before}
+									<AppLink
+										aria-label={t("inspector.openPR", { number: titleLink.number })}
+										className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+										href={titleLink.url}
+										onClick={(event) => {
+											event.stopPropagation();
+											void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "pr", "in_app", local !== false));
+										}}
+										rel="noopener noreferrer"
+										target="_blank"
+									>
+										{titleLink.label}
+										<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />
+									</AppLink>
+									{titleLink.after}
+								</>
+							) : (
+								copy.title
+							)}
+						</span>
+					</div>
+					{copy.body ? (
+						<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+							{copy.body}
+						</p>
+					) : null}
+					{hostLabel || projectName || showSessionMeta || (offerRestore && sessionId) ? (
+						<div className="mt-2 flex min-w-0 flex-col items-start gap-1.5">
+						{hostLabel || projectName || showSessionMeta ? (
+							<p className="flex min-w-0 max-w-full items-center gap-1.5 text-caption leading-4 text-muted-foreground">
+								{hostLabel ? <span className="shrink-0 font-medium text-muted-foreground">{hostLabel}</span> : null}
+								{hostLabel && (projectName || showSessionMeta) ? <span aria-hidden="true">·</span> : null}
+								{projectName ? (
+									<span className="truncate font-medium text-muted-foreground">{projectName}</span>
+								) : null}
+								{projectName && showSessionMeta ? <span aria-hidden="true">·</span> : null}
+								{showSessionMeta ? <span className="truncate">{sessionName}</span> : null}
+							</p>
+						) : null}
+						{offerRestore && sessionId ? (
+							<Button
+								loading={restoring}
+								title=""
+								className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
+								variant="link"
+								disabled={restoreDisabled}
+								onClick={(event) => {
+									event.stopPropagation();
+									onRestore(notification);
+								}}
+								onKeyDown={(event) => event.stopPropagation()}
+								type="button"
+							>
+								<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
+							</Button>
+						) : null}
+						</div>
+					) : null}
+				</div>
+				<div className="flex min-w-14 shrink-0 flex-col items-end gap-1">
+					<time className="flex h-5 items-center whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={notification.createdAt}>
+						{formatTimeCompact(notification.createdAt)}
+					</time>
+					<div className="flex items-center gap-0.5">
+
+					<Button
+						loading={clearing}
+						aria-label={t("notify.clearOne", { title: hostLabel ? `${hostLabel}: ${copy.title}` : copy.title })}
+						title=""
+						className={cn(
+							"size-notification-icon",
+							clearing
+								? "opacity-100 disabled:opacity-100"
+								: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+						)}
+						disabled={clearDisabled}
+						onClick={(event) => {
+							event.stopPropagation();
+							void onClear(notification);
+						}}
+						onKeyDown={(event) => event.stopPropagation()}
+						size="none"
+						type="button"
+						variant="quiet"
+					>
+						<X className="size-icon-sm" aria-hidden="true" />
+					</Button>
+					</div>
+				</div>
+			</div>
+		</div>
+	);
+});
+
+/**
+ * Cloud rows mirror LegacyNotificationItem exactly (open, restore, clear, meta line,
+ * motion), plus a small cloud mark. A cloud row opens only once its session is
+ * in the workspace tree; otherwise the route would have nothing to render.
+ */
+const LegacyCloudNotificationItem = memo(function LegacyCloudNotificationItem({
+	highlighted,
+	notification,
+	offerRestore,
+	onOpenSession,
+	onRestore,
+	onClear,
+	projectId,
+	projectName,
+	clearing,
+	clearDisabled,
+	restoring,
+	restoreDisabled,
+	sessionName,
+	sessionsReady,
+	terminated,
+}: {
+	highlighted: boolean;
+	notification: CloudCpNotification;
+	offerRestore: boolean;
+	onOpenSession: (projectId: string, sessionId: string, notification: CloudCpNotification) => void;
+	onRestore: (projectId: string, sessionId: string) => void;
+	onClear: (notification: CloudCpNotification) => Promise<boolean>;
+	projectId?: string;
+	projectName?: string;
+	clearing: boolean;
+	clearDisabled: boolean;
+	restoring: boolean;
+	restoreDisabled: boolean;
+	sessionName?: string;
+	sessionsReady: boolean;
+	terminated: boolean;
+}) {
+	const { t } = useTranslation();
+	const Icon = notificationIcon(notification.type);
+	const sessionId = notification.sessionId ?? "";
+	const canOpenSession = Boolean(sessionId && projectId) && sessionsReady && (!terminated || !offerRestore);
+	const showSessionMeta = Boolean(sessionName) && !notificationMentions(notification, sessionName ?? "");
+	const openRow = () => {
+		if (canOpenSession && projectId) onOpenSession(projectId, sessionId, notification);
+	};
+	const rowRef = useRef<HTMLDivElement>(null);
+	useSwipeToDismiss(rowRef, () => onClear(notification), !clearDisabled);
+	return (
+		<div ref={rowRef} className="touch-pan-y select-none border-b border-border last:border-b-0" data-notification-source="cloud" role="listitem">
+			<div
+				className={cn(
+					"group grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5 pl-3.5 pr-3 py-3 text-left transition-none hover:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+					highlighted && "bg-interactive-hover",
+					canOpenSession && "active:bg-interactive-active",
+				)}
+				onClick={openRow}
+				onKeyDown={(event) => {
+					if (!canOpenSession || event.target !== event.currentTarget) return;
+					if (event.key !== "Enter" && event.key !== " ") return;
+					event.preventDefault();
+					openRow();
+				}}
+				role={canOpenSession ? "button" : undefined}
+				tabIndex={canOpenSession ? 0 : undefined}
+				// Row actions set title="" so this native tooltip does not show over them.
+				title={canOpenSession ? t("notify.openSessionTitle") : undefined}
+			>
+				<div
+					className={cn(
+						"flex h-5 shrink-0 items-center justify-center",
+						notificationIconClass(notification.type),
+					)}
+				>
+					<Icon className="size-icon-md" aria-hidden="true" />
+				</div>
+				<div className="min-w-0">
+					<div className="flex min-h-5 items-start gap-1.5">
+						<span
+							aria-label={notification.title}
+							className={cn(
+								"min-w-0 break-words text-control leading-5 text-foreground",
+								highlighted && "font-medium",
+							)}
+						>
+							{notification.title}
+						</span>
+						<CloudMark className="h-5" />
+					</div>
+					{notification.body ? (
+						<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+							{notification.body}
+						</p>
+					) : null}
+					{projectName || showSessionMeta || (offerRestore && sessionId && projectId) ? (
+						<div className="mt-2 flex min-w-0 flex-col items-start gap-1.5">
+						{projectName || showSessionMeta ? (
+							<p className="flex min-w-0 max-w-full items-center gap-1.5 text-caption leading-4 text-muted-foreground">
+								{projectName ? (
+									<span className="truncate font-medium text-muted-foreground">{projectName}</span>
+								) : null}
+								{projectName && showSessionMeta ? <span aria-hidden="true">·</span> : null}
+								{showSessionMeta ? <span className="truncate">{sessionName}</span> : null}
+							</p>
+						) : null}
+						{offerRestore && sessionId && projectId ? (
+							<Button
+								loading={restoring}
+								title=""
+								className="min-h-6 max-w-full gap-1.5 whitespace-normal text-left text-muted-foreground"
+								variant="link"
+								disabled={restoreDisabled}
+								onClick={(event) => {
+									event.stopPropagation();
+									onRestore(projectId, sessionId);
+								}}
+								onKeyDown={(event) => event.stopPropagation()}
+								type="button"
+							>
+								<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
+							</Button>
+						) : null}
+						</div>
+					) : null}
+				</div>
+				<div className="flex min-w-14 shrink-0 flex-col items-end gap-1">
+					<time className="flex h-5 items-center whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={notification.createdAt}>
+						{formatTimeCompact(notification.createdAt)}
+					</time>
+					<div className="flex items-center gap-0.5">
+
+					<Button
+						loading={clearing}
+						aria-label={t("notify.clearOne", { title: notification.title })}
+						title=""
+						className={cn(
+							"size-notification-icon",
+							clearing
+								? "opacity-100 disabled:opacity-100"
+								: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+						)}
+						disabled={clearDisabled}
+						onClick={(event) => {
+							event.stopPropagation();
+							void onClear(notification);
+						}}
+						onKeyDown={(event) => event.stopPropagation()}
+						size="none"
+						type="button"
+						variant="quiet"
+					>
+						<X className="size-icon-sm" aria-hidden="true" />
+					</Button>
+					</div>
+				</div>
+			</div>
+		</div>
+	);
+});
+
+function notificationCopy(notification: NotificationDTO, sessionName?: string): NotificationCopy {
+	if (notification.type !== "ready_to_merge") {
+		return { title: notification.title, body: notification.body };
+	}
+
+	const session = sessionName?.trim();
+	if (!session) {
+		return { title: notification.title, body: notification.body };
+	}
+
+	const legacySessionTitle = `${session} is ready to merge`;
+	const title =
+		notification.title.trim().toLocaleLowerCase() === legacySessionTitle.toLocaleLowerCase()
+			? readyNotificationFallbackTitle(notification)
+			: notification.title;
+
+	return {
+		title,
+		body: `PR from session ${session} is ready to merge. CI passed with no blocking review feedback.`,
+	};
+}
 
 type NotificationCopy = Pick<NotificationDTO, "body" | "title">;
 

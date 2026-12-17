@@ -365,13 +365,27 @@ function TitlebarCluster() {
 	);
 }
 
-/** Mirrors PageTopbarSurface's trailing group (panel-topbar-controls) on a session page. */
-function PanelTrailingControls() {
+/** Width of the panel's trailing controls (28px controls, 4px apart), as
+ * PageTopbarSurface measures it into --topbar-trailing-width. */
+function trailingWidth(count: number) {
+	return count * 28 + (count - 1) * 4;
+}
+
+/** Mirrors PageTopbarSurface's trailing group (panel-topbar-controls): any
+ * page controls, then the notification bell. */
+function PanelTrailingControls({ inspector }: { inspector: boolean }) {
 	return (
 		<div className="workspace-topbar-actions shrink-0 panel-topbar-controls">
-			<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
-				<PanelRight className="size-icon-sm" aria-hidden="true" />
-			</Button>
+			{inspector ? (
+				<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
+					<PanelRight className="size-icon-sm" aria-hidden="true" />
+				</Button>
+			) : null}
+			<span className="inline-flex shrink-0">
+				<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
+					<Bell className="size-icon-md" aria-hidden="true" />
+				</Button>
+			</span>
 		</div>
 	);
 }
@@ -409,11 +423,11 @@ export function PreviewWindow({
 						<div className="relative min-h-0 flex-1 overflow-x-hidden">
 							<div className={cn("center-panel-shell center-panel-shell--mac", page !== "board" && "center-panel-shell--session")}>
 								<div
-									className={cn("center-panel-surface relative", inspector && "has-topbar-controls")}
-									style={inspector ? ({ "--topbar-trailing-width": "28px" } as CSSProperties) : undefined}
+									className="center-panel-surface relative has-topbar-controls"
+									style={{ "--topbar-trailing-width": `${trailingWidth(inspector ? 2 : 1)}px` } as CSSProperties}
 								>
 									<div className="relative flex min-h-0 flex-1 flex-col">{children}</div>
-									{inspector ? <PanelTrailingControls /> : null}
+									<PanelTrailingControls inspector={inspector} />
 								</div>
 							</div>
 						</div>
@@ -563,11 +577,6 @@ export function PreviewSidebar({
 							<button type="button" tabIndex={-1} className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-transparent bg-clip-padding text-sm font-normal select-none relative h-9 w-9 rounded-lg border-0 text-muted-foreground">
 								<span className="relative z-[1] grid place-items-center">
 									<Coffee className="size-icon-sm" aria-hidden="true" />
-								</span>
-							</button>
-							<button type="button" tabIndex={-1} className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-transparent bg-clip-padding text-sm font-normal select-none relative h-9 w-9 rounded-lg border-0 text-muted-foreground">
-								<span className="relative z-[1] grid place-items-center">
-									<Bell className="size-icon-sm" aria-hidden="true" />
 								</span>
 							</button>
 						</div>
