@@ -5141,6 +5141,10 @@ type SettingsResponse struct {
 	ArchiveOnMerge bool `json:"archiveOnMerge" description:"A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
+	// ReportRetention deletes delivered reports older than ReportRetentionDays.
+	ReportRetention bool `json:"reportRetention" description:"Delivered agent reports older than reportRetentionDays are deleted. On by default. A project's retention.reportsDays, when set, replaces the days for that project."`
+	// ReportRetentionDays is how long a delivered report is kept while ReportRetention is on.
+	ReportRetentionDays int `json:"reportRetentionDays" description:"Days a delivered agent report is kept while reportRetention is on. 90 by default."`
 	// CloudEnabled reports whether the cloud offering is available: on for
 	// everyone unless AO_CLOUD_OFFERING switches it off, given a configured
 	// control plane.
@@ -5178,6 +5182,12 @@ type UpdateVersionRefreshRequest struct {
 // UpdateSessionRetentionRequest sets how long archived sessions are kept.
 type UpdateSessionRetentionRequest struct {
 	Days *int `json:"days" description:"Days to keep an archived session whose worktree is released; 0 keeps it." minimum:"0" maximum:"3650"`
+}
+
+// UpdateReportRetentionRequest turns report retention on or off and sets its days; an absent field is kept.
+type UpdateReportRetentionRequest struct {
+	Enabled *bool `json:"enabled,omitempty" description:"Delete delivered reports older than days."`
+	Days    *int  `json:"days,omitempty" description:"Days to keep a delivered report." minimum:"1" maximum:"3650"`
 }
 
 // UpdateComputerUseRequest flips whether new chat sessions get the computer-use tools.

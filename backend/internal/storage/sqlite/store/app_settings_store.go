@@ -48,7 +48,10 @@ type AppSettings struct {
 	// SessionRetentionDays is how long an archived session is kept before the
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
-	AccountHandoff       bool
+	// ReportRetention deletes delivered reports older than ReportRetentionDays.
+	ReportRetention     bool
+	ReportRetentionDays int
+	AccountHandoff      bool
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool
 	UpdatedAt      time.Time
@@ -78,6 +81,8 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		BotsExperience:       row.BotsExperience,
 		OrchestratorMode:     domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		SessionRetentionDays: int(row.SessionRetentionDays),
+		ReportRetention:      row.ReportRetention,
+		ReportRetentionDays:  int(row.ReportRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
 		UpdatedAt:            row.UpdatedAt,
@@ -226,6 +231,20 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 		UpdatedAt:            now,
 	}); err != nil {
 		return errors.Errorf("set session retention: %w", err)
+	}
+	return nil
+}
+
+// SetReportRetention persists whether old delivered reports are deleted, and after how many days.
+func (s *Store) SetReportRetention(ctx context.Context, enabled bool, days int, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetReportRetention(ctx, gen.SetReportRetentionParams{
+		ReportRetention:     enabled,
+		ReportRetentionDays: int64(days),
+		UpdatedAt:           now,
+	}); err != nil {
+		return errors.Errorf("set report retention: %w", err)
 	}
 	return nil
 }

@@ -200,6 +200,8 @@ type AppSetting struct {
 	ClaudeInChrome       string
 	ArchiveOnMerge       bool
 	OrchestratorMode     string
+	ReportRetention      bool
+	ReportRetentionDays  int64
 }
 
 type Automation struct {

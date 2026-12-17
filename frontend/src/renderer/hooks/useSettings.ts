@@ -55,6 +55,9 @@ export interface Settings {
 	orchestratorMode?: "v1" | "v2";
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
+	/** Delivered reports older than reportRetentionDays are deleted. Absent on a daemon that predates it. */
+	reportRetention?: boolean;
+	reportRetentionDays?: number;
 	accountHandoff?: boolean;
 }
 
@@ -114,6 +117,9 @@ export function settingsQueryOptions(hostId?: string) {
 				orchestratorMode: data?.orchestratorMode,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
+				// Absent on a daemon that predates report retention, which hides the rows.
+				reportRetention: data?.reportRetention,
+				reportRetentionDays: data?.reportRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
 			};
 		},
@@ -237,6 +243,24 @@ export function useUpdateSessionRetention() {
 
 	return {
 		update: (days: number) => mutation.mutate(days),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+export function useUpdateReportRetention() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (body: { enabled?: boolean; days?: number }) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/report-retention", { body });
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (body: { enabled?: boolean; days?: number }) => mutation.mutate(body),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

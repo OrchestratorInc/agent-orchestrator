@@ -7390,6 +7390,23 @@ export interface paths {
         patch: operations["updateOrchestratorMode"];
         trace?: never;
     };
+    "/api/v1/settings/report-retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose whether delivered agent reports are deleted after a number of days */
+        patch: operations["updateReportRetention"];
+        trace?: never;
+    };
     "/api/v1/settings/session-interface": {
         parameters: {
             query?: never;
@@ -13783,6 +13800,10 @@ export interface components {
              * @enum {string}
              */
             orchestratorMode: "v1" | "v2";
+            /** @description Delivered agent reports older than reportRetentionDays are deleted. On by default. A project's retention.reportsDays, when set, replaces the days for that project. */
+            reportRetention: boolean;
+            /** @description Days a delivered agent report is kept while reportRetention is on. 90 by default. */
+            reportRetentionDays: number;
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             /** @description Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume. */
@@ -14477,6 +14498,12 @@ export interface components {
         UpdateProjectSettingsInput: {
             config: components["schemas"]["ProjectConfig"];
             displayName: string;
+        };
+        UpdateReportRetentionRequest: {
+            /** @description Days to keep a delivered report. */
+            days?: null | number;
+            /** @description Delete delivered reports older than days. */
+            enabled?: null | boolean;
         };
         UpdateSessionAttachmentLeasesRequest: {
             release?: string[];
@@ -43527,6 +43554,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateOrchestratorModeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateReportRetention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateReportRetentionRequest"];
             };
         };
         responses: {

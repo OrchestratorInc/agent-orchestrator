@@ -34,6 +34,7 @@ type Store interface {
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
 	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
+	SetReportRetention(ctx context.Context, enabled bool, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
 }
@@ -74,7 +75,11 @@ type Snapshot struct {
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
 	SessionRetentionDays int
-	AccountHandoff       bool
+	// ReportRetention deletes delivered reports older than ReportRetentionDays
+	// (Settings, General). On, with 90 days, by default.
+	ReportRetention     bool
+	ReportRetentionDays int
+	AccountHandoff      bool
 	// ArchiveOnMerge archives a worker session once all its pull requests
 	// merge (Settings, General). On by default; off keeps sessions open.
 	ArchiveOnMerge bool
@@ -509,6 +514,41 @@ func (s *Service) SetSessionRetentionDays(ctx context.Context, days int) (Snapsh
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)
+}
+
+// maxReportRetentionDays bounds the report retention setting to ten years.
+const maxReportRetentionDays = 3650
+
+// SetReportRetention turns report retention on or off and sets its days; a nil
+// field keeps its current value. The next retention pass applies it.
+func (s *Service) SetReportRetention(ctx context.Context, enabled *bool, days *int) (Snapshot, error) {
+	current, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	on, n := current.ReportRetention, current.ReportRetentionDays
+	if enabled != nil {
+		on = *enabled
+	}
+	if days != nil {
+		n = *days
+	}
+	if n < 1 || n > maxReportRetentionDays {
+		return Snapshot{}, apierr.Invalid("REPORT_RETENTION_INVALID", fmt.Sprintf("days must be between 1 and %d", maxReportRetentionDays), nil)
+	}
+	if err := s.store.SetReportRetention(ctx, on, n, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// ReportRetention reports whether old delivered reports are deleted, and after how many days.
+func (s *Service) ReportRetention(ctx context.Context) (bool, int, error) {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return false, 0, err
+	}
+	return snapshot.ReportRetention, snapshot.ReportRetentionDays, nil
 }
 
 // ChatHibernationEnabled is false on every daemon boot until Developer Mode

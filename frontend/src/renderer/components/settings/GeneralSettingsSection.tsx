@@ -31,7 +31,7 @@ import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
-import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateReportRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -236,6 +236,49 @@ function SessionRetentionRow() {
 				disabled={isLoading || saving}
 			/>
 		</SettingsRow>
+	);
+}
+
+const REPORT_RETENTION_DAYS = [30, 60, 90, 180, 365];
+
+/**
+ * Whether delivered agent reports are deleted once they are older than the
+ * chosen days. Hidden on a daemon that predates the setting.
+ */
+function ReportRetentionRows() {
+	const { t } = useTranslation();
+	const { settings, isLoading } = useSettings();
+	const { update, saving, error } = useUpdateReportRetention();
+	const enabled = settings?.reportRetention;
+	const days = settings?.reportRetentionDays;
+	if (enabled === undefined || days === undefined) return null;
+	const choices = REPORT_RETENTION_DAYS.includes(days) ? REPORT_RETENTION_DAYS : [...REPORT_RETENTION_DAYS, days].sort((a, b) => a - b);
+	const options: SettingsOption<string>[] = choices.map((choice) => ({ value: String(choice), label: t("settings.reportRetention.afterDays", { days: choice }) }));
+	return (
+		<>
+			<SettingsRow
+				label={t("settings.reportRetention.label")}
+				description={error ? <span role="alert" className="text-error">{error}</span> : t("settings.reportRetention.description")}
+			>
+				<Switch
+					aria-label={t("settings.reportRetention.label")}
+					checked={enabled}
+					disabled={isLoading || saving}
+					onCheckedChange={(next) => update({ enabled: next })}
+				/>
+			</SettingsRow>
+			{enabled ? (
+				<SettingsRow label={t("settings.reportRetention.days")}>
+					<SettingsOptionMenu
+						aria-label={t("settings.reportRetention.days")}
+						value={String(days)}
+						options={options}
+						onChange={(next) => update({ days: Number(next) })}
+						disabled={isLoading || saving}
+					/>
+				</SettingsRow>
+			) : null}
+		</>
 	);
 }
 
@@ -556,6 +599,7 @@ export function GeneralSettingsSection({
 				<SkillSharingRow />
 				<ArchiveOnMergeRow />
 				<SessionRetentionRow />
+				<ReportRetentionRows />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
 					<Switch

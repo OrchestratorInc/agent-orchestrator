@@ -29,6 +29,9 @@ func (*hibernationSettingsStore) SetComputerUse(context.Context, bool, time.Time
 func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetReportRetention(context.Context, bool, int, time.Time) error {
+	return nil
+}
 func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.Time) error {
 	return nil
 }
@@ -245,6 +248,42 @@ func TestSessionRetentionDays(t *testing.T) {
 		if snapshot, err := svc.SetSessionRetentionDays(ctx, days); err != nil || snapshot.SessionRetentionDays != days {
 			t.Fatalf("days=%d: snapshot=%+v err=%v", days, snapshot, err)
 		}
+	}
+}
+
+type reportRetentionStore struct {
+	hibernationSettingsStore
+	enabled bool
+	days    int
+}
+
+func (s *reportRetentionStore) GetAppSettings(context.Context) (Snapshot, error) {
+	return Snapshot{ReportRetention: s.enabled, ReportRetentionDays: s.days}, nil
+}
+
+func (s *reportRetentionStore) SetReportRetention(_ context.Context, enabled bool, days int, _ time.Time) error {
+	s.enabled, s.days = enabled, days
+	return nil
+}
+
+// A partial update keeps the other field, and days outside 1 to ten years are refused before anything is stored.
+func TestReportRetention(t *testing.T) {
+	ctx := context.Background()
+	store := &reportRetentionStore{enabled: true, days: 90}
+	svc := New(store, nil, Offering{}, nil)
+	for _, days := range []int{0, -1, maxReportRetentionDays + 1} {
+		var apiErr *apierr.Error
+		if _, err := svc.SetReportRetention(ctx, nil, &days); !errors.As(err, &apiErr) || apiErr.Code != "REPORT_RETENTION_INVALID" || store.days != 90 {
+			t.Fatalf("days=%d: err=%v stored=%d, want REPORT_RETENTION_INVALID and no change", days, err, store.days)
+		}
+	}
+	off := false
+	if snapshot, err := svc.SetReportRetention(ctx, &off, nil); err != nil || snapshot.ReportRetention || snapshot.ReportRetentionDays != 90 {
+		t.Fatalf("turn off: snapshot=%+v err=%v", snapshot, err)
+	}
+	days := 30
+	if snapshot, err := svc.SetReportRetention(ctx, nil, &days); err != nil || snapshot.ReportRetention || snapshot.ReportRetentionDays != 30 {
+		t.Fatalf("set days: snapshot=%+v err=%v", snapshot, err)
 	}
 }
 

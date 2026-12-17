@@ -28,7 +28,7 @@ func TestSplitTellKeepsTwoSentencesUpTo300Characters(t *testing.T) {
 func TestWakeOutcomeConfigDefaultsAndLimits(t *testing.T) {
 	var c ProjectConfig
 	if c.Digest.MaxItemsOrDefault() != 8 || c.Digest.MaxAgeOrDefault() != 4*time.Hour || c.Digest.DoneMaxAgeOrDefault() != time.Hour ||
-		c.Tell.MaxPerHourOrDefault() != 3 || c.Retention.ReportsDaysOrDefault() != 60 {
+		c.Tell.MaxPerHourOrDefault() != 3 || c.Retention.ReportsDaysOrDefault() != 90 {
 		t.Fatalf("defaults = %+v", c)
 	}
 	for _, bad := range []ProjectConfig{

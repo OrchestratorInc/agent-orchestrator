@@ -15,7 +15,7 @@ const (
 	DefaultDigestMaxAge     = 4 * time.Hour
 	DefaultDigestDoneMaxAge = time.Hour
 	DefaultTellMaxPerHour   = 3
-	DefaultReportsDays      = 60
+	DefaultReportsDays      = 90
 	MinReportsDays          = 30
 	MaxReportsDays          = 90
 	// TellQuietWindow holds a tell while the user has just sent a message.

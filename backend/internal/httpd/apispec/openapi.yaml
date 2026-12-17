@@ -23104,6 +23104,44 @@ paths:
       summary: Switch the app between Orchestrator V1 (projects) and V2 (bots)
       tags:
       - settings
+  /api/v1/settings/report-retention:
+    patch:
+      operationId: updateReportRetention
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateReportRetentionRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose whether delivered agent reports are deleted after a number of
+        days
+      tags:
+      - settings
   /api/v1/settings/session-interface:
     patch:
       operationId: updateSessionInterface
@@ -39168,6 +39206,15 @@ components:
           - v1
           - v2
           type: string
+        reportRetention:
+          description: Delivered agent reports older than reportRetentionDays are
+            deleted. On by default. A project's retention.reportsDays, when set, replaces
+            the days for that project.
+          type: boolean
+        reportRetentionDays:
+          description: Days a delivered agent report is kept while reportRetention
+            is on. 90 by default.
+          type: integer
         sessionRetentionDays:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
@@ -39200,6 +39247,8 @@ components:
       - orchestratorMode
       - archiveOnMerge
       - sessionRetentionDays
+      - reportRetention
+      - reportRetentionDays
       - cloudEnabled
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
@@ -40989,6 +41038,21 @@ components:
       required:
       - displayName
       - config
+      type: object
+    UpdateReportRetentionRequest:
+      properties:
+        days:
+          description: Days to keep a delivered report.
+          maximum: 3650
+          minimum: 1
+          type:
+          - "null"
+          - integer
+        enabled:
+          description: Delete delivered reports older than days.
+          type:
+          - "null"
+          - boolean
       type: object
     UpdateSessionAttachmentLeasesRequest:
       properties:
