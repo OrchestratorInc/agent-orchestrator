@@ -77,10 +77,26 @@ func (w *Workspace) Create(_ context.Context, cfg ports.WorkspaceConfig) (ports.
 }
 
 // Restore ensures the preserved scratch directory exists and returns it.
+// For a path under a retired root (such as a former bot worker), Restore never
+// creates a fresh empty directory: if the folder is already gone, its repo
+// checkouts cannot be rebuilt and Restore fails explicitly.
 func (w *Workspace) Restore(_ context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
 	path, err := w.restorePath(cfg)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
+	}
+	if w.isRetiredPath(path) {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: retired workspace %q no longer exists and cannot be rebuilt: %w", path, os.ErrNotExist)
+			}
+			return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: inspect retired workspace %q: %w", path, statErr)
+		}
+		if !info.IsDir() {
+			return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: retired workspace %q is not a directory", path)
+		}
+		return ports.WorkspaceInfo{Path: path, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}, nil
 	}
 	if err := os.MkdirAll(path, 0o750); err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: restore %q: %w", path, err)
@@ -390,6 +406,15 @@ func (w *Workspace) validateRecordedPath(path string) (string, error) {
 		}
 	}
 	return "", err
+}
+
+func (w *Workspace) isRetiredPath(path string) bool {
+	for _, root := range w.retiredRoots {
+		if inside, err := pathWithin(root, path); err == nil && inside && !samePath(path, root) {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Workspace) validateManagedPath(path string) (string, error) {

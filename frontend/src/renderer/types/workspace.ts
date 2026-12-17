@@ -259,6 +259,8 @@ export type WorkspaceSession = {
 	moveStarted?: string;
 	/** The outside bot that drives this session through its Cloud key. */
 	ownerName?: string;
+	/** The session that started this one, if any. */
+	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
 	createdAt?: string;
 	/** ISO timestamp from the daemon. */

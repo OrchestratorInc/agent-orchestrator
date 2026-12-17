@@ -9,7 +9,7 @@ import { aoBridge } from "../bridge";
 import { noteSignInSource } from "../cloud-telemetry";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
-import { CLOUD_PROJECT_KIND, isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { DEFAULT_CLOUD_SUGGESTIONS_CONFIG } from "./config";
 import { emitSuggestionEvent } from "./emit";
 import { instanceKey, needsSignIn } from "./gates";
@@ -45,9 +45,17 @@ export function useMarkShown(suggestion: CloudSuggestion | null, surface: CloudS
 	}, [key, surface]);
 }
 
-/** A local worker the Move to Orchestrator Cloud flow accepts, as its menu item checks (a bot's sessions never move). */
+/** A local project worker the Move to Orchestrator Cloud flow accepts, as its menu item checks (standalone sessions never move). */
 export function canMoveToCloud(session: WorkspaceSession): boolean {
-	return !session.cloud && !session.hostId && !session.movedTo && !isOrchestratorSession(session) && sessionIsActive(session);
+	return (
+		!session.cloud
+		&& !session.hostId
+		&& !session.movedTo
+		&& Boolean(session.workspaceId)
+		&& session.workspaceId !== STANDALONE_WORKSPACE_ID
+		&& !isOrchestratorSession(session)
+		&& sessionIsActive(session)
+	);
 }
 
 /** The local sessions behind ids, as the daemon last listed them, that can move. */

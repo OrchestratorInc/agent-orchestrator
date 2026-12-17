@@ -412,8 +412,12 @@ func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string
 }
 
 // reviewerConfig is the reviewer config a worker's review resolves from: its
-// project's.
+// project's, or an empty config for standalone workers so explicit session
+// reviewer settings still apply.
 func (c *Coordinator) reviewerConfig(ctx context.Context, session domain.SessionRecord) (domain.ProjectConfig, bool, error) {
+	if session.ProjectID == "" {
+		return domain.ProjectConfig{}, true, nil
+	}
 	project, found, err := c.store.GetProject(ctx, string(session.ProjectID))
 	if err != nil || !found {
 		return domain.ProjectConfig{}, false, err

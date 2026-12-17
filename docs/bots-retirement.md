@@ -29,15 +29,17 @@ To recreate a bot as a project:
 
 1. Create a project, or open an existing one, and turn on Orchestrator V2 in
    Settings.
-2. Add each of the bot's repos with `ao project repo add` or
-   `POST /api/v1/projects/{id}/repos`.
+2. Add any of the bot's repos that the project does not already include with
+   `ao project repo add` or `POST /api/v1/projects/{id}/repos` (skip the
+   project's own root repo, which is already represented).
 3. Set the bot's name, colour and objective with
-   `PATCH /api/v1/projects/{id}/bot`.
+   `PATCH /api/v1/projects/{id}/identity`.
 
 ## What happens to existing bot sessions
 
 Bot sessions are kept as ordinary standalone workers, so no conversation is
-lost. Their folders stay under `<data>/bots/<bot>/<session>`, and they restore
-from there. Removing such a session keeps its folder, because the folder holds
-the session's repo checkouts. Delete the folder yourself once you no longer
-need it.
+lost. Sessions whose folders still exist under `<data>/bots/<bot>/<session>`
+restore from there; clean-terminated workers whose folders were already removed
+cannot rebuild their checkouts and fail restore explicitly. Removing a session
+that still has a folder keeps it, because the folder holds the session's repo
+checkouts. Delete the folder yourself once you no longer need it.
