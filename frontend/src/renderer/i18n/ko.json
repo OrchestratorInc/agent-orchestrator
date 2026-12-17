@@ -6302,7 +6302,7 @@
 	"settings.botsExperience": "봇 기능",
 	"settings.botsExperienceHint": "봇을 표시합니다. 봇을 만들고, 대화하고, 봇이 시작한 세션을 볼 수 있습니다. 끄면 숨겨지지만 봇은 유지됩니다.",
 	"settings.botsExperienceSaveFailed": "저장하지 못했습니다. 다시 시도하세요.",
-	"settings.botsExperienceDeprecated": "사용하지 마세요. 곧 지원이 중단될 예정입니다.",
+	"settings.botsExperienceDeprecated": "사용하지 마세요. 사용 중단될 예정입니다.",
 	"bots.settings.chatStyle.label": "채팅 스타일",
 	"bots.settings.chatStyle.hint": "말풍선은 봇의 답장을 단계 없이 말풍선으로 보여 주고, 전체 채팅은 모든 단계를 보여 줍니다.",
 	"bots.settings.chatStyle.bubbles": "말풍선",

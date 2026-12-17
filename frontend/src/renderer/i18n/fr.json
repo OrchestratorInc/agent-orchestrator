@@ -6500,7 +6500,7 @@
 	"settings.botsExperience": "Expérience Bots",
 	"settings.botsExperienceHint": "Affiche les bots : créez-les, discutez avec eux et voyez les sessions qu'ils lancent. Désactiver les masque et les conserve.",
 	"settings.botsExperienceSaveFailed": "Impossible d'enregistrer. Réessayez.",
-	"settings.botsExperienceDeprecated": "Ne pas utiliser. Cette fonctionnalité sera bientôt supprimée.",
+	"settings.botsExperienceDeprecated": "Ne pas utiliser. Cette fonctionnalité sera dépréciée.",
 	"bots.settings.chatStyle.label": "Style du chat",
 	"bots.settings.chatStyle.hint": "Les bulles affichent les réponses du bot dans des bulles, sans ses étapes ; le chat complet montre chaque étape.",
 	"bots.settings.chatStyle.bubbles": "Bulles",

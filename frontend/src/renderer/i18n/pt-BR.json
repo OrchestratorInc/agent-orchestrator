@@ -6500,7 +6500,7 @@
 	"settings.botsExperience": "Experiência de bots",
 	"settings.botsExperienceHint": "Mostra os bots: crie, converse com eles e veja as sessões que iniciam. Desativar oculta os bots e os mantém.",
 	"settings.botsExperienceSaveFailed": "Não foi possível salvar. Tente novamente.",
-	"settings.botsExperienceDeprecated": "Não use. Será descontinuado.",
+	"settings.botsExperienceDeprecated": "Não use. Será preterido.",
 	"bots.settings.chatStyle.label": "Estilo do chat",
 	"bots.settings.chatStyle.hint": "Os balões mostram as respostas do bot em balões, sem as etapas; o chat completo mostra cada etapa.",
 	"bots.settings.chatStyle.bubbles": "Balões",
