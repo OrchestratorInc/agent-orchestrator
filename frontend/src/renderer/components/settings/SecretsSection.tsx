@@ -21,6 +21,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Textarea } from "../ui/textarea";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -277,7 +278,11 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 						</Field>
 					) : null}
 					<Field label={creating ? t("settings.secrets.value") : t("settings.secrets.newValue")} hint={creating ? undefined : t("settings.secrets.keepValue")}>
-						{(id) => <Input id={id} autoComplete="new-password" className="font-mono" spellCheck={false} type="password" value={draft.value} onChange={(event) => set("value", event.target.value)} />}
+						{(id) => draft.mode === "machine" ? (
+							<Textarea id={id} autoComplete="off" className="font-mono [-webkit-text-security:disc]" rows={3} spellCheck={false} value={draft.value} onChange={(event) => set("value", event.target.value)} />
+						) : (
+							<Input id={id} autoComplete="new-password" className="font-mono" spellCheck={false} type="password" value={draft.value} onChange={(event) => set("value", event.target.value)} />
+						)}
 					</Field>
 					<Field label={t("settings.secrets.mode")} hint={t(draft.mode === "machine" ? "settings.secrets.modeMachineHint" : "settings.secrets.modeProxyHint")}>
 						{() => (

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -114,6 +114,23 @@ describe("SecretsSection", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(mocks.deleteSecret).not.toHaveBeenCalled();
 		expect(mocks.updateSecret).not.toHaveBeenCalled();
+	});
+
+	it("keeps the line breaks of a machine secret's value, such as a key file", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [], editable: true });
+		mocks.createSecret.mockResolvedValue(secret({ name: "DEPLOY_KEY", mode: "machine", hosts: [] }));
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Add secret" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.type(within(dialog).getByLabelText("Name"), "DEPLOY_KEY");
+		await user.click(within(dialog).getByRole("button", { name: "Where it goes" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Written to the machine" }));
+		const key = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----\n";
+		fireEvent.change(within(dialog).getByLabelText("Value"), { target: { value: key } });
+		await user.click(within(dialog).getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(mocks.createSecret).toHaveBeenCalledTimes(1));
+		expect(mocks.createSecret.mock.calls[0][2]).toMatchObject({ name: "DEPLOY_KEY", mode: "machine", value: key });
 	});
 
 	it("warns that a machine secret can be read by the agent", async () => {
