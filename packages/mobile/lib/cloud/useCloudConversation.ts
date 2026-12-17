@@ -100,7 +100,8 @@ export type CloudSendOptions = {
 export type CloudWake =
 	| { phase: "idle" }
 	| { phase: "waking" }
-	| { phase: "refused"; message: string; reset?: string }
+	/** `code`: the refusal's, such as FREE_CLOUD_USED once the free hour is used. */
+	| { phase: "refused"; message: string; reset?: string; code?: string }
 	| { phase: "failed"; message: string };
 
 /** Before agent switching, one choice per session; now each agent of the session has its own. */
@@ -553,7 +554,7 @@ export function useCloudConversation(input: {
 			return loadSession();
 		}).catch((cause) => {
 			if (cause instanceof CloudError && cause.code === "SESSION_TERMINATED") setWake({ phase: "idle" });
-			else if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt) });
+			else if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt), ...(cause.code ? { code: cause.code } : {}) });
 			else setWake({ phase: "failed", message: cloudErrorMessage(cause) });
 		});
 		// wakeAttempt re-runs this after an explicit retry.
@@ -719,7 +720,7 @@ export function useCloudConversation(input: {
 			await loadEvents();
 		} catch (cause) {
 			// A message to a paused session wakes it, so it meets the same plan limit.
-			if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt) });
+			if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt), ...(cause.code ? { code: cause.code } : {}) });
 			throw cause;
 		} finally {
 			setSending(false);

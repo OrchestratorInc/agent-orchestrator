@@ -183,6 +183,12 @@ export type CloudSession = {
 	artifactsUpdatedAt?: string;
 	/** The turn its coding agent stopped on at its own usage limit, held with the queue behind it; absent on an older control plane. */
 	agentUsageLimit?: CloudAgentUsageLimit;
+	/**
+	 * Why the control plane paused its sandbox, other than for being idle:
+	 * `free_cloud_used` once the organization's free hour is used (its work is
+	 * kept, and it resumes on its own once the organization is on a plan).
+	 */
+	pausedReason?: string;
 	createdAt: string;
 	updatedAt: string;
 };
@@ -551,9 +557,29 @@ export type CloudBillingUsage = {
 };
 
 /**
+ * The free first hour of Orchestrator Cloud: a one-time allowance of working
+ * minutes per person. A minute counts while one of the organization's cloud
+ * sessions has an agent turn running.
+ */
+export type CloudFreeHour = {
+	/** The allowance is configured and this organization's kind can use it. */
+	enabled: boolean;
+	/** This organization can use free minutes now: not on a plan, and the person hasn't used the allowance elsewhere. */
+	eligible: boolean;
+	minutesTotal: number;
+	minutesUsed: number;
+	minutesLeft: number;
+	exhausted: boolean;
+	/** Free sandboxes pause after this many idle minutes and stop counting. */
+	idlePauseMinutes: number;
+};
+
+/**
  * The organization's plan. Plans apply only when `enabled` and `billingMode` is
  * self_serve; without an entitled subscription the organization is on Free,
- * which runs no cloud sessions (402 PLAN_REQUIRED).
+ * which runs no cloud sessions (402 PLAN_REQUIRED) unless its free hour applies
+ * (`freeCloud`): it then runs on Starter's limits until the hour is used, and
+ * creating or waking a session answers 402 FREE_CLOUD_USED after that.
  */
 export type CloudBillingSummary = {
 	enabled: boolean;
@@ -567,6 +593,8 @@ export type CloudBillingSummary = {
 	cancelAt?: string;
 	limits?: CloudPlanLimits;
 	usage?: CloudBillingUsage;
+	/** The free first hour; absent when the server has no allowance configured. Read through `freeHourFromSummary`. */
+	freeCloud?: CloudFreeHour;
 };
 
 // ---- Notifications ----------------------------------------------------------

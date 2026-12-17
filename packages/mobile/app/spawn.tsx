@@ -43,7 +43,7 @@ import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachme
 import { connectedAgents } from "../lib/cloud/agents";
 import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
-import { cloudPlanBlock, cloudSessionBilled, planBlocksCloudSetup } from "../lib/cloud/plan";
+import { cloudPlanBlock, cloudSessionBilled, freeHourOffer, planBlocksCloudSetup } from "../lib/cloud/plan";
 import { useCloudPlan } from "../lib/cloud/planStore";
 import { agentModelCatalog, isReleaseCatalog } from "../lib/cloud/modelCatalog";
 import { useReleaseCatalogRereads } from "../lib/cloud/useReleaseCatalogRereads";
@@ -160,11 +160,15 @@ function SpawnPage() {
 	// Offline or rejected by the same rule as the other screens: a connection the
 	// app closed on going to the background is neither (see spawnHostState).
 	const machine = spawnHostState(selectedHost, phoneNetwork, Date.now());
+	// Cloud says what its free first hour still holds ("1 hour free"), so a
+	// new person sees it can run there before any plan.
+	const cloudFreeHour = freeHourOffer(cloudPlan?.summary);
 	const hostOptions = useMemo(() => {
-		if (!selectedHostId || connectedHosts.some((host) => host.id === selectedHostId)) return connectedHosts;
+		const hosts = cloudFreeHour ? connectedHosts.map((host) => host.id === CLOUD_HOST_ID ? { ...host, detail: cloudFreeHour } : host) : connectedHosts;
+		if (!selectedHostId || hosts.some((host) => host.id === selectedHostId)) return hosts;
 		const selected = hostStates.find((host) => host.hostId === selectedHostId);
-		return selected ? [{ id: selected.hostId, label: selected.name }, ...connectedHosts] : connectedHosts;
-	}, [connectedHosts, hostStates, selectedHostId]);
+		return selected ? [{ id: selected.hostId, label: selected.name }, ...hosts] : hosts;
+	}, [cloudFreeHour, connectedHosts, hostStates, selectedHostId]);
 
 	// Back from the background every machine is reconnecting, and a choice made
 	// once then stuck: no machine, another machine or Cloud. The page keeps

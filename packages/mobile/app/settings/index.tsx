@@ -11,6 +11,8 @@ import { AccountAvatar, accountName } from "../../lib/AccountAvatar";
 import { syncAccountHosts } from "../../lib/accountHosts";
 import { CloudPushRemovalError, useCloud } from "../../lib/cloud/CloudProvider";
 import { CLOUD_APPEARANCE, CLOUD_HOST_ID } from "../../lib/cloud/mapping";
+import { freeHourOffer } from "../../lib/cloud/plan";
+import { useCloudPlan } from "../../lib/cloud/planStore";
 import { cloudSettingsStatus } from "../../lib/cloud/settingsStatus";
 import { formatVersionLine, type BuildInfo } from "../../lib/appInfo";
 import { bugReportClipboard, bugReportOpenUrl, bugReportUrl } from "../../lib/bugReport";
@@ -95,6 +97,8 @@ export default function SettingsScreen() {
 	useEffect(() => { if (signedOut) signInRun.current++; }, [signedOut]);
 	const [signingOut, setSigningOut] = useState(false);
 	const cloud = useCloud();
+	const cloudPlan = useCloudPlan(cloud.client, cloud.status === "ready" ? cloud.org?.id : undefined);
+	const cloudFreeHour = freeHourOffer(cloudPlan?.summary);
 	// Signed in (a token refresh under way changes nothing here), and the person
 	// shown: also the one whose session expired, or who is signing in again.
 	const account = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account : null;
@@ -296,7 +300,7 @@ export default function SettingsScreen() {
 					{account && cloud.status !== "signed-out" ? (
 						<MachineRow
 							host={{ id: CLOUD_HOST_ID, name: "Orchestrator Cloud", appearance: CLOUD_APPEARANCE }}
-							status={cloudSettingsStatus(cloud)}
+							status={cloudSettingsStatus(cloud, cloudFreeHour)}
 							isDefault={false}
 							onPress={() => router.push("/settings/cloud")}
 						/>
