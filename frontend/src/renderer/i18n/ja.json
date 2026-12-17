@@ -7136,7 +7136,6 @@
 	"backgroundTasks.kind.other": "バックグラウンドタスク",
 	"backgroundTasks.state.failed": "失敗",
 	"chat.compaction.running": "会話を圧縮中",
-	"chat.live.total": "合計 {{time}}",
 	"chat.compaction.done": "会話を圧縮しました",
 	"chat.compaction.restarted": "圧縮しました: エージェントは要約から再開します",
 	"chat.compaction.idle": "不在中に作成した要約で圧縮しました",

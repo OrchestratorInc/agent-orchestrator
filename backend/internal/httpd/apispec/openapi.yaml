@@ -31263,6 +31263,9 @@ components:
           type: string
         name:
           type: string
+        origin:
+          description: Scheme and host of a remote server.
+          type: string
         status:
           type: string
       required:
@@ -37543,6 +37546,9 @@ components:
         lastTool:
           type: string
         name:
+          type: string
+        origin:
+          description: Scheme and host of a server URL connector.
           type: string
         status:
           enum:
