@@ -2941,14 +2941,24 @@ func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 // turn; otherwise an agent that asks during the current turn is still answered
 // under the mode the session launched with.
 func TestACPDriverSetPermissionModeMovesTheLivePolicy(t *testing.T) {
+	agent := &fakeAgent{}
 	driver := New(Config{
 		Harness:          domain.HarnessKimi,
 		Capabilities:     ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
 		Probe:            func(context.Context) error { return nil },
 		Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		PermissionPolicy: StandardPermissionPolicy(ports.PermissionModeAuto),
+		SessionMode: func(mode ports.PermissionMode) string {
+			switch ports.NormalizePermissionMode(mode) {
+			case ports.PermissionModeAuto:
+				return "auto"
+			case ports.PermissionModeDefault:
+				return "default"
+			}
+			return ""
+		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(&fakeAgent{}))
+	driver.useTestProcess(fakeSpawn(agent))
 
 	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{
 		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeDefault,
@@ -2959,13 +2969,23 @@ func TestACPDriverSetPermissionModeMovesTheLivePolicy(t *testing.T) {
 	defer opened.Close()
 	_ = nextEvent(t, opened.Events())
 	conv := opened.(*conversation)
+	// The provider already took the newer mode through the mode picker.
+	agent.mu.Lock()
+	agent.mode = "auto"
+	agent.mu.Unlock()
 	conv.SetPermissionMode(ports.PermissionModeAuto, 2)
 	// A turn dispatched before the pick carries the older revision; applying it
-	// must not move the live policy back.
+	// must not move the live policy or the provider mode back.
 	if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{
 		Approval: ports.PermissionModeDefault, ApprovalRevision: 1,
 	}); err != nil {
 		t.Fatalf("apply a stale turn snapshot: %v", err)
+	}
+	agent.mu.Lock()
+	providerMode := agent.mode
+	agent.mu.Unlock()
+	if providerMode != "auto" {
+		t.Fatalf("provider mode after a stale snapshot = %q, want the newer auto", providerMode)
 	}
 	response, err := conv.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
 		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "command", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
@@ -2988,8 +3008,11 @@ func TestACPDriverSetPermissionModeMovesTheLivePolicy(t *testing.T) {
 	conv.mu.Lock()
 	mode := conv.permissionMode
 	conv.mu.Unlock()
-	if mode != ports.PermissionModeDefault {
-		t.Fatalf("permission mode = %q, want the newer snapshot's default", mode)
+	agent.mu.Lock()
+	providerMode = agent.mode
+	agent.mu.Unlock()
+	if mode != ports.PermissionModeDefault || providerMode != "default" {
+		t.Fatalf("after the newer snapshot: permission mode = %q, provider mode = %q; want default/default", mode, providerMode)
 	}
 }
 

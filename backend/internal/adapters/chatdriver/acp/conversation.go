@@ -1122,25 +1122,30 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	effectiveApproval := settings.Approval
 	if modeFor != nil {
 		if mode := modeFor(settings.Approval); mode != "" {
-			// Some ACP agents rebuild their permission modes after a model switch.
-			// Claude, for example, removes Auto for Haiku and clamps itself back to
-			// Default. Respect that authoritative catalog instead of immediately
-			// reapplying AO's default Auto choice and aborting session creation.
-			if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
-				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
-					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
-						mode = "default"
-						effectiveApproval = ports.PermissionModeDefault
+			c.mu.Lock()
+			stale := settings.Approval != "" && settings.ApprovalRevision < c.permissionRevision
+			c.mu.Unlock()
+			if !stale {
+				// Some ACP agents rebuild their permission modes after a model switch.
+				// Claude, for example, removes Auto for Haiku and clamps itself back to
+				// Default. Respect that authoritative catalog instead of immediately
+				// reapplying AO's default Auto choice and aborting session creation.
+				if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
+					if offered, known := c.configOptionOffers("mode", mode); known && !offered {
+						if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
+							mode = "default"
+							effectiveApproval = ports.PermissionModeDefault
+						}
 					}
 				}
-			}
-			if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
-				SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
-			}); err != nil {
-				if isACPMethodNotFound(err) {
-					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+				if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
+					SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
+				}); err != nil {
+					if isACPMethodNotFound(err) {
+						return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+					}
+					return errors.Errorf("set ACP session mode %q: %w", mode, err)
 				}
-				return errors.Errorf("set ACP session mode %q: %w", mode, err)
 			}
 		}
 	}
