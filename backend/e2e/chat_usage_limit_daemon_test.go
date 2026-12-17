@@ -540,12 +540,23 @@ func TestUsageLimitDaemonBrowserFixture(t *testing.T) {
 		if r.Method == http.MethodPost {
 			var request struct {
 				DelayMS int `json:"delayMs"`
+				// RefuseOn, when set, is the one agent that refuses, so a request
+				// the agent fallback hands to another agent runs there.
+				RefuseOn string `json:"refuseOn"`
 			}
 			if json.NewDecoder(r.Body).Decode(&request) != nil || request.DelayMS < 2000 || request.DelayMS > 60000 {
 				http.Error(w, "delayMs must be between 2000 and 60000", http.StatusBadRequest)
 				return
 			}
-			result, err := f.trigger(session, request.DelayMS)
+			if request.RefuseOn != "" && request.RefuseOn != "claude-code" && request.RefuseOn != "codex" {
+				http.Error(w, "refuseOn must be claude-code or codex", http.StatusBadRequest)
+				return
+			}
+			marker := fmt.Sprintf("%s %d %d", usageLimitTrigger, request.DelayMS, time.Now().UnixNano())
+			if request.RefuseOn != "" {
+				marker += " " + usageLimitRefuseOn + request.RefuseOn
+			}
+			result, err := f.triggerMarker(session, marker)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
