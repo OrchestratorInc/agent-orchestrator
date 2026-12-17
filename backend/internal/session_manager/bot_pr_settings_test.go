@@ -46,7 +46,7 @@ func TestBotWorkerTakesTheBotsPRSettings(t *testing.T) {
 			// The project worker's sections, from the same text.
 			for _, want := range []string{
 				"## Worker Role", "## Task Source",
-				"if CI fails, fix it and push again; address all pending review comments, push once, and resolve each fixed thread",
+				"if CI fails, fix it and push again, or retry a flaky check with no code fix (below); address all pending review comments, push once, and resolve each fixed thread",
 				"## Background Work and Monitoring", "always end your turn with the result for the bot",
 				"## Git and PRs/MRs", "configured bot rules require it",
 				"## Native Review", "`ao review trigger`",
