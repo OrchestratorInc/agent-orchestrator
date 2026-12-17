@@ -995,7 +995,10 @@ export interface paths {
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets/{secretName}": {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
+                "If-Match": components["parameters"]["SecretRevision"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];
@@ -1060,7 +1063,10 @@ export interface paths {
     "/api/cloud/v1/orgs/{orgId}/me/secrets/{secretName}": {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
+                "If-Match": components["parameters"]["SecretRevision"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 /** @description The secret's name. */
@@ -11297,6 +11303,8 @@ export interface components {
         /** @description A harness whose version AO Cloud manages. */
         CloudHarnessAgent: "claude-code" | "codex" | "cursor";
         OrgId: string;
+        /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
+        SecretRevision: string;
         /** @description The secret's name. */
         SecretName: string;
         ProjectId: string;
@@ -13479,7 +13487,10 @@ export interface operations {
     updateProjectSecret: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
+                "If-Match": components["parameters"]["SecretRevision"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];
@@ -13503,13 +13514,25 @@ export interface operations {
                     "application/json": components["schemas"]["Secret"];
                 };
             };
+            /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
     deleteProjectSecret: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
+                "If-Match": components["parameters"]["SecretRevision"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];
@@ -13609,7 +13632,10 @@ export interface operations {
     updateMySecret: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
+                "If-Match": components["parameters"]["SecretRevision"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 /** @description The secret's name. */
@@ -13632,13 +13658,25 @@ export interface operations {
                     "application/json": components["schemas"]["Secret"];
                 };
             };
+            /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
     deleteMySecret: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
+                "If-Match": components["parameters"]["SecretRevision"];
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 /** @description The secret's name. */
@@ -13654,6 +13692,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -13919,6 +13966,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             default: components["responses"]["Error"];
         };

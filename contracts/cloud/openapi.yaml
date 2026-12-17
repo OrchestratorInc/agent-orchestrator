@@ -2292,6 +2292,7 @@ paths:
       - $ref: "#/components/parameters/OrgId"
       - $ref: "#/components/parameters/ProjectId"
       - $ref: "#/components/parameters/SecretName"
+      - $ref: "#/components/parameters/SecretRevision"
     put:
       operationId: updateProjectSecret
       tags: [Secrets]
@@ -2314,6 +2315,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Secret"
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
     delete:
@@ -2326,6 +2335,14 @@ paths:
       responses:
         "204":
           description: Removed.
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets/{secretName}/uses:
@@ -2394,6 +2411,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OrgId"
       - $ref: "#/components/parameters/SecretName"
+      - $ref: "#/components/parameters/SecretRevision"
     put:
       operationId: updateMySecret
       tags: [Secrets]
@@ -2415,6 +2433,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Secret"
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
     delete:
@@ -2427,6 +2453,14 @@ paths:
       responses:
         "204":
           description: Removed.
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/me/secrets/{secretName}/uses:
@@ -10340,6 +10374,18 @@ components:
       schema:
         type: string
         format: uuid
+    SecretRevision:
+      name: If-Match
+      in: header
+      required: true
+      description: >-
+        The secret's updatedAt as it was loaded, exactly as the API returned
+        it. A change or removal applies only while the secret is still that
+        revision, so an older dialog cannot undo a newer change or remove a
+        secret added again under the same name.
+      schema:
+        type: string
+        minLength: 1
     SecretName:
       name: secretName
       in: path
