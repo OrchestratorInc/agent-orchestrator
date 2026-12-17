@@ -433,7 +433,7 @@ func TestErrorOriginStack(t *testing.T) {
 	errorstest.RequireOriginStack(t, err, "adapters/agent/opencodev2")
 }
 
-func TestPrepareACPConfigContentDeniesEditsWithoutFileEdits(t *testing.T) {
+func TestPrepareACPConfigContentAsksForEditsWithoutFileEdits(t *testing.T) {
 	content, err := PrepareACPConfigContent("", "AO standing rules", ports.PermissionModeBypassPermissions, true)
 	if err != nil {
 		t.Fatal(err)
