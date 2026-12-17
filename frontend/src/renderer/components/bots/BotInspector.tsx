@@ -54,6 +54,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const uiKey = enabled && home ? sessionUiKey(home.id, hostId ?? home.hostId) : "";
 	const storeOpen = useUiStore((state) => (enabled ? inspectorIsOpen(state.inspectorSessions, uiKey) : false));
 	const quickDetailsOpen = useUiStore((state) => state.isQuickDetailsOpen);
+	const connectorsOn = useUiStore((state) => state.developerMode);
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
@@ -156,7 +157,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
 			>
 				<SessionQuickDetailsPanel
-					connectorsRef={setConnectorsContainer}
+					// A Cloud chat has no connectors row, so the card holds no room for one.
+					connectorsRef={connectorsOn && !home.cloud ? setConnectorsContainer : undefined}
 					heading={identity}
 					hostId={hostId}
 					key={uiKey}

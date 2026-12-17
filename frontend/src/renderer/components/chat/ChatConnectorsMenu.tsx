@@ -160,7 +160,9 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 	useEffect(() => {
 		if (serverCount > 0) void refetch({ cancelRefetch: false });
 	}, [serverCount, refetch]);
-	if (!query.data) return null;
+	// Tells the Quick Details slot there is no row to wait for, so it stops holding the height.
+	const noRow = quickDetailsContainer ? createPortal(<span hidden />, quickDetailsContainer) : null;
+	if (!query.data) return query.isError ? noRow : null;
 	const connectors = query.data;
 	const keys = new Set(connectors.map((connector) => connector.key));
 	const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"));
@@ -176,7 +178,7 @@ export function ChatConnectorsMenu({ fullscreenSurface, blocked, quickDetailsCon
 			}));
 	};
 	const total = connectors.length + own.length;
-	if (total === 0) return null;
+	if (total === 0) return noRow;
 	const reported = new Map(servers.map((server) => [server.name, server]));
 	const rows = connectors.map((connector) => ({ connector, report: reported.get(connector.key), state: connectorRowState(connector, reported.get(connector.key)) }));
 	const connected = [

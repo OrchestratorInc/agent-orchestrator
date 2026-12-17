@@ -1,7 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
 import { ChatImageSourceProvider } from "./chat-image-source";
+
+const cloudCp = vi.hoisted(() => ({ getWorkspaceReviewRevision: vi.fn() }));
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
 import { ToolImageThumbsRow, toolImagePath } from "./ToolImageThumbs";
 
 function ToolImageThumbs({ activities, onToggle }: { activities: ConversationActivity[]; onToggle?: () => void }) {
@@ -122,5 +126,65 @@ describe("ToolImageThumbsRow", () => {
 
 		const plain = render(<ToolImageThumbs activities={[read(`${WT}/a.png`)]} />);
 		expect(plain.container.firstElementChild).toHaveAttribute("data-with-thumbs", "false");
+	});
+});
+
+describe("ToolImageThumbsRow in a Cloud chat", () => {
+	it("draws the image a step read from the session's workspace, through the control plane", async () => {
+		cloudCp.getWorkspaceReviewRevision.mockResolvedValue({ exists: true, encoding: "base64", mediaType: "image/png", content: "aGVsbG8=" });
+		const step = { ...read("/workspace/repo/shots/home.png"), detail: { ...read("x").detail, input: { file_path: "/workspace/repo/shots/home.png" }, cwd: "/workspace/repo" } } as ConversationActivity;
+		const { container } = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
+					<ToolImageThumbs activities={[step]} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		await vi.waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,aGVsbG8="));
+		expect(cloudCp.getWorkspaceReviewRevision).toHaveBeenCalledWith("org-1", "cloud-1", { path: "shots/home.png", scope: "combined", side: "after" });
+	});
+
+	// A source that failed to decode is not tried again, but a repaired image's new source is.
+	it("tries a changed source again after one failed to decode", async () => {
+		cloudCp.getWorkspaceReviewRevision.mockReset().mockResolvedValue({ exists: true, encoding: "base64", mediaType: "image/png", content: "YnJva2Vu" });
+		const step = { ...read("a.png"), detail: { ...read("a.png").detail, cwd: "/workspace/repo" } } as ConversationActivity;
+		const queryClient = new QueryClient();
+		const { container } = render(
+			<QueryClientProvider client={queryClient}>
+				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
+					<ToolImageThumbs activities={[step]} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		await vi.waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+		fireEvent.error(container.querySelector("img")!);
+		expect(container.querySelector("img")).toBeNull();
+		await act(async () => {
+			queryClient.setQueryData(["cloud-workspace-image", "https://cloud.test", "org-1", "cloud-1", "a.png"], "data:image/png;base64,Zml4ZWQ=");
+		});
+		await vi.waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,Zml4ZWQ="));
+	});
+
+	it.each([
+		["not an image", { exists: true, binary: true, content: "" }],
+		["cut short", { exists: true, encoding: "base64", mediaType: "image/png", content: "aGVs", truncated: true }],
+		["not a raster image", { exists: true, encoding: "base64", mediaType: "image/svg+xml", content: "PHN2Zy8+" }],
+	])("draws nothing for a file the worker returns %s", async (_name, revision) => {
+		cloudCp.getWorkspaceReviewRevision.mockReset().mockResolvedValue(revision);
+		const step = { ...read("a.png"), detail: { ...read("a.png").detail, cwd: "/workspace/repo" } } as ConversationActivity;
+		const queryClient = new QueryClient();
+		const { container } = render(
+			<QueryClientProvider client={queryClient}>
+				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
+					<ToolImageThumbs activities={[step]} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+		// Settled and drawn: the read answered, and React drew its answer.
+		const image = () => queryClient.getQueryCache().findAll({ queryKey: ["cloud-workspace-image"] })[0]?.state;
+		await vi.waitFor(() => expect(image()?.status).toBe("success"));
+		await act(async () => {});
+		expect(image()?.data).toBeNull();
+		expect(container.querySelector("img")).toBeNull();
 	});
 });
