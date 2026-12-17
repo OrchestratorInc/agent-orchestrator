@@ -374,6 +374,14 @@ type ChatStartConfig struct {
 	// ReadOnly requires a provider-enforced sandbox that cannot modify the
 	// workspace. It is used for review-owned conversations.
 	ReadOnly bool
+	// NoFileEdits limits file edits to the session's artifacts folder while shell
+	// commands still run. Orchestrator V2 sets it for its orchestrators, which
+	// coordinate workers and write only deliverables. Claude denies its edit tools
+	// in the workspace; Codex runs in its read-only sandbox and accepts only
+	// artifact patches; ACP agents run ask-first (OpenCode asks before every edit),
+	// so AO refuses edits outside the folder and applies the user's mode to the
+	// rest. A driver that can do none of these refuses the start.
+	NoFileEdits bool
 	// DisableNetwork requests tool network isolation for read-only background
 	// conversations. Supporting drivers must not inherit reviewer network access.
 	DisableNetwork bool
@@ -430,6 +438,8 @@ type ChatResumeConfig struct {
 	Effort      string
 	Permissions PermissionMode
 	ReadOnly    bool
+	// See ChatStartConfig.NoFileEdits.
+	NoFileEdits bool
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
 	// to the provider process. It is not persisted in the conversation transcript.
 	SystemPrompt string
@@ -446,6 +456,7 @@ type ChatResumeConfig struct {
 	MCPServers     []ChatMCPServerConfig
 	// See ChatStartConfig.PromptSuggestions.
 	PromptSuggestions bool
+	RequireHistory    bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -806,6 +817,8 @@ type ChatMCPServer struct {
 	Status        string
 	Error         string
 	FailureReason string
+	// Origin is a remote server's scheme and host, when the provider reports it.
+	Origin string
 }
 
 // ChatMCPReloadResult distinguishes a complete post-reload inventory from a

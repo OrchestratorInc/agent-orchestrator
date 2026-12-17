@@ -1,0 +1,363 @@
+package orchestratorevent
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+const brief = "Summarize what each worker did overnight and what needs me"
+
+func (f *flow) addRoutine(id, name, schedule string, onlyIfChanged bool) {
+	f.editConfig(func(c *domain.ProjectConfig) {
+		c.Routines = append(c.Routines, domain.OrchestratorRoutine{
+			ID: id, Name: name, Schedule: schedule, Instruction: brief, OnlyIfChanged: &onlyIfChanged, CreatedAt: f.now,
+		})
+	})
+}
+
+func (f *flow) routineLoop() *HealthLoop {
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	h.SetLocation(time.UTC)
+	return h
+}
+
+func (f *flow) at(h *HealthLoop, day, hour, minute int) {
+	f.t.Helper()
+	f.now = time.Date(2026, 12, day, hour, minute, 30, 0, time.UTC)
+	f.tick(h)
+}
+
+func (f *flow) routineRun(id string) domain.OrchestratorRoutineRun {
+	f.t.Helper()
+	runs, err := f.store.ListOrchestratorRoutineRuns(f.ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, run := range runs {
+		if run.RoutineID == id {
+			return run
+		}
+	}
+	return domain.OrchestratorRoutineRun{}
+}
+
+func (f *flow) routineWakes() []submission {
+	var out []submission
+	for _, s := range f.delivery.sent {
+		if strings.Contains(s.message, "Routine '") {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func TestRoutineWakesAtItsTimeWhenTheProjectChanged(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", true)
+	h := f.routineLoop()
+	f.at(h, 14, 9, 0)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("first run wakes = %+v, want 1", f.delivery.sent)
+	}
+	f.now = time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	f.report(f.session(domain.KindWorker), domain.ReportNeedsInput, "which region?")
+
+	f.at(h, 15, 8, 59)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("woke before 9:00: %+v", f.delivery.sent[1:])
+	}
+	f.at(h, 15, 9, 0)
+	f.at(h, 15, 9, 1)
+	if len(f.delivery.sent) != 2 {
+		t.Fatalf("wakes = %d, want 1 more at 9:00: %+v", len(f.delivery.sent), f.delivery.sent)
+	}
+	msg := f.delivery.sent[1].message
+	if !strings.HasPrefix(msg, "Routine 'Morning brief' is due: "+brief) || !strings.Contains(msg, "which region?") {
+		t.Fatalf("routine wake = %q", msg)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunWoke {
+		t.Fatalf("run = %+v, want woke", got)
+	}
+}
+
+func TestRoutineSkipsAnUnchangedProject(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", true)
+	h := f.routineLoop()
+	f.at(h, 14, 9, 0)
+	first := f.routineRun("rt_brief")
+	f.at(h, 15, 9, 0)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want only the first run", f.delivery.sent)
+	}
+	got := f.routineRun("rt_brief")
+	if got.LastResult != domain.RoutineRunSkippedUnchanged || got.LastFingerprint != first.LastFingerprint || !got.LastRunAt.After(first.LastRunAt) {
+		t.Fatalf("run = %+v, want skipped_unchanged on the same fingerprint", got)
+	}
+}
+
+func TestRoutineWithoutOnlyIfChangedAlwaysWakes(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	h := f.routineLoop()
+	f.at(h, 14, 9, 0)
+	f.at(h, 15, 9, 0)
+	if len(f.routineWakes()) != 2 {
+		t.Fatalf("wakes = %+v, want 2", f.delivery.sent)
+	}
+}
+
+func TestRoutineRunsEveryTimeByDefault(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].OnlyIfChanged = nil })
+	h := f.routineLoop()
+	f.at(h, 14, 9, 0)
+	f.at(h, 15, 9, 0)
+	if len(f.routineWakes()) != 2 {
+		t.Fatalf("wakes = %+v, want a run at each scheduled time", f.delivery.sent)
+	}
+}
+
+func TestRoutineMissedWhileDownRunsOnceOnStart(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_hourly", "Hourly check", "0 * * * *", false)
+	f.at(f.routineLoop(), 14, 7, 0)
+	if len(f.routineWakes()) != 1 {
+		t.Fatalf("7:00 wakes = %+v", f.delivery.sent)
+	}
+	restarted := f.routineLoop()
+	f.at(restarted, 14, 11, 0)
+	f.at(restarted, 14, 11, 1)
+	if len(f.routineWakes()) != 2 {
+		t.Fatalf("wakes after restart = %d, want 1 more: %+v", len(f.routineWakes())-1, f.delivery.sent)
+	}
+}
+
+func TestRoutinesDueTogetherShareOneWake(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	f.addRoutine("rt_prs", "PR sweep", "0 9 * * *", false)
+	f.at(f.routineLoop(), 14, 9, 0)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want 1", f.delivery.sent)
+	}
+	msg := f.delivery.sent[0].message
+	if !strings.Contains(msg, "Routine 'Morning brief' is due") || !strings.Contains(msg, "Routine 'PR sweep' is due") {
+		t.Fatalf("wake = %q, want both routines", msg)
+	}
+}
+
+func TestPausedRoutineComesOnceInTheUnpauseWake(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	h := f.routineLoop()
+	f.setPaused(true)
+	f.at(h, 14, 9, 0)
+	f.at(h, 15, 9, 0)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("paused routine woke: %+v", f.delivery.sent)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunHeldPaused || !got.LastRunAt.IsZero() {
+		t.Fatalf("run = %+v, want held_paused without a run time", got)
+	}
+	f.setPaused(false)
+	f.at(h, 15, 10, 0)
+	f.at(h, 15, 10, 1)
+	if len(f.delivery.sent) != 1 {
+		t.Fatalf("unpause wakes = %+v, want 1", f.delivery.sent)
+	}
+	msg := f.delivery.sent[0].message
+	if strings.Count(msg, "routine 'Morning brief' came due") != 1 || strings.Count(msg, "Routine 'Morning brief' is due") != 1 {
+		t.Fatalf("unpause wake = %q, want the routine once", msg)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunWoke {
+		t.Fatalf("run = %+v, want woke", got)
+	}
+}
+
+func TestRoutineRetriesAFailedWakeAndKeepsItsFingerprint(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", true)
+	h := f.routineLoop()
+	f.at(h, 14, 9, 0)
+	before := f.routineRun("rt_brief")
+	f.now = time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	f.report(f.session(domain.KindWorker), domain.ReportNeedsInput, "which region?")
+
+	f.delivery.err = errors.New("orchestrator unreachable")
+	f.now = time.Date(2026, 12, 15, 9, 0, 30, 0, time.UTC)
+	if err := h.Tick(f.ctx); err == nil || !strings.Contains(err.Error(), "orchestrator unreachable") {
+		t.Fatalf("tick error = %v, want the failed delivery", err)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunFailed || got.LastFingerprint != before.LastFingerprint || !got.LastRunAt.Equal(before.LastRunAt) {
+		t.Fatalf("failed run = %+v, want the last good run kept (%+v)", got, before)
+	}
+	f.delivery.err = nil
+	f.at(h, 15, 9, 1)
+	if len(f.routineWakes()) != 2 {
+		t.Fatalf("wakes = %+v, want the retry", f.delivery.sent)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunWoke || got.LastFingerprint == before.LastFingerprint {
+		t.Fatalf("run after retry = %+v, want woke with a new fingerprint", got)
+	}
+}
+
+func (f *flow) addCatchUpRoutine(id, name, schedule, catchUp string) {
+	f.editConfig(func(c *domain.ProjectConfig) {
+		changesOnly := false
+		c.Routines = append(c.Routines, domain.OrchestratorRoutine{
+			ID: id, Name: name, Schedule: schedule, Instruction: "Tell the user it's time to dance", OnlyIfChanged: &changesOnly,
+			RunAs: domain.RoutineRunAsOrchestrator, CatchUp: catchUp, CreatedAt: f.now,
+		})
+	})
+}
+
+func TestRoutineMissedForDaysCatchesUpOnceAndSaysItIsLate(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_brief", "Morning brief", "0 9 * * *", "")
+	f.at(f.routineLoop(), 14, 9, 0)
+	restarted := f.routineLoop()
+	f.at(restarted, 17, 9, 40)
+	f.at(restarted, 17, 9, 41)
+	wakes := f.routineWakes()
+	if len(wakes) != 2 {
+		t.Fatalf("wakes = %+v, want the first run and one catch-up", f.delivery.sent)
+	}
+	if msg := wakes[1].message; !strings.Contains(msg, "is due late: it was due at 9:00 am and runs late because Orchestrator wasn't running then") {
+		t.Fatalf("catch-up wake = %q, want it marked late", msg)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunWoke || got.MissedCount != 2 {
+		t.Fatalf("run = %+v, want woke with the 2 earlier times missed", got)
+	}
+}
+
+func TestReminderPastItsCatchUpWindowIsMissed(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_dance", "Dance", "30 18 * * *", "2h")
+	h := f.routineLoop()
+	f.at(h, 14, 23, 0)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("a 6:30 pm reminder fired at 11 pm: %+v", f.delivery.sent)
+	}
+	if got := f.routineRun("rt_dance"); got.LastResult != domain.RoutineRunMissed || got.MissedCount != 2 {
+		t.Fatalf("run = %+v, want missed, counting the 13th and 14th", got)
+	}
+	f.at(h, 15, 18, 30)
+	if wakes := f.routineWakes(); len(wakes) != 1 || strings.Contains(wakes[0].message, "late") {
+		t.Fatalf("wakes = %+v, want the next day's reminder on time", f.delivery.sent)
+	}
+}
+
+func TestReminderInsideItsCatchUpWindowRunsLate(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_dance", "Dance", "30 18 * * *", "2h")
+	f.at(f.routineLoop(), 14, 19, 30)
+	wakes := f.routineWakes()
+	if len(wakes) != 1 || !strings.Contains(wakes[0].message, "due at 6:30 pm and runs late") || !strings.Contains(wakes[0].message, "Say it is late") {
+		t.Fatalf("wakes = %+v, want one late reminder", f.delivery.sent)
+	}
+}
+
+func TestRoutineWaitsForTheQuietWindowUnlessTheOrchestratorIsWorking(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_dance", "Dance", "30 18 * * *", "2h")
+	h := f.routineLoop()
+	f.now = time.Date(2026, 12, 14, 18, 30, 5, 0, time.UTC)
+	f.tick(h)
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("woke inside the quiet window: %+v", f.delivery.sent)
+	}
+	f.setActivity(f.orchestratorID(), domain.ActivityActive)
+	f.tick(h)
+	if len(f.routineWakes()) != 1 {
+		t.Fatalf("wakes = %+v, want the routine at once while the orchestrator works", f.delivery.sent)
+	}
+}
+
+func TestRoutineStatusesShowScheduleNextRunAndLastResult(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_dance", "Dance", "30 18 * * *", "2h")
+	f.at(f.routineLoop(), 14, 23, 0)
+	statuses, err := NewRoutineStatuses(f.store, func() time.Time { return f.now }, time.UTC).List(f.ctx, "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 1 {
+		t.Fatalf("statuses = %+v", statuses)
+	}
+	got := statuses[0]
+	if got.ScheduleText != "Every day at 6:30 pm" || !got.NextRunAt.Equal(time.Date(2026, 12, 15, 18, 30, 0, 0, time.UTC)) ||
+		got.Run.LastResult != domain.RoutineRunMissed || got.Run.MissedCount != 2 {
+		t.Fatalf("status = %+v", got)
+	}
+	if _, err := NewRoutineStatuses(f.store, nil, time.UTC).List(f.ctx, "nope"); err == nil {
+		t.Fatal("an unknown project listed routines")
+	}
+}
+
+func (f *flow) pauseRoutine(id string, paused bool) {
+	f.editConfig(func(c *domain.ProjectConfig) {
+		for i := range c.Routines {
+			if c.Routines[i].ID == id {
+				c.Routines[i].SetPaused(paused, f.now)
+			}
+		}
+	})
+}
+
+func TestPausedRoutineSkipsRunsAndResumesWithoutCatchingUp(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	h := f.routineLoop()
+	f.at(h, 14, 9, 0)
+	if run := f.routineRun("rt_brief"); run.LastRunAt.Day() != 14 {
+		t.Fatalf("first run = %+v, want day 14", run)
+	}
+	f.pauseRoutine("rt_brief", true)
+	f.at(h, 15, 9, 0)
+	f.at(h, 16, 9, 0)
+	if run := f.routineRun("rt_brief"); run.LastRunAt.Day() != 14 {
+		t.Fatalf("ran while paused: %+v", run)
+	}
+	statuses, err := NewRoutineStatuses(f.store, func() time.Time { return f.now }, time.UTC).List(f.ctx, "proj")
+	if err != nil || len(statuses) != 1 || !statuses[0].Routine.Paused || !statuses[0].NextRunAt.IsZero() {
+		t.Fatalf("status while paused = %+v, %v; want paused with no next run", statuses, err)
+	}
+	f.now = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	f.pauseRoutine("rt_brief", false)
+	f.at(h, 16, 10, 1)
+	if run := f.routineRun("rt_brief"); run.LastRunAt.Day() != 14 {
+		t.Fatalf("caught up a run missed while paused: %+v", run)
+	}
+	f.at(h, 17, 9, 0)
+	if run := f.routineRun("rt_brief"); run.LastRunAt.Day() != 17 {
+		t.Fatalf("after resuming = %+v, want the next scheduled run on day 17", run)
+	}
+}
+
+func TestAHeldRoutinePausedBeforeUnpauseDoesNotKeepTheProjectUnpausing(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	h := f.routineLoop()
+	f.setPaused(true)
+	f.at(h, 14, 9, 0)
+	if run := f.routineRun("rt_brief"); run.LastResult != domain.RoutineRunHeldPaused {
+		t.Fatalf("run = %+v, want held for the pause", run)
+	}
+	f.pauseRoutine("rt_brief", true)
+	f.setPaused(false)
+	f.at(h, 14, 9, 5)
+	f.at(h, 14, 9, 6)
+	worker := f.session(domain.KindWorker)
+	f.report(worker, domain.ReportDone, "docs updated")
+	f.at(h, 14, 9, 10)
+	f.runDue()
+	if len(f.delivery.sent) == 0 {
+		t.Fatal("the idle wake never came: the project still counts as unpausing")
+	}
+}

@@ -73,8 +73,7 @@ function AttachTopbarScope({ container, host }: { container: HTMLDivElement; hos
 	useLayoutEffect(() => {
 		if (!host) return;
 		host.append(container);
-		// Back in the bar after its view was hidden: the header's own entrance
-		// (sliding in on arrival from the new chat page) already played.
+		// Back in the bar after its view was hidden: its CSS animations already played.
 		const cancelFinish = attachedBefore.current ? finishReplayedAnimationsBeforePaint(container) : undefined;
 		attachedBefore.current = true;
 		return () => {

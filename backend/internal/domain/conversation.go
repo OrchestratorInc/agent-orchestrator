@@ -249,6 +249,8 @@ type ConversationBranchStrategy string
 const (
 	// ConversationBranchStrategyNative preserves the provider's exact history.
 	ConversationBranchStrategyNative ConversationBranchStrategy = "native"
+	// ConversationBranchStrategyContextReset starts without inherited provider context.
+	ConversationBranchStrategyContextReset ConversationBranchStrategy = "context_reset"
 	// ConversationBranchStrategyApproximateContext starts a fresh provider
 	// session from bounded AO-owned context.
 	ConversationBranchStrategyApproximateContext ConversationBranchStrategy = "approximate_context"
@@ -514,6 +516,8 @@ type ConversationMCPServer struct {
 	// FailureReason is the provider's classification, e.g.
 	// "reauthenticationRequired", which is actionable in a way a message is not.
 	FailureReason string `json:"failureReason,omitempty"`
+	// Origin is a remote server's scheme and host, for showing its site icon.
+	Origin string `json:"origin,omitempty"`
 }
 
 // PlanStepStatus is where one plan step stands.
@@ -816,7 +820,8 @@ const (
 // PRFeedbackClientID reports whether a client message id is PR feedback AO
 // relayed, as opposed to a message a person or another agent sent.
 func PRFeedbackClientID(id string) bool {
-	return strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
+	return strings.HasPrefix(id, PRNudgeClientIDPrefix) ||
+		strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
 		strings.HasPrefix(id, ReviewFeedbackClientIDPrefix) ||
 		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
 }

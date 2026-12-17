@@ -31,7 +31,7 @@ import { font, iconSize, space, touchTarget } from "./tokens";
 
 type OpenMenu = "host" | "project" | "account" | "harness";
 
-type MenuOption = { id: string; label: string; leading?: ReactNode; sectionBreakBefore?: boolean };
+type MenuOption = { id: string; label: string; detail?: string; leading?: ReactNode; sectionBreakBefore?: boolean };
 
 /**
  * Spawn's controls as Material 3, laid out as on iOS: the machine and the
@@ -108,10 +108,10 @@ export function SpawnComposerControls({
 	// default by name, and the agent's name only when the catalog names none.
 	const agentTitle = usesDefaultModel ? agentModels[harness]?.defaultLabel ?? harnessLabel : modelLabel;
 	// One model in an agent's menu, ticked when it is the one the task runs.
-	const modelRow = (agentId: string) => (model: { id: string; label: string }) => (
+	const modelRow = (agentId: string) => (model: { id: string; label: string; unavailableReason?: string }) => (
 		<MenuRow
 			key={model.id}
-			label={model.label}
+			label={model.label} unavailableReason={model.unavailableReason}
 			selected={agentId === harness && model.id === modelSelection}
 			onClick={() => {
 				close();
@@ -319,7 +319,7 @@ function SelectorMenu({ label, accessibilityLabel, leading, options, selectedId,
 				{options.map((option) => (
 					<Fragment key={option.id}>
 						{option.sectionBreakBefore ? <HorizontalDivider color={t.borderDefault} /> : null}
-						<MenuRow label={option.label} leading={option.leading} selected={option.id === selectedId} onClick={() => onSelect(option.id)} />
+						<MenuRow label={option.label} detail={option.detail} leading={option.leading} selected={option.id === selectedId} onClick={() => onSelect(option.id)} />
 					</Fragment>
 				))}
 			</DropdownMenu.Items>

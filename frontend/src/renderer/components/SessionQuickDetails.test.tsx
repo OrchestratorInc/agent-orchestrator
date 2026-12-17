@@ -576,10 +576,73 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
 	});
 
-	it("lists five of a bot's sessions until Show more is pressed", () => {
+	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				botSessions={[]}
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({
+					kind: "orchestrator",
+					prs: [],
+					artifactFiles: Array.from({ length: 4 }, (_, index) => ({
+						id: `art-${index}`,
+						kind: "markdown" as const,
+						name: `note-${index}.md`,
+						path: `note-${index}.md`,
+						size: 120,
+						updatedAt: "2026-11-23T08:00:00Z",
+						registered: true,
+					})),
+				})}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		expect(screen.getAllByTestId("quick-details-artifact-preview")).toHaveLength(2);
+		const toggle = screen.getByTestId("quick-details-artifact-overflow-toggle");
+		expect(toggle).toHaveTextContent("Show more");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(toggle);
+		expect(screen.getAllByTestId("quick-details-artifact-preview")).toHaveLength(4);
+		expect(toggle).toHaveTextContent("Show less");
+	});
+
+	it("pauses and resumes a bot's routine from the switch beside its row", () => {
+		const onRoutinePaused = vi.fn();
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				botRoutines={[
+					{ id: "r1", name: "Morning check", scheduleText: "Every day at 9:00 am" },
+					{ id: "r2", name: "Weekly sweep", scheduleText: "Every Monday", paused: true },
+				]}
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				onRoutinePaused={onRoutinePaused}
+				orchestrator
+				routinePausing={["r2"]}
+				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		const [on, off] = screen.getAllByRole("switch");
+		expect(on).toBeChecked();
+		expect(off).not.toBeChecked();
+		expect(off).toBeDisabled();
+		expect(screen.getAllByTestId("quick-details-bot-routine")[1]).toHaveTextContent("Paused");
+		fireEvent.click(on!);
+		expect(onRoutinePaused).toHaveBeenLastCalledWith("r1", true);
+		// The switch is not inside the row's button.
+		expect(on!.closest("[data-quick-details-row]")).toBeNull();
+	});
+
+	it("lists three of a bot's sessions and three of its routines until Show more is pressed", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				botSessions={Array.from({ length: 7 }, (_, index) => makeSession({ id: `w${index}`, title: `Session ${index}` }))}
+				botRoutines={Array.from({ length: 5 }, (_, index) => ({ id: `r${index}`, name: `Routine ${index}`, scheduleText: "Every day at 9:00 am" }))}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
 				orchestrator
@@ -588,9 +651,13 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 
-		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(5);
+		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(3);
 		fireEvent.click(screen.getByTestId("quick-details-session-overflow-toggle"));
 		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(7);
+
+		expect(screen.getAllByTestId("quick-details-bot-routine")).toHaveLength(3);
+		fireEvent.click(screen.getByTestId("quick-details-routine-overflow-toggle"));
+		expect(screen.getAllByTestId("quick-details-bot-routine")).toHaveLength(5);
 	});
 
 	it("leaves the sessions out while a bot has started none", () => {

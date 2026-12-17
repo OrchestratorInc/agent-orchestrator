@@ -3248,266 +3248,6 @@ paths:
       summary: Refresh the cached local agent adapter catalog
       tags:
       - agents
-  /api/v1/approvals:
-    get:
-      operationId: listApprovals
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApprovalListResponse'
-          description: OK
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: List agent actions waiting for the user's approval
-      tags:
-      - approvals
-  /api/v1/approvals/{id}/decision:
-    post:
-      operationId: decideApproval
-      parameters:
-      - description: Approval request id.
-        in: path
-        name: id
-        required: true
-        schema:
-          description: Approval request id.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ApprovalDecisionRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApprovalDecisionResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Allow once, always allow on this site, or deny a pending agent action
-      tags:
-      - approvals
-  /api/v1/approvals/audit:
-    get:
-      operationId: listApprovalAudit
-      parameters:
-      - description: Maximum entries, newest first. Defaults to 100.
-        in: query
-        name: limit
-        schema:
-          description: Maximum entries, newest first. Defaults to 100.
-          maximum: 500
-          minimum: 1
-          type:
-          - "null"
-          - integer
-      - description: Only this session's entries.
-        in: query
-        name: sessionId
-        schema:
-          description: Only this session's entries.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApprovalAuditResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Read the log of gated agent actions and how each was decided
-      tags:
-      - approvals
-  /api/v1/approvals/policy:
-    get:
-      operationId: getApprovalPolicy
-      parameters:
-      - description: Report this session's mode.
-        in: query
-        name: sessionId
-        schema:
-          description: Report this session's mode.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApprovalPolicyResponse'
-          description: OK
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Read a session's approval mode and the sites always allowed
-      tags:
-      - approvals
-    put:
-      operationId: setApprovalPolicy
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ApprovalPolicyRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApprovalPolicyResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: 'Change when a session asks before acting: off, risky actions, or every
-        form submission'
-      tags:
-      - approvals
-  /api/v1/approvals/sites:
-    delete:
-      operationId: removeApprovalSiteRule
-      parameters:
-      - in: query
-        name: site
-        required: true
-        schema:
-          type: string
-      - in: query
-        name: category
-        required: true
-        schema:
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApprovalPolicyResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Forget an always-allow choice for a site and category
-      tags:
-      - approvals
-  /api/v1/approvals/stream:
-    get:
-      operationId: streamApprovals
-      responses:
-        "200":
-          content:
-            text/event-stream:
-              schema:
-                type: string
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Stream approval requests as they arrive and end
-      tags:
-      - approvals
   /api/v1/attachment-uploads:
     post:
       operationId: uploadAttachment
@@ -5350,8 +5090,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Run an agent-browser command on this host's self-hosted agent browser,
-        after the approval gate
+      summary: Run an agent-browser command on this host's self-hosted agent browser
       tags:
       - browser
   /api/v1/browser/status:
@@ -9578,6 +9317,110 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Replace one repo's own setup
+      tags:
+      - projects
+  /api/v1/projects/{id}/routines:
+    get:
+      operationId: listProjectRoutines
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListRoutinesResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List a project's orchestrator routines with their next and last runs
+        (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/routines/{routineId}/pause:
+    post:
+      operationId: setProjectRoutinePaused
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Routine id (rt_...).
+        in: path
+        name: routineId
+        required: true
+        schema:
+          description: Routine id (rt_...).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSetRoutinePausedRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSetRoutinePausedResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pause or resume one of a project's orchestrator routines (V2)
       tags:
       - projects
   /api/v1/projects/{id}/tasks/prepare:
@@ -14470,6 +14313,63 @@ paths:
         it
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/conversation/fresh-session:
+    post:
+      operationId: startFreshSession
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProviderSwitchRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderSwitchResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Start a fresh provider session and deliver its first message
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve:
     post:
       operationId: resolveSessionConversationInput
@@ -17077,6 +16977,165 @@ paths:
       summary: Exit the agent while preserving its AO session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/follow-ups:
+    get:
+      operationId: listFollowUps
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include fired and canceled follow-ups.
+        in: query
+        name: all
+        schema:
+          description: Include fired and canceled follow-ups.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListFollowUpsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the follow-ups of an orchestrator's project (V2)
+      tags:
+      - reports
+    post:
+      operationId: createFollowUp
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFollowUpRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set a timer or worker watch that wakes the orchestrator (V2)
+      tags:
+      - reports
+  /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel:
+    post:
+      operationId: cancelFollowUp
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Follow-up identifier.
+        in: path
+        name: followUpId
+        required: true
+        schema:
+          description: Follow-up identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel an open follow-up (V2)
+      tags:
+      - reports
   /api/v1/sessions/{sessionId}/fork:
     post:
       operationId: forkSession
@@ -19822,6 +19881,57 @@ paths:
       summary: Switch an idle Chat session to another provider
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/read:
+    post:
+      operationId: markSessionRead
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkSessionReadRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mark a session read up to a reply, or its last reply unread
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/renders:
     post:
       operationId: publishSessionRender
@@ -21069,6 +21179,58 @@ paths:
         conversation for another machine
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/wake/done:
+    post:
+      operationId: wakeDone
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WakeDoneRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WakeDoneResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'End the orchestrator''s current wake with one outcome: silent, digest,
+        tell or act (V2)'
+      tags:
+      - reports
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -22821,6 +22983,50 @@ paths:
           description: Not Implemented
       summary: Pack one of the user's own skills as a gzipped tar for AO Cloud, leaving
         out files that look like secrets
+      tags:
+      - settings
+  /api/v1/settings/cloud-skills/pack:
+    post:
+      operationId: packChosenSkill
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackSkillRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/gzip:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pack a skill folder or .zip the person picked as a gzipped tar for
+        AO Cloud, with the same rules as their own skills
       tags:
       - settings
   /api/v1/settings/commit-attribution:
@@ -25320,6 +25526,8 @@ components:
           - menu
           - terminal_required
           type: string
+        panelOpensLink:
+          type: boolean
         selectedOption:
           type: string
         status:
@@ -25673,203 +25881,6 @@ components:
       - processCount
       - cpuPercent
       - cpuMeasured
-      type: object
-    ApprovalAuditEntryResponse:
-      properties:
-        action:
-          type: string
-        category:
-          type: string
-        decidedAt:
-          format: date-time
-          type: string
-        decision:
-          enum:
-          - allow-once
-          - allow-site
-          - deny
-          - timeout
-          - cancelled
-          - site-allowed
-          type: string
-        id:
-          type: string
-        kind:
-          type: string
-        reason:
-          type: string
-        sessionId:
-          type: string
-        site:
-          type: string
-        time:
-          format: date-time
-          type: string
-        url:
-          type: string
-      required:
-      - id
-      - time
-      - kind
-      - sessionId
-      - site
-      - action
-      - category
-      - decision
-      - decidedAt
-      type: object
-    ApprovalAuditResponse:
-      properties:
-        entries:
-          items:
-            $ref: '#/components/schemas/ApprovalAuditEntryResponse'
-          type: array
-      required:
-      - entries
-      type: object
-    ApprovalDecisionRequest:
-      properties:
-        decision:
-          enum:
-          - allow-once
-          - allow-site
-          - deny
-          type: string
-      required:
-      - decision
-      type: object
-    ApprovalDecisionResponse:
-      properties:
-        decision:
-          enum:
-          - allow-once
-          - allow-site
-          - deny
-          - timeout
-          - cancelled
-          - site-allowed
-          type: string
-        id:
-          type: string
-      required:
-      - id
-      - decision
-      type: object
-    ApprovalListResponse:
-      properties:
-        pending:
-          items:
-            $ref: '#/components/schemas/ApprovalPendingResponse'
-          type: array
-      required:
-      - pending
-      type: object
-    ApprovalPendingResponse:
-      properties:
-        action:
-          description: What will happen, e.g. Click "Place order" on shop.example.
-          type: string
-        category:
-          description: payment, message, publish, delete, security, account, submit,
-            or credential.
-          type: string
-        createdAt:
-          format: date-time
-          type: string
-        element:
-          description: The target element's role and label.
-          type: string
-        expiresAt:
-          description: When the request is denied if nobody answers.
-          format: date-time
-          type: string
-        id:
-          type: string
-        image:
-          description: Base64 PNG of the element in its page.
-          type: string
-        kind:
-          description: 'What is asking: a browser action, or the first use of a saved
-            login.'
-          enum:
-          - browser-action
-          - credential-use
-          type: string
-        pageTitle:
-          type: string
-        reason:
-          description: Why it was flagged.
-          type: string
-        sessionId:
-          type: string
-        site:
-          description: Origin (scheme, host, and non-default port) the action happens
-            on; Always allow is remembered for it.
-          type: string
-        url:
-          type: string
-      required:
-      - id
-      - kind
-      - sessionId
-      - site
-      - action
-      - category
-      - reason
-      - createdAt
-      - expiresAt
-      type: object
-    ApprovalPolicyRequest:
-      properties:
-        mode:
-          enum:
-          - "off"
-          - risky
-          - every-submit
-          type: string
-        sessionId:
-          type: string
-      required:
-      - mode
-      type: object
-    ApprovalPolicyResponse:
-      properties:
-        defaultMode:
-          description: The mode for sessions that have not chosen their own.
-          enum:
-          - "off"
-          - risky
-          - every-submit
-          type: string
-        mode:
-          description: The session's mode, or the default when no session was named.
-          enum:
-          - "off"
-          - risky
-          - every-submit
-          type: string
-        sites:
-          items:
-            $ref: '#/components/schemas/ApprovalSiteRuleResponse'
-          type: array
-      required:
-      - mode
-      - defaultMode
-      - sites
-      type: object
-    ApprovalSiteRuleResponse:
-      properties:
-        category:
-          type: string
-        createdAt:
-          format: date-time
-          type: string
-        site:
-          type: string
-      required:
-      - site
-      - category
-      - createdAt
       type: object
     ApproveConnectorProposalRequest:
       properties:
@@ -26233,6 +26244,27 @@ components:
           type: boolean
         disablePRFooter:
           type: boolean
+      type: object
+    AutoReviewDecision:
+      properties:
+        code:
+          description: Machine-readable auto-review decision code.
+          type: string
+        evaluatedAt:
+          description: RFC3339Nano timestamp of the latest auto-review decision.
+          type: string
+        isError:
+          description: True when the latest evaluation represents a policy evaluation,
+            configuration, or trigger failure.
+          type: boolean
+        reason:
+          description: Human-readable explanation of the latest auto-review decision.
+          type: string
+      required:
+      - code
+      - reason
+      - isError
+      - evaluatedAt
       type: object
     AutoSpawnPause:
       properties:
@@ -30519,6 +30551,16 @@ components:
           items:
             $ref: '#/components/schemas/SessionPRFacts'
           type: array
+        readAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        replyAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         requestedOutput:
           enum:
           - artifact
@@ -30599,6 +30641,8 @@ components:
           type: string
         terminateOnPrMerge:
           type: boolean
+        unread:
+          type: boolean
         updatedAt:
           format: date-time
           type: string
@@ -30641,6 +30685,7 @@ components:
       - status
       - kanbanColumn
       - displayStatus
+      - unread
       - lastEventAt
       - prs
       type: object
@@ -30661,6 +30706,23 @@ components:
           type: boolean
       required:
       - enabled
+      type: object
+    ControllersSetRoutinePausedRequest:
+      properties:
+        paused:
+          type: boolean
+      required:
+      - paused
+      type: object
+    ControllersSetRoutinePausedResponse:
+      properties:
+        id:
+          type: string
+        paused:
+          type: boolean
+      required:
+      - id
+      - paused
       type: object
     ControllersSetSecurePairingRequest:
       properties:
@@ -30893,6 +30955,7 @@ components:
           enum:
           - native
           - approximate_context
+          - context_reset
           type: string
       required:
       - strategy
@@ -31199,6 +31262,9 @@ components:
         failureReason:
           type: string
         name:
+          type: string
+        origin:
+          description: Scheme and host of a remote server.
           type: string
         status:
           type: string
@@ -31662,6 +31728,8 @@ components:
           type: string
         requestedAt:
           type: string
+        resetContext:
+          type: boolean
         retryOfTurnId:
           type: string
         rolledBack:
@@ -31912,13 +31980,81 @@ components:
       required:
       - side
       type: object
+    CreateFollowUpRequest:
+      properties:
+        delaySeconds:
+          description: Fire this many seconds from now (timer).
+          format: int64
+          minimum: 1
+          type: integer
+        instruction:
+          description: What to do when it fires; for a checkpoint or any watch, the
+            condition the worker is asked to confirm.
+          maxLength: 1000
+          type: string
+        maxAttempts:
+          description: 'With unless: how many nudges before the item moves to the
+            digest. Default 1.'
+          maximum: 10
+          minimum: 1
+          type: integer
+        relatedRef:
+          description: The notification, question or digest item a user follow-up
+            is about.
+          maxLength: 200
+          type: string
+        state:
+          description: Report state to watch for (silent fires when the worker stops
+            mid-task without reporting); on a timer with workerId, the state that
+            closes it early; with user, the user event to watch for.
+          enum:
+          - checkpoint
+          - blocked
+          - needs_input
+          - stuck
+          - done
+          - any
+          - silent
+          - user_replied
+          - question_answered
+          - user_returned
+          type: string
+        timeoutSeconds:
+          description: 'Watch only: wake the orchestrator if it has not fired this
+            many seconds from now. Checkpoint and any watches default to 2 hours.'
+          format: int64
+          minimum: 1
+          type: integer
+        unless:
+          description: 'With user and a delay: fire only if this user event has not
+            happened by then (a nudge).'
+          enum:
+          - user_replied
+          - question_answered
+          - user_returned
+          type: string
+        user:
+          description: A follow-up with the user rather than a worker.
+          type: boolean
+        workerId:
+          description: Worker session the follow-up is about; required for a watch.
+          type: string
+      required:
+      - instruction
+      type: object
     CreateReportRequest:
       properties:
+        followUpId:
+          description: Id of an open follow-up about this worker; the report closes
+            it, or confirms a watch's condition.
+          type: string
         message:
           maxLength: 1000
           type: string
         note:
-          maxLength: 1000
+          description: At most 1000 characters, or 4000 for a routine worker's done
+            report.
+          maxLength: 4000
           type: string
         outputs:
           items:
@@ -31932,6 +32068,13 @@ components:
           - needs_input
           - stuck
           - done
+          - waiting
+          - blocked
+          type: string
+        waitingFor:
+          description: 'With state waiting in Orchestrator V2: how long the wait is
+            expected to last, as a Go duration from 1m to 24h. Orchestrator flags
+            the worker when it is still quiet after that.'
           type: string
       required:
       - sessionId
@@ -32389,6 +32532,16 @@ components:
       - turnId
       - deliveredWithTurnId
       type: object
+    DomainDigestConfig:
+      properties:
+        enabled:
+          type: boolean
+      type: object
+    DomainRetentionConfig:
+      properties:
+        reportsDays:
+          type: integer
+      type: object
     DomainReviewerConfig:
       properties:
         agentConfig:
@@ -32787,6 +32940,79 @@ components:
       required:
       - server
       - callbackUrl
+      type: object
+    FollowUpResponse:
+      properties:
+        attempts:
+          type: integer
+        closedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        dueAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        event:
+          enum:
+          - user_replied
+          - question_answered
+          - user_returned
+          type: string
+        fireMode:
+          enum:
+          - on_event
+          - at_time
+          - unless_event_by
+          type: string
+        firedReportId:
+          type: string
+        id:
+          type: string
+        instruction:
+          type: string
+        kind:
+          enum:
+          - timer
+          - event_watch
+          - worker_reminder
+          type: string
+        maxAttempts:
+          type: integer
+        relatedRef:
+          type: string
+        state:
+          type: string
+        status:
+          enum:
+          - open
+          - fired
+          - canceled
+          - timed_out
+          - satisfied
+          type: string
+        targetKind:
+          enum:
+          - worker
+          - user
+          type: string
+        targetSessionId:
+          type: string
+      required:
+      - id
+      - kind
+      - status
+      - targetKind
+      - fireMode
+      - attempts
+      - maxAttempts
+      - instruction
+      - createdAt
       type: object
     GetPRStackResponse:
       properties:
@@ -33616,6 +33842,15 @@ components:
       - parent
       - entries
       type: object
+    ListFollowUpsResponse:
+      properties:
+        followUps:
+          items:
+            $ref: '#/components/schemas/FollowUpResponse'
+          type: array
+      required:
+      - followUps
+      type: object
     ListNotificationsResponse:
       properties:
         nextCursor:
@@ -33699,6 +33934,8 @@ components:
           items:
             $ref: '#/components/schemas/DomainReviewerSurface'
           type: array
+        autoReviewDecision:
+          $ref: '#/components/schemas/AutoReviewDecision'
         reviewerActivityState:
           enum:
           - active
@@ -33726,6 +33963,15 @@ components:
       - reviews
       - runs
       - activeReviewers
+      type: object
+    ListRoutinesResponse:
+      properties:
+        routines:
+          items:
+            $ref: '#/components/schemas/RoutineResponse'
+          type: array
+      required:
+      - routines
       type: object
     ListSessionConnectorsResponse:
       properties:
@@ -33981,6 +34227,16 @@ components:
       required:
       - status
       type: object
+    MarkSessionReadRequest:
+      properties:
+        unread:
+          type: boolean
+        upTo:
+          format: date-time
+          type:
+          - "null"
+          - string
+      type: object
     MemoryPressureResponse:
       properties:
         pressureRaw:
@@ -34173,6 +34429,8 @@ components:
           type: boolean
         accountLinked:
           type: boolean
+        accountOwner:
+          type: string
         browserRemoteAccess:
           type: boolean
         enabled:
@@ -34515,8 +34773,9 @@ components:
         sessionId:
           type: string
         status:
-          description: Seen state. unread means the user has not opened the notification
-            panel since it arrived.
+          description: 'Seen state. unread means the user has not seen it yet: opening
+            the notification panel, viewing its session, or AO resolving it reads
+            it.'
           enum:
           - unread
           - read
@@ -34533,7 +34792,7 @@ components:
           - pr_closed_unmerged
           - review_completed
           - review_changes_requested
-          - browser_approval
+          - orchestrator_message
           type: string
       required:
       - id
@@ -34663,6 +34922,40 @@ components:
       required:
       - id
       - projectId
+      type: object
+    OrchestratorRoutine:
+      properties:
+        catchUp:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        deliversDigest:
+          type: boolean
+        id:
+          type: string
+        instruction:
+          type: string
+        name:
+          type: string
+        onlyIfChanged:
+          type:
+          - "null"
+          - boolean
+        paused:
+          type: boolean
+        resumedAt:
+          format: date-time
+          type: string
+        runAs:
+          type: string
+        schedule:
+          type: string
+      required:
+      - id
+      - name
+      - schedule
+      - instruction
       type: object
     PRAttachmentAccessResponse:
       properties:
@@ -34861,6 +35154,14 @@ components:
       - open
       - layers
       type: object
+    PackSkillRequest:
+      properties:
+        path:
+          description: Absolute path of the skill folder or .zip file.
+          type: string
+      required:
+      - path
+      type: object
     PostPRCommentRequest:
       properties:
         attachments:
@@ -35023,6 +35324,8 @@ components:
           type: integer
         config:
           $ref: '#/components/schemas/ProjectConfig'
+        configRevision:
+          type: string
         defaultBranch:
           type: string
         folderMissing:
@@ -35100,6 +35403,10 @@ components:
           $ref: '#/components/schemas/ContainerReapConfig'
         defaultBranch:
           type: string
+        digest:
+          $ref: '#/components/schemas/DomainDigestConfig'
+        doneReports:
+          type: string
         env:
           additionalProperties:
             type: string
@@ -35112,6 +35419,8 @@ components:
           type: string
         orchestratorRulesFile:
           type: string
+        paused:
+          type: boolean
         postCreate:
           items:
             type: string
@@ -35120,6 +35429,8 @@ components:
           items:
             type: string
           type: array
+        retention:
+          $ref: '#/components/schemas/DomainRetentionConfig'
         reviewerRules:
           type: string
         reviewerRulesFile:
@@ -35128,7 +35439,13 @@ components:
           items:
             $ref: '#/components/schemas/DomainReviewerConfig'
           type: array
+        routines:
+          items:
+            $ref: '#/components/schemas/OrchestratorRoutine'
+          type: array
         sessionPrefix:
+          type: string
+        silentWorkers:
           type: string
         symlinks:
           items:
@@ -36650,6 +36967,62 @@ components:
       - ok
       - sessionId
       type: object
+    RoutineResponse:
+      properties:
+        catchUp:
+          type: string
+        id:
+          type: string
+        instruction:
+          type: string
+        lastResult:
+          enum:
+          - woke
+          - skipped_unchanged
+          - held_paused
+          - failed
+          - missed
+          type: string
+        lastRunAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        missedCount:
+          format: int64
+          type: integer
+        name:
+          type: string
+        nextRunAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        onlyIfChanged:
+          type: boolean
+        paused:
+          type: boolean
+        runAs:
+          enum:
+          - worker
+          - orchestrator
+          type: string
+        schedule:
+          type: string
+        scheduleText:
+          type: string
+      required:
+      - id
+      - name
+      - schedule
+      - scheduleText
+      - instruction
+      - runAs
+      - onlyIfChanged
+      - catchUp
+      - missedCount
+      - paused
+      type: object
     SaveMediaArtifactRequest:
       properties:
         title:
@@ -37174,6 +37547,9 @@ components:
         lastTool:
           type: string
         name:
+          type: string
+        origin:
+          description: Scheme and host of a server URL connector.
           type: string
         status:
           enum:
@@ -38634,6 +39010,8 @@ components:
       type: object
     SetProjectConfigInput:
       properties:
+        baseRevision:
+          type: string
         config:
           $ref: '#/components/schemas/ProjectConfig'
       required:
@@ -41206,6 +41584,66 @@ components:
           type: string
       required:
       - status
+      type: object
+    WakeDoneRequest:
+      properties:
+        message:
+          description: Required for digest and tell; for act, one line saying what
+            you did.
+          maxLength: 4000
+          type: string
+        outcome:
+          description: 'silent: nothing for the user; digest: a line for the next
+            While you were away message; tell: message the user now; act: you already
+            did the work.'
+          enum:
+          - silent
+          - digest
+          - tell
+          - act
+          type: string
+        reason:
+          description: A few words on why this outcome.
+          maxLength: 1000
+          type: string
+        wakeKey:
+          description: The wake to end; defaults to the oldest wake without an outcome.
+          type: string
+      required:
+      - outcome
+      - reason
+      type: object
+    WakeDoneResponse:
+      properties:
+        digestItemId:
+          type: string
+        downgradedBy:
+          enum:
+          - none
+          - quiet_window
+          - paused
+          type: string
+        held:
+          description: The tell waits until the user stops writing.
+          type: boolean
+        notificationId:
+          type: string
+        outcome:
+          enum:
+          - silent
+          - digest
+          - tell
+          - act
+          type: string
+        undelivered:
+          description: 'The message reaches no one: it went to the user''s digest,
+            which is off.'
+          type: boolean
+        wakeKey:
+          type: string
+      required:
+      - wakeKey
+      - outcome
       type: object
     WebhookResponse:
       properties:
