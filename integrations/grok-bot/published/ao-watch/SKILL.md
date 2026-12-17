@@ -12,7 +12,7 @@ Follow the ao-rules skill. For a PR, find the session that owns it with `pr_stat
 1. `session_get` and `session_read` with `limit` 1. If the session already waits, finished or stopped, say so first.
 2. Add `<host>/<session> <at>` to `/workspace/ao-bot/relayed` if it has no line there, with the `at` of the newest turn that isn't `unfinished` (or `0`).
 3. If memory says "Live events: on", call `session_claim`. Its events now come to this chat, and no routine is needed. If `ownerName` names another bot, ask first: a session sends its events to one bot only.
-4. Make a routine only if live events are off, or the user wants to hear about CI or a turn that takes too long, which have no event. Name it **Watch <host>/<session>**, every 10 minutes, with the prompt `Watch <host>/<session>. Follow ao-watch "Check".`
+4. Make a routine only if live events are off, or the user wants to hear about CI or a turn that takes too long, which have no event. First save the state now, as in "Check". Name the routine **Watch <host>/<session>**, every 10 minutes, with the prompt `Watch <host>/<session>. Follow ao-watch "Check".`
 5. Say in one line what you watch and its state now.
 
 ## Check
@@ -24,4 +24,4 @@ For a watch routine. Compare with `/workspace/ao-bot/watch-<host>-<session>`, th
 - No change: send nothing. No file yet: only write it.
 
 ## Stop
-When the user says stop, or when the session ended: delete its routine (pause it, in a routine run), its `watch-` file and its line in `relayed`. If the bot didn't start the session, call `session_claim` with `release` true.
+When the user says stop, or when the session ended: delete its routine (pause it, in a routine run) and its `watch-` file. If the bot didn't start the session, also delete its line in `relayed` and call `session_claim` with `release` true.

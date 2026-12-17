@@ -11,7 +11,7 @@ Orchestrator sends JSON: `id`, `type`, `title`, `body`, `sessionId`, `projectId`
 
 1. If `/workspace/ao-bot/events-seen` has the `id`, stop: it is a repeat. Else add it now.
 2. Find the host: the computer in `host_list` whose `id` is `hostId`. Without `hostId`, it is Cloud.
-3. In away mode, add `<host>/<session> <type> <title> <prUrl>` to `/workspace/ao-bot/held` and stop. Only a `needs_input` that is high risk goes on.
+3. In away mode, add `<host>/<session> <type> <prUrl> <title>: <body>` to `/workspace/ao-bot/held` and stop. Only a `needs_input` that is high risk goes on.
 4. Do what the table says. A Cloud event has no `prUrl`: take the link from `pr_status`.
 
 | `type` | Do |
@@ -27,5 +27,6 @@ Orchestrator sends JSON: `id`, `type`, `title`, `body`, `sessionId`, `projectId`
 `/workspace/ao-bot/relayed` has one line per session whose replies go to the user: `<host>/<session> <at>`, the `at` of the last turn you passed on. ao-actions adds a worker when it starts it, and ao-watch adds a watched session.
 
 - No line for this session: send nothing. Its reply reaches the user another way (ao-orchestrator).
-- Else take every turn newer than that `at` (`session_read`) that isn't `unfinished`. Send each one in two lines, oldest first, then save the newest `at`. No newer turn: send nothing.
+- Else take every turn newer than that `at` (`session_read`) that isn't `unfinished`. Send each one in two lines, oldest first. No newer turn: send nothing.
+- Then replace the session's line, so that it keeps one: `f=/workspace/ao-bot/relayed; s="<host>/<session>"; grep -vF "$s " $f > $f.new; echo "$s <at>" >> $f.new; mv $f.new $f`.
 - If the newest turn ends with a question to the user, show it as ao-answer does for a **reply**.

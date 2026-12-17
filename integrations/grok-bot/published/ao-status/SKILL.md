@@ -33,4 +33,4 @@ For the **AO daily digest** routine. Per host, what changed since the last diges
 - PRs that became ready, merged or closed;
 - what waits on the user.
 
-Send nothing when all three are empty. Keep `<host>/<session> <activity> <at of the newest finished turn>` and `<PR url> <state> <review decision>` lines in `/workspace/ao-bot/digest`; compare with them, then write the new ones. With no file yet, cover the last 24 hours. An open PR whose session ended on a computer is no longer refreshed: say "last seen open" once and drop its line.
+Send nothing when all three are empty. Keep `<host>/<session> <activity> <at of the newest finished turn>` and `<PR url> <state> <ready or not> <review decision>` lines in `/workspace/ao-bot/digest`; compare with them, then write the new ones. With no file yet, cover the last 24 hours. An open PR whose session ended on a computer is no longer refreshed: say "last seen open" once and drop its line.

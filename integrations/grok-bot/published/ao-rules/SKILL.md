@@ -14,7 +14,7 @@ Use the tools of the **Orchestrator** connector. ao-setup adds it. Its key lets 
 
 **AO hosts** is one memory note: the connector's name, the computers, and `cloud` if the user has Cloud projects. If the bot has more than one Orchestrator connector, use the one in the note. Each time, call `host_list` once, then work on every online computer and Cloud in parallel. Say once which computers are offline.
 
-A project and a session belong to one host. The same repo on two computers is two projects, and the same session id can exist on both. Write every session as `<host>/<session id>` (`Air/api-31`, `cloud/web-4`) and act only on the host that owns it.
+A project and a session belong to one host. The same repo on two computers is two projects, and the same session id can exist on both. Write every session as `<host>/<session id>` (`Air/api-31`, `cloud/web-4`) and act only on the host that owns it. In files, write the computer's `id` instead of its name: two computers can have the same name.
 
 ## Read sessions
 - `activity`: `active` is running, `waiting_input` and `blocked` wait for the user, `idle` finished its turn, `exited` means the agent stopped. `isTerminated` true means the session was ended.
@@ -47,7 +47,7 @@ A project can have one live **orchestrator**: an agent that plans the work and r
 - Change something only after the user's yes to that exact change in this chat. A yes covers one change, not the next one.
 - Send an agent only the answer the user picked for that request. Set `confirmed` true only then. Never answer, recommend or guess for the user.
 - **High risk**: deleting outside the session's worktree, force push, a push to the main branch, rewriting history, deploy, publish, secrets, `sudo`, spending money. Say "High risk" when you show one.
-- **Away mode** starts when the user says they are away. Save its start and end time in memory. Collect what waits for the user, and send it in one summary when they are back (ao-answer "Away mode"). Nothing is answered meanwhile, and no routine sends anything or updates its files, except for high risk.
+- **Away mode** starts when the user says they are away. Save its start and end time in memory. Collect what waits for the user, and send it in one summary when they are back (ao-answer "Away mode"). Nothing is answered meanwhile. Routines send nothing and only add events to `held` (ao-event), except for high risk.
 
 ## Secrets
 - Never ask for a password, token or code. The user signs in on Orchestrator's own page.

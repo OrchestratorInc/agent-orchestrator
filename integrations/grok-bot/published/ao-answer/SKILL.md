@@ -41,9 +41,9 @@ For the **AO waiting check** routine, and for a routine that watches a session. 
 On: save the start and end time, and say you will send one summary. With an end time, set the one-time routine **Away mode ends** to that time, with the prompt `Away mode ends. Follow ao-answer "Away mode", Off.` Until then show no cards. If the user writes about something else, do it, add "3 things wait, say I'm back to see them", and stay in away mode.
 
 Off, when the user says they are back or at the end time. If away mode is off already, send nothing.
-1. Save away mode off, and pause **Away mode ends**.
-2. Read the news in `/workspace/ao-bot/held`, then empty it. `needs_input`: skip it. `agent_finished`: ao-event "A finished turn". Anything else: one line each.
-3. Find what's waiting, also in `idle` sessions.
-4. Send one message with the news and what waits, then the card, also for requests that are in `shown.txt`.
+1. Read the news in `/workspace/ao-bot/held`. Skip `needs_input`, and do for each other line what the ao-event table says.
+2. Find what's waiting, also in `idle` sessions.
+3. Send one message with the news and what waits, then the card, also for requests that are in `shown.txt`.
+4. Then empty `held`, save away mode off, and pause **Away mode ends**.
 
-Don't wait for the summary when something is high risk or stops a whole project: tell the user at once.
+Don't wait for the summary when something is high risk: tell the user at once.
