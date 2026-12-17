@@ -236,7 +236,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceScope: () => ({ data: undefined }),
 	useCloudProjectsQuery: () => ({ data: undefined }),
 	useCloudSessionsQuery: () => ({ data: undefined }),
-	seedCreatedStandaloneAgent: shellMocks.seedProject,
+	retainLinkedCloudProject: shellMocks.seedProject,
 	useSharedCloudWorkspacesQuery: () => {
 		useShellMockState();
 		return { isLoading: shellMocks.state.sharedCloudLoading };

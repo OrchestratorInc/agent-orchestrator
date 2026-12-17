@@ -69,7 +69,7 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { seedCreatedStandaloneAgent, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { retainLinkedCloudProject, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
@@ -1642,7 +1642,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const orgId = cloudOrg.id;
 			void cloudClient.getProject(orgId, projectId).then(({ project }) => {
 				if (request !== sessionDeepLinkRequestRef.current) return;
-				seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, project);
+				retainLinkedCloudProject(queryClient, cloudBaseUrl, orgId, project);
 				open();
 			}, (error: unknown) => {
 				if (request !== sessionDeepLinkRequestRef.current) return;

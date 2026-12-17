@@ -53,7 +53,7 @@ vi.mock("./useCloudOrg", () => ({
 }));
 
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
-import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { forgetLinkedCloudProjects, retainLinkedCloudProject, SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { forgetSharedSessions, sessionWasSharedWithYou } from "../lib/shared-session-memory";
 
 it("preserves the existing local and remote workspace cache keys", () => {
@@ -1109,6 +1109,21 @@ describe("cloud projects made elsewhere", () => {
 		await queryClient.refetchQueries({ queryKey: cloudSessionsQueryKey });
 		await new Promise((resolve) => setTimeout(resolve, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS + 100));
 		expect(listProjectsMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps a project opened by link listed after the list, which reads only its first page, is read again", async () => {
+		forgetLinkedCloudProjects();
+		listProjectsMock.mockResolvedValue({ items: [cloudProject("cp-1", "known")], page: { hasMore: true } });
+		const { queryClient, Wrapper } = clientWrapper();
+		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper: Wrapper });
+		await waitFor(() => expect(result.current.data?.some((workspace) => workspace.id === "cp-1")).toBe(true));
+
+		retainLinkedCloudProject(queryClient, "https://cp.example.com", "org-1", cloudProject("cp-far", "page-two"));
+		await waitFor(() => expect(result.current.data?.some((workspace) => workspace.id === "cp-far")).toBe(true));
+		await queryClient.refetchQueries({ queryKey: cloudProjectsQueryKey });
+		const listed = queryClient.getQueryData<Array<{ id: string }>>([...cloudProjectsQueryKey, "https://cp.example.com", "org-1"]);
+		expect(listed?.map((project) => project.id)).toEqual(["cp-1", "cp-far"]);
+		forgetLinkedCloudProjects();
 	});
 
 	it("refetches the project list when a session lookup finds a session of an unknown project", async () => {
