@@ -18,7 +18,7 @@ export function GlobalToast() {
 	return useNotificationsRevampEnabled() ? <ToastDeck /> : <LegacyGlobalToast />;
 }
 
-/** Every app toast, in the one deck in the center panel's top-right corner. */
+/** Every app toast, in the one deck in the center panel's bottom-right corner. */
 function ToastDeck() {
 	const { t } = useTranslation();
 	const toasts = useUiStore((state) => state.globalToasts);
@@ -29,6 +29,13 @@ function ToastDeck() {
 	const { moves, shown } = useMoveStore();
 	// A move card closed with × stays closed for that move.
 	const [hiddenMoves, setHiddenMoves] = useState<ReadonlySet<string>>(() => new Set());
+	// Once that move ends, a later move of the same session shows its card again.
+	useEffect(() => {
+		setHiddenMoves((current) => {
+			const next = new Set([...current].filter((key) => moves[key]?.phase === "waiting" || moves[key]?.phase === "moving"));
+			return next.size === current.size ? current : next;
+		});
+	}, [moves]);
 	const background = Object.entries(moves).filter(([key, move]) =>
 		(move.phase === "waiting" || move.phase === "moving") && !(shown[key] > 0) && !hiddenMoves.has(key));
 

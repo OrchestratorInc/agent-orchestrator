@@ -54,7 +54,8 @@ import {
 	reconcileNotifications,
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
-import { useUiStore } from "../stores/ui-store";
+import { useUiStore, type GlobalToast as GlobalToastEntry } from "../stores/ui-store";
+import { notificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
 	allowsEveryNotification,
@@ -90,6 +91,7 @@ type NotificationCenterProps = {
 };
 
 const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
+const NO_TOASTS: GlobalToastEntry[] = [];
 // Pages of local history the panel loads on its own, per open, to fill a list
 // the preferences leave short; past that, the person asks for more.
 const AUTO_LOCAL_PAGES = 5;
@@ -373,7 +375,7 @@ export function NotificationRuntime() {
 	}, [queryClient]);
 	// A notification also shows as a toast as it arrives, unless it is the on-screen agent asking for input (the OS rule, `watched`).
 	const onArrived = useCallback((notification: NotificationDTO, watched: boolean) => {
-		if (watched) return;
+		if (watched || !notificationsRevampEnabled(useUiStore.getState())) return;
 		const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId);
 		showNotificationToast({ ...notification, provider }, () => openFromToastRef.current(notification), () => readLocalFromToast(notification.id));
 	}, [queryClient, readLocalFromToast]);
@@ -494,7 +496,7 @@ export function NotificationRuntime() {
 	// session opened, the bell opened, the daemon resolved it, another window
 	// read it) or cleared, the card leaves the deck. A row the unread lists
 	// showed as unread and no longer list has been read or cleared too.
-	const toasts = useUiStore((state) => state.globalToasts);
+	const toasts = useUiStore((state) => (notificationsRevampEnabled(state) ? state.globalToasts : NO_TOASTS));
 	const toastsSeenUnread = useRef(new Set<string>());
 	useEffect(() => {
 		const unreadByKey = new Map<string, boolean>();

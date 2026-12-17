@@ -145,7 +145,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 					// The click that ends a drag is a swipe, not a request to open.
 					const press = pressRef.current;
 					if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return;
-					if ((event.target as Element).closest("[data-toast-close], [data-toast-expand]")) return;
+					if ((event.target as Element).closest("[data-toast-close], [data-toast-action], [data-toast-expand]")) return;
 					event.preventDefault();
 					event.stopPropagation();
 					setExpanded(true);

@@ -43,6 +43,7 @@ import { NotificationRuntime } from "./NotificationCenter";
 import { markAllCachedNotificationsRead, unreadNotificationsQueryKey } from "../lib/notifications";
 import { showNotificationToast } from "../lib/notification-toast";
 import { useUiStore } from "../stores/ui-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 
 const row = (id: string) => ({
 	id, sessionId: "s-1", projectId: "proj", type: "needs_input", status: "unread", title: `${id} needs your input`, body: "",
@@ -56,6 +57,7 @@ function mount() {
 	}
 	vi.stubGlobal("EventSource", EventSourceStub);
 	useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = render(<QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>);
 	return { queryClient, cleanup: () => { view.unmount(); queryClient.clear(); vi.unstubAllGlobals(); useUiStore.getState().clearGlobalToast(); useUiStore.setState({ developerMode: false, notificationsRevamp: false }); } };
