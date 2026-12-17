@@ -57,6 +57,7 @@ type LaunchConfig struct {
 	ProviderScopeID string
 	// PromptSuggestions: see ports.ChatStartConfig.PromptSuggestions.
 	PromptSuggestions bool
+	RequireHistory    bool
 	// ProviderConversationID carries the stored native conversation on resume so
 	// a binding can migrate provider-side history into a fresh process home.
 	// Empty on first start.
@@ -826,6 +827,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		ProviderConversationID: cfg.ProviderConversationID,
 		SkillSessionID:         ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 		PromptSuggestions:      cfg.PromptSuggestions,
+		RequireHistory:         cfg.RequireHistory,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)

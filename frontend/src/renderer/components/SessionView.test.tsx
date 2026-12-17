@@ -3936,7 +3936,7 @@ describe("SessionView", () => {
 		render(<SessionView sessionId="sess-1" />);
 		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
 		expect(screen.getByTestId("terminal-center")).toHaveAttribute("data-agent-input-disabled", "false");
-		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".animate-spin")).not.toBeNull();
+		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".session-spinner")).not.toBeNull();
 	});
 
 	it("shows the full-page Cloud switch loader while the request is starting", () => {

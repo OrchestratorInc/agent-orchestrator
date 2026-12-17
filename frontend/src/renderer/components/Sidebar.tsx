@@ -199,6 +199,8 @@ import { useConnectedHosts } from "../hooks/useHostConnection";
 import { labelForHost } from "../lib/host-clients";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
+import { liftSidebarSession } from "../lib/reference-drag";
+import { splitPanesEnabled } from "../lib/split-panes";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -3422,9 +3424,13 @@ const SessionRow = memo(function SessionRow({
 					data-pane-drag-chip
 					onPointerDown={(event) => {
 						dragHandle?.onPointerDown(event);
-						// Pulled out of the sidebar's side, a local session lifts into the
-						// center or onto a composer; up and down stays the reorder.
-						if (!session.hostId && !session.cloud) liftSessionRow(event, session);
+						// Pulled out of the sidebar's side, a local session lifts: with split
+						// panes into the center, the tab strip or a composer, else onto a chat
+						// as its chip. Up and down stays the reorder.
+						if (!session.hostId && !session.cloud) {
+							if (splitPanesEnabled(useUiStore.getState())) liftSessionRow(event, session);
+							else liftSidebarSession(event, session);
+						}
 					}}
 					onMouseEnter={() => {
 						if (!canPrefetchChat || isListDraggingRef?.current) return;

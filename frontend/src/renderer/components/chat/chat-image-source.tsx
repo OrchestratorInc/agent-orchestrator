@@ -10,6 +10,7 @@ import { createContext, useContext, useMemo, useState, useSyncExternalStore, typ
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownAssetPath, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import { attachmentURL } from "./messageAttachments";
+import type { ArtifactRow } from "../../lib/artifacts";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
 
 type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded: boolean; cloud?: WorkspaceSession["cloud"] };
@@ -107,4 +108,14 @@ export function useChatArtifactLinks(path: string | undefined): { sessionId: str
 	const artifact = path === undefined ? undefined : findChatArtifact(source?.artifacts, path);
 	if (!source || !artifact) return undefined;
 	return { sessionId: source.sessionId, hostId: source.hostId, path: artifact.path };
+}
+
+/** The chat's listed artifact a card names, as the row a drag onto a chat attaches; undefined when not listed. */
+export function useChatArtifactRow(path: string | undefined): ArtifactRow | undefined {
+	const source = useContext(ChatImageSourceContext);
+	return useMemo(() => {
+		const artifact = path === undefined ? undefined : findChatArtifact(source?.artifacts, path);
+		if (!source || !artifact) return undefined;
+		return { ...artifact, sessionId: source.sessionId, sessionTitle: "", cloud: source.cloud, hostId: source.hostId };
+	}, [source, path]);
 }

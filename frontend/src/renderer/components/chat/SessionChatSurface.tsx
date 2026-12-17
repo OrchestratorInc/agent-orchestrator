@@ -497,8 +497,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const connectorsBlocked = Boolean(controllerTransitioning && !accountMoveQueues);
 	const connectorsMenu = useMemo(
-		() => connectorsOn ? (fullscreenSurface: HTMLElement | null) => <ChatConnectorsMenu fullscreenSurface={fullscreenSurface} blocked={connectorsBlocked} quickDetailsContainer={fullscreenSurface ? null : connectorsContainer} sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
-		[connectorAgent, connectorServers, connectorsBlocked, connectorsContainer, connectorsOn, hostId, offerConnectorRestart, ownSignIn, ownToggle, session.id],
+		() => connectorsOn ? (fullscreenSurface: HTMLElement | null) => <ChatConnectorsMenu fullscreenSurface={fullscreenSurface} blocked={connectorsBlocked} quickDetailsContainer={fullscreenSurface ? null : connectorsContainer} sessionId={session.id} hostId={hostId} agentId={snapshot?.harness} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
+		[connectorAgent, connectorServers, connectorsBlocked, connectorsContainer, connectorsOn, hostId, snapshot?.harness, offerConnectorRestart, ownSignIn, ownToggle, session.id],
 	);
 	const connectorDock = <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} />;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.

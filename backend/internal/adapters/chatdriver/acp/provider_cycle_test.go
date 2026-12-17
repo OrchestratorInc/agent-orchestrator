@@ -363,6 +363,10 @@ func TestACPProviderCycleCompactionGetsATurnlessRow(t *testing.T) {
 			if test.want == "" && !strings.Contains(string(last.Detail), `"tokensReclaimed":90000`) {
 				t.Fatalf("settled detail = %s, want the agent's own figures", last.Detail)
 			}
+			// Only Claude's structured updates say the compaction ran while idle.
+			if idle := strings.Contains(string(last.Detail), `"idle":true`); idle != (test.structured && test.outcome != nil) {
+				t.Fatalf("settled detail = %s, want the idle mark only where Claude reported it", last.Detail)
+			}
 		})
 	}
 }

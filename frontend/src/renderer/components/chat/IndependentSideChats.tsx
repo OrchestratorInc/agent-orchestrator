@@ -372,12 +372,11 @@ export function SideComposer({
 							shape="pill"
 							aria-label={running && !canSend ? t("sideChat.stopTurn") : t("sideChat.sendMessage")}
 							onClick={running && !canSend ? onInterrupt : undefined}
-							disabled={running && !canSend ? false : !canSend}
+							loading={sending && !running && !canSend}
+							disabled={!running && !canSend}
 						>
 							{running && !canSend ? (
 								<Square aria-hidden="true" className="size-icon-glyph fill-current" />
-							) : sending ? (
-								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							) : (
 								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							)}

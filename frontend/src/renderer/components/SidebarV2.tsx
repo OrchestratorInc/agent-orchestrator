@@ -185,7 +185,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { useSidebarViewStore, type SidebarDensity, type SidebarFolder, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
+import { recentOrchestratorProjectIds, useSidebarViewStore, type SidebarDensity, type SidebarFolder, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, FLAT_SESSION_ORDER_KEY, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
@@ -208,6 +208,8 @@ import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
+import { liftSidebarSession } from "../lib/reference-drag";
+import { splitPanesEnabled } from "../lib/split-panes";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -2761,9 +2763,9 @@ function OrchestratorStarterRow({
 /**
  * The Orchestrators list at the top of the sidebar: the project orchestrators
  * the person is working with, so a few of many projects stay one click away.
- * It starts empty; "+" picks a project, which opens its orchestrator (starting
- * one when it has none) and adds it here. Removing a row only takes it off the
- * list. The list is kept in this app only.
+ * It starts with the recently used ones; "+" picks a project, which opens its
+ * orchestrator (starting one when it has none) and adds it here. Removing a row
+ * only takes it off the list. The list is kept in this app only.
  */
 function OrchestratorsSection({
 	projects,
@@ -2778,8 +2780,10 @@ function OrchestratorsSection({
 	activeSessionId?: string;
 }) {
 	const { t } = useTranslation();
-	const projectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
+	const savedProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
+	const projectIds = useMemo(() => savedProjectIds ?? recentOrchestratorProjectIds(projects), [savedProjectIds, projects]);
 	const addOrchestrator = useSidebarViewStore((state) => state.addOrchestrator);
+	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
 	const density = useSidebarViewStore((state) => state.orchestratorDensity);
 	const sort = useSidebarViewStore((state) => state.orchestratorSort);
 	const setDensity = useSidebarViewStore((state) => state.setOrchestratorDensity);
@@ -2867,7 +2871,7 @@ function OrchestratorsSection({
 							<DropdownMenuItem
 								key={project.id}
 								onSelect={() => {
-									addOrchestrator(project.id);
+									addOrchestrator(project.id, projectIds);
 									setOpenOnMount(project.id);
 								}}
 							>
@@ -2920,7 +2924,7 @@ function OrchestratorsSection({
 					<OrchestratorStarterRow
 						detailed={density === "detailed"}
 						onCreate={() => {
-							addOrchestrator(starter.id);
+							addOrchestrator(starter.id, projectIds);
 							setOpenOnMount(starter.id);
 						}}
 						project={starter}
@@ -2933,6 +2937,7 @@ function OrchestratorsSection({
 						detailed={density === "detailed"}
 						key={project.id}
 						onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
+						onRemove={() => removeOrchestrator(project.id, projectIds)}
 						openOnMount={openOnMount === project.id}
 						project={project}
 					/>
@@ -3121,6 +3126,7 @@ function OrchestratorListRow({
 	activeSessionId,
 	openOnMount,
 	onOpened,
+	onRemove,
 }: {
 	project: WorkspaceSummary;
 	avatarUrl?: string;
@@ -3129,9 +3135,9 @@ function OrchestratorListRow({
 	activeSessionId?: string;
 	openOnMount: boolean;
 	onOpened: () => void;
+	onRemove: () => void;
 }) {
 	const { t } = useTranslation();
-	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
 	const orchestrator = newestActiveOrchestrator(project.sessions);
 	const action = useProjectOrchestratorAction({
 		projectId: project.id,
@@ -3268,7 +3274,7 @@ function OrchestratorListRow({
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-40">
-							<DropdownMenuItem onSelect={() => removeOrchestrator(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onRemove}>{t("shell.removeFromList")}</DropdownMenuItem>
 						</DropdownMenuContent>
 					</DropdownMenu>
 					)}
@@ -4821,10 +4827,14 @@ const SessionRow = memo(function SessionRow({
 							data-pane-drag-chip
 							onPointerDown={(event) => {
 								reorder?.listeners?.onPointerDown?.(event);
-								// Pulled out of the sidebar's side, a local session lifts into the
-								// center or onto a composer; up and down stays the reorder. The
-								// folder view's own drag files it instead.
-								if (!session.hostId && !session.cloud && !display.folderDrag) liftSessionRow(event, session);
+								// Pulled out of the sidebar's side, a local session lifts: with split
+								// panes into the center, the tab strip or a composer (the folder
+								// view's own drag files it instead), else onto a chat as its chip.
+								// Up and down stays the reorder.
+								if (!session.hostId && !session.cloud) {
+									if (!splitPanesEnabled(useUiStore.getState())) liftSidebarSession(event, session);
+									else if (!display.folderDrag) liftSessionRow(event, session);
+								}
 							}}
 							onMouseEnter={() => {
 								if (!canPrefetchChat) return;

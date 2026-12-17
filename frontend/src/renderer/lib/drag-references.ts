@@ -20,6 +20,14 @@ export type DragReference =
 
 let held: { key: string; reference: DragReference } | null = null;
 
+/**
+ * What the row being dragged under `key` stands for, while it is held: what a
+ * composer puts in its draft when the row is dropped on it (see ChatComposer).
+ */
+export function dragReferenceFor(key: string): DragReference | undefined {
+	return held?.key === key ? held.reference : undefined;
+}
+
 /** Whether `key` is a row lifted from outside the tab strips, not a tab. */
 export function isRowDrag(key: string): boolean {
 	return held?.key === key;
