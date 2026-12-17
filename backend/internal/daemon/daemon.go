@@ -559,6 +559,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SkillSharingEnabled: settingsSvc.SkillSharingEnabled,
 		ReconcileOutputType: lcStack.LCM.ReconcileSessionOutputType,
 		HibernationEnabled:  settingsSvc.ChatHibernationEnabled,
+		OrchestratorsCannotEdit: func(ctx context.Context) bool {
+			return settingsSvc.OrchestratorMode(ctx) == domain.OrchestratorModeV2
+		},
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},
@@ -1063,7 +1066,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
 		Logger:   log,
 	})
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc})
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode})
 	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
@@ -1591,6 +1594,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
+		OrchestratorMode:   settingsSvc.OrchestratorMode,
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,

@@ -226,9 +226,12 @@ type conversation struct {
 	// unofferedModel is the optional model the session was opened on but the
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
-	unofferedModel    string
-	permissionMode    ports.PermissionMode
-	permissionFor     PermissionPolicy
+	unofferedModel string
+	permissionMode ports.PermissionMode
+	permissionFor  PermissionPolicy
+	// noFileEdits refuses every edit-kind tool call, whatever the permission
+	// mode: an Orchestrator V2 orchestrator does not edit files.
+	noFileEdits       bool
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler

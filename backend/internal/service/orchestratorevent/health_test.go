@@ -75,6 +75,7 @@ func (f *flow) setActivity(id domain.SessionID, state domain.ActivityState) {
 
 func TestHealthLoopWakesOnceWhenNoWorkerIsRunning(t *testing.T) {
 	f := newFlow(t)
+	f.setDoneReports(domain.DoneReportsLog)
 	first := f.session(domain.KindWorker)
 	second := f.session(domain.KindWorker)
 	f.setActivity(second, domain.ActivityActive)
@@ -109,6 +110,7 @@ func TestHealthLoopWakesOnceWhenNoWorkerIsRunning(t *testing.T) {
 
 func TestHealthLoopIdleWakeIgnoresTimersOnOtherWorkers(t *testing.T) {
 	f := newFlow(t)
+	f.setDoneReports(domain.DoneReportsLog)
 	worker, other := f.session(domain.KindWorker), f.session(domain.KindWorker)
 	f.report(worker, domain.ReportDone, "merged")
 	f.setActivity(other, domain.ActivityIdle)

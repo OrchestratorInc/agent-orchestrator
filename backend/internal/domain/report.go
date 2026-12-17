@@ -74,7 +74,11 @@ const (
 	ReportStuck      ReportState = "stuck"
 	ReportDone       ReportState = "done"
 	// ReportWaiting says the worker's quiet spell is expected, such as CI running.
+	// Its SettlementDeadline, when set, is when the wait was expected to end (ao report --waiting --for).
 	ReportWaiting ReportState = "waiting"
+	// ReportBlocked is Orchestrator V2's one state for a worker that has a question or cannot proceed.
+	// It replaces needs_input and stuck in V2.
+	ReportBlocked ReportState = "blocked"
 	// ReportSilent is written by Orchestrator, never a worker: the worker's turn
 	// ended mid-task without a report.
 	ReportSilent ReportState = "silent"
@@ -83,11 +87,27 @@ const (
 // Valid reports whether s is a state a worker can report.
 func (s ReportState) Valid() bool {
 	switch s {
-	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportWaiting:
+	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportWaiting, ReportBlocked:
 		return true
 	default:
 		return false
 	}
+}
+
+// ReportReasonGather is the filter reason of a V2 report that wakes after the gather window.
+const ReportReasonGather = "wakes after the gather window"
+
+// Blocking reports whether s says the worker has a question or cannot proceed: V2's blocked, or V1's needs_input and stuck.
+func (s ReportState) Blocking() bool {
+	return s == ReportBlocked || s == ReportNeedsInput || s == ReportStuck
+}
+
+// WaitingUntil is when a waiting report expected its wait to end, or zero when it named no duration.
+func (r ReportRecord) WaitingUntil() time.Time {
+	if r.State != ReportWaiting {
+		return time.Time{}
+	}
+	return r.SettlementDeadline
 }
 
 // ReportOutputKind identifies a durable output reference attached to a report.
@@ -227,7 +247,7 @@ func (r ReportRecord) Validate() error {
 		if r.SettlementDeadline.IsZero() {
 			return ErrInvalidReport
 		}
-	} else if !r.SettlementDeadline.IsZero() {
+	} else if !r.SettlementDeadline.IsZero() && r.State != ReportWaiting {
 		return ErrInvalidReport
 	}
 	switch r.DeliveryState {

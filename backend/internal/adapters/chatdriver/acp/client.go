@@ -66,8 +66,11 @@ func (c *conversation) RequestPermission(
 		return c.handleQwenUserQuestion(ctx, params)
 	}
 	c.mu.Lock()
-	policy, mode := c.permissionFor, c.permissionMode
+	policy, mode, noFileEdits := c.permissionFor, c.permissionMode, c.noFileEdits
 	c.mu.Unlock()
+	if noFileEdits && pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindEdit {
+		return refuseFileEdit(params), nil
+	}
 	if policy != nil {
 		if selected, handled := policy(mode, params); handled {
 			if selected == CancelPermission {
@@ -107,6 +110,17 @@ func (c *conversation) RequestPermission(
 	return acpsdk.RequestPermissionResponse{
 		Outcome: acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(selected)),
 	}, nil
+}
+
+// refuseFileEdit rejects an edit for a session that may not edit files: once
+// when the agent offers that, otherwise by cancelling the request.
+func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermissionResponse {
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindRejectOnce {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(option.OptionId)}
+		}
+	}
+	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
 }
 
 // RequestApproval parks a provider extension on AO's durable approval flow.

@@ -138,14 +138,20 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			break
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
-		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID), cfg.V2))
+		parentID := strings.TrimSpace(cfg.ParentSessionID)
+		v2Worker := cfg.V2 && orchestratorID != "" && (parentID == "" || parentID == orchestratorID)
+		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, cfg.V2, v2Worker))
 		if orchestratorID != "" {
 			sections = append(sections, workerOrchestratorPrompt(orchestratorID))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != ""))
 		}
-		sections = append(sections, subagentsPrompt(cfg.Chat), workerContainerLabelPrompt())
+		subagents := subagentsPrompt(cfg.Chat)
+		if v2Worker {
+			subagents = v2WorkerSubagentsPrompt(cfg.Chat)
+		}
+		sections = append(sections, subagents, workerContainerLabelPrompt())
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
 			sections = append(sections, "## Project Rules\n"+rules)
 		}
@@ -518,6 +524,8 @@ type workerScope struct {
 	// reports: the worker reports to an orchestrator with ao report.
 	reports   bool
 	reportsTo string
+	// v2Reports: the worker reports to an Orchestrator V2 orchestrator, which takes done, blocked and waiting only.
+	v2Reports bool
 	// links: the app's session links resolve for this worker.
 	links bool
 	// localOnly: no remote repository, so no PR/MR, CI or remote review.
@@ -534,7 +542,7 @@ type workerScope struct {
 	projectID string
 }
 
-func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, v2 bool) string {
+func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, v2, v2Reports bool) string {
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
 	if hasOrchestrator {
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
@@ -551,6 +559,7 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 		owner:       "project",
 		reports:     true,
 		reportsTo:   reportsTo,
+		v2Reports:   v2Reports,
 		links:       true,
 		localOnly:   strings.TrimSpace(project.Repo) == "",
 		finalReport: finalReport,
@@ -572,7 +581,18 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 
 ` + s.parallelHelp),
 	}
-	if s.reports {
+	if s.reports && s.v2Reports {
+		sections = append(sections, `## Worker Reports
+
+Report to `+s.reportsTo+` only when it matters. Every report needs a state and `+"`"+`--note <text>`+"`"+`:
+
+- When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. It wakes the orchestrator. This does not end the session.
+- When you have a question, need a decision, or cannot proceed, run `+"`"+`ao report --blocked --note <text>`+"`"+`. It wakes the orchestrator.
+- When you go quiet on purpose, waiting on CI, a long build or a deploy, run `+"`"+`ao report --waiting --note <what you are waiting on>`+"`"+`, adding `+"`"+`--for <duration>`+"`"+` (such as `+"`"+`30m`+"`"+`) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
+- When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes the follow-up.
+
+There are no progress or milestone reports: keep working until you are done or blocked. Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. Put issues and other links in the note. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
+	} else if s.reports {
 		sections = append(sections, `## Worker Reports
 
 Report meaningful progress to `+s.reportsTo+`:
@@ -724,6 +744,13 @@ func subagentsPrompt(chat bool) string {
 		"After starting one the second way, finish what you can and end your turn. Do not wait, poll or sleep.\n\n" +
 		"Subagents that would edit the same files: run them one after the other, or pass " + isolate + ". " +
 		"For work that needs its own branch and pull request, start a session with " + session + "."
+}
+
+// v2WorkerSubagentsPrompt is subagentsPrompt for a V2 orchestrator's worker: only the orchestrator starts workers.
+func v2WorkerSubagentsPrompt(chat bool) string {
+	text := subagentsPrompt(chat)
+	i := strings.LastIndex(text, "For work that needs its own branch and pull request")
+	return text[:i] + "Only the orchestrator starts other workers: when work needs its own branch and pull request, say so in a --blocked report."
 }
 
 func subagentPrompt(isolated bool) string {

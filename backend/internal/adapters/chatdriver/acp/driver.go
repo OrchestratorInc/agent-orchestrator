@@ -43,17 +43,19 @@ type Launch struct {
 type LaunchConfig struct {
 	// ResolvedBinary is the executable selected by the native binding. Its
 	// setup commands must use the same installation as the ACP process.
-	ResolvedBinary  string
-	ReconnectOnly   bool
-	SessionID       domain.SessionID
-	DataDir         string
-	WorkspacePath   string
-	Env             map[string]string
-	Model           string
-	Permissions     ports.PermissionMode
-	SystemPrompt    string
-	DisableTools    bool
-	ReadOnly        bool // a review-owned session; see Config.ReadOnly
+	ResolvedBinary string
+	ReconnectOnly  bool
+	SessionID      domain.SessionID
+	DataDir        string
+	WorkspacePath  string
+	Env            map[string]string
+	Model          string
+	Permissions    ports.PermissionMode
+	SystemPrompt   string
+	DisableTools   bool
+	ReadOnly       bool // a review-owned session; see Config.ReadOnly
+	// NoFileEdits: see ports.ChatStartConfig.NoFileEdits.
+	NoFileEdits     bool
 	ProviderScopeID string
 	// PromptSuggestions: see ports.ChatStartConfig.PromptSuggestions.
 	PromptSuggestions bool
@@ -647,6 +649,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		DisableTools:      cfg.DisableTools,
 		ReadOnly:          cfg.ReadOnly,
+		NoFileEdits:       cfg.NoFileEdits,
 		ProviderScopeID:   cfg.ProviderScopeID,
 		SkillSessionID:    ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 		PromptSuggestions: cfg.PromptSuggestions,
@@ -820,6 +823,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		ReadOnly:        cfg.ReadOnly,
+		NoFileEdits:     cfg.NoFileEdits,
 		ProviderScopeID: cfg.ProviderScopeID,
 		ReconnectOnly:   cfg.ReconnectOnly,
 		// The connect below spawns a fresh process, so a resumed conversation's
@@ -1162,6 +1166,7 @@ func (d *Driver) initialize(
 	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(cfg.DataDir)
 	conv.backgroundObserved.Log = d.log
 	conv.harness = d.cfg.Harness
+	conv.noFileEdits = cfg.NoFileEdits
 	conv.suppressSessionModes = d.cfg.SuppressSessionModes
 	conv.resetsConversation = d.cfg.ResetsConversation
 	conv.steering = steeringFor(d.cfg)

@@ -29,9 +29,17 @@ type CreateInput struct {
 	Note      string
 	Message   string
 	Outputs   []domain.ReportOutput
-	// FollowUpID confirms the condition of an open watch aimed at this worker.
+	// FollowUpID names an open follow-up aimed at this worker; the report closes it.
 	FollowUpID string
+	// WaitingFor is how long a waiting report expects the wait to last; zero names no duration.
+	WaitingFor time.Duration
 }
+
+// Bounds of ao report --waiting --for.
+const (
+	MinWaitingFor = time.Minute
+	MaxWaitingFor = 24 * time.Hour
+)
 
 // ArtifactRecorder shows a reported artifact in the worker's chat thread. It
 // is best effort: it skips what it cannot show and never fails the report.
@@ -54,6 +62,7 @@ type Service struct {
 	artifacts ArtifactRecorder
 	serialize func(context.Context, func()) error
 	routine   RoutineOutputs
+	mode      func(context.Context) domain.OrchestratorMode
 }
 
 // Deps configures a Service. Artifacts is optional.
@@ -67,6 +76,8 @@ type Deps struct {
 	Serialize func(context.Context, func()) error
 	// RoutineOutputs, when set, hands a routine worker's done outputs to its orchestrator.
 	RoutineOutputs RoutineOutputs
+	// Mode is the orchestrator mode; V2 takes only done, blocked and waiting reports. Nil means V1.
+	Mode func(context.Context) domain.OrchestratorMode
 }
 
 // New constructs a report Service.
@@ -77,7 +88,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs, mode: d.Mode}
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -118,9 +129,6 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if input.SessionID == "" {
 		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT_SESSION", "Worker session id is required", nil)
 	}
-	if err := domain.ValidateRoutineReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
-		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "Report state, note, message, or outputs are invalid", nil)
-	}
 	session, ok, err := s.store.GetSession(ctx, input.SessionID)
 	if err != nil {
 		return domain.ReportRecord{}, err
@@ -141,6 +149,17 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
 	}
 
+	target, err := s.reportTarget(ctx, session)
+	if err != nil {
+		return domain.ReportRecord{}, err
+	}
+	if input, err = s.stateForMode(ctx, input, target); err != nil {
+		return domain.ReportRecord{}, err
+	}
+	if err := domain.ValidateRoutineReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
+		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "Report state, note, message, or outputs are invalid", nil)
+	}
+
 	now := s.now().UTC()
 	var availableAt time.Time
 	var settlementDeadline time.Time
@@ -148,14 +167,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	case domain.ReportDone:
 		settlementDeadline = now.Add(domain.ReportSettlementWindow)
 		availableAt = settlementDeadline
-	case domain.ReportNeedsInput, domain.ReportStuck:
+	case domain.ReportNeedsInput, domain.ReportStuck, domain.ReportBlocked:
 		availableAt = now
 	default:
 		availableAt = now.Add(domain.ReportBatchFallback)
 	}
-	target, err := s.reportTarget(ctx, session)
-	if err != nil {
-		return domain.ReportRecord{}, err
+	if input.WaitingFor > 0 {
+		settlementDeadline = now.Add(input.WaitingFor)
 	}
 	if s.routine != nil && input.State == domain.ReportDone && session.RequestedOutput == domain.RequestedOutputRoutine {
 		if orchestrator, err := s.routineOrchestrator(ctx, session); err != nil {
@@ -273,6 +291,35 @@ func (s *Service) routineOrchestrator(ctx context.Context, worker domain.Session
 	return parent.ID, nil
 }
 
+// stateForMode applies the mode's report states. V2 reports to the orchestrator are done, blocked or waiting:
+// needs_input and stuck become blocked, and free-form text and checkpoints are refused. V1 reads blocked as needs_input.
+func (s *Service) stateForMode(ctx context.Context, input CreateInput, target domain.SessionID) (CreateInput, error) {
+	v2 := target == "" && s.mode != nil && s.mode(ctx).WithDefault() == domain.OrchestratorModeV2
+	if input.WaitingFor != 0 {
+		if !v2 || input.State != domain.ReportWaiting {
+			return input, apierr.Invalid("REPORT_WAITING_FOR_INVALID", "--for goes only with --waiting, in Orchestrator V2", nil)
+		}
+		if input.WaitingFor < MinWaitingFor || input.WaitingFor > MaxWaitingFor {
+			return input, apierr.Invalid("REPORT_WAITING_FOR_INVALID", "--for must be from 1m to 24h", nil)
+		}
+	}
+	if !v2 {
+		if input.State == domain.ReportBlocked {
+			input.State = domain.ReportNeedsInput
+		}
+		return input, nil
+	}
+	switch input.State {
+	case "":
+		return input, apierr.Invalid("REPORT_STATE_REQUIRED", "Report with --done, --blocked or --waiting and --note; free-form reports are not taken", nil)
+	case domain.ReportCheckpoint:
+		return input, apierr.Invalid("REPORT_CHECKPOINT_REMOVED", "Checkpoints are not taken: keep working, and report --done when finished, --blocked when you have a question or cannot proceed, or --waiting while you wait on CI or a long job", nil)
+	case domain.ReportNeedsInput, domain.ReportStuck:
+		input.State = domain.ReportBlocked
+	}
+	return input, nil
+}
+
 func (s *Service) checkFollowUp(ctx context.Context, worker domain.SessionRecord, id string) error {
 	reader, ok := s.store.(interface {
 		GetOrchestratorFollowUp(context.Context, string) (domain.OrchestratorFollowUp, bool, error)
@@ -284,11 +331,11 @@ func (s *Service) checkFollowUp(ctx context.Context, worker domain.SessionRecord
 	if err != nil {
 		return err
 	}
-	if !found || f.ProjectID != worker.ProjectID || f.TargetSessionID != worker.ID || !f.Conditional() {
-		return apierr.Invalid("FOLLOW_UP_NOT_FOR_WORKER", "No watch with that id asked this worker to confirm a condition", nil)
+	if !found || f.ProjectID != worker.ProjectID || f.TargetSessionID != worker.ID || f.ForUser() {
+		return apierr.Invalid("FOLLOW_UP_NOT_FOR_WORKER", "No follow-up with that id is about this worker", nil)
 	}
 	if f.Status != domain.FollowUpOpen {
-		return apierr.Conflict("FOLLOW_UP_NOT_OPEN", "That watch already fired, timed out or was canceled; send the report without --follow-up", nil)
+		return apierr.Conflict("FOLLOW_UP_NOT_OPEN", "That follow-up already fired, timed out or was canceled; send the report without --follow-up", nil)
 	}
 	return nil
 }

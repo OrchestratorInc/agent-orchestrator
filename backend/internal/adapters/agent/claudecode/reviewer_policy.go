@@ -44,6 +44,10 @@ var ReviewerAllowedTools = []string{
 	"Bash(git status:*)",
 }
 
+// FileEditTools are Claude Code's tools that write files. An Orchestrator V2
+// orchestrator launches with them denied: it coordinates workers, who edit.
+var FileEditTools = []string{"Edit", "MultiEdit", "Write", "NotebookEdit"}
+
 // ReviewerDisallowedTools hard-denies the write paths as defense in depth, so a
 // misbehaving model cannot edit files or move the branch even if a future
 // allowlist entry would otherwise admit it.

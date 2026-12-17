@@ -904,3 +904,17 @@ func TestFailureOriginStack(t *testing.T) {
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/claudeacp")
 }
+
+func TestClaudeSessionMetaDeniesFileEditToolsWithoutFileEdits(t *testing.T) {
+	options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{NoFileEdits: true}), "claudeCode"), "options")
+	if !reflect.DeepEqual(options["disallowedTools"], []string{"Edit", "MultiEdit", "Write", "NotebookEdit"}) {
+		t.Fatalf("orchestrator options = %#v, want the file-edit tools denied", options)
+	}
+	if !reflect.DeepEqual(options["allowedTools"], []string{"mcp__ao__subagent_start"}) {
+		t.Fatalf("orchestrator lost its allowed tools: %#v", options)
+	}
+	worker := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{}), "claudeCode"), "options")
+	if _, denied := worker["disallowedTools"]; denied {
+		t.Fatalf("worker options = %#v, want no denied tools", worker)
+	}
+}

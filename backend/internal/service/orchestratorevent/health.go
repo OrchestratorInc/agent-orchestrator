@@ -348,20 +348,27 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 			errs = append(errs, err)
 			continue
 		}
+		mode := domain.SilentWorkersLog
+		if project, found := t.project(rec.ProjectID); found {
+			mode = project.Config.SilentWorkers.WithDefault()
+		}
 		if found && !latest.CreatedAt.Before(turn.StartedAt) {
 			// A silent report the filter never decided on failed to filter: replay it.
 			if latest.State == domain.ReportSilent && latest.DeliveryState == domain.ReportPending && latest.FilterDecision == "" {
 				if err := h.handleReport(ctx, latest); err != nil {
 					errs = append(errs, errors.Errorf("worker %s silent stop: %w", rec.ID, err))
 				}
+				continue
+			}
+			// A wait that named its length and is still quiet past it gets one note.
+			if until := latest.WaitingUntil(); mode != domain.SilentWorkersOff && !until.IsZero() && !t.now.Before(until) {
+				if err := h.reportOverdueWait(ctx, rec, latest, t.now); err != nil {
+					errs = append(errs, errors.Errorf("worker %s overdue wait: %w", rec.ID, err))
+				}
 			}
 			continue
 		}
-		mode := domain.SilentWorkersLog
-		if project, found := t.project(rec.ProjectID); found {
-			mode = project.Config.SilentWorkers.WithDefault()
-		}
-		if mode == domain.SilentWorkersOff {
+		if mode == domain.SilentWorkersOff || sameIdleStretch(rec, latest, found) {
 			continue
 		}
 		if err := h.reportSilentStop(ctx, rec, turn, t.now); err != nil {
@@ -369,6 +376,34 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// sameIdleStretch reports a worker whose latest report is already a silent note, with no user message since:
+// it is still in the idle stretch that note covers, so a later turn ending without a report writes no new one.
+// The stretch ends when the worker reports or the user writes to it.
+func sameIdleStretch(rec domain.SessionRecord, latest domain.ReportRecord, found bool) bool {
+	if !found || latest.State != domain.ReportSilent {
+		return false
+	}
+	prompt := rec.Metadata.LatestUserPromptAt
+	return prompt.IsZero() || !prompt.After(latest.CreatedAt)
+}
+
+// reportOverdueWait notes a worker still quiet after the time its waiting report named, once per wait.
+func (h *HealthLoop) reportOverdueWait(ctx context.Context, rec domain.SessionRecord, waiting domain.ReportRecord, now time.Time) error {
+	note := "Said it was waiting"
+	if text := strings.TrimSpace(waiting.Note); text != "" {
+		note += " on " + strings.TrimSuffix(text, ".")
+	}
+	note += " for about " + shortDuration(waiting.WaitingUntil().Sub(waiting.CreatedAt)) + "; still quiet " + shortDuration(now.Sub(waiting.WaitingUntil())) + " past that."
+	created, err := h.store.CreateReport(ctx, domain.ReportRecord{
+		ID: "rpt_" + uuid.NewString(), SessionID: rec.ID, ProjectID: rec.ProjectID, State: domain.ReportSilent,
+		Note: note, CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now.Add(RideAlongLimit + time.Hour), RepeatCount: 1,
+	})
+	if err != nil {
+		return err
+	}
+	return h.handleReport(ctx, created)
 }
 
 func (h *HealthLoop) stoppedSilently(rec domain.SessionRecord, turn domain.WorkerTurn, orchestrated map[domain.ProjectID]bool, now time.Time) bool {
