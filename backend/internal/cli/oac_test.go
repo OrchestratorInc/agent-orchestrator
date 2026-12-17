@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/aoagents/agent-orchestrator/backend/pkg/oacfile"
 )
 
@@ -649,5 +651,50 @@ func TestMergeKeepsTheFileWhenItIsEmpty(t *testing.T) {
 	}
 	if _, _, err := mergeOACFile([]byte("- a\n- b\n"), []byte(oacExported), nil); err == nil {
 		t.Fatal("a list is not an orchestrator file")
+	}
+}
+
+func TestMergeReplacesAnAliasedResourceWithoutTouchingItsAnchor(t *testing.T) {
+	existing := `apiVersion: ao/v1
+kind: Setup
+metadata:
+  name: platform
+x-base: &base
+  image: old
+computers:
+  qa-box: *base
+  other: *base
+`
+	check := func(merged []byte) map[string]any {
+		t.Helper()
+		var doc map[string]any
+		if err := yaml.Unmarshal(merged, &doc); err != nil {
+			t.Fatalf("merged file does not parse: %v\n%s", err, merged)
+		}
+		if strings.Count(string(merged), "qa-box:") != 1 {
+			t.Fatalf("qa-box is written more than once:\n%s", merged)
+		}
+		if base := doc["x-base"].(map[string]any); base["image"] != "old" || base["adopt"] != nil {
+			t.Fatalf("the anchor changed: %v\n%s", base, merged)
+		}
+		if other := doc["computers"].(map[string]any)["other"].(map[string]any); other["image"] != "old" || other["adopt"] != nil {
+			t.Fatalf("another alias changed: %v", other)
+		}
+		return doc["computers"].(map[string]any)["qa-box"].(map[string]any)
+	}
+	addr := oacfile.Address{Type: oacfile.TypeComputer, Name: "qa-box"}
+	merged, _, err := mergeOACFile([]byte(existing), []byte(oacExported), &addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qa := check(merged); qa["adopt"] != true || qa["image"] != "old" {
+		t.Fatalf("adopt into an alias = %v", qa)
+	}
+	merged, _, err = mergeOACFile([]byte(existing), []byte(oacExported), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qa := check(merged); qa["image"] != "api-dev" || qa["max_sessions"] != 3 {
+		t.Fatalf("export into an alias = %v", qa)
 	}
 }

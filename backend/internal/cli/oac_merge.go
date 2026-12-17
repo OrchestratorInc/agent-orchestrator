@@ -52,13 +52,24 @@ func mergeOACFile(existing, exported []byte, adopt *oacfile.Address) ([]byte, []
 				continue
 			}
 			dstSection := ensureMappingKey(dstRoot, name)
-			if old := mappingValue(dstSection, key.Value); old != nil && old.Kind == yaml.MappingNode {
+			at := mappingIndex(dstSection, key.Value)
+			if at >= 0 && dstSection.Content[at].Kind == yaml.AliasNode {
+				// The entry gets its own copy, so the anchor and its other aliases stay as they are.
+				dstSection.Content[at] = unaliasedCopy(dstSection.Content[at])
+			}
+			switch {
+			case at >= 0 && dstSection.Content[at].Kind == yaml.MappingNode:
 				if adopt != nil {
-					setMappingScalar(old, "adopt", "true", "!!bool")
+					setMappingScalar(dstSection.Content[at], "adopt", "true", "!!bool")
 				} else {
-					replaceKeepingExtensions(old, value)
+					replaceKeepingExtensions(dstSection.Content[at], value)
 				}
-			} else {
+			case at >= 0:
+				if adopt != nil {
+					setMappingScalar(value, "adopt", "true", "!!bool")
+				}
+				dstSection.Content[at] = value
+			default:
 				if adopt != nil {
 					setMappingScalar(value, "adopt", "true", "!!bool")
 				}
@@ -102,6 +113,40 @@ func mappingValue(m *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+// mappingIndex is the index of key's value in m's content, or -1.
+func mappingIndex(m *yaml.Node, key string) int {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return -1
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+// unaliasedCopy is a deep copy of what alias points at, without its anchor.
+func unaliasedCopy(alias *yaml.Node) *yaml.Node {
+	target := alias
+	for target.Kind == yaml.AliasNode && target.Alias != nil {
+		target = target.Alias
+	}
+	out := deepCopyNode(target)
+	out.Anchor = ""
+	out.LineComment = alias.LineComment
+	return out
+}
+
+func deepCopyNode(n *yaml.Node) *yaml.Node {
+	out := *n
+	out.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		out.Content[i] = deepCopyNode(child)
+	}
+	return &out
 }
 
 func ensureMappingKey(m *yaml.Node, key string) *yaml.Node {
