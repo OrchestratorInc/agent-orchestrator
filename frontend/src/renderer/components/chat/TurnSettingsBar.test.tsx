@@ -2198,6 +2198,23 @@ describe("composer add menu", () => {
 	});
 });
 
+describe("Don't Ask's mark", () => {
+	it("draws Don't Ask with its own shield, and Manual with the hand", async () => {
+		const user = userEvent.setup();
+		const modes: ChatConfigOption[] = [{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "dontAsk", choices: [
+			{ value: "default", name: "Manual", permissionMode: "default" },
+			{ value: "dontAsk", name: "Don't Ask" },
+		] }];
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{}} configOptions={modes}
+			onChangeConfigOption={vi.fn()} agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />);
+		const trigger = screen.getByRole("button", { name: "Mode" });
+		expect(trigger.querySelector(".icon-shield-x")).not.toBeNull();
+		await user.click(trigger);
+		expect(screen.getByRole("menuitemradio", { name: /Don't Ask/ }).querySelector(".icon-shield-x")).not.toBeNull();
+		expect(screen.getByRole("menuitemradio", { name: /Manual/ }).querySelector(".icon-hand")).not.toBeNull();
+	});
+});
+
 // agy acp has no mode that never asks, so AO runs its auto tiers in accept-edits,
 // and the daemon adds an Auto-approve choice that sets AO's approval.
 describe("agy acp approval under AO's auto tiers", () => {

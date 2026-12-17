@@ -1,0 +1,301 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
+import type { components } from "../../../api/schema";
+import { type Bot, botRepoInputs, useBots, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
+import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
+import { cloudProjectsQueryKey, toWorkspaceSession, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { sameRepository } from "../../lib/cloud-project-repos";
+import { clientForSessionHost } from "../../lib/host-clients";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+
+/**
+ * What the bot screens (chat, setup questions, panel, repo tray) show and
+ * change, whatever is behind them: a standalone bot, or a project that
+ * Orchestrator V2 shows as its orchestrator. Each screen reads the bot from
+ * its props and changes it only through these operations.
+ */
+
+/** One of the bot's repos. */
+export type BotViewRepo = { id: string; name: string; path: string; defaultBranch?: string; addedAt?: string };
+
+/** The bot as the screens draw it. */
+export type BotView = {
+	/** Stable key: the bot's id, or the project's for a project's orchestrator. */
+	id: string;
+	name: string;
+	/** Look token: a palette colour, optionally ".character". */
+	color: string;
+	createdAt?: string;
+	homeSessionId?: string;
+	repos: BotViewRepo[];
+	/** Set for a project's orchestrator, whose panel shows and edits it. */
+	objective?: string;
+	/** A project's orchestrator rather than a standalone bot, so it is named one. */
+	orchestrator?: boolean;
+};
+
+/** A repo any bot or project worked in, for the setup's suggestions. */
+export type BotRecentRepo = { path: string; name: string; addedAt?: string };
+
+export type BotOps = {
+	/**
+	 * Saves the bot's whole repo list, by path; paths not yet its repos are
+	 * added. A path is a folder on the bot's machine, or for a cloud
+	 * orchestrator (repoKind "github") a GitHub repository's URL.
+	 */
+	saveRepos: (paths: string[]) => Promise<unknown>;
+	/**
+	 * What a repo is: a folder on the bot's machine (the default), or a GitHub
+	 * repository the organization's GitHub App grants, for an orchestrator in
+	 * Orchestrator Cloud (cloudOrgId). The repo screens offer their sources by it.
+	 */
+	repoKind?: "folder" | "github";
+	cloudOrgId?: string;
+	/**
+	 * The self-hosted machine the bot runs on, when not this one: its repos are
+	 * folders there, so they are picked from that machine's folders and checked
+	 * by its daemon, and this machine's folders are never offered.
+	 */
+	host?: { id: string; label: string };
+	savingRepos: boolean;
+	reposError: unknown;
+	/** Renames the bot or changes its look. */
+	update: (patch: { name?: string; color?: string }) => void;
+	updating: boolean;
+	updateError: unknown;
+	/** Present when the bot has an objective to edit (a project's orchestrator). */
+	setObjective?: (objective: string) => void;
+	/** Repos the user has worked in, newest first, for the setup's suggestions. */
+	recentRepos: BotRecentRepo[];
+	/** The sessions the bot started, newest first. */
+	sessions: { data?: WorkspaceSession[]; isLoading: boolean; failed: boolean };
+	/** A project orchestrator's routines, with their next and last runs. */
+	routines?: {
+		data?: ProjectRoutine[];
+		failed: boolean;
+		/** Pauses or resumes one routine; absent where routines can't be changed from here. */
+		setPaused?: (routineId: string, paused: boolean) => void;
+		/** The routine whose pause is being saved. */
+		pausing?: string;
+	};
+};
+
+/** A routine as the panel shows it. */
+export type ProjectRoutine = components["schemas"]["RoutineResponse"];
+
+/** How often the panel re-reads routines, so a routine the orchestrator just set up appears and its last run stays current. */
+export const PROJECT_ROUTINES_REFRESH_MS = 30_000;
+
+const BotOpsContext = createContext<BotOps | null>(null);
+
+/** The operations of the bot the screen shows. */
+export function useBotOps(): BotOps {
+	const ops = useContext(BotOpsContext);
+	if (!ops) throw new AoError("BOT_OPS_PROVIDER_MISSING", "useBotOps needs a BotOpsProvider");
+	return ops;
+}
+
+/** The bot's operations, or null outside a bot's screen. */
+export function useOptionalBotOps(): BotOps | null {
+	return useContext(BotOpsContext);
+}
+
+export function BotOpsProvider({ ops, children }: { ops: BotOps; children: ReactNode }) {
+	return <BotOpsContext.Provider value={ops}>{children}</BotOpsContext.Provider>;
+}
+
+/** A standalone bot as the screens draw it. */
+export function standaloneBotView(bot: Bot): BotView {
+	return {
+		id: bot.id,
+		name: bot.name,
+		color: bot.color,
+		createdAt: bot.createdAt,
+		homeSessionId: bot.homeSessionId,
+		repos: bot.repos.map((repo) => ({ id: repo.id, name: repo.name, path: repo.path, defaultBranch: repo.defaultBranch, addedAt: repo.addedAt })),
+	};
+}
+
+/** A standalone bot's operations, through the bots API. */
+export function useStandaloneBotOps(bot: Bot): BotOps {
+	const replace = useReplaceBotRepos();
+	const update = useUpdateBot();
+	const bots = useBots();
+	const sessionsQuery = useBotSessions(bot.id, bot.homeSessionId);
+	return useMemo(() => ({
+		saveRepos: (paths: string[]) => replace.mutateAsync({
+			botId: bot.id,
+			repos: paths.map((path) => botRepoInputs(bot.repos).find((repo) => repo.path === path) ?? { path }),
+		}),
+		savingRepos: replace.isPending,
+		reposError: replace.error,
+		update: (patch) => update.mutate({ botId: bot.id, ...patch }),
+		updating: update.isPending,
+		updateError: update.error,
+		recentRepos: (bots.data ?? []).flatMap((other) => other.repos.map((repo) => ({ path: repo.path, name: repo.name, addedAt: repo.addedAt }))),
+		sessions: {
+			data: sessionsQuery.data?.map((session) => toWorkspaceSession(session, { id: STANDALONE_WORKSPACE_ID, name: "" })),
+			isLoading: sessionsQuery.isLoading,
+			// A retry of a failed first read goes back to pending; still failed until a list arrives.
+			failed: sessionsQuery.isError || (sessionsQuery.data === undefined && sessionsQuery.errorUpdateCount > 0),
+		},
+	}), [bot, bots.data, replace, sessionsQuery.data, sessionsQuery.errorUpdateCount, sessionsQuery.isError, sessionsQuery.isLoading, update]);
+}
+
+/** Provides a standalone bot's operations to the screens under it. */
+export function StandaloneBotOpsProvider({ bot, children }: { bot: Bot; children: ReactNode }) {
+	const ops = useStandaloneBotOps(bot);
+	return <BotOpsProvider ops={ops}>{children}</BotOpsProvider>;
+}
+
+/** A project's orchestrator as the bot screens draw it. */
+export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[], homeSessionId?: string): BotView {
+	return {
+		id: workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id,
+		name: bot.name,
+		color: bot.color,
+		// A project's orchestrator starts with its chat, so its chat's time opens the thread.
+		createdAt: workspace.sessions.find((session) => session.id === homeSessionId)?.createdAt,
+		homeSessionId,
+		objective: bot.objective ?? "",
+		orchestrator: true,
+		repos: repos.map((repo) => ({
+			id: repo.name,
+			name: repo.name,
+			path: repo.sourcePath || repo.relativePath,
+		})),
+	};
+}
+
+/**
+ * A project's orchestrator's operations: its look, name and objective through
+ * PATCH /projects/{id}/identity, its repos through /projects/{id}/repos, and its
+ * sessions from the project. On its daemon (target.hostId) or in Orchestrator
+ * Cloud (target.cloudOrgId), with the same operations.
+ */
+export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string): BotOps {
+	const projectId = workspace.id;
+	const hostId = target.hostId;
+	const cloudOrgId = target.cloudOrgId;
+	const queryClient = useQueryClient();
+	const setBot = useSetOrchestratorIdentity(projectId, target);
+	const repos = useProjectRepos(projectId, target);
+	const { client: cloudClient } = useCloudCp(Boolean(cloudOrgId));
+	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
+	const routines = useQuery({
+		queryKey: ["project-routines", hostId ?? "local", projectId],
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/routines", { params: { path: { id: projectId } } });
+			if (error) throw error;
+			return data.routines ?? [];
+		},
+		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
+		retry: false,
+		enabled: !cloudOrgId,
+	});
+	const routinesKey = ["project-routines", hostId ?? "local", projectId];
+	const pauseRoutine = useMutation({
+		mutationFn: async ({ routineId, paused }: { routineId: string; paused: boolean }) => {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/routines/{routineId}/pause", {
+				params: { path: { id: projectId, routineId } },
+				body: { paused },
+			});
+			if (error) throw error;
+		},
+		// The switch moves at once; a refused change puts it back.
+		onMutate: async ({ routineId, paused }) => {
+			await queryClient.cancelQueries({ queryKey: routinesKey });
+			const before = queryClient.getQueryData<ProjectRoutine[]>(routinesKey);
+			queryClient.setQueryData<ProjectRoutine[]>(routinesKey, (list) => list?.map((r) => (r.id === routineId ? { ...r, paused } : r)));
+			return { before };
+		},
+		onError: (_error, _vars, context) => {
+			if (context?.before) queryClient.setQueryData(routinesKey, context.before);
+		},
+		onSettled: () => queryClient.invalidateQueries({ queryKey: routinesKey }),
+	});
+	const save = useMutation({
+		mutationFn: async (paths: string[]) => {
+			if (cloudOrgId) {
+				const current = repos.data ?? [];
+				const sourceOf = (repo: ProjectRepo) => repo.sourcePath || repo.repo;
+				try {
+					// Added first, then removed: a repo that replaces the main one
+					// joins before the main one leaves, so the project is never empty
+					// on the way.
+					let grants = granted.data ?? (await granted.refetch()).data ?? [];
+					for (const url of paths) {
+						if (current.some((repo) => sameRepository(sourceOf(repo), url))) continue;
+						let grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+						if (!grant) {
+							// A repository made a moment ago (an uploaded folder) is not in the list this render holds: read it again.
+							grants = (await granted.refetch()).data ?? [];
+							grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+						}
+						if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
+						await cloudClient.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+					}
+					for (const repo of current) {
+						if (paths.some((url) => sameRepository(sourceOf(repo), url))) continue;
+						await cloudClient.removeProjectRepository(cloudOrgId, projectId, repo.name);
+					}
+				} finally {
+					await Promise.all([
+						queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
+						queryClient.invalidateQueries({ queryKey: projectReposQueryKey(projectId, target) }),
+					]);
+				}
+				return;
+			}
+			const client = clientForSessionHost(hostId);
+			const current = repos.data ?? [];
+			const sourceOf = (repo: ProjectRepo) => repo.sourcePath || repo.relativePath;
+			try {
+				for (const path of paths) {
+					if (current.some((repo) => sourceOf(repo) === path)) continue;
+					const { error } = await client.POST("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } }, body: { path } });
+					if (error) throw error;
+				}
+				// Only repos added to the project can leave it; a scanned one is its folder's own.
+				for (const repo of current) {
+					if (paths.includes(sourceOf(repo)) || repo.origin !== "added") continue;
+					const { error } = await client.DELETE("/api/v1/projects/{id}/repos/{name}", { params: { path: { id: projectId, name: repo.name } } });
+					if (error) throw error;
+				}
+			} finally {
+				await Promise.all([
+					queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
+					queryClient.invalidateQueries({ queryKey: projectReposQueryKey(projectId, target) }),
+				]);
+			}
+		},
+	});
+	return useMemo(() => {
+		const sessions = workspace.sessions
+			.filter((session) => session.id !== homeSessionId && session.kind !== "orchestrator" && session.isTerminated !== true)
+			.sort((a, b) => Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""));
+		return {
+			saveRepos: (paths: string[]) => save.mutateAsync(paths),
+			...(cloudOrgId ? { repoKind: "github" as const, cloudOrgId } : {}),
+			...(hostId ? { host: { id: hostId, label: hostLabel || hostId } } : {}),
+			savingRepos: save.isPending,
+			reposError: save.error,
+			update: (patch) => setBot.mutate(patch),
+			updating: setBot.isPending,
+			updateError: setBot.error,
+			setObjective: (objective: string) => setBot.mutate({ objective }),
+			// The setup also offers every local project's folder (BotSetup reads them).
+			recentRepos: [],
+			sessions: { data: sessions, isLoading: false, failed: false },
+			routines: {
+				data: routines.data,
+				failed: routines.isError,
+				setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }),
+				pausing: pauseRoutine.isPending ? pauseRoutine.variables?.routineId : undefined,
+			},
+		};
+	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, routines.data, routines.isError, save, setBot, workspace.sessions]);
+}

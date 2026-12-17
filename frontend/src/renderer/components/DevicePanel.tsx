@@ -11,12 +11,16 @@ import { apiClient, getApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWorkspaceSession } from "../hooks/useWorkspaceQuery";
 import { playH264, playMjpeg } from "../lib/device-stream";
-import { deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type TouchPhase } from "../lib/device-input";
+import { deviceHubUrl, deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type TouchPhase } from "../lib/device-input";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DeviceFrame, deviceFrameKind } from "./DeviceFrame";
+import { chromeForScreen, deviceChromeRoutes } from "../lib/device-chrome";
+import { useDeviceChrome } from "../hooks/useDeviceChrome";
+import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
+import { EmptyState } from "./EmptyState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { useDocumentVisible } from "../lib/document-visibility";
@@ -144,6 +148,18 @@ function useSessionDevicesQuery<T>(sessionId: string, enabled: boolean, watching
  * with `ao device open`; the lease poll picks it up.
  */
 export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessionId: string }) {
+	// Above the views: a device opened mid-scan (by an agent) swaps the picker
+	// for the live device, and the pairing must not end with it.
+	const [pairing, setPairing] = useState(false);
+	return (
+		<>
+			<DevicePanelViews isActive={isActive} onPair={() => setPairing(true)} sessionId={sessionId} />
+			{pairing ? <DevicePairDialog onClose={() => setPairing(false)} /> : null}
+		</>
+	);
+}
+
+function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; onPair: () => void; sessionId: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	// On screen, not just the selected tab: a minimized or covered window, or
@@ -168,6 +184,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	const shown = (picked?.newestKey === newestKey ? leases.find((l) => l.device.platform === picked.platform) : undefined) ?? newest;
 	// The other platform's picker, opened from the live device's menu.
 	const [adding, setAdding] = useState<DevicePlatform>();
+	const [addingGuide, setAddingGuide] = useState(false);
 	// Where the user is in the tab: choosing a platform, its devices, or its setup guide.
 	const [view, setView] = useState<DeviceView>({ kind: "choose" });
 	// Nothing can run yet, so there are no tools to install: Set up (or Retry
@@ -260,11 +277,20 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	const supportOff = status.data !== undefined && (!status.data.enabled || status.data.state === "off");
 	// Adding the other platform's device: its picker, with Back to the live one.
 	if (adding && shown && status.data?.state === "ready") {
+		const platform = status.data.platforms.find((p) => p.platform === adding);
+		if (addingGuide && platform && !platform.available) {
+			return <PlatformGuide checking={checking} onBack={() => setAddingGuide(false)} onCheck={check} platform={platform} />;
+		}
 		return (
 			<DevicePicker
 				error={open.error?.message}
-				onBack={() => setAdding(undefined)}
+				onBack={() => {
+					setAdding(undefined);
+					setAddingGuide(false);
+				}}
 				onOpen={(device) => open.mutate(device)}
+				onPair={onPair}
+				onSetup={platform?.available === false ? () => setAddingGuide(true) : undefined}
 				opening={open.isPending ? open.variables?.id : undefined}
 				platform={adding}
 				sessionId={sessionId}
@@ -277,7 +303,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 		const platform = live.device.platform;
 		const problem = startProblem?.platform === platform ? startProblem : undefined;
 		// The platform the session could add a device of: runnable here and not held yet.
-		const addable = status.data?.state === "ready" ? status.data.platforms.find((p) => p.available && !leases.some((l) => l.device.platform === p.platform))?.platform : undefined;
+		const addable = status.data?.state === "ready" ? status.data.platforms.find((p) => (p.available || p.phones) && !leases.some((l) => l.device.platform === p.platform))?.platform : undefined;
 		return (
 			<DeviceLive
 				addable={addable}
@@ -307,7 +333,8 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 		);
 	}
 	const current = status.data;
-	const canRun = current.platforms.some((platform) => platform.available);
+	// Only adb, no emulator tools: connected phones still open.
+	const canRun = current.platforms.some((platform) => platform.available || platform.phones);
 	const platformOf = (key: DevicePlatform) => current.platforms.find((platform) => platform.platform === key);
 
 	// Setting up a platform this machine lacks (Xcode, the Android SDK) is a
@@ -324,6 +351,8 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 				error={open.error?.message}
 				onBack={() => setView({ kind: "choose" })}
 				onOpen={(device) => open.mutate(device)}
+				onPair={onPair}
+				onSetup={platformOf(view.platform)?.available === false ? () => setView({ kind: "guide", platform: view.platform }) : undefined}
 				opening={open.isPending ? open.variables?.id : undefined}
 				platform={view.platform}
 				sessionId={sessionId}
@@ -337,7 +366,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 		return (
 			<PlatformChooser
 				onChoose={(platform) => {
-					if (!platform.available) return setView({ kind: "guide", platform: platform.platform });
+					if (!platform.available && !platform.phones) return setView({ kind: "guide", platform: platform.platform });
 					setView({ kind: "devices", platform: platform.platform });
 					// Ready after a guide but before the tools exist: set them up now,
 					// then land on this platform's devices.
@@ -547,6 +576,8 @@ function DevicePicker({
 	error,
 	onBack,
 	onOpen,
+	onPair,
+	onSetup,
 	opening,
 	platform,
 	sessionId,
@@ -555,6 +586,9 @@ function DevicePicker({
 	error?: string;
 	onBack: () => void;
 	onOpen: (device: DeviceSummary) => void;
+	onPair: () => void;
+	/** Set when only connected phones can open here: the emulator setup guide. */
+	onSetup?: () => void;
 	opening?: string;
 	platform: DevicePlatform;
 	sessionId: string;
@@ -565,48 +599,103 @@ function DevicePicker({
 	const devices = status.devices
 		.filter((device) => device.platform === platform)
 		.sort((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
+	const phones = devices.filter((device) => device.physical);
+	const virtual = devices.filter((device) => !device.physical);
 	const { name } = platformMeta[platform];
+	const phonesOnly = status.platforms.find((p) => p.platform === platform)?.available === false;
+	const rows = (list: DeviceSummary[]) => (
+		<ul className="shrink-0 divide-y divide-border overflow-hidden rounded-md bg-settings-row">
+			{list.map((device) => {
+				const owner = heldBy.get(device.id);
+				const takenByOther = owner !== undefined && owner !== sessionId;
+				const problem = phoneProblemKey(device.problem);
+				return (
+					<li className="flex min-h-9 items-center gap-2 px-3 py-1.5" key={device.id}>
+						<div className="min-w-0 flex-1">
+							<p className="truncate text-sm text-foreground">{device.name}</p>
+							<p aria-live="polite" className="truncate text-xs text-muted-foreground" title={problem ? t(problem) : undefined}>
+								{[device.version, device.wireless ? t("device.wifi") : undefined, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : problem ? t(problem) : device.booted ? t(device.physical ? "device.statusReady" : "device.running") : undefined]
+									.filter(Boolean)
+									.flatMap((part, index) => (index === 0 ? [part] : [" · ", part]))}
+							</p>
+						</div>
+						<Button
+							disabled={takenByOther || problem !== undefined || opening !== undefined}
+							onClick={() => onOpen(device)}
+							size="sm"
+							type="button"
+							variant="secondary"
+						>
+							{opening === device.id ? t("device.opening") : t("device.open")}
+						</Button>
+					</li>
+				);
+			})}
+		</ul>
+	);
 	// The same page header as the guide one step away: Back, the platform, a hint.
 	return (
 		<DevicePage back={{ label: t("device.back"), onClick: onBack }} description={t("device.pickHint")} fill title={t(name)}>
-			<div className="flex flex-col gap-3">
+			<div className={cn("flex flex-col gap-3", devices.length === 0 && platform === "ios" && !phonesOnly && !status.error ? "flex-1" : null)}>
 				{error ? <p className="text-xs text-destructive">{error}</p> : null}
 				{/* Devices that could not be listed are not an empty machine: say why. */}
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
-					status.error ? null : <PanelMessage compact>{t(platform === "ios" ? "device.noIosDevices" : "device.noAndroidDevices")}</PanelMessage>
+					status.error ? null : phonesOnly ? (
+						<PanelMessage compact>{t("device.noPhones")}</PanelMessage>
+					) : platform === "ios" ? (
+						<EmptyState className="flex-1 justify-center py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
+					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
+				) : phones.length === 0 ? (
+					rows(devices)
 				) : (
-					<ul className="shrink-0 divide-y divide-border overflow-hidden rounded-md bg-settings-row">
-						{devices.map((device) => {
-							const owner = heldBy.get(device.id);
-							const takenByOther = owner !== undefined && owner !== sessionId;
-							return (
-								<li className="flex min-h-9 items-center gap-2 px-3 py-1.5" key={device.id}>
-									<div className="min-w-0 flex-1">
-										<p className="truncate text-sm text-foreground">{device.name}</p>
-										<p className="truncate text-xs text-muted-foreground">
-											{[device.version, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : device.booted ? t("device.running") : undefined]
-												.filter(Boolean)
-												.flatMap((part, index) => (index === 0 ? [part] : [" · ", part]))}
-										</p>
-									</div>
-									<Button
-										disabled={takenByOther || opening !== undefined}
-										onClick={() => onOpen(device)}
-										size="sm"
-										type="button"
-										variant="secondary"
-									>
-										{opening === device.id ? t("device.opening") : t("device.open")}
-									</Button>
-								</li>
-							);
-						})}
-					</ul>
+					<>
+						<DeviceGroup label={t("device.connectedPhones")}>{rows(phones)}</DeviceGroup>
+						{virtual.length > 0 ? <DeviceGroup label={t("device.emulators")}>{rows(virtual)}</DeviceGroup> : null}
+					</>
 				)}
+				{platform === "android" ? (
+					<div>
+						<Button onClick={onPair} size="sm" type="button" variant="ghost">
+							{t("device.pairWifi")}
+						</Button>
+					</div>
+				) : null}
+				{onSetup ? (
+					<Button className="self-start" onClick={onSetup} size="sm" type="button" variant="secondary">
+						{t("device.setupEmulators")}
+					</Button>
+				) : null}
 			</div>
 		</DevicePage>
 	);
+}
+
+function DeviceGroup({ children, label }: { children: ReactNode; label: string }) {
+	const id = useId();
+	return (
+		<section aria-labelledby={id} className="flex flex-col gap-1.5">
+			<h3 className="px-1 text-caption text-muted-foreground" id={id}>
+				{label}
+			</h3>
+			{children}
+		</section>
+	);
+}
+
+export function phoneProblemKey(problem: DeviceSummary["problem"]) {
+	switch (problem) {
+		case "unauthorized":
+			return "device.phoneUnauthorized" as const;
+		case "offline":
+			return "device.phoneOffline" as const;
+		case "disconnected":
+			return "device.phoneDisconnected" as const;
+		case "no_permission":
+			return "device.phoneNoPermission" as const;
+		default:
+			return undefined;
+	}
 }
 
 /** "In use by <session title>", falling back to the id while the title loads. */
@@ -716,7 +805,8 @@ function DeviceLive({
 								</>
 							) : null}
 							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(false)}>{t("device.release")}</DropdownMenuItem>
-							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>
+							{/* A connected phone is its owner's to turn off. */}
+							{device.physical ? null : <DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>}
 						</DropdownMenuContent>
 					</DropdownMenu>
 				</div>
@@ -770,6 +860,16 @@ function DeviceScreen({
 	const [hasFrame, setHasFrame] = useState(false);
 	// The screen's shape, from the stream, so the frame around it fits.
 	const [screenAspect, setScreenAspect] = useState<number>();
+	// A simulator wears Xcode's own frame for its model, the one for the display
+	// it shows; anything else, or a simulator without one, the drawn frame.
+	const hubUrl = deviceHubUrl(getApiBaseUrl(), sessionId);
+	const chromes = useDeviceChrome(hubUrl, sessionId, device.id, platform === "ios" && device.physical !== true, lease.suspended === true);
+	// Art that will not load (the hub lost Xcode's files) gives way for good.
+	const [brokenArt, setBrokenArt] = useState<string>();
+	const chrome = chromes && brokenArt !== device.id ? chromeForScreen(chromes, screenAspect) : undefined;
+	// The stream waits for the frame to be known: a change between the two
+	// frames puts the screen in a new canvas, and the stream starts again in it.
+	const frameLook = chromes === undefined ? undefined : chrome ? "apple" : "drawn";
 	const [state, setState] = useState<StreamState>("connecting");
 	const socketRef = useRef<WebSocket | null>(null);
 	const screenRef = useRef<HTMLCanvasElement | null>(null);
@@ -785,9 +885,17 @@ function DeviceScreen({
 	// device or its stream connects. He waits, still, while a start is asked for
 	// and while there is no room for the device (it starts on its own once there
 	// is). Start appears only for a failure that will not clear by itself.
-	const loading = lease.starting === true || (device.booted && (!hasFrame || state !== "live"));
+	// A held phone the daemon has no word on yet (it just started and has not
+	// listed devices) is being connected to: it says a phone is unplugged once it
+	// knows.
+	const phoneConnecting = device.physical === true && !device.booted && !device.problem;
+	const loading = lease.starting === true || phoneConnecting || (device.booted && (!hasFrame || state !== "live"));
 	const waiting = !device.booted && !loading && (starting || waitingForRoom);
 	const resting = !device.booted && !loading && !waiting;
+	// A connected phone that cannot be used (unplugged, debugging not allowed)
+	// is never started from here: it says what to do on it, and streams again by
+	// itself once it can.
+	const phoneProblem = device.physical ? phoneProblemKey(device.problem) : undefined;
 	const startRef = useRef(onStart);
 	startRef.current = onStart;
 	useEffect(() => {
@@ -813,7 +921,7 @@ function DeviceScreen({
 	// Nothing loads while hidden.
 	useEffect(() => {
 		const canvas = screenRef.current;
-		if (!watching || !canvas) return;
+		if (!watching || !canvas || !frameLook) return;
 		const shown = () => {
 			setHasFrame(true);
 			if (canvas.width > 0 && canvas.height > 0) setScreenAspect(canvas.width / canvas.height);
@@ -848,7 +956,7 @@ function DeviceScreen({
 			if (timer) clearTimeout(timer);
 			setHasFrame(false);
 		};
-	}, [watching, routes.frames, routes.video]);
+	}, [watching, routes.frames, routes.video, frameLook]);
 
 	// Input socket, reconnecting while the tab is open and the device is on.
 	useEffect(() => {
@@ -928,7 +1036,11 @@ function DeviceScreen({
 				{/* The frame stays whatever the device is doing: AO starting it, asleep,
 				    or live. Starting and connecting show Ruto at work on the dark screen,
 				    never a line of text. */}
-				<DeviceFrame kind={deviceFrameKind(platform, device.name, screenAspect)} screenAspect={screenAspect}>
+				<DeviceFrame
+					apple={chrome ? { chrome, image: deviceChromeRoutes(hubUrl).image, onBroken: () => setBrokenArt(device.id) } : undefined}
+					kind={deviceFrameKind(platform, device.name, screenAspect)}
+					screenAspect={screenAspect}
+				>
 					<canvas
 						aria-label={t("device.screenAlt", { name: device.name })}
 						className={cn("block size-full touch-none select-none", (!hasFrame || !device.booted) && "invisible")}
@@ -955,12 +1067,14 @@ function DeviceScreen({
 					/>
 					{loading || waiting || resting ? (
 						<div
-							aria-label={loading && device.booted ? t(state === "reconnecting" ? "device.reconnecting" : "device.connecting") : t(waiting && waitingForRoom ? "device.waitingForRoom" : loading || waiting ? "device.waking" : asleep ? "device.asleepLive" : "device.offLive", { name: device.name })}
+							aria-label={loading && (device.booted || phoneConnecting) ? t(state === "reconnecting" ? "device.reconnecting" : "device.connecting") : phoneProblem && resting ? t(phoneProblem) : t(waiting && waitingForRoom ? "device.waitingForRoom" : loading || waiting ? "device.waking" : asleep ? "device.asleepLive" : "device.offLive", { name: device.name })}
 							className={cn("absolute inset-0 flex flex-col items-center justify-center gap-4", loading && hasFrame && device.booted ? "bg-black/60" : "bg-black")}
 							role="status"
 						>
 							<AOMascot className={cn("h-auto w-1/3 max-w-24", loading && "ao-startup-logo")} />
-							{waiting || resting ? (
+							{phoneProblem && resting ? (
+								<p className="max-w-56 px-4 text-center text-sm text-muted-foreground">{t(phoneProblem)}</p>
+							) : waiting || resting ? (
 								<div className="flex min-h-8 items-center gap-1">
 									{resting ? <Button onClick={onStart} size="sm" type="button" variant="secondary">{t("device.start")}</Button> : null}
 									{startError ? (

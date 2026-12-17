@@ -133,7 +133,7 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 		t:        t,
 		toClient: serverWrites,
 		responses: map[string]string{
-			"initialize":     `{"userAgent":"ao/test","codexHome":"/tmp/.codex"}`,
+			"initialize":     `{"userAgent":"ao/0.164.0","codexHome":"/tmp/.codex"}`,
 			"model/list":     `{"data":[{"id":"gpt-test","displayName":"GPT Test","isDefault":true}]}`,
 			"thread/start":   `{"thread":{"id":"thread-1"},"model":"gpt-test","cwd":"/tmp/ws"}`,
 			"turn/start":     `{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`,
@@ -251,13 +251,13 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 
 	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
 	var params struct {
-		Cwd                   string            `json:"cwd"`
-		ApprovalPolicy        string            `json:"approvalPolicy"`
-		Sandbox               string            `json:"sandbox"`
-		DeveloperInstructions string            `json:"developerInstructions"`
-		Model                 string            `json:"model"`
-		Config                map[string]string `json:"config"`
-		Ephemeral             bool              `json:"ephemeral"`
+		Cwd                   string         `json:"cwd"`
+		ApprovalPolicy        string         `json:"approvalPolicy"`
+		Sandbox               string         `json:"sandbox"`
+		DeveloperInstructions string         `json:"developerInstructions"`
+		Model                 string         `json:"model"`
+		Config                map[string]any `json:"config"`
+		Ephemeral             bool           `json:"ephemeral"`
 	}
 	if err := json.Unmarshal(start.Params, &params); err != nil {
 		t.Fatalf("thread/start params: %v", err)
@@ -886,11 +886,11 @@ func TestResumeReappliesWorkspaceAndStandingInstructions(t *testing.T) {
 
 	resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
 	var params struct {
-		ThreadID              string            `json:"threadId"`
-		Cwd                   string            `json:"cwd"`
-		Model                 string            `json:"model"`
-		Config                map[string]string `json:"config"`
-		DeveloperInstructions string            `json:"developerInstructions"`
+		ThreadID              string         `json:"threadId"`
+		Cwd                   string         `json:"cwd"`
+		Model                 string         `json:"model"`
+		Config                map[string]any `json:"config"`
+		DeveloperInstructions string         `json:"developerInstructions"`
 	}
 	if err := json.Unmarshal(resume.Params, &params); err != nil {
 		t.Fatalf("thread/resume params: %v", err)
@@ -902,7 +902,7 @@ func TestResumeReappliesWorkspaceAndStandingInstructions(t *testing.T) {
 		t.Fatalf("thread resume model = %q, want selected-resume-model", params.Model)
 	}
 	if params.Config["model_reasoning_effort"] != "high" {
-		t.Fatalf("thread resume effort config = %q, want high", params.Config["model_reasoning_effort"])
+		t.Fatalf("thread resume effort config = %v, want high", params.Config["model_reasoning_effort"])
 	}
 	var rawParams map[string]json.RawMessage
 	if err := json.Unmarshal(resume.Params, &rawParams); err != nil {
@@ -981,6 +981,35 @@ func TestProbeAcceptsNewerCodexVersion(t *testing.T) {
 
 	if _, err := d.Probe(context.Background()); err != nil {
 		t.Fatalf("Probe: %v", err)
+	}
+}
+
+// A reopened chat is not probed first, and a chat joining a shared app-server is
+// refused a second initialize.
+func TestAsyncCompactionIsOnOnlyWhereCodexSurvivesAFailedSummary(t *testing.T) {
+	for version, want := range map[string]bool{"0.163.0": false, "0.164.0": true} {
+		t.Run(version, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.respondTo("initialize", `{"userAgent":"agent-orchestrator/`+version+` (Mac OS 27.0.1; arm64)"}`)
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), `"features.async_compaction":true`); got != want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if fresh, err := d.initializeIfNeeded(context.Background(), joined); err != nil || fresh {
+				t.Fatalf("fresh = %v, err = %v", fresh, err)
+			}
+			if joined.asyncCompaction != want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, want)
+			}
+		})
 	}
 }
 
@@ -1887,6 +1916,24 @@ func TestReconnectMissingHostNeverLaunchesProvider(t *testing.T) {
 	}
 }
 
+func TestPooledBrowserCapabilityIsLocalToAOServer(t *testing.T) {
+	env := map[string]string{"AO_SESSION_ID": "chat"}
+	servers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "stdio", Env: env},
+		{Name: "other", Type: "stdio", Env: env},
+	}
+	c := conversation{shellEnv: map[string]string{"AO_BROWSER_CAPABILITY": "prepared"}}
+	config := c.threadConfig("", servers)["mcp_servers"].(map[string]any)
+	local := config["ao"].(map[string]any)["env"].(map[string]string)
+	other := config["other"].(map[string]any)["env"].(map[string]string)
+	if local["AO_BROWSER_CAPABILITY"] != "prepared" || local["AO_SESSION_ID"] != "chat" {
+		t.Fatal("missing browser capability or session ID")
+	}
+	if other["AO_BROWSER_CAPABILITY"] != "" || env["AO_BROWSER_CAPABILITY"] != "" {
+		t.Fatal("browser capability escaped into another server or the saved config")
+	}
+}
+
 func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	servers := []ports.ChatMCPServerConfig{{
 		Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"},
@@ -1896,7 +1943,7 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	}}
 	// Only AO's own server is pre-approved, and given time for a
 	// computer-use batch.
-	want := `{"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
+	want := `{"features.async_compaction":true,"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
 		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"env_vars":["AO_BROWSER_CAPABILITY","AO_AGENT_BROWSER_URL"],"tool_timeout_sec":210},` +
 		`"docs":{"url":"http://127.0.0.1:9/mcp"}},"model_reasoning_effort":"high"}`
 	for _, method := range []string{"thread/start", "thread/resume"} {

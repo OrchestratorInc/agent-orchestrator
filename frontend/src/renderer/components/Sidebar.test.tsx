@@ -3095,6 +3095,22 @@ describe("Sidebar", () => {
 		);
 	});
 
+	it("nests a stacked session under the session whose PR it is based on", () => {
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-top", title: "settings page", prs: [sidebarPR({ number: 8, stackParent: 7 })] },
+					{ ...session, id: "proj-1-base", title: "fix login", prs: [sidebarPR({ number: 7 })] },
+				],
+			}],
+		});
+		const rows = within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / });
+		expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Open fix login · Bottom of a PR stack", "Open settings page · Stacked on #7"]);
+		expect(screen.getByRole("button", { name: "Open settings page · Stacked on #7" })).toBeInTheDocument();
+		expect(screen.getAllByTestId("sidebar-stack-elbow")).toHaveLength(1);
+	});
+
 	it("renames a session inline by double-clicking its name", async () => {
 		const user = userEvent.setup();
 		const workspaceWithSession = { ...workspace, sessions: [session] };
@@ -4116,6 +4132,22 @@ describe("Sidebar", () => {
 		await screen.findByRole("dialog");
 
 		await user.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
+	it("closes the row's archive confirm when its backdrop is pressed", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
+
+		const row = screen.getByLabelText("Open fix login").closest<HTMLElement>("[data-session-row]")!;
+		await user.click(within(row).getByLabelText("Archive session"));
+		await screen.findByRole("dialog");
+		// Radix starts listening for presses outside the dialog a tick after it opens.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		// The portalled backdrop's press bubbles through the row's actions in the
+		// React tree; it has to reach `document`, where Radix closes the dialog.
+		fireEvent.pointerDown(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!);
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	});
 
@@ -5653,6 +5685,64 @@ describe("Sidebar pins in their home group", () => {
 		}
 	});
 
+	it("places new workers above old alerts without moving the current selection or promoting stream updates", () => {
+		const pin = worker("pin", "pin", 1, 1);
+		const question = { ...worker("ask", "question", 2), status: "needs_input" as const };
+		const alert = { ...worker("alert", "alert", 3), status: "ci_failed" as const };
+		const running = worker("busy", "busy", 4);
+		const alpha = (...rows: WorkspaceSession[]) => project("alpha", "Alpha", [pin, question, alert, ...rows]);
+		const view = mount([alpha(running)], ["alpha"]);
+		const open = screen.getByLabelText("Open busy");
+		open.focus();
+		const spawned = { ...worker("auto", "spawned", 6), createdAt: "2026-06-30T00:05:00Z" };
+		const empty = { ...session, id: "blank", title: "empty", createdAt: "2026-06-30T00:07:00Z" };
+		view.rerender([alpha(running, spawned)]);
+		expect(titlesIn("session-list-alpha")).toEqual(["pin", "spawned", "alert", "question", "busy"]);
+		view.rerender([alpha(empty, spawned, { ...running, updatedAt: "2026-06-30T00:09:00Z" })]);
+		expect(titlesIn("session-list-alpha")).toEqual(["pin", "empty", "spawned", "alert", "question", "busy"]);
+		expect(useSidebarOrderStore.getState().sessionOrders.alpha).toEqual(["pin", "blank", "auto", "alert", "ask", "busy"]);
+		expect(open).toHaveFocus();
+		expect(navigateMock).not.toHaveBeenCalled();
+
+		view.rerender([alpha(empty, spawned, worker("busy", "busy", 10))]);
+		expect(titlesIn("session-list-alpha")).toEqual(["pin", "alert", "question", "busy", "empty", "spawned"]);
+	});
+
+	it("keeps normal attention and recency when Cloud history loads after local sessions", () => {
+		const cloud = { orgId: "org-1" };
+		const local = worker("local", "local", 5);
+		const note = { ...worker("note", "old note", 1), cloud, createdAt: "2020-01-01T00:01:00Z" };
+		const question = { ...worker("ask", "question", 2), cloud, createdAt: "2020-01-01T00:02:00Z", status: "needs_input" as const };
+		const busy = { ...worker("busy", "busy", 3), cloud, createdAt: "2020-01-01T00:03:00Z" };
+		const alpha = (...rows: WorkspaceSession[]): WorkspaceSummary => ({ ...project("alpha", "Alpha", rows), kind: "cloud", cloudOrgId: cloud.orgId });
+		const view = mount([scratchpad([local]), alpha()], ["alpha"]);
+		view.rerender([scratchpad([local, note]), alpha(question, busy)]);
+		expect(titlesIn("session-list-alpha")).toEqual(["question", "busy"]);
+		expect(titlesIn(`session-list-${STANDALONE_WORKSPACE_ID}`)).toEqual(["local", "old note · Cloud"]);
+
+		const next = { ...worker("new", "new", 6), cloud, createdAt: new Date().toISOString() };
+		view.rerender([scratchpad([local, note]), alpha(question, busy, next)]);
+		expect(titlesIn("session-list-alpha")).toEqual(["new", "question", "busy"]);
+	});
+
+	it("floats a new question again after successive arrivals into an empty project", () => {
+		const view = mount([project("alpha", "Alpha", [])], ["alpha"]);
+		const first = worker("first", "first", 1);
+		const next = worker("next", "next", 2);
+		view.rerender([project("alpha", "Alpha", [first, next])]);
+		expect(titlesIn("session-list-alpha")).toEqual(["next", "first"]);
+		view.rerender([project("alpha", "Alpha", [{ ...first, status: "needs_input" }, next])]);
+		expect(titlesIn("session-list-alpha")).toEqual(["first", "next"]);
+	});
+
+	it("inserts an unselected worker ahead of a manual order without pins", () => {
+		const before = [worker("first", "first", 3), worker("second", "second", 2)];
+		const view = mount([project("alpha", "Alpha", before)], ["alpha"]);
+		act(() => dragEnds.get("sidebar-sessions-alpha")?.({ active: { id: "second" }, over: { id: "first" } }));
+		view.rerender([project("alpha", "Alpha", [...before, worker("new", "new", 4)])]);
+		expect(titlesIn("session-list-alpha")).toEqual(["new", "second", "first"]);
+	});
+
 	it("ignores a drop across the pin boundary and still commits one within the unpinned rows", () => {
 		mount([project("alpha", "Alpha", [
 			worker("a-1", "alpha recent", 8),
@@ -5718,11 +5808,21 @@ describe("Sidebar pins in their home group", () => {
 		const pins = Array.from({ length: 8 }, (_, index) => worker(`p-${index}`, `pin ${index}`, index, index));
 		const rest = Array.from({ length: 3 }, (_, index) => worker(`r-${index}`, `rest ${index}`, 30 + index));
 		const loosePins = Array.from({ length: 6 }, (_, index) => worker(`sp-${index}`, `loose pin ${index}`, index, index));
-		mount([scratchpad([...loosePins, worker("sr-0", "loose rest", 40)]), project("alpha", "Alpha", [...rest, ...pins])], ["alpha"]);
+		const groups = (added: WorkspaceSession[], loose: WorkspaceSession[]) => [
+			scratchpad([...loosePins, worker("sr-0", "loose rest", 40), ...loose]),
+			project("alpha", "Alpha", [...rest, ...pins, ...added]),
+		];
+		const view = mount(groups([], []), ["alpha"]);
 
 		expect(titlesIn("session-list-alpha")).toEqual(["pin 7", "pin 6", "pin 5", "pin 4", "pin 3", "pin 2", "pin 1", "pin 0"]);
 		expect(screen.getByRole("button", { name: "Show 3 more agents" })).toBeInTheDocument();
 		expect(titlesIn(`session-list-${STANDALONE_WORKSPACE_ID}`)).toEqual(["loose pin 5", "loose pin 4", "loose pin 3", "loose pin 2", "loose pin 1", "loose pin 0"]);
+		expect(screen.getByRole("button", { name: "Show 1 more agents" })).toBeInTheDocument();
+
+		view.rerender(groups([worker("new", "new", 50)], [worker("note", "note", 51)]));
+		expect(titlesIn("session-list-alpha").slice(7)).toEqual(["pin 0", "new"]);
+		expect(titlesIn(`session-list-${STANDALONE_WORKSPACE_ID}`).slice(5)).toEqual(["loose pin 0", "note"]);
+		expect(screen.getByRole("button", { name: "Show 3 more agents" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Show 1 more agents" })).toBeInTheDocument();
 	});
 

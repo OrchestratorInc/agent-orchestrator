@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,6 +56,9 @@ type conversation struct {
 	proc             *process
 	log              *slog.Logger
 
+	shared          bool
+	workspace       string
+	shellEnv        map[string]string
 	threadID        string
 	historyParentID string
 	// launchIndexes are the launches read back from each parent thread after a
@@ -64,9 +68,11 @@ type conversation struct {
 	providerScopeID string
 	// codexHome is the CODEX_HOME the app-server runs under, naming the Codex
 	// account its refusals belong to. Empty is the computer's own.
-	codexHome      string
-	readOnly       bool
-	disableNetwork bool
+	codexHome string
+	// asyncCompaction turns on async_compaction for the thread.
+	asyncCompaction bool
+	readOnly        bool
+	disableNetwork  bool
 	// launchMode is the permission mode the thread started or resumed with;
 	// a turn without its own approval setting runs under it.
 	launchMode ports.PermissionMode
@@ -80,10 +86,11 @@ type conversation struct {
 	tierUnknown, planUnknown bool
 	fastTiers                map[string]string
 
-	mu            sync.Mutex
-	pending       map[string]*parkedRequest
-	pendingInputs map[string]*parkedInput
-	closed        bool
+	mu             sync.Mutex
+	pending        map[string]*parkedRequest
+	pendingInputs  map[string]*parkedInput
+	activeChildren map[string]bool
+	closed         bool
 	// backgroundStopping holds the terminals AO asked the app-server to
 	// terminate, so their completion reads as stopped, not failed.
 	backgroundStopping map[string]bool
@@ -91,6 +98,7 @@ type conversation struct {
 	backgroundCommands map[string]backgroundCommand
 	// A surviving host reconnect needs launch evidence without transcript replay.
 	backgroundHistoryPending bool
+	terminalsUnsupported     atomic.Bool
 	// backgroundRuns maps a terminal's process ID to the exec item its output
 	// streams on, oldest first in backgroundRunOrder.
 	backgroundRuns     map[string]string
@@ -108,8 +116,9 @@ type conversation struct {
 
 	// activeTurn is the most recent provider turn id, used when a caller asks to
 	// interrupt without naming one.
-	activeTurn      string
-	reloadAfterTurn bool
+	activeTurn        string
+	lastCompletedTurn string
+	reloadAfterTurn   bool
 
 	// contextTokens is the conversation's latest position in the model's context,
 	// and contextWindow the size of that context. Both come from the provider's
@@ -258,6 +267,21 @@ func (c *conversation) pump() {
 			ThreadID string `json:"threadId"`
 		}
 		_ = json.Unmarshal(n.Params, &scope)
+		if c.shared && scope.ThreadID != "" && scope.ThreadID != c.threadID {
+			switch n.Method {
+			case codexproto.MethodTurnStarted:
+				c.mu.Lock()
+				if c.activeChildren == nil {
+					c.activeChildren = make(map[string]bool)
+				}
+				c.activeChildren[scope.ThreadID] = true
+				c.mu.Unlock()
+			case codexproto.MethodTurnCompleted, codexproto.MethodThreadClosed:
+				c.mu.Lock()
+				delete(c.activeChildren, scope.ThreadID)
+				c.mu.Unlock()
+			}
+		}
 		citations.observeNotification(n, c.threadID)
 		subagents.observe(n, c.threadID)
 		if c.proc.reconnected && scope.ThreadID != "" && scope.ThreadID != c.threadID && !subagents.placed(scope.ThreadID) &&
@@ -335,6 +359,7 @@ func (c *conversation) pump() {
 			}
 			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
 				c.mu.Lock()
+				c.lastCompletedTurn = ev.ProviderTurnID
 				if c.activeTurn == ev.ProviderTurnID {
 					c.activeTurn = ""
 				}
@@ -482,7 +507,11 @@ func (c *conversation) configuredServiceTier(ctx context.Context) string {
 			ServiceTier string `json:"service_tier"`
 		} `json:"config"`
 	}
-	if err := c.conn.request(readCtx, "config/read", map[string]any{}, &resp); err != nil {
+	params := codexproto.ConfigReadParams{}
+	if c.workspace != "" {
+		params.Cwd = &c.workspace
+	}
+	if err := c.conn.request(readCtx, "config/read", params, &resp); err != nil {
 		return ""
 	}
 	return resp.Config.ServiceTier
@@ -549,11 +578,17 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.planMode = planMode
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
 
-	c.mu.Lock()
-	c.activeTurn = resp.Turn.ID
-	c.mu.Unlock()
-
+	c.recordTurnReply(resp.Turn.ID)
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(resp.Turn.ID)}, nil
+}
+
+func (c *conversation) recordTurnReply(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// The notification pump can finish a turn before its start or steer call resumes.
+	if id != c.lastCompletedTurn {
+		c.activeTurn = id
+	}
 }
 
 // applyTurnSettings folds the caller's per-turn choices into a turn/start payload.
@@ -1314,6 +1349,12 @@ func (c *conversation) Terminate() error {
 // CanHibernate reads Codex's live exec registry, since a settled turn can leave
 // a terminal running and terminating app-server also terminates those commands.
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
+	c.mu.Lock()
+	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 || c.activeTurn != ""
+	c.mu.Unlock()
+	if busy {
+		return false, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	// Subset of Codex 0.160.1's experimental background-terminal response.
@@ -1334,7 +1375,14 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	return len(resp.Data) == 0 && (resp.NextCursor == nil || *resp.NextCursor == ""), nil
 }
 
-// Hibernate stops the app-server but leaves its native thread on disk for Resume.
+func (c *conversation) IdleTimeout() time.Duration {
+	if c.shared {
+		return 2 * time.Minute
+	}
+	return 0
+}
+
+// The host unsubscribes this thread and exits after the last session leaves.
 func (c *conversation) Hibernate() error { return c.Terminate() }
 
 // approvalPayload is the subset of an approval request AO renders.

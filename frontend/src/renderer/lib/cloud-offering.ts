@@ -20,10 +20,17 @@ import type {
 
 export const CODER_PROVIDER = "coder";
 export const FREESTYLE_PROVIDER = "freestyle";
+export const BOAT_PROVIDER = "boat";
+
+export function startsInPlace(provider: string | undefined): boolean {
+	return provider === FREESTYLE_PROVIDER || provider === BOAT_PROVIDER;
+}
 /** Offering feature that lets an organization share sessions (WorkOS metadata feature=share). */
 export const SHARE_FEATURE = "share";
 /** Offering feature of a control plane that starts Cloud standalone agents (POST /orgs/{orgId}/standalone-agents). */
 export const STANDALONE_AGENTS_FEATURE = "standalone_agents";
+/** Offering feature of a control plane that offers Orchestrator V2's cloud orchestrators (POST /orgs/{orgId}/orchestrators). */
+export const ORCHESTRATORS_FEATURE = "orchestrators";
 /** Offering feature the control plane sends while its session attachment routes are on. */
 export const ATTACHMENTS_FEATURE = "attachments";
 /** Offering feature the control plane sends when a queued chat message can be edited (editQueuedMessage). */
@@ -35,6 +42,11 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
  * running turn (steerQueuedMessage), with the outcome recorded on the queued turn's events.
  */
 export const QUEUED_STEER_FEATURE = "queued-steer";
+/** Offering feature the control plane sends when a message can continue the turn a Stop interrupted (continuation). */
+export const TURN_CONTINUE_FEATURE = "turn-continue";
+export const TURN_RETRY_FEATURE = "turn-retry";
+export const MESSAGE_RERUN_FEATURE = "message-rerun";
+export const CHAT_COMPACT_FEATURE = "chat-compact";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
 export const AUTOMATION_CALLS_FEATURE = "automations.call";
@@ -50,7 +62,7 @@ export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
  * Offering feature the control plane sends when a project whose sessions run on
  * Coder may run its orchestrator on Coder too (config.orchestratorSandboxProvider
  * "coder") instead of the instant VM it gets by default: the deployment offers
- * Coder and Freestyle, and the org may run Coder as its own.
+ * Coder and the Cloud VM (boat), and the org may run Coder as its own.
  */
 export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
 /**
@@ -67,6 +79,11 @@ export const MENTIONS_FEATURE = "mentions";
  * compute badge. Without it none of them show.
  */
 export const BYO_COMPUTE_FEATURE = "byo_compute";
+/**
+ * Offering feature the control plane sends when its sessions can be forked:
+ * Fork on a Cloud chat's turns, the session menu and the inspector's Forks.
+ */
+export const SESSION_FORK_FEATURE = "session-fork";
 /** The largest Cloud attachment when the control plane takes files but names no limit. */
 export const CLOUD_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
@@ -117,10 +134,10 @@ export interface ResolvedCloudOffering {
 /** Kind from the provider list, for a control plane that does not send one. */
 export function offeringKindFor(providers: readonly string[]): CloudCpOfferingKind {
 	const coder = providers.includes(CODER_PROVIDER);
-	const freestyle = providers.includes(FREESTYLE_PROVIDER);
-	if (coder && freestyle) return "both";
+	const hosted = providers.includes(FREESTYLE_PROVIDER) || providers.includes(BOAT_PROVIDER);
+	if (coder && hosted) return "both";
 	if (coder) return "b2b";
-	if (freestyle) return "b2c";
+	if (hosted) return "b2c";
 	// Any other provider (docker, a local control plane) carries nothing
 	// B2B-specific, so it presents like the consumer offering.
 	return providers.length > 0 ? "b2c" : "none";

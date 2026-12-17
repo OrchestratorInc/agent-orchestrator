@@ -8,6 +8,10 @@ import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { formatPlanName } from "../AgentAccountsSection";
+import { AccountEditDialog } from "../AccountEditDialog";
+import { takenAccountColors } from "../AccountColorPicker";
+import { AccountBadge } from "../../AccountBadge";
+import { accountLetters, type AccountColor } from "../../../lib/account-identity";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { useNow } from "../../../hooks/useNow";
@@ -37,7 +41,14 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState("");
 	const [removing, setRemoving] = useState<CloudCpAgentAccount | null>(null);
+	const [editing, setEditing] = useState<CloudCpAgentAccount | null>(null);
 	const rows = (accounts.data ?? []).filter((account) => account.agent === agent);
+	const letters = accountLetters(rows.map((account) => ({ ...account, provider: account.agent })));
+	const takenBy = (self: CloudCpAgentAccount) => takenAccountColors(
+		rows.map((account) => ({ ...account, provider: account.agent, color: accountColor(account) })),
+		{ id: self.id, provider: agent },
+		(account) => `${letters.get(account.id) ?? ""} · ${cloudAgentAccountName(account, t)}`,
+	);
 	const showLimits = isCloudLimitAgent(agent);
 	const limits = useCloudAgentAccountLimits(showLimits);
 	const readings = new Map((limits.data ?? []).map((reading) => [reading.accountId, reading]));
@@ -90,13 +101,23 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 					reading={showLimits ? readings.get(account.id) : undefined}
 					now={now}
 					busy={busy !== null || login !== null}
+					letters={rows.length > 1 ? letters.get(account.id) : undefined}
 					onMakeDefault={() => void run(`default:${account.id}`, () => actions.makeDefault(account.id))}
 					onSignInAgain={() => { setError(""); setLogin(account.id); }}
+					onEdit={() => { setError(""); setEditing(account); }}
 					onRemove={() => { setError(""); setRemoving(account); }}
 				/>
 				{loginPanel(account.id)}
 			</div>)}
 		</HarnessDetailGroup>
+		{editing ? <AccountEditDialog
+			account={{ name: editing.name, email: editing.email, color: accountColor(editing) }}
+			label={cloudAgentAccountName(editing, t)}
+			// A control plane from before account colors sends none, and takes only a name.
+			takenColors={editing.color === undefined ? undefined : takenBy(editing)}
+			onSave={(change) => actions.update(editing.id, change)}
+			onClose={() => setEditing(null)}
+		/> : null}
 		{removing ? <ConfirmDialog open destructive
 			title={t("settings.agentAccounts.remove")}
 			description={t("settings.agentAccounts.cloudRemoveDescription", { email: cloudAgentAccountName(removing, t) })}
@@ -109,13 +130,18 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 	</>;
 }
 
-function CloudAccountRow({ account, reading, now, busy, onMakeDefault, onSignInAgain, onRemove }: {
+const accountColor = (account: CloudCpAgentAccount): AccountColor | undefined => account.color || undefined;
+
+function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, onSignInAgain, onEdit, onRemove }: {
 	account: CloudCpAgentAccount;
 	reading?: CloudCpAgentAccountLimits;
 	now: Date;
 	busy: boolean;
+	/** The badge's letters, when the harness has 2 or more accounts. */
+	letters?: string;
 	onMakeDefault: () => void;
 	onSignInAgain: () => void;
+	onEdit: () => void;
 	onRemove: () => void;
 }) {
 	const { t } = useTranslation();
@@ -130,7 +156,10 @@ function CloudAccountRow({ account, reading, now, busy, onMakeDefault, onSignInA
 	return <div className="px-3 py-2.5" data-agent-account={account.id}>
 		<div className="flex items-start justify-between gap-3">
 			<div className="min-w-0">
-				<p className="truncate text-sm font-medium text-foreground">{cloudAgentAccountName(account, t)}</p>
+				<p className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+					{letters ? <AccountBadge provider={account.agent} name={account.name} email={account.email} color={accountColor(account)} letters={letters} /> : null}
+					<span className="truncate">{cloudAgentAccountName(account, t)}</span>
+				</p>
 				{meta ? <p className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</p> : null}
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
@@ -139,6 +168,7 @@ function CloudAccountRow({ account, reading, now, busy, onMakeDefault, onSignInA
 				{account.isDefault
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: invalid ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}
+				<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onEdit}>{t("settings.agentAccounts.edit")}</Button>
 				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="destructive-ghost" aria-label={t("settings.agentAccounts.remove")} disabled={busy} onClick={onRemove}><Trash2 aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.remove")}</TooltipContent></Tooltip>
 			</div>
 		</div>

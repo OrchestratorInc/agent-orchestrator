@@ -3123,7 +3123,7 @@ func TestFreshProjectControllerRecordsNativeContextBoundary(t *testing.T) {
 	}
 }
 
-func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing.T) {
+func TestFreshProjectControllerStartFailureKeepsTheResetBoundary(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 10, 0, 0, 0, time.UTC)
@@ -3186,9 +3186,11 @@ func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing
 	if err != nil {
 		t.Fatalf("LoadConversationSnapshotPage: %v", err)
 	}
-	if len(page.Messages) != 0 || len(page.Activities) != 0 || len(page.Turns) != 0 || page.HasMoreBefore {
-		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v hasMore %v, want empty",
-			page.Messages, page.Activities, page.Turns, page.HasMoreBefore)
+	// The earlier orchestrator's history stays above the reset divider; its
+	// open turn is not the replacement's.
+	if len(page.Messages) != 1 || page.Messages[0].ID != "old-message" || len(page.Activities) != 1 || len(page.Turns) != 0 {
+		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v, want the history and the reset divider",
+			page.Messages, page.Activities, page.Turns)
 	}
 }
 
@@ -3298,6 +3300,8 @@ func newHarnessInWorkspace(
 		base = recorder.fakeConversation
 	} else if sampler, ok := conv.(*samplingConversation); ok {
 		base = sampler.fakeConversation
+	} else if recorder, ok := conv.(*messageRollbackRecorder); ok {
+		base = recorder.fakeConversation
 	}
 	h := &harness{
 		st:       st,
@@ -4024,6 +4028,9 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve first: %v", err)
+	}
+	if rec, _, err := h.st.GetSession(ctx, testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the answer recorded as the user's", rec.Metadata.EngagedAt, err)
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 0 {
 		t.Fatalf("active resolution signals after first approval = %d, want 0 while another approval is pending", got)
