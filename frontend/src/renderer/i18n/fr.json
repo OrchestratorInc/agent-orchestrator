@@ -6963,7 +6963,7 @@
 	"settings.apiKeys.create": "Créer la clé",
 	"settings.apiKeys.createFailed": "Impossible de créer la clé.",
 	"settings.secrets.title": "Secrets",
-	"settings.secrets.projectDescription": "Chaque session de ce projet reçoit chaque secret sous la forme ao-secret://NAME. AO n'ajoute la valeur qu'aux requêtes envoyées par le proxy de secrets vers les hôtes autorisés. Lancez ao secrets dans une session pour les voir.",
+	"settings.secrets.projectDescription": "Les sessions de ce projet reçoivent chaque secret sous la forme ao-secret://NAME, sauf celles créées automatiquement à partir d’issues. AO n'ajoute la valeur qu'aux requêtes envoyées par le proxy de secrets vers les hôtes autorisés. Lancez ao secrets dans une session pour les voir.",
 	"settings.secrets.personalDescription": "Les sessions que vous lancez dans cet espace de travail reçoivent chaque secret sous la forme ao-secret://NAME. AO n'ajoute la valeur qu'aux requêtes envoyées par le proxy de secrets vers les hôtes autorisés.",
 	"settings.secrets.add": "Ajouter un secret",
 	"settings.secrets.empty": "Aucun secret pour l'instant",

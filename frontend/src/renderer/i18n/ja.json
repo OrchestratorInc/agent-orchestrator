@@ -6757,7 +6757,7 @@
 	"settings.apiKeys.create": "キーを作成",
 	"settings.apiKeys.createFailed": "キーを作成できませんでした。",
 	"settings.secrets.title": "シークレット",
-	"settings.secrets.projectDescription": "このプロジェクトの各セッションは、各シークレットを ao-secret://NAME として受け取ります。AO は、シークレットプロキシ経由で許可したホストに送られるリクエストにだけ値を追加します。セッションで ao secrets を実行すると一覧を確認できます。",
+	"settings.secrets.projectDescription": "このプロジェクトのセッションは、各シークレットを ao-secret://NAME として受け取ります。ただし、Issue から自動起動されたセッションは受け取りません。AO は、シークレットプロキシ経由で許可したホストに送られるリクエストにだけ値を追加します。セッションで ao secrets を実行すると一覧を確認できます。",
 	"settings.secrets.personalDescription": "このワークスペースで開始したセッションは、各シークレットを ao-secret://NAME として受け取ります。AO は、シークレットプロキシ経由で許可したホストに送られるリクエストにだけ値を追加します。",
 	"settings.secrets.add": "シークレットを追加",
 	"settings.secrets.empty": "シークレットはまだありません",

@@ -6739,7 +6739,7 @@
 	"settings.apiKeys.create": "创建密钥",
 	"settings.apiKeys.createFailed": "无法创建密钥。",
 	"settings.secrets.title": "密钥",
-	"settings.secrets.projectDescription": "此项目的每个会话都会以 ao-secret://NAME 的形式获得每个密钥。AO 只会把值添加到通过密钥代理发往你允许的主机的请求中。在会话中运行 ao secrets 可查看它们。",
+	"settings.secrets.projectDescription": "此项目的会话会以 ao-secret://NAME 的形式获得每个密钥，但从议题自动创建的会话除外。AO 只会把值添加到通过密钥代理发往你允许的主机的请求中。在会话中运行 ao secrets 可查看它们。",
 	"settings.secrets.personalDescription": "你在此工作区启动的会话会以 ao-secret://NAME 的形式获得每个密钥。AO 只会把值添加到通过密钥代理发往你允许的主机的请求中。",
 	"settings.secrets.add": "添加密钥",
 	"settings.secrets.empty": "还没有密钥",

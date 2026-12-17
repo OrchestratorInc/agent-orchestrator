@@ -6737,7 +6737,7 @@
 	"settings.apiKeys.create": "Create key",
 	"settings.apiKeys.createFailed": "Couldn't create the key.",
 	"settings.secrets.title": "Secrets",
-	"settings.secrets.projectDescription": "Every session of this project gets each secret as ao-secret://NAME. AO adds the value only to requests sent through the secret proxy to the hosts you allow. Run ao secrets in a session to see them.",
+	"settings.secrets.projectDescription": "Sessions of this project get each secret as ao-secret://NAME, except sessions started from issues by issue intake. AO adds the value only to requests sent through the secret proxy to the hosts you allow. Run ao secrets in a session to see them.",
 	"settings.secrets.personalDescription": "Sessions you start in this workspace get each secret as ao-secret://NAME. AO adds the value only to requests sent through the secret proxy to the hosts you allow.",
 	"settings.secrets.add": "Add secret",
 	"settings.secrets.empty": "No secrets yet",

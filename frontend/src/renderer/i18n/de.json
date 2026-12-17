@@ -6757,7 +6757,7 @@
 	"settings.apiKeys.create": "Schlüssel erstellen",
 	"settings.apiKeys.createFailed": "Der Schlüssel konnte nicht erstellt werden.",
 	"settings.secrets.title": "Geheimnisse",
-	"settings.secrets.projectDescription": "Jede Sitzung dieses Projekts erhält jedes Geheimnis als ao-secret://NAME. AO fügt den Wert nur Anfragen hinzu, die über den Geheimnis-Proxy an die erlaubten Hosts gehen. Führe ao secrets in einer Sitzung aus, um sie zu sehen.",
+	"settings.secrets.projectDescription": "Sitzungen dieses Projekts erhalten jedes Geheimnis als ao-secret://NAME, außer Sitzungen, die die Issue-Übernahme aus Issues startet. AO fügt den Wert nur Anfragen hinzu, die über den Geheimnis-Proxy an die erlaubten Hosts gehen. Führe ao secrets in einer Sitzung aus, um sie zu sehen.",
 	"settings.secrets.personalDescription": "Sitzungen, die du in diesem Workspace startest, erhalten jedes Geheimnis als ao-secret://NAME. AO fügt den Wert nur Anfragen hinzu, die über den Geheimnis-Proxy an die erlaubten Hosts gehen.",
 	"settings.secrets.add": "Geheimnis hinzufügen",
 	"settings.secrets.empty": "Noch keine Geheimnisse",

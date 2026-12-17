@@ -6659,7 +6659,7 @@
 	"settings.apiKeys.create": "Anahtar oluştur",
 	"settings.apiKeys.createFailed": "Anahtar oluşturulamadı.",
 	"settings.secrets.title": "Gizli anahtarlar",
-	"settings.secrets.projectDescription": "Bu projenin her oturumu her gizli anahtarı ao-secret://NAME olarak alır. AO değeri yalnızca gizli anahtar proxy'si üzerinden izin verdiğiniz sunuculara giden isteklere ekler. Görmek için oturumda ao secrets komutunu çalıştırın.",
+	"settings.secrets.projectDescription": "Bu projenin oturumları her gizli anahtarı ao-secret://NAME olarak alır; sorunlardan otomatik başlatılan oturumlar hariç. AO değeri yalnızca gizli anahtar proxy'si üzerinden izin verdiğiniz sunuculara giden isteklere ekler. Görmek için oturumda ao secrets komutunu çalıştırın.",
 	"settings.secrets.personalDescription": "Bu çalışma alanında başlattığınız oturumlar her gizli anahtarı ao-secret://NAME olarak alır. AO değeri yalnızca gizli anahtar proxy'si üzerinden izin verdiğiniz sunuculara giden isteklere ekler.",
 	"settings.secrets.add": "Gizli anahtar ekle",
 	"settings.secrets.empty": "Henüz gizli anahtar yok",
