@@ -549,11 +549,13 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
-	it("names the Projects menu's create row New orchestrator in Orchestrator V2", async () => {
+	it("names the collapsed rail's create controls New orchestrator in Orchestrator V2", async () => {
 		const user = userEvent.setup();
 		settingsState.orchestratorMode = "v2";
 		try {
 			renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
+			// The rail's + opens New orchestrator too, so it must not offer a project.
+			expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
 
 			await user.click(screen.getByRole("button", { name: "Orchestrators" }));
 			expect(await screen.findByRole("menuitem", { name: "New orchestrator" })).toBeInTheDocument();

@@ -5484,6 +5484,8 @@ function CreateProjectButton({
 function CreateProjectListItem() {
 	const { t } = useTranslation();
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
+	// In V2 the same request opens New orchestrator.
+	const label = useOrchestratorMode() === "v2" ? t("projectBots.create.title") : t("shell.newProject");
 	return (
 		<SidebarMenuItem className="mb-px group-data-[collapsible=icon]:mb-0">
 			<Tooltip>
@@ -5491,7 +5493,7 @@ function CreateProjectListItem() {
 					<Button
 						data-telemetry-id="sidebar.new_project"
 								data-ao-target="add-project"
-						aria-label={t("shell.newProject")}
+						aria-label={label}
 						className="h-control-board w-full rounded-lg"
 						onClick={() => requestCreateProject()}
 						size="none"
@@ -5501,7 +5503,7 @@ function CreateProjectListItem() {
 						<Plus className="size-icon-sm" aria-hidden="true" />
 					</Button>
 				</TooltipTrigger>
-				<TooltipContent side="right">{t("shell.newProject")}</TooltipContent>
+				<TooltipContent side="right">{label}</TooltipContent>
 			</Tooltip>
 		</SidebarMenuItem>
 	);
