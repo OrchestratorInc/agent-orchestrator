@@ -62,7 +62,7 @@ import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
 import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
@@ -158,6 +158,7 @@ import {
 	type ReviewRunFacts,
 } from "../lib/session-reviews";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import { pullRequestDragProps } from "../lib/reference-drag";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
@@ -250,9 +251,12 @@ export const SessionInspector = memo(function SessionInspector({
 	view: viewProp,
 	onViewChange,
 	standaloneAgent = false,
+	summaryTab,
 }: {
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
 	orchestrator?: boolean;
+	/** A bot's page makes Summary the bot's: its name and face in the strip and the + menu, its details (`lead`) above the tab's own sections. */
+	summaryTab?: { label: string; icon: ReactNode; lead: ReactNode };
 	session?: WorkspaceSession;
 	/** The session is a Cloud standalone agent's, alone in its own project. */
 	standaloneAgent?: boolean;
@@ -545,6 +549,8 @@ export const SessionInspector = memo(function SessionInspector({
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
+		// A bot's rail brings its own Files, which its chat's Changes card opens.
+		|| (entry.id === "files" && Boolean(filesView))
 		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
@@ -657,10 +663,13 @@ export const SessionInspector = memo(function SessionInspector({
 	const startSidebarTabDrag = useCallback<InspectorTabDragStart>((event, id, element, settle) => {
 		beginPaneTabDrag(event, sidebarDragKey(id), element, settle);
 	}, []);
+	const labelOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.label : t(entry.labelKey));
+	const iconOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.icon : entry.icon);
 	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
-		const label = t(entry.labelKey);
+		const label = labelOf(entry);
 		return {
 			...entry,
+			icon: iconOf(entry),
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
 			closable: modularSidebar,
 			count: entry.id === "files" ? filesChangedCount : undefined,
@@ -784,10 +793,10 @@ export const SessionInspector = memo(function SessionInspector({
 						: entry.id === "pullRequests"
 							? sidebarPRs.length
 							: undefined,
-			icon: entry.icon,
+			icon: iconOf(entry),
 			id: entry.id,
 			isOpen: entry.id === "pr" ? launcherPROpen : openTabSet.has(entry.id),
-			label: t(entry.labelKey),
+			label: labelOf(entry),
 			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
 		}));
 	// Opens the panel's tab, or goes to it when it is already open.
@@ -802,7 +811,7 @@ export const SessionInspector = memo(function SessionInspector({
 				<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
 			) : null}
 			<div className="session-inspector__trailing flex shrink-0 items-center">
-				{view === "files" && filesView ? <div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} /> : null}
+				{view === "files" && filesView ? <div className="flex items-center gap-1" ref={setFilesActionsHost} /> : null}
 			</div>
 		</>
 	);
@@ -810,9 +819,11 @@ export const SessionInspector = memo(function SessionInspector({
 		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
 	) : view === "files" && filesView ? (
 		<>
-			<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
-			<div className="session-inspector__trailing flex shrink-0 items-center">
-				<div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} />
+			{/* The row is the Files header: SessionFileExplorer lays its whole header out in it. */}
+			<div className="files-panel__topbar-host min-w-0 flex-1" data-files-toolbar-row="" ref={setFilesTopbarHost} />
+			{/* No trailing reserve: that keeps the top bar clear of its floating controls, and this second row sits under them. */}
+			<div className="session-inspector__trailing flex shrink-0 items-center pr-0!">
+				<div className="flex items-center gap-1" ref={setFilesActionsHost} />
 			</div>
 		</>
 	) : undefined;
@@ -835,6 +846,7 @@ export const SessionInspector = memo(function SessionInspector({
 							canOpenReviews={reviewsAvailable}
 							hostId={hostId}
 							key={sessionUiKey(session.id, hostId)}
+							lead={summaryTab?.lead}
 							onOpenArtifact={onOpenArtifact}
 							onOpenFiles={openFilesView}
 							onOpenReviews={openReviews}
@@ -998,6 +1010,7 @@ function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 
 const SummaryView = memo(function SummaryView({
 	canOpenReviews,
+	lead,
 	onOpenArtifact,
 	hostId,
 	onOpenFiles,
@@ -1008,6 +1021,8 @@ const SummaryView = memo(function SummaryView({
 	standaloneAgent = false,
 }: {
 	canOpenReviews: boolean;
+	/** Drawn above the workers: a bot's details on its page. */
+	lead?: ReactNode;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
 	hostId?: string;
 	onOpenFiles: () => void;
@@ -1077,8 +1092,9 @@ const SummaryView = memo(function SummaryView({
 	const conflictStepPR = session.cloud ? (session.cloud.shared ? undefined : focusedPR) : focusedIsBranchPR ? undefined : focusedPR;
 	const otherPRConflict = useOtherPRConflictStep(session, hostId, conflictStepPR);
 	// CI, review, and merge policies act on a PR. Standalone sessions, local or
-	// a Cloud standalone agent, keep the row for Archive.
-	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID || standaloneAgent;
+	// a Cloud standalone agent, keep the row for Archive, except on a bot's page
+	// (its details lead Summary): that session is the bot, and archiving it would end it.
+	const scratchpadSession = (session.workspaceId === STANDALONE_WORKSPACE_ID || standaloneAgent) && lead === undefined;
 	const stopEligible = canStopTurn(session);
 	const agentsQuery = useAgentReadinessQuery(stopEligible, hostId);
 	const stopTurn = stopEligible && agentsQuery.data?.agents.some((agent) => agent.id === session.provider && agent.canStopTurn) === true;
@@ -1194,7 +1210,7 @@ const SummaryView = memo(function SummaryView({
 			)}
 			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} policies={hasPRs} scratchpad={scratchpadSession} session={session} stopTurn={stopTurn} /> : undefined}
 			scripts={session.cloud ? <CloudScriptRunSections cloud={session.cloud} sessionId={session.id} /> : undefined}
-			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}
+			workers={<>{lead}{showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}</>}
 		/>
 	);
 });
@@ -1414,6 +1430,32 @@ function AutoInjectReviewPolicyControl({ session, hostId }: { session: Workspace
 	);
 }
 
+function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
+	const { t } = useTranslation();
+	const seen = useUiStore((state) => state.prSettingsHintSeen);
+	const markSeen = useUiStore((state) => state.markPrSettingsHintSeen);
+	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
+	if (seen) return null;
+	return (
+		<div className="my-1 rounded-md bg-muted px-3 pt-2 pb-1" data-testid="pr-settings-hint" role="note">
+			<p className="text-xs leading-normal text-muted-foreground">{t("inspector.prSettingsHint")}</p>
+			<div className="-ms-2 mt-1 flex items-center gap-1">
+				<Button
+					size="sm"
+					type="button"
+					variant="quiet"
+					onClick={() => openProjectSettings(session.workspaceId, session.cloud ? { cloudOrgId: session.cloud.orgId } : { hostId })}
+				>
+					{t("inspector.prSettingsHintSettings")}
+				</Button>
+				<Button size="sm" type="button" variant="quiet" onClick={markSeen}>
+					{t("inspector.prSettingsHintDismiss")}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
 function updateSessionAutoInjectCI(
 	workspaces: WorkspaceSummary[] | undefined,
 	sessionId: string,
@@ -1441,6 +1483,9 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 	const turnKey = JSON.stringify([hostId, session.id, session.activity?.state, session.activity?.lastActivityAt, session.lastUserMessageAt, session.lastInteractionAt]);
 	const terminate = useTerminateSession();
 	const { client: cloudClient } = useCloudCp();
+	// The Settings switch reaches only this computer's daemon, so a session on a
+	// remote host or in Cloud keeps its own switch.
+	const ownMergePolicy = Boolean(session.cloud) || Boolean(hostId && hostId !== LOCAL_HOST);
 	const policy = useMutation({
 		mutationFn: async (terminateOnPrMerge: boolean) => {
 			if (usePreviewData) return;
@@ -1469,6 +1514,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
 	});
+	const policyError = policy.error instanceof Error ? policy.error.message : null;
 	const interrupt = useMutation({
 		mutationFn: async (_turn: string) => {
 			if (usePreviewData) return;
@@ -1487,7 +1533,6 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
 	});
-	const policyError = policy.error instanceof Error ? policy.error.message : null;
 	const canTerminateNow = session.status === "merged";
 	// Its project has no board to return to, and no policies apart from Archive.
 	const isStandaloneSession = scratchpad;
@@ -1545,8 +1590,8 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 		<div className="py-1">
 			<div className="flex items-center justify-between gap-3">
 				<span className="text-xs font-medium text-settings-label">{t("inspector.currentTurn")}</span>
-				<Button disabled={interrupt.isPending || stoppedTurn === turnKey} onClick={() => interrupt.mutate(turnKey)} size="sm" type="button" variant="outline">
-					{stoppedTurn === turnKey ? t("inspector.stopRequested") : interrupt.isPending ? t("inspector.stoppingTurn") : t("inspector.stopTurn")}
+				<Button loading={interrupt.isPending} loadingLabel={t("inspector.stoppingTurn")} disabled={stoppedTurn === turnKey} onClick={() => interrupt.mutate(turnKey)} size="sm" type="button" variant="outline">
+					{stoppedTurn === turnKey ? t("inspector.stopRequested") : t("inspector.stopTurn")}
 				</Button>
 			</div>
 			{interrupt.error ? <p className="mt-1 text-caption text-error" role="alert">{interrupt.error.message}</p> : null}
@@ -1571,9 +1616,10 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			{interruptAction}
 			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
 			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
+			<PRSettingsHint hostId={hostId} session={session} />
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
 				terminateAction
-			) : (
+			) : ownMergePolicy ? (
 				<>
 					<InspectorPolicyRow
 						ariaLabel={t("inspector.terminateOnMerge")}
@@ -1591,7 +1637,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 						</p>
 					) : null}
 				</>
-			)}
+			) : null}
 		</Section>
 	);
 }
@@ -1724,20 +1770,17 @@ function PRViewSummaryCard({
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
+						loading={requestMerge.isPending} loadingLabel={t("browser.sending")}
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
-						disabled={requestMerge.isPending || Boolean(pendingRequest)}
+						disabled={Boolean(pendingRequest)}
 						onClick={() => requestMerge.mutate({ sessionId, number: pr.number, prUrl: pr.url })}
 						size="sm"
 						type="button"
 						variant="secondary"
 						data-request-merge
 					>
-						{requestMerge.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
 						{pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
 					</Button>
 				) : !cloudOrgId && !guest ? (
@@ -1747,17 +1790,13 @@ function PRViewSummaryCard({
 					<Button
 						aria-label={t("pr.merge.actionFor", { number: pr.number })}
 						className="gap-1 px-2 text-on-foreground [--button-color:var(--color-success)]"
-						disabled={mergePr.isPending}
+						loading={mergePr.isPending} loadingLabel={t("pr.merge.merging")}
 						onClick={() => mergePr.mutate()}
 						size="sm"
 						type="button"
 					>
-						{mergePr.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
-						{mergePr.isPending ? t("pr.merge.merging") : t("pr.merge.action")}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
+						{t("pr.merge.action")}
 					</Button>
 				) : undefined
 			}
@@ -1800,19 +1839,21 @@ function PRViewSummaryCard({
 	const action = opensTab ? undefined : providerLink;
 	return (
 		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus">
-			{/* The title opens the PR's tab, where its description already is. */}
-			{opensTab ? (
-				<InfoRowLabelButton
-					action={action}
-					icon={state.icon}
-					iconClassName={state.className}
-					label={titleLabel}
-					onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
-					title={pr.title}
-				/>
-			) : (
-				<InfoRow action={action} icon={state.icon} iconClassName={state.className} label={titleLabel} title={pr.title} />
-			)}
+			{/* The title opens the PR's tab, where its description already is. Dragged onto a chat, it is the PR's chip. */}
+			<div className="min-w-0" {...(pr.url ? pullRequestDragProps(pr.url) : {})}>
+				{opensTab ? (
+					<InfoRowLabelButton
+						action={action}
+						icon={state.icon}
+						iconClassName={state.className}
+						label={titleLabel}
+						onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
+						title={pr.title}
+					/>
+				) : (
+					<InfoRow action={action} icon={state.icon} iconClassName={state.className} label={titleLabel} title={pr.title} />
+				)}
+			</div>
 			{cardView}
 			{work?.hasRows ? (
 				<div className="flex min-w-0 flex-col border-t border-(--color-border-settings-input) pt-2 pb-1">{work.content}</div>
@@ -1963,37 +2004,30 @@ function ClassicPRSummaryCard({
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
+						loading={requestMerge.isPending} loadingLabel={t("browser.sending")}
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
-						disabled={requestMerge.isPending || Boolean(pendingRequest)}
+						disabled={Boolean(pendingRequest)}
 						onClick={() => requestMerge.mutate({ sessionId, number: pr.number, prUrl: pr.url })}
 						size="sm"
 						type="button"
 						variant="secondary"
 						data-request-merge
 					>
-						{requestMerge.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
 						{pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
 					</Button>
 				) : canMerge ? (
 					<Button
 						aria-label={t("pr.merge.actionFor", { number: pr.number })}
 						className="gap-1 bg-success px-2 text-on-foreground hover:bg-success/80 active:bg-success/70"
-						disabled={mergePr.isPending}
+						loading={mergePr.isPending} loadingLabel={t("pr.merge.merging")}
 						onClick={() => mergePr.mutate()}
 						size="sm"
 						type="button"
 					>
-						{mergePr.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
-						{mergePr.isPending ? t("pr.merge.merging") : t("pr.merge.action")}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
+						{t("pr.merge.action")}
 					</Button>
 				) : undefined
 			}
@@ -2493,7 +2527,7 @@ function LocalReviewsSection({
 	const reviewsKey = sessionReviewsQueryKey(session.id, hostId);
 	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string } | null>(null);
 	const reviewsQuery = useQuery({
-		...sessionReviewsQueryOptions(session, hasPr, undefined, hostId),
+		...sessionReviewsQueryOptions(session, hasPr || session.autoReviewEnabled === true, undefined, hostId),
 		refetchInterval: (query) => {
 			const reviews = query.state.data?.reviews ?? [];
 			if (reviews.some((review) => review.status === "running")) return 2500;
@@ -2580,6 +2614,7 @@ function LocalReviewsSection({
 			if (error) throw apiErrorException(error, t("inspector.reviewRequestFailed"));
 		},
 		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: reviewsKey });
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
 	});
@@ -2683,6 +2718,7 @@ function LocalReviewsSection({
 				hostId={hostId}
 				onCancel={() => cancelReview.mutate()}
 				onAutoReviewChange={(enabled) => saveAutoReview.mutate(enabled)}
+				autoReviewDecision={reviewsQuery.data?.autoReviewDecision}
 				onKill={() => killReview.mutate()}
 				onTrigger={reviewNow}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
@@ -3237,6 +3273,31 @@ function mockProjectConfig(): ProjectConfig {
 	};
 }
 
+const AUTO_REVIEW_DECISION_KEYS = {
+	disabled: "inspector.review.decision.disabled",
+	not_worker: "inspector.review.decision.not_worker",
+	terminated: "inspector.review.decision.terminated",
+	not_idle: "inspector.review.decision.not_idle",
+	idle_threshold_not_met: "inspector.review.decision.idle_threshold_not_met",
+	session_not_found: "inspector.review.decision.session_not_found",
+	missing_reviewer_harness: "inspector.review.decision.missing_reviewer_harness",
+	no_pr: "inspector.review.decision.no_pr",
+	review_running: "inspector.review.decision.review_running",
+	already_approved: "inspector.review.decision.already_approved",
+	changes_requested_same_sha: "inspector.review.decision.changes_requested_same_sha",
+	cancelled_same_sha: "inspector.review.decision.cancelled_same_sha",
+	failed_not_retryable: "inspector.review.decision.failed_not_retryable",
+	failed_same_sha_retry_limit: "inspector.review.decision.failed_same_sha_retry_limit",
+	draft_pr: "inspector.review.decision.draft_pr",
+	merged_pr: "inspector.review.decision.merged_pr",
+	closed_pr: "inspector.review.decision.closed_pr",
+	missing_head_sha: "inspector.review.decision.missing_head_sha",
+	eligible_pending_sweep: "inspector.review.decision.eligible_pending_sweep",
+	triggered: "inspector.review.decision.triggered",
+	planner_ineligible: "inspector.review.decision.planner_ineligible",
+	planner_up_to_date: "inspector.review.decision.planner_up_to_date",
+} as const;
+
 function ReviewPanel({
 	cloud = false,
 	readOnly = false,
@@ -3254,6 +3315,7 @@ function ReviewPanel({
 	onCloudReviewerConfigChange,
 	onCloudInstallHarness,
 	autoReviewEnabled,
+	autoReviewDecision,
 	session,
 	hostId,
 	config,
@@ -3283,6 +3345,7 @@ function ReviewPanel({
 	onKill,
 }: {
 	autoReviewEnabled: boolean;
+	autoReviewDecision?: components["schemas"]["AutoReviewDecision"];
 	session: WorkspaceSession;
 	hostId?: string;
 	config?: ProjectConfig;
@@ -3424,13 +3487,14 @@ function ReviewPanel({
 										(entry) => entry.harness === selectedHarness && entry.status !== "ready",
 									) ? (
 										<Button
-											disabled={isInstallingCloudHarness || reviewRunning}
+											loading={isInstallingCloudHarness} loadingLabel={t("settings.harness.installing")}
+											disabled={reviewRunning}
 											onClick={onCloudInstallHarness}
 											size="sm"
 											type="button"
 											variant="secondary"
 										>
-											{isInstallingCloudHarness ? t("settings.harness.installing") : t("settings.harness.install")}
+											{t("settings.harness.install")}
 										</Button>
 									) : null}
 								</div>
@@ -3465,21 +3529,48 @@ function ReviewPanel({
 							onCheckedChange={onAutoReviewChange}
 							tooltipClassName="max-w-64"
 						/>
+						{autoReviewDecision && (autoReviewEnabled || autoReviewDecision.code !== "disabled" || autoReviewDecision.isError) ? (
+							<p
+								className={cn(
+									"m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 pb-1 text-xs leading-normal",
+									autoReviewDecision.isError ? "text-error" : "text-muted-foreground",
+								)}
+								data-auto-review-decision={autoReviewDecision.code}
+								role="status"
+							>
+								<span className="min-w-0 break-words">
+									{Object.hasOwn(AUTO_REVIEW_DECISION_KEYS, autoReviewDecision.code)
+										? t(AUTO_REVIEW_DECISION_KEYS[autoReviewDecision.code as keyof typeof AUTO_REVIEW_DECISION_KEYS])
+										: autoReviewDecision.reason}
+								</span>
+								{autoReviewDecision.evaluatedAt ? (
+									<time
+										className="shrink-0 tabular-nums text-passive"
+										dateTime={autoReviewDecision.evaluatedAt}
+										title={new Date(autoReviewDecision.evaluatedAt).toLocaleString()}
+									>
+										· {formatTimeCompact(autoReviewDecision.evaluatedAt)}
+									</time>
+								) : null}
+							</p>
+						) : null}
 						<div className="mt-2 flex min-w-0 items-center gap-1.5">
 							{reviewRunning ? (
 								<Button
+									loading={isCancelling} loadingLabel={t("inspector.review.cancelling")}
 									className="min-w-0 flex-1 [&_svg]:size-icon-sm"
-									disabled={isCancelling || isKilling || isSwitchingReviewer}
+									disabled={isKilling || isSwitchingReviewer}
 									onClick={onCancel}
 									size="sm"
 									type="button"
 									variant="secondary"
 								>
 									<CircleStop aria-hidden="true" />
-									{isCancelling ? t("inspector.review.cancelling") : t("inspector.review.cancel")}
+									{t("inspector.review.cancel")}
 								</Button>
 							) : (
 								<Button
+									loading={isTriggering} loadingLabel={t("inspector.review.starting")}
 									className="min-w-0 flex-1"
 									disabled={runDisabled}
 									onClick={onTrigger}
@@ -3487,9 +3578,7 @@ function ReviewPanel({
 									type="button"
 									variant="primary"
 								>
-									{isTriggering
-										? t("inspector.review.starting")
-										: reviewFailure
+									{reviewFailure
 											? t("inspector.review.retryReview")
 											: t("inspector.review.reviewNow")}
 								</Button>
@@ -3678,7 +3767,7 @@ function BrowserView({
 			active={isActive}
 			annotationQueue={browserAnnotationQueue}
 			browserView={browserView}
-			onTogglePopOut={togglePopOut}
+			onTogglePopOut={onTogglePopOut ? togglePopOut : undefined}
 			poppedOut={false}
 			session={session}
 			topbarHost={topbarHost}

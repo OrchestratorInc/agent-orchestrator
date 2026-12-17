@@ -2,9 +2,13 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
+import { turnSettingsRows } from "../chat/turnSettingsModel";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
+import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./queuedMessages";
+import { CloudError } from "./errors";
+import { isAbortError } from "../request";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
@@ -68,8 +72,8 @@ function cloud(newest = 450) {
 
 let renderer: ReactTestRenderer | undefined;
 let chat: CloudConversation;
-function Probe({ client }: { client: CloudClient }) {
-	chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active: true });
+function Probe({ client, active = true }: { client: CloudClient; active?: boolean }) {
+	chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active });
 	return null;
 }
 const settle = () => act(async () => { for (let tick = 0; tick < 6; tick++) await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -102,6 +106,25 @@ it("opens a long chat on its newest page and the half hour before it, and reads 
 	await act(async () => { await chat.loadOlder(); });
 	expect(chat.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: false });
 	expect(chat.snapshot?.turns.map((turn) => turn.id)).toEqual(["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]);
+});
+
+it("reports a failed older page until a retry reads it", async () => {
+	const client = cloud();
+	await open(client);
+	await settle();
+	const serve = client.listChatEvents.getMockImplementation()!;
+	client.listChatEvents.mockImplementation(async (org, session, query) => {
+		if (query.before === 201) throw new Error("offline");
+		return serve(org, session, query);
+	});
+	await act(async () => { await chat.loadOlder(); });
+	expect(chat.olderError).toBe("offline");
+	expect(chat.snapshot).toMatchObject({ oldestSequence: 201, hasMoreBefore: true });
+
+	client.listChatEvents.mockImplementation(serve);
+	await act(async () => { await chat.loadOlder(); });
+	expect(chat.olderError).toBeUndefined();
+	expect(chat.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: false });
 });
 
 it("drops streamed events below a page that lacks older history", async () => {
@@ -342,6 +365,42 @@ describe("opening a session whose agent is not connected", () => {
 		expect(resumeSession).toHaveBeenCalledTimes(1);
 	});
 
+	// The wake's refusal came back after the session had connected (a plan
+	// chosen on the desktop resumed it): it must not shut the composer.
+	it("drops a wake refusal that arrives after the session connected", async () => {
+		const { client, resumeSession } = withSession(PAUSED);
+		let refuse = () => {};
+		resumeSession.mockImplementationOnce(() => new Promise((_, reject) => { refuse = () => reject(new CloudError("Your free hour is used.", { status: 402, code: "FREE_CLOUD_USED" })); }));
+		act(() => { renderer = create(<Opened client={client} initial={PAUSED} />); });
+		await settle();
+		expect(chat.wake.phase).toBe("waking");
+		(client.getSession as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ session: SESSION }));
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		await act(async () => { refuse(); });
+		await settle();
+		expect(chat.wake.phase).toBe("idle");
+	});
+
+	// A plan chosen on the desktop: the refused wake is asked once more. A plan
+	// read that is behind and refused again is not retried in a loop.
+	it("asks a wake the used free hour refused once more when a plan arrives", async () => {
+		const { client, resumeSession } = withSession(PAUSED);
+		resumeSession.mockImplementation(async () => { throw new CloudError("Your free hour is used.", { status: 402, code: "FREE_CLOUD_USED" }); });
+		function Planned({ entitled }: { entitled: boolean }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: PAUSED, active: true, entitled });
+			return null;
+		}
+		act(() => { renderer = create(<Planned entitled={false} />); });
+		await settle();
+		expect(chat.wake).toMatchObject({ phase: "refused", code: "FREE_CLOUD_USED" });
+		act(() => { renderer?.update(<Planned entitled />); });
+		await settle();
+		await settle();
+		expect(resumeSession).toHaveBeenCalledTimes(2);
+		expect(chat.wake).toMatchObject({ phase: "refused", code: "FREE_CLOUD_USED" });
+	});
+
 	it("leaves a connected session alone", async () => {
 		const { client, resumeSession } = withSession(SESSION);
 		act(() => { renderer = create(<Opened client={client} initial={SESSION} />); });
@@ -459,6 +518,51 @@ describe("a shared session's owner-set settings", () => {
 		await act(async () => { await chat.send("hi"); });
 		expect(sendMessage).toHaveBeenCalledTimes(1);
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
+	});
+
+	it("shows the account default and keeps locked models before and after the AGY worker answers", async () => {
+		const reason = "Needs Google AI Pro or Ultra";
+		const model = "gemini-4-neon-high";
+		const models = [
+			{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+			{ id: "gemini-4-hydrogen-low", displayName: "Gemini 4 Hydrogen (Low)", default: false },
+		];
+		const unavailableModels = [model, "gemini-4-neon-low"].map((id) => ({ id, displayName: "Gemini 4 Neon", default: false, description: reason }));
+		let answerWorker!: () => void;
+		const worker = new Promise<void>((resolve) => { answerWorker = resolve; });
+		const client = Object.assign(cloud(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "agy", currentModel: model } }),
+			listChatModels: async () => { await worker; return { models, model, accountListed: true }; },
+			listAgentModels: vi.fn(async () => ({ models, unavailableModels }))
+				.mockResolvedValueOnce({ models, unavailableModels: unavailableModels.slice(0, 1) }),
+			sendMessage: vi.fn(async () => ({})),
+		});
+		await open(client);
+		await settle();
+		const rows = () => turnSettingsRows(chat.snapshot!, chat.models, []);
+		for (const stage of ["waking", "ready"]) {
+			if (stage === "ready") {
+				await act(async () => { answerWorker(); });
+				await settle();
+			}
+			const controls = rows();
+			const button = controls.find((row) => row.id === "model");
+			const effort = controls.find((row) => row.id === "variant-effort");
+			expect(button?.value, stage).toBe("Gemini 4 Hydrogen");
+			expect(button?.choices, stage).toContainEqual(expect.objectContaining({ label: "Gemini 4 Neon", unavailableReason: reason, selected: false }));
+			expect(effort?.value, stage).toBe("High");
+			expect(effort?.choices.map((choice) => choice.value).sort(), stage).toEqual(models.map((item) => item.id));
+			expect(chat.session?.currentModel).toBe(model);
+			await act(async () => { await chat.send(stage); });
+			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage });
+		}
+		await act(async () => { await chat.chooseSettings({ model }); });
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
+		expect(chat.settings).toMatchObject({ model, approvalMode: "auto" });
+		expect(rows().find((row) => row.id === "model")?.value).toBe("Gemini 4 Hydrogen");
+		await expect(chat.chooseSettings({ model: "gemini-4-neon-low" })).rejects.toThrow(reason);
+		await act(async () => { await chat.chooseSettings({ model: models[1].id }); });
+		expect(rows().find((row) => row.id === "variant-effort")?.value).toBe("Low");
 	});
 
 	// The new agent answers a message sent with an agent switch, on the model the
@@ -602,7 +706,7 @@ describe("a shared session's owner-set settings", () => {
 		await switchTo("agy");
 		expect(chat.models.map((item) => item.id)).toEqual(["gemini-4-neon-high", "gemini-4-neon-low"]);
 		expect(client.listChatModels).toHaveBeenCalledTimes(3);
-		expect(cachedAgentCatalog("org", "agy")).toBeUndefined();
+		expect(cachedAgentCatalog("org", "agy")?.models.map((item) => item.id)).toEqual(catalogs.agy);
 	});
 
 	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
@@ -665,6 +769,34 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
 	});
 
+	it("shares a stored Fast mode only where the session's model lists it, and keeps the choice", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
+		await act(async () => { await chat.chooseSettings({ reasoningEffort: "high" }); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", reasoningEffort: "high" });
+		expect(chat.settings).toMatchObject({ model: "sonnet", fastMode: true });
+	});
+
+	it("shares a stored Fast choice once the list says the model has it, once", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
+		let answer: (value: unknown) => void = () => {};
+		const client = Object.assign(withSettings(), { listAgentModels: vi.fn(() => new Promise((resolve) => { answer = resolve; })) });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
+		await act(async () => { answer({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] }); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", fastMode: true });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+	});
+
 	// The read started on open could land after the person chose, putting the
 	// old model back on their screen and in the turns they send.
 	it("keeps a choice made while the stored settings were still being read", async () => {
@@ -699,6 +831,33 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsShareError).toBeUndefined();
 	});
 
+	it("leaves settings another device shared alone when Fast was never left out", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
+		const client = Object.assign(withSettings(), { listAgentModels: vi.fn(async () => ({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] })) });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "haiku", reasoningEffort: "low" } })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("applies the models listed now to each attempt at sharing the owner's choice", async () => {
+		vi.useFakeTimers();
+		let answer: (value: unknown) => void = () => {};
+		const client = Object.assign(withSettings(), { listAgentModels: vi.fn(() => new Promise((resolve) => { answer = resolve; })) });
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("Network request failed"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "sonnet", fastMode: true } })));
+		await act(async () => { await chat.chooseSettings({ fastMode: true, reasoningEffort: "high" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { reasoningEffort: "high" });
+		await act(async () => { answer({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { reasoningEffort: "high", fastMode: true });
+	});
+
 	// A share still retrying after a switch put the old agent's model back on the session.
 	it("drops the old agent's choice still waiting to be shared when the session switches agents", async () => {
 		vi.useFakeTimers();
@@ -726,5 +885,203 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsLocked).toBe(false);
 		await act(async () => { await chat.chooseSettings({ model: "sonnet", plan: true }); });
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", mode: "read-only" });
+	});
+});
+
+describe("queued messages", () => {
+	const at = (sequence: number, type: string, payload: Record<string, unknown>): CloudClientEvent =>
+		({ sessionId: "s1", sequence, type, payload, createdAt: new Date(Date.UTC(2026, 10, 9, 10, 0, sequence)).toISOString() });
+	function queuedCloud(answer: (log: CloudClientEvent[], requested: CloudClientEvent) => CloudClientEvent[]) {
+		const log: CloudClientEvent[] = [
+			at(1, "chat.user_message", { turnId: "run", text: "Long job" }),
+			at(2, "chat.turn_started", { turnId: "run" }),
+			at(3, "chat.turn_capabilities", { turnId: "run", steering: true }),
+			at(4, "chat.user_message", { turnId: "later", text: "Use staging" }),
+		];
+		const next = () => (log.at(-1)?.sequence ?? 0) + 1;
+		return {
+			log,
+			client: {
+				baseUrl: "https://cloud",
+				listChatEvents: vi.fn(async (_org: string, _session: string, query: Query) =>
+					page(log.filter((item) => query.after === undefined || item.sequence > query.after), { hasOlder: false, nextBefore: 1 })),
+				getSession: vi.fn(async () => ({ session: SESSION })),
+				touchPresence: vi.fn(async () => undefined),
+				listAgentModels: vi.fn(async () => ({ models: [] })),
+				steerQueuedMessage: vi.fn(async (_org: string, _session: string, turnId: string) => {
+					const requested = at(next(), "chat.turn_steer_requested", { turnId: "run", queuedTurnId: turnId, text: "Use staging" });
+					log.push(requested, ...answer(log, requested));
+					return { event: requested };
+				}),
+				deleteQueuedMessage: vi.fn(async () => ({ ok: true, pending: true })),
+			} as unknown as CloudClient,
+		};
+	}
+	const queuedIds = () => chat.snapshot!.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id);
+
+	it("steers a queued message once the agent takes it, which leaves the queue for the steer", async () => {
+		const { client } = queuedCloud((log, requested) => [
+			at(requested.sequence + 1, "chat.turn_steered", { ...(requested.payload as Record<string, unknown>) }),
+			at(requested.sequence + 2, "chat.turn_interrupted", { turnId: "later", reason: "steered" }),
+		]);
+		await open(client);
+		await settle();
+		expect(queuedIds()).toEqual(["later"]);
+		await act(async () => { await chat.promoteQueuedTurn("later"); });
+		expect(queuedIds()).toEqual([]);
+		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
+		expect(chat.snapshot!.items.filter((item) => item.kind === "activity" && item.detail?.event === "steer")).toHaveLength(1);
+	});
+
+	it("puts a message back in the queue when its steer goes unanswered, with no event to say so", async () => {
+		vi.useFakeTimers();
+		const { client, log } = queuedCloud(() => []);
+		const expiresSoon = new Date(Date.now() - QUEUED_STEER_STALE_MS + 1_000).toISOString();
+		log.push({ ...at(5, "chat.turn_steer_requested", { turnId: "run", queuedTurnId: "later", text: "Use staging" }), createdAt: expiresSoon });
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBe(true);
+		await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBeUndefined();
+		expect(queuedIds()).toEqual(["later"]);
+	});
+
+	it("says why the agent didn't take a steer, and keeps the message queued", async () => {
+		const { client } = queuedCloud((log, requested) => [
+			at(requested.sequence + 1, "chat.turn_steer_failed", { ...(requested.payload as Record<string, unknown>), error: "The agent finished first." }),
+		]);
+		await open(client);
+		await settle();
+		let failure: unknown;
+		await act(async () => { await chat.promoteQueuedTurn("later").catch((error: unknown) => { failure = error; }); });
+		expect((failure as Error).message).toBe("The agent finished first. It's back in the queue.");
+		expect(queuedIds()).toEqual(["later"]);
+	});
+
+	it("reports a delete that came after the agent took the message as a steer", async () => {
+		const { client, log } = queuedCloud(() => []);
+		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+			log.push(at(5, "chat.turn_steered", { turnId: "run", queuedTurnId: "later", text: "Use staging", deleteRequested: true }));
+			return { ok: true, pending: true };
+		});
+		await open(client);
+		await settle();
+		let failure: unknown;
+		await act(async () => { await chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; }); });
+		expect((failure as Error).message).toMatch(/already taken this message as a steer/);
+	});
+
+	it("says a steer is unconfirmed, not back in the queue, when no answer comes in time", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		await act(async () => {
+			const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failure = error; });
+			await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000);
+			await steering;
+		});
+		expect((failure as Error).message).toBe(STEER_UNCONFIRMED);
+	});
+
+	it("does not count a delete as done when no outcome comes in time", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		await act(async () => {
+			const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+			await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000);
+			await deleting;
+		});
+		expect((failure as Error).message).toBe(DELETE_UNCONFIRMED);
+	});
+
+	it("ends a queued message's wait when the chat closes, as no failure, and reads no more", async () => {
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await settle();
+		let failure: unknown;
+		const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await settle();
+		close();
+		await steering;
+		expect(isAbortError(failure)).toBe(true);
+		const reads = (client.listChatEvents as ReturnType<typeof vi.fn>).mock.calls.length;
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect((client.listChatEvents as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads);
+	});
+
+	it("ends a queued message's wait when another chat covers this one, so nothing alerts over it", async () => {
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await settle();
+		let failure: unknown;
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await settle();
+		act(() => { renderer!.update(<Probe client={client} active={false} />); });
+		await deleting;
+		expect(isAbortError(failure)).toBe(true);
+	});
+
+	it("reports no refusal for a steer or delete the server turns down after the chat closed", async () => {
+		const { client } = queuedCloud(() => []);
+		let refuse!: () => void;
+		const refused = new Promise<void>((resolve) => { refuse = resolve; });
+		const refusal = async () => { await refused; throw new CloudError("Turn not queued", { status: 409, code: "TURN_NOT_QUEUED" }); };
+		(client.steerQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(refusal);
+		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(refusal);
+		await open(client);
+		await settle();
+		const failures: unknown[] = [];
+		const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failures.push(error); });
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failures.push(error); });
+		close();
+		refuse();
+		await Promise.all([steering, deleting]);
+		expect(failures).toHaveLength(2);
+		expect(failures.every(isAbortError)).toBe(true);
+	});
+
+	it("ends a wait as closed, not unconfirmed, when the chat is covered during its last pause", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS - 100); });
+		// Past the deadline while the last pause still runs.
+		vi.setSystemTime(Date.now() + 200);
+		act(() => { renderer!.update(<Probe client={client} active={false} />); });
+		await act(async () => { await deleting; });
+		expect(isAbortError(failure)).toBe(true);
+	});
+
+	it("gives up on a delete at its deadline even while a read hangs", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		(client.listChatEvents as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise(() => {}));
+		let failure: unknown;
+		void chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 50); });
+		expect((failure as Error).message).toBe(DELETE_UNCONFIRMED);
+	});
+
+	it("deletes a queued message", async () => {
+		const { client, log } = queuedCloud(() => []);
+		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+			log.push(at(5, "chat.turn_interrupted", { turnId: "later", reason: "deleted" }));
+			return { ok: true };
+		});
+		await open(client);
+		await settle();
+		await act(async () => { await chat.cancelQueuedTurn("later"); });
+		expect(queuedIds()).toEqual([]);
+		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
 	});
 });

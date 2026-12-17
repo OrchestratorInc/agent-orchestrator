@@ -52,6 +52,14 @@ type ProjectConfig struct {
 	// OrchestratorRulesFile is a repo-relative Markdown/text file whose contents
 	// are appended to OrchestratorRules for orchestrator sessions.
 	OrchestratorRulesFile string `json:"orchestratorRulesFile,omitempty"`
+	// ReviewerRules are standing instructions for native reviewers; reviewers never fall back to AgentRules.
+	ReviewerRules string `json:"reviewerRules,omitempty"`
+	// ReviewerRulesFile is a repo-relative file appended to ReviewerRules, read from the default branch.
+	ReviewerRulesFile string `json:"reviewerRulesFile,omitempty"`
+
+	// Bot is the project's identity in Orchestrator V2. Only the bot endpoint
+	// writes it; config and settings writes keep the stored value.
+	Identity *OrchestratorIdentity `json:"identity,omitempty"`
 
 	// AgentConfig is the default agent config for the project.
 	AgentConfig AgentConfig `json:"agentConfig,omitempty"`
@@ -118,6 +126,60 @@ type ProjectConfig struct {
 	// (Settings, Advanced) is on; then every part is on unless disabled here.
 	// Read at spawn.
 	Attribution AttributionConfig `json:"attribution,omitempty"`
+
+	// DoneReports says whether a done report wakes a V2 orchestrator; empty means wake.
+	DoneReports DoneReportsMode `json:"doneReports,omitempty"`
+	// SilentWorkers says what a V2 worker's silent stop does; empty means log.
+	SilentWorkers SilentWorkersMode `json:"silentWorkers,omitempty"`
+
+	// Paused holds every wake of a V2 orchestrator except the user's own messages.
+	Paused bool `json:"paused,omitempty"`
+
+	// Routines wake a V2 orchestrator on a schedule.
+	Routines []OrchestratorRoutine `json:"routines,omitempty"`
+
+	// Digest, Tell and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
+	Digest    DigestConfig    `json:"digest,omitzero"`
+	Tell      TellConfig      `json:"tell,omitzero"`
+	Retention RetentionConfig `json:"retention,omitzero"`
+}
+
+// SilentWorkersMode is what Orchestrator V2 does when a worker's turn ends mid-task without a report.
+type SilentWorkersMode string
+
+const (
+	// SilentWorkersLog adds a line to the orchestrator's next turn.
+	SilentWorkersLog SilentWorkersMode = "log"
+	// SilentWorkersWake wakes the orchestrator.
+	SilentWorkersWake SilentWorkersMode = "wake"
+	// SilentWorkersOff skips the check.
+	SilentWorkersOff SilentWorkersMode = "off"
+)
+
+// WithDefault resolves an empty mode to SilentWorkersLog.
+func (m SilentWorkersMode) WithDefault() SilentWorkersMode {
+	if m == "" {
+		return SilentWorkersLog
+	}
+	return m
+}
+
+// DoneReportsMode is what a done report does in Orchestrator V2.
+type DoneReportsMode string
+
+const (
+	// DoneReportsLog waits for the next turn unless watched or no worker is running.
+	DoneReportsLog DoneReportsMode = "log"
+	// DoneReportsWake wakes on done reports after the gather window, like blocked reports.
+	DoneReportsWake DoneReportsMode = "wake"
+)
+
+// WithDefault resolves an empty mode to DoneReportsWake: in V2 done and blocked both wake.
+func (m DoneReportsMode) WithDefault() DoneReportsMode {
+	if m == "" {
+		return DoneReportsWake
+	}
+	return m
 }
 
 // AttributionConfig is the per-project opt-out for Orchestrator attribution.
@@ -216,6 +278,8 @@ const (
 	// DefaultBranchName is the branch AO selects when it creates a repository.
 	// Automatic resolution never uses it as a guess for existing repositories.
 	DefaultBranchName = "main"
+	// MaxProjectRulesBytes caps reviewer rules, matching the Settings UI limit.
+	MaxProjectRulesBytes = 16 * 1024
 )
 
 // DefaultProjectConfig returns the config a project has when it sets nothing:
@@ -266,6 +330,11 @@ func (c ProjectConfig) Validate() error {
 	if err := c.AgentConfig.Validate(); err != nil {
 		return err
 	}
+	if c.Identity != nil {
+		if err := c.Identity.Validate(); err != nil {
+			return err
+		}
+	}
 	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
 		return err
 	}
@@ -308,6 +377,12 @@ func (c ProjectConfig) Validate() error {
 	if err := validateRepoRelative(c.OrchestratorRulesFile); err != nil {
 		return errors.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
 	}
+	if len(c.ReviewerRules) > MaxProjectRulesBytes {
+		return errors.Errorf("reviewerRules exceeds %d bytes", MaxProjectRulesBytes)
+	}
+	if err := validateRepoRelative(c.ReviewerRulesFile); err != nil {
+		return errors.Errorf("reviewerRulesFile %q: %w", c.ReviewerRulesFile, err)
+	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {
 			return errors.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
@@ -319,7 +394,16 @@ func (c ProjectConfig) Validate() error {
 	if err := c.TrackerIntake.Validate(); err != nil {
 		return err
 	}
-	return nil
+	if m := c.DoneReports; m != "" && m != DoneReportsLog && m != DoneReportsWake {
+		return errors.Errorf("doneReports: must be %q or %q, not %q", DoneReportsLog, DoneReportsWake, m)
+	}
+	if m := c.SilentWorkers; m != "" && m != SilentWorkersLog && m != SilentWorkersWake && m != SilentWorkersOff {
+		return errors.Errorf("silentWorkers: must be %q, %q or %q, not %q", SilentWorkersLog, SilentWorkersWake, SilentWorkersOff, m)
+	}
+	if err := c.validateWakeOutcomes(); err != nil {
+		return err
+	}
+	return ValidateRoutines(c.Routines)
 }
 
 func validEnvName(name string) bool {

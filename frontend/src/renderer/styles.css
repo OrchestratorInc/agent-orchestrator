@@ -412,6 +412,15 @@ html[data-diagnostics-overlay-open] #root {
 	filter: blur(var(--blur-overlay));
 }
 
+[data-slot="command-dialog-overlay"] {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+html[data-command-dialog-open] #root {
+	filter: blur(var(--blur-overlay));
+}
+
 /* In a translucent window, Chromium's backdrop blur cannot see content drawn
  * over the transparent window base, so text behind would show through sharp.
  * There the surface turns nearly solid instead. */
@@ -891,9 +900,16 @@ html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspect
 	background-color: color-mix(in oklab, var(--secondary), #000 7%);
 }
 
-/* Light: the selected tab's fill leans toward the panel's surface and does
- * not darken on hover. */
-html[data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
+/* Light: the centre panel's selected tab takes the panel's own surface, so it
+ * reads as part of the panel it opens, and does not darken on hover. A mix
+ * toward --secondary lands on the bar's own grey once the tab has no edge.
+ * The browser pop-out's tab row is already that surface, so its selected tab
+ * keeps the mix. */
+html[data-theme="light"] .center-panel-shell--tab-pills [data-terminal-tab-frame][data-active]::before {
+	background-color: var(--color-bg-primary);
+}
+
+html[data-theme="light"] .browser-popout-overlay--tab-pills [data-terminal-tab-frame][data-active]::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
 
@@ -2324,6 +2340,30 @@ textarea,
 	vertical-align: middle;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	.session-spinner {
+		overflow: clip;
+	}
+
+	.session-spinner > span {
+		display: none;
+	}
+
+	.session-spinner::before {
+		content: "";
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 9600%;
+		background: currentColor;
+		mask: url("./assets/session-spinner.svg") center / 100% 100% no-repeat;
+		animation: session-spinner-frames 0.8s steps(96) infinite;
+	}
+}
+
+@keyframes session-spinner-frames {
+	to { transform: translateX(-100%); }
+}
+
 .session-spinner > span {
 	position: absolute;
 	top: 50%;
@@ -2334,22 +2374,16 @@ textarea,
 	margin-top: -14.5%;
 	border-radius: 9999px;
 	background-color: currentColor;
-	animation: session-spinner-fade 0.8s linear infinite;
 }
 
-.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); animation-delay: -0.8s; }
-.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); animation-delay: -0.7s; }
-.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); animation-delay: -0.6s; }
-.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); animation-delay: -0.5s; }
-.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); animation-delay: -0.4s; }
-.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); animation-delay: -0.3s; }
-.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); animation-delay: -0.2s; }
-.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); animation-delay: -0.1s; }
-
-@keyframes session-spinner-fade {
-	0% { opacity: 1; }
-	85%, 100% { opacity: 0.18; }
-}
+.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); }
+.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); }
+.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); }
+.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); }
+.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); }
+.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); }
+.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); }
+.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); }
 
 @media (prefers-reduced-motion: reduce) {
 	.session-spinner > span {
@@ -2558,6 +2592,13 @@ html[data-new-desktop-ui] .chat-tree {
 	--chat-tree-elbow: 5px;
 	--chat-tree-indent: calc(var(--chat-tree-x) + var(--chat-tree-arm) + 4px);
 	--chat-tree-line: color-mix(in srgb, var(--color-text-muted) 15%, transparent);
+	/* A straight arm with a round above and below where it leaves the spine. */
+	--chat-tree-arm-paint:
+		radial-gradient(circle at 100% 0, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
+			0 0 / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
+		radial-gradient(circle at 100% 100%, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
+			0 100% / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
+		linear-gradient(var(--chat-tree-line), var(--chat-tree-line)) 0 50% / 100% var(--chat-tree-stroke) no-repeat;
 	margin-left: 0;
 	border-left: 0;
 	padding-left: var(--chat-tree-indent);
@@ -2589,12 +2630,7 @@ html[data-new-desktop-ui] .chat-tree > :not(:last-child)::after {
 	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) + var(--chat-tree-stroke) / 2);
 	width: calc(var(--chat-tree-arm) - var(--chat-tree-stroke) / 2);
 	height: calc(var(--chat-tree-stroke) + var(--chat-tree-fillet) * 2);
-	background:
-		radial-gradient(circle at 100% 0, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
-			0 0 / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
-		radial-gradient(circle at 100% 100%, transparent calc(var(--chat-tree-fillet) - 0.5px), var(--chat-tree-line) var(--chat-tree-fillet))
-			0 100% / var(--chat-tree-fillet) var(--chat-tree-fillet) no-repeat,
-		linear-gradient(var(--chat-tree-line), var(--chat-tree-line)) 0 50% / 100% var(--chat-tree-stroke) no-repeat;
+	background: var(--chat-tree-arm-paint);
 }
 
 /* The last child: the spine runs down to its header and turns into its arm. */
@@ -3648,6 +3684,10 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 :focus-visible {
 	box-shadow: none !important;
 }
+.pr-tab-scroll:focus-visible {
+	outline: 2px solid var(--color-ring) !important;
+	outline-offset: -2px !important;
+}
 
 /* Expanded-only sidebar chrome waits for the rail width transition to finish
  * before painting, so tap-to-expand does not flash labels inside the narrow
@@ -3957,9 +3997,45 @@ html:not([data-new-desktop-ui]) {
 		background: var(--thread-arm);
 	}
 }
-/* Interface v2 has no rail on a subagent team: its rows keep their plain inset. */
-html[data-new-desktop-ui] .subagent-thread {
-	padding-left: 12px;
+/* Interface v2: a subagent team hangs from the chat's tree rail (`.chat-tree`), its spine
+   under the first (18px) mark in the team's row. An agent's row is one or two lines tall
+   and can open its conversation under itself, so the row (`data-thread-anchor`), not the
+   list item, draws the arm at its own middle; the list item keeps the spine. */
+html[data-new-desktop-ui] .chat-tree.subagent-thread {
+	--chat-tree-x: 9px;
+	--chat-tree-gap: 0px;
+	padding-left: var(--chat-tree-indent);
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li::after,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child::before {
+	display: none;
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > [data-thread-anchor],
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > div > [data-thread-anchor] {
+	position: relative;
+}
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > [data-thread-anchor]::before,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li > div > [data-thread-anchor]::before {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	top: calc(50% - var(--chat-tree-stroke) / 2 - var(--chat-tree-fillet));
+	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) + var(--chat-tree-stroke) / 2);
+	width: calc(var(--chat-tree-arm) - var(--chat-tree-stroke) / 2);
+	height: calc(var(--chat-tree-stroke) + var(--chat-tree-fillet) * 2);
+	background: var(--chat-tree-arm-paint);
+}
+/* The last agent: the spine runs down to its row's middle and turns into its arm. */
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > [data-thread-anchor]::before,
+html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [data-thread-anchor]::before {
+	top: 0;
+	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) - var(--chat-tree-stroke) / 2);
+	width: calc(var(--chat-tree-arm) + var(--chat-tree-stroke) / 2);
+	height: calc(50% + var(--chat-tree-stroke) / 2);
+	border-left: var(--chat-tree-stroke) solid var(--chat-tree-line);
+	border-bottom: var(--chat-tree-stroke) solid var(--chat-tree-line);
+	border-bottom-left-radius: var(--chat-tree-elbow);
+	background: none;
 }
 
 /* Keep Worked disclosure motion in lockstep with tool-call accordions. Radix
@@ -4227,7 +4303,7 @@ html[data-new-desktop-ui] .subagent-thread {
    fill so scrolled text never bleeds through, including in translucent mode. */
 .chat-composer-tasks {
 	margin: 0 1rem;
-	padding: 0 0.75rem;
+	padding: 0.25rem 0.75rem;
 	border: 1px solid color-mix(in srgb, var(--color-text-primary) 6%, transparent);
 	border-bottom: 0;
 	border-radius: calc(var(--radius-lg) + 0.375rem) calc(var(--radius-lg) + 0.375rem) 0 0;
@@ -4238,14 +4314,44 @@ html[data-new-desktop-ui] .subagent-thread {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
 }
 
+/* Controls keep the arrow cursor, so each clickable row (the toggle and the
+ * tasks) lightens under the pointer as a rounded row 6px in from the strip's
+ * edges: 4px of strip padding plus each row's 2px margin top and bottom, and
+ * the list spanning the strip's side padding with each row taking it back, so
+ * the text stays put. The fill is the strip's with a little more ink, so it
+ * stays opaque. */
+.chat-composer-tasks > ul {
+	/* A column of flex items, so the rows' margins add up (4px apart) instead of collapsing. */
+	display: flex;
+	flex-direction: column;
+	margin-inline: -0.75rem;
+}
+
+.chat-composer-tasks [data-tasks-toggle] {
+	margin-inline: -0.375rem;
+	padding-inline: 0.375rem;
+	width: calc(100% + 0.75rem);
+}
+
+.chat-composer-tasks > ul > li {
+	margin-inline: 0.375rem;
+	padding-inline: 0.375rem;
+	/* The strip's corner less the 6px inset, so the curves stay concentric. */
+	border-radius: var(--radius-lg);
+}
+
+.chat-composer-tasks [data-tasks-toggle]:hover,
+.chat-composer-tasks > ul[data-clickable] > li:hover {
+	background: color-mix(in srgb, var(--color-text-primary) 6%, var(--solid-bg-primary, var(--color-bg-primary)));
+}
+
 /* Five rows, then the list scrolls inside itself, never the transcript. */
 .chat-composer-tasks-list {
-	max-height: calc(2rem * 5 + 0.25rem);
+	max-height: calc(2rem * 5);
 	overflow-x: hidden;
 	overflow-y: auto;
 	scrollbar-width: thin;
 	overscroll-behavior: contain;
-	padding-bottom: 0.25rem;
 }
 
 .chat-composer-startup-shimmer {
@@ -4573,6 +4679,179 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in srgb, var(--color-border-strong) 85%, transparent);
 }
 
+/* An agent's reply bubble sits a step darker than the user's, so the two sides
+   of a bubble chat read apart. It is mixed from the page it sits on, so it
+   shows in every theme: a fill taken from the theme's popover colour lands on
+   the page colour in some of them. */
+.chat-reply-bubble {
+	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
+}
+
+:root[data-theme="light"] .chat-reply-bubble {
+	background: var(--color-raised);
+}
+
+/* In a chat drawn as bubbles each side's bubble is rounder. The agent's is
+   round at every corner; the user's has one tight corner, top right. */
+.chat-reply-bubble {
+	border-radius: 16px;
+}
+
+[data-bubble-turn] .cursor-chat-human-message,
+[data-orchestrator-v2-intro] .cursor-chat-human-message {
+	border-radius: 16px 4px 16px 16px;
+}
+
+/* A table that stands as its own piece of a reply keeps only the gap between
+   pieces: the margin it has inside running text would double it. */
+[data-bubble-part="table"] .chat-md > :first-child {
+	margin-top: 0;
+}
+
+[data-bubble-part="table"] .chat-md > :last-child {
+	margin-bottom: 0;
+}
+
+/* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
+.chat-agent-card {
+	border-radius: 16px;
+	background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+	transition: background var(--duration-fast) var(--ease-out);
+}
+
+.chat-agent-card:hover {
+	background: color-mix(in srgb, var(--foreground) 11%, var(--background));
+}
+
+.chat-agent-card-tile {
+	background: color-mix(in oklch, var(--color-text-primary) 8%, transparent);
+}
+
+:root[data-theme="light"] .chat-agent-card {
+	background: var(--color-raised);
+}
+
+:root[data-theme="light"] .chat-agent-card:hover {
+	background: color-mix(in oklch, var(--color-raised) 92%, black);
+}
+
+/* Under a message just sent, taking no room: "Delivered" comes in at once and
+   stays until the agent starts on it. */
+.chat-receipt-wait {
+	animation: chat-receipt-wait 120ms ease-out both;
+}
+
+@keyframes chat-receipt-wait {
+	from {
+		opacity: 0;
+		transform: translateY(-3px);
+	}
+}
+
+/* "Read" takes Delivered's place where it stands, holds, then goes. */
+.chat-receipt-read {
+	opacity: 0;
+	animation: chat-receipt-read 1.8s ease-out both;
+}
+
+@keyframes chat-receipt-read {
+	0% {
+		opacity: 0;
+	}
+	7%,
+	80% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+
+/* The typing bubble eases in from the bot's side, as one does in a phone's chat. */
+.bot-typing-enter {
+	transform-origin: 0 100%;
+	animation: chat-bubble-pop 250ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* A bubble arriving in a bubbles chat: it rises a little and grows from its own corner. */
+@keyframes chat-bubble-pop {
+	from {
+		opacity: 0;
+		transform: translateY(10px) scale(0.96);
+	}
+}
+
+/* The user's own message arrives the same way, from its corner on the right. */
+[data-bubble-turn] .chat-human-message-enter {
+	transform-origin: 100% 100%;
+	animation: chat-bubble-pop 320ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* The typing bubble steps away and comes back where it stands, keeping its room. */
+.bot-typing-presence {
+	transform-origin: 0 100%;
+	transition:
+		opacity 180ms var(--ease-out),
+		transform 180ms var(--ease-out);
+}
+
+.bot-typing-presence[data-away] {
+	opacity: 0;
+	transform: scale(0.9);
+	pointer-events: none;
+}
+
+/* The dots a bot shows while it has nothing to say yet: bright, each lifting in turn. */
+.bot-typing-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 9999px;
+	background: var(--foreground);
+	opacity: 0.35;
+	animation: bot-typing-dot-lift 1.2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+.bot-typing-dot:nth-child(2) {
+	animation-delay: 0.15s;
+}
+
+.bot-typing-dot:nth-child(3) {
+	animation-delay: 0.3s;
+}
+
+@keyframes bot-typing-dot-lift {
+	0%,
+	60%,
+	100% {
+		opacity: 0.35;
+		transform: translateY(0);
+	}
+	30% {
+		opacity: 1;
+		transform: translateY(-4px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.chat-receipt-wait,
+	.chat-receipt-read,
+	.bot-typing-enter,
+	.bot-typing-dot {
+		animation: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.bot-typing-presence {
+		transition: none;
+	}
+
+	[data-bubble-turn] .chat-human-message-enter {
+		animation: none;
+	}
+}
+
 /* Editing a sent message keeps its bubble. A hidden copy of the draft shares the
    textarea's grid cell and sizes it, so the box fits its text the way the bubble
    did and grows only as the text does. A long message folds as its bubble does
@@ -4752,6 +5031,18 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in oklch, var(--color-text-primary) 22%, transparent);
 }
 
+/* There the user's bubble takes the theme's own colour, so the two sides read
+   apart. It follows light theme's neutral fill, which is as specific, to win over it. A queued
+   one keeps its dashed outline. */
+/* A message sent while the agent worked is drawn by its own bubble, the last selector. */
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
+:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]),
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
+	background: var(--color-chat-user-bubble);
+	border-color: transparent;
+	color: var(--color-chat-user-bubble-foreground);
+}
+
 :root[data-theme="light"] .cursor-chat-origin-message,
 :root[data-theme="light"] .cursor-chat-activity-panel {
 	background: color-mix(in srgb, var(--color-bg-tertiary) 66%, transparent);
@@ -4808,7 +5099,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	top: 50%;
 	width: 7px;
 	height: 2px;
-	transform: translateY(-50%);
+	margin-top: -1px;
 	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
@@ -4828,7 +5119,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	left: 0;
 	right: 0;
 	height: 8px;
-	transform: translateY(-50%);
+	margin-top: -4px;
 }
 
 .chat-scroll-marker-current {
@@ -7739,6 +8030,35 @@ html[data-window-translucent="true"][data-browser-hole="true"][data-browser-popo
 	mask-composite: exclude;
 }
 
+/* An opaque window needs the chrome painted around a live page. The native
+ * browser rules clear every fill above, and where nothing paints, the
+ * transparent shell keeps its old pixels: moved tabs and text from the previous
+ * layout stayed on screen. This shadow fills everything outside the page's rect,
+ * with the native view's corners (BROWSER_VIEW_BORDER_RADIUS). */
+html[data-native-browser-composition="true"]:not([data-window-translucent="true"]):is([data-browser-native-live], [data-browser-popout-open]) .app-shell-root::before {
+	content: "";
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: -1;
+	width: 0;
+	height: 0;
+	pointer-events: none;
+	box-shadow: 0 0 0 200vmax var(--color-bg-sidebar);
+}
+
+html[data-native-browser-composition="true"]:not([data-window-translucent="true"])[data-browser-hole="true"]:is([data-browser-native-live], [data-browser-popout-open]) .app-shell-root::before {
+	--browser-hole-x: inherit;
+	--browser-hole-y: inherit;
+	--browser-hole-w: inherit;
+	--browser-hole-h: inherit;
+	top: var(--browser-hole-y);
+	left: var(--browser-hole-x);
+	width: var(--browser-hole-w);
+	height: var(--browser-hole-h);
+	border-radius: var(--radius-lg);
+}
+
 /* The first-run onboarding covers the whole window. It is a dialog for
  * assistive tech, but visually it is the window's chrome, so in a translucent
  * window it takes the chrome treatment (clear canvases, the one 70% tint) back
@@ -7831,6 +8151,67 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 .onboarding-preview-stage[data-opaque="true"] .onboarding-preview-panel-backing {
 	background-color: color-mix(in srgb, var(--background) 100%, transparent);
 }
+
+/* Ruto empty-state drawings (components/illustrations): an ink sketch in the
+ * theme's own greys. Every colour is mixed from the foreground and the opaque
+ * page colour (a translucent window clears --background), so the same drawing
+ * reads on dark and light themes. No hue, no glow, no motion. */
+.ruto-illustration {
+	--ruto-surface: var(--solid-bg-primary, var(--color-bg-primary));
+	--ruto-fill: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+	--ruto-top: color-mix(in srgb, var(--ruto-fill), white 16%);
+	--ruto-side: color-mix(in srgb, var(--ruto-fill), black 28%);
+	--ruto-hi: color-mix(in srgb, var(--ruto-fill), white 32%);
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 64%);
+	--ruto-line: color-mix(in srgb, var(--foreground) 36%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--foreground) 20%, var(--ruto-surface));
+	--ruto-p-top: color-mix(in srgb, var(--ruto-p-front), white 14%);
+	--ruto-p-side: color-mix(in srgb, var(--ruto-p-front), black 28%);
+	--ruto-p-hi: var(--ruto-hi);
+	display: block;
+	flex: none;
+	max-width: 100%;
+	height: auto;
+	overflow: visible;
+	pointer-events: none;
+	user-select: none;
+}
+
+:is(.dark, :root:not([data-theme="light"])) .ruto-illustration {
+	--ruto-fill: color-mix(in srgb, var(--foreground) 34%, var(--ruto-surface));
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 48%);
+	--ruto-line: color-mix(in srgb, var(--foreground) 46%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+}
+
+.ruto-illustration :is(.ruto-rf, .ruto-rt, .ruto-rs, .ruto-pf, .ruto-pt, .ruto-ps, .ruto-ph, .ruto-pd) {
+	stroke: var(--ruto-ink);
+	stroke-width: 1.3;
+	stroke-linejoin: round;
+}
+.ruto-illustration .ruto-rf { fill: var(--ruto-fill); }
+.ruto-illustration .ruto-rt { fill: var(--ruto-top); }
+.ruto-illustration .ruto-rs { fill: var(--ruto-side); }
+.ruto-illustration .ruto-pf { fill: var(--ruto-p-front); }
+.ruto-illustration .ruto-pt { fill: var(--ruto-p-top); }
+.ruto-illustration .ruto-ps { fill: var(--ruto-p-side); }
+.ruto-illustration .ruto-ph { fill: var(--ruto-p-hi); }
+.ruto-illustration .ruto-pd { fill: var(--ruto-ink); }
+.ruto-illustration .ruto-ol { fill: none; stroke: var(--ruto-ink); stroke-linejoin: round; stroke-linecap: round; }
+/* Only outlines without their own width: a stylesheet width beats the attribute, and the
+   wide 4.2 outlines under light strokes (wand, clock legs, easel) need theirs. */
+.ruto-illustration .ruto-ol:not([stroke-width]) { stroke-width: 1.3; }
+.ruto-illustration .ruto-ln { fill: none; stroke: var(--ruto-line); stroke-linecap: round; stroke-linejoin: round; }
+.ruto-illustration .ruto-lf { fill: var(--ruto-line); }
+.ruto-illustration .ruto-eye { fill: var(--ruto-ink); }
+.ruto-illustration .ruto-ew1 { fill: var(--ruto-side); }
+.ruto-illustration .ruto-ew2 { fill: var(--ruto-fill); }
+.ruto-illustration .ruto-se { fill: none; stroke: var(--ruto-ink); stroke-linecap: round; stroke-linejoin: round; }
+.ruto-illustration .ruto-glint { fill: var(--ruto-hi); }
+.ruto-illustration .ruto-blush { fill: var(--ruto-top); opacity: 0.7; }
+.ruto-illustration .ruto-sp { fill: var(--ruto-hi); }
+.ruto-illustration .ruto-shadow { opacity: 0.75; }
+.ruto-illustration .ruto-hatch { stroke: var(--ruto-ink); stroke-width: 0.9; }
 
 /* Onboarding illustration style: a black-and-white line drawing. Strokes
  * only: every fill is clear, so the drawing sits on the onboarding page, and
@@ -8020,6 +8401,26 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 }
 .group\/nav-row[aria-haspopup="menu"][aria-expanded="true"] {
 	color: var(--color-foreground);
+}
+
+/* ── Reference drag: a sidebar session lifted toward a chat ──────────────── */
+/* Set by lib/reference-drag.ts. Only the cursor shows the drag; it turns to
+ * copy over a chat that takes it, whose composer lights itself. */
+:root[data-reference-drag],
+:root[data-reference-drag] * {
+	cursor: grabbing !important;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+:root[data-reference-drag="copy"],
+:root[data-reference-drag="copy"] * {
+	cursor: copy !important;
+}
+
+:root[data-reference-drag] iframe,
+:root[data-reference-drag] webview {
+	pointer-events: none;
 }
 
 /* ── Split panes: tab drag ghost, drop preview, divider ──────────────────── */
@@ -8600,7 +9001,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab
 	background-color: color-mix(in oklab, var(--secondary), var(--color-text-primary) 5%);
 }
 
-html[data-new-desktop-ui][data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
+html[data-new-desktop-ui][data-theme="light"] .center-panel-shell--tab-pills [data-terminal-tab-frame][data-active]:hover::before {
+	background-color: var(--color-bg-primary);
+}
+
+html[data-new-desktop-ui][data-theme="light"] .browser-popout-overlay--tab-pills [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
 
@@ -8642,8 +9047,9 @@ html[data-new-desktop-ui][data-ao-platform="darwin"] [data-slot="sidebar-contain
 /* Dropdown triggers (selects, option menus, any button that opens a menu) are
  * flat: no bevel and a very slight edge. The face paints under the border, so
  * the edge is a bare 2% tint of the text colour, not a mix with the face.
- * Hover and press still deepen the face. */
-html[data-new-desktop-ui] .button-raised:is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]) {
+ * Hover and press still deepen the face. A split button's menu half
+ * (`.button-split-menu`) is part of its raised button, so it keeps the bevel. */
+html[data-new-desktop-ui] .button-raised:not(.button-split-menu):is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]) {
 	border-color: color-mix(in oklch, var(--color-text-primary) 2%, transparent);
 	background-image: none;
 	box-shadow: none;
@@ -8697,8 +9103,10 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:not(.button-c
  * the plain classic button with its fill as `--accent-9`; primary (near white in dark, near black in
  * light) is its high-contrast form, with the fill as `--accent-12`. Radix's
  * one-step hover colour (`--accent-10`) is the fill 6% towards the contrast
- * end. Destructive is the plain classic button too, on its red. The edge is
- * thinner than Radix's: the inner face sits 1px in (0.5px in dark) instead
+ * end. Destructive is the plain classic button too, on its red. The face is one
+ * flat fill: Radix's top-to-bottom gradients are dropped, so only the edge
+ * rings and bevel lines draw depth, the bright top bevel as one hard line.
+ * The edge is thinner than Radix's: the inner face sits 1px in (0.5px in dark) instead
  * of 2px (1px), and the outer rings are 0.5px instead of 1px. The 1px border
  * is dropped (the classic button draws its edge as an inset ring); heights
  * are fixed, so only the width loses 2px. Every other filled button
@@ -8741,9 +9149,6 @@ html[data-new-desktop-ui] .button-classic {
 	z-index: 0;
 	border-width: 0;
 	background-color: var(--accent-9);
-	background-image:
-		linear-gradient(to bottom, transparent 50%, var(--gray-a4)),
-		linear-gradient(to bottom, transparent 50%, var(--accent-9) 80%);
 	box-shadow:
 		var(--rx-classic-shadow-top),
 		inset 0 0 0 0.5px var(--accent-9),
@@ -8777,18 +9182,11 @@ html[data-new-desktop-ui] .button-classic::after {
 	border: var(--rx-classic-after-inset) solid transparent;
 	background-clip: content-box;
 	background-color: inherit;
-	background-image: linear-gradient(#0000000d, transparent, #ffffff1a);
-	box-shadow: inset 0 2px 3px -1px #fff3;
-}
-
-html[data-new-desktop-ui] .button-classic-contrast::after {
-	background-image: linear-gradient(#00000026, transparent, #ffffff1a);
 }
 
 @media (hover: hover) {
 	html[data-new-desktop-ui] .button-classic:not(.button-classic-contrast):hover:not(:disabled, [aria-disabled="true"])::after {
 		background-color: var(--accent-10);
-		background-image: linear-gradient(#0000001a -15%, transparent, #ffffff26);
 	}
 
 	html[data-new-desktop-ui] .button-classic-contrast:hover:not(:disabled, [aria-disabled="true"]) {
@@ -8797,17 +9195,15 @@ html[data-new-desktop-ui] .button-classic-contrast::after {
 
 	html[data-new-desktop-ui] .button-classic-contrast:hover:not(:disabled, [aria-disabled="true"])::after {
 		background-color: var(--accent-9);
-		background-image: linear-gradient(#0000004d, transparent, #ffffff1a);
 	}
 }
 
 html[data-new-desktop-ui] .button-classic:not(.button-classic-contrast)[data-state="open"]::after {
 	background-color: var(--accent-10);
-	background-image: linear-gradient(#0000001a -15%, transparent, #ffffff26);
 }
 
 /* Pressed is softer than Radix's: the resting edge stays, the top highlight
- * goes and a light shade settles over the face. The high-contrast primary
+ * goes and the face takes the hover step. The high-contrast primary
  * dims or lifts 4% instead of Radix's contrast filter. */
 html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"]) {
 	box-shadow:
@@ -8817,7 +9213,7 @@ html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [da
 
 html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"])::after {
 	box-shadow: none;
-	background-image: linear-gradient(#0000000f, transparent 70%);
+	background-color: var(--accent-10);
 }
 
 html[data-new-desktop-ui] .button-classic-contrast:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"]) {
@@ -8829,7 +9225,6 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .button-classic-contrast:is(
 }
 
 html[data-new-desktop-ui] .button-classic:is(:disabled, [aria-disabled="true"]) {
-	background-image: none;
 	box-shadow: var(--rx-classic-shadow-top), var(--rx-classic-shadow-bottom);
 }
 
@@ -8874,6 +9269,17 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is([data-composer-tray], .c
 	--composer-merge-fill: var(--color-bg-secondary);
 }
 
+/* Translucent dark: the composer and its tray take the opaque fill the strips
+ * on top of the composer need (--ao-composer-solid), so the whole stack is one
+ * colour instead of a tint next to a guess at it. */
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .cursor-chat-composer {
+	--composer-bg: var(--ao-composer-solid);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) :is([data-composer-tray], .chat-composer-tray) {
+	--composer-merge-fill: var(--ao-composer-solid);
+}
+
 html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-tray] .cursor-chat-composer {
 	box-shadow: none;
 }
@@ -8907,11 +9313,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
  * where it meets the composer, so its hairline divides the two. Several stack
  * as one column: each one's top edge divides it from the one above, and only
  * the top one rounds its corners. They float over the transcript, so the
- * fill has to be opaque: in a see-through
- * window --color-bg-secondary is a 5% tint, and the solid canvas is the
- * frame's colour, darker than the panel, so the strip read as a black slab.
- * The panel there is the sidebar tint over the window material, so the
- * composer's tint over --sidebar lands on the composer's own tone. */
+ * fill has to be opaque: in a see-through window --color-bg-secondary is a 5%
+ * tint, so there they and the composer share --ao-composer-solid (see the
+ * translucent :root rule). Mixing the tint into --sidebar in OKLCH instead
+ * left it black on a black-sidebar theme while the composer's tint, blended
+ * over the window material, stayed gray. */
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(
 	.chat-composer-tasks,
 	.chat-composer-band-tray,
@@ -8930,7 +9336,7 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	.chat-composer-floating-stack [data-composer-notice],
 	[data-composer-float-card] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"])
 ) {
-	--composer-float-fill: color-mix(in oklch, var(--foreground) 5%, var(--sidebar));
+	--composer-float-fill: var(--ao-composer-solid);
 }
 
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .chat-composer-band-tray, .chat-composer-floating-stack [data-composer-notice]) {
@@ -8942,11 +9348,35 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .c
 	background-clip: padding-box;
 }
 
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks [data-tasks-toggle]:hover, .chat-composer-tasks > ul[data-clickable] > li:hover) {
+	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--composer-float-fill));
+}
+
 /* Notices carry border-border, which the chat-block edge rule further down
  * would turn to 6% at the same specificity; the strip's edge wins here, in
  * the notice's tone when it has one. */
 html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-surface .chat-composer-floating-stack [data-composer-notice] {
 	border-color: var(--composer-float-edge);
+}
+
+/* The queue, question and unsent cards sit at z-10 so an open queue floats
+ * over the transcript, which also painted them over the 1px outline the
+ * composer draws outside its top edge, so nothing divided a strip from the
+ * composer. The composer lifts above them so its own outline divides the two,
+ * as it does over the New Chat tray, in the strips' and the tray's 8%. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack + .cursor-chat-composer {
+	z-index: 11;
+}
+
+/* That outline sits 1px outside the composer, so the box resting on it ends
+ * 1px higher and its side edges stop where the outline starts instead of
+ * stacking on it at the corners (the tray does the same from below). */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :last-child {
+	margin-bottom: 1px;
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has(> *) + .cursor-chat-composer:not([data-composer-tray] *) {
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 }
 
 /* A notice now sits inside the composer's corners, so the composer keeps them. */
@@ -8979,6 +9409,9 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 	border-bottom-width: 0;
 	border-radius: var(--composer-float-radius) var(--composer-float-radius) 0 0;
 	background-color: var(--composer-float-fill);
+	/* The edge sits over the panel, not the fill, so it reads like the
+	 * composer's outline and the tray's edge. */
+	background-clip: padding-box;
 	box-shadow: none;
 }
 
@@ -9018,21 +9451,36 @@ html[data-new-desktop-ui] [data-slot="sidebar"] .sidebar-icon-action {
 	border-radius: calc(var(--radius-control) - var(--space-1));
 }
 
-/* Translucent window: the shell tint is 5 points more opaque than above
- * (75%, 77% light). */
 html[data-new-desktop-ui]:root[data-window-translucent="true"] {
 	--ao-shell-tint: color-mix(in srgb, var(--sidebar) 75%, transparent);
+	/* The colour the shell tint carries, opaque, for surfaces that have to
+	 * stand in for the panel without seeing through it. */
+	--ao-shell-solid: var(--sidebar);
 	/* Dark centre panel: one step darker than the shell, so the frame around
 	 * it reads as the lighter surface. */
 	--ao-center-plate: color-mix(in srgb, black 15%, transparent);
+	/* Dark: the composer, its tray and every strip on top of it share this
+	 * one opaque fill. The strips float over the transcript and have to be
+	 * opaque, and a 5% tint over the see-through panel takes its tone from the
+	 * window material, which no opaque colour can follow, so the composer is
+	 * opaque too and all of them are the same colour. It is the composer's 5%
+	 * tint laid over the centre plate over the shell colour, blended in sRGB
+	 * the way the window composites them. */
+	--ao-composer-solid: color-mix(in srgb, var(--foreground) 5%, color-mix(in srgb, black 15%, var(--ao-shell-solid)));
+}
+
+/* A live browser page clears the centre plate (below), so the fill leaves it out too. */
+html[data-new-desktop-ui]:root[data-window-translucent="true"][data-browser-native-live] {
+	--ao-composer-solid: color-mix(in srgb, var(--foreground) 5%, var(--ao-shell-solid));
 }
 
 html[data-new-desktop-ui]:root[data-theme="light"][data-window-translucent="true"] {
-	--ao-shell-tint: color-mix(in srgb, color-mix(in srgb, var(--sidebar), white 75%) 77%, transparent);
+	--ao-shell-tint: color-mix(in srgb, var(--secondary) 96%, transparent);
 }
 
 html[data-new-desktop-ui]:root[data-style-theme][data-window-translucent="true"] {
 	--ao-shell-tint: color-mix(in srgb, var(--background) 75%, transparent);
+	--ao-shell-solid: var(--background);
 }
 
 html[data-new-desktop-ui]:root[data-style-theme][data-theme="light"][data-window-translucent="true"] {
@@ -9639,13 +10087,18 @@ html[data-new-desktop-ui] .cursor-chat-composer [data-context-meter] > svg {
 /* Dialogs. Every modal is DialogContent (ui/dialog.tsx), which draws one
  * frame from these tokens: a 14px corner, the menus' 5% hairline edge, the
  * menus' lift in translucent dark, and one modal shadow for elevation. The ✕
- * and the footer's buttons sit 12px in and keep the app's control corner, like
- * every other button. The glass New task dialog and the attachment viewer are
- * DialogContent surfaces, not separate frames; Cmd+K is the command palette
+ * and the footer's buttons sit 12px in. The ✕ keeps the app's control corner;
+ * the footer's buttons take the nested control step (8px): 12px in from a
+ * 14px corner, the full control corner reads as round as the dialog. The
+ * glass New task dialog and the attachment viewer are DialogContent
+ * surfaces, not separate frames; Cmd+K is the command palette
  * (ui/command.tsx), not a dialog. */
 html[data-new-desktop-ui] {
 	--dialog-inset: 12px;
 	--radius-dialog: 14px;
+	/* One step under --radius-control, for a control set close inside a
+	 * container whose own corner is near the control's. */
+	--radius-control-nested: var(--radius-md);
 }
 
 /* Per theme, so each outranks that theme's own token block. */
@@ -9660,8 +10113,8 @@ html[data-new-desktop-ui]:not([data-theme="light"]) {
 	--radius-settings-dialog-lg: var(--radius-dialog);
 	--color-border-settings-dialog: color-mix(in oklab, var(--foreground) 5%, transparent);
 	--color-border-settings-dialog-header: color-mix(in oklab, var(--foreground) 5%, transparent);
-	--shadow-settings-dialog: 0 24px 56px -16px oklch(0 0 0 / 50%), 0 6px 16px -6px oklch(0 0 0 / 30%);
-	--color-scrim: oklch(0 0 0 / 40%);
+	--shadow-settings-dialog: 0 24px 56px -16px oklch(0 0 0 / 32%), 0 6px 16px -6px oklch(0 0 0 / 18%);
+	--color-scrim: oklch(0 0 0 / 24%);
 }
 
 /* The frame itself is DialogContent's (ui/dialog.tsx), drawn from the tokens
@@ -9756,6 +10209,7 @@ html[data-new-desktop-ui] .dialog-section-footer {
 html[data-new-desktop-ui] :is(.dialog-section-footer, [data-slot="dialog-footer"]) button[class*="h-control-"] {
 	height: var(--size-control-form);
 	padding-inline: 12px;
+	border-radius: var(--radius-control-nested);
 	font-size: var(--text-sm);
 }
 
@@ -9768,6 +10222,11 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 /* A confirm that carries reading material (release notes) gets more room. */
 html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
 	width: min(700px, calc(100vw - 24px));
+}
+
+/* A confirm with a picture of the page beside its words (the Orchestrator V2 pop-up). */
+html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="split"] {
+	width: min(940px, calc(100vw - 24px));
 }
 
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
@@ -9983,6 +10442,9 @@ html[data-window-hidden="true"] *::after {
 	animation-play-state: paused !important;
 }
 
+[data-working-offscreen] .session-spinner::before,
+html[data-window-inactive="true"] .session-spinner::before,
+[data-working-offscreen] :is(.sidebar-working-shimmer, .sidebar-working-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,
@@ -9990,7 +10452,6 @@ html[data-window-inactive="true"] :is(
 	.chat-working-sweep > span,
 	.sidebar-working-shimmer,
 	.sidebar-working-shimmer > span,
-	.session-spinner > span,
 	.chat-lattice-dot[data-trail-step],
 	.link-favicon-shimmer,
 	.ao-startup-logo,

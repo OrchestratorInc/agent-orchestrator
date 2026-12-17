@@ -18,6 +18,11 @@ type (
 	IssueID string
 )
 
+// StandaloneLinkProject matches the desktop scratchpad workspace id.
+// ao://sessions/{project}/{session} needs two segments, and a standalone
+// session has no project. The app routes this id to /sessions/{session}.
+const StandaloneLinkProject ProjectID = "__standalone__"
+
 // SessionKind distinguishes a worker session from an orchestrator session.
 type SessionKind string
 
@@ -28,6 +33,9 @@ const (
 	// KindBot is a bot's long-lived home session. It is separate from
 	// KindOrchestrator so no legacy project-orchestrator behaviour applies.
 	KindBot SessionKind = "bot"
+	// KindSubagent is a helper another session started. It is a chat, is left
+	// out of session lists, and ends with its parent.
+	KindSubagent SessionKind = "subagent"
 )
 
 // ConversationCheckpointState records which main-turn boundaries AO has
@@ -104,6 +112,11 @@ const RequestedOutputArtifact RequestedOutput = "artifact"
 // the onboarding guide (session_manager/onboarding_prompt.go).
 const RequestedOutputOnboarding RequestedOutput = "onboarding"
 
+// RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
+// routine. It is hidden from the user, reports to the orchestrator, and is
+// removed after its result is delivered. Only the daemon sets it.
+const RequestedOutputRoutine RequestedOutput = "routine"
+
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
 	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding
@@ -176,9 +189,12 @@ type FileIdentity struct {
 
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
+// Bundle is whether the path was a bundle directory, for telemetry; it is not
+// stored.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Path   string
+	File   FileIdentity
+	Bundle bool
 }
 
 // SameFile reports whether f and other name the same file, and both are
@@ -353,6 +369,8 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
+	// EngagedAt is when the session was last restored, or last took a person's steer, queued message, answer, or side-chat question.
+	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
 	LatestAssistantUpdate   string    `json:"latestAssistantUpdate,omitempty"`
@@ -432,6 +450,16 @@ type SessionMove struct {
 	At        time.Time `json:"at"`
 }
 
+// PreviewSession carries only the fields used by the frequent preview scan.
+type PreviewSession struct {
+	ID              SessionID
+	Kind            SessionKind
+	IsTerminated    bool
+	WorkspacePath   string
+	PreviewURL      string
+	PreviewRevision int64
+}
+
 // SessionRecord is the persistence shape. It intentionally stores only durable
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
@@ -455,6 +483,10 @@ type SessionRecord struct {
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	OwnerID         string    `json:"-"`
 	OwnerName       string    `json:"ownerName,omitempty"`
+	// WorkspaceLayout is the folder shape the session was created with.
+	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
+	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
+	IdentityRevisionTold int64 `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`
@@ -678,6 +710,14 @@ func (s SessionRecord) EligibleForChatHibernation() bool {
 		strings.TrimSpace(s.Metadata.ProviderConversationID) != ""
 }
 
+// LiveSubagent is an unarchived subagent's parent and state.
+type LiveSubagent struct {
+	ID              SessionID
+	ParentSessionID SessionID
+	Activity        ActivityState
+	ProvisionState  SessionProvisionState
+}
+
 // SessionProvisionState is a session's start-up progress.
 type SessionProvisionState string
 
@@ -714,6 +754,12 @@ func (s SessionProvisionState) IsProvisioning() bool {
 
 // IsStandalone reports whether the session has no registered project owner.
 func (s SessionRecord) IsStandalone() bool { return s.ProjectID == "" }
+
+// BorrowsWorkspace reports a subagent that works in its parent's folder. Its
+// own WorkspacePath stays empty, so no cleanup can reach that folder.
+func (s SessionRecord) BorrowsWorkspace() bool {
+	return s.Kind == KindSubagent && s.Metadata.WorkspacePath == ""
+}
 
 // RuntimeReleased reports that AO ended the current terminal launch on purpose
 // and kept the session stopped. That launch's runtime is gone by design, so its

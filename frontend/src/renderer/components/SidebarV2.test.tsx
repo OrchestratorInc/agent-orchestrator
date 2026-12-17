@@ -11,7 +11,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -175,9 +175,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
 			return { ...mockParams };
 		},
-		useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) => {
+		useRouterState: ({ select }: { select: (state: { location: { pathname: string; search: object } }) => unknown }) => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
-			return select({ location: { pathname: mockLocation.pathname } });
+			return select({ location: { pathname: mockLocation.pathname, search: {} } });
 		},
 	};
 });
@@ -208,8 +208,9 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 	};
 });
 
+const { settingsState } = vi.hoisted(() => ({ settingsState: { orchestratorMode: "v1" as "v1" | "v2" } }));
 vi.mock("../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: true, orchestratorMode: settingsState.orchestratorMode }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -497,7 +498,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 			(node) => node.getAttribute("aria-label"),
 		);
 
-	it("lists every session in one recency list with Group by None, and keeps projects in the top nav", async () => {
+	it("lists every session in one recency list with Group by None", async () => {
 		const user = userEvent.setup();
 		useSidebarViewStore.setState({ groupBy: "none" });
 		renderSidebar({ workspaces: [project, adhoc] });
@@ -510,9 +511,28 @@ describe("Sessions view menu (group by, density, folders)", () => {
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "proj-1-1" },
 		});
+	});
 
+	it("keeps a new empty thread below pins and above streaming workers in flat and folder views", () => {
+		const pin = { ...session, id: "pin", title: "pin", isPinned: true };
+		const busy = { ...session, id: "busy", title: "busy", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-05T00:00:00Z" };
+		const empty = { ...session, id: "new", title: "new", createdAt: "2026-06-03T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" };
+		useSidebarViewStore.setState({ groupBy: "none", folders: [{ id: "work", name: "Work", sessionKeys: ["pin", "busy", "new"] }] });
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [busy, pin, empty] }, adhoc] });
+		expect(flatTitles()).toEqual(["Open pin", "Open new", "Open baby", "Open busy"]);
+
+		act(() => useSidebarViewStore.setState({ groupBy: "folders" }));
+		expect(flatTitles()).toEqual(["Open baby"]);
+		const folder = within(screen.getByTestId("session-list-folder-work"));
+		expect(folder.getAllByLabelText(/^Open /).map((row) => row.getAttribute("aria-label"))).toEqual(["Open pin", "Open new", "Open busy"]);
+	});
+
+	it("opens a project's board from the collapsed rail's Projects menu", async () => {
+		const user = userEvent.setup();
 		// With "Open orchestrator on project click" off, a project opens its board.
 		useUiStore.setState({ openOrchestratorOnProjectClick: false });
+		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
+
 		await user.click(screen.getByRole("button", { name: "Projects" }));
 		// The project's icon is part of the row, so match the name by its text.
 		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
@@ -522,10 +542,9 @@ describe("Sessions view menu (group by, density, folders)", () => {
 
 	it("follows the project-click preference in the Projects menu", async () => {
 		const user = userEvent.setup();
-		useSidebarViewStore.setState({ groupBy: "none" });
 		useUiStore.setState({ openOrchestratorOnProjectClick: true });
 		spawnMock.mockResolvedValue("orch-1");
-		renderSidebar({ workspaces: [project, adhoc] });
+		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
 
 		await user.click(screen.getByRole("button", { name: "Projects" }));
 		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
@@ -640,6 +659,24 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const row = screen.getByRole("button", { name: "Open fix login" });
 		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
+	});
+
+	it("keeps a project's orchestrator and menu shown at rest only in the Detailed density", () => {
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
+		const item = () => document.querySelector<HTMLElement>('li[data-project-id="proj-1"]')!;
+		const actions = () => item().querySelector<HTMLElement>("[data-project-actions]")!;
+
+		// Compact: the actions wait for hover, and the name has the whole row at rest.
+		expect(actions()).toHaveClass("opacity-0");
+		expect(actions()).not.toHaveAttribute("data-project-actions-visible");
+		expect(item().querySelector("[data-group-header]")).not.toHaveClass("pr-sidebar-project-header-actions");
+
+		act(() => useSidebarViewStore.setState({ density: "detailed" }));
+		expect(actions()).not.toHaveClass("opacity-0");
+		expect(actions()).toHaveAttribute("data-project-actions-visible");
+		expect(within(actions()).getByRole("button", { name: "Project actions for Project One" })).toBeInTheDocument();
+		expect(within(actions()).getAllByRole("button")).toHaveLength(2);
+		expect(item().querySelector("[data-group-header]")).toHaveClass("pr-sidebar-project-header-actions");
 	});
 
 	it("keeps a pinned detailed row's pin after its activity", () => {
@@ -759,6 +796,32 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
 	});
 
+	it("lists every orchestrator at once in Orchestrator V2, and its + makes a new orchestrator, not a project", async () => {
+		const user = userEvent.setup();
+		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
+		const nova: WorkspaceSummary = { ...workspace, identity };
+		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [], identity: { ...identity, name: "Alpha" } };
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({ workspaces: [nova, other, adhoc] });
+			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+			// Nothing to add first: both orchestrators are listed, with no starter row.
+			expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
+			expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeInTheDocument();
+			expect(section.querySelector("[data-orchestrator-starter]")).toBeNull();
+			// Every orchestrator is listed, so a row has no "Remove from list".
+			expect(section.querySelector("[data-orchestrator-menu]")).toBeNull();
+
+			const before = useUiStore.getState().createProjectNonce;
+			await user.click(within(section).getByRole("button", { name: "New orchestrator" }));
+			expect(screen.queryByTestId("add-orchestrator-new-project")).toBeNull();
+			expect(within(section).queryByText("New project")).toBeNull();
+			expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+		} finally {
+			settingsState.orchestratorMode = "v1";
+		}
+	});
+
 	it("switches the orchestrator rows' density and order from the Orchestrators ⋯ menu, and saves them", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
@@ -825,6 +888,38 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(row).toHaveAttribute("data-preview-open");
 	});
 
+	it("drops an orchestrator row's unread dot once its orchestrator is open", () => {
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
+		const listed = { workspaces: [{ ...workspace, sessions: [orchestrator] }, adhoc] };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		useSessionReadStore.setState({ baseline: 0, readAt: {} });
+		renderSidebar(listed);
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).not.toBeNull();
+		cleanup();
+
+		mockParams.projectId = "proj-1";
+		mockParams.sessionId = orchestrator.id;
+		renderSidebar(listed);
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).toBeNull();
+		expect(useSessionReadStore.getState().readAt[":proj-1-orchestrator"]).toBe(Date.parse(orchestrator.updatedAt));
+	});
+
+	it("keeps an orchestrator row's unread dot on its Orchestrator V2 page until the chat itself shows", () => {
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		useSessionReadStore.setState({ baseline: 0, readAt: {} });
+		settingsState.orchestratorMode = "v2";
+		mockLocation.pathname = "/orchestrators/proj-1";
+		try {
+			renderSidebar({ workspaces: [{ ...workspace, identity: { name: "Nova", color: "blue", setUp: true, nameSet: true }, sessions: [orchestrator] }, adhoc] });
+			expect(document.querySelector('[data-orchestrator-row="proj-1"] [aria-current="page"]')).not.toBeNull();
+			expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).not.toBeNull();
+		} finally {
+			settingsState.orchestratorMode = "v1";
+			mockLocation.pathname = "/";
+		}
+	});
+
 	it("points the New orchestrator row at the project whose page is open, ahead of the stored last project", () => {
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
 		// The shell records the open project only after the sidebar renders, so storage can still hold the previous one.
@@ -832,6 +927,28 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		mockParams.projectId = "proj-0";
 		renderSidebar({ workspaces: [project, other, adhoc] });
 		expect(document.querySelector("[data-orchestrator-starter]")).toHaveAttribute("data-orchestrator-starter", "proj-0");
+	});
+
+	it("preloads the recently used orchestrators until the list is edited", async () => {
+		const user = userEvent.setup();
+		const messaged = (id: string, at: string): WorkspaceSummary => ({
+			...workspace,
+			id,
+			name: id,
+			path: `/tmp/${id}`,
+			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
+		});
+		useSidebarViewStore.setState({ orchestratorProjectIds: null });
+		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-b", "2026-03-10T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
+		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		expect(rows()).toEqual(["proj-a", "proj-b"]);
+		expect(document.querySelector("[data-orchestrator-starter]")).toBeNull();
+
+		await user.click(within(document.querySelector<HTMLElement>('[data-orchestrator-row="proj-a"]')!).getByRole("button", { name: "Project actions for proj-a" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
+
+		expect(rows()).toEqual(["proj-b"]);
+		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-b"]);
 	});
 
 	it("offers a New orchestrator row for the last project while none are listed", async () => {
