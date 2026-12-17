@@ -512,7 +512,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						</Button>
 					</div>
 				) : boardView === "graph" ? (
-					// Orchestrators and terminated sessions are nodes here too: they started the others.
+					// Every live session is a node, and an archived one whose open PR a live one waits on.
 					<SessionsGraph context={searching ? hierarchySessions : undefined} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />
 				) : boardView === "gantt" ? (
 					<SessionsGantt context={searching ? hierarchySessions : undefined} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />

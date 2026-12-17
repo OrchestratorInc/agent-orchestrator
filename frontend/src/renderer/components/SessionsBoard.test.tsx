@@ -2661,20 +2661,25 @@ describe("SessionsBoard graph view", () => {
 		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
-	it("shows each session's board card under the session that started it, and opens a session from its card", async () => {
+	it("shows each session's board card under the session whose PR it waits on, linked, and opens a session from its card", async () => {
+		const openPR = (number: number) => ({ url: `https://github.com/acme/repo/pull/${number}`, number, state: "open", ci: "passing", review: "approved", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z" }) as WorkspaceSession["prs"][number];
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
-				boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "terminated", kind: "orchestrator", isTerminated: true, kanbanColumn: "archive" }),
+				boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "working", kind: "orchestrator" }),
+				// Archived, but its open PR still holds the child up.
+				boardSession({ id: "s-base", title: "base worker", status: "terminated", kind: "worker", isTerminated: true, kanbanColumn: "archive", prs: [openPR(41)] }),
 				boardSession({
 					id: "s-child",
 					title: "child worker",
 					status: "working",
 					kind: "worker",
+					// The orchestrator started it; that is not a link here.
 					parentSessionId: "p1-orchestrator",
-					prs: [{ url: "https://github.com/acme/repo/pull/42", number: 42, state: "open", ci: "passing", review: "approved", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z" }],
+					blockedBy: [{ number: 41, url: "https://github.com/acme/repo/pull/41", session: "s-base" }],
+					prs: [openPR(42)],
 				}),
 				// A bot's session stays in the Bots section, as in the lanes.
-				boardSession({ id: "s-bot", title: "bot worker", status: "working", kind: "worker", botId: "bot-1", parentSessionId: "p1-orchestrator" }),
+				boardSession({ id: "s-bot", title: "bot worker", status: "working", kind: "worker", botId: "bot-1", blockedBy: [{ number: 41, url: "https://github.com/acme/repo/pull/41" }] }),
 			])],
 			isError: false,
 			isSuccess: true,
@@ -2686,10 +2691,22 @@ describe("SessionsBoard graph view", () => {
 		const graph = await screen.findByTestId("session-graph");
 		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Graph");
 		const cardOf = (title: string) => within(graph).getByText(title).closest<HTMLElement>('[data-testid="board-session-card"]')!;
-		// The terminated parent is shown because it links the live child to its root.
-		expect(within(graph).getAllByTestId("board-session-card")).toHaveLength(2);
-		expect(cardOf("the orchestrator").closest("li")?.contains(cardOf("child worker"))).toBe(true);
+		const nodeOf = (title: string) => cardOf(title).closest<HTMLElement>("[data-graph-node]")!;
+		expect(within(graph).getAllByTestId("board-session-card")).toHaveLength(3);
 		expect(within(graph).queryByText("bot worker")).not.toBeInTheDocument();
+		// The blocker sits a row above the session it holds up, in one group, with a line between them.
+		expect(nodeOf("base worker").closest("li")).toBe(nodeOf("child worker").closest("li"));
+		expect(nodeOf("base worker").parentElement).not.toBe(nodeOf("child worker").parentElement);
+		expect(nodeOf("base worker").compareDocumentPosition(nodeOf("child worker")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(nodeOf("the orchestrator").closest("li")).not.toBe(nodeOf("child worker").closest("li"));
+		const link = graph.querySelector('[data-blocker-link="s-base s-child"]');
+		expect(link).not.toBeNull();
+		expect(graph.querySelectorAll("[data-blocker-link]")).toHaveLength(1);
+		// Pointing at a card lights the chain it is part of.
+		fireEvent.pointerEnter(nodeOf("child worker"));
+		expect(link).toHaveAttribute("data-lit", "true");
+		fireEvent.pointerLeave(nodeOf("child worker"));
+		expect(link).not.toHaveAttribute("data-lit");
 		// The daemon does not rename an orchestrator, so its card offers no rename.
 		fireEvent.contextMenu(cardOf("the orchestrator"));
 		expect(await screen.findByRole("menuitem", { name: /^Rename/ })).toHaveAttribute("aria-disabled", "true");
@@ -2723,14 +2740,16 @@ describe("SessionsBoard graph view", () => {
 		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
-	it("lists each session's card under its parent in the Gantt view, as wide as its PRs' cached sizes", async () => {
+	it("lists each session's card under the session whose PR it waits on in the Gantt view, as wide as its PRs' cached sizes", async () => {
 		const pr = (number: number, size: { additions: number; deletions: number }, state: "open" | "closed" = "open") =>
 			({ url: `https://github.com/acme/repo/pull/${number}`, number, state, ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z", ...size }) as WorkspaceSession["prs"][number];
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({ id: "s-parent", title: "parent worker", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:00Z", prs: [pr(1, { additions: 10, deletions: 0 })] }),
+				boardSession({ id: "s-other", title: "other blocker", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:30Z", prs: [pr(5, { additions: 1, deletions: 0 })] }),
 				boardSession({
-					id: "s-child", title: "child worker", status: "working", kind: "worker", parentSessionId: "s-parent", createdAt: "2026-01-01T00:01:00Z",
+					id: "s-child", title: "child worker", status: "working", kind: "worker", createdAt: "2026-01-01T00:01:00Z",
+					blockedBy: [{ number: 1, url: "https://github.com/acme/repo/pull/1" }, { number: 5, url: "https://github.com/acme/repo/pull/5" }],
 					// A closed, unmerged PR is abandoned work and does not count.
 					prs: [pr(2, { additions: 100, deletions: 30 }), pr(3, { additions: 20, deletions: 0 }), pr(4, { additions: 999, deletions: 999 }, "closed")],
 				}),
@@ -2747,20 +2766,30 @@ describe("SessionsBoard graph view", () => {
 		expect(within(gantt).getByText("−30")).toBeInTheDocument();
 		const row = (id: string) => gantt.querySelector<HTMLElement>(`[data-session-id="${id}"]`)!;
 		const cardWidth = (id: string) => parseFloat((row(id).firstElementChild as HTMLElement).style.getPropertyValue("--gantt-card-width"));
-		// The child sits a level in, and its 150 changed lines make it the widest card.
+		// The child sits a level in under the blocker that started first, names the
+		// other, and its 150 changed lines make it the widest card.
+		const order = [...gantt.querySelectorAll<HTMLElement>("li[data-session-id]")].map((one) => one.dataset.sessionId);
+		expect(order).toEqual(["s-parent", "s-child", "s-other"]);
 		expect(row("s-child").style.getPropertyValue("--gantt-indent")).toBe("24px");
+		expect(row("s-other").style.getPropertyValue("--gantt-indent")).toBe("0px");
+		expect(within(row("s-child")).getByTestId("gantt-also-waits-on")).toHaveTextContent("Also waits on other blocker");
+		expect(within(row("s-other")).queryByTestId("gantt-also-waits-on")).not.toBeInTheDocument();
 		expect(cardWidth("s-child")).toBeGreaterThan(cardWidth("s-parent"));
 		// Sizes come from the cached PR facts: nothing is diffed per card.
 		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/manifest", expect.anything());
 		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
-	it("searches the graph and Gantt like the lanes, keeping each match's ancestors dimmed in its tree", async () => {
+	it("searches the graph and Gantt like the lanes, keeping what each match waits on dimmed above it", async () => {
+		const base = { number: 1, url: "https://github.com/acme/repo/pull/1" };
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
-				boardSession({ id: "p1-orc", title: "the orchestrator", status: "working", kind: "orchestrator", createdAt: "2026-01-01T00:00:00Z" }),
-				boardSession({ id: "s-login", title: "fix login redirect", status: "working", kind: "worker", parentSessionId: "p1-orc", createdAt: "2026-01-01T00:01:00Z" }),
-				boardSession({ id: "s-theme", title: "theme picker", status: "working", kind: "worker", parentSessionId: "p1-orc", createdAt: "2026-01-01T00:02:00Z" }),
+				boardSession({
+					id: "p1-orc", title: "the base change", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:00Z",
+					prs: [{ ...base, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z" }],
+				}),
+				boardSession({ id: "s-login", title: "fix login redirect", status: "working", kind: "worker", blockedBy: [base], createdAt: "2026-01-01T00:01:00Z" }),
+				boardSession({ id: "s-theme", title: "theme picker", status: "working", kind: "worker", blockedBy: [base], createdAt: "2026-01-01T00:02:00Z" }),
 				boardSession({ id: "s-solo", title: "unrelated task", status: "working", kind: "worker", createdAt: "2026-01-01T00:03:00Z" }),
 			])],
 			isError: false,
@@ -2777,8 +2806,9 @@ describe("SessionsBoard graph view", () => {
 		const graph = await screen.findByTestId("session-graph");
 		await waitFor(() => expect(cards(graph)).toHaveLength(2));
 		expect(cards(graph).some((text) => text.includes("theme picker") || text.includes("unrelated task"))).toBe(false);
-		// The orchestrator stays as the match's parent, dimmed; the match is not.
-		expect(contextOf(graph, "the orchestrator")).toHaveClass("opacity-60");
+		// The PR the match waits on stays above it, dimmed; the match is not.
+		expect(contextOf(graph, "the base change")).toHaveClass("opacity-60");
+		expect(graph.querySelector('[data-blocker-link="p1-orc s-login"]')).not.toBeNull();
 		expect(contextOf(graph, "fix login redirect")).toBeNull();
 		// Matches that happen not to be linked are not "no links yet".
 		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
