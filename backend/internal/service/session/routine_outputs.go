@@ -119,7 +119,7 @@ func copyArtifact(src, dst, rel string) error {
 	if err != nil {
 		return err
 	}
-	defer from.Close()
+	defer func() { _ = from.Close() }()
 	if err := os.MkdirAll(dst, 0o700); err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func copyArtifact(src, dst, rel string) error {
 	if err != nil {
 		return err
 	}
-	defer to.Close()
+	defer func() { _ = to.Close() }()
 	name := filepath.FromSlash(rel)
 	info, err := from.Lstat(name)
 	if err != nil {
