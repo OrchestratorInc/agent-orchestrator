@@ -2809,10 +2809,9 @@ paths:
         Add one repository the organization's GitHub App grants. The first
         repository a project without one gains becomes its main repository
         (the project is laid out as a workspace from then on); later ones are
-        additional repositories. Every repository must be granted through the
-        same GitHub App installation as the main one (422
-        repository_installation_mismatch). Repositories decide what every
-        session checks out, so only the owner of a private orchestrator or an
+        additional repositories. A repository may be granted through any of
+        the GitHub App's installations, not only the main one's. Repositories
+        decide what every session checks out, so only the owner of a private orchestrator or an
         organization owner or admin may add one (403 admin_required). A
         repository already in the project is refused with 409
         repository_already_added; one past the limit with 422
@@ -13024,9 +13023,13 @@ components:
         (repositoryUrl). Every session clones each into its own folder beside
         the main checkout, named after the repository, and checks it out on
         the session branch, on every sandbox provider. Each must be a
-        github.com repository granted to the organization's GitHub App through
-        the same installation as the main one; none may repeat the main
-        repository or share a folder name with another. Replaces the legacy
+        github.com repository granted to the organization's GitHub App, through
+        any of its installations (it need not be the main one's, and may belong
+        to another GitHub account or organization); none may repeat the main
+        repository or share a folder name with another. Git fetch and push,
+        pull request creation and claiming, and pull request status work for a
+        repository from another installation; gh in AO Cloud sessions reaches
+        only the main repository's installation for now. Replaces the legacy
         coder.extraRepos, which is still read when repos is absent. A
         repository whose name starts with a dot is refused. Only organization
         owners and admins may set it.
