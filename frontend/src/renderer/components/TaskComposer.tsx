@@ -1234,7 +1234,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		selectedAgent !== "" &&
 		(!hostId || Boolean(agentCatalog?.agents.some((candidate) => candidate.id === selectedAgent && isLaunchableAgent(candidate)))) &&
 		(isCloudProject || isStandalone || projectQuery.data !== undefined) &&
-		(!hostId || (agentsQuery.isSuccess && settings !== undefined)) &&
+		settings !== undefined &&
+		(!hostId || agentsQuery.isSuccess) &&
 		// Cloud refuses a model the account's own list lacks (MODEL_UNAVAILABLE),
 		// so the picker's warning asks for another before a send.
 		!cloudModelUnavailable(selectedModelOrMode) &&

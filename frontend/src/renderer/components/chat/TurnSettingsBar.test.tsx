@@ -1207,6 +1207,32 @@ describe("remember project permissions", () => {
 		expect(remember).toHaveBeenCalledTimes(2);
 	});
 
+	it("clears a project's other saved mode for All projects, and both saves for Off", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn(async () => undefined);
+		const rememberForAll = vi.fn(async () => undefined);
+		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "bypassPermissions", choices: [
+			{ value: "auto", name: "Auto", permissionMode: "auto" },
+			{ value: "bypassPermissions", name: "Bypass Permissions", permissionMode: "bypass-permissions" },
+		] };
+		const props = { models: [], harness: "claude-code", settings: { approvalMode: "bypass-permissions" as const }, configOptions: [option], onChangeConfigOption: vi.fn(), onRememberPermissions: remember, onRememberForAllProjects: rememberForAll };
+		const { rerender } = render(<TurnSettingsBar {...props} rememberedPermissionMode="auto" appPermissionMode="bypass-permissions" />);
+		await user.click(screen.getByRole("button", { name: "Mode" }));
+		const segment = (name: string) => screen.getByRole("menuitemradio", { name });
+		expect(segment("Off")).toHaveAttribute("aria-checked", "true");
+		await user.click(segment("All projects"));
+		expect(rememberForAll).toHaveBeenLastCalledWith("bypass-permissions");
+		expect(remember).toHaveBeenLastCalledWith(null);
+
+		remember.mockClear();
+		rememberForAll.mockClear();
+		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="bypass-permissions" appPermissionMode="bypass-permissions" />);
+		expect(segment("This project")).toHaveAttribute("aria-checked", "true");
+		await user.click(segment("Off"));
+		expect(remember).toHaveBeenCalledWith(null);
+		expect(rememberForAll).toHaveBeenCalledWith(null);
+	});
+
 	it("matches the remembered mode against the provider mode instead of stale native settings", async () => {
 		const user = userEvent.setup();
 		const props = { models: [], settings: { approvalMode: "auto" as const }, onChangeConfigOption: vi.fn(), onRememberPermissions: vi.fn() };

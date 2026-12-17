@@ -350,7 +350,8 @@ export function TurnSettingsBar({
 		rememberedPermissionMode === rememberMode ||
 		(harness === "codex" && rememberMode === "default" && rememberedPermissionMode === "bypass-permissions")
 	);
-	const rememberScope = remembered ? "project" : appPermissionMode === rememberMode ? "all" : "off";
+	const projectStored = rememberedPermissionMode !== undefined;
+	const rememberScope = remembered ? "project" : !projectStored && appPermissionMode === rememberMode ? "all" : "off";
 	const chooseRememberScope = async (scope: string) => {
 		if (!onRememberPermissions || !onRememberForAllProjects || !rememberMode || scope === rememberScope) return;
 		if (scope === "project") {
@@ -358,8 +359,8 @@ export function TurnSettingsBar({
 			return;
 		}
 		if (scope === "all") await onRememberForAllProjects(rememberMode);
-		if (remembered) await onRememberPermissions(null);
-		if (scope === "off" && rememberScope === "all") await onRememberForAllProjects(null);
+		if (projectStored) await onRememberPermissions(null);
+		if (scope === "off" && appPermissionMode === rememberMode) await onRememberForAllProjects(null);
 	};
 	const rememberAction = onRememberPermissions && rememberMode && !planning ? onRememberForAllProjects ? (
 		<DropdownMenuSegmentedRow

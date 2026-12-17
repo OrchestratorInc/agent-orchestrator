@@ -2013,6 +2013,36 @@ func TestSpawn_AppWidePermissionFillsInWhatNothingCloserSets(t *testing.T) {
 	}
 }
 
+type changingPermissionDefaults struct{ reads []domain.PermissionMode }
+
+func (*changingPermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (d *changingPermissionDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	mode := d.reads[0]
+	if len(d.reads) > 1 {
+		d.reads = d.reads[1:]
+	}
+	return mode
+}
+
+func TestSpawn_AppWidePermissionIsCheckedAgainstTheParentOnce(t *testing.T) {
+	m, st, rt, _ := newManager()
+	m.defaults = &changingPermissionDefaults{reads: []domain.PermissionMode{domain.PermissionModeAcceptEdits, domain.PermissionModeBypassPermissions}}
+	st.sessions["mer-0"] = domain.SessionRecord{
+		ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeAuto},
+	}
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAcceptEdits) || rec.Metadata.Permissions != domain.PermissionModeAcceptEdits {
+		t.Fatalf("launched in %q, saved %q; want the accept-edits that was checked against the auto parent", got, rec.Metadata.Permissions)
+	}
+}
+
 func TestSpawn_IgnoresNonOrchestratorParent(t *testing.T) {
 	m, st, rt, _ := newManager()
 	st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker}
