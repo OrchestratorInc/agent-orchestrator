@@ -1204,9 +1204,9 @@ func (s *Service) nativeSignInState(ctx context.Context, agentID string) domain.
 }
 
 var (
-	nativeSelectedLine = regexp.MustCompile(`(?m)^\s*[>❯●◉‣▸►]\s*([^\r\n]+?)\s*$`)
+	nativeSelectedLine = regexp.MustCompile(`(?m)^\s*[>❯●◉‣▸►→]\s*([^\r\n]+?)\s*$`)
 	// A cursor glyph may lead the highlighted entry of a numbered picker.
-	nativeNumberedLine     = regexp.MustCompile(`(?m)^\s*(?:[>❯●◉‣▸►]\s*)?([1-9])[.)]\s+([^\r\n]+?)\s*$`)
+	nativeNumberedLine     = regexp.MustCompile(`(?m)^\s*(?:[>❯●◉‣▸►→]\s*)?([1-9])[.)]\s+([^\r\n]+?)\s*$`)
 	nativeInteractiveWords = regexp.MustCompile(`(?i)\b(select|choose|enter|password|api key|token|credential)s?\b`)
 	// What may follow a numbered menu's last entry while it is still the
 	// prompt on screen: cursor glyphs, key hints, and a final input prompt
@@ -1262,7 +1262,7 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		if match == nil || nativeNumberedLine.MatchString(screen[i]) {
 			continue // an entry of a numbered menu already answered
 		}
-		label := strings.ToLower(strings.TrimSpace(match[1]))
+		label := nativeOptionLabel(match[1])
 		if strings.Trim(label, "0123456789") == "" {
 			continue // the digit typed into an answered numbered menu
 		}
@@ -1275,6 +1275,20 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		return "terminal_required", "", nil, nil
 	}
 	return "waiting", "", nil, nil
+}
+
+func nativeOptionLabel(raw string) string {
+	label := strings.TrimSpace(raw)
+	if before, _, ok := strings.Cut(label, " • "); ok {
+		label = before
+	} else if before, _, ok := strings.Cut(label, " ✓ "); ok {
+		label = before
+	}
+	for _, suffix := range []string{" [subscription]", " [account]", " [API key]"} {
+		label = strings.TrimSuffix(label, suffix)
+	}
+	label = strings.TrimSuffix(label, " ✦")
+	return strings.ToLower(strings.TrimSpace(label))
 }
 
 // lastTextLines returns up to n of the last lines that hold letters, skipping
