@@ -191,7 +191,8 @@ export function takeBackText(seat: CloudCpSeatAssignment | null, t: TFunction): 
 
 /** One seat's price per interval in words; undefined when the control plane could not read it. */
 export function seatPrice(seats: CloudCpSeatSummary, t: TFunction): string | undefined {
-	if (seats.unitAmount === undefined || !seats.currency) return undefined;
+	// Without an interval the price can't be worded truthfully: it reads as unknown.
+	if (seats.unitAmount === undefined || !seats.currency || !seats.interval) return undefined;
 	const amount = formatMoney(seats.unitAmount, seats.currency);
 	return seats.interval === "year" ? t("settings.seats.perYear", { amount }) : t("settings.seats.perMonth", { amount });
 }

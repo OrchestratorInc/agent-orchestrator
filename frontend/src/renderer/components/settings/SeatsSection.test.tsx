@@ -192,6 +192,20 @@ describe("SeatsSection", () => {
 		await waitFor(() => expect(mocks.client.assignBillingSeat).toHaveBeenLastCalledWith("org-1", { userId: "user-bob", confirmPurchase: true }));
 	});
 
+	it("buys nothing when the seat price comes without its interval", async () => {
+		const seats = seatSummary({ purchased: 1, assigned: 1, interval: undefined });
+		mocks.client.getBilling.mockResolvedValue(billing(seats));
+		mocks.client.listBillingSeats.mockResolvedValue(seatList(seats, [bob, alice]));
+		renderSection();
+
+		const bobRow = (await screen.findByText("Bob")).closest("[data-seat]") as HTMLElement;
+		fireEvent.click(within(bobRow).getByRole("button", { name: "Give seat" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).queryByText(/a month/)).not.toBeInTheDocument();
+		expect(within(dialog).getByRole("button", { name: "Buy seat" })).toBeDisabled();
+		expect(mocks.client.assignBillingSeat).not.toHaveBeenCalled();
+	});
+
 	it("buys nothing while the seat price is unknown", async () => {
 		const seats = seatSummary({ purchased: 1, assigned: 1, unitAmount: undefined, currency: undefined });
 		mocks.client.getBilling.mockResolvedValue(billing(seats));
