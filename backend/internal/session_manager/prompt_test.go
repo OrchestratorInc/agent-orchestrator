@@ -472,7 +472,7 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 		"You may watch CI or a long job with a Monitor",
 		"Never end a turn promising future work",
 		"When CI passes and your task is complete, always send your final report (`ao report --done`)",
-		"If CI fails, fix it and push again instead.",
+		"If CI fails, fix it and push again instead, or retry the check if it is flaky and needs no code fix.",
 		"when the orchestrator asks, and on your own after your final report",
 	} {
 		if !strings.Contains(worker, want) {
