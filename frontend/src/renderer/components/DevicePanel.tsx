@@ -644,7 +644,7 @@ function DevicePicker({
 					status.error ? null : phonesOnly ? (
 						<PanelMessage compact>{t("device.noPhones")}</PanelMessage>
 					) : platform === "ios" ? (
-						<EmptyState className="flex-1 justify-center py-6" scene="archive" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
+						<EmptyState className="flex-1 justify-center py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
 					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
 				) : phones.length === 0 ? (
 					rows(devices)

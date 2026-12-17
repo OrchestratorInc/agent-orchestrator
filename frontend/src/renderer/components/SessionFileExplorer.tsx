@@ -274,6 +274,7 @@ function SessionFileExplorerContent({
 	const showTreeToggle = showHeader && splitView && !hasViewTabs;
 	// Without the header nothing can reopen a hidden tree, so it always shows.
 	const treeShown = treeOpen || !showHeader;
+	const emptyOverlay = treeShown && treeEmpty && selectedPath === null;
 	// Maximized, the Changes review gets a rail of just its changed files, like
 	// the All files tree beside the preview; picking one scrolls to its diff.
 	const reviewFiles = review.target.files;
@@ -649,7 +650,8 @@ function SessionFileExplorerContent({
 				// Preview on the left, tree on the right (collapsible from the header),
 				// like an editor's changed-files rail.
 				<div className={cn("relative flex min-h-0 flex-1 flex-col", headerInFrame && "border-t border-border")}>
-				<ResizablePanelGroup className="min-h-0 flex-1">
+				{/* Inert while the empty state covers it, so the tree's own copy underneath is not read or reached. */}
+				<ResizablePanelGroup className="min-h-0 flex-1" inert={emptyOverlay}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
 							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
@@ -678,7 +680,7 @@ function SessionFileExplorerContent({
 				{/* No file at all: one empty state over the whole view instead of an empty
 				    preview beside an empty tree. It covers the split rather than replacing
 				    it, so the tree that reports being empty stays mounted. */}
-				{treeShown && treeEmpty && selectedPath === null ? (
+				{emptyOverlay ? (
 					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" scene="emptyFolder" size="panel" title={t("files.explorer.empty")} />
 				) : null}
 				</div>
