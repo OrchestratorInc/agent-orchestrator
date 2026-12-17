@@ -1,34 +1,24 @@
 ---
 name: ao-handoff
 description: >-
-  Move a session's work from a computer to Orchestrator Cloud: read the
-  session, write a handoff brief, and after the user's yes start it in the
-  matching Cloud project. Use for "hand this off to the cloud", "continue
-  <session> in the cloud", "my laptop is going offline, keep this going".
+  Continue a computer session's work in Orchestrator Cloud, so the computer
+  can go offline. Use for "hand this off to the cloud", "continue <session>
+  in the cloud", "I'm closing my laptop, keep this going". Not for new work
+  (ao-orchestrator).
 ---
-Follow the ao-rules skill. Start the Cloud work only after the user confirms the brief.
+Follow the ao-rules skill.
 
-## 1. Gather
-1. Find the session (`<host>/<id>`). Read its last 20 turns (`session_read` with `limit` 20), its PRs (`pr_status`) and its `projectId` and `branch` (`session_get`).
-2. Cloud sees only what is committed and pushed, and Orchestrator doesn't show uncommitted edits. Ask the user: "Ask <session> to commit and push all its work first, so Cloud gets it?" and wait for the answer. On yes, ask the session to commit and push all its work and to reply with the commit it pushed, and wait for its reply, as ao-orchestrator "Send" and "The reply" do for an orchestrator. Go on when its reply says the push worked and names the commit. Its reply says the push failed or names no commit: stop, tell the user what the session said, and go on only after they say yes to leaving that work behind. If the user says no to pushing, hand off from what is pushed, or the default branch, and say that uncommitted and unpushed work stays on the computer. Write the brief only after this step, so it names the branch as pushed.
-3. Find the Cloud project for the same repo: `project_list` without `host`. Pick the one whose name matches the computer's project, and ask the user to confirm it is the same repo. No name matches, or the user says it isn't the same repo: list the Cloud projects and ask which one uses that repo. None of them: stop and tell the user to add the repo in Orchestrator Cloud first.
-
-## 2. Brief
+1. **Find both ends.** The session (`session_get`, its last 20 turns, `pr_status`) and the Cloud project for the same repo (`project_list` without `host`). Ask the user to confirm the Cloud project. None fits: stop, and ask them to add the repo in Orchestrator Cloud.
+2. **Push.** Cloud sees only what is on the remote. Ask the user: "Ask <session> to commit and push everything first?" On yes, send that request, ask for the branch and commit it pushed, and wait for the reply (ao-orchestrator steps 2 and 3). If the push failed, or the user says no, say what stays behind and go on only after their yes.
+3. **Write the brief** and show it:
 ```
-Repo: <owner/name>   Base branch: <the session's pushed branch, or the default branch>   Commit: <the commit the session said it pushed, if any>
 Goal: <one or two sentences from the whole session>
-Context: <decisions, constraints, files and areas>
-Current state: <what is done, the open PR if any>
-Task: <with a Commit: "First check that the base branch has that commit; if it doesn't, stop and say so."> <the next concrete steps>
+Done so far: <what works, the open PR>
+Decisions: <constraints and choices the user made>
+Next: <concrete steps>
 Done when: <checks that must pass>
-Deliver: a branch and a PR against <base>. Do not merge.
+You are on branch <branch>. First check that it has commit <commit>. If not, stop and say so. Push to this branch. Do not merge.
 ```
-Leave out keys, tokens, personal paths and personal data.
-
-## 3. Start
-1. Show the brief and ask "Start this in Orchestrator Cloud?".
-2. On yes, `session_spawn` without `host`, with the Cloud `projectId`, the brief as `prompt` and a new `requestId`. An error: relay it and stop; never start the handoff again on your own.
-3. `session_wait` on it, again while its `provisionState` is `provisioning`. `failed`: relay `provisionError` and stop; the work stays on the computer.
-4. Report `cloud/<session id>` with its `url`. Then tell the computer session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator, with `steer` when it is `active`).
-
-Follow the Cloud session like any other: ao-status, ao-watch, ao-answer. Never merge.
+Leave out keys and personal data.
+4. **Start**, after the user's yes: `session_spawn` without `host`, with the Cloud `projectId`, `branch`, the brief as `prompt` and a new `requestId`. Then `session_wait`. If `provisionState` is `failed`, say `provisionError`: the work stays on the computer.
+5. **Finish.** Send the Cloud session's `url` and offer to watch it (ao-watch). Offer to end the computer session, so that only one agent works on the branch.

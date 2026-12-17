@@ -1,28 +1,36 @@
 ---
 name: ao-status
 description: >-
-  What Orchestrator is doing on every host: which sessions are running,
-  waiting on the user, idle or exited, which PRs are ready to merge or got a
-  review, and a daily digest. Read-only. Use for "status", "what's running",
-  "what's waiting on me", "what's ready to merge", "anything stuck", and the
-  AO daily digest routine.
+  Show what Orchestrator is doing on every host: what runs, what waits on
+  the user, what is stuck or failed, which PRs are ready to merge, what one
+  session did, and how much of each usage limit is left. Also the AO daily
+  digest. Read-only. Use for "status", "what's running", "what's ready to
+  merge", "anything stuck", "what is <session> doing", "usage", "how close
+  am I to my limit". Not for "catch me up" or "why" (ao-orchestrator).
 ---
-Follow the ao-rules skill. Read-only. It keeps its own seen lists in `/workspace/ao-bot/` on the box. Run on every host in the **AO hosts** note, in parallel. If memory has no **AO hosts** note, run ao-setup first.
+Follow the ao-rules skill. Read-only: offer the next action, never take it here. Without an **AO hosts** note, run ao-setup first.
 
-## 1. Sessions
-`session_list` with `active` true (follow `nextCursor`). Say `active` as running (unless ao-answer finds it waiting), `waiting_input` and `blocked` as waiting on you, `idle` as idle, `exited` as stopped.
+## Status
+On every host: `session_list` with `active` true, and ao-answer "Find what's waiting" without the idle sessions.
 
-For what's waiting on the user, run ao-answer "Find what's waiting". Group by host, then by project.
+Answer in at most 6 lines: first what needs the user, then what runs, then what is wrong, then one line per host with counts ("Pro: 25 idle, 9 stopped"). Name a session only if it needs the user, runs or is wrong. Wrong means:
+- `provisionState` `failed` (say `provisionError`), or an `error`;
+- on a computer, `active` while its newest turn's `at` is over an hour old: say "long turn", not "stuck". Check this only for "anything stuck";
+- a coding agent that `capabilities` shows as signed out while the user's sessions use it. Check this only for "anything stuck".
 
-Keep the reply short enough for a phone, at most 6 lines: first what needs the user, then what's running, then one line per host with counts (for example "Pro: 25 idle, 9 exited"). Name a session only when it needs the user or is running. Leave out idle orchestrators, PR numbers and exited sessions unless asked. Report what you saw; don't guess why.
+## Ready to merge
+`pr_status` for each live worker. A PR is ready when `state` is open, it is no draft, `ci.state` is passing, `mergeability.state` is mergeable and `review.decision` is not `changes_requested`. Open review comments aren't in the answer, so say "looks ready". List each with its `htmlUrl` and offer ao-actions "Merge".
 
-## 2. PRs and reviews
-For "what's ready to merge", PR news and the digest: `pr_status` for each live worker on the host.
-- **Ready to merge**: `state` open, `ci.state` passing, `review.decision` approved, and `mergeability.state` mergeable. List these with the `htmlUrl`, and offer the merge (ao-actions "Merge"; needs the user's yes per PR). Offer ao-proof first when the PR changes what users see.
-- **News**: a PR that merged, closed, or got a new review decision since last time. Keep `<session> <htmlUrl> <state> <review.decision>` per PR in `/workspace/ao-bot/seen-prs-<host>` and report a PR only when the line for its `htmlUrl` changed. A line still `open` whose session has ended: `pr_status` that session again and report a change. Still `open`: on Cloud, keep the line and check again next time. A computer stops refreshing a PR when its session ends, so there give the link once, say "last seen open", and drop the line. For "show all news", ignore the seen list.
+## One session
+`session_read` with `limit` 1. Say in two or three lines what it was asked and how its reply ends.
 
-## 3. One session in detail
-For "what is <session> doing": find it (ask which host if the id is on two), then `session_read` with `limit` 1. Summarise what it was asked and the end of its reply in two or three lines. For "catch me up on <project>", ask the project's orchestrator instead (ao-orchestrator).
+## Usage
+Only when the user asks. Computers only: `usage` with `host` and `days` (7 unless the user says otherwise). Per login, by provider and plan, never by email: how full each limit is and when it resets (`limits.windows`), and tokens with the estimated cost (`costNanos` / 1,000,000,000 dollars). Say that a subscription isn't billed per token. Point out 80% or more.
 
 ## Digest
-The **AO daily digest** routine runs this skill. Per host: what finished since the last digest (idle sessions whose newest turn's `at`, from `session_read` with `limit` 1, differs from last time), what's waiting on the user, what's ready to merge, PR news, and sessions that exited since (`exited`, and their line below changed). Skip quiet projects. Send nothing if nothing happened and nothing is waiting. Keep `<session id> <activity> <at>` per idle or exited session in `/workspace/ao-bot/last-digest-<host>`; a running session keeps its old line.
+For the **AO daily digest** routine. Per host, what changed since the last digest:
+- sessions that finished a turn or stopped, one line each;
+- PRs that became ready, merged or closed;
+- what waits on the user.
+
+Send nothing when all three are empty. Keep `<host>/<session> <activity> <newest at>` and `<PR url> <state> <review decision>` lines in `/workspace/ao-bot/digest`; compare with them, then write the new ones. With no file yet, cover the last 24 hours. An open PR whose session ended on a computer is no longer refreshed: say "last seen open" once and drop its line.

@@ -1,41 +1,46 @@
 ---
 name: ao-actions
 description: >-
-  Direct actions on one Orchestrator session or PR: interrupt, stop, restore,
-  merge a PR through its orchestrator, start a review, send a
-  session's files, start one worker, and recurring Orchestrator automations.
-  Use for "stop <session>", "merge <PR>", "review <session>'s PR", "send me
-  what <session> made", "every night, ...".
+  Act on one Orchestrator session or PR: stop the current turn, end or
+  restore a session, merge a PR, check that a PR shows proof, start a review,
+  send a session's files, start one worker, and schedule recurring agent
+  work. Use for "stop <session>", "end <session>", "merge <PR>", "check the
+  proof", "review it", "send me what it made", "every night, ...".
 ---
-Follow the ao-rules skill. Find the session first (`<host>/<session id>`), and pass its `host` to every tool. "Yes" means the user's yes for that exact action in this chat.
+Follow the ao-rules skill. Find the session first and pass its `host` to every tool. "Yes" means the user's yes to that exact action.
 
-| Ask | Do | Yes needed |
+| Ask | Do | Yes first |
 |---|---|---|
-| Stop what it's doing now | `session_interrupt` | No |
-| End the session | `session_stop` with `confirmed` true | Yes |
-| Resume a stopped agent | Not possible from here: ask the user to resume it in Orchestrator | |
-| Restore an ended session | `session_restore` (an ended orchestrator can't come back while its project has another live one) | Yes |
-| Merge a PR | see "Merge" | Yes, per PR |
-| Start Orchestrator's reviewer on a session's PR (computers) | `review_trigger`; `review_list` shows the verdicts. A commit already reviewed can't be reviewed again from here: relay the refusal, and the user reruns it in Orchestrator | Yes |
-| A session's files | see "Files" | No |
-| Start one worker directly | `session_spawn` with `kind` `worker` and a new `requestId` | Yes |
-| Recurring agent work | see "Automations" | Yes |
+| Stop what it is doing | `session_interrupt`. The session stays open | No |
+| End the session | `session_stop` with `confirmed` true. Its history stays | Yes |
+| Bring an ended session back | `session_restore` | Yes |
+| Merge a PR | "Merge" | Yes, per PR |
+| Is there proof? | "Proof" | No |
+| Review its PR (computers only) | `review_trigger`, then `review_list` for the verdict | Yes |
+| Its files | "Files" | No |
+| Start a worker | `session_spawn` with a complete brief and a new `requestId`. Then add `<host>/<session> 0` to `/workspace/ao-bot/relayed` | Yes |
+| Recurring agent work | "Schedules" | Yes |
 
-Start a worker directly only when the project has no orchestrator and the user doesn't want one (ao-rules "orchestrator first"). Screenshots of a session's browser and keeping a computer awake work only on that computer: ask its orchestrator (ao-orchestrator), or the user, in Orchestrator.
+"Stop" can mean the turn or the session. If the session is `active`, stop the turn and offer to end the session. Else ask to end it.
 
 ## Merge
-`pr_status` for the session. Tell the user the PR link (`htmlUrl`), checks (`ci.state`), review decision and whether it can merge (`mergeability.state`). Never merge on failing checks or `conflicting` without the user saying so for that PR.
+1. `pr_status`. Show the link, checks, review and whether it can merge. Offer the merge only if it is ready (ao-status "Ready to merge").
+2. Offer "Proof" if the PR changes something people see.
+3. On a computer, on yes, ask the project's orchestrator (ao-orchestrator): "The user approved merging <htmlUrl> at commit <headSha>. Run `ao pr merge <number> --url <htmlUrl> --expected-head-sha <headSha>` and tell me the result." On Cloud, or without an orchestrator: give the link, and the user merges it there.
 
-The connector can't merge. On yes, ask the project's orchestrator to (ao-orchestrator "Send"): "The user approved merging <htmlUrl> at commit <headSha>. Merge it with `ao pr merge <number> --url <htmlUrl> --expected-head-sha <headSha>`, so it is refused if the head changed, and tell me the result." Relay its reply.
+## Proof
+Does the PR show that the thing the user asked for works?
+1. The ask: the oldest turn's `userRequest`, and later ones that change it (`session_read`).
+2. The proof: the session's files (`artifact_list`), its last reply, and for a public GitHub repo the PR description from `https://api.github.com/repos/<owner>/<repo>/pulls/<number>`. Open the images you can.
+3. Tell the user per asked thing: shown, not shown, or could not check. "Tests pass" is no proof for something people see.
+4. Something isn't shown: offer to ask the session for exactly that, in one message.
 
 ## Files
-`artifact_list` lists the session's files with `path`, `kind` and `size`, plus the session's `url`. For a text file up to 48 KB, `artifact_get` returns it: write it to `/workspace/ao-bot/out/<name>` and SendToUser. Anything else (images, recordings, bigger files): link the session's `url`, where the user opens it.
+`artifact_list`, then `artifact_get` for text up to 48 KB. Save it under `/workspace/ao-bot/out/` and send it with SendToUser. For images, recordings and bigger files, link the session's `url`.
 
-## Automations
-For recurring agent work that should run even when the bot is off (for example "every night, update dependencies in <project>"):
-- **Create**: show the user the host, project, name, prompt, agent, five-field cron and IANA timezone. On yes, `automation_create` with exactly those and `confirmed` true. Don't retry on your own.
-- **List**: `automation_list`; `automation_runs` shows a schedule's past runs and their sessions.
-- **Run once now**: `automation_run`, after a yes.
-- **Pause, resume or edit**: show the change, then `automation_update` with `confirmed` true after a yes (`enabled` false pauses). Deleting one isn't possible from here: pause it, or the user deletes it in Orchestrator.
-
-Use a Grok routine instead when the job is to tell the user something (ao-status "Digest", ao-answer waiting check).
+## Schedules
+For agent work that runs on its own, also when this bot is off. When the job is to tell the user something, use a Grok routine instead.
+- New: show host, project, name, prompt, agent, time and timezone. On yes, `automation_create` with `confirmed` true.
+- Change or pause: `automation_list`, show the change, and on yes `automation_update` with `confirmed` true (`enabled` false pauses).
+- Run now: `automation_run`, after a yes. Past runs: `automation_runs`.
+- You can't delete one: pause it, or the user deletes it in Orchestrator.
