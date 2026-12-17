@@ -54,10 +54,12 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const uiKey = enabled && home ? sessionUiKey(home.id, hostId ?? home.hostId) : "";
 	const storeOpen = useUiStore((state) => (enabled ? inspectorIsOpen(state.inspectorSessions, uiKey) : false));
 	const quickDetailsOpen = useUiStore((state) => state.isQuickDetailsOpen);
+	const connectorsOn = useUiStore((state) => state.developerMode);
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
-	const botRoutines = useBotOps().routines?.data;
+	const routines = useBotOps().routines;
+	const botRoutines = routines?.data;
 	const navigate = useNavigate();
 	// A worker opens on the host the orchestrator runs on, not on this machine.
 	const sessionHost = hostId ?? home?.hostId;
@@ -107,6 +109,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [openView, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
+	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(enabled ? home : undefined, hostId);
 	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiKey, sideChatsAvailable);
@@ -140,7 +143,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
 		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
-		chat: { subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
+		chat: { connectorsContainer: quickDetailsShown ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
@@ -154,6 +157,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
 			>
 				<SessionQuickDetailsPanel
+					// A Cloud chat has no connectors row, so the card holds no room for one.
+					connectorsRef={connectorsOn && !home.cloud ? setConnectorsContainer : undefined}
 					heading={identity}
 					hostId={hostId}
 					key={uiKey}
@@ -163,6 +168,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					session={home}
 					botSessions={botSessions}
 					botRoutines={botRoutines}
+					onRoutinePaused={routines?.setPaused}
+					routinePausing={routines?.pausing}
 					onOpenSession={openSession}
 					subagentsAvailable={subagentsAvailable}
 				/>

@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -259,7 +261,8 @@ func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
 }
 
 type signInProberFake struct {
-	state domain.AgentAuthenticationState
+	state   domain.AgentAuthenticationState
+	account *domain.AgentAccountIdentity
 }
 
 func (f *signInProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
@@ -267,7 +270,7 @@ func (f *signInProberFake) ResolveAgentBinary(_ context.Context, agentID string)
 }
 func (f *signInProberFake) InvalidateAgentAuthentication(string) {}
 func (f *signInProberFake) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
-	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh}}, nil
+	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh, Account: f.account}}, nil
 }
 
 // The hidden PTY reports no exit status: Esc, Ctrl+C or a CLI error also end
@@ -458,7 +461,7 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "sso", []string{"auth", "login", "--sso"}, false},
 		{"claude-code", "setup_token", nil, true},
 		{"cline", "browser", []string{"auth", "cline"}, false},
-		{"kiro", "browser", []string{"login"}, false},
+		{"kiro", "browser", []string{"login", "--license", "free"}, false},
 		{"cursor", "browser", []string{"login"}, false},
 		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
@@ -569,6 +572,9 @@ func TestUILoginHelper(t *testing.T) {
 	case "fail":
 		fmt.Println("private failure details")
 		os.Exit(4)
+	case "kiro_already_logged_in":
+		fmt.Fprintln(os.Stderr, "error: Already logged in, please logout with kiro-cli logout first")
+		os.Exit(1)
 	case "wait":
 		fmt.Println("https://auth.openai.com/codex/device\nABCD-EFGHI")
 		time.Sleep(time.Minute)
@@ -713,6 +719,142 @@ func TestUILoginFailureDoesNotExposeProcessOutput(t *testing.T) {
 	result := awaitLogin(t, svc, started.ID, func(s LoginSnapshot) bool { return s.Status != "running" })
 	if result.Status != "failed" {
 		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestKiroBrowserLoginTreatsAlreadyLoggedInAsSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		state   domain.AgentAuthenticationState
+		account *domain.AgentAccountIdentity
+		want    string
+	}{
+		{
+			name:    "already logged in with native account",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Email: "user@example.com", Method: domain.AgentAccountMethodAccount},
+			want:    "succeeded",
+		},
+		{
+			name:    "already logged in with api key only",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceEnvironment, Source: "KIRO_API_KEY"},
+			want:    "failed",
+		},
+		{
+			name:    "already logged in with command-sourced api key only",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceCommand, Source: "kiro-cli"},
+			want:    "failed",
+		},
+		{
+			name:    "other failure",
+			mode:    "fail",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAccount},
+			want:    "failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewWithAgentResolver(foundExecutable("kiro-cli"), &signInProberFake{state: tc.state, account: tc.account}, nil, t.TempDir())
+			svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+				return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
+			}
+			t.Setenv("AO_TEST_UI_LOGIN", tc.mode)
+			t.Cleanup(svc.Close)
+
+			started, err := svc.StartLogin(t.Context(), "kiro", "browser", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			var result LoginSnapshot
+			for time.Now().Before(deadline) {
+				result, err = svc.Login(t.Context(), "kiro", started.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Status != "running" {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if result.Status != tc.want {
+				t.Fatalf("status = %q, want %q (%+v)", result.Status, tc.want, result)
+			}
+		})
+	}
+}
+
+type kiroWhoamiProber struct {
+	signInProberFake
+	plugin *kiro.Plugin
+}
+
+func (p *kiroWhoamiProber) EnsureAgentReadiness(ctx context.Context, _ string, _ domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
+	status, account, _, err := p.plugin.AuthStatusWithDiagnostics(ctx)
+	if err != nil {
+		return domain.AgentReadinessSnapshot{}, err
+	}
+	if status == "authorized" && account.SourceKind == "" {
+		account.SourceKind = domain.AgentCredentialSourceCommand
+		account.Source = "kiro-cli"
+	}
+	state := domain.AgentAuthenticationUnauthorized
+	if status == "authorized" {
+		state = domain.AgentAuthenticationAuthorized
+	}
+	return domain.AgentReadinessSnapshot{
+		Authentication: domain.AgentAuthenticationObservation{
+			State:     state,
+			Freshness: domain.AgentReadinessFresh,
+			Account:   &account,
+		},
+	}, nil
+}
+
+func TestKiroBrowserLoginRejectsWhoamiApiKeyPayload(t *testing.T) {
+	binDir := t.TempDir()
+	binPath := binDir + "/kiro-cli"
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	originalRunner := authprobe.CmdRunner
+	authprobe.CmdRunner = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(`{"accountType":"ApiKey"}`), nil
+	}
+	t.Cleanup(func() { authprobe.CmdRunner = originalRunner })
+
+	svc := NewWithAgentResolver(foundExecutable("kiro-cli"), &kiroWhoamiProber{plugin: kiro.New()}, nil, t.TempDir())
+	svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
+	}
+	t.Setenv("AO_TEST_UI_LOGIN", "kiro_already_logged_in")
+	t.Cleanup(svc.Close)
+
+	started, err := svc.StartLogin(t.Context(), "kiro", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var result LoginSnapshot
+	for time.Now().Before(deadline) {
+		result, err = svc.Login(t.Context(), "kiro", started.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Status != "running" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if result.Status != "failed" {
+		t.Fatalf("status = %q, want failed for ApiKey whoami payload (%+v)", result.Status, result)
 	}
 }
 

@@ -1,4 +1,4 @@
-import { runAcp } from "@agentclientprotocol/claude-agent-acp";
+import { v1AgentApp } from "./node_modules/@agentclientprotocol/claude-agent-acp/dist/v1/acp-agent.js";
 import { resolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 
@@ -19,10 +19,13 @@ function open(channel, env) {
 	const readable = new ReadableStream({ start(controller) { input = controller; } });
 	const writable = new WritableStream({ write: frame => send({ channel, frame }) });
 	const controller = new AbortController();
-	const { connection, agent } = runAcp(console, { readable, writable, env, signal: controller.signal });
-	const chat = { input, agent, controller };
+	const chat = { input, controller };
+	const { closed } = v1AgentApp(console, agent => {
+		agent.aoTransport = { env, signal: controller.signal };
+		chat.agent = agent;
+	}).connect({ readable, writable });
 	chats.set(channel, chat);
-	connection.closed.then(() => close(channel)).catch(console.error);
+	closed.then(() => close(channel)).catch(console.error);
 	return chat;
 }
 

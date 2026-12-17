@@ -1013,8 +1013,8 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			<Button type="button" variant="secondary" size={inline ? "sm" : "default"} onClick={cancelStaging}>
 				{t("confirm.cancel")}
 			</Button>
-			<Button type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready || share.isPending} data-share-submit="">
-				{share.isPending ? t("share.sharing") : t("share.shareAction")}
+			<Button loading={share.isPending} loadingLabel={t("share.sharing")} type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready} data-share-submit="">
+				{t("share.shareAction")}
 			</Button>
 		</div>
 	);

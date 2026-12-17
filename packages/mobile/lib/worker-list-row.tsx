@@ -6,7 +6,7 @@ import { canRestore } from "./sessionStatus";
 import { AgentLogo } from "./AgentLogo";
 import { haptics } from "./haptics";
 import { sessionHostId } from "./hostedRows";
-import { eventAtOf, workerRowPresentation } from "./agentsView";
+import { boardOrderAt, workerRowPresentation, workerUnread } from "./agentsView";
 import { relativeTime } from "./notificationView";
 import { Feather } from "./icons";
 import { toneColor } from "./prView";
@@ -53,6 +53,7 @@ export const WorkerListRow = memo(
 	onRenameCancel,
 	onRename,
 	onSetPinned,
+	onSetRead,
 	onDelete,
 	onResume,
 	onRestore,
@@ -82,6 +83,7 @@ export const WorkerListRow = memo(
 	onRenameCancel(): void;
 	onRename(title: string): Promise<void>;
 	onSetPinned(pinned: boolean): Promise<void>;
+	onSetRead(read: boolean): Promise<void>;
 	onDelete(): void;
 	/** Restart a stopped agent without resurrecting a terminated session. */
 	onResume(): void;
@@ -115,7 +117,7 @@ export const WorkerListRow = memo(
 	const pr = workerRowPullRequest(session, (item) => item.url ? merges.get(prMergeKey(mergeHost, item.url))?.status : undefined);
 	// When the worker last changed, the time the board orders it by; `nowBucket`
 	// re-renders the row as the minute turns.
-	const updated = relativeTime(eventAtOf(session));
+	const updated = relativeTime(boardOrderAt(session));
 	useEffect(() => {
 		if (isRenaming) renameSettled.current = false;
 	}, [isRenaming]);
@@ -207,6 +209,8 @@ export const WorkerListRow = memo(
 		hasPr: Boolean(reviewRoute),
 		cloud: cloudRow,
 		shared,
+		readable: !cloudRow && typeof session.unread === "boolean" && (session.unread || Boolean(session.replyAt)),
+		unread: workerUnread(session),
 	});
 
 	const runAction = useCallback((id: WorkerActionId) => {
@@ -217,6 +221,10 @@ export const WorkerListRow = memo(
 				return void onSetPinned(true);
 			case "unpin":
 				return void onSetPinned(false);
+			case "markRead":
+				return void onSetRead(true);
+			case "markUnread":
+				return void onSetRead(false);
 			case "rename":
 				setRenameTitle(row.title);
 				return onRenameStart();
@@ -227,10 +235,10 @@ export const WorkerListRow = memo(
 			case "openPr":
 				if (reviewRoute) openPage(reviewRoute);
 				return;
-			default:
+			case "delete":
 				return onDelete();
 		}
-	}, [onDelete, onRenameStart, onResume, onRestore, onSetPinned, openPage, reviewRoute, openSession, row.title]);
+	}, [onDelete, onRenameStart, onResume, onRestore, onSetPinned, onSetRead, openPage, reviewRoute, openSession, row.title]);
 
 	return (
 		<WorkerRowInteraction
@@ -254,6 +262,7 @@ export const WorkerListRow = memo(
 				machine: machine?.name,
 				updated,
 				unreachable,
+				unread: workerUnread(session),
 			})}
 			onPress={openSession}
 			actions={contextActions}
@@ -266,6 +275,7 @@ export const WorkerListRow = memo(
 				<WorkerRowContents
 					row={row}
 					indicator={indicator}
+					unread={workerUnread(session)}
 					pr={pr}
 					updated={updated}
 					harness={session.harness}
@@ -284,6 +294,7 @@ export const WorkerListRow = memo(
 				<WorkerRowContents
 					row={row}
 					indicator={indicator}
+					unread={workerUnread(session)}
 					pr={pr}
 					updated={updated}
 					harness={session.harness}
@@ -313,7 +324,7 @@ export const WorkerListRow = memo(
 		prev.session === next.session &&
 		prev.onSwipeOpen === next.onSwipeOpen && prev.onSwipeClose === next.onSwipeClose &&
 		prev.onRenameStart === next.onRenameStart && prev.onRenameCancel === next.onRenameCancel &&
-		prev.onRename === next.onRename && prev.onSetPinned === next.onSetPinned &&
+		prev.onRename === next.onRename && prev.onSetPinned === next.onSetPinned && prev.onSetRead === next.onSetRead &&
 		prev.onDelete === next.onDelete && prev.onResume === next.onResume && prev.onRestore === next.onRestore,
 );
 
@@ -328,8 +339,9 @@ export function workerRowLabel(t: Theme, session: DashboardSession, projectName?
 		statusLabel: statusVisual(t, session.status).label,
 		pr: workerRowPullRequest(session, () => undefined),
 		machine: machine?.name,
-		updated: relativeTime(eventAtOf(session)),
+		updated: relativeTime(boardOrderAt(session)),
 		unreachable: unreachable ?? false,
+		unread: workerUnread(session),
 	});
 }
 
@@ -353,8 +365,9 @@ export function WorkerRowBody({ session, projectName, machine, unreachable, trai
 		<WorkerRowContents
 			row={row}
 			indicator={workerRowIndicator(session)}
+			unread={workerUnread(session)}
 			pr={pr}
-			updated={showAge ? relativeTime(eventAtOf(session)) : ""}
+			updated={showAge ? relativeTime(boardOrderAt(session)) : ""}
 			trailing={trailing}
 			harness={session.harness}
 			machine={machine}
@@ -368,6 +381,7 @@ export function WorkerRowBody({ session, projectName, machine, unreachable, trai
 function WorkerRowContents({
 	row,
 	indicator,
+	unread = false,
 	pr,
 	updated,
 	trailing,
@@ -387,6 +401,7 @@ function WorkerRowContents({
 }: {
 	row: ReturnType<typeof workerRowPresentation>;
 	indicator: WorkerRowIndicator;
+	unread?: boolean;
 	pr: WorkerRowPullRequest | null;
 	updated: string;
 	/** Takes the age's place at the title line's end, as a picked row's check. */
@@ -420,7 +435,7 @@ function WorkerRowContents({
 				<View style={styles.lead}>
 					{indicator === "working" ? <LatticeCometLoader color={t.orange} />
 					: indicator ? <WorkerMarkerIcon marker={indicator} t={t} />
-					: <View testID="worker-status-ring" style={styles.ring} />}
+					: <View testID="worker-status-ring" style={[styles.ring, unread && styles.ringUnread]} />}
 				</View>
 				<View style={styles.body}>
 					{isRenaming ? (
@@ -447,12 +462,12 @@ function WorkerRowContents({
 						</View>
 					) : (
 						<View style={styles.titleLine}>
-							<Text style={[styles.title, styles.shrink]} numberOfLines={1}>
+							<Text style={[styles.title, unread && styles.titleUnread, styles.shrink]} numberOfLines={1}>
 								{row.title}
 							</Text>
 							{/* When it last changed, quiet at the line's end, as a mail list dates its rows. */}
 							{trailing !== undefined ? <View style={styles.trailing}>{trailing}</View>
-							: updated ? <Text testID="worker-updated" style={styles.updated} numberOfLines={1}>{updated}</Text> : null}
+							: updated ? <Text testID="worker-updated" style={[styles.updated, unread && styles.updatedUnread]} numberOfLines={1}>{updated}</Text> : null}
 						</View>
 					)}
 				</View>
@@ -600,6 +615,7 @@ const makeStyles = (t: Theme) =>
 		// The desktop's quiet dot for a row with nothing to flag, so every title
 		// still starts on the same column.
 		ring: { width: 9, height: 9, borderRadius: 4.5, borderWidth: 1.5, borderColor: t.textFaint },
+		ringUnread: { backgroundColor: t.textSecondary, borderColor: t.textSecondary },
 		body: { flex: 1, minWidth: 0 },
 		titleEditor: { minHeight: 22, flexDirection: "row", alignItems: "center", gap: space.xs },
 		renameInput: { fontFamily: "DMSans_500Medium", flex: 1, minWidth: 0, minHeight: 22, paddingHorizontal: space.none, paddingVertical: space.none, borderWidth: 0, backgroundColor: "transparent", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15, includeFontPadding: false, textAlignVertical: "center" },
@@ -607,6 +623,8 @@ const makeStyles = (t: Theme) =>
 		trailing: { flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
 		updated: { fontFamily: "DMSans_400Regular", flexShrink: 0, marginLeft: "auto", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		title: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
+		titleUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+		updatedUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textSecondary },
 		subtitle: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, overflow: "hidden" },
 		meta: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontVariant: ["tabular-nums"] },
 		// Pushed to the line's end. Gives way first when the line runs short: Yoga

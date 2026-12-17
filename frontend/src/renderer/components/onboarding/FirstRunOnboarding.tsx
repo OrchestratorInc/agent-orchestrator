@@ -1441,9 +1441,9 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 								aria-label={t("firstRun.checkAgain")}
 								title={t("firstRun.checkAgain")}
 								onClick={() => void checkAgain()}
-								disabled={checking}
+								loading={checking}
 							>
-								<RefreshCw className={cn("size-icon-sm", checking && "animate-spin")} aria-hidden="true" />
+								<RefreshCw className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						}
 					>

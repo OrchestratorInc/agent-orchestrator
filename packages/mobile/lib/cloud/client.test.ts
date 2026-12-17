@@ -218,6 +218,15 @@ describe("cloud client", () => {
 		expect(planResetCopy("2026-01-01T00:00:00Z", Date.parse("2026-02-01T00:00:00Z"))).toBe("It should reset any moment now.");
 	});
 
+	it("says a used free hour without Cloud's ask to start a trial, which the phone may not make", async () => {
+		const { client } = harness(() => ok({ error: "Payment Required", code: "FREE_CLOUD_USED", message: "Your free hour in Orchestrator Cloud is used. Start a 7-day trial to keep going.", requestId: "r" }, 402));
+		const error = await client.resumeSession("o", "s").catch((cause: unknown) => cause);
+		expect(isPlanRefusal(error)).toBe(true);
+		expect(error).toMatchObject({ status: 402, code: "FREE_CLOUD_USED" });
+		expect(cloudErrorMessage(error)).toMatch(/^Your free Cloud hour is used\. Your work is saved/);
+		expect(cloudErrorMessage(error)).not.toMatch(/trial/i);
+	});
+
 	it("turns 401 into an auth error and reports 403 so the org can be re-resolved", async () => {
 		const unauthorized = harness(() => ok({ code: "unauthorized", message: "A bearer token is required." }, 401));
 		await expect(unauthorized.client.getMe()).rejects.toBeInstanceOf(CloudAuthError);

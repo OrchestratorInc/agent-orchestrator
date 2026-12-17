@@ -24,7 +24,10 @@ const mocks = vi.hoisted(() => ({
 	cloudProjects: [] as unknown[],
 	cloudProjectsReady: true,
 	workspaces: [] as unknown[],
+	navigate: vi.fn(),
 }));
+
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: mocks.cloudEnabled }) }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: mocks.status, signIn: vi.fn() }) }));
@@ -106,6 +109,16 @@ describe("in-app nudges", () => {
 			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
 		});
 
+		it("See usage opens Usage on Cloud > AO Cloud, not Plans", async () => {
+			useUiStore.setState({ settingsModal: null });
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 270 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			fireEvent.click(await screen.findByRole("button", { name: "See usage" }));
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
+			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "see_usage" })]);
+			expect(useUiStore.getState().settingsModal).toBeNull();
+		});
+
 		it("without a reset time, a dismissal holds for the window's length, not for good", async () => {
 			const noReset = billing({}, { window: 270 });
 			delete noReset.usage!.windowResetsAt;
@@ -127,8 +140,13 @@ describe("in-app nudges", () => {
 			expect(band).toHaveTextContent("About 30 minutes of cloud time left.");
 			// See usage is an underlined link, as on the 75% strip, never muted text that reads as plain text.
 			expect(screen.getByRole("button", { name: "See usage" })).toHaveClass("underline");
+			fireEvent.click(screen.getByRole("button", { name: "See usage" }));
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
 			fireEvent.click(screen.getByRole("button", { name: "Upgrade plan" }));
-			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "upgrade", level: "urgent" })]);
+			expect(events("ao.renderer.nudge_clicked")).toEqual([
+				expect.objectContaining({ action: "see_usage", level: "urgent" }),
+				expect.objectContaining({ action: "upgrade", level: "urgent" }),
+			]);
 			expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 		});
 
