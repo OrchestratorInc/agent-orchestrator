@@ -155,6 +155,9 @@ func ensureMappingKey(m *yaml.Node, key string) *yaml.Node {
 		value = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
 	}
+	if value.Kind == yaml.AliasNode && unaliasedCopy(value).Kind == yaml.MappingNode {
+		*value = *unaliasedCopy(value)
+	}
 	if value.Kind != yaml.MappingNode {
 		*value = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", HeadComment: value.HeadComment, LineComment: value.LineComment, FootComment: value.FootComment}
 	}

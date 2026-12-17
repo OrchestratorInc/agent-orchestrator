@@ -698,3 +698,33 @@ computers:
 		t.Fatalf("export into an alias = %v", qa)
 	}
 }
+
+func TestMergeKeepsTheEntriesOfAnAliasedSection(t *testing.T) {
+	existing := `apiVersion: ao/v1
+kind: Setup
+metadata:
+  name: platform
+x-boxes: &boxes
+  qa-box:
+    image: old
+computers: *boxes
+`
+	addr := oacfile.Address{Type: oacfile.TypeComputer, Name: "scratch"}
+	merged, _, err := mergeOACFile([]byte(existing), []byte(oacExported), &addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Boxes     map[string]any `yaml:"x-boxes"`
+		Computers map[string]any `yaml:"computers"`
+	}
+	if err := yaml.Unmarshal(merged, &doc); err != nil {
+		t.Fatalf("merged file does not parse: %v\n%s", err, merged)
+	}
+	if computers := doc.Computers; computers["qa-box"] == nil || computers["scratch"] == nil {
+		t.Fatalf("computers = %v\n%s", computers, merged)
+	}
+	if boxes := doc.Boxes; len(boxes) != 1 || boxes["qa-box"] == nil {
+		t.Fatalf("the anchor changed: %v\n%s", boxes, merged)
+	}
+}
