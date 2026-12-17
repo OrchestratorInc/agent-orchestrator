@@ -37,13 +37,6 @@ const (
 // space before dropping it (a variable so tests can shorten it).
 var slowClientGrace = 3 * time.Second
 
-// hostIdleExit is how long a pty-host whose child has exited waits with no
-// attached client before shutting itself down (issue #5948: a daemon crash
-// must not leave an exited-child host alive forever). Package var: tests
-// shorten it before creating a host; newHost captures it per host so watchers
-// never read it while another test writes it.
-var hostIdleExit = 5 * time.Minute
-
 // ptyConn is the host's handle to the running agent's pseudo-terminal.
 // The real impl (conptyConn) lives in host_conpty_windows.go; tests use a fake.
 type ptyConn interface {
@@ -71,8 +64,7 @@ type ServeConfig struct {
 // invoked via the returned ShutdownFunc. It pumps PTY output into the ring
 // and broadcasts to all clients, accepts new clients (replaying ring snapshot),
 // and dispatches client messages. On PTY exit it broadcasts a status update
-// but stays alive (keep-alive, mirroring tmux behavior) until no viewer has
-// been attached for hostIdleExit. Returns when shut down.
+// but stays alive (keep-alive, mirroring tmux behavior). Returns when shut down.
 func Serve(ctx context.Context, cfg ServeConfig) error {
 	return newHost(cfg).run(ctx)
 }
@@ -91,7 +83,6 @@ func newHost(cfg ServeConfig) *host {
 		modes:      newModeTracker(),
 		da1C:       make(chan struct{}, 4),
 		replayWait: replayDecisionWait,
-		idleExit:   hostIdleExit,
 		shutdownC:  make(chan struct{}),
 	}
 }
@@ -178,19 +169,6 @@ type host struct {
 
 	replayWait time.Duration
 
-	// idleExit is hostIdleExit captured at construction: the idle-exit watcher
-	// runs for this host's value even if it outlives the test that created it.
-	idleExit time.Duration
-	// lastDetach is when a viewer last detached (zero: none ever attached).
-	// Guarded by mu; the idle-exit bound runs from it, not from the watcher's
-	// ticks, so a viewer attached across ticks still gets a full window.
-	lastDetach time.Time
-	// idleExitCommitted is set by the watcher when it decides to shut the
-	// host down, under the same mu that registers viewers: registration
-	// checks it and refuses, so no viewer is closed off a stale empty
-	// observation. Guarded by mu.
-	idleExitCommitted bool
-
 	shutdownOnce sync.Once
 	shutdownC    chan struct{} // closed when Shutdown is called
 }
@@ -249,19 +227,6 @@ func (h *host) run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			h.shutdown()
-		case <-h.shutdownC:
-		}
-	}()
-
-	// Start the idle-exit bound from the child-exit signal, not from the
-	// reader finishing: a process left running in the terminal can hold the
-	// PTY open past the child's exit, so the reader may block forever and the
-	// unattended host must still die within idleExit (#5948 review). Windows
-	// closes the pseudoconsole at Done and unblocks the reader anyway.
-	go func() {
-		select {
-		case <-h.cfg.PTY.Done():
-			go h.idleExitWatch()
 		case <-h.shutdownC:
 		}
 	}()
@@ -350,53 +315,8 @@ func (h *host) pumpPTY() {
 	code, _ := h.cfg.PTY.ExitCode()
 	pid := h.cfg.PTY.PID()
 	h.broadcast(statusFrame(false, pid, &code))
-	// Keep-alive: the host stays up so clients can still connect and read
-	// scrollback — bounded by idleExit once nobody is watching (the idle
-	// watcher started when the child exited). A daemon crash must not leave an
-	// exited-child host alive forever (#5948).
-}
-
-// idleExitWatch shuts the host down once the child has exited and no viewer
-// has been attached for the host's idle window. Control connections (daemon
-// probes) are not viewers: they neither keep the host alive nor re-arm it.
-// The decision is committed under h.mu — the same lock that registers
-// viewers — so a viewer registering concurrently is either observed attached
-// (not empty) or, if it arrives after the commit, is refused at registration
-// instead of being closed off a stale empty observation. Shutdown fires
-// within [window, 2*window) after the last viewer detach (or the child's
-// exit when none ever attached), and a full window even when viewers attach
-// and detach between ticks.
-func (h *host) idleExitWatch() {
-	window := h.idleExit
-	start := time.Now()
-	for {
-		select {
-		case <-h.shutdownC:
-			return
-		case <-time.After(window):
-		}
-		committed := false
-		h.mu.Lock()
-		viewers := 0
-		for _, cs := range h.clients {
-			if !cs.control {
-				viewers++
-			}
-		}
-		lastDetach := h.lastDetach
-		if lastDetach.IsZero() {
-			lastDetach = start
-		}
-		if viewers == 0 && time.Since(lastDetach) >= window {
-			h.idleExitCommitted = true
-			committed = true
-		}
-		h.mu.Unlock()
-		if committed {
-			h.shutdown()
-			return
-		}
-	}
+	// Keep-alive: do NOT shutdown here. The host stays up so clients can
+	// still connect and read scrollback.
 }
 
 // record appends one PTY chunk to the ring, the mode tracker and the rendered
@@ -518,9 +438,6 @@ func (h *host) lockWithRoom() bool {
 			// Stalled: drop it so it cannot hold the PTY. A dropped client may
 			// have been the largest viewer; the grid follows the rest.
 			delete(h.clients, fullConn)
-			if !full.control {
-				h.lastDetach = time.Now()
-			}
 			h.applyLargestLocked()
 			h.mu.Unlock()
 			full.close(fullConn)
@@ -562,9 +479,6 @@ func (h *host) sendTo(conn net.Conn, msg []byte) {
 	}
 	if !client.enqueue(msg) {
 		delete(h.clients, conn)
-		if !client.control {
-			h.lastDetach = time.Now()
-		}
 		h.applyLargestLocked()
 		h.mu.Unlock()
 		client.close(conn)
@@ -616,10 +530,6 @@ func (h *host) removeClient(conn net.Conn, client *clientState) {
 		delete(h.clients, conn)
 		if client.watcher {
 			h.fgWatchers.Add(-1)
-		}
-		if !client.control {
-			// Only viewers re-arm the idle bound; probe churn must not.
-			h.lastDetach = time.Now()
 		}
 		h.applyLargestLocked()
 	}
@@ -693,13 +603,6 @@ func (h *host) handleConn(conn net.Conn) {
 	// 200 KB, on a path that already held this lock while EncodeMessage
 	// copied the same bytes.
 	h.mu.Lock()
-	if h.idleExitCommitted {
-		// The idle watcher committed shutdown and teardown has not swept the
-		// clients yet: refuse instead of registering into a dying host.
-		h.mu.Unlock()
-		client.close(conn)
-		return
-	}
 	select {
 	case <-h.shutdownC: // shutdown already closed the clients it knew about
 		h.mu.Unlock()
