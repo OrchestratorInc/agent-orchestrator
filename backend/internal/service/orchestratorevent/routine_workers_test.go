@@ -280,7 +280,10 @@ func TestNextRunReplacesAWorkerThatFailedToStart(t *testing.T) {
 func TestOnlyIfChangedIgnoresTheRoutinesOwnWorker(t *testing.T) {
 	f := newFlow(t)
 	f.addWorkerRoutine("rt_brief", "Morning brief")
-	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].OnlyIfChanged = nil })
+	f.editConfig(func(c *domain.ProjectConfig) {
+		changesOnly := true
+		c.Routines[0].OnlyIfChanged = &changesOnly
+	})
 	h, workers := f.workerRoutineLoop()
 	f.at(h, 14, 9, 0)
 	f.reportAs(workers.started[0], domain.ReportDone, "nothing new overnight")
