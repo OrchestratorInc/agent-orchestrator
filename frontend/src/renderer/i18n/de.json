@@ -3802,6 +3802,8 @@
 	"settings.modularSidebarHint": "Verwendet das kompakte Schnelldetails-Panel, den linken Chat-Scrubber und schließbare modulare Tabs in der rechten Seitenleiste.",
 	"settings.leftSidebarV2": "Linke Seitenleiste v2",
 	"settings.leftSidebarV2Hint": "Die überarbeitete linke Seitenleiste ausprobieren: ein Bereich für Orchestratoren, eine Sitzungsliste, die sich nach Projekt oder Ordner gruppieren lässt, und zweizeilige Sitzungszeilen.",
+	"settings.notificationsRevamp": "Überarbeitete Benachrichtigungen",
+	"settings.notificationsRevampHint": "Die überarbeiteten Benachrichtigungen ausprobieren: die Glocke unten in der Seitenleiste mit schlichteren Zeilen, Pop-ups in der App, sobald Benachrichtigungen eintreffen, und eine Benachrichtigung gilt als gelesen, sobald du ihre Sitzung öffnest.",
 	"settings.projectInstructions": "Projektanweisungen",
 	"settings.projectInstructionsHint": "Zeigt die Seite „Anweisungen“ in den lokalen Projekteinstellungen zum Bearbeiten von Worker- und Orchestrator-Regeln.",
 	"settings.chromeAgents.label": "Agenten in meinem Chrome verwenden",
