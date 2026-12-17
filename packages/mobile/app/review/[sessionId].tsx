@@ -593,13 +593,14 @@ function ReviewDetailContent() {
 
 /**
  * The worker that owns this pull request, so the PR page leads back to its chat
- * the way the chat leads to the PR page. Built like the reviewer row below it.
+ * the way the chat leads to the PR page. Tapped to open, as on the board; only
+ * Restore, which opening the chat doesn't do, gets a button.
  */
 function WorkerRow({ worker, restorable, restoring, disabled, onOpen, onRestore }: { worker: DashboardSession; restorable: boolean; restoring: boolean; disabled: boolean; onOpen: () => void; onRestore: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const rowFeedback = usePressFeedback("row");
-	// The row keeps clear of the button laid over its end.
+	// The row keeps clear of Restore, laid over its end.
 	const [trailingWidth, setTrailingWidth] = useState<number>();
 	const title = sessionTitle(worker);
 	// A worker whose spawn failed before it had a workspace cannot be restored: it only opens.
@@ -609,7 +610,7 @@ function WorkerRow({ worker, restorable, restoring, disabled, onOpen, onRestore 
 	const phrase = worker.displayStatus?.trim();
 	const detail = phrase && phrase.toLowerCase() !== visual.label.toLowerCase() ? ` · ${phrase}` : "";
 	return <View>
-		<Pressable accessibilityRole="button" accessibilityLabel={`Open worker ${title}. ${visual.label}.`} disabled={disabled} onPress={onOpen} android_ripple={rowFeedback.android_ripple} style={({ pressed }) => [styles.row, { paddingRight: trailingWidth === undefined ? WORKER_RESERVE : trailingWidth + OVERLAY_INSET + space.md }, pressed && rowFeedback.pressed]}>
+		<Pressable accessibilityRole="button" accessibilityLabel={`Open worker ${title}. ${visual.label}.`} disabled={disabled} onPress={onOpen} android_ripple={rowFeedback.android_ripple} style={({ pressed }) => [styles.row, terminated && { paddingRight: trailingWidth === undefined ? WORKER_RESERVE : trailingWidth + OVERLAY_INSET + space.md }, pressed && rowFeedback.pressed]}>
 			<View style={styles.main}>
 				<View style={styles.eyebrow}>
 					{worker.harness ? <AgentLogo harness={worker.harness} size={iconSize.sm} /> : <AppSymbol name="account" size={iconSize.sm} />}
@@ -624,13 +625,11 @@ function WorkerRow({ worker, restorable, restoring, disabled, onOpen, onRestore 
 			</View>
 		</Pressable>
 		{/* Laid over the row, like the reviewer's, so the button is its own target. */}
-		<View style={styles.overlaySlot} pointerEvents="box-none">
+		{terminated ? <View style={styles.overlaySlot} pointerEvents="box-none">
 			<View onLayout={(event) => setTrailingWidth(event.nativeEvent.layout.width)}>
-				{terminated
-					? <ReviewActionButton label="Restore" accessibilityLabel="Restore worker" icon={symbols.refresh} tone="outlined" busy={restoring} disabled={disabled} onPress={onRestore} />
-					: <ReviewActionButton label="Open" accessibilityLabel="Open worker" icon={symbols.chat} tone="filled" disabled={disabled} onPress={onOpen} />}
+				<ReviewActionButton label="Restore" accessibilityLabel="Restore worker" icon={symbols.refresh} tone="outlined" busy={restoring} disabled={disabled} onPress={onRestore} />
 			</View>
-		</View>
+		</View> : null}
 	</View>;
 }
 
@@ -703,7 +702,7 @@ const NO_RUNS: SessionReviews["runs"] = [];
 /** The status dot's size; the facts line under the label is indented past it. */
 const STATUS_DOT = 6;
 const OVERLAY_RESERVE = 150;
-// The worker row has its button only, no menu.
+// The worker row has Restore only, no menu.
 const WORKER_RESERVE = 110;
 
 function reviewerName(harness: string): string {

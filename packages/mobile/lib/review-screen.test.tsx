@@ -159,7 +159,6 @@ async function render(section?: "comments") {
 	if (section) await act(async () => { renderer!.root.find((node) => (node.type as unknown) === "SegmentedChoice").props.onChange(section); });
 }
 const pill = (label: string) => renderer!.root.findAll((node) => (node.type as unknown) === "ReviewActionButton" && node.props.accessibilityLabel === label);
-// The row's own label goes on to name the worker; the button's stops at "Open worker".
 const workerRow = () => renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityLabel).startsWith("Open worker "));
 const alerts = () => renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.accessibilityRole === "alert").map((node) => node.props.children);
 const outlined = (node: { props: { tone?: string } }) => node.props.tone === "outlined";
@@ -182,7 +181,10 @@ it("uses the board's copy of a live worker without reading it again", async () =
 	expect(fixtures.getSession).not.toHaveBeenCalled();
 	expect(workerRow()).toHaveLength(1);
 	expect(pill("Restore worker")).toHaveLength(0);
-	expect(pill("Open worker")).toHaveLength(1);
+	// Tapped to open, like the board's rows: no button of its own.
+	expect(pill("Open worker")).toHaveLength(0);
+	await act(async () => { workerRow()[0].props.onPress(); });
+	expect(fixtures.openPage).toHaveBeenCalledOnce();
 });
 
 it("leaves the Worker section out when the worker cannot be read", async () => {
@@ -197,7 +199,7 @@ it("reads the worker again when it leaves the poll, not an earlier live answer",
 	// Cold start: the page mounts before the first poll, and reads the worker live.
 	fixtures.getSession.mockResolvedValueOnce(worker({ status: "working" }));
 	await render();
-	expect(pill("Open worker")).toHaveLength(1);
+	expect(pill("Restore worker")).toHaveLength(0);
 
 	// The poll lands with the worker listed.
 	fixtures.sessions = [worker({ status: "working" })];
@@ -212,7 +214,6 @@ it("reads the worker again when it leaves the poll, not an earlier live answer",
 
 	expect(fixtures.getSession).toHaveBeenCalledTimes(2);
 	expect(pill("Restore worker")).toHaveLength(1);
-	expect(pill("Open worker")).toHaveLength(0);
 });
 
 it("shows a failed restore under the Worker row, and a reload does not clear it", async () => {
@@ -232,11 +233,10 @@ it("shows a failed restore under the Worker row, and a reload does not clear it"
 const reviewerMenu = () => renderer!.root.find((node) => (node.type as unknown) === "ItemActionsMenu" && node.props.accessibilityLabel === "Reviewer session actions");
 
 // Desktop's Reviewer section: one Review now button beside the agent, its session in a menu.
-it("opens the reviewer from its row or its menu, beside the worker's own Open", async () => {
+it("opens the reviewer from its row or its menu", async () => {
 	fixtures.reviewerSurface = { mode: "chat", reviewId: "review-1", harness: "codex" };
 	fixtures.sessions = [worker()];
 	await render();
-	expect(pill("Open worker")).toHaveLength(1);
 	await act(async () => { renderer!.root.find((node) => (node.type as unknown) === "SegmentedChoice").props.onChange("comments"); });
 	expect(reviewerMenu().props.actions.map((action: { id: string; label: string }) => [action.id, action.label])).toEqual([["open", "Open reviewer chat"]]);
 	const row = renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityLabel).startsWith("Open reviewer chat. "));
