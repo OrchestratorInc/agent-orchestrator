@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GlobalToast } from "./GlobalToast";
 import { showMove, useMoveStore } from "../lib/move-runner";
 import { useUiStore } from "../stores/ui-store";
@@ -7,9 +7,28 @@ import { useUiStore } from "../stores/ui-store";
 const deck = () => document.querySelector<HTMLElement>("[data-toast-stack]")!;
 
 describe("GlobalToast", () => {
+	beforeEach(() => useUiStore.setState({ developerMode: true, notificationsRevamp: true }));
 	afterEach(() => {
 		vi.useRealTimers();
 		useUiStore.getState().clearGlobalToast();
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
+	});
+
+	it("keeps the earlier toasts without the Notifications revamp", () => {
+		useUiStore.setState({ notificationsRevamp: false });
+		useUiStore.getState().showGlobalToast("Copied to clipboard", undefined, { tone: "success" });
+		render(<GlobalToast />);
+		expect(screen.getByText("Copied to clipboard")).toBeInTheDocument();
+		expect(document.querySelector("[data-toast-stack]")).toBeNull();
+	});
+
+	it("moves a toast shown again with the same key to the front without the Notifications revamp", () => {
+		useUiStore.setState({ notificationsRevamp: false });
+		const { showGlobalToast } = useUiStore.getState();
+		showGlobalToast("First", undefined, { dedupeKey: "a" });
+		showGlobalToast("Second");
+		showGlobalToast("First again", undefined, { dedupeKey: "a" });
+		expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toEqual(["Second", "First again"]);
 	});
 
 	it("shows a move's step in the deck only while no session view shows it", () => {

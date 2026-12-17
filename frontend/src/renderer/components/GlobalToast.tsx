@@ -7,12 +7,19 @@ import { cancelWaitingMove, useMoveStore, type MoveState } from "../lib/move-run
 import { type GlobalToast as Toast, useUiStore } from "../stores/ui-store";
 import { useMoveStepText } from "./MoveBanner";
 import { type ToastItem, ToastStack } from "./ui/toast-stack";
+import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
+import { LegacyGlobalToast } from "./LegacyGlobalToast";
 
 const TOAST_DISMISS_MS = 3_500;
 const ERROR_TOAST_DISMISS_MS = 8_000;
 
-/** Every app toast, in the one deck in the center panel's top-right corner. */
+/** Every app toast. The deck is part of the Notifications revamp; without it the toasts keep their earlier look. */
 export function GlobalToast() {
+	return useNotificationsRevampEnabled() ? <ToastDeck /> : <LegacyGlobalToast />;
+}
+
+/** Every app toast, in the one deck in the center panel's top-right corner. */
+function ToastDeck() {
 	const { t } = useTranslation();
 	const toasts = useUiStore((state) => state.globalToasts);
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);

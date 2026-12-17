@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { AgentProvider, WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { notificationsRevampEnabled } from "./notifications-revamp";
 
 /** What a toast needs from a bell notification, whichever inbox it came from. */
 export type IncomingNotification = {
@@ -41,6 +42,7 @@ export function showNotificationToast(
 	read?: () => void,
 	durationMs = NOTIFICATION_TOAST_MS,
 ) {
+	if (!notificationsRevampEnabled(useUiStore.getState())) return;
 	const title = notification.hostLabel ? `${notification.hostLabel}: ${notification.title}` : notification.title;
 	useUiStore.getState().showGlobalToast(title, notification.body || undefined, {
 		dedupeKey: notificationToastKey(notification.id),

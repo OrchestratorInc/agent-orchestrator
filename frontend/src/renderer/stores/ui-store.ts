@@ -1706,12 +1706,17 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const tone = options?.tone ?? (style === "error" || style === "info" || style === "success" ? style : "info");
 			const placement = options?.placement ?? (style === "top-center" || style === "bottom-right" || style === "bottom-center" ? style : "bottom-right");
 			const toast = { title, body, tone, placement, nonce, ...options };
-			// A toast with the key of one still showing replaces it where it is, so
-			// work it reports on updates in place instead of jumping to the front.
-			const index = toast.dedupeKey ? state.globalToasts.findIndex((existing) => existing.dedupeKey === toast.dedupeKey) : -1;
-			const globalToasts = index === -1
-				? [...state.globalToasts, toast]
-				: state.globalToasts.map((existing, i) => (i === index ? toast : existing));
+			// With the Notifications revamp, a toast with the key of one still showing
+			// replaces it where it is, so work it reports on updates in place instead
+			// of jumping to the front.
+			const index = toast.dedupeKey && state.developerMode && state.notificationsRevamp
+				? state.globalToasts.findIndex((existing) => existing.dedupeKey === toast.dedupeKey)
+				: -1;
+			const globalToasts = index !== -1
+				? state.globalToasts.map((existing, i) => (i === index ? toast : existing))
+				: toast.dedupeKey
+					? [...state.globalToasts.filter((existing) => existing.dedupeKey !== toast.dedupeKey), toast]
+					: [...state.globalToasts, toast];
 			return { globalToast: toast, globalToasts, globalToastSequence: nonce };
 		});
 		// Every error toast in the app passes through here, so this one line counts them all.

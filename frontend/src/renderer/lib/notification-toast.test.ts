@@ -1,12 +1,24 @@
 import { QueryClient } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSummary } from "../types/workspace";
 import { notificationMarker, sessionProvider, showNotificationToast } from "./notification-toast";
 
 describe("notification toasts", () => {
-	afterEach(() => useUiStore.getState().clearGlobalToast());
+	beforeEach(() => useUiStore.setState({ developerMode: true, notificationsRevamp: true }));
+	afterEach(() => {
+		useUiStore.getState().clearGlobalToast();
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
+	});
+
+	it("shows nothing without the Notifications revamp", () => {
+		useUiStore.setState({ notificationsRevamp: false });
+		showNotificationToast({ id: "n0", type: "needs_input", title: "Needs input" }, undefined);
+		useUiStore.setState({ developerMode: false, notificationsRevamp: true });
+		showNotificationToast({ id: "n0", type: "needs_input", title: "Needs input" }, undefined);
+		expect(useUiStore.getState().globalToasts).toEqual([]);
+	});
 
 	it("marks each kind of event the way the sidebar does", () => {
 		expect(notificationMarker("needs_input")).toBe("input");

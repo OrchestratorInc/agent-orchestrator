@@ -55,9 +55,10 @@ function mount() {
 		close() {}
 	}
 	vi.stubGlobal("EventSource", EventSourceStub);
+	useUiStore.setState({ developerMode: true, notificationsRevamp: true });
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = render(<QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>);
-	return { queryClient, cleanup: () => { view.unmount(); queryClient.clear(); vi.unstubAllGlobals(); useUiStore.getState().clearGlobalToast(); } };
+	return { queryClient, cleanup: () => { view.unmount(); queryClient.clear(); vi.unstubAllGlobals(); useUiStore.getState().clearGlobalToast(); useUiStore.setState({ developerMode: false, notificationsRevamp: false }); } };
 }
 
 const toastShown = (id: string) => useUiStore.getState().globalToasts.some((toast) => toast.dedupeKey === `notification:${id}`);
