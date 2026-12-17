@@ -101,6 +101,8 @@ describe("DevicePanel", () => {
 	beforeEach(() => {
 		FakeSocket.instances = [];
 		vi.stubGlobal("WebSocket", FakeSocket);
+		// No Xcode frames unless a test serves the hub's catalog.
+		vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
 	});
 	afterEach(() => {
 		vi.unstubAllGlobals();
@@ -634,6 +636,65 @@ describe("DevicePanel", () => {
 		await userEvent.click(within(dialog).getByRole("button", { name: "New code" }));
 		await waitFor(() => expect(dialog.querySelector(`[data-qr-value="${second.qr}"]`)).not.toBeNull());
 		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+	});
+
+	it("draws a simulator in Xcode's frame for its model, and the drawn frame when the art will not load", async () => {
+		const chrome = {
+			identifier: "phone11",
+			frame: { width: 454, height: 908 },
+			body: { x: 9, y: 0, width: 436, height: 908 },
+			screen: { x: 26, y: 17, width: 402, height: 874 },
+			screenCornerRadii: { topLeft: 62, topRight: 62, bottomRight: 62, bottomLeft: 62 },
+			compositeImage: "PhoneComposite",
+			buttons: [{ image: "X_Power BTN", onTop: false, frame: { x: 432, y: 262, width: 16, height: 101 } }],
+		};
+		const fetchMock = vi.fn(async () => Response.json({ devices: [{ device: "UDID-1", name: "iPhone 17 Pro", chrome }] }));
+		vi.stubGlobal("fetch", fetchMock);
+		mockApi({ lease: iosLease });
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(container.querySelector('[data-device-frame="apple"]')).not.toBeNull());
+		expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/catalog?platform=ios", expect.anything());
+		const art = [...container.querySelectorAll('img[src*="devicekit-chrome"]')].map((img) => img.getAttribute("src"));
+		expect(art).toEqual([
+			"http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/devicekit-chrome?chrome=phone11&image=X_Power%20BTN&platform=ios",
+			"http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/devicekit-chrome?chrome=phone11&image=PhoneComposite&platform=ios",
+		]);
+		const screenCanvas = screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true });
+		expect(screenCanvas.closest('[data-device-frame="apple"]')).not.toBeNull();
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(1));
+
+		// The art is gone: the drawn frame takes over, and the stream starts again in its screen.
+		act(() => container.querySelectorAll('img[src*="devicekit-chrome"]')[1].dispatchEvent(new Event("error")));
+		await waitFor(() => expect(container.querySelector('[data-device-frame="iphone"]')).not.toBeNull());
+		expect(container.querySelector('[data-device-frame="apple"]')).toBeNull();
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalledTimes(2));
+		expect((playMjpeg.mock.calls.at(-1) as unknown[])[1]).toBe(screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true }));
+	});
+
+	it("asks for a sleeping simulator's Xcode frame only once it wakes", async () => {
+		const chrome = {
+			identifier: "phone11",
+			frame: { width: 454, height: 908 },
+			body: { x: 9, y: 0, width: 436, height: 908 },
+			screen: { x: 26, y: 17, width: 402, height: 874 },
+			screenCornerRadii: { topLeft: 62, topRight: 62, bottomRight: 62, bottomLeft: 62 },
+			compositeImage: "PhoneComposite",
+			buttons: [],
+		};
+		const fetchMock = vi.fn(async () => Response.json({ devices: [{ device: "UDID-1", name: "iPhone 17 Pro", chrome }] }));
+		vi.stubGlobal("fetch", fetchMock);
+		let finish: (value: unknown) => void = () => {};
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		postMock.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+		const { container } = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("status", { name: "Starting iPhone 17 Pro…" })).toBeInTheDocument();
+		// The daemon turns away a sleeping lease's hub requests: none is made, so none is kept as "no art".
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		mockApi({ lease: iosLease });
+		await act(async () => finish({ data: {} }));
+		await waitFor(() => expect(container.querySelector('[data-device-frame="apple"]')).not.toBeNull());
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("says a leased device shut down outside AO is off and starts it again", async () => {

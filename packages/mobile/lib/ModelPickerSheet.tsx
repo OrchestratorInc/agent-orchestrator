@@ -1,4 +1,4 @@
-import { FieldGroup, Host } from "@expo/ui";
+import { FieldGroup } from "@expo/ui";
 import { Button as ComposeButton, Column as ComposeColumn, OutlinedTextField, Row as ComposeRow, Text as ComposeText, useNativeState } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth, weight } from "@expo/ui/jetpack-compose/modifiers";
 import { Button as SwiftUIButton, HStack, TextField } from "@expo/ui/swift-ui";
@@ -16,6 +16,7 @@ import { SheetHeader } from "./ui";
 import { modelFamilies } from "./modelAvailability";
 import { listsModelVariants } from "../../shared/models/model-variants";
 import { space, type } from "./tokens";
+import { InlineHost } from "./native-host";
 
 export function ModelPickerSheet({ catalog, selected, loading, refreshing, error, onClose, onSelect, onRefresh }: {
 	catalog?: AgentModelCatalog;
@@ -99,7 +100,7 @@ function CustomModel({ initial, onUse }: { initial: string; onUse(value: string)
 		);
 	}
 	return (
-		<Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }} colorScheme={scheme}>
+		<InlineHost matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }} colorScheme={scheme}>
 			<ComposeColumn verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
 				<ComposeText color={t.textSecondary} style={{ typography: "titleSmall" }}>Custom model</ComposeText>
 				<ComposeRow verticalAlignment="center" horizontalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
@@ -118,7 +119,7 @@ function CustomModel({ initial, onUse }: { initial: string; onUse(value: string)
 					<ComposeButton enabled={Boolean(value.trim())} onClick={use}><ComposeText>Use</ComposeText></ComposeButton>
 				</ComposeRow>
 			</ComposeColumn>
-		</Host>
+		</InlineHost>
 	);
 }
 

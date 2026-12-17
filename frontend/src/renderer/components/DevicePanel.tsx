@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as R
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Ban, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, LoaderCircle, Smartphone, Square } from "@/components/app-icons";
+import { Ban, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, Smartphone, Square } from "@/components/app-icons";
 import { AndroidIcon, AppleIcon } from "./icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
@@ -11,13 +11,16 @@ import { apiClient, getApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWorkspaceSession } from "../hooks/useWorkspaceQuery";
 import { playH264, playMjpeg } from "../lib/device-stream";
-import { deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type TouchPhase } from "../lib/device-input";
+import { deviceHubUrl, deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type TouchPhase } from "../lib/device-input";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DeviceFrame, deviceFrameKind } from "./DeviceFrame";
+import { chromeForScreen, deviceChromeRoutes } from "../lib/device-chrome";
+import { useDeviceChrome } from "../hooks/useDeviceChrome";
 import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
+import { EmptyState } from "./EmptyState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { useDocumentVisible } from "../lib/document-visibility";
@@ -382,14 +385,13 @@ function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; 
 		<DeviceIntro
 			action={
 				<Button
-					disabled={installing}
+					loading={installing} loadingLabel={t("device.settingUp")}
 					onClick={() => (canRun ? setup.mutate() : setExploring(true))}
 					size="sm"
 					type="button"
 					variant="secondary"
 				>
-					{installing ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : null}
-					{installing ? t("device.settingUp") : failure ? t("files.retry") : t("device.setupTools")}
+					{failure ? t("files.retry") : t("device.setupTools")}
 				</Button>
 			}
 			error={failure ? shortHomePaths(failure) : undefined}
@@ -559,8 +561,7 @@ function PlatformGuide({ checking, onBack, onCheck, platform }: { checking: bool
 					</ol>
 				) : null}
 				{unavailable ? null : (
-					<Button disabled={checking} onClick={onCheck} size="sm" type="button" variant="secondary">
-						{checking ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : null}
+					<Button loading={checking} loadingLabel={t("settings.harness.health.checking")} onClick={onCheck} size="sm" type="button" variant="secondary">
 						{t("device.guideCheck")}
 					</Button>
 				)}
@@ -617,13 +618,14 @@ function DevicePicker({
 							</p>
 						</div>
 						<Button
+							loading={opening === device.id} loadingLabel={t("device.opening")}
 							disabled={takenByOther || problem !== undefined || opening !== undefined}
 							onClick={() => onOpen(device)}
 							size="sm"
 							type="button"
 							variant="secondary"
 						>
-							{opening === device.id ? t("device.opening") : t("device.open")}
+							{t("device.open")}
 						</Button>
 					</li>
 				);
@@ -633,12 +635,16 @@ function DevicePicker({
 	// The same page header as the guide one step away: Back, the platform, a hint.
 	return (
 		<DevicePage back={{ label: t("device.back"), onClick: onBack }} description={t("device.pickHint")} fill title={t(name)}>
-			<div className="flex flex-col gap-3">
+			<div className={cn("flex flex-col gap-3", devices.length === 0 && platform === "ios" && !phonesOnly && !status.error ? "flex-1" : null)}>
 				{error ? <p className="text-xs text-destructive">{error}</p> : null}
 				{/* Devices that could not be listed are not an empty machine: say why. */}
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
-					status.error ? null : <PanelMessage compact>{t(phonesOnly ? "device.noPhones" : platform === "ios" ? "device.noIosDevices" : "device.noAndroidDevices")}</PanelMessage>
+					status.error ? null : phonesOnly ? (
+						<PanelMessage compact>{t("device.noPhones")}</PanelMessage>
+					) : platform === "ios" ? (
+						<EmptyState className="flex-1 justify-center py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
+					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
 				) : phones.length === 0 ? (
 					rows(devices)
 				) : (
@@ -853,6 +859,16 @@ function DeviceScreen({
 	const [hasFrame, setHasFrame] = useState(false);
 	// The screen's shape, from the stream, so the frame around it fits.
 	const [screenAspect, setScreenAspect] = useState<number>();
+	// A simulator wears Xcode's own frame for its model, the one for the display
+	// it shows; anything else, or a simulator without one, the drawn frame.
+	const hubUrl = deviceHubUrl(getApiBaseUrl(), sessionId);
+	const chromes = useDeviceChrome(hubUrl, sessionId, device.id, platform === "ios" && device.physical !== true, lease.suspended === true);
+	// Art that will not load (the hub lost Xcode's files) gives way for good.
+	const [brokenArt, setBrokenArt] = useState<string>();
+	const chrome = chromes && brokenArt !== device.id ? chromeForScreen(chromes, screenAspect) : undefined;
+	// The stream waits for the frame to be known: a change between the two
+	// frames puts the screen in a new canvas, and the stream starts again in it.
+	const frameLook = chromes === undefined ? undefined : chrome ? "apple" : "drawn";
 	const [state, setState] = useState<StreamState>("connecting");
 	const socketRef = useRef<WebSocket | null>(null);
 	const screenRef = useRef<HTMLCanvasElement | null>(null);
@@ -904,7 +920,7 @@ function DeviceScreen({
 	// Nothing loads while hidden.
 	useEffect(() => {
 		const canvas = screenRef.current;
-		if (!watching || !canvas) return;
+		if (!watching || !canvas || !frameLook) return;
 		const shown = () => {
 			setHasFrame(true);
 			if (canvas.width > 0 && canvas.height > 0) setScreenAspect(canvas.width / canvas.height);
@@ -939,7 +955,7 @@ function DeviceScreen({
 			if (timer) clearTimeout(timer);
 			setHasFrame(false);
 		};
-	}, [watching, routes.frames, routes.video]);
+	}, [watching, routes.frames, routes.video, frameLook]);
 
 	// Input socket, reconnecting while the tab is open and the device is on.
 	useEffect(() => {
@@ -1019,7 +1035,11 @@ function DeviceScreen({
 				{/* The frame stays whatever the device is doing: AO starting it, asleep,
 				    or live. Starting and connecting show Ruto at work on the dark screen,
 				    never a line of text. */}
-				<DeviceFrame kind={deviceFrameKind(platform, device.name, screenAspect)} screenAspect={screenAspect}>
+				<DeviceFrame
+					apple={chrome ? { chrome, image: deviceChromeRoutes(hubUrl).image, onBroken: () => setBrokenArt(device.id) } : undefined}
+					kind={deviceFrameKind(platform, device.name, screenAspect)}
+					screenAspect={screenAspect}
+				>
 					<canvas
 						aria-label={t("device.screenAlt", { name: device.name })}
 						className={cn("block size-full touch-none select-none", (!hasFrame || !device.booted) && "invisible")}

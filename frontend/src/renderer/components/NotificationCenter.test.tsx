@@ -738,7 +738,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("shows the empty state when the all list loaded with nothing", async () => {
@@ -749,7 +749,8 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="notifications"]')).not.toBeNull();
 		expect(screen.getByRole("button", { name: "Clear all" })).toBeDisabled();
 	});
 
@@ -762,7 +763,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("keeps the confirmed empty state when a background refresh fails after clear", async () => {
@@ -779,7 +780,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter(queryClient);
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
 		expect(screen.queryByText("Could not load notifications.")).not.toBeInTheDocument();
 	});
 
@@ -871,26 +872,6 @@ describe("NotificationCenter", () => {
 			),
 		).toBeInTheDocument();
 		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
-	});
-
-	it("marks a browser approval row with its own shield icon in the needs-you colour", async () => {
-		const approval: NotificationDTO = {
-			...allNotifications[1],
-			id: "ntf_apr",
-			type: "browser_approval",
-			title: "Approval needed",
-			body: "Checkout flow wants to pay on shop.example",
-		};
-		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
-			...notificationQueryResult(status),
-			data: { pageParams: [""], pages: [{ notifications: [approval], unreadCount: 1, unresolvedCount: 1 }] },
-		}));
-		renderNotificationCenter();
-		await clickOpen();
-
-		const icon = rowOf("Checkout flow wants to pay on shop.example").querySelector(".icon-shield-alert");
-		expect(icon).not.toBeNull();
-		expect(icon?.parentElement).toHaveClass("text-warning");
 	});
 
 	it("opens the session with the keyboard from a focused row", async () => {
@@ -1335,7 +1316,7 @@ describe("NotificationCenter with notification preferences", () => {
 		mute({ mutedSources: ["local", "cloud"] });
 		renderNotificationCenter();
 		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
-		await screen.findByText("No notifications yet.");
+		await screen.findByText("No notifications yet");
 
 		await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
 		expect(clearAllMock).toHaveBeenCalledTimes(1);
@@ -1353,7 +1334,7 @@ describe("NotificationCenter with notification preferences", () => {
 		await screen.findByRole("dialog", { name: "Notifications" });
 
 		await waitFor(() => expect(fetchNextPageMock).toHaveBeenCalledTimes(1));
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 

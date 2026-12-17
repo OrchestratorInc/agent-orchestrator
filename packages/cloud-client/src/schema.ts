@@ -246,6 +246,7 @@ export interface paths {
         delete: operations["removeAgentAccount"];
         options?: never;
         head?: never;
+        /** @description Renames the account and, when color is given, sets its color ("" clears it). 409 AGENT_ACCOUNT_COLOR_TAKEN when another account of the same agent already uses the color. */
         patch: operations["renameAgentAccount"];
         trace?: never;
     };
@@ -964,141 +965,6 @@ export interface paths {
         get: operations["getProjectEnvironment"];
         /** @description Replace the project's environment variables as a whole; an empty map removes them. Organization owners and admins only. They are delivered into the sandbox of every new session of the project, except sessions issue intake starts, where everyone using the session and its coding agent can read them. A reserved name, in any case, is refused with 422 validation_error and a message naming it. */
         put: operations["putProjectEnvironment"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                projectId: components["parameters"]["ProjectId"];
-            };
-            cookie?: never;
-        };
-        /** @description The project's secrets, without their values: no route ever returns a secret's value. Every session of the project gets each one as a placeholder (ao-secret://NAME), except sessions issue intake starts. A proxy secret's value is added by the control plane only to requests sent through the secret proxy to one of its hosts. Answers 404 not_found while secrets are off on this control plane. */
-        get: operations["listProjectSecrets"];
-        put?: never;
-        /** @description Add a secret to the project. Organization owners and admins only. The value is sealed with the organization's content key and is never returned. A name the project already has is refused with 409 conflict. */
-        post: operations["createProjectSecret"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets/{secretName}": {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
-                "If-Match": components["parameters"]["SecretRevision"];
-            };
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                projectId: components["parameters"]["ProjectId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        /** @description Change a project secret's rules, and its value when value is given (rotation). Organization owners and admins only. A proxy secret's change applies from the next request through the secret proxy. A machine secret is written into a session's machine when the session starts, so its change reaches only sessions started afterwards. */
-        put: operations["updateProjectSecret"];
-        post?: never;
-        /** @description Remove a project secret. Organization owners and admins only. The secret proxy refuses the next request that names it. A machine secret's value stays on the machines of sessions started before. */
-        delete: operations["deleteProjectSecret"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets/{secretName}/uses": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                projectId: components["parameters"]["ProjectId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        /** @description The most recent requests sessions sent through the secret proxy with this secret, refused ones included, newest first (at most 100). Never the value, the path or the query. Organization owners and admins only. */
-        get: operations["listProjectSecretUses"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/me/secrets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-            };
-            cookie?: never;
-        };
-        /** @description The caller's personal secrets in the organization, without their values. Sessions the caller starts in the organization get them as placeholders, as they get the project's. Answers 404 not_found while secrets are off on this control plane. */
-        get: operations["listMySecrets"];
-        put?: never;
-        /** @description Add a personal secret. Service keys are refused. A name the caller already has in the organization is refused with 409 conflict. */
-        post: operations["createMySecret"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/me/secrets/{secretName}": {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
-                "If-Match": components["parameters"]["SecretRevision"];
-            };
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        /** @description Change a personal secret's rules, and its value when value is given. A proxy secret's change applies from the next request through the secret proxy; a machine secret's reaches only sessions started afterwards. */
-        put: operations["updateMySecret"];
-        post?: never;
-        /** @description Remove a personal secret; the secret proxy refuses the next request that names it. A machine secret's value stays on the machines of sessions started before. */
-        delete: operations["deleteMySecret"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/me/secrets/{secretName}/uses": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        /** @description The personal secret's most recent uses through the secret proxy, newest first (at most 100). */
-        get: operations["listMySecretUses"];
-        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3480,6 +3346,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/inputs/{requestId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answer a question the agent asked (chat.input_requested): Claude's AskUserQuestion or another ACP elicitation, or Codex's request_user_input. accept carries the answers as content, keyed by the requested schema's properties; decline and cancel carry none. Allowed for the same people who may stop its turn (see cancelTurn). 409 once it is answered differently or its turn has ended. */
+        post: operations["resolveChatInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events": {
         parameters: {
             query?: never;
@@ -4245,7 +4132,8 @@ export interface paths {
         get?: never;
         put?: never;
         /** @description Records uploaded versions and deletions for the worker's own session
-         *     in one transaction and appends an artifact.changed event. Each
+         *     in one transaction and appends an artifact.changed event, marked
+         *     agent: true with the paths new to the session as added. Each
          *     version must exist with the given size and SHA-256
          *     (artifact_version_missing or artifact_version_mismatch otherwise).
          *     Requires `worker:connect`.
@@ -4272,8 +4160,9 @@ export interface paths {
          *     registered. A path with no committed file registers nothing and is
          *     absent from the result, so the caller asks again once the worker's sync
          *     has committed it. Registering a file again changes nothing; a newly
-         *     registered file appends an artifact.changed event and moves its
-         *     updatedAt. Requires `worker:connect`.
+         *     registered file appends an artifact.changed event (agent: true, the
+         *     newly registered paths as added) and moves its updatedAt. Requires
+         *     `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
         delete?: never;
@@ -6002,7 +5891,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -6733,87 +6622,6 @@ export interface components {
             /** @description How many sites the cookies come from, for counts in logs and the UI. */
             sites: number;
             cookies: components["schemas"]["BrowserSigninCookie"][];
-        };
-        /**
-         * @description proxy: the sandbox gets only the placeholder, and the control plane adds the value to requests sent through the secret proxy to one of the secret's hosts. machine: for values that cannot be proxied (a database password, an SSH key), the value is written into the session's machine at start, as an environment variable or a file; the coding agent and everyone using the session can read it, and AO hides it only from the chat, transcripts and terminal output it records.
-         * @enum {string}
-         */
-        SecretMode: "proxy" | "machine";
-        /** @description Where a proxy secret's value goes in each request. header: the header named by header, set to template with {value} replaced (for example Authorization and "Bearer {value}"). query: the query parameter named by param. basic: HTTP basic authentication with username and the value as the password. */
-        SecretInjection: {
-            /** @enum {string} */
-            kind: "header" | "query" | "basic";
-            header?: string;
-            /** @description Must contain {value} exactly once. Defaults to {value}. */
-            template?: string;
-            param?: string;
-            username?: string;
-        };
-        Secret: {
-            name: string;
-            /** @enum {string} */
-            scope: "project" | "personal";
-            mode: components["schemas"]["SecretMode"];
-            /** @description The hosts the secret proxy may send it to; *.example.com matches subdomains only. */
-            hosts: string[];
-            /** @description The HTTP methods the secret proxy allows; empty is any. */
-            methods: string[];
-            injection?: components["schemas"]["SecretInjection"];
-            /** @description A machine secret written as a file (~/.ao-secrets/NAME) instead of an environment variable. */
-            file?: boolean;
-            rateLimitPerMinute: number;
-            /** @description What the sandbox holds instead of the value, ao-secret://NAME. */
-            placeholder: string;
-            /** @description The value's last four characters, only for a value of 16 or more; never more. */
-            hint?: string;
-            /** Format: date-time */
-            updatedAt: string;
-            /** Format: date-time */
-            valueUpdatedAt: string;
-            /** @description The display name of who last changed it, when known. */
-            updatedBy?: string;
-        };
-        SecretList: {
-            secrets: components["schemas"]["Secret"][];
-            /** @description Whether the caller may add, change and remove these secrets. */
-            editable: boolean;
-        };
-        CreateSecretInput: {
-            /** @description An environment variable name; AO_* and the names project environment variables reserve are refused. */
-            name: string;
-            value: string;
-            mode?: components["schemas"]["SecretMode"];
-            /** @description Required (at least one) for a proxy secret. */
-            hosts?: string[];
-            methods?: string[];
-            injection?: components["schemas"]["SecretInjection"];
-            file?: boolean;
-            rateLimitPerMinute?: number;
-        };
-        /** @description The secret's whole rules, as CreateSecretInput's; value only to rotate it. */
-        UpdateSecretInput: {
-            value?: string;
-            mode?: components["schemas"]["SecretMode"];
-            hosts?: string[];
-            methods?: string[];
-            injection?: components["schemas"]["SecretInjection"];
-            file?: boolean;
-            rateLimitPerMinute?: number;
-        };
-        SecretUse: {
-            /** Format: date-time */
-            at: string;
-            sessionId: string;
-            /** @description The session's creator. */
-            userId?: string;
-            host: string;
-            method: string;
-            /** @description sent (the request went to the host; status is its answer) or the refusal: host_not_allowed, method_not_allowed, rate_limited, unreachable. */
-            outcome: string;
-            status?: number;
-        };
-        SecretUseList: {
-            uses: components["schemas"]["SecretUse"][];
         };
         ProjectEnvironment: {
             variables: components["schemas"]["ProjectEnvironmentVariable"][];
@@ -7893,6 +7701,18 @@ export interface components {
         };
         ChatApprovalDecisionInput: {
             decisionId: string;
+        };
+        /** @description The answer to a chat.input_requested event, whose payload carries requestId, turnId, mode (form or url), message, and for a form the requested JSON schema (schema), for a url the url to open. Only accept carries content (a form's answers; URL consent sends none). Its chat.input_resolved event carries requestId, turnId, action and the accepted content. */
+        ChatInputResolveInput: {
+            /** @constant */
+            action: "accept";
+            /** @description The answers by the schema's property names. */
+            content?: {
+                [key: string]: unknown;
+            };
+        } | {
+            /** @enum {string} */
+            action: "decline" | "cancel";
         };
         ChatModel: {
             id: string;
@@ -10158,6 +9978,18 @@ export interface components {
                 origin?: string;
                 /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With origin automation, the session of the agent that sent the message: the orchestrator relaying to its worker, or the worker reporting to its orchestrator. Absent for any other sender.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name when the message was sent. */
+                senderDisplayName?: string;
                 /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
                 displayText?: string;
                 /** @description The message continues the turn a Stop interrupted (ChatMessageInput.continuation). A client shows it as a Continued marker rather than as the person's words. */
@@ -10465,6 +10297,18 @@ export interface components {
                 origin?: string;
                 /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With queuedTurnId and origin automation, the session of the agent whose message it is (the orchestrator, or a reporting worker), as on its chat.user_message.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name. */
+                senderDisplayName?: string;
                 automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
@@ -10769,7 +10613,60 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"];
+        /** @description The agent asked the person a question in its turn (see resolveChatInput). The turn waits for the answer. */
+        ChatInputRequestedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.input_requested";
+            payload: {
+                /**
+                 * Format: uuid
+                 * @description The question's id, as resolveChatInput takes it.
+                 */
+                requestId: string;
+                /** Format: uuid */
+                turnId: string;
+                /** @enum {string} */
+                mode: "form" | "url";
+                message?: string;
+                /** @description With mode form, the requested JSON schema. */
+                schema?: {
+                    [key: string]: unknown;
+                };
+                /** @description With mode url, the https URL to open. */
+                url?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A question was answered, declined or cancelled: by a person, or as cancel by the worker once it stopped waiting. */
+        ChatInputResolvedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.input_resolved";
+            payload: {
+                /**
+                 * Format: uuid
+                 * @description The question's id, as resolveChatInput takes it.
+                 */
+                requestId: string;
+                /** Format: uuid */
+                turnId: string;
+                /** @enum {string} */
+                action: "accept" | "decline" | "cancel";
+                /** @description With accept on a form, the answers given. */
+                content?: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -10916,6 +10813,7 @@ export interface components {
             agent: components["schemas"]["CloudAgentHarness"];
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
@@ -10983,7 +10881,13 @@ export interface components {
         };
         RenameAgentAccountInput: {
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
         };
+        /**
+         * @description The account's color, unique among the agent's accounts; empty when it has none. A control plane that predates account colors omits it.
+         * @enum {string}
+         */
+        CloudAgentAccountColor: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink";
         SessionAgentAccount: {
             agent: components["schemas"]["CloudAgentHarness"];
             /**
@@ -11303,10 +11207,6 @@ export interface components {
         /** @description A harness whose version AO Cloud manages. */
         CloudHarnessAgent: "claude-code" | "codex" | "cursor";
         OrgId: string;
-        /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
-        SecretRevision: string;
-        /** @description The secret's name. */
-        SecretName: string;
         ProjectId: string;
         SessionId: string;
         /** @description A chat render's id, from its thread row (render.id). */
@@ -13432,304 +13332,6 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    listProjectSecrets: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                projectId: components["parameters"]["ProjectId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The project's secrets. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SecretList"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    createProjectSecret: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                projectId: components["parameters"]["ProjectId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateSecretInput"];
-            };
-        };
-        responses: {
-            /** @description The secret, without its value. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Secret"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    updateProjectSecret: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
-                "If-Match": components["parameters"]["SecretRevision"];
-            };
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                projectId: components["parameters"]["ProjectId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateSecretInput"];
-            };
-        };
-        responses: {
-            /** @description The secret, without its value. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Secret"];
-                };
-            };
-            /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    deleteProjectSecret: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
-                "If-Match": components["parameters"]["SecretRevision"];
-            };
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                projectId: components["parameters"]["ProjectId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Removed. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    listProjectSecretUses: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                projectId: components["parameters"]["ProjectId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The secret's recent uses. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SecretUseList"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    listMySecrets: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The caller's secrets. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SecretList"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    createMySecret: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateSecretInput"];
-            };
-        };
-        responses: {
-            /** @description The secret, without its value. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Secret"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    updateMySecret: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
-                "If-Match": components["parameters"]["SecretRevision"];
-            };
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateSecretInput"];
-            };
-        };
-        responses: {
-            /** @description The secret, without its value. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Secret"];
-                };
-            };
-            /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    deleteMySecret: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The secret's updatedAt as it was loaded, exactly as the API returned it. A change or removal applies only while the secret is still that revision, so an older dialog cannot undo a newer change or remove a secret added again under the same name. */
-                "If-Match": components["parameters"]["SecretRevision"];
-            };
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Removed. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    listMySecretUses: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                /** @description The secret's name. */
-                secretName: components["parameters"]["SecretName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The secret's recent uses. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SecretUseList"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
     getBrowserSignins: {
         parameters: {
             query?: never;
@@ -13966,15 +13568,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
             };
             default: components["responses"]["Error"];
         };
@@ -18189,6 +17782,35 @@ export interface operations {
         };
         responses: {
             /** @description Approval decision accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveChatInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatInputResolveInput"];
+            };
+        };
+        responses: {
+            /** @description The answer was recorded; chat.input_resolved follows on the session's events. */
             202: {
                 headers: {
                     [name: string]: unknown;

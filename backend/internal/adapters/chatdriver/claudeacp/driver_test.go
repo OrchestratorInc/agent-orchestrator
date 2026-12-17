@@ -445,6 +445,9 @@ func TestClaudeSessionMetaKeepsBackgroundTasksToolless(t *testing.T) {
 	if !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
 		t.Fatalf("background disallowedTools = %#v", options["disallowedTools"])
 	}
+	if title, _ := options["title"].(string); title == "" {
+		t.Fatal("a background task without a title makes Claude Code name it with a model call")
+	}
 }
 
 func TestClaudeReadOnlySessionPinsDefaultMode(t *testing.T) {
@@ -593,6 +596,18 @@ func TestRuntimeCommandOverride(t *testing.T) {
 	}
 	if launch.command != executable || len(launch.args) != 0 {
 		t.Fatalf("runtime = %#v", launch)
+	}
+}
+
+func TestHistoryCheckedLoadDoesNotShareAHost(t *testing.T) {
+	t.Setenv("CLAUDE_AGENT_LOGS", "")
+	cfg := acpdriver.LaunchConfig{SessionID: "s", SkillSessionID: "s", DataDir: "/data"}
+	if !sharesClaudeHost(cfg, nil) {
+		t.Fatal("an ordinary chat should share a host")
+	}
+	cfg.RequireHistory = true
+	if sharesClaudeHost(cfg, nil) {
+		t.Fatal("a history-checked load shares a host, which replays only the latest turn")
 	}
 }
 

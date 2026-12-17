@@ -1755,11 +1755,11 @@ function TerminalEndedStrip({ canRestore: restorable, contentExpired, error, err
 								<Button
 									type="button"
 									aria-label={t("terminal.restoreSession")}
-									disabled={isRestoring}
+									loading={isRestoring} loadingLabel={t("shell.restoringSession")}
 									onClick={onRestore}
 									variant="secondary"
 								>
-									<RotateCcw className={cn("size-icon-md", isRestoring && "animate-spin")} aria-hidden="true" />
+									<RotateCcw className="size-icon-md" aria-hidden="true" />
 									{t("terminal.restoreSession")}
 								</Button>
 							</span>

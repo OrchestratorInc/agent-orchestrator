@@ -857,9 +857,9 @@ export function TaskNamedLine({ title }: { title: string }) {
 	);
 }
 
-// What `ao spawn` prints: `spawned session <id> "<name>" (<status>)`.
+// What `ao spawn` prints: `spawned session <id> "<name>" (<status>)` locally, `spawned <id> (<status>)` in AO Cloud.
 // ponytail: reads command output; #6507's session.spawned rows replace this once merged.
-const SPAWNED = /\bspawned\s+session\s+([\w.-]+)/i;
+const SPAWNED = /\bspawned\s+(?:session\s+([\w.-]+)|([\w.-]+)\s+\()/i;
 
 export function spawnedSessionIds(items: readonly ConversationItem[]): string[] {
 	const ids: string[] = [];
@@ -867,7 +867,7 @@ export function spawnedSessionIds(items: readonly ConversationItem[]): string[] 
 		if (item.kind !== "activity" || item.activityKind !== "command" || item.status !== "completed") continue;
 		if (!/\bao'?\s+spawn\b/.test(item.detail?.command ?? item.summary)) continue;
 		const match = SPAWNED.exec(item.detail?.output ?? "");
-		if (match) ids.push(match[1]!);
+		if (match) ids.push((match[1] ?? match[2])!);
 	}
 	return ids;
 }
@@ -971,22 +971,6 @@ export function useEndedSpawns(items: readonly ConversationItem[] | undefined): 
 		}
 		if (ended.size === 0) return previous.current = NO_ENDED_SPAWNS;
 		return previous.current = sameSet(previous.current, ended) ? previous.current : ended;
-	}, [items, workspaces]);
-}
-
-export function useWorkingSpawns(items: readonly ConversationItem[] | undefined): ReadonlySet<string> {
-	const workspaces = useChatLinkWorkspaces();
-	const previous = useRef(NO_ENDED_SPAWNS);
-	return useMemo(() => {
-		const spawned = new Set(items?.flatMap((item) => spawnedBy(item) ?? []));
-		const working = new Set<string>();
-		if (spawned.size > 0) {
-			for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
-				if (spawned.has(session.id) && !cannotAnswer(session) && (session.activity?.state === "active" || session.activity?.state === "blocked")) working.add(session.id);
-			}
-		}
-		if (working.size === 0) return previous.current = NO_ENDED_SPAWNS;
-		return previous.current = sameSet(previous.current, working) ? previous.current : working;
 	}, [items, workspaces]);
 }
 
