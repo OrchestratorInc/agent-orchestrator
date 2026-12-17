@@ -2,6 +2,8 @@ import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts,
 import { resolveArtifactReference } from "./artifactPageInliner";
 import { parseVersion, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
+import type { PRCheck, PRCheckStatus, PRMergeQueueFacts } from "../../shared/pr/pr-readiness";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, normalizeServerHost, type ServerConfig } from "./config";
 import type { DesktopTelemetryIdentity } from "./telemetry/telemetry";
 import { cachedInstallId, getInstallId } from "./installId";
@@ -1554,6 +1556,8 @@ export async function markAllNotificationsRead(cfg: ServerConfig, ids?: string[]
 // 8s poll. Shape mirrors SessionPRSummary in
 // backend/internal/httpd/controllers/dto.go.
 
+export type { PRCheck, PRCheckStatus };
+export type PRMergeQueueEntry = PRMergeQueueFacts;
 export type PRFailingCheck = { name: string; status?: string; conclusion?: string; url?: string };
 export type PRConflictFile = { path: string; url?: string };
 export type PRReviewCommentLink = {
@@ -1606,7 +1610,12 @@ export type SessionPRSummary = {
 	additions: number;
 	deletions: number;
 	changedFiles: number;
-	ci: { state: "unknown" | "pending" | "passing" | "failing"; failingChecks: PRFailingCheck[] };
+	ci: {
+		state: "unknown" | "pending" | "passing" | "failing";
+		failingChecks: PRFailingCheck[];
+		/** Every check on the head commit, once details load; absent from Cloud, which lists only failures. */
+		checks?: PRCheck[];
+	};
 	review: {
 		decision: "none" | "approved" | "changes_requested" | "review_required";
 		hasUnresolvedHumanComments: boolean;
@@ -1629,14 +1638,55 @@ export type SessionPRSummary = {
 		conflictFiles?: PRConflictFile[];
 	};
 	updatedAt?: string;
+	/** Its place in the base branch's merge queue, while it waits there. */
+	mergeQueue?: PRMergeQueueEntry | null;
+	/** The base branch merges through a queue: merging adds the PR to it. */
+	mergeQueueRequired?: boolean;
+	/** The PR's body as the forge has it, markdown; cut short when descriptionTruncated. */
+	description?: string;
+	descriptionTruncated?: boolean;
+	createdAt?: string;
+	commitCount?: number;
 };
 
-/** Squash-merges a session PR the way desktop does, fenced to the head commit on screen. */
-export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">): Promise<void> {
-	if (!pr.headSha) throw new Error(`PR #${pr.number} has no head commit yet; refresh and try again.`);
-	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
+export type PRMergeMethod = "squash" | "merge" | "rebase";
+
+/**
+ * Merges a session PR the way desktop does, fenced to the head commit on
+ * screen: squash unless told otherwise. A PR whose repository needs a merge
+ * queue joins it instead, and `queued` says so. allowNoChecks lets the daemon
+ * merge a PR nothing checks, which the page only offers once it has settled.
+ */
+export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">, options: { method?: PRMergeMethod } = {}): Promise<{ queued: boolean }> {
+	if (!pr.headSha) throw new AoError("PR_HEAD_UNKNOWN", `PR #${pr.number} has no head commit yet; refresh and try again.`);
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
 		method: "POST",
-		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha }),
+		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha, method: options.method ?? "squash", allowNoChecks: true }),
+	});
+	const data = await res.json().catch(() => undefined);
+	return { queued: Boolean(data?.queue) };
+}
+
+export type PRStateAction = "close" | "reopen" | "ready" | "draft";
+
+/** Closes, reopens, marks ready or converts to draft, as desktop's state menu does. */
+/** The state the change left the PR in, as the daemon says: reopening a closed draft leaves a draft. */
+export async function changePRState(cfg: ServerConfig, pr: { number: number; url: string }, action: PRStateAction): Promise<PRChangedState | undefined> {
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/state`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url, action }),
+	});
+	const state: unknown = (await res.json().catch(() => undefined))?.state;
+	return state === "open" || state === "draft" || state === "closed" ? state : undefined;
+}
+
+export type PRChangedState = "open" | "draft" | "closed";
+
+/** Takes the PR out of its base branch's merge queue. */
+export async function dequeuePR(cfg: ServerConfig, pr: { number: number; url: string }): Promise<void> {
+	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/dequeue`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url }),
 	});
 }
 
