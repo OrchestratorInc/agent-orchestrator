@@ -136,8 +136,6 @@ export type ComposerEditorHandle = {
 	endDictation(keep: boolean): void;
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
-	/** Inserts a session or pull request chip at the caret (or the end), as picking it from the `@` menu does. */
-	insertChip(reference: ComposerReference): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -516,21 +514,6 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	}
 	if (!$isRangeSelection(selection)) return;
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
-}
-
-function $insertComposerChip(reference: ComposerReference): void {
-	let selection = $getSelection();
-	if (!$isRangeSelection(selection)) {
-		$getRoot().selectEnd();
-		selection = $getSelection();
-	}
-	if (!$isRangeSelection(selection)) return;
-	// A chip reads as its name only on its own, so it is kept off the word before it.
-	const { anchor } = selection;
-	const before = anchor.type === "text" ? anchor.getNode().getTextContent().slice(0, anchor.offset) : "";
-	const nodes: LexicalNode[] = [$createTokenNode("file", reference), $createTextNode(" ")];
-	if (before && !/\s$/.test(before)) nodes.unshift($createTextNode(" "));
-	selection.insertNodes(nodes);
 }
 
 function $serializeComposer(): string {
@@ -1390,11 +1373,6 @@ const EditorBridge = forwardRef<
 			insertReference: (path, display, wire) => {
 				editor.update(() => {
 					$insertComposerReference(path, display, wire);
-				}, { discrete: true });
-			},
-			insertChip: (reference) => {
-				editor.update(() => {
-					$insertComposerChip(reference);
 				}, { discrete: true });
 			},
 			insertText: (text) => {

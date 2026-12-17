@@ -7,25 +7,18 @@ import { sessionLink } from "./session-links";
 /**
  * Rows that stand for a session or a pull request elsewhere in the app (the
  * sidebar's sessions, a session's PR links) lift into the same drag as a tab:
- * dropped beside a pane a session is watched there, dropped on the tab strip
- * it opens as a tab, and dropped on a composer it becomes the same chip the
- * `@` menu puts there.
+ * dropped beside a pane a session is watched there, and dropped on the tab
+ * strip it opens as a tab.
  *
- * The pane drag only carries a key. What a row's drop on a composer inserts is
- * kept here for as long as the row is held, so a tab or a pane's header with
- * the same key (a session already in a split) still moves as a tab and never
- * turns into a mention.
+ * The pane drag only carries a key. Which row is held is kept here for as long
+ * as it is, so a tab or a pane's header with the same key (a session already in
+ * a split) still moves as a tab and never opens a second one.
  */
 export type DragReference =
 	| { kind: "session"; sessionId: string; href: string; title: string; provider: string }
 	| { kind: "link"; href: string };
 
 let held: { key: string; reference: DragReference } | null = null;
-
-/** What the row being dragged under `key` stands for, while it is held. */
-export function dragReferenceFor(key: string): DragReference | undefined {
-	return held?.key === key ? held.reference : undefined;
-}
 
 /** Whether `key` is a row lifted from outside the tab strips, not a tab. */
 export function isRowDrag(key: string): boolean {
