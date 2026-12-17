@@ -166,6 +166,9 @@ func TestDeferredSideFreezesContextAndSettingsOnFirstSend(t *testing.T) {
 	if !turn.SettingsFrozen || turn.Model != "chosen" || turn.Effort != "high" {
 		t.Fatalf("settings not frozen: %+v", turn)
 	}
+	if rec, _, err := h.st.GetSession(t.Context(), testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the side question recorded as the user's", rec.Metadata.EngagedAt, err)
+	}
 	h.driver.mu.Lock()
 	cfg := h.driver.configs[0]
 	h.driver.mu.Unlock()

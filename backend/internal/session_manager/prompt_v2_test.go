@@ -78,10 +78,45 @@ func TestV2WorkersStopTheirOwnMonitorsAndWakeTextStaysPrivate(t *testing.T) {
 	if v1 := orchestratorSystemPrompt(project); !strings.Contains(v1, "ask it with `ao send` to stop its monitors") {
 		t.Error("the V1 orchestrator's stop-monitors rule changed")
 	}
-	if w := workerSystemPrompt(project, true, "", true); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
+	if w := workerSystemPrompt(project, true, "", true, true); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
 		t.Error("a V2 worker should stop its monitors on its own, not wait to be asked")
 	}
-	if w := workerSystemPrompt(project, true, "", false); !strings.Contains(w, "when the orchestrator asks") {
+	if w := workerSystemPrompt(project, true, "", false, false); !strings.Contains(w, "when the orchestrator asks") {
 		t.Error("the V1 worker's rule changed")
+	}
+}
+
+func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
+	for _, chat := range []bool{true, false} {
+		v2 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", V2: true, Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		for _, want := range []string{"ao report --done --note", "ao report --blocked --note", "ao report --waiting --note", "--for <duration>", "--follow-up <id>", "Only the orchestrator starts other workers"} {
+			if !strings.Contains(v2, want) {
+				t.Errorf("chat=%v: V2 worker prompt lacks %q", chat, want)
+			}
+		}
+		for _, stale := range []string{"--checkpoint", "--needs-input", "--stuck", "start a session with"} {
+			if strings.Contains(v2, stale) {
+				t.Errorf("chat=%v: V2 worker prompt still says %q", chat, stale)
+			}
+		}
+		v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		if !strings.Contains(v1, "ao report --checkpoint") || strings.Contains(v1, "ao report --blocked") {
+			t.Errorf("chat=%v: V1 worker prompt changed", chat)
+		}
+	}
+}
+
+// A V2 orchestrator writes only its artifacts folder, so it is never told the
+// user can confirm direct code edits; V1 keeps that escape hatch.
+func TestV2OrchestratorWritesOnlyItsArtifacts(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	v2, v1 := orchestratorV2SystemPrompt(project), orchestratorSystemPrompt(project)
+	const only = "You can write files only in your artifacts folder"
+	const insists = "If the human explicitly insists that the orchestrator itself make code changes"
+	if !strings.Contains(v2, only) || strings.Contains(v2, insists) {
+		t.Fatalf("V2 prompt must limit writes to the artifacts folder:\n%s", v2)
+	}
+	if strings.Contains(v1, only) || !strings.Contains(v1, insists) {
+		t.Fatal("V1 prompt keeps its code-change confirmation rule")
 	}
 }

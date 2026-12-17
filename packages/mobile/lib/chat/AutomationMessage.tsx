@@ -17,7 +17,7 @@
  */
 
 import { router } from "expo-router";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
 import { scmUserAvatarUrl } from "../../../product-ui/src/scm-avatar";
 import { AccountAvatar } from "../AccountAvatar";
@@ -597,18 +597,21 @@ export function GitHubComment({ body }: { body: string }) {
 	return <GitHubSegments segments={segments} />;
 }
 
-function GitHubSegments({ segments }: { segments: readonly GitHubSegment[] }) {
+const drawMarkdown = (text: string): ReactNode => <ChatMarkdown text={safeMarkdown(text)} />;
+
+/** `draw` draws each Markdown run, which the author wrote: it must make the text safe itself. */
+export function GitHubSegments({ segments, draw = drawMarkdown }: { segments: readonly GitHubSegment[]; draw?: (text: string) => ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.github}>
 			{segments.map((segment, index) => segment.kind === "markdown"
-				? <ChatMarkdown key={index} text={safeMarkdown(segment.text)} />
-				: <GitHubSection key={index} section={segment} />)}
+				? <Fragment key={index}>{draw(segment.text)}</Fragment>
+				: <GitHubSection key={index} section={segment} draw={draw} />)}
 		</View>
 	);
 }
 
-function GitHubSection({ section }: { section: Extract<GitHubSegment, { kind: "details" }> }) {
+function GitHubSection({ section, draw }: { section: Extract<GitHubSegment, { kind: "details" }>; draw: (text: string) => ReactNode }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const unfold = useContext(Unfold);
@@ -631,7 +634,7 @@ function GitHubSection({ section }: { section: Extract<GitHubSegment, { kind: "d
 				<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.xs} color={t.textTertiary} weight="semibold" />
 				<ReportInline text={section.summary} style={styles.sectionSummary} />
 			</Pressable>
-			{open && section.body.length > 0 ? <View style={styles.sectionBody}><GitHubSegments segments={section.body} /></View> : null}
+			{open && section.body.length > 0 ? <View style={styles.sectionBody}><GitHubSegments segments={section.body} draw={draw} /></View> : null}
 		</View>
 	);
 }

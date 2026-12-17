@@ -1022,6 +1022,9 @@ func TestPromoteQueuedUserAuthoredAutomationTurnIntoTheRunningTurn(t *testing.T)
 		calls[0].msg.Origin != domain.MessageOriginAutomation {
 		t.Fatalf("provider steers = %+v, want the queued annotation as automation", calls)
 	}
+	if rec, _, err := h.st.GetSession(ctx, testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the promotion recorded as the user's", rec.Metadata.EngagedAt, err)
+	}
 }
 
 // The annotation text is generated from the Browser panel, so it is not
@@ -1216,5 +1219,20 @@ func TestEachDigestIsItsOwnTimelineRow(t *testing.T) {
 	}
 	if len(bodies) != 2 || !strings.Contains(bodies[0], "first batch") || !strings.Contains(bodies[1], "second batch") {
 		t.Fatalf("digest rows = %v, want two, each with its own items", bodies)
+	}
+}
+
+func TestFreshSessionQueuedMessageCannotBeSteeredIntoTheOldContext(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "new context", Origin: domain.MessageOriginHuman, ClientMessageID: "fresh-queued", QueuedProviderSwitch: `{"targetHarness":"codex","resetContext":true,"idempotencyKey":"fresh:queued"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
+		t.Fatalf("promotion: %v", err)
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("old context received reset message: %+v", calls)
 	}
 }

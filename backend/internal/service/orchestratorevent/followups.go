@@ -172,12 +172,16 @@ func (s *FollowUps) tellWorker(ctx context.Context, f domain.OrchestratorFollowU
 // WatchRequest is the message a worker gets when the orchestrator watches it for a condition.
 func WatchRequest(f domain.OrchestratorFollowUp) string {
 	return fmt.Sprintf("The orchestrator asked to be told when: %s\n\n"+
-		"When that is true, run:\nao report --checkpoint --follow-up %s --note \"<what happened>\"\n\n"+
+		"When that is true, run:\nao report --done --follow-up %s --note \"<what happened>\"\n\n"+
 		"Use --follow-up only for this. The request expires in %s.",
 		f.Instruction, f.ID, shortDuration(f.DueAt.Sub(f.CreatedAt)))
 }
 
 func shortDuration(d time.Duration) string {
+	if d.Round(time.Minute) <= 0 {
+		// Rounds to nothing; "0s" trimmed would leave "last report done  ago".
+		return "under 1m"
+	}
 	text := d.Round(time.Minute).String()
 	text = strings.TrimSuffix(text, "0s")
 	if strings.HasSuffix(text, "h0m") {

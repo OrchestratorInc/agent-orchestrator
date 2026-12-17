@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { isOrchestratorSession, sessionIsActive, type WorkspaceSummary } from "../types/workspace";
 
 /** How the Sessions list groups its rows. */
 export type SidebarGroupBy = "none" | "projects" | "folders";
@@ -69,6 +70,31 @@ function readStringSet(key: string): string[] {
 	return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
 }
 
+/** How far behind the latest orchestrator message a project still counts as in use. */
+const RECENT_ORCHESTRATOR_MS = 28 * 24 * 60 * 60 * 1000;
+
+/**
+ * The projects whose orchestrator the person was using: messaged within four
+ * weeks of their latest orchestrator message, so a break does not empty the
+ * list. Cloud sessions carry no message time, so a live Cloud orchestrator
+ * counts from its last update.
+ */
+export function recentOrchestratorProjectIds(projects: readonly WorkspaceSummary[]): string[] {
+	const used = projects.flatMap((project) => {
+		// A shared project's orchestrator belongs to someone else.
+		if (project.shared) return [];
+		const orchestrators = project.sessions.filter(isOrchestratorSession);
+		const messaged = Math.max(0, ...orchestrators.map((session) => Date.parse(session.lastUserMessageAt ?? "") || 0));
+		const cloudUpdated = Math.max(0, ...orchestrators.map((session) =>
+			session.cloud && sessionIsActive(session) ? Date.parse(session.updatedAt) || 0 : 0));
+		const at = messaged || cloudUpdated;
+		return at > 0 ? [{ id: project.id, messaged, at }] : [];
+	});
+	// An update is not a message: it places the window only when nothing was messaged.
+	const latest = Math.max(0, ...used.map((entry) => entry.messaged)) || Math.max(0, ...used.map((entry) => entry.at));
+	return used.filter((entry) => latest - entry.at <= RECENT_ORCHESTRATOR_MS).map((entry) => entry.id);
+}
+
 function newFolderId(): string {
 	return typeof crypto !== "undefined" && "randomUUID" in crypto
 		? crypto.randomUUID()
@@ -82,8 +108,11 @@ type SidebarViewState = {
 	collapsedFolderIds: string[];
 	/** The folder whose name is being edited inline, right after it is made or on Rename. */
 	editingFolderId: string | null;
-	/** Projects whose orchestrator the person added to the Orchestrators list, in the order added. */
-	orchestratorProjectIds: string[];
+	/**
+	 * Projects on the Orchestrators list, in the order added. Null until the person
+	 * edits it; the list shows {@link recentOrchestratorProjectIds} until then.
+	 */
+	orchestratorProjectIds: string[] | null;
 	orchestratorDensity: SidebarDensity;
 	orchestratorSort: SidebarOrchestratorSort;
 	setOrchestratorDensity: (density: SidebarDensity) => void;
@@ -99,10 +128,10 @@ type SidebarViewState = {
 	moveSessionToFolder: (sessionKey: string, folderId: string | null) => void;
 	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
 	setEditingFolderId: (folderId: string | null) => void;
-	/** Adds the project's orchestrator to the end of the Orchestrators list. */
-	addOrchestrator: (projectId: string) => void;
+	/** Adds the project's orchestrator to the end of the Orchestrators list, `shown` being its rows now. */
+	addOrchestrator: (projectId: string, shown: readonly string[]) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
-	removeOrchestrator: (projectId: string) => void;
+	removeOrchestrator: (projectId: string, shown: readonly string[]) => void;
 };
 
 /**
@@ -122,7 +151,7 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => {
 		folders: parseFolders(read(SIDEBAR_FOLDERS_STORAGE_KEY)),
 		collapsedFolderIds: readStringSet(SIDEBAR_COLLAPSED_FOLDERS_STORAGE_KEY),
 		editingFolderId: null,
-		orchestratorProjectIds: readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
+		orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
 		orchestratorDensity: readChoice(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 		orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
 		setOrchestratorDensity: (orchestratorDensity) => {
@@ -179,15 +208,15 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => {
 			set({ collapsedFolderIds: next });
 		},
 		setEditingFolderId: (editingFolderId) => set({ editingFolderId }),
-		addOrchestrator: (projectId) => {
-			const current = get().orchestratorProjectIds;
+		addOrchestrator: (projectId, shown) => {
+			const current = get().orchestratorProjectIds ?? shown;
 			if (current.includes(projectId)) return;
 			const next = [...current, projectId];
 			write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
 			set({ orchestratorProjectIds: next });
 		},
-		removeOrchestrator: (projectId) => {
-			const next = get().orchestratorProjectIds.filter((id) => id !== projectId);
+		removeOrchestrator: (projectId, shown) => {
+			const next = (get().orchestratorProjectIds ?? shown).filter((id) => id !== projectId);
 			write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
 			set({ orchestratorProjectIds: next });
 		},

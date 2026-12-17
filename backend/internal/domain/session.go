@@ -189,9 +189,12 @@ type FileIdentity struct {
 
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
+// Bundle is whether the path was a bundle directory, for telemetry; it is not
+// stored.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Path   string
+	File   FileIdentity
+	Bundle bool
 }
 
 // SameFile reports whether f and other name the same file, and both are
@@ -366,6 +369,8 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
+	// EngagedAt is when the session was last restored, or last took a person's steer, queued message, answer, or side-chat question.
+	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
 	LatestAssistantUpdate   string    `json:"latestAssistantUpdate,omitempty"`

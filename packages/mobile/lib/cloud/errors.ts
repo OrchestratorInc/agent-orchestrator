@@ -39,6 +39,7 @@ export class CloudAuthError extends CloudError {
 /** Codes the control plane uses when the organization's plan does not allow a request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"PLAN_REQUIRED",
+	"FREE_CLOUD_USED",
 	"ORCHESTRATOR_SLOTS_FULL",
 	"WORKER_SLOTS_FULL",
 	"SESSION_LIMIT_REACHED",

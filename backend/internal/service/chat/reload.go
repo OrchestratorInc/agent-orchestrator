@@ -112,8 +112,10 @@ func (s *Service) dropUnofferedEffort(ctx context.Context, id domain.SessionID) 
 	if err != nil {
 		return ""
 	}
-	controller.configMu.Lock()
-	defer controller.configMu.Unlock()
+	if err := controller.settingsGate.lock(ctx); err != nil {
+		return ""
+	}
+	defer controller.settingsGate.unlock()
 	previous := controller.Settings()
 	saved := strings.TrimSpace(previous.ReasoningEffort)
 	if saved == "" {

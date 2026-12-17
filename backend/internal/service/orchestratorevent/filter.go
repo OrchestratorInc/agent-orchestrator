@@ -116,6 +116,8 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 				t.Facts = append(t.Facts, f.plainName(ctx, r.SessionID)+" needs your input.")
 			case domain.ReportStuck:
 				t.Facts = append(t.Facts, f.plainName(ctx, r.SessionID)+" is stuck.")
+			case domain.ReportBlocked:
+				t.Facts = append(t.Facts, f.plainName(ctx, r.SessionID)+" is blocked.")
 			}
 		}
 	default:
@@ -284,11 +286,7 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	if err := f.disarmHeldStuck(ctx, self, earlier); err != nil {
 		return err
 	}
-	if fired, err := f.fireWatches(ctx, self, now); err != nil || fired {
-		f.waker.Wake()
-		return err
-	}
-	if satisfied, err := f.satisfyTimers(ctx, self, now); err != nil || satisfied {
+	if fired, err := f.fireFollowUps(ctx, self, now); err != nil || fired {
 		f.waker.Wake()
 		return err
 	}
@@ -317,7 +315,7 @@ func (f *Filter) absorbRepeat(ctx context.Context, event domain.OrchestratorEven
 		key, err := domain.EventFromReport(other)
 		// A held stuck may be disarmed; holdStuckRepeat merges same-note repeats and re-arms the cooldown. One held for a pause merges here.
 		if err != nil || key.DedupeKey != event.DedupeKey ||
-			(other.State == domain.ReportStuck && other.FilterDecision == domain.ReportFilterRideAlong && other.FilterReason != domain.ReportHeldPaused) {
+			(cooledState(other.State) && other.FilterDecision == domain.ReportFilterRideAlong && other.FilterReason != domain.ReportHeldPaused) {
 			continue
 		}
 		absorbed, err := f.store.AbsorbRepeatReport(ctx, other, self, "repeat of "+other.ID, now)
@@ -328,19 +326,24 @@ func (f *Filter) absorbRepeat(ctx context.Context, event domain.OrchestratorEven
 	return domain.ReportRecord{}, false, nil
 }
 
-// holdStuckRepeat makes a stuck inside StuckCooldown ride along with the burst's count, replacing earlier held repeats.
+// cooledState is a state whose same-note repeats wait out StuckCooldown: stuck, and V2's blocked.
+func cooledState(state domain.ReportState) bool {
+	return state == domain.ReportStuck || state == domain.ReportBlocked
+}
+
+// holdStuckRepeat makes a stuck or blocked repeat inside StuckCooldown ride along with the burst's count, replacing earlier held repeats.
 func (f *Filter) holdStuckRepeat(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, kind domain.OrchestratorEventKind, now time.Time) (bool, error) {
-	if kind != domain.OrchestratorEventStuck || self.TargetSessionID != "" {
+	if (kind != domain.OrchestratorEventStuck && kind != domain.OrchestratorEventBlocked) || self.TargetSessionID != "" {
 		return false, nil
 	}
-	prior, found, err := f.store.RecentDeliveredReport(ctx, self.SessionID, domain.ReportStuck, now.Add(-StuckCooldown))
+	prior, found, err := f.store.RecentDeliveredReport(ctx, self.SessionID, self.State, now.Add(-StuckCooldown))
 	if err != nil || !found || !sameReportText(prior, self) {
 		return false, err
 	}
 	var repeats int64
 	var replaced []string
 	for _, older := range earlier {
-		if older.State == domain.ReportStuck && older.FilterDecision == domain.ReportFilterRideAlong && sameReportText(older, self) {
+		if older.State == self.State && older.FilterDecision == domain.ReportFilterRideAlong && sameReportText(older, self) {
 			repeats += older.RepeatCount
 			replaced = append(replaced, older.ID)
 		}
@@ -348,7 +351,7 @@ func (f *Filter) holdStuckRepeat(ctx context.Context, self domain.ReportRecord, 
 	if len(replaced) == 0 {
 		repeats = prior.RepeatCount
 	}
-	reason := domain.ReportStuckCooldownPrefix + "repeat of a stuck report delivered " + shortDuration(now.Sub(prior.AcknowledgedAt)) + " ago; rides along, or wakes when the cooldown ends"
+	reason := domain.ReportStuckCooldownPrefix + "repeat of a " + string(self.State) + " report delivered " + shortDuration(now.Sub(prior.AcknowledgedAt)) + " ago; rides along, or wakes when the cooldown ends"
 	return f.store.HoldRepeatReport(ctx, self, repeats, replaced, reason, prior.AcknowledgedAt.Add(StuckCooldown), now)
 }
 
@@ -359,7 +362,7 @@ func sameReportText(a, b domain.ReportRecord) bool {
 // disarmHeldStuck stops a worker's held stuck repeat from waking at the cooldown's end once the worker reports again.
 func (f *Filter) disarmHeldStuck(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord) error {
 	for _, older := range earlier {
-		if older.State != domain.ReportStuck || older.FilterDecision != domain.ReportFilterRideAlong || older.FilterReason == domain.ReportHeldPaused || sameReportText(older, self) {
+		if !cooledState(older.State) || older.FilterDecision != domain.ReportFilterRideAlong || older.FilterReason == domain.ReportHeldPaused || sameReportText(older, self) {
 			continue
 		}
 		if _, err := f.store.SetReportFilterDecision(ctx, older.ID, domain.ReportFilterRideAlong, "rides along; a newer report replaced its cooldown wake", older.CreatedAt.Add(RideAlongLimit+time.Hour)); err != nil {
@@ -399,42 +402,37 @@ func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord
 	return self, earlier
 }
 
-func (f *Filter) fireWatches(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
+// fireFollowUps fires every open follow-up a report answers in one step: the watches it
+// matches and the timers it satisfies, so a matching watch never leaves a named timer open.
+func (f *Filter) fireFollowUps(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
 	watches, err := f.store.ListOpenOrchestratorWatches(ctx, self.SessionID)
 	if err != nil {
 		return false, err
 	}
 	var ids []string
+	reason := domain.ReportReasonTimerSatisfied
 	for _, watch := range watches {
 		if watch.Matches(self) {
 			ids = append(ids, watch.ID)
+			reason = domain.ReportReasonWatchFired
+		}
+	}
+	// A report for a parent session does not reach the orchestrator, so it satisfies no timer.
+	if self.TargetSessionID == "" {
+		timers, err := f.store.ListOpenOrchestratorTimers(ctx, self.SessionID)
+		if err != nil {
+			return false, err
+		}
+		for _, timer := range timers {
+			if timer.TimerMatches(self) {
+				ids = append(ids, timer.ID)
+			}
 		}
 	}
 	if len(ids) == 0 {
 		return false, nil
 	}
-	return f.store.FireReportWatches(ctx, self.ID, ids, domain.ReportReasonWatchFired, now)
-}
-
-// satisfyTimers closes early the open timers a report satisfies, and wakes now for them.
-func (f *Filter) satisfyTimers(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
-	if self.TargetSessionID != "" {
-		return false, nil
-	}
-	timers, err := f.store.ListOpenOrchestratorTimers(ctx, self.SessionID)
-	if err != nil {
-		return false, err
-	}
-	var ids []string
-	for _, timer := range timers {
-		if timer.TimerMatches(self) {
-			ids = append(ids, timer.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return false, nil
-	}
-	return f.store.FireReportWatches(ctx, self.ID, ids, domain.ReportReasonTimerSatisfied, now)
+	return f.store.FireReportWatches(ctx, self.ID, ids, reason, now)
 }
 
 // hold keeps a report of a paused project for the unpause wake; watches it matches fire then.
@@ -444,7 +442,7 @@ func (f *Filter) hold(ctx context.Context, self domain.ReportRecord, earlier []d
 		return err
 	}
 	switch {
-	case watched, routineResult, kind == domain.OrchestratorEventNeedsInput, kind == domain.OrchestratorEventStuck, kind == domain.OrchestratorEventDone,
+	case watched, routineResult, kind == domain.OrchestratorEventNeedsInput, kind == domain.OrchestratorEventStuck, kind == domain.OrchestratorEventBlocked, kind == domain.OrchestratorEventDone,
 		kind == domain.OrchestratorEventSilent && config.SilentWorkers.WithDefault() == domain.SilentWorkersWake:
 		if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, domain.ReportHeldPaused, domain.ReportHeldUntil); err != nil {
 			return err
@@ -492,12 +490,12 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 		return nil
 	}
 	switch kind {
-	case domain.OrchestratorEventNeedsInput, domain.OrchestratorEventStuck:
+	case domain.OrchestratorEventNeedsInput, domain.OrchestratorEventStuck, domain.OrchestratorEventBlocked:
 		at, err := f.gatherFrom(ctx, self.ProjectID, self.CreatedAt)
 		if err != nil {
 			return err
 		}
-		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "wakes after the gather window", at)
+		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, domain.ReportReasonGather, at)
 		return err
 	case domain.OrchestratorEventDone:
 		cfg, err := f.projectConfig(ctx, self.ProjectID)
@@ -505,8 +503,15 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 			return err
 		}
 		if cfg.DoneReports.WithDefault() == domain.DoneReportsWake {
-			_, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, "settles with the project's other workers", self.AvailableAt)
-			return err
+			at, err := f.gatherFrom(ctx, self.ProjectID, self.CreatedAt)
+			if err != nil {
+				return err
+			}
+			_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, domain.ReportReasonGather, at)
+			if err != nil {
+				return err
+			}
+			return f.retireSuperseded(ctx, self, earlier, now)
 		}
 	case domain.OrchestratorEventSilent:
 		cfg, err := f.projectConfig(ctx, self.ProjectID)
@@ -628,6 +633,7 @@ func routinesText(routines []domain.RoutineDue) string {
 var heldStateText = map[domain.ReportState]string{
 	domain.ReportNeedsInput: "needs input",
 	domain.ReportStuck:      "stuck",
+	domain.ReportBlocked:    "blocked",
 	domain.ReportDone:       "done",
 	domain.ReportCheckpoint: "checkpoint",
 	domain.ReportSilent:     "stopped without reporting",

@@ -64,7 +64,7 @@ func reloadingHarness(t *testing.T, efforts ...string) (*harness, *reloadingConv
 	return h, reloading, persisted
 }
 
-func finishRunningTurn(t *testing.T, h *harness) {
+func finishReloadTurn(t *testing.T, h *harness) {
 	t.Helper()
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
@@ -91,7 +91,7 @@ func TestReloadChatWaitsForTheTurnThenRestartsOnItsConversation(t *testing.T) {
 		t.Fatal("the provider was stopped inside the running turn")
 	}
 
-	finishRunningTurn(t, h)
+	finishReloadTurn(t, h)
 	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	result, err = h.svc.ReloadChat(waitCtx, testSession, nil)
@@ -120,7 +120,7 @@ func TestReloadChatReloadsInPlaceUnlessConnectorsChanged(t *testing.T) {
 	if result, err := h.svc.ReloadChat(ctx, testSession, nil); err != nil || result.Done {
 		t.Fatalf("in-place reload during a turn = %+v, %v; want not done", result, err)
 	}
-	finishRunningTurn(t, h)
+	finishReloadTurn(t, h)
 
 	result, err := h.svc.ReloadChat(ctx, testSession, nil)
 	if err != nil || !result.Done || !result.InPlace {
