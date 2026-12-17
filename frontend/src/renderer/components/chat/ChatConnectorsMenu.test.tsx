@@ -82,6 +82,20 @@ describe("ChatConnectorsMenu", () => {
 		expect(screen.getByRole("switch", { name: "Use Docs (bar) in this project" })).toBeChecked();
 	});
 
+	it("releases the Quick Details slot for a chat without connectors", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const slot = document.body.appendChild(document.createElement("div"));
+		const view = render(
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu quickDetailsContainer={slot} sessionId="mer-1" agentName="Claude Code" servers={[]} />
+			</QueryClientProvider>,
+		);
+		await vi.waitFor(() => expect(slot).not.toBeEmptyDOMElement());
+		view.unmount();
+		slot.remove();
+	});
+
 	it("counts connections in Quick Details only once the agent reports them", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue(three as never);
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

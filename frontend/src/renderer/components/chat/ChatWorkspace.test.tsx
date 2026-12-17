@@ -1616,7 +1616,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("live-turn-status")).not.toBeInTheDocument();
 		// One Working row for the turn, owned by the turn group, never one per message.
 		expect(screen.getAllByTestId("live-working-label")).toHaveLength(1);
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
 		expect(screen.getAllByTestId("response-spinner")).toHaveLength(1);
 
 		const stop = screen.getByRole("button", { name: "Stop turn" });
@@ -1635,7 +1635,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} />);
 
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
 		expect(screen.getByTestId("response-spinner")).toBeInTheDocument();
 	});
 
@@ -2271,7 +2271,7 @@ describe("ChatWorkspace timeline", () => {
 		// The finished step keeps its row; the loader row names what comes next.
 		expect(screen.getByRole("button", { name: /^Read README\.md/ })).toBeInTheDocument();
 		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Thinking$/);
-		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·\d/);
+		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
 
 		view.rerender(
 			<ChatWorkspace
@@ -2542,11 +2542,10 @@ describe("ChatWorkspace timeline", () => {
 			expect(screen.getByRole("button", { name: /^Deleting build/ })).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: /^Deleted build/ })).toBeNull();
 
-			// Of two reads at once, the newest is on the live row, and the other's own row
-			// says it is still reading.
+			// Of two pending reads, only the first is known to have started.
 			view.rerender(<ChatWorkspace snapshot={live([read("a", 2, "a.ts"), read("b", 3, "b.ts")])} />);
-			expect(screen.getByRole("button", { name: /^Reading a\.ts/ })).toBeInTheDocument();
-			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Reading b\.ts$/);
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Reading a\.ts$/);
+			expect(screen.queryByText("b.ts")).toBeNull();
 
 			// An edit of several files says so in its own words while it runs.
 			view.rerender(
@@ -2567,6 +2566,77 @@ describe("ChatWorkspace timeline", () => {
 				/>,
 			);
 			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Editing 2 files$/);
+		});
+
+		it("names the command that is running, not the one queued behind it", () => {
+			const view = render(
+				<ChatWorkspace
+					snapshot={live([
+						command("where", 2, "node where.mjs", "completed"),
+						command("sizes", 3, "node sizes.mjs", "pending"),
+						command("run", 4, "bash run.sh", "pending"),
+					])}
+				/>,
+			);
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Running sizes\.mjs$/);
+			expect(screen.getByRole("button", { name: /^Ran where\.mjs/ })).toBeInTheDocument();
+			expect(screen.queryByText("run.sh")).toBeNull();
+
+			view.rerender(
+				<ChatWorkspace
+					snapshot={live([
+						command("where", 2, "node where.mjs", "completed"),
+						command("sizes", 3, "node sizes.mjs", "completed"),
+						command("run", 4, "bash run.sh", "pending"),
+					])}
+				/>,
+			);
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Running run\.sh$/);
+		});
+
+		it("shows every command the provider reports as running", () => {
+			render(
+				<ChatWorkspace
+					snapshot={live([
+						command("sizes", 2, "node sizes.mjs", "running"),
+						command("run", 3, "bash run.sh", "running"),
+					])}
+				/>,
+			);
+			expect(screen.getByRole("button", { name: /^Running sizes\.mjs/ })).toBeInTheDocument();
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Running run\.sh$/);
+		});
+
+		it("times the running command on its own, apart from the whole turn", () => {
+			const now = Date.now();
+			const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+			const snapshot = (sizes: ConversationActivity["status"], run: ConversationActivity["status"] = "pending"): ConversationSnapshot => {
+				const base = live([
+					{ ...command("sizes", 2, "node sizes.mjs", sizes), createdAt: ago(5) },
+					{ ...command("run", 3, "bash run.sh", run), createdAt: ago(5) },
+				]);
+				return { ...base, turns: [{ ...base.turns[0]!, requestedAt: ago(32), startedAt: ago(32) }] };
+			};
+			const view = render(<ChatWorkspace snapshot={snapshot("pending")} />);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running sizes\.mjs·5m$/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 32m$/);
+
+			// The wait behind sizes.mjs is not run.sh's time.
+			view.rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·\ds$/);
+			view.unmount();
+
+			// One update can carry both changes.
+			const batched = render(<ChatWorkspace snapshot={snapshot("pending")} />);
+			batched.rerender(<ChatWorkspace snapshot={snapshot("completed", "running")} />);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·\ds$/);
+			batched.unmount();
+
+			// One that turns out to have run alongside sizes.mjs never waited.
+			const parallel = render(<ChatWorkspace snapshot={snapshot("pending")} />);
+			parallel.rerender(<ChatWorkspace snapshot={snapshot("running", "running")} />);
+			parallel.rerender(<ChatWorkspace snapshot={snapshot("completed", "running")} />);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·5m$/);
 		});
 
 		it("holds a printing step to one line on the live row until the reader opens it", async () => {
@@ -2804,7 +2874,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(status).not.toHaveTextContent("Reconnecting to Claude");
 		expect(screen.getByTestId("live-turn-status")).toHaveTextContent("The API request failed. Trying again in 4s.");
 		// The retry replaces the step label, not the timer.
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
 	});
 
 	it("interrupts the active turn when Escape is pressed", () => {
@@ -3619,7 +3689,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Do you want to run this command?")).toBeInTheDocument();
 		expect(screen.queryByText("Waiting for your decision")).not.toBeInTheDocument();
 		expect(screen.getAllByTestId("live-working-label")).toHaveLength(1);
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
 		const approval = screen.getByRole("group", {
 			name: "Approval request approval-1",
 		});
@@ -4151,7 +4221,8 @@ describe("ChatWorkspace timeline", () => {
 			const running = turnSnapshot("running");
 			const settled = turnSnapshot("completed");
 			const view = render(shown("visible", running));
-			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 4h/);
 
 			view.rerender(shown("hidden", running));
 			if (settleWhileHidden) view.rerender(shown("hidden", settled));
@@ -4170,7 +4241,8 @@ describe("ChatWorkspace timeline", () => {
 			await act(async () => {
 				await new Promise((resolve) => setTimeout(resolve, 300));
 			});
-			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 4h/);
 			expect(screen.queryByText("1 File Changed")).not.toBeInTheDocument();
 		});
 
