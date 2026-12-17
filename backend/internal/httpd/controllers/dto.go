@@ -3402,6 +3402,7 @@ type SessionConnectorResponse struct {
 	Enabled   bool   `json:"enabled"`
 	Calls     int    `json:"calls" description:"Tool calls of this session to a server URL connector since the daemon started. Calls to a command connector do not pass through the daemon and are not counted."`
 	LastTool  string `json:"lastTool,omitempty"`
+	Origin    string `json:"origin,omitempty" description:"Scheme and host of a server URL connector."`
 }
 
 // ListSessionConnectorsResponse is the body of GET /api/v1/sessions/{sessionId}/connectors.
@@ -4868,6 +4869,7 @@ type ConversationMCPServerPayload struct {
 	// which is actionable in a way a message is not.
 	Error         string `json:"error,omitempty"`
 	FailureReason string `json:"failureReason,omitempty"`
+	Origin        string `json:"origin,omitempty" description:"Scheme and host of a remote server."`
 }
 
 // ReloadConversationMCPServersResponse reports the tool servers after a reload.
