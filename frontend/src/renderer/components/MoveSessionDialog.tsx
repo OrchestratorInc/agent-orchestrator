@@ -217,7 +217,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								{t("confirm.cancel")}
 							</Button>
 							{signedOut && step === undefined && !loading ? (
-								<Button loading={signIn.waiting} type="button" variant="primary" onClick={signIn.start} disabled={signIn.disabled}>
+								<Button loading={signIn.waiting} loadingLabel={t("cloudSuggest.signingInShort")} type="button" variant="primary" onClick={signIn.start} disabled={signIn.disabled}>
 									{t("move.signInShort")}
 								</Button>
 							) : needsPlan && step === undefined ? (

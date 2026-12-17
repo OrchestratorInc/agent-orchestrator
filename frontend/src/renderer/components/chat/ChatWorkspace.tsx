@@ -7045,7 +7045,7 @@ export function Timeline({
 								type="button"
 								size="sm"
 								variant="quiet"
-								loading={loadingOlder}
+								loading={loadingOlder} loadingLabel="Loading"
 								onClick={onLoadOlder}
 							>
 								Load earlier messages

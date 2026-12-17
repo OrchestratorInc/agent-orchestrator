@@ -96,7 +96,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 			) : null}
 			{overflowShown && summary.entitled && limitReached && !credits.overflowEnabled ? (
 				<SettingsRow label={t("settings.credits.limitReached")} description={t("settings.credits.limitReachedDetail")}>
-					<Button size="sm" variant="secondary" loading={saving} onClick={() => void continueOnCredits()}>
+					<Button size="sm" variant="secondary" loading={saving} loadingLabel={t("settings.agentAccounts.saving")} onClick={() => void continueOnCredits()}>
 						{t("settings.credits.continueOnCredits")}
 					</Button>
 				</SettingsRow>
@@ -196,7 +196,7 @@ export function TopUpDialog({ open, onOpenChange, offer, buy }: {
 					{error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
 					<DialogFooter>
 						<Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>{t("settings.billing.cancel")}</Button>
-						<Button loading={pending} type="submit" size="sm" disabled={!valid}>
+						<Button loading={pending} loadingLabel={t("device.opening")} type="submit" size="sm" disabled={!valid}>
 							{t("settings.credits.continueToPayment")}
 						</Button>
 					</DialogFooter>

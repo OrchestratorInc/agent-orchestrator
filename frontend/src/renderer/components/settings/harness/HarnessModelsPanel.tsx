@@ -280,14 +280,14 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 							{model.contextWindow ? <span>{t("settings.harness.models.context")}: {new Intl.NumberFormat(i18n.resolvedLanguage).format(model.contextWindow)}</span> : null}
 						</span> : null}
 					</span>
-					{endpointDefaults && !model.isDefault && isConcreteModelID(model.id) && idsOf(model.id).some(isModelEnabled) ? <Button loading={pendingDefault === model.id} type="button" size="xs" variant="ghost"
+					{endpointDefaults && !model.isDefault && isConcreteModelID(model.id) && idsOf(model.id).some(isModelEnabled) ? <Button loading={pendingDefault === model.id} loadingLabel={t("settings.agentAccounts.saving")} type="button" size="xs" variant="ghost"
 						className="shrink-0"
 						aria-label={t("settings.harness.models.makeDefaultFor", { model: agentModelDisplayLabel(agentId, model.label) })}
 						disabled={Boolean(pendingDefault)}
 						onClick={() => void makeDefault(model.id)}>
 						{t("settings.harness.models.makeDefault")}
 					</Button> : null}
-					{endpointUnlisted && !model.isDefault && endpointModelIds.includes(model.id) ? <Button loading={pendingDefault === `remove:${model.id}`} type="button" size="xs" variant="destructive-ghost"
+					{endpointUnlisted && !model.isDefault && endpointModelIds.includes(model.id) ? <Button loading={pendingDefault === `remove:${model.id}`} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="xs" variant="destructive-ghost"
 						className="shrink-0"
 						aria-label={t("settings.harness.models.removeModelFor", { model: agentModelDisplayLabel(agentId, model.label) })}
 						disabled={Boolean(pendingDefault)}
@@ -312,7 +312,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				<Input id={addModelFieldId} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} value={typedModel} disabled={Boolean(pendingDefault)}
 					autoComplete="off" spellCheck={false} maxLength={256}
 					onChange={(event) => setModelDraft({ scope, value: event.target.value.replace(/[\s,]/g, "") })} />
-				<Button loading={pendingDefault?.startsWith("add:")} type="submit" variant="secondary" disabled={!canAddModel}>
+				<Button loading={pendingDefault?.startsWith("add:")} loadingLabel={t("issueArtifact.adding")} type="submit" variant="secondary" disabled={!canAddModel}>
 					{t("settings.harness.models.addModel")}
 				</Button>
 			</div>

@@ -379,7 +379,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 			<div className="flex w-full items-stretch">
 				<Button
 					loading={primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen"))}
-					loadingLabel={primary.label}
+					loadingLabel={primary.spinning || merging ? primary.label : t("settings.harness.working")}
 					aria-label={primary.spinning ? undefined : primary.aria}
 					className={cn(
 						"gap-1 rounded-r-none px-2 text-xs",

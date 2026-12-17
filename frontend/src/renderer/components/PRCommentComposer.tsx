@@ -286,7 +286,7 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 						value={value}
 					/>
 					<div className="flex min-w-0 items-center gap-1.5 text-xs">
-						<Button loading={posting} className="h-7 gap-1 rounded-full px-3 text-xs" disabled={!value.trim()} onClick={() => void submit()} size="sm" type="button">
+						<Button loading={posting} loadingLabel={t("browser.sending")} className="h-7 gap-1 rounded-full px-3 text-xs" disabled={!value.trim()} onClick={() => void submit()} size="sm" type="button">
 							{submitLabel}
 						</Button>
 						{attachments ? (

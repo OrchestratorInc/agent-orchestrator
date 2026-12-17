@@ -500,7 +500,7 @@ export function SessionInterfaceTransitionNotice({
 						size="sm"
 						variant="secondary"
 						className="mt-2 text-caption"
-						loading={interrupting}
+						loading={interrupting} loadingLabel="Switching"
 						onClick={onSwitchWithInterrupt}
 					>
 						{interactiveSourceUnverified ? "Terminate and then switch" : "Cancel request and switch"}
@@ -509,7 +509,7 @@ export function SessionInterfaceTransitionNotice({
 				{historyRecoveryPolicy && onRetry ? (
 					<div className="mt-2 flex flex-wrap items-center gap-2">
 						<Button
-							loading={retrying}
+							loading={retrying} loadingLabel="Retrying"
 							type="button"
 							size="sm"
 							variant="secondary"

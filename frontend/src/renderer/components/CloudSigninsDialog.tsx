@@ -186,7 +186,7 @@ export function CloudSigninsDialog({
 								</SelectContent>
 							</Select>
 						</label>
-						<Button loading={busy === "read"} disabled={busy !== "" || !choices.find((candidate) => candidate.key === choice)?.profileId} onClick={() => void readSignins()} type="button" variant="secondary">
+						<Button loading={busy === "read"} loadingLabel={t("common.loading")} disabled={busy !== "" || !choices.find((candidate) => candidate.key === choice)?.profileId} onClick={() => void readSignins()} type="button" variant="secondary">
 							{t("browser.signins.read")}
 						</Button>
 					</div>
@@ -220,7 +220,7 @@ export function CloudSigninsDialog({
 					<DialogClose asChild>
 						<Button disabled={busy === "send"} type="button" variant="secondary">{t("confirm.cancel")}</Button>
 					</DialogClose>
-					<Button loading={busy === "send"} disabled={busy !== "" || ticked.length === 0} onClick={() => void send()} type="button" variant="primary">
+					<Button loading={busy === "send"} loadingLabel={t("browser.sending")} disabled={busy !== "" || ticked.length === 0} onClick={() => void send()} type="button" variant="primary">
 						{t("browser.signins.send", { count: ticked.length })}
 					</Button>
 				</div>

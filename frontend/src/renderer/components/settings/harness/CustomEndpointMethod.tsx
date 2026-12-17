@@ -154,14 +154,14 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 			<label htmlFor={id + "-key"} className={fieldLabelClass}>{t("settings.harness.endpoint.apiKey")}</label>
 			<div className="flex min-w-0 items-center gap-2">
 				<Input id={id + "-key"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} type="password" value={apiKey} disabled={locked} autoComplete="off" spellCheck={false} maxLength={16384} aria-invalid={error ? true : undefined} placeholder={keepsKey ? t("settings.harness.endpoint.apiKeyKeep") : endpoint.hasApiKey && newHost ? t("settings.harness.endpoint.apiKeyNewHost") : t("settings.harness.endpoint.apiKeyPlaceholder")} onChange={(event) => { setApiKey(event.target.value); setError(""); }} />
-				<Button loading={pending === "save"} type="button" disabled={!canSave} onClick={() => void save()}>
+				<Button loading={pending === "save"} loadingLabel={t("settings.agentAccounts.saving")} type="button" disabled={!canSave} onClick={() => void save()}>
 					{t("settings.harness.endpoint.save")}
 				</Button>
 			</div>
 			{error ? <p role="alert" className="col-start-2 text-xs leading-4 text-error">{error}</p> : null}
 			<p className="col-start-2 text-xs leading-4 text-settings-muted">{storageNote ?? t("settings.harness.endpoint.storageNote")}</p>
 			{saved ? <div className="col-start-2 flex justify-end">
-				<Button loading={pending === "remove"} type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void remove()}>
+				<Button loading={pending === "remove"} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void remove()}>
 					{t("settings.harness.endpoint.remove")}
 				</Button>
 			</div> : null}

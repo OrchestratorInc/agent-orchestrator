@@ -312,7 +312,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t(method.kind === "setupToken" ? "settings.harness.loginUi.setupToken" : "settings.harness.loginUi.apiKey")}</label>
 									<div className="flex min-w-0 items-center gap-2">
 										<Input id={titleId + "-secret"} className={cn(KEY_FIELD_CLASS, "min-w-0 flex-1")} type="password" autoComplete="off" spellCheck={false} autoFocus aria-invalid={error ? true : undefined} placeholder={placeholder(method)} value={secret} onChange={(event) => { setSecret(event.target.value); setError(null); }} />
-										<Button loading={busy} type="submit" disabled={!canSubmit}>
+										<Button loading={busy} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={!canSubmit}>
 											{t("settings.harness.loginUi.save")}
 										</Button>
 									</div>

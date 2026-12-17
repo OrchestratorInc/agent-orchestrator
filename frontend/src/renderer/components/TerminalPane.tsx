@@ -1755,7 +1755,7 @@ function TerminalEndedStrip({ canRestore: restorable, contentExpired, error, err
 								<Button
 									type="button"
 									aria-label={t("terminal.restoreSession")}
-									loading={isRestoring}
+									loading={isRestoring} loadingLabel={t("shell.restoringSession")}
 									onClick={onRestore}
 									variant="secondary"
 								>

@@ -86,13 +86,11 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 							type="button"
 							variant="primary"
 							onClick={recreate}
-							loading={busy || checkingProject}
+							loading={busy || checkingProject} loadingLabel={t(checkingProject ? "restoreUnavailable.checkingProject" : "createProject.creating")}
 						>
-							{checkingProject
-								? t("restoreUnavailable.checkingProject")
-								: hasOrchestratorAgent || !session.cloud?.orgId
-									? t("restoreUnavailable.createOrchestrator")
-									: t("restoreUnavailable.configureOrchestrator")}
+							{hasOrchestratorAgent || !session.cloud?.orgId
+								? t("restoreUnavailable.createOrchestrator")
+								: t("restoreUnavailable.configureOrchestrator")}
 						</Button>
 					) : null}
 				</div>

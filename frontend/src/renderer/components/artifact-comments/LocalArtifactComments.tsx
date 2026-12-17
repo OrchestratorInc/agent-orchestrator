@@ -454,7 +454,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 										<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform duration-normal motion-reduce:transition-none", open && "rotate-180")} />
 									</Button>
 								) : null}
-								<Button loading={sending} className="px-2.5" disabled={count === 0} onClick={() => void sendAll()} size="sm" type="button" variant="primary">
+								<Button loading={sending} loadingLabel={t("browser.sending")} className="px-2.5" disabled={count === 0} onClick={() => void sendAll()} size="sm" type="button" variant="primary">
 									{status === "error" ? t("artifactComments.local.retry") : t("artifactComments.local.send")}
 								</Button>
 							</>

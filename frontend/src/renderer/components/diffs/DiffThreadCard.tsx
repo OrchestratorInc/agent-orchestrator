@@ -194,7 +194,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 								</Button>
 							) : null}
 							{canWrite ? (
-								<Button loading={resolve.isPending} onClick={() => resolve.mutate()} size="xs" variant="quiet">
+								<Button loading={resolve.isPending} loadingLabel={t("settings.harness.working")} onClick={() => resolve.mutate()} size="xs" variant="quiet">
 									<Check aria-hidden="true" className="size-icon-sm" />
 									{t("pr.comments.resolve")}
 								</Button>

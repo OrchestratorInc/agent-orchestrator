@@ -278,7 +278,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 						{/* A running service needs no row; only its absence is worth reporting. */}
 						{current.daemon !== "running" ? (
 							<SettingsRow label={t("settings.computerUse.service")} description={<span className="text-error">{t("settings.computerUse.serviceNotRunning")}</span>}>
-								<Button loading={action === "start"} type="button" size="sm" variant="ghost" disabled={action !== null} onClick={() => void startService()}>
+								<Button loading={action === "start"} loadingLabel={t("remote.starting")} type="button" size="sm" variant="ghost" disabled={action !== null} onClick={() => void startService()}>
 									{t("settings.computerUse.start")}
 								</Button>
 							</SettingsRow>

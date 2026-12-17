@@ -173,12 +173,12 @@ function EndpointModels({ agentId, connection, custom }: {
 							{isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-muted">{t("settings.harness.models.default")}</span> : null}
 						</span>
 					</span>
-					{isDefault ? null : <Button loading={pending === model.id} type="button" size="xs" variant="ghost" className="shrink-0"
+					{isDefault ? null : <Button loading={pending === model.id} loadingLabel={t("settings.agentAccounts.saving")} type="button" size="xs" variant="ghost" className="shrink-0"
 						aria-label={t("settings.harness.models.makeDefaultFor", { model: label })}
 						disabled={Boolean(pending)} onClick={() => void makeDefault(model.id)}>
 						{t("settings.harness.models.makeDefault")}
 					</Button>}
-					{isDefault ? null : <Button loading={pending === `remove:${model.id}`} type="button" size="xs" variant="destructive-ghost" className="shrink-0"
+					{isDefault ? null : <Button loading={pending === `remove:${model.id}`} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="xs" variant="destructive-ghost" className="shrink-0"
 						aria-label={t("settings.harness.models.removeModelFor", { model: label })}
 						disabled={Boolean(pending)} onClick={() => void removeModel(model.id)}>
 						{t("settings.harness.models.removeModel")}
@@ -193,7 +193,7 @@ function EndpointModels({ agentId, connection, custom }: {
 				<Input id={addModelFieldId} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} value={draft} disabled={Boolean(pending)}
 					autoComplete="off" spellCheck={false} maxLength={200}
 					onChange={(event) => setDraft(cleanCustomModelId(event.target.value))} />
-				<Button loading={pending?.startsWith("add:")} type="submit" variant="secondary" disabled={!canAdd}>
+				<Button loading={pending?.startsWith("add:")} loadingLabel={t("issueArtifact.adding")} type="submit" variant="secondary" disabled={!canAdd}>
 					{t("settings.harness.models.addModel")}
 				</Button>
 			</div>

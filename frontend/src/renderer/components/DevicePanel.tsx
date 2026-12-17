@@ -560,7 +560,7 @@ function PlatformGuide({ checking, onBack, onCheck, platform }: { checking: bool
 					</ol>
 				) : null}
 				{unavailable ? null : (
-					<Button loading={checking} onClick={onCheck} size="sm" type="button" variant="secondary">
+					<Button loading={checking} loadingLabel={t("settings.harness.health.checking")} onClick={onCheck} size="sm" type="button" variant="secondary">
 						{t("device.guideCheck")}
 					</Button>
 				)}

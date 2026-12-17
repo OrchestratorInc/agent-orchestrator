@@ -81,7 +81,7 @@ export function UsageLimitNotice({
 			) : null}
 			{showResume ? (
 				<Button
-					loading={pending}
+					loading={pending} loadingLabel={t("settings.harness.working")}
 					type="button" size="sm" variant="primary" onClick={onResume}
 					disabled={disabled}
 				>

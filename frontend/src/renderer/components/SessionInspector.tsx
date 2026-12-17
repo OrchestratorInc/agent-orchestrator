@@ -1769,7 +1769,7 @@ function PRViewSummaryCard({
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
-						loading={requestMerge.isPending}
+						loading={requestMerge.isPending} loadingLabel={t("browser.sending")}
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
 						disabled={Boolean(pendingRequest)}
@@ -2001,7 +2001,7 @@ function ClassicPRSummaryCard({
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
-						loading={requestMerge.isPending}
+						loading={requestMerge.isPending} loadingLabel={t("browser.sending")}
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
 						disabled={Boolean(pendingRequest)}

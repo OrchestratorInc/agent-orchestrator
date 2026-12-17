@@ -61,7 +61,7 @@ function MoveSignIn() {
 		<div className="flex flex-col items-start gap-2" data-testid="move-sign-in">
 			<p className="text-sm text-settings-muted">{waiting ? t("move.signingIn") : t("move.signedOut")}</p>
 			<Button
-				loading={waiting}
+				loading={waiting} loadingLabel={t("cloudSuggest.signingInShort")}
 				type="button"
 				size="sm"
 				variant="primary"

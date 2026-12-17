@@ -365,7 +365,7 @@ function URLRequest({
 					</Button>
 				</div>
 				<Button
-					loading={opening}
+					loading={opening} loadingLabel="Opening"
 					type="button"
 					variant="accent"
 					size="sm"
@@ -633,7 +633,7 @@ function FormRequest({
 						shape="pill"
 						className="min-w-20"
 						disabled={disabled}
-						loading={submitting}
+						loading={submitting} loadingLabel="Sending"
 						aria-label={submitting ? "Sending answer" : undefined}
 					>
 						{hasNextQuestion ? (

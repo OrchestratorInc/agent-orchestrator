@@ -248,7 +248,7 @@ export function HumanMessageEditor({
 					<TooltipTrigger asChild>
 						<span className="inline-flex">
 							<Button
-								loading={pending}
+								loading={pending} loadingLabel={shownRecoveryLabel ?? t("browser.sending")}
 								type="button"
 								variant="primary"
 								size="xs"

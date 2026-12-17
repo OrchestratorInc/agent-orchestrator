@@ -1010,7 +1010,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 					</div>
 					<div className="flex shrink-0 items-center gap-1">
 						<Button
-							loading={clearingAll}
+							loading={clearingAll} loadingLabel={t("settings.harness.working")}
 							disabled={!preferencesLoaded || !preferences.enabled || nothingToClear || localLoading || clearingAll || clearAll.isPending}
 							onClick={handleClearAll}
 							size="sm"
