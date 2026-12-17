@@ -5777,7 +5777,7 @@
 	"usage.limits.refreshFailed": "Impossible d'actualiser les limites",
 	"usage.limits.poolOf": "sur {{value}}",
 	"usage.limits.allAccounts": "Tous les comptes",
-	"usage.limits.column.account": "Compte",
+	"usage.limits.column.limit": "Limite",
 	"usage.limits.barLabelLeft": "{{window}} : {{value}} restant",
 	"usage.cloudLimits.title": "Comptes AO Cloud",
 	"usage.cloudLimits.stale": "Peut-être obsolète",

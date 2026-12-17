@@ -5603,7 +5603,7 @@
 	"usage.limits.refreshFailed": "Limitler yenilenemedi",
 	"usage.limits.poolOf": "/ {{value}}",
 	"usage.limits.allAccounts": "Tüm hesaplar",
-	"usage.limits.column.account": "Hesap",
+	"usage.limits.column.limit": "Limit",
 	"usage.limits.barLabelLeft": "{{window}}: {{value}} kaldı",
 	"usage.cloudLimits.title": "AO Cloud hesapları",
 	"usage.cloudLimits.stale": "Güncel olmayabilir",

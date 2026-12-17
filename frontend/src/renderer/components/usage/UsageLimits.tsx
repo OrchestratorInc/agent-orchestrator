@@ -89,8 +89,8 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 				const harness = agentAccountProviderHarness[entry.provider];
 				// A pool of one account is that account, so it only shows with two or more.
 				const pooled = entry.accounts.length > 1 ? providerPool(entry.accounts) : null;
-				// One column per window name, in the order the accounts report them.
-				const columns = [...new Set(entry.accounts.flatMap((account) => (account.limits?.windows ?? []).map((window) => window.label)))];
+				// One row per limit, in the order the accounts report them.
+				const limits = [...new Set(entry.accounts.flatMap((account) => (account.limits?.windows ?? []).map((window) => window.label)))];
 				return (
 					<section key={entry.provider} aria-labelledby={`usage-limits-${entry.provider}`} className="flex flex-col gap-2">
 						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -103,23 +103,32 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 								<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(entry.checkedAt, now, i18n.language) })}</span>
 							) : null}
 						</div>
-						<div className="flex flex-col rounded-lg bg-card">
-							<div className="px-2">
-								<Table className="table-fixed">
-									<TableHeader>
-										<TableRow className="border-border hover:bg-transparent">
-											<TableHead className="w-[32%] text-xs font-normal text-muted-foreground">{t("usage.limits.column.account")}</TableHead>
-											{columns.map((label) => <TableHead key={label} className="truncate text-xs font-normal text-muted-foreground" title={label}>{label}</TableHead>)}
+						<div className="rounded-lg bg-card px-2">
+							<Table className="table-fixed">
+								<TableHeader>
+									<TableRow className="border-border hover:bg-transparent">
+										<TableHead className="h-auto w-44 py-2.5 align-bottom text-xs font-normal text-muted-foreground">{t("usage.limits.column.limit")}</TableHead>
+										{pooled ? <TableHead className="h-auto py-2.5 align-bottom text-control font-medium text-foreground">{t("usage.limits.allAccounts")}</TableHead> : null}
+										{entry.accounts.map((account) => <AccountHeading key={account.id} account={account} peers={entry.accounts} now={now} />)}
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{limits.map((label) => (
+										<TableRow key={label} className="border-border hover:bg-transparent" data-usage-limit={label}>
+											<TableCell className="truncate py-2.5 align-top text-control text-foreground" title={label}>{label}</TableCell>
+											{pooled ? <PoolCell pool={pooled.find((candidate) => candidate.label === label)} harness={harness} /> : null}
+											{entry.accounts.map((account) => {
+												const window = account.limits?.windows?.find((candidate) => candidate.label === label);
+												return (
+													<TableCell key={account.id} className="py-2.5 align-top whitespace-normal">
+														{window ? <WindowCell window={window} account={agentAccountLabel(account, entry.accounts, t)} fetchedAt={account.limits?.fetchedAt} harness={harness} now={now} /> : null}
+													</TableCell>
+												);
+											})}
 										</TableRow>
-									</TableHeader>
-									<TableBody>
-										{pooled && pooled.length > 0 ? <PoolRow pools={pooled} columns={columns} harness={harness} /> : null}
-										{entry.accounts.map((account) => (
-											<AccountRow key={account.id} account={account} peers={entry.accounts} columns={columns} harness={harness} now={now} />
-										))}
-									</TableBody>
-								</Table>
-							</div>
+									))}
+								</TableBody>
+							</Table>
 						</div>
 					</section>
 				);
@@ -128,36 +137,29 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 	);
 }
 
-/** The accounts added up per window, each worth 100%, aligned with the window columns. */
-function PoolRow({ pools, columns, harness }: { pools: readonly WindowPool[]; columns: readonly string[]; harness: string }) {
+/** One limit added up across the accounts, each worth 100%. */
+function PoolCell({ pool, harness }: { pool?: WindowPool; harness: string }) {
 	const { t, i18n } = useTranslation();
+	if (!pool) return <TableCell />;
+	const share = (pool.left / pool.total) * 100;
+	const fill = usedTone(100 - share);
 	return (
-		<TableRow className="border-border hover:bg-transparent" data-usage-pool-row>
-			<TableCell className="py-2.5 align-top text-control font-medium text-foreground">{t("usage.limits.allAccounts")}</TableCell>
-			{columns.map((label) => {
-				const window = pools.find((candidate) => candidate.label === label);
-				if (!window) return <TableCell key={label} />;
-				const share = (window.left / window.total) * 100;
-				const fill = usedTone(100 - share);
-				return (
-					<TableCell key={label} className="py-2.5 align-top whitespace-normal">
-						<div className="flex min-w-0 flex-col gap-1.5">
-							<p className="flex items-baseline gap-1.5">
-								<span className={cn("text-control font-medium tabular-nums", leftTone(share))}>{formatPercent(window.left, i18n.language)}</span>
-								<span className="text-xs text-muted-foreground">{t("usage.limits.poolOf", { value: formatPercent(window.total, i18n.language) })}</span>
-							</p>
-							<div aria-hidden="true" className="h-1.5 min-w-0 overflow-hidden rounded-full bg-muted">
-								<div className={cn("h-full rounded-full", fill)} style={{ width: `${share}%`, backgroundColor: fill ? undefined : agentTone(harness) }} />
-							</div>
-						</div>
-					</TableCell>
-				);
-			})}
-		</TableRow>
+		<TableCell className="py-2.5 align-top whitespace-normal" data-usage-pool={pool.label}>
+			<div className="flex min-w-0 flex-col gap-1.5">
+				<p className="flex flex-wrap items-baseline gap-x-1.5">
+					<span className={cn("text-control font-medium tabular-nums", leftTone(share))}>{formatPercent(pool.left, i18n.language)}</span>
+					<span className="text-xs text-muted-foreground">{t("usage.limits.poolOf", { value: formatPercent(pool.total, i18n.language) })}</span>
+				</p>
+				<div aria-hidden="true" className="h-1.5 min-w-0 overflow-hidden rounded-full bg-muted">
+					<div className={cn("h-full rounded-full", fill)} style={{ width: `${share}%`, backgroundColor: fill ? undefined : agentTone(harness) }} />
+				</div>
+			</div>
+		</TableCell>
 	);
 }
 
-function AccountRow({ account, peers, columns, harness, now }: { account: AgentAccount; peers: readonly AgentAccount[]; columns: readonly string[]; harness: string; now: Date }) {
+/** An account's column heading: who it is, its plan, and anything wrong with it. */
+function AccountHeading({ account, peers, now }: { account: AgentAccount; peers: readonly AgentAccount[]; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const windows = account.limits?.windows ?? [];
 	const plan = formatPlanName(account.plan);
@@ -175,31 +177,23 @@ function AccountRow({ account, peers, columns, harness, now }: { account: AgentA
 	const fetchedAt = account.limits?.fetchedAt;
 	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
 	return (
-		<TableRow className="border-border hover:bg-transparent" data-usage-account={account.id}>
-			<TableCell className="py-2.5 align-top">
-				<div className="flex min-w-0 flex-col gap-0.5">
-					<span className="truncate text-control font-medium text-foreground">{agentAccountLabel(account, peers, t)}</span>
-					{meta ? <span className="truncate text-xs text-muted-foreground">{meta}</span> : null}
-					{issue ? (
-						<span className="inline-flex flex-wrap items-center gap-1 text-xs text-muted-foreground" data-account-problem={problem ? account.problemKind ?? "unavailable" : undefined}>
-							{needsUser ? <TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" /> : null}
-							{staleFrom ? `${issue} · ${staleFrom}` : issue}
-							{problem?.detail ? <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip> : null}
-						</span>
-					) : null}
-				</div>
-			</TableCell>
-			{windows.length === 0 ? (
-				<TableCell colSpan={Math.max(1, columns.length)} className="py-2.5 align-top text-xs text-muted-foreground">{issue ? null : t("usage.limits.noWindows")}</TableCell>
-			) : columns.map((label) => {
-				const window = windows.find((candidate) => candidate.label === label);
-				return <TableCell key={label} className="py-2.5 align-top whitespace-normal">{window ? <WindowCell window={window} fetchedAt={fetchedAt} harness={harness} now={now} /> : null}</TableCell>;
-			})}
-		</TableRow>
+		<TableHead className="h-auto py-2.5 align-bottom whitespace-normal" data-usage-account={account.id}>
+			<div className="flex min-w-0 flex-col gap-0.5">
+				<span className="truncate text-control font-medium text-foreground" title={agentAccountLabel(account, peers, t)}>{agentAccountLabel(account, peers, t)}</span>
+				{meta ? <span className="text-xs font-normal text-muted-foreground">{meta}</span> : null}
+				{issue ? (
+					<span className="inline-flex flex-wrap items-center gap-1 text-xs font-normal text-muted-foreground" data-account-problem={problem ? account.problemKind ?? "unavailable" : undefined}>
+						{needsUser ? <TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" /> : null}
+						{staleFrom ? `${issue} · ${staleFrom}` : issue}
+						{problem?.detail ? <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip> : null}
+					</span>
+				) : windows.length === 0 ? <span className="text-xs font-normal text-muted-foreground">{t("usage.limits.noWindows")}</span> : null}
+			</div>
+		</TableHead>
 	);
 }
 
-function WindowCell({ window, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; fetchedAt?: string; harness: string; now: Date }) {
+function WindowCell({ window, account, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; account: string; fetchedAt?: string; harness: string; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const left = Math.round(headroomPercent(window.usedPercent));
 	const fill = usedTone(100 - left);
@@ -212,7 +206,7 @@ function WindowCell({ window, fetchedAt, harness, now }: { window: AgentAccountL
 			<div className="flex items-center gap-2">
 				<div
 					role="progressbar"
-					aria-label={t("usage.limits.barLabelLeft", { window: window.label, value: percent })}
+					aria-label={t("usage.limits.barLabelLeft", { window: `${account} · ${window.label}`, value: percent })}
 					aria-valuemin={0}
 					aria-valuemax={100}
 					aria-valuenow={left}

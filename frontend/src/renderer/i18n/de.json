@@ -5620,7 +5620,7 @@
 	"usage.limits.refreshFailed": "Limits konnten nicht aktualisiert werden",
 	"usage.limits.poolOf": "von {{value}}",
 	"usage.limits.allAccounts": "Alle Konten",
-	"usage.limits.column.account": "Konto",
+	"usage.limits.column.limit": "Limit",
 	"usage.limits.barLabelLeft": "{{window}}: {{value}} übrig",
 	"usage.cloudLimits.title": "AO Cloud-Konten",
 	"usage.cloudLimits.stale": "Möglicherweise veraltet",

@@ -5620,7 +5620,7 @@
 	"usage.limits.refreshFailed": "上限を更新できませんでした",
 	"usage.limits.poolOf": "/ {{value}}",
 	"usage.limits.allAccounts": "すべてのアカウント",
-	"usage.limits.column.account": "アカウント",
+	"usage.limits.column.limit": "上限",
 	"usage.limits.barLabelLeft": "{{window}}: 残り {{value}}",
 	"usage.cloudLimits.title": "AO Cloud アカウント",
 	"usage.cloudLimits.stale": "古い可能性があります",

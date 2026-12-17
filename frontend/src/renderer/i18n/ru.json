@@ -6033,7 +6033,7 @@
 	"usage.limits.refreshFailed": "Не удалось обновить лимиты",
 	"usage.limits.poolOf": "из {{value}}",
 	"usage.limits.allAccounts": "Все аккаунты",
-	"usage.limits.column.account": "Аккаунт",
+	"usage.limits.column.limit": "Лимит",
 	"usage.limits.barLabelLeft": "{{window}}: осталось {{value}}",
 	"usage.cloudLimits.title": "Аккаунты AO Cloud",
 	"usage.cloudLimits.stale": "Может быть устаревшим",

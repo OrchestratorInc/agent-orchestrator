@@ -5602,7 +5602,7 @@
 	"usage.limits.refreshFailed": "无法刷新限额",
 	"usage.limits.poolOf": "/ {{value}}",
 	"usage.limits.allAccounts": "所有账号",
-	"usage.limits.column.account": "账号",
+	"usage.limits.column.limit": "限额",
 	"usage.limits.barLabelLeft": "{{window}}:剩余 {{value}}",
 	"usage.cloudLimits.title": "AO Cloud 账户",
 	"usage.cloudLimits.stale": "可能已过时",

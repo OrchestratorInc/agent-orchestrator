@@ -35,7 +35,7 @@ describe("UsageLimits", () => {
 		expect(screen.getByText("Gemini · Session (5h)")).toBeInTheDocument();
 		expect(screen.getByText("Gemini · Weekly")).toBeInTheDocument();
 		expect(screen.getByText("Claude and GPT · Session (5h)")).toBeInTheDocument();
-		expect(screen.getByRole("progressbar", { name: "Gemini · Session (5h): 88% left" })).toHaveAttribute("aria-valuenow", "88");
+		expect(screen.getByRole("progressbar", { name: "agy-user@example.com · Gemini · Session (5h): 88% left" })).toHaveAttribute("aria-valuenow", "88");
 	});
 
 	it("explains non-subscription API-key logins without marking them signed out", () => {
@@ -56,7 +56,7 @@ describe("UsageLimits", () => {
 		expect(screen.queryByText("Signed out")).not.toBeInTheDocument();
 	});
 
-	it("pools a provider's accounts per window in an All accounts row", () => {
+	it("lists limits as rows and accounts as columns, with an All accounts column first", () => {
 		const now = new Date("2026-11-30T12:00:00Z");
 		const claude = (id: string, email: string, windows: AgentAccount["limits"] extends infer L ? L extends { windows: infer W } ? W : never : never): AgentAccount => ({
 			id, provider: "claude", device: false, email, kind: "subscription", default: id === "a", signedIn: true, loggedIn: true,
@@ -67,19 +67,23 @@ describe("UsageLimits", () => {
 			claude("a", "a@example.com", [
 				{ id: "5h", label: "5-hour", usedPercent: 60, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" },
 				{ id: "weekly", label: "Weekly", usedPercent: 20, durationMinutes: 10080, resetsAt: "2026-12-04T12:00:00Z" },
+				{ id: "model:Fable", label: "Weekly · Fable", usedPercent: 35, durationMinutes: 10080, resetsAt: "2026-12-04T12:00:00Z" },
 			]),
 			claude("b", "b@example.com", [
 				{ id: "5h", label: "5-hour", usedPercent: 100, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" },
 			]),
 		];
 		render(<TooltipProvider><UsageLimits accounts={accounts} now={now} /></TooltipProvider>);
-		const poolRow = document.querySelector("[data-usage-pool-row]");
-		expect(poolRow).toHaveTextContent("All accounts");
-		expect(poolRow).toHaveTextContent("40%of 200%");
-		expect(poolRow).toHaveTextContent("80%of 100%");
-		expect(screen.getByRole("columnheader", { name: "Account" })).toBeInTheDocument();
-		expect(screen.getByRole("columnheader", { name: "Weekly" })).toBeInTheDocument();
-		expect(screen.getByRole("progressbar", { name: "5-hour: 40% left" })).toHaveAttribute("aria-valuenow", "40");
+		const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent);
+		expect(headers.slice(0, 2)).toEqual(["Limit", "All accounts"]);
+		expect(headers[2]).toContain("a@example.com");
+		expect(headers[3]).toContain("b@example.com");
+		expect([...document.querySelectorAll("[data-usage-limit]")].map((row) => row.getAttribute("data-usage-limit"))).toEqual(["5-hour", "Weekly", "Weekly · Fable"]);
+		expect(document.querySelector('[data-usage-pool="5-hour"]')).toHaveTextContent("40%of 200%");
+		expect(document.querySelector('[data-usage-pool="Weekly · Fable"]')).toHaveTextContent("65%of 100%");
+		expect(screen.getByRole("progressbar", { name: "a@example.com · 5-hour: 40% left" })).toHaveAttribute("aria-valuenow", "40");
+		expect(screen.getByRole("progressbar", { name: "a@example.com · Weekly · Fable: 65% left" })).toHaveAttribute("aria-valuenow", "65");
+		expect(screen.getByRole("progressbar", { name: "b@example.com · 5-hour: 0% left" })).toHaveAttribute("aria-valuenow", "0");
 		expect(screen.getByText("At this pace it runs out in 1h 20m")).toBeInTheDocument();
 	});
 
@@ -90,8 +94,9 @@ describe("UsageLimits", () => {
 			limits: { fetchedAt: "2026-11-30T12:00:00Z", windows: [{ id: "5h", label: "5-hour", usedPercent: 10, durationMinutes: 300, resetsAt: "2026-11-30T15:00:00Z" }] },
 		}];
 		render(<TooltipProvider><UsageLimits accounts={accounts} now={now} /></TooltipProvider>);
-		expect(document.querySelector("[data-usage-pool-row]")).toBeNull();
-		expect(screen.getByRole("progressbar", { name: "5-hour: 90% left" })).toBeInTheDocument();
+		expect(document.querySelector("[data-usage-pool]")).toBeNull();
+		expect(screen.queryByRole("columnheader", { name: "All accounts" })).toBeNull();
+		expect(screen.getByRole("progressbar", { name: "solo@example.com · 5-hour: 90% left" })).toBeInTheDocument();
 	});
 
 	it("shows the empty state without accounts", () => {

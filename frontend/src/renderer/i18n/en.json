@@ -5603,7 +5603,7 @@
 	"usage.limits.refreshFailed": "Couldn't refresh limits",
 	"usage.limits.poolOf": "of {{value}}",
 	"usage.limits.allAccounts": "All accounts",
-	"usage.limits.column.account": "Account",
+	"usage.limits.column.limit": "Limit",
 	"usage.limits.barLabelLeft": "{{window}}: {{value}} left",
 	"usage.cloudLimits.title": "AO Cloud accounts",
 	"usage.cloudLimits.stale": "May be out of date",

@@ -5620,7 +5620,7 @@
 	"usage.limits.refreshFailed": "한도를 새로 고칠 수 없습니다",
 	"usage.limits.poolOf": "/ {{value}}",
 	"usage.limits.allAccounts": "모든 계정",
-	"usage.limits.column.account": "계정",
+	"usage.limits.column.limit": "한도",
 	"usage.limits.barLabelLeft": "{{window}}: {{value}} 남음",
 	"usage.cloudLimits.title": "AO Cloud 계정",
 	"usage.cloudLimits.stale": "최신 정보가 아닐 수 있음",
