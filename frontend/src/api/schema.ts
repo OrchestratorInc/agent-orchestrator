@@ -11021,6 +11021,7 @@ export interface components {
             /** @enum {string} */
             for?: "user" | "orchestrator";
             message?: string;
+            /** @description At most 1000 characters, or 4000 for a routine worker's done report. */
             note?: string;
             outputs?: components["schemas"]["ReportOutputRequest"][];
             sessionId: string;
@@ -11914,6 +11915,7 @@ export interface components {
         MobileStatusResponse: {
             accountLinkRefused: boolean;
             accountLinked: boolean;
+            accountOwner?: string;
             browserRemoteAccess: boolean;
             enabled: boolean;
             endpoints: components["schemas"]["MobileEndpoint"][];

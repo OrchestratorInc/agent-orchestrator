@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // Fallback timing for a wake that ended without ao wake done.
@@ -62,6 +65,8 @@ type OutcomeDeps struct {
 	Now    func() time.Time
 	Logger *slog.Logger
 	NewKey func() string
+	// ArtifactDir is a session's default artifact directory, where a routine's handed-over files are linked from.
+	ArtifactDir func(domain.SessionID) string
 }
 
 // Outcomes builds every V2 wake, tracks it until the orchestrator says how it ended, and applies that outcome.
@@ -91,6 +96,8 @@ type openWake struct {
 	StartedAt   time.Time
 	// TurnID is the orchestrator turn the wake started, read for its reply when the wake ends without an outcome.
 	TurnID string
+	// RoutineResults are the results of routine workers in the wake, shown in full under its tell.
+	RoutineResults []string
 }
 
 type heldTell struct {
@@ -338,6 +345,11 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 			wake.Facts = append(wake.Facts, plainReportName(r)+" needs your input"+factSuffix(note))
 		case domain.ReportStuck:
 			wake.Facts = append(wake.Facts, plainReportName(r)+" is stuck"+factSuffix(note))
+		case domain.ReportDone:
+			holder := o.routineFileHolder(ctx, r.SessionID, target)
+			if result := routineResultText(r, holder, o.artifactDir(ctx, holder)); r.SessionHidden && result != "" {
+				wake.RoutineResults = append(wake.RoutineResults, result)
+			}
 		}
 	}
 	for _, e := range in.Events {
@@ -491,8 +503,9 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePingCap
 	case o.userActive(ctx, wake, now):
 		res.DowngradedBy, res.Held = domain.WakeDowngradeQuietWindow, true
-		// Its stand-in row is written even with the digest off, so a restart cannot lose it.
-		digestID, err := o.createDigestItem(ctx, heldDigestPrefix+newDigestKey(), wake.ProjectID, wake.Key, message)
+		// Its stand-in row is written even with the digest off, so a restart cannot lose it, nor the routine
+		// results shown under the tell, kept apart from the message so the digest shows only the headline.
+		digestID, err := o.createDigestItem(ctx, heldDigestPrefix+newDigestKey(), wake.ProjectID, wake.Key, message, strings.Join(wake.RoutineResults, "\n\n"))
 		if err != nil {
 			return err
 		}
@@ -533,6 +546,10 @@ func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) b
 
 func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) (string, error) {
 	text, detail := domain.SplitTell(message)
+	if len(wake.RoutineResults) > 0 {
+		detail = strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n")
+		detail = strings.TrimSpace(detail)
+	}
 	id := ""
 	if o.d.Notify != nil {
 		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
@@ -561,7 +578,7 @@ func (o *Outcomes) queue(ctx context.Context, projectID domain.ProjectID, wakeKe
 	if on, err := o.digestOn(ctx, projectID); err != nil || !on {
 		return "", err
 	}
-	return o.createDigestItem(ctx, newDigestID(), projectID, wakeKey, text)
+	return o.createDigestItem(ctx, newDigestID(), projectID, wakeKey, text, "")
 }
 
 // heldDigestPrefix marks the row standing in for a tell held through the quiet window.
@@ -571,9 +588,15 @@ func isHeldStandIn(item domain.OrchestratorDigestItem) bool {
 	return strings.HasPrefix(item.ID, heldDigestPrefix)
 }
 
-func (o *Outcomes) createDigestItem(ctx context.Context, id string, projectID domain.ProjectID, wakeKey, text string) (string, error) {
+// tellOnly reports a held tell's stand-in that carries routine results: the digest, which shows only its line, never
+// takes it, so the results reach the user under the tell.
+func tellOnly(item domain.OrchestratorDigestItem) bool {
+	return isHeldStandIn(item) && item.Detail != ""
+}
+
+func (o *Outcomes) createDigestItem(ctx context.Context, id string, projectID domain.ProjectID, wakeKey, text, detail string) (string, error) {
 	_, err := o.d.Store.CreateOrchestratorDigestItem(ctx, domain.OrchestratorDigestItem{
-		ID: id, ProjectID: projectID, WakeKey: wakeKey, Text: strings.TrimSpace(text), CreatedAt: o.d.Now().UTC(),
+		ID: id, ProjectID: projectID, WakeKey: wakeKey, Text: strings.TrimSpace(text), Detail: strings.TrimSpace(detail), CreatedAt: o.d.Now().UTC(),
 	})
 	if err != nil {
 		return "", err
@@ -603,6 +626,7 @@ func (o *Outcomes) pendingDigest(ctx context.Context) (map[domain.ProjectID][]do
 }
 
 func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID, items []domain.OrchestratorDigestItem, why string) error {
+	items = slices.DeleteFunc(slices.Clone(items), tellOnly)
 	if len(items) == 0 {
 		return nil
 	}
@@ -667,12 +691,23 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		if !isHeldStandIn(item) || held[item.ID] || now.Sub(item.CreatedAt) < domain.TellQuietWindow {
 			continue
 		}
+		// A user writing again since the restart keeps it waiting, as the quiet window would have.
+		if o.userActive(ctx, openWake{ProjectID: item.ProjectID}, now) {
+			continue
+		}
 		project, _, err := o.d.Store.GetProject(ctx, string(item.ProjectID))
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if project.Config.Digest.Enabled {
+		// With the digest on, the digest takes the stand-in, except one with routine results, which is sent as a tell.
+		if project.Config.Digest.Enabled && !tellOnly(item) {
+			continue
+		}
+		// A pause, or the hourly ping cap as on a normal release, turns it into a digest line when there is a digest.
+		if project.Config.Digest.Enabled && (project.Config.Paused ||
+			o.tellsSince(item.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault()) {
+			errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, item.Text, item.ID, now))
 			continue
 		}
 		deliveredIn := "digest-off"
@@ -686,7 +721,11 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 			if !ok {
 				continue
 			}
-			id, err := o.sendTell(ctx, openWake{Key: item.WakeKey, ProjectID: item.ProjectID, SessionID: orchestrator.ID}, item.Text)
+			wake := openWake{Key: item.WakeKey, ProjectID: item.ProjectID, SessionID: orchestrator.ID}
+			if item.Detail != "" {
+				wake.RoutineResults = []string{item.Detail}
+			}
+			id, err := o.sendTell(ctx, wake, item.Text)
 			if err != nil {
 				errs = append(errs, err)
 				continue
@@ -698,6 +737,20 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// toDigestLine queues a held tell's headline as a digest line and retires its stand-in. The line's ID comes from
+// the stand-in's, so a retry after a failed retire, or a restart between the two, adds no second line.
+func (o *Outcomes) toDigestLine(ctx context.Context, projectID domain.ProjectID, wakeKey, text, standIn string, now time.Time) error {
+	if on, err := o.digestOn(ctx, projectID); err != nil {
+		return err
+	} else if on {
+		if _, err := o.createDigestItem(ctx, "dg_"+strings.TrimPrefix(standIn, heldDigestPrefix), projectID, wakeKey, text, ""); err != nil {
+			return err
+		}
+	}
+	_, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{standIn}, "digest-line", now)
+	return err
 }
 
 func newestLiveOrchestrator(sessions []domain.SessionRecord) (domain.SessionRecord, bool) {
@@ -1027,6 +1080,9 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {
 					errs = append(errs, err)
 				}
+			} else if len(h.wake.RoutineResults) > 0 {
+				// The digest does not take a stand-in with routine results, so its headline joins it as a line.
+				errs = append(errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, h.message, h.digestID, now))
 			}
 			continue
 		}
@@ -1124,4 +1180,60 @@ func (o *Outcomes) digestOn(ctx context.Context, projectID domain.ProjectID) (bo
 		return false, err
 	}
 	return project.Config.Digest.Enabled, nil
+}
+
+// routineFileHolder is the orchestrator holding a routine worker's handed-over files: its parent, which a
+// replacement orchestrator that the report was delivered to is not; target when the parent is not known.
+func (o *Outcomes) routineFileHolder(ctx context.Context, worker, target domain.SessionID) domain.SessionID {
+	if session, ok, err := o.d.Store.GetSession(ctx, worker); err == nil && ok && session.ParentSessionID != "" {
+		return session.ParentSessionID
+	}
+	return target
+}
+
+// artifactDir is a session's artifact directory, or "" when it is not known.
+func (o *Outcomes) artifactDir(ctx context.Context, id domain.SessionID) string {
+	if session, ok, err := o.d.Store.GetSession(ctx, id); err == nil && ok && session.Metadata.ArtifactDir != "" {
+		return session.Metadata.ArtifactDir
+	}
+	if o.d.ArtifactDir != nil {
+		return o.d.ArtifactDir(id)
+	}
+	return ""
+}
+
+// routineResultText is a routine worker's result as the user reads it under a tell: its note and the links of what it made.
+// A file handed to the orchestrator, a copy in its artifact directory dir, links there; any other file is named only.
+func routineResultText(r domain.ReportRecord, orchestrator domain.SessionID, dir string) string {
+	parts := []string{strings.TrimSpace(cmp.Or(r.Note, r.Message))}
+	for _, output := range r.Outputs {
+		switch output.Kind {
+		case domain.ReportOutputPRCreated, domain.ReportOutputPRReviewed:
+			parts = append(parts, "- PR: "+output.Reference)
+		case domain.ReportOutputArtifact:
+			parts = append(parts, "- File: "+routineFileLink(r.ProjectID, orchestrator, dir, output))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+// routineFileLink links a file only by where it is, never by its label, which the reporter chose.
+func routineFileLink(project domain.ProjectID, orchestrator domain.SessionID, dir string, output domain.ReportOutput) string {
+	rel, ok := "", false
+	if filepath.IsAbs(output.Reference) {
+		rel, ok = sessionartifacts.RelPath(dir, output.Reference)
+	}
+	if ok {
+		_, err := os.Lstat(output.Reference)
+		ok = err == nil
+	}
+	if !ok || project == "" || orchestrator == "" {
+		return filepath.Base(output.Reference)
+	}
+	segments := strings.Split(rel, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]").Replace(rel)
+	return "[" + label + "](ao://sessions/" + url.PathEscape(string(project)) + "/" + url.PathEscape(string(orchestrator)) + "/artifacts/" + strings.Join(segments, "/") + ")"
 }

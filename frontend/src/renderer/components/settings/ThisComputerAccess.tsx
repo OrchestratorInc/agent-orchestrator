@@ -9,7 +9,7 @@ import { apiClient } from "../../lib/api-client";
 import { useCloudSession } from "../../lib/cloud-session";
 import { linkThisComputer } from "../../lib/link-this-computer";
 import { Switch } from "../ui/switch";
-import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl, waitForTunnel } from "./ConnectMobileContent";
+import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl, waitForTunnel } from "./ConnectMobileContent";
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -73,7 +73,10 @@ export function ThisComputerAccess() {
 
 	const current = status.data;
 	const record = current ? accountHosts.data?.find((host) => host.hostId === current.hostId) : undefined;
-	const on = Boolean(current?.enabled && (current.useTailscale || !current.noPublicTunnel) && record);
+	// Listed here while another account holds the token: this account's devices
+	// hold a token the computer refuses, so it is not shared with them.
+	const heldElsewhere = Boolean(current && record && heldByAnotherAccount(current, accountId));
+	const on = Boolean(current?.enabled && (current.useTailscale || !current.noPublicTunnel) && record && !heldElsewhere);
 	const loaded = current !== undefined && accountHosts.data !== undefined;
 	const loadError = [status.error, accountHosts.error].find((cause) => cause instanceof Error)?.message ?? "";
 
@@ -164,6 +167,7 @@ export function ThisComputerAccess() {
 	const tunnelError = unreachable ? current?.tunnel?.lastError ?? "" : "";
 	let description = t("remote.shareThisComputerDescription");
 	if (pending === true || (unreachable && !tunnelError)) description = t("remote.shareThisComputerStarting");
+	else if (heldElsewhere) description = t("remote.shareThisComputerHeldElsewhere");
 	else if (on && record) description = t(current?.useTailscale ? "remote.shareThisComputerOnTailscale" : "remote.shareThisComputerOn", { name: record.label });
 	else if (current?.useTailscale) description = t("remote.shareThisComputerDescriptionTailscale", "Devices signed in to your account can open this computer through Tailscale.");
 	const shownError = error || tunnelError || loadError;

@@ -7795,7 +7795,7 @@ describe("SessionInspector branch summary", () => {
       params: { path: { sessionId: "sess-1" } },
       body: { message: "Commit all uncommitted changes with a clear message and push this branch." },
     });
-    expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing and pushing", busy: true })).toBeDisabled();
     expect(screen.queryByText(/agent/i)).not.toBeInTheDocument();
   });
 
@@ -7897,7 +7897,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toBe("Push this branch.");
-    expect(await screen.findByRole("button", { name: "Pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Pushing", busy: true })).toBeDisabled();
   });
 
   it("offers a plain Create PR once every commit is pushed", async () => {
@@ -8034,7 +8034,7 @@ describe("SessionInspector branch summary", () => {
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toContain("This branch conflicts with `main`.");
     // Still conflicting with nothing behind locally: the request stays pending rather than reading as done.
-    expect(await screen.findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
   });
 
   it("hands a conflicting PR that isn't on the checked-out branch to the agent, naming its branch", async () => {
@@ -8059,7 +8059,7 @@ describe("SessionInspector branch summary", () => {
     expect(message).toContain("Switch to its branch `feat/other` without losing any uncommitted work");
     expect(message).toContain("The conflicting files are `README.md`.");
     expect(message).toContain("push the branch to update PR #8.");
-    expect(await within(screen.getByTestId("pr-card")).findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+    expect(await within(screen.getByTestId("pr-card")).findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
   });
 
   it("states the diff once in the PR card: the commits row has it, so the branch line leaves it off", async () => {
@@ -8151,7 +8151,7 @@ describe("SessionInspector branch summary", () => {
       expect(body.text).toContain("The conflicting files are `src/a.ts`.");
       // Never the local daemon's send route.
       expect(sendCalls()).toHaveLength(0);
-      expect(await within(card).findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+      expect(await within(card).findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
     } finally {
       cloudCpMockState.enabled = false;
     }
@@ -8264,7 +8264,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toBe("Commit all uncommitted changes with a clear message. Do not push.");
-    expect(await screen.findByRole("button", { name: "Committing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing", busy: true })).toBeDisabled();
   });
 
   it("updates the open PR when new work is uncommitted", async () => {
@@ -8279,7 +8279,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toContain("push this branch to update PR #7");
-    expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing and pushing", busy: true })).toBeDisabled();
   });
 
   it("puts the branch rows inside the PR new commits update, and says where they are from another PR", async () => {
@@ -8766,7 +8766,7 @@ describe("SessionInspector branch summary", () => {
     const { queryClient, rerender } = renderWithQuery(<SessionInspector session={session([], { branchState: pushed(2) })} />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Create PR" }));
-    expect(await screen.findByRole("button", { name: "Creating PR…" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Creating PR", busy: true })).toBeInTheDocument();
 
     // The PR appears as a fact, and its provider details let the branch claim it.
     seedPRSummaries(queryClient, [branchPR()]);
@@ -8778,7 +8778,7 @@ describe("SessionInspector branch summary", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Creating PR…" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Creating PR", busy: true })).not.toBeInTheDocument());
     expect(useSessionGitActionStore.getState().pending).toEqual({});
   });
 
@@ -8792,7 +8792,7 @@ describe("SessionInspector branch summary", () => {
     // The push target settles once the PR's provider details load.
     await userEvent.click(await screen.findByRole("button", { name: "Push to #7" }));
     expect(screen.getByText("1 not pushed")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Pushing", busy: true })).toBeDisabled();
 
     rerender(
       <QueryClientProvider client={queryClient}>
@@ -8802,7 +8802,7 @@ describe("SessionInspector branch summary", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Pushing…" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pushing", busy: true })).not.toBeInTheDocument());
     expect(screen.getByText("pushed")).toBeInTheDocument();
   });
 

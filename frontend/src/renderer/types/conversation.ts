@@ -797,6 +797,8 @@ export interface CompactionDetail {
 	contextWindow?: number;
 	/** The agent was started over from a summary rather than compacting its own history (a Cloud chat). */
 	restartsFromSummary?: boolean;
+	/** Claude compacted the chat by itself while it sat idle. */
+	idle?: boolean;
 }
 
 /**

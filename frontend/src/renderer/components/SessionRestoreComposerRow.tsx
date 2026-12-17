@@ -8,7 +8,6 @@ import { conversationQueryKey, refreshRemoteConversation } from "../hooks/useCon
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { cn } from "../lib/utils";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
@@ -118,11 +117,11 @@ export function SessionRestoreComposerRow({
 						variant="secondary"
 						className="shrink-0"
 						aria-label={label}
-						disabled={isRestoring}
+						loading={isRestoring} loadingLabel={t("shell.restoringSession")}
 						onClick={() => restore.mutate()}
 					>
-						<RotateCcw className={cn("size-icon-xs shrink-0", isRestoring && "animate-spin")} aria-hidden="true" />
-						{label}
+						<RotateCcw className="size-icon-xs shrink-0" aria-hidden="true" />
+						{t("shell.restoreSession")}
 					</Button>
 				</div>
 			</section>
