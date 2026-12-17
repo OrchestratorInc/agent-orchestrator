@@ -927,6 +927,9 @@ func writeActivityBody(b *strings.Builder, entry map[string]any) {
 		if detail != nil {
 			writePayloadLine(b, "arguments", detail["arguments"])
 			writePayloadLine(b, "result", detail["result"])
+			if stringField(detail, "outputSource") == "tool" {
+				writePayloadLine(b, "output", detail["output"])
+			}
 			if stringField(detail, "protocol") == "acp" {
 				writePayloadLine(b, "input", detail["input"])
 				writePayloadLine(b, "output", detail["output"])

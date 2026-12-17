@@ -282,7 +282,8 @@ func formatBrowserRunMCPResult(result map[string]any, code string, requestedRese
 	}
 
 	if userControl == "held" {
-		return &mcp.CallToolResult{Content: content, IsError: true}
+		// Lets the chat tell a wait for the user from a failed script.
+		return &mcp.CallToolResult{Meta: mcp.Meta{"ao/userControl": userControl}, Content: content, IsError: true}
 	}
 	if len(content) == 0 {
 		wasReset, _ := result["reset"].(bool)

@@ -4536,7 +4536,7 @@ type ConversationActivityResponse struct {
 	//   reasoning    text -- streamed while the model works, replaced by the
 	//                provider's settled summary when the item completes
 	//   mcp_tool     server, toolName, namespace, arguments, result, error, success,
-	//                progress
+	//                progress; output in place of result when outputSource is "tool"
 	//   plan         event "plan", explanation, steps[] with text and status
 	//   auto_review  reviewId, targetItemId, actionType, command, riskLevel,
 	//                rationale, decisionSource, status, durationMs

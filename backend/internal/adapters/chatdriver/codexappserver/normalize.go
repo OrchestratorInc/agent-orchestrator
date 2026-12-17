@@ -1077,6 +1077,11 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 		if it.Success != nil && !*it.Success {
 			ev.ActivityStatus = domain.ActivityStatusFailed
 		}
+		// Codex turns a tool result's isError into this status and leaves error null.
+		if it.Type == itemMcpToolCall && codexproto.McpToolCallStatus(deref(it.Status)) == codexproto.McpToolCallStatusFailed &&
+			!browserHeldByUser(it) {
+			ev.ActivityStatus = domain.ActivityStatusFailed
+		}
 		if it.Type == itemCollabAgentToolCall && it.Status != nil {
 			switch codexproto.CollabAgentToolCallStatus(*it.Status) {
 			case codexproto.CollabAgentToolCallStatusFailed:
@@ -1271,7 +1276,17 @@ func activityDetail(it threadItem) []byte {
 		detail["arguments"] = commanddetail.TruncatedJSON(it.Arguments)
 	}
 	if len(it.Result) > 0 && !isJSONNull(it.Result) {
-		detail["result"] = commanddetail.TruncatedJSON(it.Result)
+		if isBrowserRun(it) && len(it.Result) > commanddetail.MaxToolPayloadChars {
+			// Kept as output, which a snapshot page cuts to its head and tail.
+			text := browserRunText(it.Result)
+			kept := commanddetail.Head(text, maxBrowserRunTextBytes)
+			detail["output"], detail["outputSource"] = kept, "tool"
+			if len(kept) < len(text) {
+				detail["outputTruncated"] = true
+			}
+		} else {
+			detail["result"] = commanddetail.TruncatedJSON(it.Result)
+		}
 	}
 	if it.Error != nil && it.Error.Message != "" {
 		detail["error"] = it.Error.Message
@@ -1289,6 +1304,44 @@ func activityDetail(it threadItem) []byte {
 		return nil
 	}
 	return encodeDetail(detail)
+}
+
+// maxBrowserRunTextBytes fits the browser engine's 256 KiB of script output plus
+// the notices, fences and error text around it.
+const maxBrowserRunTextBytes = 272 * 1024
+
+func isBrowserRun(it threadItem) bool {
+	return it.Type == itemMcpToolCall && deref(it.Server) == "ao" && deref(it.Tool) == "browser_run"
+}
+
+// browserHeldByUser reports a script that waited because the user has the browser:
+// an error to the agent, but not a failed call.
+func browserHeldByUser(it threadItem) bool {
+	var result struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	return isBrowserRun(it) && json.Unmarshal(it.Result, &result) == nil && result.Meta["ao/userControl"] == "held"
+}
+
+// browserRunText joins a result's text blocks and names each image without its data.
+func browserRunText(raw json.RawMessage) string {
+	var result struct {
+		Content []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			MimeType string `json:"mimeType"`
+		} `json:"content"`
+	}
+	_ = json.Unmarshal(raw, &result)
+	parts := make([]string, 0, len(result.Content))
+	for _, block := range result.Content {
+		if block.Type == "image" {
+			parts = append(parts, "[image "+block.MimeType+"]")
+		} else if block.Text != "" {
+			parts = append(parts, block.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func isJSONNull(raw json.RawMessage) bool {

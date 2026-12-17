@@ -422,9 +422,10 @@ export interface CommandDetail {
 	 * `stream` is accumulated output deltas: it exists while the command is still
 	 * running, and it is the only source for a command that never completes.
 	 * `aggregate` is the provider's own roll-up, which only appears on completion
-	 * and is all a fast command produces.
+	 * and is all a fast command produces. `tool` is a tool result's text, kept here
+	 * instead of in `result` because it is long.
 	 */
-	outputSource?: "stream" | "aggregate";
+	outputSource?: "stream" | "aggregate" | "tool";
 	/** Accumulation stopped at the daemon's cap; the command printed more. */
 	outputTruncated?: boolean;
 	/** The page carries only the head and tail of the output; this is its full size in bytes. */

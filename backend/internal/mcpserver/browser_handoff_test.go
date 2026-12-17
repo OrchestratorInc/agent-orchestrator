@@ -31,7 +31,7 @@ func TestMCPBrowserRunHandoff(t *testing.T) {
 	t.Run("a person still holding the browser is an error result", func(t *testing.T) {
 		daemon := &recordingBrowserDaemon{respResult: map[string]any{"ok": true, "userControl": "held", "notice": "The user still has control."}}
 		got := runMCPWithDaemon(t, daemon, mcpCall("browser_run", map[string]any{"code": "1"}))[0].Result
-		if !got.IsError || got.Content[0].Text != "The user still has control." {
+		if !got.IsError || got.Meta["ao/userControl"] != "held" || got.Content[0].Text != "The user still has control." {
 			t.Fatalf("result = %+v", got)
 		}
 	})

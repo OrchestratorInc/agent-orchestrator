@@ -24,6 +24,7 @@ type mcpReply struct {
 		Content         []struct {
 			Type, Text, MimeType, Data string
 		} `json:"content"`
+		Meta              map[string]any  `json:"_meta"`
 		IsError           bool            `json:"isError"`
 		StructuredContent json.RawMessage `json:"structuredContent"`
 	} `json:"result"`

@@ -811,12 +811,14 @@ func TestSnapshotPrefersStreamedOutputOverAggregate(t *testing.T) {
 // reports the full size; a short output is untouched.
 func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
 	long := "spawned session w-1\n" + strings.Repeat("é", 100) + "\nresult: ok\n"
+	toolDetail, _ := json.Marshal(map[string]any{"output": long, "outputSource": "tool"})
 	body := conversationSnapshotBodyQuery(t, chatsvc.Snapshot{
 		SessionID: domain.SessionID("p1-1"),
 		Mode:      domain.SessionModeChat,
 		Activities: []domain.ConversationActivity{
 			{ID: "long", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CommandOutput: long, CreatedAt: time.Now().UTC()},
 			{ID: "short", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CommandOutput: "ok\n", CreatedAt: time.Now().UTC()},
+			{ID: "tool", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Detail: toolDetail, CreatedAt: time.Now().UTC()},
 		},
 	}, "?outputLimit=64")
 	activities := body["activities"].([]any)
@@ -827,6 +829,9 @@ func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
 	}
 	if len(output) > 64+len("\n…\n") || cut["outputBytes"] != float64(len(long)) {
 		t.Fatalf("cut output is %d bytes, outputBytes = %#v, want <= 64 and %d", len(output), cut["outputBytes"], len(long))
+	}
+	if tool := activities[2].(map[string]any)["detail"].(map[string]any); tool["output"] != output || tool["outputBytes"] != float64(len(long)) {
+		t.Fatalf("tool detail = %#v", tool)
 	}
 	short := activities[1].(map[string]any)["detail"].(map[string]any)
 	if short["output"] != "ok\n" || short["outputBytes"] != nil {

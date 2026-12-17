@@ -3322,8 +3322,9 @@ function CommandOutputView({
 			) : null}
 			{detail?.outputTruncated ? (
 				<p className="text-xs leading-relaxed text-warning">
-					This command printed more than Orchestrator stores, so the output above stops early. Open a shell in
-					the worktree to see the rest.
+					{detail.outputSource === "tool"
+						? "This result was larger than Orchestrator stores, so it stops early."
+						: "This command printed more than Orchestrator stores, so the output above stops early. Open a shell in the worktree to see the rest."}
 				</p>
 			) : null}
 		</>
@@ -3919,8 +3920,25 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 		present(mcpToolArguments(activity)) ||
 		present(detail?.result) ||
 		present(detail?.content) ||
+		detail?.outputSource === "tool" ||
 		detail?.error ||
 		detail?.progress,
+	);
+}
+
+/** A tool result kept as text: a page carries its head and tail, and the whole is read on request. */
+function ToolOutput({ activity }: { activity: ConversationActivity }) {
+	const state = useCommandOutput(activity);
+	return (
+		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+			<ChatBoxHeader
+				icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+				label="Result"
+				copyText={() => state.text}
+				copyLabel="Copy result"
+			/>
+			<CommandOutputView activity={activity} embedded state={state} />
+		</div>
 	);
 }
 
@@ -3947,6 +3965,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			{present(detail?.result) ? (
 				<JsonPayload label="Result" value={detail?.result} />
 			) : null}
+			{detail?.outputSource === "tool" ? <ToolOutput activity={activity} /> : null}
 			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
 			{detail?.progress ? (
 				<div data-tool-box="progress" className={cn(CHAT_BOX_CLASS, "my-0")}>
