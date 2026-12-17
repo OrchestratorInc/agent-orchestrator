@@ -251,6 +251,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
 	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
 	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
+	"ControllersPackSkillRequest":                          "PackSkillRequest",
 	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
 	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
@@ -434,6 +435,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionArtifactView":                      "SessionArtifact",
 	"ControllersSessionPreviewResponse":                   "SessionPreviewResponse",
 	"ControllersSetSessionPreviewRequest":                 "SetSessionPreviewRequest",
+	"ControllersMarkSessionReadRequest":                   "MarkSessionReadRequest",
 	"ControllersStartPreviewServerRequest":                "StartPreviewServerRequest",
 	"ControllersPreviewServerStatusResponse":              "PreviewServerStatusResponse",
 	"ControllersBrowserStatusQuery":                       "BrowserStatusQuery",
@@ -888,6 +890,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPRAttachmentAccessResponse": "PRAttachmentAccessResponse",
 	"ControllersPRMergeAccessResponse":      "PRMergeAccessResponse",
 	// httpd/controllers — review wire envelopes
+	"ControllersAutoReviewDecision":    "AutoReviewDecision",
 	"ControllersListReviewsResponse":   "ListReviewsResponse",
 	"ControllersReviewRunResponse":     "ReviewRunResponse",
 	"ControllersTriggerReviewResponse": "TriggerReviewResponse",
@@ -2292,6 +2295,19 @@ func shellTerminalOperations() []operation {
 			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/settings/cloud-skills/pack", id: "packChosenSkill", tag: "settings",
+			summary: "Pack a skill folder or .zip the person picked as a gzipped tar for AO Cloud, with the same rules as their own skills",
+			reqBody: controllers.PackSkillRequest{},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
 			summary: "Show or hide bots in the app",
 			reqBody: controllers.UpdateBotsExperienceRequest{},
@@ -2463,6 +2479,20 @@ func shellTerminalOperations() []operation {
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/provider-switch", id: "switchSessionProvider", tag: "conversations",
 			summary:    "Switch an idle Chat session to another provider",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ProviderSwitchRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProviderSwitchResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/fresh-session", id: "startFreshSession", tag: "conversations",
+			summary:    "Start a fresh provider session and deliver its first message",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.ProviderSwitchRequest{},
 			resps: []respUnit{
@@ -4762,6 +4792,19 @@ func sessionOperations() []operation {
 			pathParams: []any{controllers.SessionIDParam{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SessionResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/read", id: "markSessionRead", tag: "sessions",
+			summary:    "Mark a session read up to a reply, or its last reply unread",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.MarkSessionReadRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},

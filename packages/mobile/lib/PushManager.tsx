@@ -19,7 +19,8 @@ import { announcePairedDevice, configurePushHandler, ensureAndroidChannel, onMan
 import { retryWhile } from "./pushRetry";
 import { isPassingPushFailure } from "./pushStatus";
 import type { ServerConfig } from "./config";
-import { useApp } from "./store";
+import type { HostSnapshot } from "./otherHosts";
+import { useAppSelector, useAppSnapshot } from "./store";
 import { useCloud } from "./cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "./cloud/mapping";
 import { cloudPushTarget, foreignCloudPushOrganization } from "./cloud/pushTarget";
@@ -30,6 +31,12 @@ import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry
 
 /** How long notification settings rest before machines are told. */
 const PREFERENCES_SETTLE_MS = 500;
+
+/** The machines the phone is connected to now; none while the app is in the background. */
+function openConfigs(hostStates: HostSnapshot[]): ServerConfig[] {
+	if (!shouldPoll(AppState.currentState)) return [];
+	return hostStates.flatMap(({ config, connection }) => config && connection === "open" ? [config] : []);
+}
 
 /** The same paired machine, even if its address or password changed since. */
 function sameMachine(a: ServerConfig, b: ServerConfig): boolean {
@@ -52,25 +59,27 @@ type PushData = {
 };
 
 export function PushManager(): null {
-	const { hostStates } = useApp();
+	const getAppState = useAppSnapshot();
 	const router = useRouter();
 	const openPage = useOpenPage();
 	const navState = useRootNavigationState();
 
 	const handledColdStart = useRef(false);
-	const hostsRef = useRef(hostStates);
-	hostsRef.current = hostStates;
 	const cloud = useCloud();
 	const cloudRef = useRef(cloud);
 	cloudRef.current = cloud;
-	const connected = shouldPoll(AppState.currentState)
-		? hostStates.flatMap(({ config, connection }) => config && connection === "open" ? [config] : [])
-		: [];
 	// Polls can refresh host snapshots without changing a connection. Only a
 	// changed endpoint, credential or open/closed transition refreshes push.
-	const connectedKey = JSON.stringify(connected.map(({ hostId, host, httpPort, secure, password }) => [hostId, host, httpPort, secure, password, hostStates.find((state) => state.hostId === hostId)?.name]));
-	const connectedRef = useRef(connected);
-	connectedRef.current = connected;
+	const connectedKey = useAppSelector((state) => {
+		if (!shouldPoll(AppState.currentState)) return "[]";
+		return JSON.stringify(
+			state.hostStates.flatMap(({ config, connection, name }) =>
+				config && connection === "open"
+					? [[config.hostId, config.host, config.httpPort, config.secure, config.password, name]]
+					: [],
+			),
+		);
+	});
 
 	// Create the Android channel once at startup.
 	useEffect(() => {
@@ -92,9 +101,10 @@ export function PushManager(): null {
 	// Each daemon keeps its own device roster and push registration. Reconnect
 	// re-verifies identity before a foreground refresh can use a bearer.
 	useEffect(() => {
-		if (connectedRef.current.length === 0) return;
+		const connectedConfigs = () => openConfigs(getAppState().hostStates);
+		if (connectedConfigs().length === 0) return;
 		const refresh = () => {
-			const configs = connectedRef.current;
+			const configs = connectedConfigs();
 			void getInstallId().then((installId) => {
 				for (const config of configs) {
 					void announcePairedDevice(config, {
@@ -112,7 +122,7 @@ export function PushManager(): null {
 		refresh();
 		const offManualRegistration = onManualPushRegistration(refresh);
 		return offManualRegistration;
-	}, [connectedKey]);
+	}, [connectedKey, getAppState]);
 
 	// Route notification taps: warm via the response listener, cold start via
 	// getLastNotificationResponseAsync (the listener alone misses the launch tap).
@@ -130,8 +140,9 @@ export function PushManager(): null {
 			timer = setTimeout(() => {
 				const current = { cancelled: false };
 				run = current;
-				for (const config of connectedRef.current) {
-					const stillConnected = () => connectedRef.current.find((other) => sameMachine(other, config));
+				const connected = () => openConfigs(getAppState().hostStates);
+				for (const config of connected()) {
+					const stillConnected = () => connected().find((other) => sameMachine(other, config));
 					void retryWhile(
 						() => registerForPush(stillConnected() ?? config, { ask: false }),
 						isPassingPushFailure,
@@ -145,7 +156,7 @@ export function PushManager(): null {
 			run.cancelled = true;
 			off();
 		};
-	}, []);
+	}, [getAppState]);
 
 	useEffect(() => {
 		if (!navState?.key) return; // wait until navigation is ready to accept routes
@@ -192,7 +203,7 @@ export function PushManager(): null {
 		// A cold-start tap can arrive before the host runtimes are hydrated. The
 		// saved pairing is the authority for whether this host may be opened.
 		const paired = data.hostId ? await findHost(data.hostId).catch(() => null) : null;
-		const hosts = hostsRef.current;
+		const hosts = getAppState().hostStates;
 		const destination = notificationTarget({ type: data.type ?? "", sessionId: data.sessionId, prUrl: data.prUrl, hostId: data.hostId }, paired?.id);
 		if (destination === "/") {
 			// Legacy or forgotten-machine push has no safe destination here.

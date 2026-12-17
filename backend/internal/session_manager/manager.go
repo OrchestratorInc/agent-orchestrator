@@ -291,6 +291,7 @@ type lifecycleRecorder interface {
 type ShellTerminalCloser interface {
 	BeginSessionTeardown(ctx context.Context, id domain.SessionID) (release func(), err error)
 	SuspendSessionShells(ctx context.Context, id domain.SessionID) (release func(), err error)
+	RunsProgram(ctx context.Context, id domain.SessionID) bool
 }
 
 // HarnessUseGate coordinates session lifecycle operations with harness binary
@@ -4143,6 +4144,13 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	} else if held {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrSessionOpenElsewhere)
 	}
+	if store, ok := m.store.(interface {
+		RecordSessionEngaged(context.Context, domain.SessionID, time.Time) error
+	}); ok {
+		if err := store.RecordSessionEngaged(ctx, id, m.clock()); err != nil {
+			return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
+		}
+	}
 	meta := rec.Metadata
 	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
@@ -4158,6 +4166,9 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 				return RestoreResult{}, errors.Errorf("restore %s: workspace: %w", id, err)
 			}
 			meta.WorkspacePath, meta.WorkspaceRepoPath, meta.Branch = ws.Path, ws.RepoPath, ws.Branch
+			if ws.BaseSHA != "" {
+				meta.DiffBaseSHA, meta.DiffBaseRef = ws.BaseSHA, ws.BaseRef
+			}
 		}
 		// A failed first launch leaves its runtime ids behind. The session was
 		// terminated, so that runtime is gone; keeping the ids would make every
@@ -6123,6 +6134,37 @@ func (m *Manager) markSessionWorktreesActive(ctx context.Context, rows []domain.
 	return nil
 }
 
+// hasGeneratedBranch is false for a branch the user chose, even one that ends in "/root".
+func hasGeneratedBranch(rec domain.SessionRecord) bool {
+	original := cmp.Or(rec.TemporaryBranch, rec.Metadata.Branch)
+	prefix, _, _ := strings.Cut(original, "/")
+	return (prefix == domain.SessionBranchPrefix || prefix == domain.LegacySessionBranchPrefix) &&
+		strings.HasSuffix(original, "/"+string(rec.ID)+"/root")
+}
+
+func (m *Manager) mergedPRHeads(ctx context.Context, id domain.SessionID) (map[string]string, error) {
+	store, ok := m.store.(interface {
+		ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	prs, err := store.ListPRsBySession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	heads := map[string]string{}
+	for _, pr := range prs {
+		if !pr.Merged && !pr.Closed {
+			return nil, nil
+		}
+		if pr.Merged && pr.HeadSHA != "" {
+			heads[pr.HeadSHA] = cmp.Or(pr.MergeCommitSHA, pr.HeadSHA)
+		}
+	}
+	return heads, nil
+}
+
 func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
 	if projectKindForSession(project, rec.ProjectID) != domain.ProjectKindWorkspace {
 		recreated, err := workspacePathMissing(rec.Metadata.WorkspacePath)
@@ -6134,6 +6176,12 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 				return ports.WorkspaceInfo{}, err
 			}
 		}
+		var mergedHeads map[string]string
+		if hasGeneratedBranch(rec) {
+			if mergedHeads, err = m.mergedPRHeads(ctx, rec.ID); err != nil {
+				return ports.WorkspaceInfo{}, err
+			}
+		}
 		ws, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID:     rec.ProjectID,
 			SessionID:     rec.ID,
@@ -6141,12 +6189,26 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 			SessionPrefix: sessionPrefix(project),
 			Branch:        rec.Metadata.Branch,
 			LastBranch:    lastCheckedOutBranch(rec),
+			MergedHeads:   mergedHeads,
 			BaseBranch:    project.Config.WorktreeBaseBranch(),
 			BaseRef:       rec.Metadata.DiffBaseRef,
 			Path:          rec.Metadata.WorkspacePath,
 		})
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
+		}
+		if ws.BaseSHA != "" {
+			// The session keeps its recorded branch: PRs are matched to it by that branch's namespace.
+			ws.Branch = rec.Metadata.Branch
+			// Saved before setup, which can fail: a retry reuses the worktree and gets no new base.
+			current, err := m.getRecord(ctx, rec.ID)
+			if err == nil {
+				current.Metadata.DiffBaseSHA, current.Metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
+				err = m.store.UpdateSession(ctx, current)
+			}
+			if err != nil {
+				return ports.WorkspaceInfo{}, errors.Errorf("record diff base: %w", err)
+			}
 		}
 		if err := m.restoreAttachments(ctx, rec.ID, ws); err != nil {
 			return ports.WorkspaceInfo{}, errors.Errorf("restore attachments: %w", err)
@@ -8274,7 +8336,8 @@ const artifactOutputPrompt = "## Artifact Output\n\n" +
 const routineWorkerPrompt = "## Routine Run\n\n" +
 	"You run one scheduled routine for this project's orchestrator. Nobody watches this session: the user does not see it, and it is removed about an hour after your result is delivered. " +
 	"Your workspace is a fresh checkout of the project's repositories on a throwaway branch. " +
-	"Do the routine's task, then run `ao report --done --note \"<result>\"` once: the note is what the orchestrator receives, so put the result itself in it, at most 1000 characters, and say what needs attention first. " +
+	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result: the user reads it as you wrote it, so put everything in it, up to 4000 characters, with what needs attention first. " +
+	"Write a file or open a PR only when the routine's task asks for one. Then register the file with `ao artifact add <path>` and add `--artifact <path>`, or add `--pr-created <url>`, to the same report. " +
 	"The orchestrator can read this conversation for more detail until the session is removed. " +
 	"Do not push, open a PR/MR, or change anything outside this checkout unless the routine's task says to. " +
 	"If you need a decision, run `ao report --needs-input --note \"<question>\"` and wait. Approvals you ask for go to the orchestrator, not to the user."
@@ -9617,21 +9680,23 @@ func (m *Manager) validateRuntimePrerequisites() error {
 	return nil
 }
 
-func (m *Manager) superviseAgentProcess(agent ports.Agent, id domain.SessionID, env map[string]string, argv []string) ([]string, string, error) {
+func runsSupervised(agent ports.Agent) bool {
 	// Refresh-capable providers need the exact-generation supervisor's
 	// foreground-process proof for command protection and startup checks.
 	// An exit races into the non-interpreting tmux sink rather than a shell.
-	refreshCapability, refreshCapable := agent.(ports.AgentTerminalVersionRefresher)
-	refreshCapable = refreshCapable && refreshCapability.SupportsTerminalVersionRefresh()
-	return m.superviseAgentProcessMode(agent, id, env, argv, refreshCapable)
+	if refresher, ok := agent.(ports.AgentTerminalVersionRefresher); ok && refresher.SupportsTerminalVersionRefresh() {
+		return true
+	}
+	detector, ok := agent.(ports.AgentExitDetector)
+	return ok && detector.ExitDetectionMode() == ports.AgentExitDetectionSupervisor
 }
 
-func (m *Manager) superviseAgentProcessMode(agent ports.Agent, id domain.SessionID, env map[string]string, argv []string, force bool) ([]string, string, error) {
+func (m *Manager) superviseAgentProcess(agent ports.Agent, id domain.SessionID, env map[string]string, argv []string) ([]string, string, error) {
 	launchID := m.newLaunchID()
 	if strings.TrimSpace(launchID) == "" {
 		return nil, "", errors.New("generated empty launch id")
 	}
-	wrapped, err := m.wrapAgentProcessWithLaunchID(agent, id, env, argv, launchID, force)
+	wrapped, err := m.wrapAgentProcessWithLaunchID(agent, id, env, argv, launchID, false)
 	if err != nil {
 		return nil, "", err
 	}
@@ -9652,8 +9717,7 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	if augmenter, ok := agent.(ports.AgentRuntimeLaunchEnv); ok {
 		augmenter.AugmentRuntimeLaunchEnv(env, m.dataDir, id, launchID)
 	}
-	detector, ok := agent.(ports.AgentExitDetector)
-	if !force && (!ok || detector.ExitDetectionMode() != ports.AgentExitDetectionSupervisor) {
+	if !force && !runsSupervised(agent) {
 		return argv, nil
 	}
 	env[EnvSupervisedProcess] = "1"

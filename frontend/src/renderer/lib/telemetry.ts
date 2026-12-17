@@ -2182,6 +2182,7 @@ export async function captureRendererException(error: unknown, properties?: Reco
 			: source === "script-load" ? "RENDERER_SCRIPT_LOAD_FAILED"
 			: source === "unhandledrejection" ? "UNHANDLED_REJECTION" : undefined,
 		operation: typeof properties?.operation === "string" ? properties.operation : undefined,
+		queryKeyHash: typeof properties?.query_key_hash === "string" ? properties.query_key_hash : undefined,
 		unhandled: properties?.unhandled === true,
 	}, event);
 }

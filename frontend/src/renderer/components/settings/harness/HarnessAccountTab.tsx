@@ -1,4 +1,4 @@
-import { BookOpen, Check, Copy, ExternalLink, LoaderCircle, LogOut } from "@/components/app-icons";
+import { BookOpen, Check, Copy, ExternalLink, LogOut } from "@/components/app-icons";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountProviderFor } from "../../../hooks/useAgentAccounts";
@@ -80,7 +80,7 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 	const justFinished = useInstallJustFinished(job) && isInstalled && !failed;
 	const stage = justFinished ? "done" : installStage(job);
 	// Progress reads as a solid state, not a greyed-out action.
-	const progress = (label: string) => <span role="status"><Button type="button" size="default" variant="secondary" className="min-w-20 disabled:opacity-100" aria-busy="true" disabled><LoaderCircle className="animate-spin" aria-hidden="true" />{label}</Button></span>;
+	const progress = (label: string) => <span role="status"><Button type="button" size="default" variant="secondary" className="min-w-20 disabled:opacity-100" loading>{label}</Button></span>;
 	const progressAction = progress(details.progressLabel);
 	// One Update covers every place with an update: this host, and AO Cloud
 	// for someone who may change it. Which places it covers shows on hover.
@@ -91,8 +91,8 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 			: t(failed && details.currentOperation === "update" ? "settings.harness.retryUpdate" : "settings.harness.update")}
 	</Button>;
 
-	const authBusyAction = <Button type="button" size="default" className="min-w-20" disabled>
-		{rowAuthWorkflow && !["running", "verifying", "closing"].includes(rowAuthWorkflow.phase) ? null : <LoaderCircle className="animate-spin" aria-hidden="true" />}
+	const authBusyAction = <Button type="button" size="default" className="min-w-20" disabled
+		loading={!rowAuthWorkflow || ["running", "verifying", "closing"].includes(rowAuthWorkflow.phase)}>
 		{rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin") : rowAuthWorkflow?.action === "logout" ? t("settings.harness.logout") : details.isSetupAction ? t("settings.harness.setup") : t("settings.harness.login")}
 	</Button>;
 	const installationAction = details.busy ? progressAction

@@ -25,6 +25,7 @@ export type BotChatReaderProps = {
 	setupActive: boolean;
 	hideStartup: boolean;
 	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
+	connectorsContainer?: HTMLDivElement | null;
 	subagentContainer?: HTMLDivElement | null;
 	onRevealSubagents?: () => void;
 	/** The box in the rail's Side chat tab, where the chat draws its side chats. */
@@ -40,7 +41,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const markRead = useSessionReadStore((state) => state.markRead);
@@ -86,6 +87,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 								session={home}
 								hostId={hostId}
 								{...chat}
+								connectorsContainer={connectorsContainer}
 								subagentContainer={subagentContainer}
 								onRevealSubagents={onRevealSubagents}
 								sideChatContainer={sideChatContainer}
