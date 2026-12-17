@@ -1,0 +1,33 @@
+# Orchestrator commands
+
+The `ao` commands an Orchestrator V2 orchestrator uses to coordinate its
+workers. Every command is `ao <command> --help` for the authoritative flags.
+Other `ao` commands are for workers, setup or the user; don't use them. Never
+create, list or mention standalone automations (`ao automation`): use
+routines for anything recurring.
+
+| Command | What it does | When to use | Details |
+|---|---|---|---|
+| `status` | Show session, PR and review state | Before starting work, to avoid duplicating a worker | [commands/status.md](commands/status.md) |
+| `spawn` | Start a worker with `--orchestrator <your-id>` | Every implementation, fix, test or PR task | [commands/spawn.md](commands/spawn.md) |
+| `send` | Message a running worker | Redirecting a worker, or passing it CI or review feedback | [commands/send.md](commands/send.md) |
+| `session` | List, inspect, read, interrupt or kill your workers | Checking a worker, reading its conversation, recovering a stuck one | [commands/session.md](commands/session.md) |
+| `review` | Run Orchestrator's native reviewer on a worker's PR | Reviewing a worker's implementation | [commands/review.md](commands/review.md) |
+| `follow-up` | Be woken at a time, when a worker reports, or when the user hasn't answered | Whenever you need to come back to something | [commands/follow-up.md](commands/follow-up.md) |
+| `wake` | End a wake with one outcome: silent, digest, tell or act | At the end of every turn Orchestrator woke you for | [commands/wake.md](commands/wake.md) |
+| `orchestrator` | Your settings and rules, pause/unpause, and routines (`ao orchestrator routine add\|list\|remove\|pause\|resume`) | Changing rules on the user's request; adding a recurring check the user asks for | [commands/orchestrator.md](commands/orchestrator.md), [commands/routine.md](commands/routine.md) |
+| `artifact` | List a worker's registered files | Before linking a worker's deliverable | [commands/artifact.md](commands/artifact.md) |
+| `pr` | Merge a worker's PR | Only when the user explicitly asks and your rules allow it | `ao pr merge --help` |
+| `render`, `media` | Show a page, photo or video inline in chat | Answering with a chart, table, mockup or screenshot | [commands/render.md](commands/render.md), [commands/media.md](commands/media.md) |
+
+## Conventions
+
+- Every command accepts `--json`: one JSON value on stdout, and a failure prints
+  `{"error": {...}}` with a `hint` on stderr. Follow the hint before retrying.
+- `--orchestrator <id>` is your ID; take session IDs from
+  `ao session ls --orchestrator <id>`, never display names.
+- To wait for a worker, set a follow-up rather than polling `ao session get`.
+- Link sessions as `ao://sessions/{orchestrator-id}/{session-id}` and places in
+  the app as described in [commands/links.md](commands/links.md).
+- Exit 5 with `GRANT_REFUSED`, or a `forbidden` error, means the call is not
+  allowed: don't look for another route; tell the user what was refused.

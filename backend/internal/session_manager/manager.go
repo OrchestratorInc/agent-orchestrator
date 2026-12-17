@@ -8044,21 +8044,29 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			cfg.AdditionalSections = append(cfg.AdditionalSections, note)
 		}
 	}
-	if pointer := strings.TrimSpace(m.aoSkillPointer(chat)); pointer != "" {
+	// A V2 orchestrator only coordinates: it gets its own short command list and none of the
+	// hands-on guidance (browser, devices, computer use, privacy prompts, PR footer, bug
+	// reports, the user's skill list) that workers and chats need.
+	v2Orchestrator := kind == domain.KindOrchestrator && cfg.V2
+	pointer := m.aoSkillPointer(chat)
+	if v2Orchestrator {
+		pointer = m.orchestratorV2SkillPointer(chat)
+	}
+	if pointer := strings.TrimSpace(pointer); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)
 	}
-	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" {
+	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" && !v2Orchestrator {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
 	}
-	if chat && !onboarding && m.computerUseEnabled(ctx) {
+	if chat && !onboarding && !v2Orchestrator && m.computerUseEnabled(ctx) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, sessionID)))
 	} else if chat {
 		m.dropComputerUseTarget(sessionID)
 	}
-	if privacy := macPrivacyPromptFor(chat, desktopOwnedDaemon()); privacy != "" {
+	if privacy := macPrivacyPromptFor(chat, desktopOwnedDaemon()); privacy != "" && !v2Orchestrator {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, privacy)
 	}
-	if projectID != "" && m.sessionPRFooter(ctx, project, sessionID) {
+	if projectID != "" && !v2Orchestrator && m.sessionPRFooter(ctx, project, sessionID) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, prAttributionPrompt())
 	}
 	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" && !onboarding {
@@ -8126,12 +8134,27 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	if !chat {
 		return pointer
 	}
-	return pointer + "\n\n" +
-		"## Showing pages in chat\n\n" +
-		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
-		"call `html_preview` then `html_render` (search tools if hidden; else read `commands/render.md` and run `ao render`). " +
-		"Do not use a built-in visualize skill. " +
-		"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `commands/media.md`)."
+	return pointer + "\n\n" + chatPagesSection
+}
+
+// chatPagesSection names the html tools and ao render, which work only in chat sessions.
+const chatPagesSection = "## Showing pages in chat\n\n" +
+	"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
+	"call `html_preview` then `html_render` (search tools if hidden; else read `commands/render.md` and run `ao render`). " +
+	"Do not use a built-in visualize skill. " +
+	"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `commands/media.md`)."
+
+// orchestratorV2SkillPointer is aoSkillPointer for a V2 orchestrator: it points at the short
+// list of coordination commands instead of the full catalog.
+func (m *Manager) orchestratorV2SkillPointer(chat bool) string {
+	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
+	pointer := "## Using the ao CLI\n\n" +
+		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. " +
+		"`orchestrator-v2.md` there lists the commands you coordinate with; use only those, and read only the relevant guide. Don't use the full `SKILL.md` catalog: its other commands are for workers, setup or the user."
+	if !chat {
+		return pointer
+	}
+	return pointer + "\n\n" + chatPagesSection
 }
 
 func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (string, error) {
