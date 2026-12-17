@@ -335,6 +335,8 @@ type Controller struct {
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
 	artifactBaseline map[string]artifactStamp
+	snapshotDone     chan struct{}
+	snapshotCancel   context.CancelFunc
 	state            ports.ChatControllerState
 	// settings are the provider choices applied to the next dispatch. Held here as
 	// well as on disk so a dispatch does not need a read, and updated together with
@@ -2308,15 +2310,31 @@ func (c *Controller) dispatch(
 		}
 	}
 
-	c.snapshotFiles(ctx, append([]string{turnID}, followers...))
-	// Before the provider has the prompt, so nothing the turn writes predates it.
-	c.captureArtifactBaseline(ctx, true)
+	c.startSnapshotFiles(ctx, append([]string{turnID}, followers...))
+	var baselineDone chan struct{}
+	if hasDeferredStart && c.artifactDir != "" {
+		baselineDone = make(chan struct{})
+		go func() {
+			defer close(baselineDone)
+			c.captureArtifactBaseline(ctx, true)
+		}()
+	} else {
+		c.captureArtifactBaseline(ctx, true)
+	}
+	waitBaseline := func() {
+		if baselineDone != nil {
+			<-baselineDone
+			baselineDone = nil
+		}
+	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
 	if err != nil {
+		c.cancelSnapshot()
+		waitBaseline()
 		captureChatFault(ctx, err, c.harness, "chat_turn", "send")
 		failFollowers("batch delivery to provider is uncertain: " + err.Error())
 		c.mu.Lock()
@@ -2359,6 +2377,8 @@ func (c *Controller) dispatch(
 		}
 	}
 	if err := c.store.BindTurnToProvider(ctx, turnID, ref.ProviderTurnID, c.now()); err != nil {
+		c.cancelSnapshot()
+		waitBaseline()
 		failFollowers("batch provider binding is uncertain: " + err.Error())
 		c.mu.Lock()
 		if c.dispatchingTurnID == turnID {
@@ -2386,7 +2406,9 @@ func (c *Controller) dispatch(
 	// provider-id binding above must exist before the first streamed update can be
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
+		waitBaseline()
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
 			c.mu.Lock()
 			c.pendingTurnID = ""
@@ -3881,6 +3903,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	defer func() {
 		cancelBg()
 		c.bgWG.Wait()
+		c.cancelAndWaitSnapshot()
 	}()
 	acknowledger, persistent := c.conv.(ports.ChatProviderEventAcknowledger)
 
@@ -4275,6 +4298,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		return err
 
 	case ports.ChatEventTurnCompleted:
+		c.waitSnapshot(ctx)
 		message := ""
 		if event.Err != nil {
 			message = event.Err.Error()

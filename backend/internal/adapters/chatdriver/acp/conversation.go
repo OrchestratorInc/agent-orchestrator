@@ -227,6 +227,7 @@ type conversation struct {
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
 	unofferedModel string
+	appliedMode    string
 	permissionMode ports.PermissionMode
 	permissionFor  PermissionPolicy
 	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
@@ -599,6 +600,7 @@ func (c *conversation) start(
 	c.permissionFor = permissionFor
 	c.initialPermission = ports.NormalizePermissionMode(initialPermission)
 	c.permissionMode = c.initialPermission
+	c.appliedMode = ""
 	c.validateSettings = validateSettings
 	c.legacyModel = models != nil
 	c.modelConfigOption = slices.ContainsFunc(configOptions, func(option acpsdk.SessionConfigOption) bool {
@@ -1061,6 +1063,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	if !legacyModel {
 		options = c.expandModelVariant(options)
 	}
+	modelChanged := false
 	applyOption := func(option SessionOption) error {
 		if option.ID == "" || option.Value == "" {
 			return nil
@@ -1094,6 +1097,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			return err
 		}
 		if option.ID == "model" {
+			modelChanged = true
 			c.mu.Lock()
 			c.unofferedModel = ""
 			c.mu.Unlock()
@@ -1125,13 +1129,23 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					}
 				}
 			}
-			if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
-				SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
-			}); err != nil {
-				if isACPMethodNotFound(err) {
-					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+			c.mu.Lock()
+			appliedMode := c.appliedMode
+			c.mu.Unlock()
+			currentMode := c.configOptionCurrent("mode")
+			if catalogStale || modelChanged || appliedMode != mode || (currentMode != "" && currentMode != mode) {
+				if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
+					SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
+				}); err != nil {
+					if isACPMethodNotFound(err) {
+						return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+					}
+					return errors.Errorf("set ACP session mode %q: %w", mode, err)
 				}
-				return errors.Errorf("set ACP session mode %q: %w", mode, err)
+				c.mu.Lock()
+				c.appliedMode = mode
+				c.mu.Unlock()
+				c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
 			}
 		}
 	}
