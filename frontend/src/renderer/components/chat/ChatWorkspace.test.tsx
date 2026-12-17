@@ -1728,7 +1728,8 @@ describe("ChatWorkspace timeline", () => {
 			</LiveWorkingMarkOverride.Provider>,
 		);
 		expect(screen.queryByText(/Worked for/)).toBeNull();
-		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(1);
+		// No face beside a bot's bubbles.
+		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(0);
 		expect(screen.getByText("Two PRs are in review.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
 	});
 
@@ -1821,7 +1822,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText(/Worked for/)).toBeNull();
 		expect(screen.queryByText("The agent ran into a problem")).toBeNull();
 		expect(screen.getByText("The model is not supported.")).toHaveClass("chat-bubble");
-		expect(document.querySelectorAll("[data-outcome-bubble] [data-testid=face]")).toHaveLength(1);
+		expect(document.querySelectorAll("[data-outcome-bubble] [data-testid=face]")).toHaveLength(0);
 		failed.unmount();
 
 		bubbles(snapshot({ state: "interrupted" }));
@@ -2061,10 +2062,8 @@ describe("ChatWorkspace timeline", () => {
 				</BubbleReplies.Provider>
 			</LiveWorkingMarkOverride.Provider>,
 		);
-		// One face for the response, beside its first bubble; the second lines up under it.
-		const faces = document.querySelectorAll("[data-chat-focus-id] [data-testid=face]");
-		expect(faces).toHaveLength(1);
-		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "between");
+		// No face beside a bot's bubbles.
+		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(0);
 		expect(screen.queryByText("go build ./...")).toBeNull();
 		expect(screen.queryByText("go vet ./...")).toBeNull();
 		expect(screen.getByText("Starting two workers.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
@@ -2073,7 +2072,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
-	it("keeps a settled bubbles turn's mid-turn replies, with one face and Copy beside each bubble", () => {
+	it("asks a bubbles chat's pending question as a card in the conversation, not above the composer", () => {
+		const turnId = "asking";
+		const at = "2026-08-11T10:01:00Z";
+		const turn = { id: turnId, state: "running" as const, requestedAt: at, startedAt: at };
+		const prompt = { kind: "message" as const, id: "prompt", turnId, sequence: 1, revision: 0, role: "user" as const, origin: "human" as const, text: "Spawn a worker", streaming: false, createdAt: at };
+		const question = {
+			kind: "activity" as const, id: "which-repo", turnId, sequence: 2, revision: 0,
+			activityKind: "user_input" as const, status: "pending" as const, summary: "Which repo?", requestId: "request-1", createdAt: at,
+			detail: { inputMode: "form", message: "Which repo?", schema: { type: "object", properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "storefront-api", title: "storefront-api" }, { const: "web", title: "web" }] } } } },
+		};
+		const draw = (bubbles: boolean) => render(
+			<BubbleReplies.Provider value={bubbles}>
+				<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 2, turns: [turn], items: [prompt, question] }} onResolveInput={vi.fn()} />
+			</BubbleReplies.Provider>,
+		);
+		const { unmount } = draw(true);
+		const card = screen.getByTestId("bot-question-card");
+		expect(card).toHaveTextContent("Which repo?");
+		expect(card.closest("[data-chat-turn]")).not.toBeNull();
+		expect(screen.getByRole("radio", { name: /storefront-api/ })).toBeVisible();
+		unmount();
+
+		// A chat without bubbles keeps the form above the composer.
+		draw(false);
+		expect(screen.queryByTestId("bot-question-card")).toBeNull();
+	});
+
+	it("keeps a settled bubbles turn's mid-turn replies, with no face and Copy beside each bubble", () => {
 		const turnId = "settled-bubbles";
 		const at = "2026-08-11T10:01:00Z";
 		const call = (id: string, sequence: number, summary: string) => ({
@@ -2097,9 +2123,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Starting two workers.")).toBeVisible();
 		expect(screen.getByText("Both are up.")).toBeVisible();
 		expect(screen.queryByText(/Worked for/)).toBeNull();
-		const faces = document.querySelectorAll("[data-chat-focus-id] [data-testid=face]");
-		expect(faces).toHaveLength(1);
-		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "between");
+		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(0);
 		// Each bubble is a message of its own: Copy sits beside every one, not on a row under the last.
 		const copies = document.querySelectorAll("[data-bubble-copy]");
 		expect(copies).toHaveLength(2);

@@ -14,6 +14,7 @@ import {
 	CircleX,
 	Cloud,
 	FileDiff,
+	Folder,
 	Frame,
 	GitBranch,
 	GitMerge,
@@ -77,6 +78,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
 import { Switch } from "./ui/switch";
+import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
 export const QUICK_DETAILS_DOCK_MIN_WIDTH_PX = 940;
@@ -125,6 +127,8 @@ export type SessionQuickDetailsProps = {
 	botSessions?: WorkspaceSession[];
 	/** Opens one of the bot's sessions from its row. */
 	onOpenSession?: (sessionId: string) => void;
+	/** A bot's repos, one line each: its name, then its branch. A row opens Summary. */
+	botRepos?: readonly { id: string; name: string; path: string; defaultBranch?: string }[];
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
 	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
 	/** Pauses or resumes one routine from its row's switch; absent, the rows have no switch. */
@@ -225,6 +229,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	heading,
 	botSessions,
 	onOpenSession,
+	botRepos,
 	botRoutines,
 	onRoutinePaused,
 	routinePausing,
@@ -569,6 +574,32 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{botSessions ? null : artifactsSection}
 
 			{/* Quick Inspector links */}
+			{botRepos?.length ? (
+				<>
+					<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
+					<div className="flex flex-col gap-0.5" data-testid="quick-details-repos">
+						<QuickRow
+							arrow
+							icon={<Folder aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+							label={t("bots.repos.title")}
+							muted
+							onClick={() => jumpTo("summary")}
+							testId="quick-details-link-repos"
+						/>
+						{botRepos.map((repo) => (
+							<QuickRow
+								icon={<WorkspaceEntryIcon kind="dir" name={repo.name} />}
+								key={repo.id}
+								label={repo.name}
+								meta={repo.defaultBranch}
+								onClick={() => jumpTo("summary")}
+								testId="quick-details-bot-repo"
+								title={repo.path}
+							/>
+						))}
+					</div>
+				</>
+			) : null}
 			{botSessions && botSessions.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
 			<div className="flex flex-col gap-0.5">
 				{botSessions?.length ? (

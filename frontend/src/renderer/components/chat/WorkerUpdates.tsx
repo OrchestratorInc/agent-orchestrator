@@ -21,7 +21,7 @@ import { isSteer, type BatchedDelivery, type ConversationItem } from "../../type
 import type { WorkspaceSession } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { BubbleLeadReply, formatMessageTimestamp, formatTime, humanVisibleText, LiveWorkingMarkOverride, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
@@ -995,18 +995,9 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
  * doing now, and opens its session; hovering it opens the card a session link shows.
  */
 export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
-	const face = useContext(LiveWorkingMarkOverride);
-	const leadReply = useContext(BubbleLeadReply);
-	const cards = (
+	return (
 		<div className="flex min-w-0 flex-1 flex-col items-start gap-1.5" data-testid="spawned-agents">
 			{spawns.map((spawn) => <SpawnedAgentCard key={spawn.sessionId} spawn={spawn} />)}
-		</div>
-	);
-	if (face === undefined) return cards;
-	return (
-		<div className="flex items-start gap-2">
-			<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
-			{cards}
 		</div>
 	);
 }

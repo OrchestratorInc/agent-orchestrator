@@ -3,7 +3,8 @@ import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/ap
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { BubbleReplies, humanBubbleClass, LiveWorkingMarkOverride, MessageTimestamp } from "./ChatTimelineItems";
+import { AnsweredQuestions, cardQuestions } from "./BotQuestionCard";
+import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { ConversationActivity } from "../../types/conversation";
@@ -11,9 +12,9 @@ import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
 
-type InputAction = "accept" | "decline" | "cancel";
+export type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];
-type PropertyEntry = [string, Record<string, unknown>];
+export type PropertyEntry = [string, Record<string, unknown>];
 
 /** The form's own answer inputs; a task-list checkbox in the question's markdown is not one. */
 const ANSWER = "input[data-elicitation-answer]";
@@ -81,7 +82,6 @@ const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 tran
 
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const bubbles = useContext(BubbleReplies);
-	const face = useContext(LiveWorkingMarkOverride);
 	const response = activity.inputResponse;
 	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
 	const outcome = activity.status === "failed" ? "Question expired"
@@ -101,12 +101,15 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
+	if (bubbles && cardQuestions(activity, harness)) {
+		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? "This question was not answered." : outcome} />;
+	}
 	if (bubbles) {
 		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
 			? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
 			: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
 		return (
-			<section aria-label="Agent question history" className={cn("flex min-w-0 flex-col gap-2.5", face !== undefined && "ml-7")}>
+			<section aria-label="Agent question history" className="flex min-w-0 flex-col gap-2.5">
 				{asked.map((question, index) => {
 					const answers = showsAnswers ? givenAnswers(question.fields, content) : [];
 					return (
@@ -214,14 +217,14 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 }
 
 /** The fields the user gave an answer for. */
-function givenAnswers(properties: PropertyEntry[], content?: Record<string, unknown>): PropertyEntry[] {
+export function givenAnswers(properties: PropertyEntry[], content?: Record<string, unknown>): PropertyEntry[] {
 	return properties.filter(([name]) => {
 		const value = content?.[name];
 		return value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0);
 	});
 }
 
-function answerText(property: Record<string, unknown>, value: unknown): string {
+export function answerText(property: Record<string, unknown>, value: unknown): string {
 	const options = enumOptions(property);
 	function label(value: unknown): string {
 		if (typeof value === "boolean") return value ? "Yes" : "No";
@@ -881,7 +884,7 @@ function propertyLabel([name, property]: PropertyEntry): string {
 	return typeof property.title === "string" && property.title ? property.title : humanize(name);
 }
 
-function enumOptions(property: Record<string, unknown>): Array<{ value: string; label: string; description?: string }> {
+export function enumOptions(property: Record<string, unknown>): Array<{ value: string; label: string; description?: string }> {
 	const source = Array.isArray(property.oneOf)
 		? property.oneOf
 		: property.type === "array" && isRecord(property.items) && Array.isArray(property.items.anyOf)
@@ -915,7 +918,7 @@ const QUESTION_FIELD_SCHEMES: Array<{ pattern: RegExp; promptInTitle: boolean; h
 type QuestionForm = { groups: PropertyEntry[][]; promptInTitle: boolean };
 
 /** A question form shows one question, with its Other field, at a time. */
-function questionForm(properties: PropertyEntry[], harness?: string): QuestionForm | undefined {
+export function questionForm(properties: PropertyEntry[], harness?: string): QuestionForm | undefined {
 	for (const scheme of QUESTION_FIELD_SCHEMES) {
 		if (scheme.harness !== undefined && scheme.harness !== harness) continue;
 		const groups = questionGroups(properties, scheme.pattern);
@@ -925,7 +928,7 @@ function questionForm(properties: PropertyEntry[], harness?: string): QuestionFo
 }
 
 /** The prompt above a question: its description, else a single question's message, else its title. */
-function questionFormPrompt(form: QuestionForm, question: PropertyEntry, message?: string): string {
+export function questionFormPrompt(form: QuestionForm, question: PropertyEntry, message?: string): string {
 	return questionPrompt(question, form.groups.length === 1 && !form.promptInTitle ? message : undefined);
 }
 

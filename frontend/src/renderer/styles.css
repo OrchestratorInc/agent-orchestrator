@@ -4692,15 +4692,64 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: var(--color-raised);
 }
 
-/* In a chat drawn as bubbles each side's bubble is rounder. The agent's is
-   round at every corner; the user's has one tight corner, top right. */
+/* A bot's question in its chat: a card in the reply bubble's fill and line,
+   wider than a bubble so its options read as a list. */
+.chat-question-card {
+	width: min(100%, 560px);
+	border-radius: 16px;
+	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
+}
+
+:root[data-theme="light"] .chat-question-card {
+	background: var(--color-raised);
+}
+
+/* An option's letter tile, and the tick that takes its place once picked. */
+.chat-question-mark {
+	background: color-mix(in oklch, var(--foreground) 7%, transparent);
+	color: var(--muted-foreground);
+}
+
+.chat-question-mark-on {
+	background: var(--color-logo-accent);
+	color: var(--color-logo-accent-foreground);
+}
+
+/* In a chat drawn as bubbles both sides follow one corner rule: a bubble on its
+   own is round at every corner; bubbles in a row from the same side tighten the
+   corners where they meet, on that side's edge. */
 .chat-reply-bubble {
 	border-radius: 16px;
 }
 
 [data-bubble-turn] .cursor-chat-human-message,
 [data-orchestrator-v2-intro] .cursor-chat-human-message {
-	border-radius: 16px 4px 16px 16px;
+	border-radius: 16px;
+}
+
+/* Bubbles in a row sit 4px apart. The gap is the rows' own padding (with a
+   matching negative margin, so nothing moves), so the pointer passing from one
+   bubble to the next never leaves a row and the hover actions do not flicker. */
+[data-bubble-turn] [data-bubble-row],
+[data-bubble-turn] [data-bubble-user] {
+	padding-block: 2px;
+	margin-block: -2px;
+}
+
+/* Everything one side says in a row (bubbles, cards, a question) sits 4px
+   apart; the gap opens back to 10px where the other side takes over. A user
+   message carries 2px of its own padding above, so it takes 2px less. */
+[data-bubble-stack] {
+	row-gap: 4px;
+}
+
+[data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) {
+	margin-top: 6px;
+}
+
+[data-bubble-stack] > :not([data-bubble-user]) + [data-bubble-user] {
+	margin-top: 4px;
 }
 
 /* A table that stands as its own piece of a reply keeps only the gap between
@@ -4734,38 +4783,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 :root[data-theme="light"] .chat-agent-card:hover {
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
-}
-
-/* Under a message just sent, taking no room: "Delivered" comes in at once and
-   stays until the agent starts on it. */
-.chat-receipt-wait {
-	animation: chat-receipt-wait 120ms ease-out both;
-}
-
-@keyframes chat-receipt-wait {
-	from {
-		opacity: 0;
-		transform: translateY(-3px);
-	}
-}
-
-/* "Read" takes Delivered's place where it stands, holds, then goes. */
-.chat-receipt-read {
-	opacity: 0;
-	animation: chat-receipt-read 1.8s ease-out both;
-}
-
-@keyframes chat-receipt-read {
-	0% {
-		opacity: 0;
-	}
-	7%,
-	80% {
-		opacity: 1;
-	}
-	100% {
-		opacity: 0;
-	}
 }
 
 /* The typing bubble eases in from the bot's side, as one does in a phone's chat. */
@@ -4834,8 +4851,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-receipt-wait,
-	.chat-receipt-read,
 	.bot-typing-enter,
 	.bot-typing-dot {
 		animation: none;
@@ -5041,6 +5056,15 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: var(--color-chat-user-bubble);
 	border-color: transparent;
 	color: var(--color-chat-user-bubble-foreground);
+}
+
+/* Skills, files and mentions inside that bubble take its text colour, on a
+   faint tint of it: the chips' page colours do not read on the bubble's fill. */
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip]),
+:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip]),
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip]) {
+	background: color-mix(in oklch, currentColor 10%, transparent);
+	color: inherit;
 }
 
 :root[data-theme="light"] .cursor-chat-origin-message,

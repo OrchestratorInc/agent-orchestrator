@@ -150,7 +150,7 @@ describe("ElicitationHistory", () => {
 		expect(screen.queryByText("Answer unavailable")).not.toBeInTheDocument();
 	});
 
-	it("draws the question as the bot's bubble and the answer as the user's in a bubbles chat", () => {
+	it("draws a bot's answered question as one card with the pick ticked", () => {
 		const { container } = render(
 			<BubbleReplies.Provider value>
 				<ElicitationHistory harness="claude-code" activity={question({
@@ -161,32 +161,38 @@ describe("ElicitationHistory", () => {
 				})} />
 			</BubbleReplies.Provider>,
 		);
-		expect(container.querySelector("[data-history-question]")).toHaveClass("chat-reply-bubble");
-		expect(container.querySelector("[data-history-answer] .cursor-chat-human-message")).toHaveTextContent("Skip the review for now");
-		// Both bubbles copy on hover; the question also says when it was asked.
-		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
-		expect(container.querySelector("[data-bubble-copy] [aria-label^='Sent ']")).not.toBeNull();
-		expect(container.querySelector("[data-history-answer]")!.contains(screen.getByRole("button", { name: "Copy user message" }))).toBe(true);
+		expect(container.querySelectorAll("[data-testid=bot-question-answered]")).toHaveLength(1);
+		expect(container.querySelector("[data-history-question]")).toHaveTextContent("How should I proceed?");
+		expect(container.querySelector("[data-history-answer]")).toHaveTextContent("Skip the review for now");
 		expect(screen.queryByText("Fix origin")).not.toBeInTheDocument();
+		expect(container.querySelector(".cursor-chat-human-message")).toBeNull();
 	});
 
-	it("says a skipped question was skipped under its bubble, not in the user's bubble", () => {
+	it("keeps every pick and a written answer on the card", () => {
 		const { container } = render(
+			<BubbleReplies.Provider value>
+				<ElicitationHistory activity={question()} />
+			</BubbleReplies.Provider>,
+		);
+		expect([...container.querySelectorAll("[data-history-answer]")].map((row) => row.textContent)).toEqual([
+			"fix/login", "fix/settings", "Keep fix/settings until I check it.\nShow me the names first.",
+		]);
+	});
+
+	it("says on the card how a question ended without an answer", () => {
+		const { rerender } = render(
 			<BubbleReplies.Provider value>
 				<ElicitationHistory activity={question({ inputResponse: { action: "decline" } })} />
 			</BubbleReplies.Provider>,
 		);
-		expect(screen.getByText("Skipped")).toHaveClass("chat-reply-bubble");
-		expect(container.querySelector("[data-history-answer]")).toBeNull();
-	});
-
-	it("says a question that closed unanswered was not answered, in a bubble of the bot's", () => {
-		render(
+		expect(screen.getByText("Skipped")).toHaveAttribute("data-history-ending");
+		expect(document.querySelector("[data-history-answer]")).toBeNull();
+		rerender(
 			<BubbleReplies.Provider value>
 				<ElicitationHistory activity={question({ inputResponse: undefined })} />
 			</BubbleReplies.Provider>,
 		);
 		expect(screen.queryByText("Question closed")).toBeNull();
-		expect(screen.getByText("This question was not answered.")).toHaveClass("chat-reply-bubble");
+		expect(screen.getByText("This question was not answered.")).toHaveAttribute("data-history-ending");
 	});
 });

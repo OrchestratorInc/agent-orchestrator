@@ -188,14 +188,12 @@ import {
 	stepInProgress,
 	type TurnOutcomeLogin,
 	type TurnOutcomeRetryControl,
-	BubbleLeadReply,
 	TurnCommandRuns,
 	BotEraLook,
 	BubbleReplies,
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
-	UnstartedTurns,
 } from "./ChatTimelineItems";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { timeStampedMessageIds } from "./chatTimeStamps";
@@ -268,6 +266,7 @@ import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
+import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
 import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
@@ -2141,6 +2140,13 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
+	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
+	const bubbleChat = useContext(BubbleReplies);
+	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
+	const botQuestion = useMemo(
+		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput } : undefined),
+		[questionInChat, snapshot.harness, onResolveInput],
+	);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const composerSettings = useMemo(
 		() =>
@@ -2260,10 +2266,10 @@ function ChatWorkspaceContent({
 	);
 	const composerElicitation = useMemo(
 		() =>
-			stablePendingUserInput ? (
+			stablePendingUserInput && !questionInChat ? (
 				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
 			) : undefined,
-		[onResolveInput, snapshot.harness, stablePendingUserInput],
+		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const canSteerQueuedMessage =
 		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";
@@ -2783,6 +2789,7 @@ function ChatWorkspaceContent({
 							<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
+								<BotQuestion.Provider value={botQuestion}>
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
@@ -2856,6 +2863,7 @@ function ChatWorkspaceContent({
 									pendingTurnLabel={session?.cloud ? t(session.runtimeConnected ? "chat.startup.settingUpProject" : "chat.startup.startingSession") : undefined}
 									arriving={arrivingInChat}
 								/>
+								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
 							</ChatHostId.Provider>
@@ -4538,6 +4546,10 @@ export function Timeline({
 
 	const captureTranscriptSelection = useCallback((event?: Event) => {
 		if ((event?.target as Element | null)?.closest?.("[data-chat-selection-actions], [data-chat-annotation-marker]")) return;
+		// In a chat drawn as bubbles a right-click (or Control-click) opens the message's
+		// menu; the word macOS selects under it is not a quote to annotate. The release
+		// can land on the menu that just opened, so the selection says which chat it is.
+		if (event instanceof PointerEvent && (event.button !== 0 || event.ctrlKey) && window.getSelection()?.anchorNode?.parentElement?.closest("[data-bubble-turn]")) return;
 		if (event instanceof KeyboardEvent && !/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|Shift)$/i.test(event.key) &&
 			!((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")) return;
 		const selection = window.getSelection();
@@ -5722,8 +5734,6 @@ export function Timeline({
 	);
 	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
 	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems) : NO_TIME_STAMPS), [bubbleReplies, timelineItems]);
-	// What "Read" under a sent message waits on: its turn leaving this set.
-	const unstartedTurns = useMemo(() => new Set(snapshot.turns.filter((entry) => entry.state === "queued" || entry.agentPending).map((entry) => entry.id)), [snapshot.turns]);
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
@@ -6994,7 +7004,6 @@ export function Timeline({
 		<LiveStepChoices.Provider value={liveStepChoices}>
 		<FirstNewMessage.Provider value={firstNewMessageId}>
 		<TimeStampedMessages.Provider value={timeStamped}>
-		<UnstartedTurns.Provider value={unstartedTurns}>
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
@@ -7329,7 +7338,6 @@ export function Timeline({
 				</Button>
 			) : null}
 		</div>
-		</UnstartedTurns.Provider>
 		</TimeStampedMessages.Provider>
 		</FirstNewMessage.Provider>
 		</LiveStepChoices.Provider>
@@ -7669,7 +7677,7 @@ const TurnGroup = memo(function TurnGroup({
 	// So does a subagent team, which says who did the work and opens each of them.
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && ((isReplyRun(run) && !rendersNothing(run)) || isPendingQuestionRun(run))))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -7989,7 +7997,7 @@ const TurnGroup = memo(function TurnGroup({
 	// opened from it stays open. Once the turn settles they fold beneath "Worked for".
 	// A bubbles chat keeps the steps out of it: the live row names the one under way,
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
-	if (!outcome) body.push(...renderRunsWithCards(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || run.kind === "subagents") : workedRuns));
+	if (!outcome) body.push(...renderRunsWithCards(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run) || run.kind === "subagents") : workedRuns));
 	// Settled steers still carry the reports they delivered.
 	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
@@ -7997,24 +8005,16 @@ const TurnGroup = memo(function TurnGroup({
 	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
 	if (cardsLeft.length > 0) body.push(spawnCards(cardsLeft));
-	// A bubbles chat shows one face per response, beside its first bubble. It is picked
-	// from the replies drawn above, so the face always has a bubble to sit beside.
 	const commandRuns = !bubbleReplies ? [] : group.items.flatMap((item) => {
 		if (item.kind !== "activity" || item.activityKind !== "command" || (item.status !== "completed" && item.status !== "failed")) return [];
 		const command = (ranCommand(item.detail) ?? item.detail?.command)?.trim();
 		return command ? [{ command, failed: item.status === "failed" }] : [];
 	});
-	const leadReplyId = !bubbleReplies
-		? undefined
-		: [...workedRuns.filter(isReplyRun), ...(finalReply && finalRun ? [finalRun] : [])]
-			.map((run) => run.items[0])
-			.find((item) => item?.kind === "message" && item.text.trim() !== "")?.id;
 	return (
 		<TurnCommandRuns.Provider value={commandRuns}>
-		<BubbleLeadReply.Provider value={leadReplyId}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
 		    settles fades where it was rather than against some outer ancestor. */}
-		<div className="relative flex min-w-0 flex-col gap-2.5">
+		<div className="relative flex min-w-0 flex-col gap-2.5" data-bubble-stack={bubbleReplies ? "" : undefined}>
 			{body}
 			{/* The live row comes straight after the steps, so the step it names sits
 			    under the work it continues, and the plan reads below it. Once the turn
@@ -8086,7 +8086,6 @@ const TurnGroup = memo(function TurnGroup({
 				/>
 			) : null}
 		</div>
-		</BubbleLeadReply.Provider>
 		</TurnCommandRuns.Provider>
 	);
 });
@@ -8273,7 +8272,7 @@ const TimelineItem = memo(function TimelineItem({
 		return <ApprovalCard activity={item} onDecide={onDecide} busy={busy} />;
 	}
 	if (item.activityKind === "user_input") {
-		return item.status === "pending" ? null : <ElicitationHistory activity={item} harness={harness} />;
+		return item.status === "pending" ? <PendingBotQuestion activity={item} /> : <ElicitationHistory activity={item} harness={harness} />;
 	}
 	if (isCompaction(item)) {
 		return <CompactionMarker activity={item} />;
@@ -8338,6 +8337,13 @@ const isSilentProviderSwitch = (item: ConversationItem): boolean =>
  * so React keeps the node and its label morphs from "Switching…" to "Switched". The line
  * can arrive before its message does; it then takes the id of the echo still showing.
  */
+/** The pending question a bot's chat asks in the timeline (BotQuestion); any other stays in the dock. */
+function PendingBotQuestion({ activity }: { activity: ConversationActivity }) {
+	const question = useContext(BotQuestion);
+	if (question?.id !== activity.id) return null;
+	return <BotQuestionCard key={activity.id} activity={activity} harness={question.harness} onResolve={question.onResolve} />;
+}
+
 /**
  * One turn group's look. A bot's chat draws bubbles only in the bot's stretch.
  * The orchestrator's own chat (`look` set) draws that stretch as the bot's chat
@@ -9956,6 +9962,12 @@ function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelive
 			return row;
 		})
 		.sort((a, b) => a.sequence - b.sequence);
+}
+
+/** A question still waiting for an answer: a bubbles chat asks it as a card in the conversation. */
+function isPendingQuestionRun(run: TimelineRun): boolean {
+	const item = run.items[0];
+	return run.kind === "single" && item?.kind === "activity" && item.activityKind === "user_input" && item.status === "pending";
 }
 
 /** Mirrors the items `TimelineItem` draws nothing for, so they cannot fill an empty accordion. */

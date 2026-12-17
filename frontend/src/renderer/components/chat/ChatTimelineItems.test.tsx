@@ -98,16 +98,12 @@ describe("SteerMessage in a bubbles chat", () => {
 		activityKind: "system" as const, status: "completed" as const, summary: "go left", detail: { event: "steer" as const, text: "go left" }, createdAt,
 	});
 
-	it("shows no Steered mark: one just sent gets Delivered, one from history gets nothing", () => {
-		const fresh = render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+	it("shows no Steered mark and no Delivered or Read, just sent or not", () => {
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
 		expect(screen.getByText("go left")).toBeInTheDocument();
 		expect(screen.queryByText("Steered")).toBeNull();
-		expect(document.querySelector("[data-message-delivered]")).not.toBeNull();
-		fresh.unmount();
-
-		render(<BubbleReplies.Provider value><SteerMessage activity={steer("2026-01-01T00:00:00Z")} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
-		expect(screen.queryByText("Steered")).toBeNull();
-		expect(document.querySelector("[data-message-delivered]")).toBeNull();
+		expect(screen.queryByText("Delivered")).toBeNull();
+		expect(screen.queryByText("Read")).toBeNull();
 	});
 
 	it("keeps Steered in any other chat", () => {

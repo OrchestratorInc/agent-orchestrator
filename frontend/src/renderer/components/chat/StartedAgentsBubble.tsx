@@ -1,6 +1,6 @@
-import { Fragment, useContext, useMemo, useRef, type ReactNode } from "react";
+import { Fragment, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { BubbleLeadReply, LiveWorkingMarkOverride, MessageTimestamp } from "./ChatTimelineItems";
+import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 
@@ -26,8 +26,6 @@ export function StartedAgentsBubble({ sentence, names, createdAt, ...rest }: {
 	"data-testid"?: string;
 }) {
 	const { i18n } = useTranslation();
-	const face = useContext(LiveWorkingMarkOverride);
-	const leadReply = useContext(BubbleLeadReply);
 	const list = useMemo(() => {
 		const parts = new Intl.ListFormat(i18n.language, { style: "long", type: "conjunction" }).formatToParts(names.map((_, index) => String(index)));
 		return parts.map((part, index) => <Fragment key={index}>{part.type === "element" ? names[Number(part.value)] : part.value}</Fragment>);
@@ -35,7 +33,7 @@ export function StartedAgentsBubble({ sentence, names, createdAt, ...rest }: {
 	const [before, after = ""] = sentence(NAMES).split(NAMES);
 	// Copy takes the sentence as it reads, names and all.
 	const words = useRef<HTMLParagraphElement>(null);
-	const bubble = (
+	return (
 		<div className="group/started flex min-w-0 flex-1 items-center gap-1">
 			<p ref={words} className={REPLY_BUBBLE_CLASS} {...rest}>
 				{before}
@@ -48,13 +46,6 @@ export function StartedAgentsBubble({ sentence, names, createdAt, ...rest }: {
 				</div>
 				{createdAt ? <MessageTimestamp createdAt={createdAt} /> : null}
 			</div>
-		</div>
-	);
-	if (face === undefined) return bubble;
-	return (
-		<div className="flex items-start gap-2">
-			<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
-			{bubble}
 		</div>
 	);
 }
