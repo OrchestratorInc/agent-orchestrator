@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { appI18n } from "../i18n";
 import type { WorkspaceSummary } from "../types/workspace";
 
-const { captureRendererEventMock, cloudState, getMock, getSessionMock, hasTrustedApiBaseUrlMock, listProjectsMock, listStandaloneAgentsMock, listSessionArtifactsMock, listSessionsMock, listSharedProjectSessionsMock, listSharedProjectsMock, remoteGetMock } = vi.hoisted(
+const { captureRendererEventMock, cloudState, getMock, getProjectMock, getSessionMock, hasTrustedApiBaseUrlMock, listProjectsMock, listStandaloneAgentsMock, listSessionArtifactsMock, listSessionsMock, listSharedProjectSessionsMock, listSharedProjectsMock, remoteGetMock } = vi.hoisted(
 	() => ({
 		captureRendererEventMock: vi.fn().mockResolvedValue(undefined),
 		cloudState: { ready: false, org: undefined as { id: string } | undefined },
@@ -13,6 +13,7 @@ const { captureRendererEventMock, cloudState, getMock, getSessionMock, hasTruste
 		getSessionMock: vi.fn(),
 		hasTrustedApiBaseUrlMock: vi.fn(() => true),
 		listProjectsMock: vi.fn(),
+		getProjectMock: vi.fn(),
 		listStandaloneAgentsMock: vi.fn(),
 		listSessionArtifactsMock: vi.fn(),
 		listSessionsMock: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ GET: remoteGetMo
 vi.mock("./useCloudCp", () => ({
 	useCloudCp: () => ({
 		client: {
+			getProject: getProjectMock,
 			getSession: getSessionMock,
 			// The projects list and the standalone agents list are read apart.
 			listProjects: (orgId: string, query?: { standaloneAgents?: string }) =>
@@ -85,6 +87,7 @@ beforeEach(() => {
 	cloudState.ready = false;
 	cloudState.org = undefined;
 	listProjectsMock.mockReset();
+	getProjectMock.mockReset();
 	listStandaloneAgentsMock.mockReset().mockResolvedValue({ items: [], page: { hasMore: false } });
 	listSessionsMock.mockReset().mockResolvedValue({ items: [] });
 	listSessionArtifactsMock.mockReset();
@@ -1122,9 +1125,23 @@ describe("cloud projects made elsewhere", () => {
 		retainLinkedCloudProject(queryClient, "https://cp.example.com", "other-user", "org-1", cloudProject("cp-theirs", "theirs"));
 		retainLinkedCloudProject(queryClient, "https://cp.example.com", "guest-user", "org-1", cloudProject("cp-far", "page-two"));
 		await waitFor(() => expect(result.current.data?.some((workspace) => workspace.id === "cp-far")).toBe(true));
+		// Read again with the list, so what was saved since (its settings) shows.
+		getProjectMock.mockResolvedValue({ project: { ...cloudProject("cp-far", "page-two"), config: { defaultHarness: "codex" } } });
 		await queryClient.refetchQueries({ queryKey: cloudProjectsQueryKey });
-		const listed = queryClient.getQueryData<Array<{ id: string }>>([...cloudProjectsQueryKey, "https://cp.example.com", "org-1"]);
+		const key = [...cloudProjectsQueryKey, "https://cp.example.com", "org-1"];
+		const listed = queryClient.getQueryData<Array<{ id: string; config: unknown }>>(key);
 		expect(listed?.map((project) => project.id)).toEqual(["cp-1", "cp-far"]);
+		expect(listed?.[1]?.config).toEqual({ defaultHarness: "codex" });
+		expect(getProjectMock).toHaveBeenCalledWith("org-1", "cp-far");
+		expect(getProjectMock).not.toHaveBeenCalledWith("org-1", "cp-theirs");
+
+		// One that can't be read for a moment stays as it was; one gone leaves the list.
+		getProjectMock.mockRejectedValueOnce(new CloudCpError("unavailable", { status: 503 }));
+		await queryClient.refetchQueries({ queryKey: cloudProjectsQueryKey });
+		expect(queryClient.getQueryData<Array<{ id: string }>>(key)?.map((project) => project.id)).toEqual(["cp-1", "cp-far"]);
+		getProjectMock.mockRejectedValue(new CloudCpError("not found", { status: 404 }));
+		await queryClient.refetchQueries({ queryKey: cloudProjectsQueryKey });
+		expect(queryClient.getQueryData<Array<{ id: string }>>(key)?.map((project) => project.id)).toEqual(["cp-1"]);
 		forgetLinkedCloudProjects();
 	});
 

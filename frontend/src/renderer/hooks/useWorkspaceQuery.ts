@@ -697,6 +697,31 @@ export function retainLinkedCloudProject(queryClient: QueryClient, baseUrl: stri
 	seedCreatedStandaloneAgent(queryClient, baseUrl, orgId, project);
 }
 
+/**
+ * The projects opened by link that this read of the list left out, each read
+ * again so it carries what was saved since. One gone or no longer shared is
+ * forgotten; one that can't be read now keeps what was read before.
+ */
+async function readLinkedCloudProjects(client: CloudCpClient, key: string, orgId: string, fetched: readonly CloudCpProject[]): Promise<CloudCpProject[]> {
+	const retained = linkedCloudProjects.get(key);
+	if (!retained) return [];
+	const missing = [...retained.values()].filter((project) => !fetched.some((other) => other.id === project.id));
+	const read = await Promise.all(missing.map(async (project) => {
+		try {
+			const { project: fresh } = await client.getProject(orgId, project.id);
+			retained.set(fresh.id, fresh);
+			return fresh;
+		} catch (error) {
+			if (error instanceof CloudCpError && (error.status === 404 || error.status === 403)) {
+				retained.delete(project.id);
+				return undefined;
+			}
+			return project;
+		}
+	}));
+	return read.filter((project): project is CloudCpProject => project !== undefined);
+}
+
 /** Forgets the projects opened by link; tests start from none. */
 export function forgetLinkedCloudProjects(): void {
 	linkedCloudProjects.clear();
@@ -926,8 +951,7 @@ export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}
 			]);
 			const listed = new Set(projects.items.map((project) => project.id));
 			const fetched = [...projects.items, ...agents.items.filter((project) => !listed.has(project.id))];
-			const linked = [...(linkedCloudProjects.get(linkedKey(baseUrl, userId, orgId))?.values() ?? [])]
-				.filter((project) => !fetched.some((other) => other.id === project.id));
+			const linked = await readLinkedCloudProjects(client, linkedKey(baseUrl, userId, orgId), orgId, fetched);
 			// The control plane archives a removed project after answering, so it
 			// can still list one the user just removed.
 			return [...fetched, ...linked]
