@@ -40,46 +40,35 @@ describe("priceLine", () => {
 describe("suggestionCopy", () => {
 	const base = { snoozeDays: 7, t, mac: true };
 
-	it("words the worker card from what strains this Mac", () => {
+	// The worker card is the question and the price only: no reason line, from
+	// the strain or from the agent, whatever the suggestion carries.
+	it("words the worker card as the question alone", () => {
 		const copy = suggestionCopy(suggestion({ targetSessionIds: ["w1", "w2", "w3", "w4", "w5", "w6"], workers: 6, reason: { memoryUsedPct: 86, onBattery: true } }), base);
 		expect(copy).toEqual({
 			title: "Run these 6 workers in the cloud?",
-			reason: "This Mac is at 86% memory and on battery.",
+			reason: "",
 			price: "",
 			accept: "Run in cloud",
 			dismiss: "Run on this Mac",
 			snooze: "",
 		});
-		expect(suggestionCopy(suggestion({ reason: { onBattery: true } }), base).reason).toBe("This Mac is on battery.");
+		expect(suggestionCopy(suggestion({ reason: { onBattery: true } }), base).reason).toBe("");
 		expect(suggestionCopy(suggestion(), { ...base, snoozeDays: 0 }).snooze).toBe("");
 	});
 
-	it("leads with the agent's own reason", () => {
-		const copy = suggestionCopy(suggestion({ ruleId: "agent_requested", workers: 4, targetSessionIds: ["a", "b", "c", "d"], reason: { agentText: "Four heavy builds at once." } }), base);
-		expect(copy.reason).toBe("Four heavy builds at once.");
-		expect(copy.title).toBe("Run these 4 workers in the cloud?");
-	});
-
-	// The card stays one short line: what this Mac measured beats the agent's
-	// words, which usually repeat it; the agent's words end as a sentence.
-	it("prefers what this Mac measured over the agent's words", () => {
-		const agent = (reason: NonNullable<Parameters<typeof suggestion>[0]>["reason"]) => suggestion({ ruleId: "agent_requested", workers: 1, targetSessionIds: ["a"], subjectSessionId: undefined, reason });
-		expect(suggestionCopy(agent({ agentText: "Long test-heavy check while memory is at 86%", memoryUsedPct: 86, onBattery: true }), base).reason).toBe("This Mac is at 86% memory and on battery.");
-		expect(suggestionCopy(agent({ agentText: "  Long test run  " }), base).reason).toBe("Long test run.");
-		expect(suggestionCopy(agent({ agentText: "Long test run!" }), base).reason).toBe("Long test run!");
-	});
-
-	it("words one worker as it, not they, when nothing else explains the card", () => {
-		const copy = suggestionCopy(suggestion({ ruleId: "agent_requested", workers: 1, targetSessionIds: ["a"], subjectSessionId: undefined, reason: {} }), base);
-		expect(copy.title).toBe("Run this worker in the cloud?");
-		expect(copy.reason).toBe("In the cloud it keeps working when you close the lid.");
-		expect(suggestionCopy(suggestion({ ruleId: "agent_requested", workers: 2, targetSessionIds: ["a", "b"], subjectSessionId: undefined, reason: {} }), base).reason).toBe("In the cloud they keep working when you close the lid.");
+	it("asks the agent's question without its reason", () => {
+		const four = suggestionCopy(suggestion({ ruleId: "agent_requested", workers: 4, targetSessionIds: ["a", "b", "c", "d"], reason: { agentText: "Four heavy builds at once." } }), base);
+		expect(four.title).toBe("Run these 4 workers in the cloud?");
+		expect(four.reason).toBe("");
+		const one = suggestionCopy(suggestion({ ruleId: "agent_requested", workers: 1, targetSessionIds: ["a"], subjectSessionId: undefined, reason: { agentText: "Long syntax check", onBattery: true } }), base);
+		expect(one.title).toBe("Run this worker in the cloud?");
+		expect(one.reason).toBe("");
 	});
 
 	it("words a single task the agent asked to continue", () => {
 		const copy = suggestionCopy(suggestion({ ruleId: "agent_requested", subjectSessionId: "w1", targetSessionIds: ["w1"], workers: 1, reason: {} }), base);
 		expect(copy.title).toBe("Continue this task in the cloud?");
-		expect(copy.reason).toBe("In the cloud it keeps working when you close the lid.");
+		expect(copy.reason).toBe("");
 		expect(copy.accept).toBe("Continue in cloud");
 	});
 
@@ -101,10 +90,7 @@ describe("suggestionCopy", () => {
 	it("says this computer instead of this Mac off macOS", () => {
 		const other = { ...base, mac: false };
 		const copy = suggestionCopy(suggestion({ targetSessionIds: ["w1", "w2"], workers: 2, reason: { memoryUsedPct: 91 } }), other);
-		expect(copy.reason).toBe("This computer is at 91% memory.");
 		expect(copy.dismiss).toBe("Run on this computer");
-		expect(suggestionCopy(suggestion({ reason: { memoryUsedPct: 88, onBattery: true } }), other).reason).toMatch(/^This computer is at 88% memory and on battery\./);
-		expect(suggestionCopy(suggestion({ reason: { onBattery: true } }), other).reason).toMatch(/^This computer is on battery\./);
 		expect(suggestionCopy(suggestion({ ruleId: "parallel_sessions", surface: "session_list", subjectSessionId: undefined, targetSessionIds: ["a"], reason: { runningSessions: 5 } }), other).title).toBe("5 agents running on this computer");
 	});
 
