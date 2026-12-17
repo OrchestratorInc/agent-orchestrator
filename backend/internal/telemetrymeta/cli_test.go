@@ -88,6 +88,15 @@ func TestCLIActorTypeKeepsConservativeFallback(t *testing.T) {
 	}
 }
 
+func TestCLIActorTypeTreatsCloudOffloadAsUserByDefault(t *testing.T) {
+	// The cloud offload setting is the person's: they turn it on in their own terminal.
+	for _, commandPath := range []string{"ao cloud offload", "ao cloud offload on", "ao cloud offload off", "ao cloud offload status"} {
+		if got := CLIActorType("", commandPath); got != "user" {
+			t.Errorf("CLIActorType(%q) = %q, want user", commandPath, got)
+		}
+	}
+}
+
 func TestCLIActorTypeTreatsCloudAdviceAsAgentByDefault(t *testing.T) {
 	// Orchestrator agents run these (the orchestrator prompt), as they run ao report.
 	for _, commandPath := range []string{"ao cloud advise", "ao cloud suggest"} {

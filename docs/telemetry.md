@@ -317,9 +317,11 @@ Orchestrator.inc sends structured events in a few broad categories:
   creating an automation, connecting the mobile app, or installing an update succeeded
 - CLI and agent tool use: `ao.cli.invoked` sends the `ao` command path (only
   the words of `ao`'s own commands, never arguments; any other word is sent as
-  a hash), `actor_type` (`agent` or `user`) and `caller`: `session` for an
+  a hash), `actor_type` (`agent` or `user`), `caller`: `session` for an
   agent inside an Orchestrator session, `token` for a caller with an agent
-  token, `none` otherwise. `ao.mcp_tools.called` sends the name of the
+  token, `none` otherwise, and `host`, where the command ran: `local` (this
+  computer), `machine` (another of the account's machines, with `--host`) or
+  `cloud` (Orchestrator Cloud, with `--host cloud`). `ao.mcp_tools.called` sends the name of the
   Orchestrator tool an agent called through `ao mcp` (`other` for a name that
   is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
   `caller`, never the tool's arguments or result. Each is sent at most once per
@@ -2587,6 +2589,24 @@ No session or request ids, paths, repository names, or the text an agent gave
 as its reason are sent. A sign-in started from a suggestion carries `source`
 `cloud_suggestion` on `ao.renderer.cloud_signed_in`.
 
+## Cloud offload
+
+"Let my orchestrators use Orchestrator Cloud when this computer is busy"
+(Settings, General, Cloud, or `ao cloud offload`) lets an orchestrator start
+cloud workers itself. The daemon sends:
+
+- `ao.orchestrators.cloud_offload_changed` when a change to the setting is
+  saved: `enabled` (boolean), `max_cloud_workers` (1 to 10) and `source`, where
+  it was changed: `app`, `cli` or `other`.
+- `ao.orchestrators.cloud_offload_unavailable` when `ao cloud advise` says an
+  orchestrator may not offload now, with only `reason`: `not_enabled`,
+  `signed_out`, `no_plan`, `at_limit` or `cloud_unavailable`. It is sent at
+  most once per installation per UTC day for each reason.
+
+No session, project, organization or repository is sent, and nothing about the
+plan beyond those reasons. Work an orchestrator moves to the cloud shows as
+`ao.cli.invoked` with `actor_type` `agent` and `host` `cloud`.
+
 ## In-app nudges
 
 When your organization's control plane turns them on, the desktop app may show
@@ -2835,6 +2855,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
+| (new) | `ao.orchestrators.cloud_offload_changed`, `ao.orchestrators.cloud_offload_unavailable` (see "Cloud offload") |
 
 
 ## Questions or corrections

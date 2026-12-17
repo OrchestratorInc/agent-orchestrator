@@ -134,7 +134,7 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 		"`\"recommend\": true`",
 		"ao cloud suggest --reason",
 		"the human decides",
-		"Never move sessions to the cloud yourself",
+		"never move sessions to the cloud yourself",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)
@@ -160,6 +160,59 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 	// has no advise to ask.
 	if bot := botOrchestratorRole(); strings.Contains(bot, "ao cloud advise") {
 		t.Fatal("bot orchestrator prompt carries the cloud suggestion section")
+	}
+}
+
+// The cloud offload setting never changes an orchestrator's instructions:
+// one section covers both answers, and advise's live offload block picks
+// between them. A live chat therefore follows a change at its next advise,
+// with no restart (a resumed provider session may keep its old prompt).
+func TestBuildSystemPrompt_OrchestratorCloudSectionFollowsAdviseOffload(t *testing.T) {
+	sections := map[bool]string{}
+	for _, tc := range []struct {
+		v2    bool
+		owner string
+	}{{false, "this project's"}, {true, "your"}} {
+		got := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, V2: tc.v2, Project: promptProject{ID: "mer", Name: "Mercury"}})
+		start := strings.Index(got, "## Orchestrator Cloud")
+		if start < 0 {
+			t.Fatalf("v2=%v: no Orchestrator Cloud section:\n%s", tc.v2, got)
+		}
+		section := got[start:]
+		if next := strings.Index(section[3:], "\n## "); next >= 0 {
+			section = section[:next+3]
+		}
+		for _, want := range []string{
+			// Reads the setting live, every time.
+			"an `offload` block: `canOffload`, a `reason` when it is false, and `workersLeft`",
+			"Go by the latest advise, never by an earlier answer or by what you did before.",
+			"If advise fails or has no `offload` block, treat `canOffload` as false.",
+			// Allowed: offload within the limit and plan, then clean up and report.
+			"When `offload.canOffload` is true, the human lets you run workers in Orchestrator Cloud yourself:",
+			"Keep quick tasks local. Never start more cloud workers than `workersLeft`, and run advise again before each further offload.",
+			"`ao project ls --host cloud`",
+			"`ao task start \"<clear worker task>\" --worker --host cloud --project <cloud-project-id> --wait`",
+			"push them to a branch first, and tell the cloud worker in its task to start from that branch",
+			"`ao session kill <session-id> --host cloud`",
+			"run the task locally instead and tell the human in one line why",
+			"Tell the human about each offload in one line",
+			"Do not run `ao cloud suggest` for work you offload yourself.",
+			// Not allowed: today's suggestion flow when the person has not opted in.
+			"When `offload.canOffload` is false, never move sessions to the cloud yourself, and run the work on this computer:",
+			"If the `reason` is `not_enabled`, the human has not turned cloud offload on. Only when advise returns `\"recommend\": true`, also run `ao cloud suggest",
+			"Never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it.",
+			"offload is on but not possible now. When you would have offloaded the task, tell the human in one line why it stays on this computer.",
+			"Never change the cloud offload setting: it is the human's choice.",
+			"leaves " + tc.owner + " local sessions.",
+		} {
+			if !strings.Contains(section, want) {
+				t.Fatalf("v2=%v: cloud section missing %q:\n%s", tc.v2, want, section)
+			}
+		}
+		sections[tc.v2] = strings.Replace(section, "leaves "+tc.owner+" local sessions.", "leaves OWNER local sessions.", 1)
+	}
+	if sections[false] != sections[true] {
+		t.Fatalf("V1 and V2 orchestrators got different cloud instructions:\nV1:\n%s\nV2:\n%s", sections[false], sections[true])
 	}
 }
 

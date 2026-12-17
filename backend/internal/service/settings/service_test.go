@@ -383,3 +383,85 @@ func TestSetArchiveOnMergeTellsTheObserverOnlyWhenTurnedOn(t *testing.T) {
 		t.Fatalf("observer calls = %d, want 1 (on only)", turnedOn)
 	}
 }
+
+type cloudOffloadStore struct {
+	hibernationSettingsStore
+	value  CloudOffload
+	writes int
+}
+
+func (s *cloudOffloadStore) GetAppSettings(context.Context) (Snapshot, error) {
+	return Snapshot{CloudOffload: s.value}, nil
+}
+
+func (s *cloudOffloadStore) SetCloudOffload(_ context.Context, enabled bool, maxWorkers int, _ time.Time) error {
+	s.value = CloudOffload{Enabled: enabled, MaxWorkers: maxWorkers}
+	s.writes++
+	return nil
+}
+
+// Turning offload on or raising the limit spends the person's cloud plan, so
+// only the person may do it; an agent may only turn it off or lower the limit.
+func TestCloudOffloadOnlyThePersonTurnsItOnOrRaisesTheLimit(t *testing.T) {
+	ctx := context.Background()
+	on, off := true, false
+	one, three := 1, 3
+	for _, tc := range []struct {
+		name    string
+		from    CloudOffload
+		change  CloudOffloadChange
+		want    CloudOffload
+		refused bool
+	}{
+		{"agent turns it on", CloudOffload{MaxWorkers: 2}, CloudOffloadChange{Enabled: &on, FromAgent: true}, CloudOffload{MaxWorkers: 2}, true},
+		{"agent raises the limit while off", CloudOffload{MaxWorkers: 2}, CloudOffloadChange{MaxWorkers: &three, FromAgent: true}, CloudOffload{MaxWorkers: 2}, true},
+		{"agent raises the limit while on", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{Enabled: &on, MaxWorkers: &three, FromAgent: true}, CloudOffload{Enabled: true, MaxWorkers: 2}, true},
+		{"agent turns it on and lowers the limit", CloudOffload{MaxWorkers: 2}, CloudOffloadChange{Enabled: &on, MaxWorkers: &one, FromAgent: true}, CloudOffload{MaxWorkers: 2}, true},
+		{"agent turns it off", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{Enabled: &off, FromAgent: true}, CloudOffload{MaxWorkers: 2}, false},
+		{"agent lowers the limit", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{Enabled: &on, MaxWorkers: &one, FromAgent: true}, CloudOffload{Enabled: true, MaxWorkers: 1}, false},
+		{"person turns it on", CloudOffload{MaxWorkers: 2}, CloudOffloadChange{Enabled: &on}, CloudOffload{Enabled: true, MaxWorkers: 2}, false},
+		{"person raises the limit", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{MaxWorkers: &three}, CloudOffload{Enabled: true, MaxWorkers: 3}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &cloudOffloadStore{value: tc.from}
+			svc := New(store, nil, Offering{}, nil)
+			var told []string
+			svc.SetCloudOffloadObserver(func(_ context.Context, _ CloudOffload, source string) { told = append(told, source) })
+			tc.change.Source = CloudOffloadSourceCLI
+			snapshot, err := svc.SetCloudOffload(ctx, tc.change)
+			if tc.refused {
+				var apiErr *apierr.Error
+				if !errors.As(err, &apiErr) || apiErr.Code != "CLOUD_OFFLOAD_REQUIRES_USER" || store.writes != 0 || len(told) != 0 {
+					t.Fatalf("err=%v writes=%d told=%v, want a refusal that saves nothing", err, store.writes, told)
+				}
+			} else if err != nil || snapshot.CloudOffload != tc.want || len(told) != 1 || told[0] != CloudOffloadSourceCLI {
+				t.Fatalf("snapshot=%+v err=%v told=%v, want %+v reported once from the CLI", snapshot.CloudOffload, err, told, tc.want)
+			}
+			if store.value != tc.want {
+				t.Fatalf("stored %+v, want %+v", store.value, tc.want)
+			}
+		})
+	}
+}
+
+func TestCloudOffloadRejectsALimitOutOfRangeAndAnEmptyChange(t *testing.T) {
+	ctx := context.Background()
+	store := &cloudOffloadStore{value: CloudOffload{MaxWorkers: DefaultCloudOffloadMaxWorkers}}
+	svc := New(store, nil, Offering{}, nil)
+	zero, eleven := 0, MaxCloudOffloadWorkers+1
+	for _, change := range []CloudOffloadChange{{}, {MaxWorkers: &zero}, {MaxWorkers: &eleven}} {
+		var apiErr *apierr.Error
+		if _, err := svc.SetCloudOffload(ctx, change); !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindInvalid {
+			t.Fatalf("change %+v: err = %v, want a validation error", change, err)
+		}
+	}
+	if store.writes != 0 {
+		t.Fatalf("writes = %d, want none", store.writes)
+	}
+	on := true
+	svc.SetCloudOffloadObserver(func(context.Context, CloudOffload, string) { t.Fatal("an unchanged setting was reported") })
+	store.value.Enabled = true
+	if _, err := svc.SetCloudOffload(ctx, CloudOffloadChange{Enabled: &on, FromAgent: true}); err != nil || store.writes != 0 {
+		t.Fatalf("turning on what is already on: err=%v writes=%d", err, store.writes)
+	}
+}

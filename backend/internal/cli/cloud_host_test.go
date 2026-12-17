@@ -849,6 +849,35 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 	}
 }
 
+func TestCloudSessionKillEndsTheCloudSession(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
+		if r.Method != http.MethodDelete || path != "/orgs/org_team/sessions/s1" {
+			return false
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"session":{"id":"s1","desiredState":"deleted"}}`)
+		return true
+	}
+	out, err := f.run(t, "session", "kill", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "session s1 killed")
+	out, err = f.run(t, "session", "kill", "s1", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, `"sessionId": "s1"`, `"cleanupPending": true`)
+	if got := f.find(http.MethodDelete, "/orgs/org_team/sessions/s1"); len(got) != 2 {
+		t.Fatalf("deletes = %d, want 2", len(got))
+	}
+	if _, err := f.run(t, "session", "kill", "gone"); err == nil {
+		t.Fatal("killing an unknown cloud session succeeded")
+	}
+}
+
 func TestCloudRetriesOnceWithAFreshSignIn(t *testing.T) {
 	f := newCloudFake(t)
 	f.reject401 = 1

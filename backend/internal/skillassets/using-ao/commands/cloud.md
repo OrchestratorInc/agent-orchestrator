@@ -31,3 +31,29 @@ The card appears in your chat once your turn ends, so start the workers, call
 `suggest`, then finish your turn. Ask once: after a dismissal, carry on locally.
 A worker the user moves continues in Orchestrator Cloud and leaves your local
 sessions.
+
+## Offload, when the user turned it on
+
+When the user turns on "Let my orchestrators use Orchestrator Cloud when this
+computer is busy", an orchestrator may start workers in Orchestrator Cloud
+itself. `advise` adds an `offload` block either way:
+
+- `canOffload`: you may start a cloud worker now. When it is false, `reason`
+  says why: `not_enabled`, `signed_out`, `no_plan`, `at_limit` or
+  `cloud_unavailable`.
+- `workersLeft`: how many more cloud workers you may start now, within the
+  user's limit (`maxCloudWorkers`) and their plan (`planWorkersLeft`).
+- `runningCloudWorkers`: the account's cloud workers that have not ended,
+  including ones the plan does not bill, such as on the account's own Coder
+  (the user's own, in a one-person account).
+
+Start one with `ao task start "<task>" --worker --host cloud --project <cloud-project-id> --wait`,
+follow it with `ao session get <id> --host cloud`, and end it with
+`ao session kill <id> --host cloud` once its work is done. While cloud offload
+is on, that start checks the limit and the plan again, one start at a time on
+this computer: at the limit it starts nothing and is refused (exit 5), and the
+task should run on this computer instead.
+
+`ao cloud offload status` shows the setting. Only the user turns it on or
+raises the limit (`ao cloud offload on --max N`); from inside a session both
+are refused (exit 5). `ao cloud offload off` works from anywhere.

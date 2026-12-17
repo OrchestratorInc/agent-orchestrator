@@ -19,7 +19,8 @@ import { CloudSuggestionChatCard } from "../CloudSuggestionCard";
 import { CloudSuggestionLidRow } from "../CloudSuggestionLidRow";
 import { CloudSuggestionSessionBanner } from "../CloudSuggestionSessionBanner";
 import { CloudSuggestionSidebarBanner } from "../CloudSuggestionSidebarBanner";
-import { CloudSuggestionsSettingRow } from "../CloudSuggestionsSettingRow";
+import { CloudBusySettingRows } from "../CloudBusySettingRows";
+import { apiClient } from "../../../lib/api-client";
 import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../../../lib/cloud-suggestions/store";
 import { config } from "../../../lib/cloud-suggestions/__tests__/fixtures";
 import type { CloudSuggestion, SignalSnapshot } from "../../../lib/cloud-suggestions/types";
@@ -67,13 +68,14 @@ describe("orchestrator chat card", () => {
 		expect(screen.queryByTestId("cloud-suggestion-card")).not.toBeInTheDocument();
 	});
 
-	it("shows the plan, the reason from the signals, the free hour and two choices", () => {
+	it("shows the plan, the free hour and two choices", () => {
 		show(planCard);
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
 		const card = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(card).toHaveAttribute("data-cloud-suggestion", "plan_workers_strain");
 		expect(within(card).getByText("Run these 6 workers in the cloud?")).toBeInTheDocument();
-		expect(within(card).getByText("This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		// The question and the price only: no reason line.
+		expect(within(card).queryByText(/memory|battery|close the lid/)).not.toBeInTheDocument();
 		expect(within(card).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter, $20 a month");
 		expect(within(card).getByRole("button", { name: "Run in cloud" })).toBeEnabled();
 		expect(within(card).getByRole("button", { name: "Run on this Mac" })).toBeEnabled();
@@ -198,7 +200,7 @@ describe("orchestrator in the terminal", () => {
 		const banner = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(banner).toHaveAttribute("data-cloud-suggestion", "plan_workers_strain");
 		expect(within(banner).getByText("Run these 6 workers in the cloud?")).toBeInTheDocument();
-		expect(within(banner).getByText("This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(banner).queryByText(/memory|battery|close the lid/)).not.toBeInTheDocument();
 		expect(within(banner).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter, $20 a month");
 		// The same two buttons as the chat card.
 		expect(within(banner).getAllByRole("button").map((button) => button.textContent)).toEqual(["Run on this Mac", "Run in cloud"]);
@@ -214,12 +216,12 @@ describe("orchestrator in the terminal", () => {
 		expect(capture).not.toHaveBeenCalled();
 	});
 
-	it("shows an agent's own request, in its words", () => {
+	it("shows an agent's own request as the question alone", () => {
 		show({ ...planCard, ruleId: "agent_requested", requestId: "r1", reason: { agentText: "Six heavy builds." } });
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="o1" terminal />, fleet());
 		const banner = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(banner).toHaveAttribute("data-cloud-suggestion", "agent_requested");
-		expect(within(banner).getByText("Six heavy builds. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(banner).queryByText(/Six heavy builds/)).not.toBeInTheDocument();
 		expect(outcome).toHaveBeenCalledWith("r1", "shown");
 	});
 
@@ -259,13 +261,20 @@ describe("lid-closed row", () => {
 	});
 });
 
-describe("settings switch", () => {
+// A daemon without cloud offload: the choice is nothing or a suggestion.
+function settingsWithoutOffload() {
+	vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { defaultSessionMode: "chat", chatHarnesses: [] }, error: undefined, response: new Response() } as never);
+}
+
+describe("busy-computer choice", () => {
 	it("turns suggestions off and remembers it", async () => {
-		renderWithApp(<CloudSuggestionsSettingRow />);
-		const toggle = screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this Mac is busy" });
-		expect(toggle).toBeChecked();
-		await userEvent.click(toggle);
-		expect(toggle).not.toBeChecked();
+		settingsWithoutOffload();
+		renderWithApp(<CloudBusySettingRows />);
+		const menu = screen.getByRole("button", { name: "When this Mac is busy" });
+		expect(menu).toHaveTextContent("Suggest the cloud");
+		await userEvent.click(menu);
+		await userEvent.click(screen.getByRole("menuitem", { name: "Do nothing" }));
+		expect(menu).toHaveTextContent("Do nothing");
 		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).toBe("false");
 	});
 });
@@ -274,16 +283,17 @@ describe("off macOS", () => {
 	it("says this computer, not this Mac", () => {
 		platform.mac = false;
 		show(planCard);
+		settingsWithoutOffload();
 		renderWithApp(
 			<>
 				<CloudSuggestionChatCard sessionId="o1" />
-				<CloudSuggestionsSettingRow />
+				<CloudBusySettingRows />
 			</>,
 		);
 		const card = screen.getByRole("region", { name: "Cloud suggestion" });
-		expect(within(card).getByText("This computer is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(card).getByText("Run these 6 workers in the cloud?")).toBeInTheDocument();
 		expect(within(card).getByRole("button", { name: "Run on this computer" })).toBeEnabled();
-		expect(screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).toBeChecked();
+		expect(screen.getByRole("button", { name: "When this computer is busy" })).toHaveTextContent("Suggest the cloud");
 		expect(document.body.textContent).not.toMatch(/this Mac/);
 	});
 

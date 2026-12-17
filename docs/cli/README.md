@@ -644,7 +644,7 @@ its traffic.
 `--host cloud` runs a command on Orchestrator Cloud with the account `ao
 login` signed in to, in the organization the desktop app opens, or with the
 API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
-`ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
+`ao session ls|get|history|wait|kill` (and `get --transcript`), `ao send` (not
 `--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
 ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
 `share`, `unshare` and `shares` need `ao login` (an API key is refused) and
@@ -712,7 +712,7 @@ the report. Re-running skips rows that already exist.
 | `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a bot's session) adds `parentSessionId=$AO_SESSION_ID`. |
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
-| `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`              |
+| `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`; with `--host cloud`, Orchestrator Cloud's `DELETE /orgs/{org}/sessions/{id}` |
 | `ao session restore <id>`           | `POST /api/v1/sessions/{id}/restore`           |
 | `ao session exit-agent <id>`        | `POST /api/v1/sessions/{id}/exit-agent`        |
 | `ao session resume-agent <id>`      | `POST /api/v1/sessions/{id}/resume-agent`      |
@@ -745,7 +745,9 @@ the report. Re-running skips rows that already exist.
 | `ao artifact shares [<session>]`    | `GET /api/v1/share-links`, then Orchestrator Cloud's `GET /me/artifact-shares` and each link's grants |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
-| `ao cloud advise [--workers N]`     | `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability |
+| `ao cloud advise [--workers N]`     | `GET /api/v1/settings`, then `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability. While cloud offload is on, its `offload` block also reads Orchestrator Cloud's `/billing` (one call, at most 15 s) with the `ao login` sign-in |
+| `ao cloud offload on/off/status [--max N]` | `GET /api/v1/settings`, `PATCH /api/v1/settings/cloud-offload`; turning it on or raising `--max` from inside an agent session is refused (exit `5`) |
+| `ao task start --worker --host cloud` (inside an agent session, cloud offload on) | Under the machine-wide `cloud-offload.lock` in the data dir: `GET /billing`, then `POST /sessions` only if the account's live cloud workers (every one, billed to the plan or not) are under `maxCloudWorkers` and the plan has room; a control plane that does not report that count refuses as `cloud_unavailable`; otherwise refused (exit `5`) and nothing is created |
 | `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
 | `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |

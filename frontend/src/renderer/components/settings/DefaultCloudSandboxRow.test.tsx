@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
+import { apiClient } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { CloudBusySettingRows } from "../cloud-suggestions/CloudBusySettingRows";
+import { resetCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { DefaultCloudSandboxRow, DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
 
 const mocks = vi.hoisted(() => ({
@@ -114,19 +117,19 @@ describe("DefaultCloudSandboxRow", () => {
 			renderRow(DefaultCloudSandboxSection);
 			expect(screen.queryByRole("heading", { name: "Cloud" })).not.toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Default cloud sandbox" })).not.toBeInTheDocument();
-			expect(screen.queryByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "When this computer is busy" })).not.toBeInTheDocument();
 		});
 
 		it.each([
 			["the org has no cloud sandbox", () => { Object.assign(mocks.offering, { providers: [], offersProviderChoice: false }); }],
 			["the org runs on a single provider", () => { Object.assign(mocks.offering, { providers: ["coder"], offersProviderChoice: false }); }],
 			["the user is not signed in to an org", () => { mocks.offering.org = undefined; }],
-		])("keeps only the cloud suggestions switch when %s", (_case, arrange) => {
+		])("keeps only the busy-computer choice when %s", (_case, arrange) => {
 			arrange();
 			renderRow(DefaultCloudSandboxSection);
 			expect(screen.getByRole("heading", { name: "Cloud" })).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Default cloud sandbox" })).not.toBeInTheDocument();
-			expect(screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).toBeChecked();
+			expect(screen.getByRole("button", { name: "When this computer is busy" })).toHaveTextContent("Suggest the cloud");
 		});
 	});
 
@@ -232,3 +235,71 @@ describe("DefaultCloudSandboxRow", () => {
 	});
 });
 
+
+describe("CloudBusySettingRows", () => {
+	const settingsWith = (cloudOffload?: { enabled: boolean; maxCloudWorkers: number }) => ({ defaultSessionMode: "chat", chatHarnesses: [], cloudOffload });
+	let patch: ReturnType<typeof vi.fn>;
+
+	function renderBusy(cloudOffload?: { enabled: boolean; maxCloudWorkers: number }) {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: settingsWith(cloudOffload), error: undefined, response: new Response() } as never);
+		patch = vi.fn().mockResolvedValue({ data: settingsWith(cloudOffload), error: undefined, response: new Response() });
+		vi.spyOn(apiClient, "PATCH").mockImplementation(patch as never);
+		renderRow(CloudBusySettingRows);
+	}
+
+	async function choose(current: string, next: string) {
+		const menu = await screen.findByRole("button", { name: "When this computer is busy" });
+		await waitFor(() => expect(menu).toHaveTextContent(current));
+		await userEvent.click(menu);
+		await userEvent.click(screen.getByRole("menuitem", { name: next }));
+	}
+
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		vi.restoreAllMocks();
+		window.localStorage.clear();
+		resetCloudSuggestionsStore();
+	});
+
+	// One choice replaces the two overlapping switches (suggest, and let orchestrators move work).
+	it("offers only nothing or a suggestion on a daemon that predates cloud offload", async () => {
+		renderBusy(undefined);
+		await waitFor(() => expect(apiClient.GET).toHaveBeenCalled());
+		const menu = screen.getByRole("button", { name: "When this computer is busy" });
+		expect(menu).toHaveTextContent("Suggest the cloud");
+		await userEvent.click(menu);
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Do nothing", "Suggest the cloud"]);
+	});
+
+	it("moves work to the cloud from the same choice, and asks the limit only then", async () => {
+		renderBusy({ enabled: false, maxCloudWorkers: 2 });
+		expect(screen.queryByRole("button", { name: "Cloud workers at once" })).not.toBeInTheDocument();
+		await choose("Suggest the cloud", "Move work to the cloud");
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { enabled: true, source: "app" } }));
+		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).not.toBe("false");
+	});
+
+	it("does nothing: turns cloud offload and suggestions off together", async () => {
+		renderBusy({ enabled: true, maxCloudWorkers: 3 });
+		expect(await screen.findByRole("button", { name: "Cloud workers at once" })).toHaveTextContent("3");
+		await choose("Move work to the cloud", "Do nothing");
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { enabled: false, source: "app" } }));
+		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).toBe("false");
+	});
+
+	it("suggests without moving: turns cloud offload off and keeps suggestions on", async () => {
+		renderBusy({ enabled: true, maxCloudWorkers: 3 });
+		await choose("Move work to the cloud", "Suggest the cloud");
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { enabled: false, source: "app" } }));
+		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).not.toBe("false");
+	});
+
+	it("saves a new cloud worker limit", async () => {
+		renderBusy({ enabled: true, maxCloudWorkers: 2 });
+		const limit = await screen.findByRole("button", { name: "Cloud workers at once" });
+		expect(limit).toHaveTextContent("2");
+		await userEvent.click(limit);
+		await userEvent.click(screen.getByRole("menuitem", { name: "4" }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { maxCloudWorkers: 4, source: "app" } }));
+	});
+});

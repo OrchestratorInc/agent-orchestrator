@@ -26,15 +26,16 @@ import (
 const maxGatedBodyBytes = 16 << 20
 
 var grantOpenRoutes = map[string]bool{
-	"GET /healthz":                             true,
-	"GET /readyz":                              true,
-	"POST /internal/telemetry/cli-invoked":     true,
-	"POST /internal/telemetry/cli-usage-error": true,
-	"POST /internal/telemetry/mcp-tool-called": true,
-	"GET /api/v1/access/whoami":                true,
-	"GET /api/v1/access/actions":               true,
-	"GET /api/v1/access/actions/{actionId}":    true,
-	"POST /api/v1/access/check":                true,
+	"GET /healthz":                                       true,
+	"GET /readyz":                                        true,
+	"POST /internal/telemetry/cli-invoked":               true,
+	"POST /internal/telemetry/cli-usage-error":           true,
+	"POST /internal/telemetry/mcp-tool-called":           true,
+	"POST /internal/telemetry/cloud-offload-unavailable": true,
+	"GET /api/v1/access/whoami":                          true,
+	"GET /api/v1/access/actions":                         true,
+	"GET /api/v1/access/actions/{actionId}":              true,
+	"POST /api/v1/access/check":                          true,
 }
 
 func routePath(r *http.Request) string {

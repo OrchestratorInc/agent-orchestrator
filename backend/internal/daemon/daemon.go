@@ -1170,6 +1170,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
 	sessMgr.SetOrchestratorMode(settingsSvc.OrchestratorMode)
+	// Orchestrator instructions do not depend on this setting: advise reads it live, so a change needs no restart.
+	settingsSvc.SetCloudOffloadObserver(func(_ context.Context, value settingssvc.CloudOffload, source string) {
+		emitCloudOffloadChanged(telemetrySink, value, source)
+	})
 	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
 		go func() {
 			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)

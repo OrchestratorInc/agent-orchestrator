@@ -233,6 +233,8 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		out, err = c.cloudHistory(ctx, parts[1], query)
 	case method == http.MethodGet && session && len(parts) >= 4 && parts[2] == "artifact-files":
 		return c.cloudArtifactFile(ctx, parts[1], strings.Join(parts[3:], "/"))
+	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "kill":
+		out, err = c.cloudKill(ctx, parts[1])
 	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "send":
 		var req sendAPIRequest
 		if err = json.Unmarshal(payload, &req); err == nil {
@@ -340,6 +342,18 @@ func (s cloudSessionWire) dto(org string) sessionDTO {
 		dto.ProvisionState = "provisioning"
 	}
 	return dto
+}
+
+func (c *commandContext) cloudKill(ctx context.Context, id string) (killSessionResponse, error) {
+	var res struct {
+		Session struct {
+			ID string `json:"id"`
+		} `json:"session"`
+	}
+	if err := c.cloudCall(ctx, http.MethodDelete, "/sessions/"+url.PathEscape(id), nil, "", &res); err != nil {
+		return killSessionResponse{}, err
+	}
+	return killSessionResponse{SessionID: cmp.Or(res.Session.ID, id), CleanupPending: true}, nil
 }
 
 func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (sessionListResponse, error) {
@@ -900,6 +914,14 @@ func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any
 		if harness, err = c.cloudHarness(ctx, ""); err != nil {
 			return nil, err
 		}
+	}
+	// --host clears AO_SESSION_ID before the command runs; fromSession keeps the caller.
+	if c.fromSession != "" {
+		release, err := c.holdCloudOffloadSlot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	name := []rune(oneLine(req.Brief))
 	name = name[:min(len(name), 100)]
