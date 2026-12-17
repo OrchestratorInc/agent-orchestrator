@@ -246,6 +246,7 @@ export interface paths {
         delete: operations["removeAgentAccount"];
         options?: never;
         head?: never;
+        /** @description Renames the account and, when color is given, sets its color ("" clears it). 409 AGENT_ACCOUNT_COLOR_TAKEN when another account of the same agent already uses the color. */
         patch: operations["renameAgentAccount"];
         trace?: never;
     };
@@ -1295,7 +1296,7 @@ export interface paths {
         /** @description Every repository the project's sessions check out, its main one first, as one list. Empty for a project with no repository. */
         get: operations["listProjectRepositories"];
         put?: never;
-        /** @description Add one repository the organization's GitHub App grants. The first repository a project without one gains becomes its main repository (the project is laid out as a workspace from then on); later ones are additional repositories. Every repository must be granted through the same GitHub App installation as the main one (422 repository_installation_mismatch). Repositories decide what every session checks out, so only the owner of a private orchestrator or an organization owner or admin may add one (403 admin_required). A repository already in the project is refused with 409 repository_already_added; one past the limit with 422 validation_error; one the organization does not grant with 404. Sessions already running keep their checkouts. */
+        /** @description Add one repository the organization's GitHub App grants. The first repository a project without one gains becomes its main repository (the project is laid out as a workspace from then on); later ones are additional repositories. A repository may be granted through any of the GitHub App's installations, not only the main one's. Repositories decide what every session checks out, so only the owner of a private orchestrator or an organization owner or admin may add one (403 admin_required). A repository already in the project is refused with 409 repository_already_added; one past the limit with 422 validation_error; one the organization does not grant with 404. Sessions already running keep their checkouts. */
         post: operations["addProjectRepository"];
         delete?: never;
         options?: never;
@@ -3029,7 +3030,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Set the model, reasoning effort, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream. */
+        /** @description Set the model, reasoning effort, Fast mode, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream. */
         put: operations["sessionSetChatSettings"];
         post?: never;
         delete?: never;
@@ -3339,6 +3340,27 @@ export interface paths {
         put?: never;
         /** @description Answer an approval prompt. Allowed for the same people who may stop its turn (see cancelTurn); anyone else gets 403. */
         post: operations["decideChatApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/inputs/{requestId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answer a question the agent asked (chat.input_requested): Claude's AskUserQuestion or another ACP elicitation, or Codex's request_user_input. accept carries the answers as content, keyed by the requested schema's properties; decline and cancel carry none. Allowed for the same people who may stop its turn (see cancelTurn). 409 once it is answered differently or its turn has ended. */
+        post: operations["resolveChatInput"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4110,7 +4132,8 @@ export interface paths {
         get?: never;
         put?: never;
         /** @description Records uploaded versions and deletions for the worker's own session
-         *     in one transaction and appends an artifact.changed event. Each
+         *     in one transaction and appends an artifact.changed event, marked
+         *     agent: true with the paths new to the session as added. Each
          *     version must exist with the given size and SHA-256
          *     (artifact_version_missing or artifact_version_mismatch otherwise).
          *     Requires `worker:connect`.
@@ -4137,8 +4160,9 @@ export interface paths {
          *     registered. A path with no committed file registers nothing and is
          *     absent from the result, so the caller asks again once the worker's sync
          *     has committed it. Registering a file again changes nothing; a newly
-         *     registered file appends an artifact.changed event and moves its
-         *     updatedAt. Requires `worker:connect`.
+         *     registered file appends an artifact.changed event (agent: true, the
+         *     newly registered paths as added) and moves its updatedAt. Requires
+         *     `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
         delete?: never;
@@ -4745,75 +4769,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/cloud/v1/orgs/{orgId}/billing/seats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description The organization's collaborator seats: how many it pays for, and who holds or asked for one. A seat lets someone a session or project was shared with (a guest, not a member of the organization) do what an editor share allows (send messages, take the composer, approve tool calls, wake the session, write in its terminal) without a plan of their own. A seat carries no usage credits: their work runs on this organization's plan, as it always did. The organization's owners and admins; 404 SEATS_DISABLED where the server does not sell seats and the organization has no seat subscription still billing (one that does stays listed so it can be reduced or cancelled). */
-        get: operations["listBillingSeats"];
-        put?: never;
-        /** @description Gives a guest of the organization a seat, by userId or by email (for someone added to a team by email who has no AO account yet). An unused paid seat is used first (one paid for this period that would not renew is renewed, at no charge). Otherwise one more seat is bought on the organization's seat subscription: charged at once for the rest of the billing period, and the seat is given only once that charge succeeds. A seat is bought only when the call carries confirmPurchase: true, which a client sends after showing the price and asking the caller (when purchased - assigned is 0). Without it, a call that would buy answers 409 SEAT_PURCHASE_UNCONFIRMED and charges nothing, so a stale count never buys unasked. Without a seat subscription yet, the answer carries checkoutUrl, a Stripe Checkout page for the first seat, and the seat is pending_payment until it is paid. 402 PLAN_REQUIRED when the organization has no active plan (seats extend a plan), 409 SEAT_NOT_NEEDED for a member of the organization, 409 SEAT_ALREADY_ASSIGNED, 409 SEAT_CHECKOUT_OPEN while the first seat's Checkout is still open, 402 SEAT_PAYMENT_FAILED when the card was refused, 404 SEATS_DISABLED while seats are not sold to the organization. The organization's owners and admins. */
-        post: operations["assignBillingSeat"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/billing/seats/{seatId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** @description Takes a seat back (or declines a request). The seat no longer covers the person: they can still watch what was shared with them, and write there only if something else covers them (a plan of their own; see SeatAssignment.redundant). The paid seat stays with the organization until the end of the billing period and can be given to someone else; reduce the seat count (setBillingSeatQuantity) to stop paying for it. The organization's owners and admins. */
-        delete: operations["releaseBillingSeat"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/billing/seats/quantity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** @description Sets how many seats the organization pays for from the next renewal. More seats than are paid for this period are charged at once for the rest of it. Fewer seats take effect at the next renewal: the seats already paid for stay usable until then (SeatSummary.purchased keeps the paid count and SeatSummary.renewing shows the lower one), with no refund, and raising the count back within the paid count is free. 409 SEATS_IN_USE when fewer than the seats given out (release seats first). 0 cancels the seat subscription at the end of the period. The organization's owners and admins. */
-        put: operations["setBillingSeatQuantity"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cloud/v1/orgs/{orgId}/billing/seats/request": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description A guest of the organization asks its owners and admins for a seat. It shows in their seat list as requested until they give one or decline it. Asking again is a no-op. 404 when nothing of the organization is shared with the caller, 409 SEAT_NOT_NEEDED when they need none. */
-        post: operations["requestBillingSeat"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/cloud/v1/orgs/{orgId}/notifications": {
         parameters: {
             query?: never;
@@ -5305,108 +5260,6 @@ export interface components {
                 lastSessionAt?: string;
             };
             credits?: components["schemas"]["CreditSummary"];
-            seats?: components["schemas"]["SeatSummary"];
-        };
-        /** @description Collaborator seats: what lets a guest of the organization (someone a session or project was shared with who is not a member) use an editor share without a plan of their own. */
-        SeatSummary: {
-            /** @description The organization's seats can be managed: the server sells and enforces them for it, or seats were withdrawn while its seat subscription still bills (then canBuy is false, and the seats can only be taken back or lowered). */
-            enabled: boolean;
-            /** @description One seat's price per interval, in the currency's smallest unit. Absent when it could not be read. */
-            unitAmount?: number;
-            currency?: string;
-            /** @enum {string} */
-            interval?: "month" | "year";
-            /** @description Seats paid for this billing period: how many can be given now. After a decrease it keeps the paid count until renewsAt. */
-            purchased: number;
-            /** @description Seats the next renewal bills, when fewer than purchased (a decrease takes effect then); absent otherwise. */
-            renewing?: number;
-            /** @description Seats given to someone (active or pending payment). */
-            assigned: number;
-            /** @description Stripe's status for the seat subscription; absent before the first seat. */
-            subscriptionStatus?: string;
-            /**
-             * Format: date-time
-             * @description When the seat subscription next bills.
-             */
-            renewsAt?: string;
-            /**
-             * Format: date-time
-             * @description When a seat subscription set to cancel ends (it follows the plan's cancellation).
-             */
-            cancelAt?: string;
-            /** @description The organization may buy seats now (seats are sold, it has an active plan and the caller may manage billing). False while seats are withdrawn: an existing seat subscription can then only be reduced or cancelled. */
-            canBuy: boolean;
-            /**
-             * Format: date-time
-             * @description While in the future, guests keep editing without a seat until then; absent once seats apply.
-             */
-            enforcedFrom?: string;
-        };
-        SeatAssignment: {
-            /** Format: uuid */
-            id: string;
-            /**
-             * Format: uuid
-             * @description Absent for a seat given to an email without an AO account yet.
-             */
-            userId?: string;
-            /** @description Email address, returned in lowercase. */
-            email?: string;
-            name?: string;
-            /**
-             * @description requested is a guest's request no seat was given for yet.
-             * @enum {string}
-             */
-            status: "requested" | "pending_payment" | "active";
-            /** @description The person has their own plan now, so the seat does nothing until that plan ends. */
-            redundant: boolean;
-            /** @description Something of the organization is shared with the person to edit; false for a seat that covers nothing now. */
-            hasAccess?: boolean;
-            /** Format: date-time */
-            createdAt: string;
-        };
-        SeatList: {
-            seats: components["schemas"]["SeatSummary"];
-            items: components["schemas"]["SeatAssignment"][];
-        };
-        /** @description Who gets the seat (exactly one of userId and email), and whether the caller agreed to buy one. */
-        SeatAssignInput: {
-            /** Format: uuid */
-            userId: string;
-            confirmPurchase?: components["schemas"]["SeatConfirmPurchase"];
-        } | {
-            email: string;
-            confirmPurchase?: components["schemas"]["SeatConfirmPurchase"];
-        };
-        /** @description The caller was shown the seat's price and agreed to buy one. Without it, a call that would buy a seat (no paid seat is free when the server gives it) answers 409 SEAT_PURCHASE_UNCONFIRMED and charges nothing. */
-        SeatConfirmPurchase: boolean;
-        SeatAssignResult: {
-            seat: components["schemas"]["SeatAssignment"];
-            /** @description The Stripe Checkout page that pays for the first seat; the seat is pending_payment until it is paid. */
-            checkoutUrl?: string;
-        };
-        SeatQuantityInput: {
-            quantity: number;
-        };
-        /** @description ErrorEnvelope.details of 402 SEAT_REQUIRED: the session's organization needs the caller to have a seat, or a plan of their own, to do this. They can still watch. */
-        SeatRequiredDetails: {
-            /** Format: uuid */
-            orgId?: string;
-            orgName?: string;
-            /** @description The caller already asked this organization for a seat. */
-            requested?: boolean;
-        };
-        /** @description Whether the caller can use an editor share of this organization. */
-        SharedProjectSeat: {
-            /** @description The caller needs a seat or their own plan to edit here; they can still watch. */
-            required: boolean;
-            /**
-             * @description own_plan when the caller's own plan covers it, seat when the organization gave them one, not_needed when this organization needs no seats (or seats do not apply yet), none otherwise.
-             * @enum {string}
-             */
-            coveredBy: "own_plan" | "seat" | "not_needed" | "none";
-            /** @description The caller asked this organization for a seat and has not been given one yet. */
-            requested?: boolean;
         };
         /** @description The account's usage credits, when the control plane meters them (offering.features lists credits). One credit is one session-hour; amounts are in credit-minutes (60 per credit). */
         CreditSummary: {
@@ -6038,7 +5891,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. seats when the control plane sells collaborator seats and enforces them (the seat operations under Billing, BillingSummary.seats, SharedProject.seat, SessionViewer.seatRequired and 402 SEAT_REQUIRED); without it those operations answer 404 SEATS_DISABLED and a client shows no seats, except for an organization whose seat subscription still bills, which keeps seats listed (canBuy false) so it can be reduced or cancelled. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -6535,7 +6388,7 @@ export interface components {
          * @enum {string}
          */
         ProjectLayout: "workspace";
-        /** @description The project's additional repositories, beside its main repository (repositoryUrl). Every session clones each into its own folder beside the main checkout, named after the repository, and checks it out on the session branch, on every sandbox provider. Each must be a github.com repository granted to the organization's GitHub App through the same installation as the main one; none may repeat the main repository or share a folder name with another. Replaces the legacy coder.extraRepos, which is still read when repos is absent. A repository whose name starts with a dot is refused. Only organization owners and admins may set it. */
+        /** @description The project's additional repositories, beside its main repository (repositoryUrl). Every session clones each into its own folder beside the main checkout, named after the repository, and checks it out on the session branch, on every sandbox provider. Each must be a github.com repository granted to the organization's GitHub App, through any of its installations (it need not be the main one's, and may belong to another GitHub account or organization); none may repeat the main repository or share a folder name with another. Git fetch and push, pull request creation and claiming, and pull request status work for a repository from another installation; gh in AO Cloud sessions reaches only the main repository's installation for now. Replaces the legacy coder.extraRepos, which is still read when repos is absent. A repository whose name starts with a dot is refused. Only organization owners and admins may set it. */
         ProjectAdditionalRepositories: components["schemas"]["ProjectRepository"][];
         ProjectRepository: {
             /**
@@ -7340,7 +7193,6 @@ export interface components {
              * @enum {string}
              */
             source?: "link" | "direct" | "team";
-            seat?: components["schemas"]["SharedProjectSeat"];
         };
         SharedProjectEnvelope: {
             shared: components["schemas"]["SharedProject"];
@@ -7817,6 +7669,8 @@ export interface components {
             model?: string;
             /** @enum {string} */
             reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Run the turn on the model's faster tier (Claude Code's Fast mode). Send it only for a model whose ChatModel.supportsFast is true; a control plane that predates it refuses the field. Omitted or false, the owner's turn runs at standard speed. Like the model, everyone else's turn runs with the owner's choice (SessionChatSettings), whatever they send. */
+            fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -7850,6 +7704,18 @@ export interface components {
         ChatApprovalDecisionInput: {
             decisionId: string;
         };
+        /** @description The answer to a chat.input_requested event, whose payload carries requestId, turnId, mode (form or url), message, and for a form the requested JSON schema (schema), for a url the url to open. Only accept carries content (a form's answers; URL consent sends none). Its chat.input_resolved event carries requestId, turnId, action and the accepted content. */
+        ChatInputResolveInput: {
+            /** @constant */
+            action: "accept";
+            /** @description The answers by the schema's property names. */
+            content?: {
+                [key: string]: unknown;
+            };
+        } | {
+            /** @enum {string} */
+            action: "decline" | "cancel";
+        };
         ChatModel: {
             id: string;
             displayName: string;
@@ -7863,6 +7729,8 @@ export interface components {
             providerId?: string;
             /** @description On a session's own list, a model its worker added only so the session keeps its own selection. The account's provider did not list it, so it is not kept as the account's. */
             sessionOnly?: boolean;
+            /** @description The model has a faster tier a turn can ask for with fastMode (Claude Code's Fast mode). Absent when it has none, or from an older worker. */
+            supportsFast?: boolean;
         };
         ChatSkill: {
             name: string;
@@ -9955,8 +9823,6 @@ export interface components {
              * @enum {string}
              */
             role: "member" | "editor" | "viewer";
-            /** @description The person's share lets them edit, but the organization needs them to have a seat (or their own plan) first, so role is viewer until they do. Absent or false otherwise. */
-            seatRequired?: boolean;
         };
         /** @description Ephemeral state of a shared session, sent as session.live frames on a live=1 event stream. Never part of the event log. */
         SessionLiveState: {
@@ -9972,8 +9838,6 @@ export interface components {
              * @description The user this stream is authenticated as. Clients compare against it rather than an identity they remember.
              */
             you: string;
-            /** @description The reader needs a seat (or their own plan) to write in this session; they can watch. Absent or false otherwise. */
-            youSeatRequired?: boolean;
             /** @description Whether the person reading this stream may take the composer lease from its holder (composerTakeOver). */
             canTakeOver: boolean;
             /** @description Everyone with the session open right now, once each, in the order they joined. */
@@ -10037,6 +9901,8 @@ export interface components {
             modelConnectionId?: string | null;
             /** @enum {string} */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description Turns run on the model's faster tier (Claude Code's Fast mode), where the model offers one (ChatModel.supportsFast). Send it only when true: a control plane that predates it refuses the field. */
+            fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -10118,6 +9984,18 @@ export interface components {
                 origin?: string;
                 /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With origin automation, the session of the agent that sent the message: the orchestrator relaying to its worker, or the worker reporting to its orchestrator. Absent for any other sender.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name when the message was sent. */
+                senderDisplayName?: string;
                 /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
                 displayText?: string;
                 /** @description The message continues the turn a Stop interrupted (ChatMessageInput.continuation). A client shows it as a Continued marker rather than as the person's words. */
@@ -10425,6 +10303,18 @@ export interface components {
                 origin?: string;
                 /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                /**
+                 * Format: uuid
+                 * @description With queuedTurnId and origin automation, the session of the agent whose message it is (the orchestrator, or a reporting worker), as on its chat.user_message.
+                 */
+                senderSessionId?: string;
+                /**
+                 * Format: uuid
+                 * @description With senderSessionId, that session's project.
+                 */
+                senderProjectId?: string;
+                /** @description With senderSessionId, that session's name. */
+                senderDisplayName?: string;
                 automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
@@ -10729,7 +10619,60 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"];
+        /** @description The agent asked the person a question in its turn (see resolveChatInput). The turn waits for the answer. */
+        ChatInputRequestedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.input_requested";
+            payload: {
+                /**
+                 * Format: uuid
+                 * @description The question's id, as resolveChatInput takes it.
+                 */
+                requestId: string;
+                /** Format: uuid */
+                turnId: string;
+                /** @enum {string} */
+                mode: "form" | "url";
+                message?: string;
+                /** @description With mode form, the requested JSON schema. */
+                schema?: {
+                    [key: string]: unknown;
+                };
+                /** @description With mode url, the https URL to open. */
+                url?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A question was answered, declined or cancelled: by a person, or as cancel by the worker once it stopped waiting. */
+        ChatInputResolvedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.input_resolved";
+            payload: {
+                /**
+                 * Format: uuid
+                 * @description The question's id, as resolveChatInput takes it.
+                 */
+                requestId: string;
+                /** Format: uuid */
+                turnId: string;
+                /** @enum {string} */
+                action: "accept" | "decline" | "cancel";
+                /** @description With accept on a form, the answers given. */
+                content?: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -10876,6 +10819,7 @@ export interface components {
             agent: components["schemas"]["CloudAgentHarness"];
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
@@ -10943,7 +10887,13 @@ export interface components {
         };
         RenameAgentAccountInput: {
             name: string;
+            color?: components["schemas"]["CloudAgentAccountColor"];
         };
+        /**
+         * @description The account's color, unique among the agent's accounts; empty when it has none. A control plane that predates account colors omits it.
+         * @enum {string}
+         */
+        CloudAgentAccountColor: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink";
         SessionAgentAccount: {
             agent: components["schemas"]["CloudAgentHarness"];
             /**
@@ -16489,15 +16439,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description PLAN_REQUIRED, FREE_CLOUD_USED or CREDITS_REQUIRED when the session's organization cannot run it, or SEAT_REQUIRED when the caller is a guest whose editor share needs a seat from the organization, or a plan of their own (details: SeatRequiredDetails). SEAT_REQUIRED answers every write in the session the same way (steer, cancel, composer, approvals, resume, terminal with wake, startup retry); reading stays open. */
-            402: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
             /** @description SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. CONTINUATION_UNAVAILABLE: continuation was asked for but the session has no stopped turn to continue; send a new instruction instead. */
             409: {
                 headers: {
@@ -17847,6 +17788,35 @@ export interface operations {
         };
         responses: {
             /** @description Approval decision accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveChatInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatInputResolveInput"];
+            };
+        };
+        responses: {
+            /** @description The answer was recorded; chat.input_resolved follows on the session's events. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -20231,126 +20201,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    listBillingSeats: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The seats. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SeatList"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    assignBillingSeat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SeatAssignInput"];
-            };
-        };
-        responses: {
-            /** @description The seat, and the Checkout page to open when the first seat must be paid there. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SeatAssignResult"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    releaseBillingSeat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-                seatId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Released. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    setBillingSeatQuantity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SeatQuantityInput"];
-            };
-        };
-        responses: {
-            /** @description The seats now. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SeatSummary"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    requestBillingSeat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                orgId: components["parameters"]["OrgId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Asked. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             default: components["responses"]["Error"];
         };

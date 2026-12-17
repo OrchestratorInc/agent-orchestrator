@@ -27,6 +27,8 @@ const fake = vi.hoisted(() => {
 		readsUntilTunnel: 0,
 		passwordsIssued: 0,
 		linked: false,
+		// The account the token was issued to, as AccountTokenOwner.
+		owner: "",
 		// Status reads left while the daemon downloads its own cloudflared.
 		downloadReads: 0,
 	};
@@ -44,6 +46,8 @@ const fake = vi.hoisted(() => {
 		const ready = daemon.enabled && daemon.tunnelHost !== "";
 		return {
 			enabled: daemon.enabled,
+			accountLinked: daemon.linked,
+			...(daemon.linked && daemon.owner ? { accountOwner: daemon.owner } : {}),
 			loopbackOnly: false,
 			noPublicTunnel: daemon.noPublicTunnel,
 			useTailscale: daemon.useTailscale,
@@ -117,6 +121,7 @@ const fake = vi.hoisted(() => {
 					return { error: { error: { code: "forbidden", message: "connection password required" } } };
 				}
 				daemon.linked = true;
+				daemon.owner = init?.headers?.["X-AO-Account-ID"] ?? "";
 				return { data: { hostId: HOST_ID, token: TOKEN, hostKey: "k".repeat(43) } };
 			}
 			default:
@@ -215,7 +220,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers();
 	cloudBridge().request = originalCloudRequest;
-	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, downloadReads: 0 });
+	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, owner: "", downloadReads: 0 });
 	fake.cloud.hosts.clear();
 	fake.cloud.failPut = false;
 	fake.cloud.failCloudSessions = false;
@@ -225,6 +230,35 @@ afterEach(() => {
 	fake.log.length = 0;
 	fake.tokenRequests.length = 0;
 	fake.computerName = "Dhruv’s Mac mini";
+});
+
+it("is off while another account holds this computer, and turning it on moves it back to this account", async () => {
+	// Signed in to another account, linked there, then signed back in here:
+	// this account still lists the computer, under a token it refuses.
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", linked: true, owner: "user_other", tunnelHost: fake.FIXED });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
+	renderAccess();
+	const access = await readySwitch();
+	expect(access).toHaveAttribute("aria-checked", "false");
+	expect(screen.getByRole("status")).toHaveTextContent("Another Orchestrator account holds this computer, so your devices see it offline.");
+
+	fireEvent.click(access);
+	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "true"));
+	expect(fake.tokenRequests).toEqual([{ authorization: "Bearer pw-1", account: "user_01JAO" }]);
+	expect(fake.daemon.owner).toBe("user_01JAO");
+	// Linked again under the same listing: nothing was removed first, and the connector was asked to move.
+	expect(fake.log).toContain(`cloud PUT ${fake.HOST_ID}`);
+	expect(fake.log).not.toContain(`cloud DELETE ${fake.HOST_ID}`);
+	expect(fake.log).toContain("/api/v1/mobile/remote-access");
+	expect(screen.getByRole("status")).toHaveTextContent("Reachable from anywhere as Dhruv’s Mac mini.");
+});
+
+it("is on while this account holds this computer", async () => {
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", linked: true, owner: "user_01JAO", tunnelHost: fake.FIXED });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
+	renderAccess();
+	const access = await readySwitch();
+	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "true"));
 });
 
 it("shows the same Use Tailscale switch, and turning it on keeps access from your devices on", async () => {

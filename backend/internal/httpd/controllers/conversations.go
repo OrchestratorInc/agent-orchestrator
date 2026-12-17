@@ -185,6 +185,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in/finish", c.finishMCPSignIn)
 	r.Post("/sessions/{sessionId}/conversation/mcp/enabled", c.setMCPServerEnabled)
 	r.Post("/sessions/{sessionId}/provider-switch", c.switchProvider)
+	r.Post("/sessions/{sessionId}/conversation/fresh-session", c.freshSession)
 	r.Get("/sessions/{sessionId}/history", c.sessionHistory)
 	r.Post("/sessions/{sessionId}/renders", c.publishRender)
 	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
@@ -1684,9 +1685,15 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		// Deliberately not a silent recovery: the client must offer the user a
 		// choice rather than have AO invent a fresh conversation.
+		message := "the stored provider conversation could not be resumed"
+		if errors.Is(err, ports.ErrAgentAuthRequired) {
+			message = "the agent is not signed in, so the stored provider conversation could not be resumed"
+		}
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_FAILED", message, nil)
+
+	case errors.Is(err, ports.ErrAgentAuthRequired):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
-			"CHAT_RESUME_FAILED",
-			"the stored provider conversation could not be resumed", nil)
+			"CHAT_AUTH_REQUIRED", "the agent is installed but not authenticated", nil)
 
 	default:
 		if fallbackCode != "" {
@@ -1782,6 +1789,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			Plan:            turnPlanPayload(turn.Plan),
 			RolledBack:      turn.RolledBackAt != nil,
 			SwitchTo:        queuedSwitchTarget(turn),
+			ResetContext:    turn.State == domain.TurnStateQueued && chatsvc.QueuedSwitchResetsContext(turn.ProviderSwitchJSON),
 		})
 	}
 

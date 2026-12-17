@@ -1,4 +1,3 @@
-import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { XtermJsWebView, type XtermWebViewHandle } from "@fressh/react-native-xtermjs-webview";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
@@ -130,6 +129,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const authRef = useRef<{ cols: number; rows: number } | null>(null);
 
 	const [status, setStatus] = useState<MuxStatus>("connecting");
+	// Read by a send: one the composer runs after its field settles outlives the render it came from.
+	const liveStatus = useRef(status);
 	// One notice at a time, the newest winning: an inline row on iOS, a snackbar
 	// on Android (see TerminalNotice).
 	const [notice, setNotice] = useState<TerminalNoticeMessage | null>(null);
@@ -191,7 +192,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		projectId,
 		xtermRef,
 		events: {
-			onStatus: setStatus,
+			onStatus: (next) => { liveStatus.current = next; setStatus(next); },
 			onExited: (code) => {
 				if (!switchingRef.current) showNotice(terminalExitedCopy(code), code === 0 ? "info" : "error");
 				setNotFound(true);
@@ -478,11 +479,11 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	// The reroute is announced in a notice rather than done silently, and the
 	// text stays in the field on any failure we did NOT handle, so nothing typed
 	// is ever lost.
-	const sendPrompt = useCallback(async () => {
-		const text = msg.trim();
+	const sendPrompt = useCallback(async (draft: string) => {
+		const text = draft.trim();
 		if (!text) return;
 		if (routeForSend(sendTarget) === "terminal") {
-			if (muxRef.current && status === "open") {
+			if (muxRef.current && liveStatus.current === "open") {
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
 				haptics.success();
 				// No notice: the composer's toggle already shows the route.
@@ -503,7 +504,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			const failure = e instanceof ApiError ? e : null;
 			// Only reroute onto a mux we actually hold open — otherwise the write is
 			// a no-op and we would clear the field having sent nothing.
-			if (routeForSend(sendTarget, failure) === "terminal" && muxRef.current && status === "open") {
+			if (routeForSend(sendTarget, failure) === "terminal" && muxRef.current && liveStatus.current === "open") {
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
 				haptics.success();
 				setMsg("");
@@ -517,7 +518,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		} finally {
 			setSending(false);
 		}
-	}, [msg, sendTarget, activeConfig, id, terminalHandleId, projectId, status, showNotice]);
+	}, [sendTarget, activeConfig, id, terminalHandleId, projectId, showNotice]);
 
 	// Push-to-talk dictation, captured on the PHONE rather than by the harness.
 	//
@@ -897,7 +898,6 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		<View style={[styles.screen, rootPad > 0 && { paddingBottom: rootPad }]}>
 			{headerItems}
 			<TerminalNotice notice={notice} onDismiss={clearNotice} />
-			{shellOnly ? null : <LocalSessionApprovals sessionId={sessionId} />}
 			{interfaceTransitionNotice ? (
 				// Not a transient notice: it waits for the user to acknowledge it, and
 				// it can carry a recovery action, so it is a row on both platforms.

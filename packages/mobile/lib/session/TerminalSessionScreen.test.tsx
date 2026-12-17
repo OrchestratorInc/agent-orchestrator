@@ -32,7 +32,7 @@ const fixtures = vi.hoisted(() => {
 		sessions: [] as Record<string, unknown>[],
 		interfaceSwitch: interfaceSwitch(),
 		freshInterfaceSwitch: interfaceSwitch,
-		mux: undefined as { handlers: Handlers } | undefined,
+		mux: undefined as { handlers: Handlers; sendInput: ReturnType<typeof vi.fn> } | undefined,
 		xterm: { injectJavaScript: vi.fn(), write: vi.fn(), resize: vi.fn() },
 		navigation: { setOptions: vi.fn() },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
@@ -84,7 +84,6 @@ vi.mock("@fressh/react-native-xtermjs-webview", async () => {
 	return { XtermJsWebView: (props: object) => React.createElement("XtermJsWebView", props) };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
-vi.mock("../approvals/LocalSessionApprovals", () => ({ LocalSessionApprovals: () => null }));
 vi.mock("../api", () => ({
 	ApiError: class ApiError extends Error {},
 	getPreview: fixtures.getPreview,
@@ -475,4 +474,18 @@ describe("opening and leaving the terminal", () => {
 		await mount();
 		expect(find(InterfaceSwitchCard as never)).toHaveLength(0);
 	});
+});
+
+// The composer waits for the field to settle before it calls the send it took at the tap.
+it("keeps the text for a terminal that closed while the field settled", async () => {
+	await mount();
+	await act(async () => fixtures.mux!.handlers.onStatus("open"));
+	const composer = () => find("Composer")[0].props as { onChangeText(text: string): void; onTargetChange(target: string): void; onSend(text: string): Promise<void>; value: string };
+	await act(async () => composer().onTargetChange("terminal"));
+	await act(async () => composer().onChangeText("ls"));
+	const send = composer().onSend;
+	await act(async () => fixtures.mux!.handlers.onStatus("closed"));
+	await act(async () => send("ls"));
+	expect(fixtures.mux!.sendInput).not.toHaveBeenCalled();
+	expect(composer().value).toBe("ls");
 });
