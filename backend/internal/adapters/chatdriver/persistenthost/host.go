@@ -47,7 +47,7 @@ const (
 	detachedLimit = 30 * time.Minute
 )
 
-var detachedCheckInterval = 5 * time.Second
+var detachedCheckInterval = 30 * time.Second
 
 // Protocol selects the provider-wire behavior owned by the host.
 type Protocol string
@@ -1116,6 +1116,15 @@ func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, int
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+		h.mu.Lock()
+		attached := h.client != nil
+		if attached {
+			detachedSince = time.Now()
+		}
+		h.mu.Unlock()
+		if attached {
+			continue
 		}
 		d, err := readDescriptor(dataDir, sessionID)
 		lost := errors.Is(err, os.ErrNotExist) || err == nil && d.Token != h.token
