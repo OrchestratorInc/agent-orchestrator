@@ -54,6 +54,20 @@ describe("BotSessionList", () => {
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
 	});
 
+	it("lists five sessions, then Show more for the rest and Show less to hide them", async () => {
+		show(Array.from({ length: 7 }, (_, index) => session({ id: `w${index}`, title: `Task ${index}` })));
+		expect(screen.getAllByRole("button", { name: /^Task / })).toHaveLength(5);
+		await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+		expect(screen.getAllByRole("button", { name: /^Task / })).toHaveLength(7);
+		await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+		expect(screen.getAllByRole("button", { name: /^Task / })).toHaveLength(5);
+	});
+
+	it("has no Show more with five sessions or fewer", () => {
+		show(Array.from({ length: 5 }, (_, index) => session({ id: `w${index}`, title: `Task ${index}` })));
+		expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+	});
+
 	it("keeps the bot on screen until the session's chat is read, then opens it", async () => {
 		let finish = () => {};
 		readAhead.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
