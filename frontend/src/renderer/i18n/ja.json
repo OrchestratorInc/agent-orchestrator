@@ -5061,6 +5061,7 @@
 	"remote.shareThisComputer": "自分のデバイスからのアクセスを許可",
 	"remote.shareThisComputerDescription": "アカウントにサインインしているデバイスから、どこからでもこのコンピューターを開けます。",
 	"remote.shareThisComputerOn": "{{name}} としてどこからでもアクセスできます。",
+	"remote.shareThisComputerHeldElsewhere": "別の Orchestrator アカウントがこのコンピュータを保持しているため、デバイスからはオフラインに見えます。オンにするとこのアカウントに移動します。",
 	"remote.shareThisComputerOnTailscale": "{{name}} として Tailscale 経由でアクセスできます。",
 	"remote.shareThisComputerStarting": "リモートアクセスを開始しています…",
 	"remote.shareThisComputerNeedsCloudflared": "デバイスからこのコンピューターに接続するには cloudflared をインストールしてください。",

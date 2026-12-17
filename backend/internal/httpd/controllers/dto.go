@@ -3889,6 +3889,12 @@ type MobileStatusResponse struct {
 	// machine no account holds, so it never moves one to another account or
 	// lists one again that its account removed.
 	AccountLinked bool `json:"accountLinked"`
+	// AccountOwner is the AO account ID that holds the account token, when
+	// the device that linked the machine said which account it was. A
+	// signed-in desktop compares it with its own account: one that lists
+	// this machine while another account holds the token lists a credential
+	// the machine no longer accepts, so its devices see the machine offline.
+	AccountOwner string `json:"accountOwner,omitempty"`
 	// AccountLinkRefused means AO Cloud refused the machine's last address
 	// publish under its current account token: no account lists the link, or
 	// AO Cloud does not accept its credential. Either way the account's

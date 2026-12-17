@@ -5200,6 +5200,7 @@
 	"remote.shareThisComputer": "Autoriser l’accès depuis vos appareils",
 	"remote.shareThisComputerDescription": "Les appareils connectés à votre compte peuvent ouvrir cet ordinateur depuis n'importe où.",
 	"remote.shareThisComputerOn": "Accessible depuis n'importe où sous le nom {{name}}.",
+	"remote.shareThisComputerHeldElsewhere": "Un autre compte Orchestrator détient cet ordinateur, donc vos appareils le voient hors ligne. Activez cette option pour le déplacer vers ce compte.",
 	"remote.shareThisComputerOnTailscale": "Accessible via Tailscale sous le nom {{name}}.",
 	"remote.shareThisComputerStarting": "Démarrage de l’accès à distance…",
 	"remote.shareThisComputerNeedsCloudflared": "Installez cloudflared pour que vos appareils puissent joindre cet ordinateur.",

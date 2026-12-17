@@ -5043,6 +5043,7 @@
 	"remote.shareThisComputer": "允许从你的设备访问",
 	"remote.shareThisComputerDescription": "已登录你账户的设备可以从任何地方打开这台电脑。",
 	"remote.shareThisComputerOn": "可从任何地方以 {{name}} 访问。",
+	"remote.shareThisComputerHeldElsewhere": "另一个 Orchestrator 帐户持有这台电脑，因此你的设备显示它离线。打开即可将它移到此帐户。",
 	"remote.shareThisComputerOnTailscale": "可通过 Tailscale 以 {{name}} 访问。",
 	"remote.shareThisComputerStarting": "正在启动远程访问…",
 	"remote.shareThisComputerNeedsCloudflared": "请安装 cloudflared，让你的设备可以访问这台电脑。",
