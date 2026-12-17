@@ -3,8 +3,10 @@ package settings
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,4 +165,47 @@ func TestStandaloneDefaultValidates(t *testing.T) {
 	if got := svc.StandaloneDefault(ctx); got != (domain.StandaloneDefault{}) {
 		t.Fatalf("clear = %+v", got)
 	}
+}
+
+// Concurrent patches to different fields of one harness keep both changes.
+func TestHarnessDefaultConcurrentPatchesKeepEachOther(t *testing.T) {
+	ctx := context.Background()
+	store := &lockedHarnessStore{harnessSettingsStore: harnessSettingsStore{defaults: make(map[string]domain.HarnessDefault)}}
+	svc := New(store, nil, Offering{}, nil)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(2)
+		model := fmt.Sprintf("model-%d", i)
+		go func() { defer wg.Done(); _, _ = svc.SetHarnessDefault(ctx, domain.HarnessCodex, HarnessDefaultPatch{DefaultModel: &model}) }()
+		go func() { defer wg.Done(); _, _ = svc.SetHarnessDefault(ctx, domain.HarnessCodex, disabledPatch([]string{"off"})) }()
+	}
+	wg.Wait()
+	got := harnessDefault(t, svc, domain.HarnessCodex)
+	if got.DefaultModel == "" || !reflect.DeepEqual(got.DisabledModels, []string{"off"}) {
+		t.Fatalf("a concurrent patch lost a field: %+v", got)
+	}
+}
+
+// lockedHarnessStore is harnessSettingsStore safe for concurrent use, slow
+// enough between read and write to expose a lost update.
+type lockedHarnessStore struct {
+	harnessSettingsStore
+	mu sync.Mutex
+}
+
+func (s *lockedHarnessStore) GetAppSettings(ctx context.Context) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	copied := make(map[string]domain.HarnessDefault, len(s.defaults))
+	for k, v := range s.defaults {
+		copied[k] = v
+	}
+	time.Sleep(time.Millisecond)
+	return Snapshot{HarnessDefaults: copied}, nil
+}
+
+func (s *lockedHarnessStore) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.harnessSettingsStore.SetHarnessDefault(ctx, agent, value, now)
 }

@@ -132,6 +132,9 @@ type ChatCapability interface {
 
 // Service reads and writes preferences.
 type Service struct {
+	// harnessMu makes a harness preference patch one read-modify-write, so two
+	// patches to the same harness cannot each restore what the other changed.
+	harnessMu sync.Mutex
 	store           Store
 	chat            ChatCapability
 	offering        Offering
@@ -599,6 +602,8 @@ func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarne
 	if !slices.Contains(domain.AllHarnesses, agent) {
 		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
+	s.harnessMu.Lock()
+	defer s.harnessMu.Unlock()
 	current, err := s.store.GetAppSettings(ctx)
 	if err != nil {
 		return Snapshot{}, err
