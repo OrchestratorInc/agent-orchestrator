@@ -16,7 +16,7 @@ Follow the ao-rules skill. For a PR, find the session that owns it with `pr_stat
 5. Say in one line what you watch and its state now.
 
 ## Check
-For a watch routine. Compare with `/workspace/ao-bot/watch-<host>-<session>`, then write the new state: `activity`, `isTerminated`, and `ci.state` and `review.decision` per PR.
+For a watch routine. Compare with `/workspace/ao-bot/watch-<host>-<session>`, tell the news, then write the new state: `activity`, `isTerminated`, and `ci.state` and `review.decision` per PR.
 - New finished turns: ao-event "A finished turn".
 - `waiting_input` or `blocked`: ao-answer "Waiting check" for this session.
 - It stopped or ended, or a PR's CI or review changed: one line. CI failed: offer to ask the session to fix it.
@@ -24,4 +24,4 @@ For a watch routine. Compare with `/workspace/ao-bot/watch-<host>-<session>`, th
 - No change: send nothing. No file yet: only write it.
 
 ## Stop
-When the user says stop, or when the session ended: delete its routine (pause it, in a routine run) and its `watch-` file. If the bot didn't start the session, also delete its line in `relayed` and call `session_claim` with `release` true.
+When the user says stop, or when the session ended: delete its routine (pause it, in a routine run) and its `watch-` file. If the bot didn't start the session, also delete its line in `relayed`, and if this watch claimed it, call `session_claim` with `release` true.

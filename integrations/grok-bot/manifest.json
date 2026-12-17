@@ -41,10 +41,10 @@
   {
    "id": "ao-orchestrator",
    "path": "published/ao-orchestrator/SKILL.md",
-   "bytes": 3122,
-   "sha256": "96dc39f82d2e764022081cad469c9c80561922eeb4b3771d388bd574af44ade0",
+   "bytes": 3170,
+   "sha256": "7fb7857a1672c61131a4f37f8657ea35a4148a57396fb43c5fe47157f2a90f91",
    "known": [
-    "05bdfa495cdd813c98889a841ff406cd700f98ac4f816cf0bf5a859c30735a58"
+    "e18ebabdab20e5fa990f038f040f44ec095149373e781f66e570496dd62fe412"
    ]
   },
   {
@@ -86,10 +86,10 @@
   {
    "id": "ao-watch",
    "path": "published/ao-watch/SKILL.md",
-   "bytes": 2092,
-   "sha256": "c487404f7598bd45eed202b10cb48521cf491a18095b91f8ba8f343f11ffb732",
+   "bytes": 2134,
+   "sha256": "dff15a31a0a7022e95b904b2b8e06ebdd12fd514c1a8d8fa9431f6be1f56e76a",
    "known": [
-    "acbe97fc2146b2c1da29d65b9a8b10653a211c3d480b593cb45179c089646056"
+    "2b4567dfb1d12d3213be762bc1f9716e5c2e39ce5fb189c02f7e382c696a9eb9"
    ]
   }
  ],
