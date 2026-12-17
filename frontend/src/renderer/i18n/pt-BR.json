@@ -7343,6 +7343,7 @@
 	"chat.compaction.running": "Compactando a conversa",
 	"chat.compaction.done": "Conversa compactada",
 	"chat.compaction.restarted": "Compactada: o agente reinicia a partir de um resumo",
+	"chat.compaction.idle": "Compactada com um resumo escrito enquanto você estava fora",
 	"cloud.chat.compactNote": "Reinicia o agente a partir de um resumo da conversa",
 	"cloud.chat.branchesFailed": "Não foi possível carregar as versões das mensagens deste chat. Tentando novamente…",
 	"chat.compaction.failed": "Não foi possível compactar a conversa",

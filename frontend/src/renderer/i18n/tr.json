@@ -7090,6 +7090,7 @@
 	"chat.compaction.running": "Konuşma sıkıştırılıyor",
 	"chat.compaction.done": "Konuşma sıkıştırıldı",
 	"chat.compaction.restarted": "Sıkıştırıldı: ajan bir özetten yeniden başlıyor",
+	"chat.compaction.idle": "Siz yokken yazılan bir özetle sıkıştırıldı",
 	"cloud.chat.compactNote": "Ajanı konuşmanın bir özetinden yeniden başlatır",
 	"cloud.chat.branchesFailed": "Bu sohbetin mesaj sürümleri yüklenemedi. Yeniden deneniyor…",
 	"chat.compaction.failed": "Konuşma sıkıştırılamadı",

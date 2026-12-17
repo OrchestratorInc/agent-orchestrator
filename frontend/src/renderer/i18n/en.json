@@ -7090,6 +7090,7 @@
 	"chat.compaction.running": "Compacting conversation",
 	"chat.compaction.done": "Compacted conversation",
 	"chat.compaction.restarted": "Compacted: the agent restarts from a summary",
+	"chat.compaction.idle": "Compacted using a summary written while you were away",
 	"cloud.chat.compactNote": "Starts the agent over from a summary of the conversation",
 	"cloud.chat.branchesFailed": "Couldn't load this chat's message versions. Retrying…",
 	"chat.compaction.failed": "Couldn't compact conversation",

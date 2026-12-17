@@ -7092,6 +7092,7 @@
 	"chat.compaction.running": "正在压缩对话",
 	"chat.compaction.done": "已压缩对话",
 	"chat.compaction.restarted": "已压缩：智能体将从摘要重新开始",
+	"chat.compaction.idle": "已使用你离开期间撰写的摘要进行压缩",
 	"cloud.chat.compactNote": "从对话摘要重新启动智能体",
 	"cloud.chat.branchesFailed": "无法加载此聊天的消息版本。正在重试…",
 	"chat.compaction.failed": "无法压缩对话",
