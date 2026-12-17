@@ -746,7 +746,7 @@ the report. Re-running skips rows that already exist.
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
 | `ao cloud advise [--workers N]`     | `GET /api/v1/settings`, then `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability. While cloud offload is on, its `offload` block also reads Orchestrator Cloud's `/billing` and `/sessions` with the `ao login` sign-in |
-| `ao cloud offload on/off/status [--max N]` | `GET /api/v1/settings`, `PATCH /api/v1/settings/cloud-offload`; turning it on or raising `--max` from inside an agent session is refused (exit `4`) |
+| `ao cloud offload on/off/status [--max N]` | `GET /api/v1/settings`, `PATCH /api/v1/settings/cloud-offload`; turning it on or raising `--max` from inside an agent session is refused (exit `5`) |
 | `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
 | `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |

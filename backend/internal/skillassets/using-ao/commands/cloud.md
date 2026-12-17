@@ -51,4 +51,4 @@ follow it with `ao session get <id> --host cloud`, and end it with
 
 `ao cloud offload status` shows the setting. Only the user turns it on or
 raises the limit (`ao cloud offload on --max N`); from inside a session both
-are refused (exit 4). `ao cloud offload off` works from anywhere.
+are refused (exit 5). `ao cloud offload off` works from anywhere.
