@@ -1014,16 +1014,41 @@ func TestAsyncCompactionIsOnOnlyWhereCodexSurvivesAFailedSummary(t *testing.T) {
 }
 
 func TestAsyncCompactionIsLeftToTheUsersCodexConfigWhenItSetsIt(t *testing.T) {
-	d, srv := newTestDriver(t)
-	srv.respondTo("config/read", `{"config":{"features":{"async_compaction":false}},"origins":{"features.async_compaction":{"name":{"type":"user"},"version":"1"}}}`)
-	resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resumed.Close() }()
-	resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
-	if strings.Contains(string(resume.Params), "async_compaction") {
-		t.Fatalf("thread config overrides the user's async_compaction: %s", resume.Params)
+	const userSetsIt = `{"config":{"features":{"async_compaction":false}},"origins":{"features.async_compaction":{"name":{"type":"user"},"version":"1"}}}`
+	for name, test := range map[string]struct {
+		config, readError string
+		want              bool
+	}{
+		"set in the user's config": {config: userSetsIt, want: false},
+		"not set":                  {config: `{"config":{},"origins":{}}`, want: true},
+		"config unreadable":        {readError: "config/read failed", want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			if test.readError != "" {
+				srv.replyError("config/read", -32603, test.readError)
+			} else {
+				srv.respondTo("config/read", test.config)
+			}
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), `"features.async_compaction":true`); got != test.want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, test.want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if _, err := d.initializeIfNeeded(context.Background(), joined); err != nil {
+				t.Fatal(err)
+			}
+			if joined.asyncCompaction != test.want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, test.want)
+			}
+		})
 	}
 }
 

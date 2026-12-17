@@ -48,8 +48,6 @@ func TestSideConversationsPreserveProviderToolDefaults(t *testing.T) {
 			if operation == "fork" && params["lastTurnId"] != "completed-A" {
 				t.Fatal(params)
 			}
-			// Opening reads the user's config once for async_compaction; the
-			// config check above shows nothing in it restricts the side.
 			if srv.sentMethod("turn/start") {
 				t.Fatal("opening side dispatched work")
 			}

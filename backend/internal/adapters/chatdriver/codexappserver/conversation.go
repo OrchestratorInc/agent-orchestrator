@@ -511,8 +511,8 @@ func (c *conversation) configuredServiceTier(ctx context.Context) string {
 	return resp.Config.ServiceTier
 }
 
-// configSets reports whether a layer of the user's Codex config, such as
-// config.toml, sets key. It reports false when the config cannot be read.
+// configSets reports whether any layer of the user's Codex config, such as
+// config.toml, sets key, and false when the config cannot be read.
 func (c *conversation) configSets(ctx context.Context, key string) bool {
 	var resp struct {
 		Origins map[string]json.RawMessage `json:"origins"`
@@ -524,7 +524,6 @@ func (c *conversation) configSets(ctx context.Context, key string) bool {
 	return ok
 }
 
-// readConfig reads the user's effective Codex config for this workspace.
 func (c *conversation) readConfig(ctx context.Context, out any) error {
 	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
