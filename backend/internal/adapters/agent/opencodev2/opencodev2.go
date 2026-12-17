@@ -351,7 +351,12 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 // the provider-visible mode stable and answers its permission requests itself.
 // User-owned providers, top-level permission rules, and unrelated agents remain
 // untouched.
-func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMode) (string, error) {
+//
+// noFileEdits (a V2 orchestrator) writes one edit ask rule on the build agent, so
+// every edit reaches AO, which allows only the session's artifacts folder. That
+// replaces any file-defined build-agent rules for this session, the price of
+// a provider-enforced ask; AO still answers every other request.
+func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMode, noFileEdits bool) (string, error) {
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
@@ -376,6 +381,20 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	agent["mode"] = "primary"
 	if systemPrompt != "" {
 		agent["system"] = systemPrompt
+	}
+	if noFileEdits {
+		// Keep the inline build-agent rules and add the edit ask last, so it
+		// wins. File-defined build-agent rules cannot be read here and are
+		// replaced for this session only.
+		var rules []any
+		if existing, ok := agent["permissions"]; ok {
+			list, isList := existing.([]any)
+			if !isList {
+				return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q permissions must be a list", name)
+			}
+			rules = list
+		}
+		agent["permissions"] = append(rules, permissionRule{Action: "edit", Resource: "*", Effect: "ask"})
 	}
 	raw, err := json.Marshal(agent)
 	if err != nil {

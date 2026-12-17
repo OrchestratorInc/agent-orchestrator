@@ -179,7 +179,7 @@ func (f OrchestratorFollowUp) validateUser() error {
 // ValidFollowUpMatch reports a state an event watch can wait for.
 func ValidFollowUpMatch(state string) bool {
 	switch ReportState(state) {
-	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportSilent:
+	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportSilent, ReportBlocked:
 		return true
 	}
 	return state == FollowUpMatchAny
@@ -195,17 +195,32 @@ func (f OrchestratorFollowUp) TimerMatches(rec ReportRecord) bool {
 	if f.Kind != FollowUpTimer || f.ForUser() || f.TargetSessionID == "" || f.TargetSessionID != rec.SessionID {
 		return false
 	}
+	if rec.FollowUpID == f.ID {
+		return rec.State.AnswersFollowUp()
+	}
 	if f.MatchState == "" {
 		return rec.State == ReportDone
 	}
-	return f.MatchState == string(ReportEventKind(rec.State))
+	return stateMatches(f.MatchState, rec.State)
 }
 
 // Matches reports whether an event watch fires for a report: a conditional
 // watch only for a report that names it, any other watch for its state.
 func (f OrchestratorFollowUp) Matches(rec ReportRecord) bool {
-	if f.Conditional() {
-		return rec.FollowUpID == f.ID
+	if f.Conditional() || rec.FollowUpID == f.ID {
+		return rec.FollowUpID == f.ID && rec.State.AnswersFollowUp()
 	}
-	return f.MatchState == string(ReportEventKind(rec.State))
+	return stateMatches(f.MatchState, rec.State)
+}
+
+// stateMatches reports a report state a watch or timer state matches. V2's blocked
+// stands in for needs_input and stuck, so each matches the other.
+func stateMatches(match string, state ReportState) bool {
+	if match == string(ReportEventKind(state)) {
+		return true
+	}
+	if match == string(ReportBlocked) {
+		return state.Blocking()
+	}
+	return state == ReportBlocked && (match == string(ReportNeedsInput) || match == string(ReportStuck))
 }

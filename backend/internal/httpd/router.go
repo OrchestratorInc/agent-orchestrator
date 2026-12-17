@@ -72,6 +72,11 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	api.access.Check = gate.check
 	api.conversations.Root = r
 	r.Use(gate.middleware)
+	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode}
+	if deps.Sessions != nil {
+		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
+	}
+	r.Use(guard.middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.

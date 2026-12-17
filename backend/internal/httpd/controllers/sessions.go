@@ -79,6 +79,10 @@ const (
 	uploadIdleTimeout = 2 * time.Minute
 )
 
+// MaxSpawnBodyBytes is the largest session-start body the controller accepts;
+// middleware that peeks at that body reads no less.
+const MaxSpawnBodyBytes = maxSpawnBodyBytes
+
 // blockedAttachmentMimes contains MIME types that are explicitly rejected for
 // security reasons. SVG is excluded because it is XML that can carry active
 // content (scripts/external entities).

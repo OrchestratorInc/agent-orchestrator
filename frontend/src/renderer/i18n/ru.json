@@ -7486,6 +7486,7 @@
 	"backgroundTasks.agents_few": "Работают {{count}} фоновых агента",
 	"backgroundTasks.tasks_few": "Выполняются {{count}} фоновые задачи",
 	"chat.compaction.running": "Сжатие переписки",
+	"chat.live.total": "Всего {{time}}",
 	"chat.compaction.done": "Переписка сжата",
 	"chat.compaction.restarted": "Сжато: агент начинает заново с краткого изложения",
 	"chat.compaction.idle": "Сжато с помощью сводки, составленной в ваше отсутствие",

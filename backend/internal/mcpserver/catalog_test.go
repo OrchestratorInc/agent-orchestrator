@@ -457,6 +457,22 @@ func TestOwnSessionToolsNeedNoFullAccess(t *testing.T) {
 	}
 }
 
+func TestReportToolSendsV2Fields(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/reports": fixed(200, `{"id":"rep-1"}`),
+	})
+	text, isError := callTool(t, "report", map[string]any{"state": "waiting", "note": "CI running", "waitingFor": "30m", "followUpId": "fu_1"})
+	if isError {
+		t.Fatalf("report failed: %s", text)
+	}
+	body := daemon.last(t, "POST", "/api/v1/reports").body
+	for _, want := range []string{`"state":"waiting"`, `"waitingFor":"30m"`, `"followUpId":"fu_1"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("report body = %s, want %s", body, want)
+		}
+	}
+}
+
 func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),

@@ -7090,6 +7090,7 @@
 	"backgroundTasks.kind.other": "后台任务",
 	"backgroundTasks.state.failed": "失败",
 	"chat.compaction.running": "正在压缩对话",
+	"chat.live.total": "总计 {{time}}",
 	"chat.compaction.done": "已压缩对话",
 	"chat.compaction.restarted": "已压缩：智能体将从摘要重新开始",
 	"chat.compaction.idle": "已使用你离开期间撰写的摘要进行压缩",

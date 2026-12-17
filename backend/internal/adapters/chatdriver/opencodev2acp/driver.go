@@ -45,7 +45,7 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	if !ok {
 		config = os.Getenv("OPENCODE_CONFIG_CONTENT")
 	}
-	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions)
+	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions, cfg.NoFileEdits)
 	if err != nil {
 		return nil, nil, err
 	}

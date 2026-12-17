@@ -904,3 +904,19 @@ func TestFailureOriginStack(t *testing.T) {
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/claudeacp")
 }
+
+// A V2 orchestrator's workspace stays read-only through Claude's own deny rules;
+// its artifacts, outside the workspace, are approved edit by edit.
+func TestClaudeSessionMetaDeniesWorkspaceEditsWithoutFileEdits(t *testing.T) {
+	options := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{NoFileEdits: true, WorkspacePath: "/work/repo"}), "claudeCode"), "options")
+	if !reflect.DeepEqual(options["disallowedTools"], []string{"Edit(//work/repo/**)", "Write(//work/repo/**)"}) {
+		t.Fatalf("orchestrator options = %#v, want workspace edits denied", options)
+	}
+	if !reflect.DeepEqual(options["allowedTools"], []string{"mcp__ao__subagent_start"}) {
+		t.Fatalf("orchestrator lost its allowed tools: %#v", options)
+	}
+	worker := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{}), "claudeCode"), "options")
+	if _, denied := worker["disallowedTools"]; denied {
+		t.Fatalf("worker options = %#v, want no denied tools", worker)
+	}
+}

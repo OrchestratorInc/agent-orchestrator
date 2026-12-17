@@ -19,6 +19,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/cdc"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/clienttz"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
@@ -33,6 +34,8 @@ import (
 
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
+	// OrchestratorMode is the app's orchestrator mode; in V2 worker sessions cannot run orchestrator-only commands. Nil means V1.
+	OrchestratorMode func(context.Context) domain.OrchestratorMode
 	// SessionForks serves the experimental fork routes. Nil refuses them.
 	SessionForks controllers.SessionForkService
 	UsageFlush   func(context.Context)

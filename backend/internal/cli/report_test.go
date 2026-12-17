@@ -30,6 +30,11 @@ func TestReportValidation(t *testing.T) {
 		{"note too long", []string{"report", "--checkpoint", "--note", long}},
 		{"done note too long", []string{"report", "--done", "--note", strings.Repeat("x", 4001)}},
 		{"empty artifact", []string{"report", "--artifact="}},
+		{"blocked with done", []string{"report", "--blocked", "--done", "--note", "x"}},
+		{"for without waiting", []string{"report", "--done", "--for", "10m", "--note", "x"}},
+		{"for not a duration", []string{"report", "--waiting", "--for", "soon", "--note", "x"}},
+		{"for under a minute", []string{"report", "--waiting", "--for", "30s", "--note", "x"}},
+		{"for over a day", []string{"report", "--waiting", "--for", "25h", "--note", "x"}},
 		{"invalid created PR", []string{"report", "--pr-created", "git://github.com/o/r/pull/1"}},
 		{"invalid reviewed PR host", []string{"report", "--pr-reviewed", "https://example.com/o/r/pull/1"}},
 		{"invalid PR path", []string{"report", "--pr-created", "https://github.com/o/r/issues/1"}},
@@ -60,6 +65,9 @@ func TestReportModesAndBoundaries(t *testing.T) {
 		{name: "checkpoint with output", args: []string{"report", "--checkpoint", "--note", "x", "--artifact", "opaque://anything"}, want: reportAPIRequest{SessionID: "worker-1", State: "checkpoint", Note: "x", Outputs: []reportAPIOutput{{Kind: "artifact", Reference: "opaque://anything"}}}},
 		{name: "needs input", args: []string{"report", "--needs-input", "--note", "x"}, want: reportAPIRequest{SessionID: "worker-1", State: "needs_input", Note: "x"}},
 		{name: "stuck", args: []string{"report", "--stuck", "--note", "x"}, want: reportAPIRequest{SessionID: "worker-1", State: "stuck", Note: "x"}},
+		{name: "blocked", args: []string{"report", "--blocked", "--note", "x"}, want: reportAPIRequest{SessionID: "worker-1", State: "blocked", Note: "x"}},
+		{name: "waiting for a duration", args: []string{"report", "--waiting", "--for", "20m", "--note", "CI"}, want: reportAPIRequest{SessionID: "worker-1", State: "waiting", Note: "CI", WaitingFor: "20m"}},
+		{name: "done closing a follow-up", args: []string{"report", "--done", "--follow-up", "fu-1", "--note", "x"}, want: reportAPIRequest{SessionID: "worker-1", State: "done", Note: "x", FollowUpID: "fu-1"}},
 		{name: "done without output", args: []string{"report", "--done", "--note", strings.Repeat("x", 1000)}, want: reportAPIRequest{SessionID: "worker-1", State: "done", Note: strings.Repeat("x", 1000)}},
 	}
 	for _, tc := range tests {
