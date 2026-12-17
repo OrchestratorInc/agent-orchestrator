@@ -26,6 +26,27 @@ export function patchClaudeSharedHost(adapterPath) {
         }`));
 }
 
+function aoStartsTurn(message) {
+	if (message.type !== "user" || message.parent_tool_use_id || message.isCompactSummary || isReplayHiddenMetaMessage(message) || isTaskNotificationRecord(message)) return false;
+	const content = stripLocalCommandMetadata(message.message.content);
+	return typeof content === "string" || (Array.isArray(content) && !content.some(block => block.type === "tool_result"));
+}
+
+function aoFromLatestPrompt(history) {
+	return history.slice(Math.max(history.findLastIndex(aoStartsTurn), 0));
+}
+
+export function patchClaudeHistoryReplay(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const replay = ": await readHistoryAcrossCompactions(sessionId, current, this.logger);";
+	const filters = ["isReplayHiddenMetaMessage, ", "stripLocalCommandMetadata, }", "function isTaskNotificationRecord(message) {"];
+	if ([replay, ...filters].some(marker => source.split(marker).length !== 2)) {
+		throw new Error("claude-agent-acp no longer matches Orchestrator's history replay patch");
+	}
+	const limited = source.replace(replay, ": current.some(aoStartsTurn) ? current : aoFromLatestPrompt(await readHistoryAcrossCompactions(sessionId, current, this.logger));");
+	writeFileSync(adapterPath, `${[aoStartsTurn, aoFromLatestPrompt].map(String).join("\n")}\n${limited}`);
+}
+
 export function createWorkDirectory(outputRoot) {
 	// Windows runners commonly keep the checkout on D: and the OS temp directory
 	// on C:. Keep extraction beside its destination so the final rename remains
