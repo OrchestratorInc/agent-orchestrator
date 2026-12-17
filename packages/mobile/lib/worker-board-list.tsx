@@ -1,7 +1,8 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement, type RefObject } from "react";
-import { Alert, AppState, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ViewToken } from "react-native";
+import { Alert, AppState, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
 import { BoardRowScope, createVisibleRows, VisibleRowsContext } from "./boardRowVisibility";
+import { KeyboardControllerNative, KeyboardEvents, useKeyboardState, useWindowDimensions as useKeyboardWindowDimensions, type KeyboardEventData } from "react-native-keyboard-controller";
 import { LayoutAnimationConfig } from "react-native-reanimated";
 import { SafeAreaListener } from "react-native-safe-area-context";
 import {
@@ -18,7 +19,7 @@ import {
 } from "./agentsView";
 import type { DashboardSession } from "./api";
 import { AppSymbol } from "./AppSymbol";
-import { setSectionFolded, useFoldedSections } from "./boardSectionsStore";
+import { foldedSections, setSectionFolded, useFoldedSections } from "./boardSectionsStore";
 import type { AppSymbolProps } from "./AppSymbol.types";
 import { ArchivedWorkerRow } from "./archived-worker-row";
 import { useArchivedSessions, type ArchiveSource } from "./archive/useArchivedSessions";
@@ -97,6 +98,9 @@ const sessionRow = (session: DashboardSession): BoardRow =>
 export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 8, windowSize: 7 } as const;
 
 /** A row any part of which shows counts as on screen, so its lattice is never seen still. */
+// How far a worker row runs on below its rename field (its subtitle line and
+// padding), plus a little air: what must clear the keyboard with the field.
+const RENAME_ROW_BELOW_FIELD = 35 + space.sm;
 const BOARD_ROW_VIEWABILITY = { itemVisiblePercentThreshold: 1, minimumViewTime: 0 } as const;
 
 /**
@@ -220,7 +224,6 @@ function WorkerBoard({
 	// leave them drawn at the old size's measurements, cut into fragments,
 	// until a relaunch. The list is rebuilt once instead (see its key).
 	const { fontScale } = useWindowDimensions();
-	const [activeSwipeId, setActiveSwipeId] = useState<string>();
 	const activeSwipeRef = useRef<{ id: string; close(): void } | undefined>(undefined);
 	// Collapsed by default, like desktop's archive strip: it is history, and on a
 	// long-running project it is most of the sessions.
@@ -296,7 +299,8 @@ function WorkerBoard({
 		setSnapshot(snapshotOrder(freshLive, hostedSessionKey));
 		setArchiveOpen(initialArchiveOpen);
 		setRenamingWorkerId(undefined);
-		setActiveSwipeId(undefined);
+		activeSwipeRef.current?.close();
+		activeSwipeRef.current = undefined;
 	}
 	const freshLiveRef = useRef(freshLive);
 	freshLiveRef.current = freshLive;
@@ -308,7 +312,7 @@ function WorkerBoard({
 	// The rows on screen, so a working row's lattice animates only while it is
 	// seen (see boardRowVisibility). Both stable, as FlatList requires.
 	const [visibleRows] = useState(createVisibleRows);
-	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<BoardRow>[] }) => {
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
 		visibleRows.set(new Set(viewableItems.map((token) => token.key)));
 	}).current;
 	// Tabs keep the board mounted while another screen shows, so its lattices
@@ -332,6 +336,34 @@ function WorkerBoard({
 		scrollListeners.current.forEach((listener) => listener());
 		onScroll?.(event);
 	}, [onScroll]);
+	// A row renamed low on the board would sit under the keyboard: neither the
+	// list nor the page moves for it. While a rename has the keyboard up, the
+	// list ends in the keyboard's height of space, so even the last row can rise,
+	// and scrolls just enough for the field and the rest of its row to clear the
+	// keys.
+	const renameKeyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
+	const renameRoom = renamingWorkerId && renameKeyboard > 0 ? renameKeyboard : 0;
+	const { height: windowHeight } = useKeyboardWindowDimensions();
+	useEffect(() => {
+		if (!renameRoom) return;
+		let live = true;
+		// Measured natively once the keys are up: React Native's own measure
+		// leaves out the inset iOS adds for the bars, and while the row's menu
+		// closes it still holds the row where the menu lifted it.
+		const reveal = ({ target }: KeyboardEventData) => {
+			if (target <= 0) return;
+			void KeyboardControllerNative.viewPositionInWindow(target).then(({ y, height }) => {
+				const covered = y + height + RENAME_ROW_BELOW_FIELD - (windowHeight - renameRoom);
+				if (!live || covered <= 0) return;
+				list.current?.scrollToOffset({ offset: (scrollY.current ?? -restingTop.current) + covered, animated: true });
+			}, () => undefined);
+		};
+		const shown = KeyboardEvents.addListener("keyboardDidShow", reveal);
+		return () => {
+			live = false;
+			shown.remove();
+		};
+	}, [renameRoom, windowHeight, list]);
 	// The page's header rows (its title spacer, the stale banner, the machine
 	// chips): the pill rests below them rather than over the chips (#7982).
 	const [headerHeight, setHeaderHeight] = useState(0);
@@ -466,21 +498,19 @@ function WorkerBoard({
 	// Disclosure and plain presses stay silent; haptics mark an outcome (a pin, a
 	// recovery, a restore) or a destructive confirmation.
 	const toggleSection = useCallback((zone: string) => {
-		setSectionFolded(zone, !collapsedSections[zone]);
-	}, [collapsedSections]);
+		setSectionFolded(zone, !foldedSections()[zone]);
+	}, []);
 
 	// The swipeable's callbacks reach JS after the UI thread has already begun
 	// opening the next rail. Close the previous row synchronously so two action
-	// rails cannot be visible while React propagates the active id.
+	// rails cannot be visible without re-rendering every other board row.
 	const openExclusiveSwipe = useCallback((id: string, close: () => void) => {
 		const previous = activeSwipeRef.current;
 		if (previous?.id !== id) previous?.close();
 		activeSwipeRef.current = { id, close };
-		setActiveSwipeId(id);
 	}, []);
 	const closeExclusiveSwipe = useCallback((id: string) => {
 		if (activeSwipeRef.current?.id === id) activeSwipeRef.current = undefined;
-		setActiveSwipeId((activeId) => (activeId === id ? undefined : activeId));
 	}, []);
 
 	const updateWorkerPin = useCallback(async (session: DashboardSession, pinned: boolean) => {
@@ -605,11 +635,11 @@ function WorkerBoard({
 			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} showMachine={showMachine} />;
 		return <BoardRowScope rowKey={item.key}><BoundWorkerRow session={item.session} hostId={currentHostId} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
-			isRenaming={renamingWorkerId === item.key} activeSwipeId={activeSwipeId}
+			isRenaming={renamingWorkerId === item.key}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
 			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} /></BoardRowScope>;
 	}, [archiveCount, archiveOpen, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
-		renamingWorkerId, activeSwipeId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreErrors, restoreArchived, machineOffline, freshness]);
+		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreErrors, restoreArchived, machineOffline, freshness]);
 
 	// An empty board's message is centred in what the bars leave of the page.
 	// Grown to the list's frame, as `flexGrow` grows it, an iOS list inset for
@@ -671,9 +701,10 @@ function WorkerBoard({
 					keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
 					keyboardShouldPersistTaps="handled"
 					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshAndResort} progressViewOffset={spinnerOffset} {...refreshControlColors(t)} />}
-					ListHeaderComponent={header}
+					ListHeaderComponent={header ?? undefined}
 					ListHeaderComponentStyle={archiveOnly ? styles.archiveOnly : undefined}
-					ListEmptyComponent={archiveOnly ? null : ListEmptyComponent}
+					ListEmptyComponent={archiveOnly ? undefined : ListEmptyComponent ?? undefined}
+					ListFooterComponent={renameRoom ? <View style={{ height: renameRoom }} /> : undefined}
 					renderItem={renderItem}
 					// The next archive page loads as its end comes into view.
 					onEndReached={archiveOpen || searching ? pagedArchive.loadMore : undefined}
@@ -793,7 +824,7 @@ function UpdatesPill({ count, overlayTopInset, headerHeight, restingTop, scrollY
 
 // Below a paged archive: the next page loading, a failure to retry, or a way to
 // ask for more when the end of the list was reached before a page arrived.
-function ArchiveStatusRow({ loading, error, hasMore, onRetry, onLoadMore }: {
+const ArchiveStatusRow = memo(function ArchiveStatusRow({ loading, error, hasMore, onRetry, onLoadMore }: {
 	loading: boolean;
 	error: string | null;
 	hasMore: boolean;
@@ -831,9 +862,9 @@ function ArchiveStatusRow({ loading, error, hasMore, onRetry, onLoadMore }: {
 			<Text style={styles.archiveStatusAction}>Show more</Text>
 		</Pressable>
 	);
-}
+});
 
-function ArchiveHeader({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+const ArchiveHeader = memo(function ArchiveHeader({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
@@ -851,7 +882,7 @@ function ArchiveHeader({ count, open, onToggle }: { count: number; open: boolean
 			<Text style={styles.archiveCount}>{count}</Text>
 		</Pressable>
 	);
-}
+});
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({

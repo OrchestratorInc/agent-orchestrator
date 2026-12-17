@@ -129,7 +129,7 @@ vi.mock("../lib/bridge", () => ({
 		triage: { launch: triageLaunch },
 		clipboard: { writeText },
 		daemon: { getStatus: getDaemonStatus },
-		remotes: { list: vi.fn(async () => []) },
+		remotes: { list: vi.fn(async () => []), setLend: vi.fn(), onLendChanged: () => () => undefined },
 		cliLink: {
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
@@ -881,8 +881,8 @@ describe("GlobalSettingsForm", () => {
 		await userEvent.click(button);
 
 		expect(button).toBeDisabled();
-		expect(button).toHaveTextContent("Checking for updates…");
-		expect(button.querySelector("svg")).toHaveClass("animate-spin");
+		expect(button).toHaveTextContent(/^Checking for updates$/);
+		expect(button.querySelector(".session-spinner")).toBeInTheDocument();
 		const statusLine = screen.getByTestId("update-status-line");
 		expect(statusLine).not.toHaveTextContent("Checking for updates…");
 		expect(statusLine.querySelector("svg")).toBeNull();

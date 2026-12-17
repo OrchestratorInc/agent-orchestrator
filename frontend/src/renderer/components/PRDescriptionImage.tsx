@@ -5,6 +5,7 @@ import { cn } from "../lib/utils";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, settingsDialogContentClass } from "./ui/dialog";
+import { Pressable } from "./ui/pressable";
 
 /** Only web images open in place; anything else stays a plain label. */
 export function isWebImageUrl(src: string | undefined): src is string {
@@ -54,9 +55,10 @@ export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string })
 	}
 	return (
 		<Dialog open={open} onOpenChange={(next) => { setOpen(next); if (next) setFailed(false); }}>
-			<button
+			<Pressable
 				aria-label={t("pr.description.openImage", { name })}
 				className={cn(
+					"text-center",
 					"inline-flex max-w-full items-center gap-1 rounded-sm border border-border/60 bg-muted/40 px-1.5 py-px align-middle text-xs text-muted-foreground",
 					"transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 				)}
@@ -66,7 +68,7 @@ export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string })
 			>
 				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 				<span className="truncate">{name}</span>
-			</button>
+			</Pressable>
 			{open ? (
 				<DialogContent
 					className={cn(settingsDialogContentClass, "max-h-[calc(100svh-var(--space-8))] w-auto max-w-[min(72rem,calc(100vw-var(--space-8)))] gap-0")}

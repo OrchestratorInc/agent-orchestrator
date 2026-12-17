@@ -594,13 +594,14 @@ func (c *commandContext) setupAgentStep(ctx context.Context, opts setupOptions, 
 	// The display policy is enough to choose; the chosen agents are probed
 	// fresh below.
 	var readiness agentReadinessResponse
-	var err error
-	if res.readOnly {
-		// Previews read the cached readiness: an ensure can start agent
-		// account checks, which --check and --dry-run must not.
-		err = c.getJSON(ctx, "agents/readiness", &readiness)
-	} else {
-		readiness, err = c.ensureAgentReadiness(ctx, nil, "display")
+	err := c.getJSON(ctx, "agents/readiness", &readiness)
+	var ids []string
+	if err == nil && !res.readOnly {
+		ids = make([]string, len(readiness.Agents))
+		for i, agent := range readiness.Agents {
+			ids[i] = agent.ID
+		}
+		readiness, err = c.ensureAgentReadiness(ctx, ids, "display")
 	}
 	if err != nil {
 		step.Status, step.Detail = setupFailed, "could not read agent readiness: "+err.Error()
@@ -610,7 +611,7 @@ func (c *commandContext) setupAgentStep(ctx context.Context, opts setupOptions, 
 	// looked. With no installed agent at all, check installations again
 	// before choosing one, so the rerun setup asks for finds the new CLI.
 	if !res.readOnly && firstReadyAgent(readiness.Agents) == "" && c.setupRefreshAgents(ctx, res) {
-		if readiness, err = c.ensureAgentReadiness(ctx, nil, "display"); err != nil {
+		if readiness, err = c.ensureAgentReadiness(ctx, ids, "display"); err != nil {
 			step.Status, step.Detail = setupFailed, "could not read agent readiness after checking installations again: "+err.Error()
 			return step
 		}
@@ -1957,7 +1958,7 @@ func (c *commandContext) setupStartStep(ctx context.Context, opts setupOptions, 
 	// brief left unsubmitted in a terminal) carries its own instructions; a
 	// wait would replace them, as in `ao task start --wait`.
 	if !task.waitTimedOut && (task.Status == taskStatusStarting || task.Status == taskStatusQueued || task.Status == taskStatusRunning) {
-		task = c.waitTask(ctx, task, topts.timeout)
+		task = c.waitTask(ctx, task, topts.timeout, false)
 	}
 	if task.SessionIDs == nil {
 		task.SessionIDs = []string{}

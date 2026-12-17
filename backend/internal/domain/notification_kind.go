@@ -13,7 +13,9 @@ const (
 	NotificationKindPRClosed        = "pr_closed"
 	NotificationKindReviewCompleted = "review_completed"
 	NotificationKindReviewChanges   = "review_changes"
-	NotificationKindOther           = "other"
+	// NotificationKindOrchestratorMessage mutes a V2 orchestrator's tells and digests.
+	NotificationKindOrchestratorMessage = "orchestrator_message"
+	NotificationKindOther               = "other"
 )
 
 // Kind returns the kind t is muted under.
@@ -31,6 +33,8 @@ func (t NotificationType) Kind() string {
 		return NotificationKindReviewCompleted
 	case NotificationReviewChangesRequested:
 		return NotificationKindReviewChanges
+	case NotificationOrchestratorMessage:
+		return NotificationKindOrchestratorMessage
 	default:
 		return NotificationKindOther
 	}

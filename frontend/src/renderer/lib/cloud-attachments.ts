@@ -64,7 +64,7 @@ function isAbort(error: unknown): boolean {
  * cannot outlive its time. Errors read as a person would: the IPC wrapper's
  * prefix is dropped, and an unreachable control plane says so.
  */
-async function binaryRequest(
+export async function binaryRequest(
 	init: Omit<CloudCpProxyBinaryRequestInit, "requestId" | "timeoutMs">,
 	options: CloudAttachmentRequestOptions = {},
 ): Promise<CloudCpProxyBinaryResponse> {
@@ -98,7 +98,7 @@ function base64Bytes(data: string): Uint8Array {
 	return bytes;
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

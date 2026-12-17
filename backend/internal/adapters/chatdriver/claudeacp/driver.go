@@ -103,7 +103,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		OnAuthRejected:        claudeAuthRejected(onAuthRejected),
 		PromptResponseFailure: claudePromptResponseFailure,
 		CanHibernate:          claudeCanHibernate,
-		BackgroundTasks:       claudeBackgroundTasks,
+		WatchBackgroundTasks:  claudeBackgroundTasks,
 		AsyncTasks:            true,
 		StopBackgroundTask:    claudeStopBackgroundTask,
 		BackgroundTaskOutput:  claudeBackgroundTaskOutput,
@@ -186,10 +186,15 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				selected = models[0].ID
 			}
 			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
+			share := runtimeLaunch.sharedEntry != "" && sharesClaudeHost(cfg, env)
+			if share {
+				runtimeLaunch.args = []string{runtimeLaunch.sharedEntry}
+			}
 			return acpdriver.Launch{
-				Command: runtimeLaunch.command,
-				Args:    runtimeLaunch.args,
-				Env:     env,
+				ShareClaude: share,
+				Command:     runtimeLaunch.command,
+				Args:        runtimeLaunch.args,
+				Env:         env,
 			}, nil
 		},
 		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
@@ -204,6 +209,13 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		},
 		ReadOnly: claudeReadOnlySession,
 	}, log)}
+}
+
+func sharesClaudeHost(cfg acpdriver.LaunchConfig, env map[string]string) bool {
+	return cfg.SessionID != "" && cfg.DataDir != "" && cfg.SkillSessionID == cfg.SessionID &&
+		!cfg.DisableTools && !cfg.ReadOnly && !cfg.RequireHistory &&
+		env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
+		env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
 }
 
 // claudeReadOnlySession runs a review-owned Chat the way AO runs a reviewer
@@ -586,6 +598,8 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	if cfg.DisableTools {
 		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
 		env["DISABLE_PROMPT_CACHING"] = "1"
+		// With a title set, Claude Code skips its own model call to name the session.
+		options["title"] = "Background task"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
@@ -594,8 +608,18 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// --disallowedTools; deny rules hold in every permission mode.
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
-	} else if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
-		options["extraArgs"] = chrome
+	} else {
+		// Starting a subagent asks no more than Claude's own Agent tool does.
+		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
+		if cfg.NoFileEdits {
+			// The workspace stays read-only in every mode, bypass included, whatever
+			// the user's own allow rules say. Edits elsewhere ask, and AO allows only
+			// those inside the orchestrator's artifacts folder.
+			options["disallowedTools"] = claudecode.WorkspaceEditDenials(cfg.WorkspacePath)
+		}
+		if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
+			options["extraArgs"] = chrome
+		}
 	}
 	if len(env) > 0 {
 		options["env"] = env
@@ -655,8 +679,9 @@ func claudeSessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOp
 }
 
 type runtimeLaunch struct {
-	command string
-	args    []string
+	sharedEntry string
+	command     string
+	args        []string
 }
 
 // resolveRuntime finds AO's packaged ACP runtime. Explicit command and path
@@ -701,7 +726,12 @@ func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
 	if err != nil {
 		return runtimeLaunch{}, err
 	}
-	return runtimeLaunch{command: node, args: []string{entry}}, nil
+	launch := runtimeLaunch{command: node, args: []string{entry}}
+	shared := filepath.Join(runtimeDir, "claude-host.mjs")
+	if info, err := os.Stat(shared); err == nil && info.Mode().IsRegular() {
+		launch.sharedEntry = shared
+	}
+	return launch, nil
 }
 
 func runtimeDirectoryBesideExecutable() string {

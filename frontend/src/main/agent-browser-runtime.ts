@@ -380,6 +380,34 @@ export class AgentBrowserRuntime {
 		}
 	}
 
+	async runRaw(
+		sessionId: string,
+		argv: string[],
+		provider: AgentBrowserTargetProvider,
+		signal?: AbortSignal,
+	): Promise<{ output: string; files?: Record<string, string> }> {
+		const runtime = await this.ensureSession(sessionId, provider);
+		const directory = await mkdtemp(path.join(runtime.runtimeDir, "lend-"));
+		try {
+			const { argv: args, captures } = lentRawArgs(argv, directory);
+			const result = await this.run(sessionId, args, provider, signal);
+			let output = result.stdout;
+			const files: Record<string, string> = {};
+			for (const [original, privatePath] of captures) {
+				output = output.replaceAll(privatePath, original);
+				const data = await readFile(privatePath).catch(() => undefined);
+				if (!data) continue;
+				if (data.length > MAX_SCREENSHOT_BYTES) {
+					throw runtimeError("AGENT_BROWSER_OUTPUT_TOO_LARGE", "Browser screenshot exceeded Orchestrator's size limit");
+				}
+				files[original] = data.toString("base64");
+			}
+			return { output, ...(Object.keys(files).length ? { files } : {}) };
+		} finally {
+			await removePath(directory, this.log, "lent command directory");
+		}
+	}
+
 	async closeSession(sessionId: string): Promise<void> {
 		const existing = this.closing.get(sessionId);
 		if (existing) return existing;
@@ -978,6 +1006,66 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 		return undefined;
 	}
 	return { nonce: value.nonce, origin: value.origin };
+}
+
+const LENT_PATH_FLAGS = [
+	"-b", "--baseline", "-o", "--output", "--screenshot-dir",
+	"--restore-save", "--restore-check-url", "--restore-check-text", "--restore-check-fn", "--session-name",
+	"--enable", "--user-agent", "--proxy-bypass", "--ignore-https-errors", "--ca-cert", "--no-ca-cert", "--use-system-ca",
+	"--allow-file-access", "--hide-scrollbars", "-p", "--provider", "--device", "--input-mode", "--headed", "--webgpu",
+	"--no-webmcp", "--pin-tab", "--no-pin-tab", "--color-scheme", "--download-path", "--action-policy", "--confirm-actions",
+	"--confirm-interactive", "--idle-timeout", "--engine", "--no-auto-dialog", "--model", "-v", "--verbose", "-q", "--quiet",
+	"--config", "--debug", "--version",
+];
+const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
+const SCREENSHOT_VALUES: Record<string, RegExp> = {
+	"--threshold": /^(0(\.\d+)?|1(\.0+)?|\.\d+)$/,
+	"--screenshot-quality": /^(100|\d{1,2})$/,
+	"--screenshot-format": /^(png|jpeg)$/,
+};
+const SCREENSHOT_BOOL_FLAGS = new Set(["--full", "-f", "--if-changed", "--annotate", "--json"]);
+
+export function lentRawArgs(argv: string[], dir: string): { argv: string[]; captures: Map<string, string> } {
+	for (const arg of argv) {
+		const lower = typeof arg === "string" ? arg.toLowerCase() : "";
+		if (LENT_PATH_FLAGS.some((flag) => lower === flag || lower.startsWith(`${flag}=`))) {
+			throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag cannot run on a lending Mac: ${arg}`);
+		}
+	}
+	const captures = new Map<string, string>();
+	let args = argv;
+	if (typeof argv[0] === "string" && argv[0].toLowerCase() === "screenshot") {
+		const blocked = (arg: unknown) => runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag cannot run on a lending Mac: ${String(arg)}`);
+		const flags: string[] = [];
+		const positionals: string[] = [];
+		for (let index = 1; index < argv.length; index++) {
+			const arg = argv[index];
+			if (typeof arg !== "string") throw blocked(arg);
+			if (!arg.startsWith("-")) {
+				positionals.push(arg);
+				continue;
+			}
+			const [name, inline] = arg.toLowerCase().split("=", 2);
+			const valid = SCREENSHOT_VALUES[name];
+			if (valid) {
+				const value = inline ?? argv[++index];
+				if (typeof value !== "string" || !valid.test(value)) throw blocked(arg);
+				flags.push(name, value);
+			} else if (SCREENSHOT_BOOL_FLAGS.has(name) && inline === undefined) {
+				flags.push(name);
+			} else {
+				throw blocked(arg);
+			}
+		}
+		if (positionals.length > 2) throw blocked(positionals[2]);
+		const pathLike = (arg: string) => /[/\\]/.test(arg) || arg.startsWith("~") || IMAGE_PATH.test(arg);
+		const output = positionals.length === 2 || (positionals.length === 1 && pathLike(positionals[0])) ? positionals.pop() : undefined;
+		const target = path.join(dir, (output && path.basename(output.replaceAll("\\", "/"))) || "screenshot.png");
+		captures.set(output ?? "screenshot.png", target);
+		args = [argv[0], ...flags, ...positionals, target];
+	}
+	validateAgentBrowserArguments(args);
+	return { argv: args, captures };
 }
 
 export function validateAgentBrowserArguments(args: string[]): void {

@@ -198,6 +198,8 @@ type AppSetting struct {
 	BotsExperience       bool
 	Canvas               bool
 	ClaudeInChrome       string
+	ArchiveOnMerge       bool
+	OrchestratorMode     string
 }
 
 type Automation struct {
@@ -226,6 +228,8 @@ type Automation struct {
 	HookFilters         string
 	HookDedupeKey       string
 	ContinueSession     bool
+	OwnerID             string
+	OwnerName           string
 }
 
 type AutomationRun struct {
@@ -347,6 +351,7 @@ type Conversation struct {
 	OpencodeMode               string
 	AutoCompactWindow          string
 	QueueHeldTurnID            sql.NullString
+	ConfigOptionsRevision      int64
 }
 
 type ConversationActivity struct {
@@ -580,6 +585,52 @@ type Notification struct {
 	SourceKey   string
 }
 
+type OrchestratorDigestItem struct {
+	ID          string
+	ProjectID   string
+	WakeKey     string
+	WakeID      sql.NullString
+	ReportID    string
+	FollowUpID  string
+	Text        string
+	CreatedAt   time.Time
+	DeliveredAt sql.NullTime
+	DeliveredIn string
+	Detail      string
+}
+
+type OrchestratorFollowUp struct {
+	ID                 string
+	ProjectID          string
+	Kind               string
+	TargetSessionID    string
+	DueAt              sql.NullTime
+	MatchState         string
+	Instruction        string
+	Status             string
+	CreatedBySessionID string
+	CreatedAt          time.Time
+	ClosedAt           sql.NullTime
+	FiredReportID      string
+	TargetKind         string
+	MatchEvent         string
+	FireMode           string
+	RelatedRef         string
+	Attempts           int64
+	MaxAttempts        int64
+}
+
+type OrchestratorRoutineRun struct {
+	RoutineID       string
+	ProjectID       string
+	LastRunAt       sql.NullTime
+	LastFingerprint string
+	LastResult      string
+	WorkerSessionID string
+	MissedCount     int64
+	UpdatedAt       time.Time
+}
+
 type PR struct {
 	URL                      string
 	SessionID                domain.SessionID
@@ -703,14 +754,17 @@ type PRURLAlias struct {
 }
 
 type Project struct {
-	ID            domain.ProjectID
-	Path          string
-	RepoOriginURL string
-	DisplayName   string
-	RegisteredAt  time.Time
-	ArchivedAt    sql.NullTime
-	Config        sql.NullString
-	Kind          string
+	ID               domain.ProjectID
+	Path             string
+	RepoOriginURL    string
+	DisplayName      string
+	RegisteredAt     time.Time
+	ArchivedAt       sql.NullTime
+	Config           sql.NullString
+	Kind             string
+	RootManaged      int64
+	OrchestratorID   string
+	IdentityRevision int64
 }
 
 type Report struct {
@@ -733,6 +787,11 @@ type Report struct {
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
 	TargetSessionID        string
+	DeliveredTurnID        string
+	FilterDecision         sql.NullString
+	FilterReason           sql.NullString
+	FollowUpID             string
+	WakeKey                sql.NullString
 }
 
 type ReportOutput struct {
@@ -771,6 +830,7 @@ type Review struct {
 	ControllerGeneration   string
 	ControllerError        string
 	IsArchived             bool
+	WorkspaceCheckoutRunID string
 }
 
 type ReviewRun struct {
@@ -899,6 +959,9 @@ type Session struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
 }
 
 type SessionAgentAccount struct {
@@ -1055,6 +1118,16 @@ type SessionTerminalTurn struct {
 	RespondedAt     sql.NullTime
 }
 
+type SessionTransfer struct {
+	SessionID     string
+	TransferID    string
+	DestHostID    string
+	DestLabel     string
+	DestProjectID string
+	DestSessionID string
+	CreatedAt     time.Time
+}
+
 type SessionVersionMove struct {
 	SessionID string
 	Intent    string
@@ -1072,6 +1145,7 @@ type SessionWorktree struct {
 	State        string
 	BaseRef      string
 	CreationSha  string
+	RepoPath     string
 }
 
 type ShellTerminal struct {
@@ -1231,6 +1305,12 @@ type UsageTierRepair struct {
 	UsageSourceID int64
 }
 
+type WorkerTurn struct {
+	SessionID     string
+	TurnStartedAt sql.NullTime
+	TurnEndedAt   sql.NullTime
+}
+
 type WorkspaceRepo struct {
 	ProjectID     domain.ProjectID
 	Name          string
@@ -1239,4 +1319,7 @@ type WorkspaceRepo struct {
 	RegisteredAt  time.Time
 	DefaultBranch string
 	GitStatus     string
+	SourcePath    string
+	Setup         string
+	Origin        string
 }

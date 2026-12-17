@@ -204,16 +204,18 @@ export function noPRDetails(): Pick<SessionPRSummary, "labels" | "requestedRevie
 /**
  * Where a PR's details stand when none are stored: still on their way
  * ("pending"), a read that failed ("unavailable"), or never coming here
- * ("unsupported"). Only the local daemon reads details, and only from GitHub,
- * so an AO Cloud session's PR, or another provider's, never gets them. Views
+ * ("unsupported"). The local daemon and the AO Cloud control plane read
+ * details only from GitHub, so another provider's PR never gets them. Views
  * show a loading shape only while pending. Undefined once details are stored.
  */
 export type PRDetailsStatus = "pending" | "unavailable" | "unsupported";
 
-export function prDetailsStatus(pr: SessionPRSummary, options: { cloud: boolean; failed?: boolean }): PRDetailsStatus | undefined {
+export function prDetailsStatus(pr: SessionPRSummary, options: { failed?: boolean; unsupported?: boolean } = {}): PRDetailsStatus | undefined {
 	if (pr.detailsObservedAt) return undefined;
+	// An AO Cloud control plane that does not offer pull-request-actions reads no details.
+	if (options.unsupported) return "unsupported";
 	if (options.failed) return "unavailable";
-	return pr.provider === "github" && !options.cloud ? "pending" : "unsupported";
+	return pr.provider === "github" ? "pending" : "unsupported";
 }
 
 /** The sentence a view shows for details that aren't there, keyed by prDetailsStatus. */

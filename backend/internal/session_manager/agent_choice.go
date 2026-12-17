@@ -29,7 +29,7 @@ func (m *Manager) RecordAgentChoice(ctx context.Context, id domain.SessionID) er
 	if !found {
 		return ErrNotFound
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}

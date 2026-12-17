@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Archive, ArrowLeft, ChevronRight, CircleDot, Cloud, Code2, Eye, ListChecks, LoaderCircle, MessageSquare, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
+import { ArrowLeft, ChevronRight, Cloud, Code2, LoaderCircle, Monitor, RefreshCw, Smartphone, type AppIcon } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	createContext,
@@ -25,7 +25,9 @@ import {
 	cacheAgentReadiness,
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
+	useEnsureAgentReadiness,
 } from "../../hooks/useAgentReadinessQuery";
+import { useWindowAttention } from "../../hooks/useWindowAttention";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import {
@@ -39,8 +41,7 @@ import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery
 import { agentLabel, type AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
-import { INITIAL_PROJECT_DEFAULTS, readProjectDefaults, saveProjectDefaults, type ProjectDefaults } from "../../lib/project-defaults";
-import { useSettings } from "../../hooks/useSettings";
+import { readProjectDefaults, saveProjectDefaults } from "../../lib/project-defaults";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
@@ -75,6 +76,8 @@ import { GitHubIcon } from "../GitHubIcon";
 import { FocusScope } from "@radix-ui/react-focus-scope";
 import { countBy, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown, type ImportCandidate } from "../../lib/session-import";
 import { FolderImport } from "../SessionImportDialog";
+import { AgentSelectMenuItem } from "../settings/AgentSelectMenuItem";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Badge } from "../ui/badge";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "../ui/dialog";
@@ -85,24 +88,21 @@ import { dragStyle } from "../PageTopbar";
 import { HarnessAuthTerminalPanel } from "../settings/harness/HarnessAuthTerminalPanel";
 import { Button, type ButtonProps } from "../ui/button";
 import { Pressable } from "../ui/pressable";
-import { AgentSelectMenuItem } from "../settings/AgentSelectMenuItem";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { Switch } from "../ui/switch";
 import { landAfterSetup } from "./FirstTaskFunnel";
 import { agentRowState, closeLoginWorkflow, InstallDocsLink, InstallProblem, InstallProgress, useAgentInstalls, useGhInstall, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn, type AgentRowState } from "./ToolInstalls";
 import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPreviews";
-import { SchematicPhoneScreen, SchematicScene, type SceneFocus } from "./OnboardingSchematic";
+import { SchematicPhoneScreen, SchematicScene } from "./OnboardingSchematic";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-// Three pages: the tools a worker needs (GitHub CLI and a coding agent), the
-// defaults new projects start with (the agent they run on, review, auto-fix,
-// archive on merge, assigned issues), where the preview plays the
-// orchestrator chat starting its workers, and last the optional AO Cloud
-// account. Your tools and Log in are skipped when there is nothing to do on
-// them, the first page included; the defaults page always shows. Then the real app takes over with Add Project open: no tour, the
-// app has to make the first project and task obvious on its own
-// (FirstTaskFunnel only measures whether it does).
-const STEPS = ["tools", "defaults", "signin"] as const;
+// Two pages: the tools a worker needs (GitHub CLI and a coding agent, and the
+// agent new projects run on), then the optional AO Cloud account. Tools is
+// always shown, so the default agent and chat import are seen; Sign in is
+// passed over when already signed in. How
+// agents finish their work (review, auto-fix) starts on and is explained where
+// it applies, the first time a chat opens a PR (PRSettingsHint). Then the real
+// app takes over with Add Project open: no tour, the app has to make the first
+// project and task obvious on its own (FirstTaskFunnel only measures whether it does).
+const STEPS = ["tools", "signin"] as const;
 type Step = (typeof STEPS)[number];
 // Where a step stored by an earlier flow resumes. Sign in came second there,
 // before Tools, so a run stored on it resumes on Tools: resuming on Sign in,
@@ -116,10 +116,10 @@ const LEGACY_STEPS: Record<string, Step> = {
 	start: "tools",
 	project: "tools",
 	tools: "tools",
-	defaults: "defaults",
+	defaults: "tools",
 };
 /** Each page's step in the onboarding funnel (onboarding-steps.ts). */
-const FUNNEL_STEP: Record<Step, OnboardingStep> = { signin: "sign_in", tools: "tools", defaults: "work_defaults" };
+const FUNNEL_STEP: Record<Step, OnboardingStep> = { signin: "sign_in", tools: "tools" };
 // Resume on the same page after a relaunch mid-setup (per-viewer convenience).
 // A new key for this page order; the earlier flows' key is read through LEGACY_STEPS.
 const STEP_STORAGE_KEY = "ao.firstRun.page";
@@ -134,11 +134,6 @@ const GITHUB_CLI_URL = "https://cli.github.com/";
 const FADE = { duration: MOTION_S.normal, ease: EASE_OUT } as const;
 /** The copy column's width beside the stage. */
 const COPY_WIDTH = 520;
-
-/** How long each part of the defaults page's preview holds before the next
- * plays: the request on the orchestrator chat, then the workers it starts. */
-const POINT_HOLD_MS = [2400, 3600] as const;
-const STORY_POINTS = POINT_HOLD_MS.length;
 
 function readStoredStep(): Step {
 	try {
@@ -203,6 +198,7 @@ export function FirstRunOnboarding({ shellReady = true }: {
 	// landing can tell whether it added any (null: never opened).
 	const projectsBeforeImport = useRef<number | null>(null);
 	const setOnboardingOpen = useUiStore((state) => state.setFirstRunOnboardingOpen);
+	const markArchiveOnMergeNoticeSeen = useUiStore((state) => state.markArchiveOnMergeNoticeSeen);
 	useEffect(() => {
 		setOnboardingOpen(open);
 		return () => setOnboardingOpen(false);
@@ -268,8 +264,8 @@ export function FirstRunOnboarding({ shellReady = true }: {
 		// Each run judges its own import: one from an earlier run doesn't count.
 		projectsBeforeImport.current = null;
 		// A replay walks the flow as a new machine (dev builds only), so the
-		// Tools page shows its installs instead of being skipped on a machine
-		// that already has everything. It ends with the replay, unless the
+		// Tools page shows its installs on a machine that already has
+		// everything. It ends with the replay, unless the
 		// Simulate a new machine switch was already on.
 		if (!freshMachineSimActive()) {
 			setFreshMachineSim(true, { gitInstalled: true });
@@ -332,8 +328,12 @@ export function FirstRunOnboarding({ shellReady = true }: {
 			}}
 			onFinish={({ skipped = false } = {}) => {
 				completeOnboardingRun(skipped ? "skipped_setup" : "finished");
+				// New projects start with review and auto-fix on, with the agent picked on Tools.
+				if (!skipped) saveProjectDefaults({});
 				setOpen(false);
 				markSeen();
+				// A new install starts with archive on merge; the change notice is for existing users.
+				markArchiveOnMergeNoticeSeen();
 				if (replaySimulated.current) {
 					replaySimulated.current = false;
 					setFreshMachineSim(false);
@@ -364,7 +364,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	daemonReady: boolean;
 	onFinish: (options?: { skipped?: boolean }) => void;
 	onPersonMoved?: () => void;
-	/** The earlier-chats import is opening, from the defaults page. */
+	/** The earlier-chats import is opening, from the Tools page. */
 	onImportOpen?: () => void;
 }) {
 	const { t } = useTranslation();
@@ -390,7 +390,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	useLayoutEffect(() => beginOnboardingRun(runKind, FUNNEL_STEP[openedOn.current]), [runKind]);
 	const reduceMotion = useReducedMotion();
 	const harnessLogin = useOnboardingLogin();
-	// The earlier-chats import, opened from the defaults page, as a dialog over
+	// The earlier-chats import, opened from the Tools page, as a dialog over
 	// the flow: the flow's focus trap lets go while it is open.
 	const [importOpen, setImportOpen] = useState(false);
 	const [importing, setImporting] = useState(false);
@@ -424,13 +424,17 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	const toolsGate = useSystemRequirementsGate();
 	const ghAuth = useGitHubAuthRequirement();
 	const agentReadiness = useAgentReadinessQuery();
+	const attentive = useWindowAttention();
+	useEnsureAgentReadiness({
+		agentIds: ["opencode-v2"],
+		enabled: daemonReady && attentive && step !== "signin" && agentReadiness.data?.agents.some(
+			(agent) => agent.id === "opencode-v2" && agent.installation.state === "installed",
+		) === true,
+	});
 	const ghReady = toolsGate.requirements.find((requirement) => requirement.id === "gh")?.satisfied === true && ghAuth.data?.satisfied === true;
-	const agentReady = agentReadiness.data?.agents.some((agent) => agent.effectiveReadiness === "ready") ?? false;
-	const skips = (candidate: Step) =>
-		candidate === "signin" ? cloud.status === "authenticated"
-		: candidate === "tools" ? ghReady && agentReady
-		// The defaults page is never passed over: the choices are the person's.
-		: false;
+	const readyAgents = agentReadiness.data?.agents.filter((agent) => agent.effectiveReadiness === "ready").length ?? 0;
+	// Tools always shows: it is where the default agent is set and chats are imported.
+	const skips = (candidate: Step) => candidate === "signin" && cloud.status === "authenticated";
 	// Past the last page with something to do, setup is over: the app takes
 	// over with Add Project open. `skipped`: the person moved on without doing
 	// the page (Skip on Sign in).
@@ -498,7 +502,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 		if (ghInstalled === false) missing.push("gh");
 		if (ghInstalled === true && ghAuth.data?.satisfied === false) missing.push("gh_auth");
 		if (agents && !agents.some((agent) => agent.installation.state === "installed")) missing.push("agent");
-		else if (agents && !agentReady) missing.push("agent_auth");
+		else if (agents && readyAgents === 0) missing.push("agent_auth");
 		return missing.join(",") || undefined;
 	};
 	useOnboardingStep("sign_in", step === "signin" && !opening, { autoComplete: false });
@@ -511,7 +515,6 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 		const timer = window.setTimeout(() => setToolsWaitOver(true), TOOLS_VIEW_WAIT_MS);
 		return () => window.clearTimeout(timer);
 	}, [step, toolsWaitOver, daemonReady]);
-	useOnboardingStep("work_defaults", step === "defaults", { autoComplete: false });
 	useOnboardingStep("tools", step === "tools" && !opening, {
 		autoComplete: false,
 		viewReady: toolsSettled || toolsWaitOver,
@@ -522,44 +525,24 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	useEffect(() => {
 		if (cloud.status === "authenticated") finishOnboardingAction("cloud_sign_in", "succeeded");
 	}, [cloud.status]);
-	// The defaults page's preview plays on its own and loops: the request on
-	// the orchestrator chat, then the workers it starts; each loop replays it.
-	const [point, setPoint] = useState(0);
-	const [cycle, setCycle] = useState(0);
-	useEffect(() => {
-		if (step !== "defaults") return;
-		const timer = window.setTimeout(() => {
-			if (point === STORY_POINTS - 1) setCycle((current) => current + 1);
-			setPoint((point + 1) % STORY_POINTS);
-		}, POINT_HOLD_MS[point]);
-		return () => window.clearTimeout(timer);
-	}, [step, point]);
 	// What the funnel records about a page as it's finished.
 	function pageCompletion(): Record<string, unknown> {
-		if (step === "tools") return { agents_ready: readyAgentCount, gh_ready: ghReady };
+		if (step !== "tools") return {};
 		const chosen = readProjectDefaults();
-		if (step === "defaults") {
-			return chosen ? {
-				orchestrator_agent: chosen.orchestratorAgent,
-				worker_agent: chosen.workerAgent,
-				archive_on_merge: chosen.archiveOnMerge,
-				auto_review: chosen.review,
-				assigned_issues: chosen.assignedIssues,
-				fix_checks: chosen.fixChecks,
-				fix_review_comments: chosen.fixReviewComments,
-			} : {};
-		}
-		return {};
+		return { agents_ready: readyAgentCount, gh_ready: ghReady, orchestrator_agent: chosen?.orchestratorAgent, worker_agent: chosen?.workerAgent };
 	}
 	const toolAgents = useToolAgents();
+	// Kept by the flow, so the preview's agent follows the choice on Tools.
+	const [chosenAgent, chooseAgent] = useState(readStoredDefaultAgent);
+	const defaultAgent = useDefaultAgent(chosenAgent);
 	useDocumentFlag("data-first-run-onboarding", !settingsAside);
 	const scene = (
 		<OnboardingScene
 			step={step}
-			point={point}
-			cycle={cycle}
-			pickerAgents={toolAgents.pickerAgents}
-			selectedAgentId={toolAgents.selectedId}
+			pickerAgents={defaultAgent.agent && !toolAgents.pickerAgents.some((agent) => agent.id === defaultAgent.agent)
+				? [...toolAgents.pickerAgents, { id: defaultAgent.agent, label: defaultAgent.labelFor(defaultAgent.agent) }]
+				: toolAgents.pickerAgents}
+			selectedAgentId={defaultAgent.agent ?? toolAgents.selectedId}
 			phoneShown={step === "signin"}
 			phoneDelay={0}
 		/>
@@ -607,15 +590,17 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 										onFinish({ skipped: true });
 									}}
 									login={harnessLogin}
+									chosenAgent={chosenAgent}
+									onChooseAgent={chooseAgent}
+									onImport={() => {
+										// The projects an import adds must not close the flow as set up elsewhere.
+										onPersonMoved?.();
+										onImportOpen?.();
+										importOpener.current = document.activeElement as HTMLElement | null;
+										setImportOpen(true);
+									}}
 								/>
 							) : null}
-							{step === "defaults" ? <WorkDefaultsStep onNext={() => goNext()} onImport={() => {
-								// The projects an import adds must not close the flow as set up elsewhere.
-								onPersonMoved?.();
-								onImportOpen?.();
-								importOpener.current = document.activeElement as HTMLElement | null;
-								setImportOpen(true);
-							}} /> : null}
 						</motion.div>}
 					</AnimatePresence>
 				</div>
@@ -936,17 +921,15 @@ function useExampleTasks() {
 }
 
 /**
- * Where the example work stands at each beat of the story:
- * - none: nothing started yet (the person is still describing it);
+ * Where the example work stands:
  * - working: the orchestrator has started a worker on each task;
  * - sorted: the board has sorted them by what they need from you: one is
  *   approved and ready, one waits on your input, one is still going.
  */
-type WorkStage = "none" | "working" | "sorted";
+type WorkStage = "working" | "sorted";
 
 function exampleCards(tasks: ReturnType<typeof useExampleTasks>, stage: WorkStage): PreviewCard[] {
 	const [task1, task2, task3, task4] = tasks;
-	if (stage === "none") return [];
 	const working = (task: (typeof tasks)[number]): PreviewCard => ({ ...task, column: "building", status: "working", displayStatus: "Working", working: true, minutesAgo: 0 });
 	if (stage === "working") return tasks.map(working);
 	// Most of the work lands ready to merge; one change is in review and one
@@ -961,22 +944,17 @@ function exampleCards(tasks: ReturnType<typeof useExampleTasks>, stage: WorkStag
 
 /**
  * The flow's one app window, drawn as a line drawing (OnboardingSchematic).
- * Its state comes from the step (and, on Welcome, the story's current part):
- * the pages cross-fade, session rows unfold in the sidebar, cards settle onto
- * the board and glide between lanes, and the agent picker opens.
+ * Its state comes from the step: the pages cross-fade, cards settle onto the
+ * board, and the agent picker opens.
  */
 function OnboardingScene({
 	step,
-	point,
-	cycle,
 	pickerAgents,
 	selectedAgentId,
 	phoneShown,
 	phoneDelay,
 }: {
 	step: Step;
-	point: number;
-	cycle: number;
 	pickerAgents: Array<{ id: string; label: string; dimmed?: boolean }>;
 	selectedAgentId?: string;
 	phoneShown: boolean;
@@ -985,19 +963,9 @@ function OnboardingScene({
 	const { t } = useTranslation();
 	const tasks = useExampleTasks();
 	const project = t("firstRun.projectPlaceholder");
-	// The defaults page plays the orchestrator chat: the request, then the
-	// board with the workers it started all going. The other pages show the
-	// board with the work sorted.
-	const story = step === "defaults";
-	const requesting = story && STORY_FOCUS[point] === "chat";
-	const stage: WorkStage = requesting ? "none" : story ? "working" : "sorted";
 	const picking = step === "tools";
-	const page: ScenePage = requesting ? "chat" : picking ? "new" : "board";
-	const cards = exampleCards(tasks, stage);
-	// While the chat plays, the board (fading out behind it) keeps the sorted
-	// work instead of flashing empty.
-	const boardCards = stage === "none" ? exampleCards(tasks, "sorted") : cards;
-	const boardKey = stage === "none" ? `${cycle}-previous` : `${cycle}`;
+	const page: ScenePage = picking ? "new" : "board";
+	const cards = exampleCards(tasks, "sorted");
 	const sidebarCards = cards
 		.slice()
 		.sort((a, b) => tasks.findIndex((task) => task.id === a.id) - tasks.findIndex((task) => task.id === b.id));
@@ -1005,10 +973,10 @@ function OnboardingScene({
 		<SchematicScene
 			page={page}
 			project={project}
-			cards={boardCards}
+			cards={cards}
 			sidebarCards={sidebarCards}
-			boardKey={boardKey}
-			runId={cycle}
+			boardKey="0"
+			runId={0}
 			pileCards={exampleCards(tasks, "working")}
 			pickerAgents={pickerAgents}
 			selectedAgentId={selectedAgentId}
@@ -1016,14 +984,10 @@ function OnboardingScene({
 			phoneShown={phoneShown}
 			phoneDelay={phoneDelay}
 			githubShown={false}
-			focus={story ? STORY_FOCUS[point]! : picking ? "new" : step === "signin" ? "devices" : "overview"}
+			focus={picking ? "new" : "devices"}
 		/>
 	);
 }
-
-/** What the camera frames through the defaults page's preview: the request,
- * then the workers it starts. */
-const STORY_FOCUS: readonly SceneFocus[] = ["chat", "working"];
 
 /** The same example work on the mobile app's Workers tab, as the story ends. */
 function ExamplePhone() {
@@ -1198,11 +1162,15 @@ function useToolAgents() {
 	}, [readiness.data]);
 }
 
-function ToolsStep({ onNext, onSkip, login }: {
+function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport }: {
 	onNext: () => void;
 	onSkip: () => void;
 	/** The harness login in progress, kept by the flow so it survives Back (useOnboardingLogin). */
 	login: ReturnType<typeof useOnboardingLogin>;
+	/** The default agent picked here, kept by the flow (the preview shows it). */
+	chosenAgent?: string;
+	onChooseAgent: (agentId: string) => void;
+	onImport: () => void;
 }) {
 	const [workflow, setWorkflow] = login;
 	const { t } = useTranslation();
@@ -1242,6 +1210,8 @@ function ToolsStep({ onNext, onSkip, login }: {
 	const ghView = ghInstall.view;
 
 	const { agents, more, anyReady } = useToolAgents();
+	const defaultAgent = useDefaultAgent(chosenAgent);
+	const saveDefaultAgent = () => saveProjectDefaults(defaultAgent.agent ? { orchestratorAgent: defaultAgent.agent, workerAgent: defaultAgent.agent, reviewerAgent: defaultAgent.reviewer } : {});
 	const [confirmingSkip, setConfirmingSkip] = useState(false);
 	// A harness's own installers (every method, diagnostics) live in Settings >
 	// Harness; onboarding steps aside while Settings is open and comes back here.
@@ -1399,9 +1369,14 @@ function ToolsStep({ onNext, onSkip, login }: {
 		setChecking(true);
 		try {
 			// Installed harnesses still waiting on sign-in are verified afresh.
-			const awaitingSignIn = [...agents, ...more].filter((row) => row.state === "signin").map((row) => row.agent.id);
+			const rows = [...agents, ...more];
+			const awaitingSignIn = rows.filter((row) => row.state === "signin").map((row) => row.agent.id);
+			const refreshIds = rows
+				.filter(({ agent, state }) => !awaitingSignIn.length || state === "signin" ||
+					(agent.id === "opencode-v2" && agent.installation.state === "installed"))
+				.map(({ agent }) => agent.id);
 			await Promise.all([
-				awaitingSignIn.length ? verify(awaitingSignIn) : refresh(),
+				verifyAgentSignIn(queryClient, awaitingSignIn, () => refresh(refreshIds)),
 				queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey }),
 				ghAuth.refetch(),
 			]);
@@ -1466,9 +1441,9 @@ function ToolsStep({ onNext, onSkip, login }: {
 								aria-label={t("firstRun.checkAgain")}
 								title={t("firstRun.checkAgain")}
 								onClick={() => void checkAgain()}
-								disabled={checking}
+								loading={checking}
 							>
-								<RefreshCw className={cn("size-icon-sm", checking && "animate-spin")} aria-hidden="true" />
+								<RefreshCw className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						}
 					>
@@ -1487,6 +1462,20 @@ function ToolsStep({ onNext, onSkip, login }: {
 							<ul className={cn(ROW_LIST, "shrink-0")}>{[...listed, ...rest].map(agentRow)}</ul>
 						</MoreHarnessesDialog>
 					</RowGroup>
+					<ul className={ROW_LIST}>
+						{defaultAgent.agent ? (
+							<CheckRow
+								icon={<Code2 className="size-icon-sm text-muted-foreground" />}
+								label={<span id="onboarding-default-agent">{t("firstRun.defaultAgent")}</span>}
+								trailing={<AgentPicker value={defaultAgent.agent} options={defaultAgent.ranked} labelFor={defaultAgent.labelFor} labelledBy="onboarding-default-agent" onChange={onChooseAgent} />}
+							/>
+						) : null}
+						{/* Projects an import adds start on the default agent, so it is saved first. */}
+						<ImportChatsRow onImport={() => {
+							saveDefaultAgent();
+							onImport();
+						}} />
+					</ul>
 				</div>
 			)}
 			{workflow ? (
@@ -1516,7 +1505,10 @@ function ToolsStep({ onNext, onSkip, login }: {
 						{t("firstRun.skipSetup")}
 					</Button>
 				)}
-				<NextButton onClick={onNext} disabled={!anyReady}>{t("firstRun.continue")}</NextButton>
+				<NextButton onClick={() => {
+					saveDefaultAgent();
+					onNext();
+				}} disabled={!anyReady}>{t("firstRun.continue")}</NextButton>
 			</StepAction>
 			<ConfirmDialog
 				open={confirmingSkip}
@@ -1539,11 +1531,27 @@ function useReadyAgents() {
 	const agents = readiness.data?.agents ?? [];
 	const ready = agents.filter((agent) => agent.effectiveReadiness === "ready");
 	const ranked = preferredAgentList(ready);
-	return { agents, ranked, ranking: defaultProjectAgents(ready), labelFor: (id: string) => agents.find((agent) => agent.id === id)?.label ?? id };
+	return { ranked, ranking: defaultProjectAgents(ready), labelFor: (id: string) => agents.find((agent) => agent.id === id)?.label ?? id };
 }
 
-/** An agent picker for a row's trailing slot: the Add Project sheet's agent
- * rows, opening below the trigger with a capped height. */
+/** The default agent stored from an earlier run, if any. */
+function readStoredDefaultAgent(): string | undefined {
+	const stored = readProjectDefaults();
+	return stored?.workerAgent ?? stored?.orchestratorAgent;
+}
+
+/** The agent new projects run their orchestrator and workers on: the one
+ * chosen while it is ready, else the one a new project would pick anyway.
+ * Each project's settings can change it later. */
+function useDefaultAgent(chosen: string | undefined) {
+	const { ranked, ranking, labelFor } = useReadyAgents();
+	const agent = chosen && ranked.includes(chosen) ? chosen : ranked.includes(ranking.workerAgent) ? ranking.workerAgent : ranked[0];
+	const reviewers = ranked.filter((id) => toReviewerHarnessId(id) !== undefined);
+	const stored = readProjectDefaults()?.reviewerAgent;
+	const reviewer = stored && reviewers.includes(stored) ? stored : reviewers.includes(ranking.reviewerAgent) ? ranking.reviewerAgent : reviewers[0];
+	return { agent, reviewer, ranked, labelFor };
+}
+
 function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
 	value: string;
 	options: readonly string[];
@@ -1554,8 +1562,7 @@ function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
 	return (
 		<Select value={value} onValueChange={onChange}>
 			<SelectTrigger size="sm" aria-labelledby={labelledBy} className="min-w-40">
-				{/* Only the avatar and name: Radix would otherwise copy the whole
-				    menu row, checkmark included, into the trigger. */}
+				{/* Radix would otherwise copy the whole menu row into the trigger. */}
 				<SelectValue>
 					<span className="flex min-w-0 items-center gap-2">
 						<AgentAvatar provider={value} className="size-icon-md" decorative />
@@ -1574,17 +1581,8 @@ function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
 	);
 }
 
-// ── 4. What new projects start with ─────────────────────────────────────────
+// ── 4. Earlier chats ────────────────────────────────────────────────────────
 
-/**
- * Defaults every project added from here starts with (project-defaults.ts): the
- * agent its orchestrator and workers run on (the one a new project would pick
- * anyway until changed; each project's settings can change it later), a
- * second agent reviews each PR, agents fix failing checks and merge conflicts
- * and review comments on their own, a chat is archived once its PR merges, and
- * agents pick up issues assigned to you. The preview plays the PRs' trips
- * through CI and review meanwhile.
- */
 /** The import row's agent marks, the agents with the most chats first. */
 const MAX_IMPORT_MARKS = 3;
 /** Agents named in the import row's line; more are counted instead. */
@@ -1596,7 +1594,7 @@ function importableFromFolder(chat: ImportCandidate): boolean {
 }
 
 /** Earlier chats on this computer, from the agents the person already uses,
- * offered for import beside the defaults: the agents' logos, how many chats
+ * offered for import on the Tools page: the agents' logos, how many chats
  * were found, and Import, which opens the folder picker. Not shown at all
  * unless the scan has found chats that can be imported. */
 export function ImportChatsRow({ onImport }: { onImport: () => void }) {
@@ -1609,112 +1607,35 @@ export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	// The agents with the most chats first, so the marks shown are the ones
 	// the person uses most.
 	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
-	// Only once the scan has found chats to bring in: never while it reads,
-	// so the row doesn't appear and then vanish on a computer with none.
-	const shown = importable.length > 0 && preview.isSuccess && chats.length > 0;
-	useImportOfferShown("onboarding", shown);
-	if (!shown) return null;
+	const found = importable.length > 0 && preview.isSuccess && chats.length > 0;
+	useImportOfferShown("onboarding", found);
 	// "72 chats · Claude Code and Codex"; past two agents they are counted.
 	const who = agents.length > MAX_NAMED_IMPORT_AGENTS
 		? t("firstRun.importAgentCount", { count: agents.length })
 		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel));
-	const summary = `${t("sessionImport.chats", { count: chats.length })} · ${who}`;
-	const marks = agents.slice(0, MAX_IMPORT_MARKS);
+	const summary = found ? `${t("sessionImport.chats", { count: chats.length })} · ${who}` : t("firstRun.importAnyAgent");
+	const marks = found ? agents.slice(0, MAX_IMPORT_MARKS) : ["claude-code", "codex"];
 	return (
-		<ul className={ROW_LIST} data-testid="onboarding-import-chats">
-			<li>
-				{/* The same shape as the Tools page's "N more harnesses" row: the
-				    agents' marks, one line, the whole row opens the picker. */}
-				<Pressable
-					className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60"
-					aria-haspopup="dialog"
-					onClick={onImport}
-				>
-					<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-						{marks.map((id) => (
-							<AgentAvatar key={id} provider={id} className="size-icon-md" decorative />
-						))}
-					</span>
-					<span className="min-w-0 flex-1">
-						<span className="block truncate text-sm text-foreground">{t("sessionImport.offerTitle")}</span>
-						<span className="block truncate text-xs text-muted-foreground">{summary}</span>
-					</span>
-					<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-						{t("sessionImport.importShort")}
-						<ChevronRight className="size-icon-sm" aria-hidden="true" />
-					</span>
-				</Pressable>
-			</li>
-		</ul>
-	);
-}
-
-function WorkDefaultsStep({ onNext, onImport }: { onNext: () => void; onImport: () => void }) {
-	const { t } = useTranslation();
-	const { settings } = useSettings();
-	const intakeAvailable = settings?.trackerIntakeEnabled === true;
-	const [choices, setChoices] = useState<ProjectDefaults>(() => readProjectDefaults() ?? INITIAL_PROJECT_DEFAULTS);
-	const change = (patch: Partial<ProjectDefaults>) => setChoices((current) => ({ ...current, ...patch }));
-	// The reviewer isn't asked here: a ready agent that can review (not every
-	// worker agent can), the usual pick first; project settings can change it.
-	const { ranked, ranking, labelFor } = useReadyAgents();
-	const reviewerIds = ranked.filter((id) => toReviewerHarnessId(id) !== undefined);
-	const suggested = reviewerIds.includes(ranking.reviewerAgent) ? ranking.reviewerAgent : reviewerIds[0];
-	const reviewer = choices.reviewerAgent && reviewerIds.includes(choices.reviewerAgent) ? choices.reviewerAgent : suggested;
-	// One agent for the orchestrator and the workers; projects can split them later.
-	const chosenAgent = choices.workerAgent ?? choices.orchestratorAgent;
-	const agent = chosenAgent && ranked.includes(chosenAgent) ? chosenAgent : ranked.includes(ranking.workerAgent) ? ranking.workerAgent : ranked[0];
-	const save = () =>
-		saveProjectDefaults({
-			...choices,
-			// Nothing ready yet (still checking): new projects rank their own.
-			orchestratorAgent: agent,
-			workerAgent: agent,
-			reviewerAgent: choices.review ? reviewer : undefined,
-			assignedIssues: intakeAvailable && choices.assignedIssues,
-		});
-	const finish = () => {
-		save();
-		onNext();
-	};
-	const row = (id: string, key: "archiveOnMerge" | "review" | "fixChecks" | "fixReviewComments" | "assignedIssues", icon: ReactNode, label: string, detail: string) => (
-		<CheckRow
-			key={id}
-			icon={icon}
-			label={<label htmlFor={id}>{label}</label>}
-			detail={detail}
-			wrap
-			trailing={<Switch id={id} checked={choices[key]} onCheckedChange={(checked) => change({ [key]: checked })} />}
-		/>
-	);
-	const iconClass = "size-icon-sm text-muted-foreground";
-	return (
-		<StepSplit title={t("firstRun.defaultsTitle")} body={t("firstRun.defaultsBody")}>
-			<ul className={ROW_LIST}>
-				{agent ? (
-					<CheckRow
-						icon={<Code2 className={iconClass} />}
-						label={<span id="onboarding-default-agent">{t("firstRun.defaultsAgent")}</span>}
-						trailing={<AgentPicker value={agent} options={ranked} labelFor={labelFor} labelledBy="onboarding-default-agent" onChange={(id) => change({ orchestratorAgent: id, workerAgent: id })} />}
-					/>
-				) : null}
-				{row("onboarding-review", "review", <Eye className={iconClass} />, t("firstRun.defaultsReview"), t("firstRun.defaultsReviewDetail"))}
-				{row("onboarding-fix-checks", "fixChecks", <ListChecks className={iconClass} />, t("firstRun.defaultsFixChecks"), t("firstRun.defaultsFixChecksDetail"))}
-				{row("onboarding-fix-comments", "fixReviewComments", <MessageSquare className={iconClass} />, t("firstRun.defaultsFixComments"), t("firstRun.defaultsFixCommentsDetail"))}
-				{row("onboarding-archive-on-merge", "archiveOnMerge", <Archive className={iconClass} />, t("firstRun.defaultsArchive"), t("firstRun.defaultsArchiveDetail"))}
-				{intakeAvailable ? row("onboarding-assigned-issues", "assignedIssues", <CircleDot className={iconClass} />, t("firstRun.defaultsIssues"), t("firstRun.defaultsIssuesDetail")) : null}
-			</ul>
-			{/* The projects an import adds start with the choices above, so they
-			    are saved before the picker opens. They take the choices as they
-			    are then: a switch changed after the import applies to projects
-			    added later, like any project setting, not to the imported ones. */}
-			<ImportChatsRow onImport={() => {
-				save();
-				onImport();
-			}} />
-			<StepAction>
-				<NextButton onClick={finish}>{t("firstRun.continue")}</NextButton>
-			</StepAction>
-		</StepSplit>
+		<li className="[&+&]:border-t [&+&]:border-border" data-testid="onboarding-import-chats">
+			<Pressable
+				className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors duration-fast hover:bg-muted/60 focus-visible:bg-muted/60"
+				aria-haspopup="dialog"
+				onClick={onImport}
+			>
+				<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
+					{marks.map((id) => (
+						<AgentAvatar key={id} provider={id} className="size-icon-md" decorative />
+					))}
+				</span>
+				<span className="min-w-0 flex-1">
+					<span className="block truncate text-sm text-foreground">{t("sessionImport.offerTitle")}</span>
+					<span className="block truncate text-xs text-muted-foreground">{summary}</span>
+				</span>
+				<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+					{t("sessionImport.importShort")}
+					<ChevronRight className="size-icon-sm" aria-hidden="true" />
+				</span>
+			</Pressable>
+		</li>
 	);
 }

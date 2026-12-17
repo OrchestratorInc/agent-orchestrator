@@ -25,7 +25,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"codex", "Log in to Codex", "codex", "Choose ChatGPT, device code, API key, or access token", "https://github.com/openai/codex", "", ActionLogin, []string{"codex", "login"}},
 		{"cursor", "Log in to Cursor", "cursor-agent", "Native browser flow", "https://docs.cursor.com/en/cli/installation", "", ActionLogin, []string{"cursor-agent", "login"}},
 		{"opencode", "Log in to OpenCode", "opencode", "Native provider chooser", "https://github.com/anomalyco/opencode", "", ActionLogin, []string{"opencode", "auth", "login"}},
-		{"opencode-v2", "Log in to OpenCode 2", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", "", ActionLogin, []string{"opencode", "auth", "login"}},
+		{"opencode-v2", "Log in to OpenCode 2", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", "", ActionLogin, []string{"opencode", "auth", "login", "--standalone"}},
 		{"mimo-code", "Log in to MiMo Code", "mimo", "Native provider chooser", "https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code", "", ActionLogin, []string{"mimo", "auth", "login"}},
 		{"minimax-code", "Log in to MiniMax Code", "mcode", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start", "/login\r", ActionLogin, []string{"mcode"}},
 		{"memcode", "Set up memcode", "", "Configure a native endpoint and provider credentials before launching Orchestrator", "https://github.com/memcode-ai/memcode", "", ActionSetup, nil},
@@ -173,4 +173,60 @@ func foundExecutables(cases []struct {
 		}
 		return path, nil
 	})
+}
+
+// Agy words its authorization code prompt differently across screens and
+// versions; every wording in Agy 1.5.30 must open the code box, whatever its
+// case, and its help text must not.
+func TestAgyCodePromptMatchesEveryWording(t *testing.T) {
+	t.Parallel()
+	plan := agyLoginPlan()
+	for _, screen := range []string{
+		"If you aren't automatically redirected, paste the authorization code below:",
+		"Paste the authorization code below:",
+		"Or, paste the authorization code here and press Enter:",
+		"Then paste the authorization code, or the full URL of the page you land on, and press Enter:",
+		"Paste the authorization code (or full callback URL) and press Enter:",
+		"Then paste the authorization code from the page:",
+		"Enter the authorization code:",
+	} {
+		if !showsCodePrompt(plan, "https://accounts.google.com/o/oauth2/auth?x\n"+screen+"\n") {
+			t.Errorf("showsCodePrompt(%q) = false, want true", screen)
+		}
+	}
+	for _, screen := range []string{
+		"--no-browser  Print the sign-in URL and paste the authorization code instead of opening a browser",
+		"Select login method:\n> 1. Continue with Google\n",
+	} {
+		if showsCodePrompt(plan, screen) {
+			t.Errorf("showsCodePrompt(%q) = true, want false", screen)
+		}
+	}
+}
+
+// Agy's Google sign-in steps cover three menus. Each menu must start at its
+// own step, and a menu that lists both Google Cloud and enterprise SSO must
+// not be taken for Agy 1.5.30's.
+func TestAgyGoogleStepsStartAtTheirMenu(t *testing.T) {
+	t.Parallel()
+	steps := agyLoginPlan().guidedMethods[agyGoogleMethod]
+	for _, tc := range []struct {
+		name   string
+		screen string
+		want   string
+	}{
+		{"1.5.30", "Select login method:\n > 1. Continue with Google\n   2. Use enterprise SSO\n", agyEnterpriseSSO},
+		{"1.5", "Select login method:\n> 1. Continue with Google Cloud\n  2. Other sign-in options\n", agyOtherSignIn},
+		{"before 1.5", "Select login method:\n> 1. Google OAuth\n  2. Use a Google Cloud project\n", agyGoogleOAuth},
+		{"Cloud and SSO", "Select login method:\n> 1. Continue with Google Cloud\n  2. Use enterprise SSO\n  3. Other sign-in options\n", agyOtherSignIn},
+	} {
+		skip := laterStepShowing(steps, tc.screen)
+		if got := steps[skip]; got.readyText != tc.want || !got.shows(tc.screen) {
+			t.Errorf("%s: first step = %q, want %q", tc.name, got.readyText, tc.want)
+		}
+	}
+	// A required step stops the skip, as the sign-out's /logout does.
+	if skip := laterStepShowing([]guidedStep{{readyText: "a", optional: true}, {readyText: "b"}, {readyText: "c"}}, "c"); skip != 0 {
+		t.Errorf("skip past a required step = %d, want 0", skip)
+	}
 }
