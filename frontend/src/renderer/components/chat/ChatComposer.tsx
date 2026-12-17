@@ -3559,7 +3559,10 @@ export const ChatComposer = memo(function ChatComposer({
 								{stripAttachments.map(({ file, path, preview, mediaUrl }) => {
 									const bytes = "bytes" in file ? file.bytes : undefined;
 									const removeLabel = `Remove ${file.name}`;
-									const removeDisabled = controlsDisabled || queuedEditRecovery || draftMutationPending || fileAttachments.preparing;
+									const removeDisabled = controlsDisabled || queuedEditRecovery || draftMutationPending;
+									// Busy rather than disabled while another file attaches: it lasts a few frames,
+									// and dimming every remove control for them made them all blink.
+									const removeBusy = fileAttachments.preparing;
 									const onRemove = () => {
 										if (submitInFlight.current) return;
 										if (path) {
@@ -3581,7 +3584,7 @@ export const ChatComposer = memo(function ChatComposer({
 									if (artifact) {
 										return (
 											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} bytes={bytes} onOpen={artifactOpener(artifact)}>
-												<ComposerTileRemove label={removeLabel} disabled={removeDisabled} onRemove={onRemove} />
+												<ComposerTileRemove label={removeLabel} disabled={removeDisabled} busy={removeBusy} onRemove={onRemove} />
 											</ComposerArtifactTile>
 										);
 									}
@@ -3595,6 +3598,7 @@ export const ChatComposer = memo(function ChatComposer({
 											mediaUrl={mediaUrl}
 											removeLabel={removeLabel}
 											removeDisabled={removeDisabled}
+											removeBusy={removeBusy}
 											onRemove={onRemove}
 										/>
 									);

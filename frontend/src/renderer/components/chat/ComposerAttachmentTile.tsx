@@ -23,16 +23,25 @@ const SQUARE_CLASS = "size-14 overflow-hidden rounded-[inherit]";
  * so it reads over any picture. Its look lives in `.composer-tile-remove`:
  * the `secondary` button fill turns clear in a translucent window.
  */
-export function ComposerTileRemove({ label, disabled, onRemove }: { label: string; disabled?: boolean; onRemove: () => void }) {
+export function ComposerTileRemove({ label, disabled, busy, onRemove }: {
+	label: string;
+	disabled?: boolean;
+	/** Briefly unavailable (another file is attaching): ignores presses without dimming, so the controls don't blink on every attach. */
+	busy?: boolean;
+	onRemove: () => void;
+}) {
 	return (
 		<Pressable
 			disabled={disabled}
+			aria-disabled={busy || undefined}
 			aria-label={label}
 			// Keep focus in the editor: removing a tile shouldn't move the caret.
 			onMouseDown={(event) => {
 				if (event.button === 0) event.preventDefault();
 			}}
-			onClick={onRemove}
+			onClick={() => {
+				if (!busy) onRemove();
+			}}
 			className="composer-tile-remove absolute -right-1 -top-1 z-10 flex size-4 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
 		>
 			<X aria-hidden="true" className="size-icon-xs" strokeWidth={2.25} />
@@ -76,6 +85,7 @@ export function ComposerAttachmentTile({
 	mediaUrl,
 	removeLabel,
 	removeDisabled,
+	removeBusy,
 	onRemove,
 }: {
 	name: string;
@@ -88,9 +98,10 @@ export function ComposerAttachmentTile({
 	mediaUrl?: string;
 	removeLabel: string;
 	removeDisabled?: boolean;
+	removeBusy?: boolean;
 	onRemove: () => void;
 }) {
-	const remove = <ComposerTileRemove label={removeLabel} disabled={removeDisabled} onRemove={onRemove} />;
+	const remove = <ComposerTileRemove label={removeLabel} disabled={removeDisabled} busy={removeBusy} onRemove={onRemove} />;
 	const previewKind = attachmentPreviewKind(name);
 	const previewsLocally = Boolean(file) && !imageSrc && (previewKind === "video" || previewKind === "pdf");
 	const localUrl = useFileObjectUrl(previewsLocally ? file : undefined);
