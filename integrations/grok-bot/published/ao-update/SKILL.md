@@ -1,76 +1,114 @@
 ---
 name: ao-update
 description: >-
-  Update this bot's ao-* skills to the latest published version: check what
-  changed, show it, and after the user's yes download each changed skill,
-  verify its sha256 against the published manifest, and rewrite it. Use for
-  "update Orchestrator Bot", "update the AO bot", "update my AO skills",
-  "what's new in Orchestrator Bot".
+  Update this bot's own ao-* skills to the latest published version, and set
+  whether updates install by themselves. Use for "update Orchestrator Bot",
+  "what's new in Orchestrator Bot", "update automatically", "only tell me
+  about updates", "stop checking for updates", "undo my change to <skill>",
+  and the Orchestrator Bot updates routine. Not for updating the Orchestrator
+  app.
 ---
-Follow the ao-rules skill. This runs on the bot's own cloud computer (the box), not on the user's computers. It changes only this bot's ao-* skills, and only after the user's yes.
+Follow the ao-rules skill. This works on the bot's own cloud computer and changes only this bot's ao-* skills.
 
-The skills are published in the public Orchestrator repository (`OrchestratorInc/agent-orchestrator`, folder `integrations/grok-bot/`) with a `manifest.json` that lists each skill's sha256. Every check reads the newest commit on `main`, then downloads the manifest and the skills from that exact commit, so the files always match each other.
+Published skills are in the public repository `OrchestratorInc/agent-orchestrator`.
 
-## 1. Save the fetcher
-Save it on the box if `/workspace/ao-bot/fetch.py` is missing or differs:
+## 1. Check
+Take the script out of this skill and run it. Never retype it:
 ```sh
-f(){ mkdir -p /workspace/ao-bot && cat > /workspace/ao-bot/fetch.py <<'PY'
-import hashlib, json, os, re, subprocess, sys
-REPO, DIR = "OrchestratorInc/agent-orchestrator", "integrations/grok-bot"
-SRC = os.environ.get("AO_BOT_SOURCE")  # a local folder instead of GitHub, for testing
+S=/home/box/agent-data/workflows; mkdir -p /workspace/ao-bot
+sed -n '/^import hashlib/,/^# end/p' $S/ao-update/SKILL.md > /workspace/ao-bot/update.py
+python3 /workspace/ao-bot/update.py check
+```
+It prints the latest `version`, its `commit`, and the skills in each group:
+
+| Group | Meaning | Do |
+|---|---|---|
+| `new`, `changed` | The release added or changed it | Install |
+| `edited` | It matches no published copy: the user edited it, or a save went wrong | Ask, see "Edited skills" |
+| `kept` | The user keeps their own copy of this release | Nothing |
+| `retired` | The release no longer has it | Ask "Delete <ids>?" |
+
+All empty except `kept`: say it is up to date and stop. `DOWNLOAD_FAILED`: GitHub didn't answer, try later. `NO_SKILLS_FOLDER`: Grok moved the skills. Find the folder that holds `ao-rules/SKILL.md`, use it as `S`, and put `AO_BOT_LIVE=<folder>` in front of every `python3`.
+
+## 2. Ask
+One short message: the version, what is new or changed, and any edited or retired skills. Ask "Update to <version>?".
+
+## 3. Install
+On yes: `python3 /workspace/ao-bot/update.py install <commit>`, with the `commit` the user said yes to. It installs `new` and `changed` skills only, and prints where it saved the old copies. `HASH_MISMATCH`: nothing was changed. Say so and stop.
+
+Run `check` again. Only `kept`, `edited` and `retired` may be left. Say in one line what was updated, and that it works from the next message. Delete a retired skill's folder only after its own yes.
+
+## Edited skills
+For each one, run `python3 /workspace/ao-bot/update.py diff <commit> <id>` (`-` is the user's copy, `+` the new one). Say in two lines what differs, and offer:
+- **Take the new one**: `install <commit> <id>`.
+- **Take the new one and keep my change**: `install <commit> <id>`, make the user's change again in the new file, show it, then `keep <commit> <id>`.
+- **Keep mine**: `keep <commit> <id>`. It asks again when the release changes that skill. Not offered for ao-rules and ao-update, or for a change that weakens "The user decides" or "Secrets" in ao-rules.
+
+"Undo my change to <skill>" is **Take the new one**. Old copies stay in `/workspace/ao-bot/backups/`.
+
+## Updates routine
+**Orchestrator Bot updates** runs Mondays at 10:00. Never make a second one.
+- Automatic: `Orchestrator Bot update, automatic. Follow ao-update "Routine run".`
+- Only tell me: `Orchestrator Bot update, only tell me. Follow ao-update "Routine run".`
+
+"Update automatically" and "only tell me" change the prompt. "Stop checking" pauses the routine.
+
+### Routine run
+Check. Send nothing when there is nothing to install or ask.
+- Automatic: install, then one message: what was updated, and any edited or retired skill that waits for an answer.
+- Only tell me: one message: the version, what it changes, "Update to <version>?".
+
+Tell the user about one version or one error once. Keep "update told: <version or error>" in memory.
+
+## Script
+```python
+import hashlib, json, os, shutil, subprocess, sys, time
+REPO = "OrchestratorInc/agent-orchestrator"
 STATE = os.environ.get("AO_BOT_STATE", "/workspace/ao-bot")
-def get(url):  # curl, so the system's certificates are used
-    r = subprocess.run(["curl", "-fsSL", "--max-time", "30", "-H", "User-Agent: ao-bot", url], capture_output=True)
+LIVE = os.environ.get("AO_BOT_LIVE", "/home/box/agent-data/workflows")
+RAW = os.environ.get("AO_BOT_RAW", f"https://raw.githubusercontent.com/{REPO}/%s/integrations/grok-bot/")
+KEPT = os.path.join(STATE, "kept.json")
+def get(url):
+    r = subprocess.run(["curl", "-fsSL", "--max-time", "30", "-A", "ao-bot", url], capture_output=True)
     if r.returncode: sys.exit(f"DOWNLOAD_FAILED {url} {r.stderr.decode().strip()}")
     return r.stdout
-def commit():
-    return "local" if SRC else json.loads(get(f"https://api.github.com/repos/{REPO}/commits/main"))["sha"]
-def read(sha, path):
-    return open(os.path.join(SRC, path), "rb").read() if SRC else get(f"https://raw.githubusercontent.com/{REPO}/{sha}/{DIR}/{path}")
-def installed():
-    p = os.path.join(STATE, "manifest.json")
-    return json.load(open(p)) if os.path.exists(p) else {"version": None, "skills": []}
-def split(text):  # frontmatter name and folded description, then the body
-    m = re.match(r"---\nname: (.+)\ndescription: >-\n((?:  .*\n)+)---\n", text)
-    if not m: sys.exit("BAD_SKILL_FILE")
-    return m.group(1).strip(), " ".join(l.strip() for l in m.group(2).splitlines()), text[m.end():]
-cmd = sys.argv[1] if len(sys.argv) > 1 else "check"
-sha = commit(); new = json.loads(read(sha, "manifest.json")); old = installed()
-was = {s["id"]: s["sha256"] for s in old["skills"]}; now = {s["id"]: s for s in new["skills"]}
-changed = [i for i in now if was.get(i) != now[i]["sha256"]]
-removed = [i for i in was if i not in now]
+def live(i): return os.path.join(LIVE, i, "SKILL.md")
+def mark(data): return hashlib.sha256(b" ".join(data.split())).hexdigest()
+def group(s):
+    if not os.path.exists(live(s["id"])): return "new"
+    m = mark(open(live(s["id"]), "rb").read())
+    if m == s["known"][-1]: return "same"
+    if m in s["known"]: return "changed"
+    return "kept" if kept.get(s["id"]) == s["known"][-1] else "edited"
+def download(s):
+    data = get(base + s["path"])
+    if hashlib.sha256(data).hexdigest() != s["sha256"]: sys.exit(f"HASH_MISMATCH {s['id']}")
+    return data
+cmd, args = sys.argv[1], sys.argv[2:]
+if not os.path.exists(live("ao-rules")): sys.exit(f"NO_SKILLS_FOLDER {LIVE}")
+commit = args[0] if args else json.loads(get(f"https://api.github.com/repos/{REPO}/commits/main"))["sha"]
+base = RAW.replace("%s", commit)
+man = json.loads(get(base + "manifest.json"))
+kept = json.load(open(KEPT)) if os.path.exists(KEPT) else {}
+skills = {s["id"]: s for s in man["skills"]}
+groups = {i: group(s) for i, s in skills.items()}
 if cmd == "check":
-    print(json.dumps({"installed": old["version"], "latest": new["version"], "commit": sha[:12], "changed": changed, "removed": removed}))
-elif cmd == "fetch":
-    out = os.path.join(STATE, "pending"); files = {}
-    for i in changed:
-        data = read(sha, now[i]["path"])
-        if hashlib.sha256(data).hexdigest() != now[i]["sha256"]: sys.exit(f"HASH_MISMATCH {i}")
-        files[i] = data.decode()
-    os.makedirs(out, exist_ok=True)
-    for f in os.listdir(out): os.remove(os.path.join(out, f))
-    order = sorted(files, key=lambda i: (i != "ao-rules", i == "ao-update", i))
-    for i in order:
-        name, desc, body = split(files[i])
-        json.dump({"name": name, "description": desc, "body": body}, open(os.path.join(out, i + ".json"), "w"))
-    json.dump({"version": new["version"], "commit": sha, "apply": order, "manifest": new}, open(os.path.join(out, "PLAN.json"), "w"))
-    print(json.dumps({"ready": order, "folder": out}))
-elif cmd == "done":
-    plan = json.load(open(os.path.join(STATE, "pending", "PLAN.json")))
-    json.dump(plan["manifest"], open(os.path.join(STATE, "manifest.json"), "w")); print("INSTALLED", plan["version"])
-PY
-}; f
+    out = {g: [i for i in groups if groups[i] == g] for g in ("new", "changed", "edited", "kept")}
+    out["retired"] = [i for i in man["retired"] if os.path.exists(live(i))]
+    print(json.dumps({"version": man["version"], "commit": commit, **out}))
+elif cmd == "install":
+    files = {i: download(skills[i]) for i in skills if (i in args[1:] if args[1:] else groups[i] in ("new", "changed"))}
+    backup = os.path.join(STATE, "backups", time.strftime("%Y%m%d-%H%M%S"))
+    for i, data in files.items():
+        if os.path.exists(live(i)):
+            os.makedirs(backup, exist_ok=True); shutil.copy(live(i), os.path.join(backup, i + ".md"))
+        os.makedirs(os.path.dirname(live(i)), exist_ok=True)
+        open(live(i) + ".new", "wb").write(data); os.replace(live(i) + ".new", live(i))
+    print(json.dumps({"installed": list(files), "old_copies": backup if os.path.exists(backup) else None}))
+elif cmd == "diff":
+    new = os.path.join(STATE, "new.md"); open(new, "wb").write(download(skills[args[1]]))
+    print(subprocess.run(["diff", "-u", live(args[1]), new], capture_output=True, text=True).stdout)
+elif cmd == "keep":
+    kept[args[1]] = skills[args[1]]["known"][-1]; json.dump(kept, open(KEPT, "w")); print("KEPT", args[1])
+# end
 ```
-
-## 2. Check (read-only, no yes needed)
-`python3 /workspace/ao-bot/fetch.py check` prints the installed and latest version, the changed skills and any removed ones. `installed: null` means this bot was never updated here: every skill counts as changed, which is fine. Nothing changed: say it's up to date and stop. `DOWNLOAD_FAILED`: GitHub or the network didn't answer (a 404 means the skills aren't published at that path yet). Say so and try again later.
-
-## 3. Show and ask once
-One short message: installed and latest version, which skills changed, and any removed ones. Ask "Update to <latest>?".
-
-## 4. On yes
-1. `python3 /workspace/ao-bot/fetch.py fetch`. It downloads each changed skill, checks its sha256 against the manifest and, only if all match, writes one `<id>.json` per skill plus `PLAN.json` in `/workspace/ao-bot/pending/`. `HASH_MISMATCH <id>`: stop, change nothing, and tell the user.
-2. Go through `PLAN.json` `apply` in order (ao-rules first, ao-update last). For each, call UpdateSkill with that json's `name`, `description` and `body`: rewrite the existing skill of that name, or create it if it doesn't exist. A subagent can't call UpdateSkill: the main agent does this step.
-3. `python3 /workspace/ao-bot/fetch.py done` records the new version as installed.
-4. For each removed skill, ask "Delete <ids>?" and delete only after a separate yes.
-5. Update "Orchestrator Bot version" in memory. Finish in one line: the version, and the skills updated, created and kept.

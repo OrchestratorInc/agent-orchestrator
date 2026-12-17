@@ -1,48 +1,97 @@
 {
  "name": "ao-grok-bot",
- "version": "2026.12.05.1",
+ "version": "2026.12.18.1",
  "skills": [
   {
    "id": "ao-actions",
    "path": "published/ao-actions/SKILL.md",
-   "bytes": 4455,
-   "sha256": "6eb69f705ac7c5ef0be577ce089cf29827baf5bf7589a623ec159303c7d86591"
+   "bytes": 3287,
+   "sha256": "10d5a6cb0d5ae01d301d9df7c2eeed65729ab3c8999b701423d3c172b1329314",
+   "known": [
+    "b1dacf7c085234281eb6d55225150637c3d8990b574e8bee11e7426ec1e27052"
+   ]
   },
   {
    "id": "ao-answer",
    "path": "published/ao-answer/SKILL.md",
-   "bytes": 5697,
-   "sha256": "b0665ed4f17dcc1bd814eddffa956b986dfe9cee32d6f2468250a0369c12187a"
+   "bytes": 4875,
+   "sha256": "b09cf25eac4329454f552f8875acf1f3bd0380f1dd3deb99fd3ae3646ddcdf4d",
+   "known": [
+    "e8a2761d2aa745dd637081d25f9885784a432ccf28332ec70046bba0fa52ae26"
+   ]
+  },
+  {
+   "id": "ao-event",
+   "path": "published/ao-event/SKILL.md",
+   "bytes": 2447,
+   "sha256": "a1c2868350a3d8960b6c4fcdf31833eded48a42a1230df1ca2b00ec6d1f5803d",
+   "known": [
+    "7d11277b6964ff81764ec87cebf48c42e0469a935195ca2a10a50584ebbdde3f"
+   ]
+  },
+  {
+   "id": "ao-handoff",
+   "path": "published/ao-handoff/SKILL.md",
+   "bytes": 1789,
+   "sha256": "aa591df96f5d38e3a48ab0db713dc3b01cd714eb9570cd29b8e71a9471ce91a5",
+   "known": [
+    "cc49902a6a67a60fcf0f995de5be84cbfb1cc3b64f19ace8da2e91dfc3f8ed07"
+   ]
   },
   {
    "id": "ao-orchestrator",
    "path": "published/ao-orchestrator/SKILL.md",
-   "bytes": 6170,
-   "sha256": "1984d10a949e0891c06c77866d85241f18ccd3dee7f82dd273080bfc10440005"
+   "bytes": 2885,
+   "sha256": "e9b26ef50c98098eea9f77bda9028cfb319b48ee056a9ec74ef55c310f66eb6d",
+   "known": [
+    "bddc2f26817f8ae932660ed021178fcb15f7dfa9ddbc6c401d332860f17e0bc9"
+   ]
   },
   {
    "id": "ao-rules",
    "path": "published/ao-rules/SKILL.md",
-   "bytes": 9075,
-   "sha256": "11d5e275fb62696233009f1e9ec21994343d8a664e7a7701a50364d618e2e7d4"
+   "bytes": 5806,
+   "sha256": "d9fc01bd1f0a22d5d9deb7f3af5c40dc3d1d0fdc8387505c48c345a62726a9b5",
+   "known": [
+    "3188bf1ca430a39b51411fcd43495b6060c0f613ae288d86f4e83e0a8e114a93"
+   ]
   },
   {
    "id": "ao-setup",
    "path": "published/ao-setup/SKILL.md",
-   "bytes": 15021,
-   "sha256": "566ebc734684179534dc83eb36b2edc781a0d969726694af71ee4a7830ddd3e9"
+   "bytes": 5574,
+   "sha256": "61292ea3da53997dc299e68b0376d208be7d400aa59efc43e40ffee7d4de7c17",
+   "known": [
+    "724f8d67cbc796c4307bfb8005281c25c4f5587505c434b49b2c583f1b62e654"
+   ]
   },
   {
    "id": "ao-status",
    "path": "published/ao-status/SKILL.md",
-   "bytes": 4874,
-   "sha256": "46a6b80c5501ebb48edbef5c2c7b4ab1cb1237cab781072c77e41082a8d359af"
+   "bytes": 3027,
+   "sha256": "ee2540200457c8112224d3acd9f547687ad7030500fddcbaaf2bc9b78e1b9424",
+   "known": [
+    "96a3898405520e165ec2132379fac31a834724c34cba2225e4f8efa0f0ffe385"
+   ]
   },
   {
    "id": "ao-update",
    "path": "published/ao-update/SKILL.md",
-   "bytes": 5359,
-   "sha256": "581cc06d86db74e5152a1a9b9f9a90c85b4146d43faa1d8fa06c195286fb132a"
+   "bytes": 6529,
+   "sha256": "dfc0b5af9fb6c1809c19523529cd45dfdd1018f4db70c6688d41186ddd029ce0",
+   "known": [
+    "4ffe12b15a73e258aab90ec020f64a2f99a897e629a688bb2ff9aa5f30141a6b"
+   ]
+  },
+  {
+   "id": "ao-watch",
+   "path": "published/ao-watch/SKILL.md",
+   "bytes": 2027,
+   "sha256": "1ebdfe4cec06fb1a87ef899e8a6428e664c6c0be92a0e4d7da0c436adb84a4ae",
+   "known": [
+    "254fcca11b956287497ef60fd5419684d889e85f975575727eb38bcdb97296d5"
+   ]
   }
- ]
+ ],
+ "retired": []
 }
