@@ -3910,7 +3910,7 @@
 	"settings.sessionRetention.never": "Nie",
 	"settings.sessionRetention.afterDays": "Nach {{days}} Tagen",
 	"settings.reportRetention.label": "Alte Berichte löschen",
-	"settings.reportRetention.description": "Zugestellte Agentenberichte werden endgültig gelöscht, sobald sie älter als die unten gewählten Tage sind. Der neueste Bericht einer offenen Sitzung bleibt erhalten.",
+	"settings.reportRetention.description": "Zugestellte Agentenberichte werden endgültig gelöscht, sobald sie älter als die unten gewählten Tage sind. Der neueste Bericht einer offenen Sitzung bleibt erhalten. Ein Projekt mit eigener Berichtsaufbewahrung nutzt seine eigenen Tage.",
 	"settings.reportRetention.days": "Berichte aufbewahren für",
 	"settings.reportRetention.afterDays": "{{days}} Tage",
 	"chat.versionSwitch.chip": "Update bereit",

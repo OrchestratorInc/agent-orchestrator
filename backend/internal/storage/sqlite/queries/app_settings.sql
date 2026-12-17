@@ -59,4 +59,8 @@ UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1;
 UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetReportRetention :exec
-UPDATE app_settings SET report_retention = ?, report_retention_days = ?, updated_at = ? WHERE id = 1;
+UPDATE app_settings
+SET report_retention = COALESCE(CAST(sqlc.narg(enabled) AS INTEGER), report_retention),
+    report_retention_days = COALESCE(sqlc.narg(days), report_retention_days),
+    updated_at = sqlc.arg(updated_at)
+WHERE id = 1;

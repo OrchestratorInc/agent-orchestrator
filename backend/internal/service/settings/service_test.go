@@ -29,7 +29,7 @@ func (*hibernationSettingsStore) SetComputerUse(context.Context, bool, time.Time
 func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, time.Time) error {
 	return nil
 }
-func (*hibernationSettingsStore) SetReportRetention(context.Context, bool, int, time.Time) error {
+func (*hibernationSettingsStore) SetReportRetention(context.Context, *bool, *int, time.Time) error {
 	return nil
 }
 func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.Time) error {
@@ -261,8 +261,13 @@ func (s *reportRetentionStore) GetAppSettings(context.Context) (Snapshot, error)
 	return Snapshot{ReportRetention: s.enabled, ReportRetentionDays: s.days}, nil
 }
 
-func (s *reportRetentionStore) SetReportRetention(_ context.Context, enabled bool, days int, _ time.Time) error {
-	s.enabled, s.days = enabled, days
+func (s *reportRetentionStore) SetReportRetention(_ context.Context, enabled *bool, days *int, _ time.Time) error {
+	if enabled != nil {
+		s.enabled = *enabled
+	}
+	if days != nil {
+		s.days = *days
+	}
 	return nil
 }
 

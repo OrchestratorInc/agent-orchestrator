@@ -3910,7 +3910,7 @@
 	"settings.sessionRetention.never": "削除しない",
 	"settings.sessionRetention.afterDays": "{{days}} 日後",
 	"settings.reportRetention.label": "古いレポートを削除",
-	"settings.reportRetention.description": "配信済みのエージェントレポートは、下で選んだ日数を過ぎると完全に削除されます。開いているセッションの最新レポートは残ります。",
+	"settings.reportRetention.description": "配信済みのエージェントレポートは、下で選んだ日数を過ぎると完全に削除されます。開いているセッションの最新レポートは残ります。プロジェクト独自のレポート保存期間がある場合は、その日数が使われます。",
 	"settings.reportRetention.days": "レポートの保存期間",
 	"settings.reportRetention.afterDays": "{{days}} 日",
 	"chat.versionSwitch.chip": "アップデート準備完了",

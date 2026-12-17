@@ -7,6 +7,7 @@ package gen
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -233,17 +234,21 @@ func (q *Queries) SetOrchestratorMode(ctx context.Context, arg SetOrchestratorMo
 }
 
 const setReportRetention = `-- name: SetReportRetention :exec
-UPDATE app_settings SET report_retention = ?, report_retention_days = ?, updated_at = ? WHERE id = 1
+UPDATE app_settings
+SET report_retention = COALESCE(CAST(?1 AS INTEGER), report_retention),
+    report_retention_days = COALESCE(?2, report_retention_days),
+    updated_at = ?3
+WHERE id = 1
 `
 
 type SetReportRetentionParams struct {
-	ReportRetention     bool
-	ReportRetentionDays int64
-	UpdatedAt           time.Time
+	Enabled   sql.NullInt64
+	Days      sql.NullInt64
+	UpdatedAt time.Time
 }
 
 func (q *Queries) SetReportRetention(ctx context.Context, arg SetReportRetentionParams) error {
-	_, err := q.db.ExecContext(ctx, setReportRetention, arg.ReportRetention, arg.ReportRetentionDays, arg.UpdatedAt)
+	_, err := q.db.ExecContext(ctx, setReportRetention, arg.Enabled, arg.Days, arg.UpdatedAt)
 	return err
 }
 

@@ -3997,7 +3997,7 @@
 	"settings.sessionRetention.never": "Jamais",
 	"settings.sessionRetention.afterDays": "Après {{days}} jours",
 	"settings.reportRetention.label": "Supprimer les anciens rapports",
-	"settings.reportRetention.description": "Les rapports d’agents déjà livrés sont supprimés pour de bon une fois plus anciens que le nombre de jours ci-dessous. Le dernier rapport d’une session ouverte est conservé.",
+	"settings.reportRetention.description": "Les rapports d’agents déjà livrés sont supprimés pour de bon une fois plus anciens que le nombre de jours ci-dessous. Le dernier rapport d’une session ouverte est conservé. Un projet qui a sa propre durée de conservation des rapports utilise la sienne.",
 	"settings.reportRetention.days": "Conserver les rapports pendant",
 	"settings.reportRetention.afterDays": "{{days}} jours",
 	"chat.versionSwitch.chip": "Mise à jour prête",

@@ -97,14 +97,15 @@ func (r *Retention) Tick(ctx context.Context, now time.Time) error {
 	if !r.last.IsZero() && policy == r.lastPolicy && now.Sub(r.last) < RetentionInterval {
 		return nil
 	}
-	r.last, r.lastPolicy = now, policy
 	if !policy.enabled {
+		r.last, r.lastPolicy = now, policy
 		return nil
 	}
 	projects, err := r.store.ListProjects(ctx)
 	if err != nil {
 		return err
 	}
+	r.last, r.lastPolicy = now, policy
 	return r.run(ctx, projects, policy.days, now)
 }
 

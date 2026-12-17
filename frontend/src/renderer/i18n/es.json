@@ -3997,7 +3997,7 @@
 	"settings.sessionRetention.never": "Nunca",
 	"settings.sessionRetention.afterDays": "Pasados {{days}} días",
 	"settings.reportRetention.label": "Eliminar informes antiguos",
-	"settings.reportRetention.description": "Los informes de agentes ya entregados se eliminan para siempre cuando superan los días indicados abajo. Se conserva el informe más reciente de una sesión abierta.",
+	"settings.reportRetention.description": "Los informes de agentes ya entregados se eliminan para siempre cuando superan los días indicados abajo. Se conserva el informe más reciente de una sesión abierta. Un proyecto con su propia retención de informes usa sus propios días.",
 	"settings.reportRetention.days": "Conservar informes durante",
 	"settings.reportRetention.afterDays": "{{days}} días",
 	"chat.versionSwitch.chip": "Actualización lista",

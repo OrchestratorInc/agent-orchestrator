@@ -2676,7 +2676,7 @@
 	"settings.sessionRetention.never": "Asla",
 	"settings.sessionRetention.afterDays": "{{days}} gün sonra",
 	"settings.reportRetention.label": "Eski raporları sil",
-	"settings.reportRetention.description": "Teslim edilmiş ajan raporları aşağıdaki gün sayısından eski olduğunda kalıcı olarak silinir. Açık bir oturumun en son raporu korunur.",
+	"settings.reportRetention.description": "Teslim edilmiş ajan raporları aşağıdaki gün sayısından eski olduğunda kalıcı olarak silinir. Açık bir oturumun en son raporu korunur. Kendi rapor saklama süresi olan bir proje kendi gün sayısını kullanır.",
 	"settings.reportRetention.days": "Raporları saklama süresi",
 	"settings.reportRetention.afterDays": "{{days}} gün",
 	"chat.versionSwitch.chip": "Güncelleme hazır",

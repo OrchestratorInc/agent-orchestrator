@@ -3997,7 +3997,7 @@
 	"settings.sessionRetention.never": "Nunca",
 	"settings.sessionRetention.afterDays": "Após {{days}} dias",
 	"settings.reportRetention.label": "Excluir relatórios antigos",
-	"settings.reportRetention.description": "Relatórios de agentes já entregues são excluídos de vez quando ficam mais antigos que os dias abaixo. O relatório mais recente de uma sessão aberta é mantido.",
+	"settings.reportRetention.description": "Relatórios de agentes já entregues são excluídos de vez quando ficam mais antigos que os dias abaixo. O relatório mais recente de uma sessão aberta é mantido. Um projeto com sua própria retenção de relatórios usa os próprios dias.",
 	"settings.reportRetention.days": "Manter relatórios por",
 	"settings.reportRetention.afterDays": "{{days}} dias",
 	"chat.versionSwitch.chip": "Atualização pronta",

@@ -34,7 +34,7 @@ type Store interface {
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
 	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
-	SetReportRetention(ctx context.Context, enabled bool, days int, now time.Time) error
+	SetReportRetention(ctx context.Context, enabled *bool, days *int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
 }
@@ -522,21 +522,10 @@ const maxReportRetentionDays = 3650
 // SetReportRetention turns report retention on or off and sets its days; a nil
 // field keeps its current value. The next retention pass applies it.
 func (s *Service) SetReportRetention(ctx context.Context, enabled *bool, days *int) (Snapshot, error) {
-	current, err := s.store.GetAppSettings(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	on, n := current.ReportRetention, current.ReportRetentionDays
-	if enabled != nil {
-		on = *enabled
-	}
-	if days != nil {
-		n = *days
-	}
-	if n < 1 || n > maxReportRetentionDays {
+	if days != nil && (*days < 1 || *days > maxReportRetentionDays) {
 		return Snapshot{}, apierr.Invalid("REPORT_RETENTION_INVALID", fmt.Sprintf("days must be between 1 and %d", maxReportRetentionDays), nil)
 	}
-	if err := s.store.SetReportRetention(ctx, on, n, s.now()); err != nil {
+	if err := s.store.SetReportRetention(ctx, enabled, days, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

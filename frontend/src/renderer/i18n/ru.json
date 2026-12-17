@@ -2714,7 +2714,7 @@
 	"settings.sessionRetention.never": "Никогда",
 	"settings.sessionRetention.afterDays": "Через {{days}} дней",
 	"settings.reportRetention.label": "Удалять старые отчёты",
-	"settings.reportRetention.description": "Доставленные отчёты агентов удаляются навсегда, когда становятся старше выбранного ниже числа дней. Последний отчёт открытой сессии сохраняется.",
+	"settings.reportRetention.description": "Доставленные отчёты агентов удаляются навсегда, когда становятся старше выбранного ниже числа дней. Последний отчёт открытой сессии сохраняется. Проект с собственным сроком хранения отчётов использует свой срок.",
 	"settings.reportRetention.days": "Хранить отчёты",
 	"settings.reportRetention.afterDays": "{{days}} дн.",
 	"chat.versionSwitch.chip": "Обновление готово",

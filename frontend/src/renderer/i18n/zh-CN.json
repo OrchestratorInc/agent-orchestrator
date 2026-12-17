@@ -3970,7 +3970,7 @@
 	"settings.sessionRetention.never": "从不",
 	"settings.sessionRetention.afterDays": "{{days}} 天后",
 	"settings.reportRetention.label": "删除旧报告",
-	"settings.reportRetention.description": "已送达的智能体报告在超过下方天数后会被永久删除。打开中的会话的最新报告会保留。",
+	"settings.reportRetention.description": "已送达的智能体报告在超过下方天数后会被永久删除。打开中的会话的最新报告会保留。设置了自己的报告保留时长的项目会使用其自己的天数。",
 	"settings.reportRetention.days": "报告保留时长",
 	"settings.reportRetention.afterDays": "{{days}} 天",
 	"chat.versionSwitch.chip": "更新已就绪",

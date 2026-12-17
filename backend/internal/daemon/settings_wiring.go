@@ -92,7 +92,7 @@ func (s settingsStore) SetOrchestratorMode(ctx context.Context, mode domain.Orch
 	return s.store.SetOrchestratorMode(ctx, mode, now)
 }
 
-func (s settingsStore) SetReportRetention(ctx context.Context, enabled bool, days int, now time.Time) error {
+func (s settingsStore) SetReportRetention(ctx context.Context, enabled *bool, days *int, now time.Time) error {
 	return s.store.SetReportRetention(ctx, enabled, days, now)
 }
 

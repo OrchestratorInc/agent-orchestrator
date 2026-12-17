@@ -2676,7 +2676,7 @@
 	"settings.sessionRetention.never": "Never",
 	"settings.sessionRetention.afterDays": "After {{days}} days",
 	"settings.reportRetention.label": "Delete old reports",
-	"settings.reportRetention.description": "Delivered agent reports are deleted for good once they are older than the days below. The latest report of an open session is kept.",
+	"settings.reportRetention.description": "Delivered agent reports are deleted for good once they are older than the days below. The latest report of an open session is kept. A project with its own report retention uses its own days.",
 	"settings.reportRetention.days": "Keep reports for",
 	"settings.reportRetention.afterDays": "{{days}} days",
 	"chat.versionSwitch.chip": "Update ready",

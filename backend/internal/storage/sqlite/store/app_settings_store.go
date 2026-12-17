@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -235,15 +236,18 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 	return nil
 }
 
-// SetReportRetention persists whether old delivered reports are deleted, and after how many days.
-func (s *Store) SetReportRetention(ctx context.Context, enabled bool, days int, now time.Time) error {
+// SetReportRetention persists whether old delivered reports are deleted, and after how many days; a nil field keeps its stored value.
+func (s *Store) SetReportRetention(ctx context.Context, enabled *bool, days *int, now time.Time) error {
+	params := gen.SetReportRetentionParams{UpdatedAt: now}
+	if enabled != nil {
+		params.Enabled = sql.NullInt64{Int64: boolInt(*enabled), Valid: true}
+	}
+	if days != nil {
+		params.Days = sql.NullInt64{Int64: int64(*days), Valid: true}
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.SetReportRetention(ctx, gen.SetReportRetentionParams{
-		ReportRetention:     enabled,
-		ReportRetentionDays: int64(days),
-		UpdatedAt:           now,
-	}); err != nil {
+	if err := s.qw.SetReportRetention(ctx, params); err != nil {
 		return errors.Errorf("set report retention: %w", err)
 	}
 	return nil
