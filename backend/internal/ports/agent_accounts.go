@@ -2,8 +2,9 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -82,6 +83,12 @@ type AgentAccountProbe struct {
 // refresh does not launch the CLI twice).
 type AgentAccountCombinedReader interface {
 	ReadAccount(ctx context.Context, home string) AgentAccountProbe
+}
+
+// AgentAccountCheckedCombinedReader checks identity before reading activity.
+type AgentAccountCheckedCombinedReader interface {
+	AgentAccountCombinedReader
+	ReadAccountChecked(ctx context.Context, home string, acceptIdentity func(domain.AgentAccountIdentityCheck) bool) AgentAccountProbe
 }
 
 // AgentAccountStore persists accounts, the default per provider, and which

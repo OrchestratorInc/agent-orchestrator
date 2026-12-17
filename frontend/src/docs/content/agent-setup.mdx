@@ -40,7 +40,7 @@ If the desktop app is already installed, [Set up with your coding agent](/guides
 
    `ao task status` reports once (`starting`, `queued`, `running`, `done`, `failed` or `needs_input`). `ao task wait` blocks until the task has started, failed, or needs the user. Poll `ao task status` for completion.
 
-`ao setup --start "<brief>"` does steps 2 and 3 in one call. Every command accepts `--help` for its full flags. If `ao setup` isn't in your `ao` yet, or you need to do one part by hand, use the steps below. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
+`ao setup --start "<brief>"` does steps 2 and 3 in one call. To give the coding agents you start yourself the guide to the `ao` commands, run `ao skills install`. Every command accepts `--help` for its full flags. If `ao setup` isn't in your `ao` yet, or you need to do one part by hand, use the steps below. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
 
 ## Step by step
 
@@ -156,6 +156,7 @@ Some steps need a browser or a person's account. Ask the person to do them, then
 | --- | --- | --- |
 | Sign in to a coding agent | Open **Settings → Agents** in the app, select the agent, and choose **Login** (or **Install** first). Or run the agent's own login command in a terminal, for example `codex login`, or `claude` and then `/login`. | `ao agent ls --refresh` |
 | Sign in to GitHub | Run `gh auth login` in a terminal and finish the browser sign-in. | `gh auth status` |
+| Sign in to an Orchestrator account, only for `--host cloud` or your other machines | Run `ao login` (or let the agent run it), open the link it prints, check the code, and sign in. | `ao hosts` |
 | Approve the macOS first launch | If macOS blocks the app, right-click it in Finder, choose **Open**, and confirm. | `ao status --json` |
 
 ## Next

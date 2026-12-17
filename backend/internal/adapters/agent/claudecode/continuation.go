@@ -2,8 +2,6 @@ package claudecode
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -50,7 +49,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	}
 	dir, err := nativeconfig.Resolve(env, claudeConfigDirEnv, ".claude")
 	if err != nil {
-		return "", fmt.Errorf("claude-code: resolve config dir: %w", err)
+		return "", errors.Errorf("claude-code: resolve config dir: %w", err)
 	}
 	return dir, nil
 }
@@ -95,7 +94,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("claude-code: read transcript projects: %w", err)
+		return "", false, errors.Errorf("claude-code: read transcript projects: %w", err)
 	}
 	for _, project := range projects {
 		if err := ctx.Err(); err != nil {
@@ -112,7 +111,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		case errors.Is(err, os.ErrNotExist):
 			continue
 		case err != nil:
-			return "", false, fmt.Errorf("claude-code: stat transcript: %w", err)
+			return "", false, errors.Errorf("claude-code: stat transcript: %w", err)
 		}
 	}
 	return "", false, nil
@@ -121,7 +120,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 func canonicalClaudeNativeSessionID(value string) (string, error) {
 	parsed, err := uuid.Parse(strings.TrimSpace(value))
 	if err != nil {
-		return "", fmt.Errorf("claude-code: invalid native session id: %w", err)
+		return "", errors.Errorf("claude-code: invalid native session id: %w", err)
 	}
 	return parsed.String(), nil
 }

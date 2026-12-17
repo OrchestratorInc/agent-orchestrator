@@ -83,13 +83,15 @@ describe("an entitled plan without its limits", () => {
 	});
 });
 
-// Plans sell Freestyle, and Coder for an organization that doesn't run it
+// Plans sell the Cloud VM (boat, or Freestyle), and Coder for an organization that doesn't run it
 // free; one with its own Coder or the coder capability (customCoder) keeps
 // its Coder sessions on Free.
 describe("what a plan pays for", () => {
 	const coderFree = { defaultProvider: "coder", customCoder: true };
-	it("counts Freestyle always, Coder unless the organization runs it free, and nothing else", () => {
+	it("counts the Cloud VM (boat or Freestyle) always, Coder unless the organization runs it free, and nothing else", () => {
 		expect(cloudSessionBilled("freestyle", coderFree)).toBe(true);
+		expect(cloudSessionBilled("boat", coderFree)).toBe(true);
+		expect(cloudSessionBilled(undefined, { defaultProvider: "boat", customCoder: false })).toBe(true);
 		expect(cloudSessionBilled("coder", coderFree)).toBe(false);
 		expect(cloudSessionBilled("coder", { defaultProvider: "freestyle", customCoder: false })).toBe(true);
 		expect(cloudSessionBilled("docker", coderFree)).toBe(false);

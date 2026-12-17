@@ -1,8 +1,11 @@
 package ptyexec
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 // TestWaitForExitBoundsThePostKillWait guards the shutdown-hang escape hatch:
@@ -32,4 +35,9 @@ func TestWaitForExitReturnsOnDone(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("waitForExit took %v on a closed channel; expected an immediate return", elapsed)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := Spawn(context.Background(), nil, nil, 0, 0)
+	errorstest.RequireOriginStack(t, err, "adapters/runtime/ptyexec")
 }

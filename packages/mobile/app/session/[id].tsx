@@ -6,6 +6,7 @@ import { ChatSessionScreen } from "../../lib/chat/ChatSessionScreen";
 import { CloudSessionScreen } from "../../lib/cloud/CloudSessionScreen";
 import { isCloudHost } from "../../lib/cloud/mapping";
 import { hostRouteMatches } from "../../lib/hostRoute";
+import { forgetSessionPageOpening, noteSessionPageOpening } from "../../lib/launchFrame";
 import { rememberLastProject } from "../../lib/lastProject";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { lookUpSession } from "../../lib/session/sessionLookup";
@@ -32,6 +33,12 @@ import { Button, EmptyState } from "../../lib/ui";
  */
 export default function MobileSessionRoute() {
 	const { id, hostId, orgId } = useLocalSearchParams<{ id: string; hostId?: string; orgId?: string }>();
+	// A page a link or a notification opens before the app's first frame is
+	// under the launch, though its chat mounts only after that frame (see
+	// launchFrame). Noted on the first render, which is before that frame.
+	const sessionId = String(id ?? "");
+	useState(() => noteSessionPageOpening(sessionId));
+	useEffect(() => () => forgetSessionPageOpening(sessionId), [sessionId]);
 	useSessionSurface(isCloudHost(hostId) ? "cloud" : null, `${hostId ?? ""}|${id ?? ""}`);
 	// Orchestrator Cloud sessions open the same route with the cloud host: their chat and
 	// terminal come from the control plane rather than a paired daemon.

@@ -733,6 +733,7 @@ describe("AgentModelPicker", () => {
 		readiness.agents = [
 			agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
 			agentReadiness("cursor", "Cursor", { installation: "not_installed" }),
+			agentReadiness("kimi", "Kimi", { installation: "not_installed" }),
 		] satisfies AgentReadinessSnapshot[];
 		const user = userEvent.setup();
 		open();
@@ -744,6 +745,25 @@ describe("AgentModelPicker", () => {
 		expect(rail.getAllByRole("radio")[0]).toHaveAccessibleName("Claude Code");
 		// Usable agents stay: only the unusable ones are left out.
 		expect(rail.getByRole("radio", { name: "OpenCode" })).not.toHaveAttribute("aria-disabled");
+		// Search still finds them by name, each with the step it is missing, and opens its setup.
+		const original = useUiStore.getState().openGlobalSettings;
+		const openGlobalSettings = vi.fn();
+		useUiStore.setState({ openGlobalSettings });
+		onTestFinished(() => useUiStore.setState({ openGlobalSettings: original }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "codex");
+		expect(screen.getByRole("menuitem", { name: /^Codex.*Not signed in.*Sign in$/ })).toBeInTheDocument();
+		expect(screen.queryByText("No matching models.")).not.toBeInTheDocument();
+		await user.clear(search);
+		// A query that is the agent's name puts it above the models other agents list under that name.
+		await user.type(search, "kimi");
+		const models = await screen.findAllByRole("menuitemradio", { name: /kimi/ });
+		const named = screen.getByRole("menuitem", { name: /^Kimi.*Not installed.*Install$/ });
+		expect(named.compareDocumentPosition(models[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		await user.clear(search);
+		await user.type(search, "cursor");
+		await user.click(screen.getByRole("menuitem", { name: /^Cursor.*Not installed.*Install$/ }));
+		await waitFor(() => expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "cursor" })));
 	});
 
 	it("keeps a pending agent that stops being usable on the rail, dimmed, with none of its models pickable", async () => {
@@ -795,6 +815,37 @@ describe("AgentModelPicker", () => {
 		expect(cloudModels).toHaveBeenCalledWith("org-1", "codex", expect.anything());
 		fireEvent.click(row);
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-cloud" }));
+	});
+
+	it("shows the models an Antigravity plan lacks with what they need, and never picks one", async () => {
+		cloudModels.mockResolvedValue({
+			source: "worker", cliVersion: "1.5.23",
+			models: [
+				{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+				{ id: "gemini-4-carbon-low", displayName: "Gemini 4 Carbon (Low)", default: false },
+			],
+			unavailableModels: ["Neon (High)", "Neon (Low)", "Carbon (High)"].map((name) => ({
+				id: `gemini-4-${name.toLowerCase().replace(/[()]/g, "").replace(" ", "-")}`, displayName: `Gemini 4 ${name}`, default: false, description: "Needs Google AI Pro or Ultra",
+			})),
+		});
+		const onPendingChange = vi.fn();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{ models: [{ id: "opus", label: "Opus" }], modelId: "opus", modelLabel: "Opus", onPickModel: vi.fn(), efforts: [], onPickEffort: vi.fn() }}
+					agentSwitch={{ projectId: "", cloudOrgId: "org-1", pending: { harness: "agy" }, onPendingChange }}
+				/>
+			</QueryClientProvider>,
+		);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const locked = await screen.findByRole("menuitemradio", { name: /Gemini 4 Neon.*Needs Google AI Pro or Ultra/ });
+		expect(locked).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(locked);
+		expect(onPendingChange).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /Gemini 4 Carbon/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "agy", model: "gemini-4-carbon-low" }));
 	});
 
 	it("opens the Cloud harness settings from a Cloud task's gear, as a new chat in a Cloud project names no view", async () => {

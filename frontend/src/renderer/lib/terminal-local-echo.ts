@@ -483,6 +483,7 @@ export function withLineBufferedLocalInput(
 		close: (id) => inner.close(id),
 		onExit: (id, listener) => inner.onExit(id, listener),
 		onOpened: (id, listener) => inner.onOpened(id, listener),
+		// No onReplayEnd: the reshaped data stream could reorder it.
 		onError: (id, listener) => inner.onError(id, listener),
 		onConnectionChange: (listener) => inner.onConnectionChange(listener),
 		sendInput: (id, input) => {

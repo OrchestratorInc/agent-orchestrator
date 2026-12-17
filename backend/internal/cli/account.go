@@ -123,7 +123,7 @@ func newAccountListCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, or agy")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Read each account's sign-in and limits again instead of using cached values")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -221,7 +221,7 @@ func dash(s string) string {
 }
 
 func newAccountDefaultCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:   "default <account-id>",
 		Short: "Make an account the default for new sessions of its agent",
 		Args:  exactArgs(1),
@@ -232,14 +232,12 @@ func newAccountDefaultCommand(ctx *commandContext) *cobra.Command {
 			}
 			for _, account := range res.Accounts {
 				if account.ID == args[0] {
-					_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s (%s) is now the default for new %s sessions\n", account.ID, accountLabel(account), accountAgentLabel(account.Provider))
-					return err
+					return ctx.printResult(cmd.OutOrStdout(), account, fmt.Sprintf("%s (%s) is now the default for new %s sessions", account.ID, accountLabel(account), accountAgentLabel(account.Provider)))
 				}
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s is now the default\n", args[0])
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), agentAccount{ID: args[0], Default: true}, args[0]+" is now the default")
 		},
-	}
+	})
 }
 
 func newAccountShowCommand(ctx *commandContext) *cobra.Command {
@@ -268,7 +266,7 @@ func newAccountShowCommand(ctx *commandContext) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -300,8 +298,7 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if !wait {
-				_, err := fmt.Fprintf(out, "moving %s to %s (transition %s, %s)\n", sessionID, accountID, res.Transition.ID, res.Transition.Phase)
-				return err
+				return ctx.printResult(out, res, fmt.Sprintf("moving %s to %s (transition %s, %s)", sessionID, accountID, res.Transition.ID, res.Transition.Phase))
 			}
 			done, err := ctx.awaitAccountSwitch(cmd.Context(), sessionID, res.Transition, timeout)
 			if err != nil {
@@ -314,10 +311,10 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 				}
 				return fmt.Errorf("move of %s to %s ended %s: %s", sessionID, accountID, done.Phase, dash(detail))
 			}
-			_, err = fmt.Fprintf(out, "moved %s to %s\n", sessionID, accountID)
-			return err
+			return ctx.printResult(out, switchSessionAccountResponse{SessionID: sessionID, Transition: done}, fmt.Sprintf("moved %s to %s", sessionID, accountID))
 		},
 	}
+	markJSON(cmd)
 	cmd.Flags().BoolVar(&stopTurn, "stop-turn", false, "Stop a turn in progress now instead of waiting for it to finish")
 	cmd.Flags().BoolVar(&wait, "wait", false, "Wait until the move completes or fails")
 	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Minute, "How long --wait waits")

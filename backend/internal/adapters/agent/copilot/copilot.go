@@ -23,7 +23,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +34,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -224,7 +224,7 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 			}
 		}
 
-		return "", fmt.Errorf("copilot: %w", ports.ErrAgentBinaryNotFound)
+		return "", errors.Errorf("copilot: %w", ports.ErrAgentBinaryNotFound)
 	}
 
 	if path := lookCopilotOnPath("copilot"); path != "" {
@@ -262,7 +262,7 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("copilot: %w", ports.ErrAgentBinaryNotFound)
+	return "", errors.Errorf("copilot: %w", ports.ErrAgentBinaryNotFound)
 }
 
 // copilotManagedNativeBinary is the native binary behind a managed npm copy's
@@ -376,7 +376,7 @@ func copilotSystemPromptText(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 	if err != nil {
-		return "", fmt.Errorf("copilot: read system prompt file: %w", err)
+		return "", errors.Errorf("copilot: read system prompt file: %w", err)
 	}
 	return strings.TrimRight(string(data), "\n"), nil
 }

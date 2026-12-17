@@ -30,3 +30,24 @@ func TestNotificationSendsAreNotRateCapped(t *testing.T) {
 		t.Fatalf("other names must stay capped, exported %d", got)
 	}
 }
+
+// One artifact registration sends an event per content category and size
+// band at once, so the minute cap must not drop part of a batch. The day cap
+// still bounds a runaway.
+func TestArtifactRegistrationsSkipOnlyTheMinuteCap(t *testing.T) {
+	sink := &countingSink{byName: map[string]int{}}
+	limited := newRateLimitedRemote(sink)
+	now := time.Now().UTC()
+	for range 12 {
+		limited.Emit(context.Background(), ports.TelemetryEvent{Name: "ao.artifacts.registered", OccurredAt: now})
+	}
+	if got := sink.byName["ao.artifacts.registered"]; got != 12 {
+		t.Fatalf("a batch of 12 categories exported %d", got)
+	}
+	for range 300 {
+		limited.Emit(context.Background(), ports.TelemetryEvent{Name: "ao.artifacts.registered", OccurredAt: now})
+	}
+	if got := sink.byName["ao.artifacts.registered"]; got != 200 {
+		t.Fatalf("the day cap must stay, exported %d", got)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -97,6 +99,122 @@ func TestReviewSubmitReadsBodyFromStdin(t *testing.T) {
 	}
 	if req.Body != "please fix from stdin" {
 		t.Fatalf("body = %q, want the stdin contents", req.Body)
+	}
+}
+
+// A shell-restricted reviewer sends its Markdown as one JSON string, spelling
+// characters its shell policy rejects as \u escapes.
+func TestReviewSubmitReadsBodyJSONFromStdin(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"changes_requested"}}`)
+	writeRunFileFor(t, cfg, srv)
+
+	want := "## Review\nUse $x | y; it's `a` < b & c > d \"q\" \\ e.\n\tindented code"
+	stdin := shellSafeJSONString(want)
+	if strings.ContainsAny(stdin, "'$`|;&<>\n\t") {
+		t.Fatalf("escaped body %q still contains a shell-special or control character", stdin)
+	}
+	deps := aliveDeps()
+	deps.In = strings.NewReader(stdin)
+	_, errOut, err := executeCLI(t, deps,
+		"review", "submit", "mer-1", "--run", "run-1", "--verdict", "changes_requested", "--review-id", "42", "--body-json", "-")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	var req submitReviewRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if req.Body != want || req.GithubReviewID != "42" {
+		t.Fatalf("request = %+v, want body %q and review id 42", req, want)
+	}
+}
+
+// shellSafeJSONString encodes s as the OpenCode 2 reviewer prompt asks: one
+// JSON string with each shell-special character, quote, and backslash written
+// as a 4-digit unicode escape and each newline or tab as its two-character
+// escape.
+func shellSafeJSONString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case strings.ContainsRune("'$`|;&<>\"\\", r):
+			fmt.Fprintf(&b, `\`+"u%04x", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// The JSON string "null" is a valid four-letter body, unlike a bare null.
+func TestReviewSubmitAcceptsBodyJSONStringNull(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"approved"}}`)
+	writeRunFileFor(t, cfg, srv)
+
+	deps := aliveDeps()
+	deps.In = strings.NewReader(`"null"`)
+	_, errOut, err := executeCLI(t, deps,
+		"review", "submit", "mer-1", "--run", "run-1", "--verdict", "approved", "--body-json", "-")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	var req submitReviewRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if req.Body != "null" {
+		t.Fatalf("body = %q, want the string null", req.Body)
+	}
+}
+
+func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stdin string
+		args  []string
+	}{
+		{name: "object instead of string", stdin: `{"body":"x"}`, args: []string{"--body-json", "-"}},
+		{name: "raw Markdown", stdin: "## Review", args: []string{"--body-json", "-"}},
+		{name: "bare null", stdin: "null", args: []string{"--body-json", "-"}},
+		{name: "bare null with whitespace", stdin: " null\n", args: []string{"--body-json", "-"}},
+		// JSON allows no raw control character in a string, which is why the
+		// prompt tells the reviewer to write a tab as its escape.
+		{name: "raw tab in string", stdin: "\"a\tb\"", args: []string{"--body-json", "-"}},
+		{name: "both body flags", stdin: `"x"`, args: []string{"--body", "-", "--body-json", "-"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setReviewEnv(t)
+			// Every command also reports telemetry to the daemon, so count
+			// only review submissions.
+			var submits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/reviews/submit") {
+					submits.Add(1)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"review":{"id":"run-1","verdict":"approved"}}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+
+			deps := aliveDeps()
+			deps.In = strings.NewReader(tc.stdin)
+			args := append([]string{"review", "submit", "mer-1", "--run", "run-1", "--verdict", "approved"}, tc.args...)
+			if _, _, err := executeCLI(t, deps, args...); err == nil {
+				t.Fatal("submit succeeded, want a usage error")
+			}
+			if n := submits.Load(); n != 0 {
+				t.Fatalf("submit reached the daemon %d time(s)", n)
+			}
+		})
 	}
 }
 

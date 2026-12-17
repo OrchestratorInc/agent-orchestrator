@@ -7,9 +7,13 @@ workspaces. Every session uses one interface mode at a time.
 
 A TUI session runs its agent inside a native PTY/ConPTY runtime, with tmux as a
 legacy or fallback runtime. A Chat session runs a native protocol controller
-without an agent terminal runtime. Codex and all ACP Chat processes run in
-detached per-session hosts, so replacing the daemon or desktop app does not
-stop an in-flight turn. The ACP host also preserves connection setup, JSON-RPC
+without an agent terminal runtime. Detached hosts keep turns running when
+the daemon or desktop app restarts. Compatible Codex chats share an app-server
+and keep separate thread subscriptions, approval requests and replay buffers.
+Codex chats with extra skill roots use dedicated hosts. Compatible Claude chats
+share one Node process. Each chat has its own ACP connection, approval state,
+replay journal and Claude process. Reviewers and side chats use dedicated hosts.
+The ACP host also preserves connection setup, JSON-RPC
 correlation, pending interactions, and acknowledged prompt replay while the
 replacement daemon rebuilds its typed controller.
 
@@ -53,7 +57,7 @@ flowchart LR
 The only persistent session state is:
 
 - Claude and Codex TUI hook facts: the current parent turn and native subagent IDs are retained per runtime launch so activity stays active while a background subagent works. Codex also retains a successful spawn tool call until its delayed child-start hook supplies the native ID.
-- `activity_state` — What the agent last reported (`active`, `idle`, `waiting_input`, `blocked`, `exited`). In Chat, `waiting_input` means an approval, input request, or reauthentication is pending. TUI hooks can use it for an empty prompt; `blocked` means a pending permission decision. Automation must never inject input into a blocked session.
+- `activity_state` — What the agent last reported (`active`, `idle`, `waiting_input`, `blocked`, `exited`). In Chat, `waiting_input` means an approval, input request, or reauthentication is pending. TUI hooks can use it for an empty prompt, and the activity observer sets it on a stale `active` terminal without an activity detector, whose TUI animates for the whole turn, once its screen stays unchanged with no command running; `blocked` means a pending permission decision. Automation must never inject input into a blocked session.
 - `hibernated_at` — A Chat provider host was deliberately stopped after a settled idle turn; its native conversation can be resumed on new work.
 - `is_terminated` — Whether the session should be treated as over
 - `session_mode` plus its runtime/provider handle and generation — The currently committed controller epoch

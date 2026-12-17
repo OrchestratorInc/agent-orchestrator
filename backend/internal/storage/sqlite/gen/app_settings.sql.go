@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -37,6 +37,9 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.SkillSharing,
 		&i.BotsExperience,
 		&i.Canvas,
+		&i.ClaudeInChrome,
+		&i.ArchiveOnMerge,
+		&i.OrchestratorMode,
 	)
 	return i, err
 }
@@ -83,6 +86,20 @@ func (q *Queries) SetAccountHandoff(ctx context.Context, arg SetAccountHandoffPa
 	return err
 }
 
+const setArchiveOnMerge = `-- name: SetArchiveOnMerge :exec
+UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1
+`
+
+type SetArchiveOnMergeParams struct {
+	ArchiveOnMerge bool
+	UpdatedAt      time.Time
+}
+
+func (q *Queries) SetArchiveOnMerge(ctx context.Context, arg SetArchiveOnMergeParams) error {
+	_, err := q.db.ExecContext(ctx, setArchiveOnMerge, arg.ArchiveOnMerge, arg.UpdatedAt)
+	return err
+}
+
 const setBotsExperience = `-- name: SetBotsExperience :exec
 UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1
 `
@@ -108,6 +125,20 @@ type SetCanvasParams struct {
 
 func (q *Queries) SetCanvas(ctx context.Context, arg SetCanvasParams) error {
 	_, err := q.db.ExecContext(ctx, setCanvas, arg.Canvas, arg.UpdatedAt)
+	return err
+}
+
+const setClaudeInChrome = `-- name: SetClaudeInChrome :exec
+UPDATE app_settings SET claude_in_chrome = ?, updated_at = ? WHERE id = 1
+`
+
+type SetClaudeInChromeParams struct {
+	ClaudeInChrome string
+	UpdatedAt      time.Time
+}
+
+func (q *Queries) SetClaudeInChrome(ctx context.Context, arg SetClaudeInChromeParams) error {
+	_, err := q.db.ExecContext(ctx, setClaudeInChrome, arg.ClaudeInChrome, arg.UpdatedAt)
 	return err
 }
 
@@ -182,6 +213,20 @@ type SetLimitHistoryParams struct {
 
 func (q *Queries) SetLimitHistory(ctx context.Context, arg SetLimitHistoryParams) error {
 	_, err := q.db.ExecContext(ctx, setLimitHistory, arg.LimitHistory, arg.UpdatedAt)
+	return err
+}
+
+const setOrchestratorMode = `-- name: SetOrchestratorMode :exec
+UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1
+`
+
+type SetOrchestratorModeParams struct {
+	OrchestratorMode string
+	UpdatedAt        time.Time
+}
+
+func (q *Queries) SetOrchestratorMode(ctx context.Context, arg SetOrchestratorModeParams) error {
+	_, err := q.db.ExecContext(ctx, setOrchestratorMode, arg.OrchestratorMode, arg.UpdatedAt)
 	return err
 }
 

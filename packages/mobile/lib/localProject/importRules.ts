@@ -35,6 +35,7 @@ export function needsRemote(actions: readonly ImportAction[]): boolean {
 export function blockingErrorLabel(code: string): string {
 	switch (code) {
 		case "INVALID_PATH": return "Choose a folder Orchestrator can read.";
+		case "PATH_NOT_FOUND": return "This folder no longer exists. It may have been moved, renamed or deleted. Choose it again.";
 		case "PATH_NOT_DIRECTORY": return "Choose a folder, not a file.";
 		case "BARE_REPOSITORY": return "Choose a normal working checkout instead of a bare Git repository.";
 		case "UNSUPPORTED_GIT_METADATA": return "Repair the Git metadata or choose a different folder.";

@@ -50,13 +50,13 @@ export function ModelCatalogNotice({ agentLabel, issue, detail, onLogin, onRetry
 				<span className="min-w-0">{headline}</span>
 				<span className="inline-flex shrink-0 items-center gap-1">
 					<Button type="button" size="xs" variant="secondary" onClick={onLogin}>
-						<LogIn aria-hidden="true" className="size-3.5" />
+						<LogIn aria-hidden="true" className="size-icon-sm" />
 						{issue === "expired" ? t("newTask.modelNotice.loginAgain") : t("newTask.modelNotice.login")}
 					</Button>
 					<Button type="button" size="xs" variant="ghost" disabled={retrying} onClick={() => void retry()}>
 						{retrying
-							? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
-							: <RotateCw aria-hidden="true" className="size-3.5" />}
+							? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" />
+							: <RotateCw aria-hidden="true" className="size-icon-sm" />}
 						{retrying ? t("newTask.modelNotice.retrying") : t("newTask.modelNotice.retry")}
 					</Button>
 					{detail ? (
@@ -91,7 +91,7 @@ export function CloudAgentLoginNotice({ agentLabel, onConnect }: { agentLabel: s
 		<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-warning" data-testid="cloud-agent-login-notice" role="status">
 			<span className="min-w-0">{t("newTask.cloudAgentSignedOut", { agent: agentLabel })}</span>
 			<Button type="button" size="xs" variant="secondary" className="shrink-0" onClick={onConnect}>
-				<LogIn aria-hidden="true" className="size-3.5" />
+				<LogIn aria-hidden="true" className="size-icon-sm" />
 				{t("newTask.cloudAgentConnect", { agent: agentLabel })}
 			</Button>
 		</div>

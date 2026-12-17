@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -716,4 +717,9 @@ func TestImportedRestoreSkipsProjectInitializationWithoutLosingSelectedSession(t
 	if _, err := os.Stat(filepath.Join(fresh, ".crush", "init")); !os.IsNotExist(err) {
 		t.Fatalf("fresh launch unexpectedly marked initialized: %v", err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/crush")
 }

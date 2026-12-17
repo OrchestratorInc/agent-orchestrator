@@ -39,7 +39,9 @@ const fixtures = vi.hoisted(() => {
 		configOptions: [],
 		models: [],
 		refresh: vi.fn(async () => {}),
+		send: vi.fn(async (..._args: unknown[]) => "sent-id"),
 		loadTurnOptions: vi.fn(async () => {}),
+		syncTurnSettings: vi.fn(),
 		rollback: vi.fn(async () => 0),
 		editMessage: vi.fn(async () => {}),
 	});
@@ -50,6 +52,8 @@ const fixtures = vi.hoisted(() => {
 		conversation: conversation(),
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
+		refreshHost: vi.fn(async (_hostId: string) => {}),
+		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
@@ -62,6 +66,7 @@ const host = vi.hoisted(() => async (name: string) => {
 	return ({ children, ...props }: { children?: import("react").ReactNode }) => React.createElement(name, props, children);
 });
 
+vi.mock("../useForeground", () => ({ useForeground: () => true }));
 vi.mock("react-native", async () => ({
 	Alert: { alert: vi.fn() },
 	Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },
@@ -78,22 +83,23 @@ vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
-vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn() }));
+vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
-vi.mock("../approvals/LocalSessionApprovals", async () => ({ LocalSessionApprovals: await host("LocalSessionApprovals") }));
+vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
 vi.mock("../store", () => ({
 	useApp: () => ({
 		config: { host: "dev.local" },
 		machine: "machine-1",
 		currentHostId: "host-1",
 		connection: "open",
-		unreachable: false,
-		linkHealth: "ok",
+		unreachable: fixtures.link.unreachable,
+		linkHealth: fixtures.link.health,
 		projects: [],
 		sessions: [],
 		refresh: fixtures.refreshBoard,
+		refreshHost: fixtures.refreshHost,
 		setWorkerPinned: vi.fn(),
 		kill: vi.fn(),
 	}),
@@ -188,7 +194,7 @@ vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: aw
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
-import { ChatSessionScreen } from "./ChatSessionScreen";
+import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 
 const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
@@ -198,7 +204,9 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
 	fixtures.conversation = fixtures.freshConversation();
+	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
+	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -226,7 +234,6 @@ async function rerender() {
 const find = (type: string) => renderer!.root.findAllByType(type as never);
 const card = () => find("InterfaceSwitchCard")[0];
 const bannerTitles = () => find("InlineBanner").map((banner) => banner.props.title);
-const approvals = () => find("LocalSessionApprovals");
 const composer = () => find("ChatComposer")[0];
 
 describe("Chat while it switches to Terminal", () => {
@@ -255,16 +262,6 @@ describe("Chat while it switches to Terminal", () => {
 		expect(composer().props.disabled).toBe(true);
 		// The card covers the messages: a session opened now has not shown them yet.
 		expect(fixtures.contentShown).toHaveBeenLastCalledWith(false);
-	});
-
-	it("keeps a waiting browser approval on screen while the switch card is up", async () => {
-		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "source_stopping", targetMode: "tui" };
-		fixtures.conversation.snapshot.controller = { state: "stopped" };
-		await mount();
-		expect(card().props.title).toBe("Switching to Terminal");
-		expect(bannerTitles()).toEqual([]);
-		// It waits on the user either way, and times out unseen without a push.
-		expect(approvals()).toHaveLength(1);
 	});
 
 	it("holds the card through the gap before the route swaps to Terminal, then offers Retry", async () => {
@@ -403,6 +400,21 @@ describe("Switching the chat's agent", () => {
 		await mount({ ...(orchestrator as object), isTerminal: true } as never);
 		expect(lastEnabled()).toBe(false);
 	});
+
+	// Fast mode goes with the switch only where the model picked has it, as
+	// the daemon refuses it for any other.
+	it("starts the switch in Fast mode only on a model that has it", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue({ ...menu, fast: { codex: { models: ["gpt-5.5"], byDefault: false } } });
+		await mount();
+		const sendWith = async (pick: object) => {
+			await act(async () => composer().props.otherAgents.onPick(pick));
+			await act(async () => { await composer().props.onSend("hi"); });
+			return fixtures.conversation.send.mock.calls.at(-1)?.[4];
+		};
+		expect(await sendWith({ harness: "codex", model: "gpt-5.5", modelLabel: "GPT-5.5", fastMode: true })).toEqual({ targetHarness: "codex", model: "gpt-5.5", fastMode: true });
+		expect(await sendWith({ harness: "codex", model: "gpt-5.5", modelLabel: "GPT-5.5" })).toEqual({ targetHarness: "codex", model: "gpt-5.5", fastMode: undefined });
+		expect(await sendWith({ harness: "codex", model: "gpt-5.1-mini", modelLabel: "mini", fastMode: true })).toEqual({ targetHarness: "codex", model: "gpt-5.1-mini", fastMode: undefined });
+	});
 });
 
 // Resume on the usage limit notice: with another agent picked it moves the chat
@@ -410,7 +422,7 @@ describe("Switching the chat's agent", () => {
 describe("Resume after a usage limit", () => {
 	const menu = { agents: [{ id: "codex", label: "Codex" }], models: {} };
 	const recovery = () => find("TurnRecoveryProvider")[0].props.value as { limitedTurnId?: string; resume(id: string): Promise<void> };
-	const limited = async (send: (...args: unknown[]) => Promise<string>) => {
+	const limited = async (send: typeof fixtures.conversation.send) => {
 		fixtures.agentSwitchMenu.mockReturnValue(menu);
 		fixtures.conversation = {
 			...fixtures.conversation,
@@ -445,6 +457,20 @@ describe("Resume after a usage limit", () => {
 		expect(providerSwitch).toEqual({ targetHarness: "codex", model: "gpt-6.1-sol", resumeTurnId: "turn-1" });
 		expect(id).toEqual(expect.any(String));
 		expect((fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn> }).retryTurn).not.toHaveBeenCalled();
+	});
+
+	it("asks for Ultracode on a Resume that picked Claude Code with it on, and keeps it for the chat", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		fixtures.agentSwitchMenu.mockReturnValue({ agents: [{ id: "codex", label: "Codex" }, { id: "claude-code", label: "Claude Code" }], models: {} });
+		fixtures.conversation = { ...fixtures.conversation, snapshot: { ...fixtures.conversation.snapshot, harness: "codex" } } as typeof fixtures.conversation;
+		await rerender();
+		await act(async () => composer().props.otherAgents.onPick({ harness: "claude-code", ultracode: true }));
+		await act(async () => recovery().resume("turn-1"));
+		const [text, , , , providerSwitch] = send.mock.calls[0] as unknown[];
+		expect(text).toBe("Ultracode:\nThe previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.");
+		expect(providerSwitch).toMatchObject({ targetHarness: "claude-code", resumeTurnId: "turn-1", ultracode: true });
+		expect(composer().props.resumedSwitch).toEqual({ id: "resume-1", ultracode: true });
 	});
 
 	// The send's retry record would otherwise refuse the next message as unresolved.
@@ -627,5 +653,93 @@ describe("A send waiting for the machine's connection", () => {
 		await rerender();
 		expect(bannerTitles()).toEqual([]);
 		expect(waitingCopy()).toBe(false);
+	});
+});
+
+describe("Chat whose machine is down", () => {
+	// A machine that is off (a shut-down Mac mini) cannot be read: the chat keeps
+	// the saved transcript and says why it is not updating, as the board does.
+	it("shows the machine's status line over the transcript, and Retry checks the machine and reads the chat again", async () => {
+		await mount();
+		const [line] = find("FreshnessLine");
+		expect(line?.props.hostId).toBe("host-1");
+		fixtures.conversation.refresh.mockClear();
+		await act(async () => { await (line.props.onRetry as () => Promise<void>)(); });
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("Chat never opened on this phone, whose machine does not answer", () => {
+	const unanswered = () => {
+		const shown = fixtures.conversation as unknown as Record<string, unknown>;
+		shown.snapshot = undefined;
+		shown.error = "Couldn't reach your machine. Make sure Orchestrator is running there, then try again.";
+		shown.errorUnreachable = true;
+	};
+	const emptyTitles = () => find("EmptyState").map((state) => state.props.title);
+
+	// The first read can time out before the app's own check of the machine
+	// does: until it does, the screen says the machine is being reached again,
+	// not that the chat failed to load.
+	it("says it is reconnecting while the app has not yet found the machine down", async () => {
+		unanswered();
+		await mount();
+		expect(emptyTitles()).toEqual(["Reconnecting…"]);
+	});
+
+	it("offers Retry, which checks the machine and reads the chat again", async () => {
+		unanswered();
+		await mount();
+		fixtures.conversation.refresh.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		await act(async () => { await retry.props.onPress(); });
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	// The screen stays mounted when it moves to another chat: a read of the
+	// chat Retry was tapped in would land in the next one.
+	it("does not read the previous chat when the screen moved on during Retry's machine check", async () => {
+		unanswered();
+		let hostChecked!: () => void;
+		fixtures.refreshHost.mockImplementation(() => new Promise<void>((resolve) => { hostChecked = resolve; }));
+		await mount();
+		const previous = fixtures.conversation.refresh;
+		previous.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		let retried!: Promise<void>;
+		await act(async () => { retried = retry.props.onPress(); });
+		fixtures.conversation = fixtures.freshConversation();
+		await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
+		await act(async () => { hostChecked(); await retried; });
+		expect(previous).not.toHaveBeenCalled();
+	});
+
+	// A slow first page or a stalled body times out while the board still
+	// reaches the machine, so no reconnect comes along to retry the read.
+	it("reads the chat again on its own while the app still reaches the machine", async () => {
+		vi.useFakeTimers();
+		unanswered();
+		await mount();
+		fixtures.conversation.refresh.mockClear();
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNANSWERED_LOAD_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNANSWERED_LOAD_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(2);
+	});
+
+	it("says the machine is offline once the app has found it down", async () => {
+		unanswered();
+		fixtures.link = { unreachable: true, health: "unreachable" };
+		await mount();
+		expect(emptyTitles()).toEqual(["This machine is offline"]);
+	});
+
+	it("still says the chat could not load when the machine answered with an error", async () => {
+		unanswered();
+		(fixtures.conversation as unknown as Record<string, unknown>).errorUnreachable = false;
+		await mount();
+		expect(emptyTitles()).toEqual(["Couldn't load the conversation"]);
 	});
 });

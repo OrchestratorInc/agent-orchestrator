@@ -1,8 +1,10 @@
+// @vitest-environment node
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	BROWSER_PROFILE_MAX_BINDINGS,
 	BROWSER_PROFILE_MAX_COUNT,
 	BROWSER_PROFILE_REGISTRY_VERSION,
 	browserProfilePartition,
@@ -120,10 +122,13 @@ describe("BrowserProfileStore", () => {
 		expect((await cappedStore.load()).error?.code).toBe("BROWSER_PROFILE_STORE_CORRUPT");
 	});
 
-	it("refuses destructive operations while a profile is live and deletes stale bindings after cleanup", async () => {
-		const store = new BrowserProfileStore({ stateDir: await makeStateDir() });
+	it("refuses destructive operations while a profile is live and persists Temporary when it is deleted", async () => {
+		const stateDir = await makeStateDir();
+		const store = new BrowserProfileStore({ stateDir });
+		const defaultProfile = await store.createProfile("Personal");
 		const profile = await store.createProfile("Work");
 		await store.bindSession("worker-1", profile.id);
+		await store.bindSession("worker-2", defaultProfile.id);
 		const operation = async () => "cleared";
 
 		await expect(store.runProfileOperation(profile.id, () => true, operation)).rejects.toMatchObject({
@@ -134,8 +139,53 @@ describe("BrowserProfileStore", () => {
 		await store.runProfileOperation(profile.id, () => false, async () => {
 			await store.deleteProfile(profile.id);
 		});
-		expect(store.getProfile(profile.id)).toBeUndefined();
-		expect(store.getSessionProfileId("worker-1")).toBeUndefined();
+		const reloaded = new BrowserProfileStore({ stateDir });
+		await reloaded.load();
+		expect(reloaded.getProfile(profile.id)).toBeUndefined();
+		expect(reloaded.getDefaultProfileId()).toBe(defaultProfile.id);
+		expect(reloaded.getSessionProfileId("worker-1")).toBeNull();
+		expect(reloaded.getSessionProfileId("worker-2")).toBe(defaultProfile.id);
+		expect(reloaded.getSessionProfileId("unbound")).toBeUndefined();
+	});
+
+	it("keeps sessions of a deleted default profile on Temporary instead of the promoted default", async () => {
+		const stateDir = await makeStateDir();
+		const store = new BrowserProfileStore({ stateDir });
+		const deletedDefault = await store.createProfile("Personal");
+		const promoted = await store.createProfile("Work");
+		await store.bindSession("worker-1", deletedDefault.id);
+		expect(store.getDefaultProfileId()).toBe(deletedDefault.id);
+
+		await store.deleteProfile(deletedDefault.id);
+
+		const reloaded = new BrowserProfileStore({ stateDir });
+		await reloaded.load();
+		expect(reloaded.getDefaultProfileId()).toBe(promoted.id);
+		expect(reloaded.getSessionProfileId("worker-1")).toBeNull();
+		expect(reloaded.getSessionProfileId("unbound")).toBeUndefined();
+	});
+
+	it("deletes a profile at the binding limit and reloads the retained Temporary bindings", async () => {
+		const stateDir = await makeStateDir();
+		const store = new BrowserProfileStore({ stateDir });
+		const kept = await store.createProfile("Personal");
+		const deleted = await store.createProfile("Work");
+		for (let index = 0; index < BROWSER_PROFILE_MAX_BINDINGS; index += 1) {
+			await store.bindSession(`worker-${index}`, index % 2 === 0 ? deleted.id : kept.id);
+		}
+
+		await store.deleteProfile(deleted.id);
+
+		const reloaded = new BrowserProfileStore({ stateDir });
+		expect((await reloaded.load()).error).toBeUndefined();
+		expect(reloaded.getSessionProfileId("worker-0")).toBeNull();
+		expect(reloaded.getSessionProfileId("worker-1")).toBe(kept.id);
+		expect(reloaded.getSessionProfileId(`worker-${BROWSER_PROFILE_MAX_BINDINGS - 2}`)).toBeNull();
+		await expect(reloaded.bindSession("worker-new", kept.id)).rejects.toMatchObject({
+			code: "BROWSER_PROFILE_BINDING_LIMIT",
+		});
+		await reloaded.bindSession("worker-0", kept.id);
+		expect(reloaded.getSessionProfileId("worker-0")).toBe(kept.id);
 	});
 
 	it.each([

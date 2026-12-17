@@ -5,8 +5,6 @@ package memcode
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/providerenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -148,7 +147,7 @@ func UsesCustomEndpoint(ctx context.Context, workspace string, env map[string]st
 				Endpoints []json.RawMessage `json:"endpoints"`
 			}
 			if err := json.Unmarshal(data, &native); err != nil {
-				return false, fmt.Errorf("read memcode model configuration: %w", err)
+				return false, errors.Errorf("read memcode model configuration: %w", err)
 			}
 			if len(native.Endpoints) > 0 {
 				return true, nil

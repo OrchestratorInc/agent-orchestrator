@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -250,13 +251,13 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 
 	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
 	var params struct {
-		Cwd                   string            `json:"cwd"`
-		ApprovalPolicy        string            `json:"approvalPolicy"`
-		Sandbox               string            `json:"sandbox"`
-		DeveloperInstructions string            `json:"developerInstructions"`
-		Model                 string            `json:"model"`
-		Config                map[string]string `json:"config"`
-		Ephemeral             bool              `json:"ephemeral"`
+		Cwd                   string         `json:"cwd"`
+		ApprovalPolicy        string         `json:"approvalPolicy"`
+		Sandbox               string         `json:"sandbox"`
+		DeveloperInstructions string         `json:"developerInstructions"`
+		Model                 string         `json:"model"`
+		Config                map[string]any `json:"config"`
+		Ephemeral             bool           `json:"ephemeral"`
 	}
 	if err := json.Unmarshal(start.Params, &params); err != nil {
 		t.Fatalf("thread/start params: %v", err)
@@ -841,32 +842,30 @@ func TestNestedThreadDoesNotReplaceRootActiveTurn(t *testing.T) {
 // Resume must not quietly become a fresh thread: that would present unrelated
 // history as continuous.
 func TestResumeFailureDoesNotFallBackToStart(t *testing.T) {
-	d, srv := newTestDriver(t)
-	srv.mu.Lock()
-	delete(srv.responses, "thread/resume")
-	srv.mu.Unlock()
-
-	// Answer thread/resume with an error instead.
-	go func() {
-		f := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
-		srv.push(`{"id":` + string(*f.ID) + `,"error":{"code":-32602,"message":"unknown thread"}}`)
-	}()
-
-	_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
-		SessionID:              "ao-1",
-		ProviderConversationID: "thread-gone",
-		WorkspacePath:          "/tmp/ws",
-	})
-	if !errors.Is(err, ports.ErrChatResumeFailed) {
-		t.Fatalf("err = %v, want ErrChatResumeFailed", err)
-	}
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	for _, f := range srv.seen {
-		if f.Method == "thread/start" {
-			t.Fatal("driver fell back to thread/start after a failed resume")
-		}
+	const threadID = "019b1234-5678-7000-8000-000000000001"
+	for _, tc := range []struct {
+		name, message string
+		code          int
+		want          error
+	}{
+		{"unknown thread", "unknown thread", -32602, ports.ErrChatResumeFailed},
+		{"active writer", "thread " + threadID + " already has an active writer", -32600, ports.ErrSessionOpenElsewhere},
+		{"other invalid request", "invalid thread id", -32600, ports.ErrChatResumeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.replyError("thread/resume", tc.code, tc.message)
+			_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+				SessionID: "ao-1", ProviderConversationID: threadID, WorkspacePath: t.TempDir(),
+				FreshIfMissing: true,
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("resume = %v, want %v", err, tc.want)
+			}
+			if srv.sentMethod("thread/start") {
+				t.Fatal("driver fell back to thread/start after a failed resume")
+			}
+		})
 	}
 }
 
@@ -887,11 +886,11 @@ func TestResumeReappliesWorkspaceAndStandingInstructions(t *testing.T) {
 
 	resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
 	var params struct {
-		ThreadID              string            `json:"threadId"`
-		Cwd                   string            `json:"cwd"`
-		Model                 string            `json:"model"`
-		Config                map[string]string `json:"config"`
-		DeveloperInstructions string            `json:"developerInstructions"`
+		ThreadID              string         `json:"threadId"`
+		Cwd                   string         `json:"cwd"`
+		Model                 string         `json:"model"`
+		Config                map[string]any `json:"config"`
+		DeveloperInstructions string         `json:"developerInstructions"`
 	}
 	if err := json.Unmarshal(resume.Params, &params); err != nil {
 		t.Fatalf("thread/resume params: %v", err)
@@ -903,7 +902,7 @@ func TestResumeReappliesWorkspaceAndStandingInstructions(t *testing.T) {
 		t.Fatalf("thread resume model = %q, want selected-resume-model", params.Model)
 	}
 	if params.Config["model_reasoning_effort"] != "high" {
-		t.Fatalf("thread resume effort config = %q, want high", params.Config["model_reasoning_effort"])
+		t.Fatalf("thread resume effort config = %v, want high", params.Config["model_reasoning_effort"])
 	}
 	var rawParams map[string]json.RawMessage
 	if err := json.Unmarshal(resume.Params, &rawParams); err != nil {
@@ -1888,6 +1887,24 @@ func TestReconnectMissingHostNeverLaunchesProvider(t *testing.T) {
 	}
 }
 
+func TestPooledBrowserCapabilityIsLocalToAOServer(t *testing.T) {
+	env := map[string]string{"AO_SESSION_ID": "chat"}
+	servers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "stdio", Env: env},
+		{Name: "other", Type: "stdio", Env: env},
+	}
+	c := conversation{shellEnv: map[string]string{"AO_BROWSER_CAPABILITY": "prepared"}}
+	config := c.threadConfig("", servers)["mcp_servers"].(map[string]any)
+	local := config["ao"].(map[string]any)["env"].(map[string]string)
+	other := config["other"].(map[string]any)["env"].(map[string]string)
+	if local["AO_BROWSER_CAPABILITY"] != "prepared" || local["AO_SESSION_ID"] != "chat" {
+		t.Fatal("missing browser capability or session ID")
+	}
+	if other["AO_BROWSER_CAPABILITY"] != "" || env["AO_BROWSER_CAPABILITY"] != "" {
+		t.Fatal("browser capability escaped into another server or the saved config")
+	}
+}
+
 func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	servers := []ports.ChatMCPServerConfig{{
 		Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"},
@@ -1897,8 +1914,8 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	}}
 	// Only AO's own server is pre-approved, and given time for a
 	// computer-use batch.
-	want := `{"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
-		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"tool_timeout_sec":150},` +
+	want := `{"features.async_compaction":true,"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
+		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"env_vars":["AO_BROWSER_CAPABILITY","AO_AGENT_BROWSER_URL"],"tool_timeout_sec":210},` +
 		`"docs":{"url":"http://127.0.0.1:9/mcp"}},"model_reasoning_effort":"high"}`
 	for _, method := range []string{"thread/start", "thread/resume"} {
 		t.Run(method, func(t *testing.T) {
@@ -1979,4 +1996,12 @@ func TestCodexResumedThreadKeepsTheUsersConfiguredServiceTier(t *testing.T) {
 	if tier, ok := params["serviceTier"]; ok {
 		t.Fatalf("serviceTier = %s, want it left to the user's config", tier)
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&AccountFactory{}).Open(t.Context(), ports.CodexAccountContext{})
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/codexappserver")
+	errorstest.RequireStackless(t, errConversationClosed)
+	errorstest.RequireStackless(t, errCodexUsageLimitExceeded)
+	errorstest.RequireStackless(t, ErrConnClosed)
 }
