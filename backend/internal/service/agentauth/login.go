@@ -1279,10 +1279,24 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 
 func nativeOptionLabel(raw string) string {
 	label := strings.TrimSpace(raw)
-	if before, _, ok := strings.Cut(label, " • "); ok {
-		label = before
-	} else if before, _, ok := strings.Cut(label, " ✓ "); ok {
-		label = before
+	stripped := false
+	for _, suffix := range []string{
+		" • not configured",
+		" • stored key did not resolve",
+		" • subscription configured",
+		" • account configured",
+		" • API key configured",
+	} {
+		if trimmed, ok := strings.CutSuffix(label, suffix); ok {
+			label = trimmed
+			stripped = true
+			break
+		}
+	}
+	if !stripped {
+		if idx := strings.LastIndex(label, " ✓ "); idx >= 0 {
+			label = label[:idx]
+		}
 	}
 	for _, suffix := range []string{" [subscription]", " [account]", " [API key]"} {
 		label = strings.TrimSuffix(label, suffix)
