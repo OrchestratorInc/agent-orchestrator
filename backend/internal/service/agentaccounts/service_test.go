@@ -30,6 +30,16 @@ type memStore struct {
 	hintErr  error // fails UpdateAgentAccountKeyHint
 }
 
+func (m *memStore) RunningAgentAccounts(context.Context) (map[string]bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	running := make(map[string]bool)
+	for _, id := range m.bindings {
+		running[id] = true
+	}
+	return running, nil
+}
+
 func (m *memStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

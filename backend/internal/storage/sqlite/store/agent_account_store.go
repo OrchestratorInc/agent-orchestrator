@@ -179,6 +179,22 @@ func (s *Store) BindSessionAgentAccount(ctx context.Context, id domain.SessionID
 	})
 }
 
+func (s *Store) RunningAgentAccounts(ctx context.Context) (map[string]bool, error) {
+	running := make(map[string]bool)
+	for p, harness := range accountProviderHarnesses() {
+		ids, err := s.qr.RunningAgentAccounts(ctx, gen.RunningAgentAccountsParams{
+			Provider: string(p), Harness: harness, DeviceID: domain.DeviceAgentAccountID(p),
+		})
+		if err != nil {
+			return nil, errors.Errorf("read running %s accounts: %w", p, err)
+		}
+		for _, id := range ids {
+			running[id] = true
+		}
+	}
+	return running, nil
+}
+
 // GetSessionAgentAccount returns the account the session uses now for the provider.
 func (s *Store) GetSessionAgentAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (string, bool, error) {
 	accountID, err := s.qr.GetSessionAgentAccount(ctx, gen.GetSessionAgentAccountParams{SessionID: string(id), Provider: string(p)})
