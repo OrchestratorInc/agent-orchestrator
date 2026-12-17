@@ -15,6 +15,7 @@ import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
 import { ShownLocalCommentCard, useDismissShown } from "./LocalArtifactComments";
 import { primaryModifierPrefix } from "../../lib/platform";
 import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
+import type { MediaStaleHandler } from "../MediaContextMenu";
 
 /**
  * The artifact view's comment list, for its image or video: present, the
@@ -51,11 +52,12 @@ function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null
  * comments show as numbered pins (on a video, badges on its seek bar), and a
  * pin opens its comment, in or out of comment mode. Esc leaves comment mode.
  */
-export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError, positionKey, queue, src, title }: {
+export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError, onStale, positionKey, queue, src, title }: {
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
 	kind: "image" | "video";
 	onError?: () => void;
+	onStale?: MediaStaleHandler;
 	positionKey?: string;
 	queue: ArtifactCommentQueue;
 	src: string;
@@ -123,6 +125,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 				crossOrigin={crossOrigin}
 				kind={kind}
 				onError={onError}
+				onStale={onStale}
 				// Only in comment mode does a click or drag open a new comment.
 				onPick={picking ? (anchor) => {
 					setPicked(anchor);

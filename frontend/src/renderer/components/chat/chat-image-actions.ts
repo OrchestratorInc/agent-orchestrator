@@ -25,13 +25,9 @@ const EXTENSION_BY_MIME: Record<string, string> = {
 
 type ImageBytes = { bytes: Uint8Array; mimeType: string };
 
-function isLoopback(resolved: URL): boolean {
-	return resolved.protocol === "http:" && (resolved.hostname === "127.0.0.1" || resolved.hostname.endsWith(".localhost"));
-}
-
 async function loadChatImage(url: string): Promise<ImageBytes> {
 	const resolved = new URL(url, window.location.href);
-	const loopback = isLoopback(resolved);
+	const loopback = resolved.protocol === "http:" && (resolved.hostname === "127.0.0.1" || resolved.hostname.endsWith(".localhost"));
 	if ((resolved.protocol === "http:" || resolved.protocol === "https:") && !loopback) {
 		return aoBridge.chatImage.fetch(resolved.toString());
 	}
@@ -89,8 +85,28 @@ export async function copyChatImage(url: string): Promise<void> {
 	await aoBridge.clipboard.writeImage(await toPng(await loadChatImage(url)));
 }
 
-/** The name to offer for a saved video: the label's file name, else the URL's, else a generic one. */
-export function videoSaveName(url: string, label: string): string {
+const CLOUD_ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
+
+/**
+ * Reads an artifact's image or video the way its element loaded it: here when it
+ * loaded with CORS (the daemon and remote-host proxies), otherwise through the
+ * main process, since a control plane sends no CORS headers even on localhost.
+ */
+async function readArtifactMedia(url: string, cors: boolean, kind: "image" | "video"): Promise<ImageBytes> {
+	const resolved = new URL(url, window.location.href);
+	if (cors || (resolved.protocol !== "http:" && resolved.protocol !== "https:")) {
+		const response = await fetch(resolved);
+		if (!response.ok) throw new AoError("ARTIFACT_MEDIA_FETCH_FAILED", `Media request failed (${response.status})`);
+		const blob = await response.blob();
+		return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "" };
+	}
+	if (resolved.pathname.includes(CLOUD_ARTIFACT_FILES_ROUTE)) return { bytes: await aoBridge.cloudArtifact.fetch(resolved.toString()), mimeType: "" };
+	if (kind === "image") return aoBridge.chatImage.fetch(resolved.toString());
+	throw new AoError("ARTIFACT_MEDIA_UNREADABLE", "This file can't be read");
+}
+
+/** The name to offer for a saved artifact file: the label's file name, else the URL's, else a generic one. */
+export function artifactMediaSaveName(url: string, label: string, kind: "image" | "video", mimeType: string): string {
 	const named = (value: string) => /\.[A-Za-z0-9]{2,5}$/.test(value) ? value : "";
 	let fromUrl = "";
 	try {
@@ -99,21 +115,17 @@ export function videoSaveName(url: string, label: string): string {
 	} catch {
 		// An unparsable URL falls back to a generic name.
 	}
-	return named(label.slice(label.lastIndexOf("/") + 1)) || named(fromUrl) || "video.mp4";
+	return named(label.slice(label.lastIndexOf("/") + 1)) || named(fromUrl) || (kind === "image" ? `image.${EXTENSION_BY_MIME[mimeType] ?? "png"}` : "video.mp4");
 }
 
-/** Saves an artifact video: loopback files are read here, Cloud files by the main process. Resolves false on cancel. */
-export async function saveArtifactVideo(url: string, label: string): Promise<boolean> {
-	const resolved = new URL(url, window.location.href);
-	let bytes: Uint8Array;
-	if ((resolved.protocol === "http:" || resolved.protocol === "https:") && !isLoopback(resolved)) {
-		bytes = await aoBridge.cloudArtifact.fetch(resolved.toString());
-	} else {
-		const response = await fetch(resolved);
-		if (!response.ok) throw new AoError("ARTIFACT_VIDEO_FETCH_FAILED", `Video request failed (${response.status})`);
-		bytes = new Uint8Array(await response.arrayBuffer());
-	}
-	return aoBridge.chatImage.save({ name: videoSaveName(url, label), bytes });
+export async function copyArtifactImage(url: string, cors: boolean): Promise<void> {
+	await aoBridge.clipboard.writeImage(await toPng(await readArtifactMedia(url, cors, "image")));
+}
+
+/** Resolves false when the user cancels the save dialog. */
+export async function saveArtifactMedia(url: string, label: string, cors: boolean, kind: "image" | "video"): Promise<boolean> {
+	const media = await readArtifactMedia(url, cors, kind);
+	return aoBridge.chatImage.save({ name: artifactMediaSaveName(url, label, kind, media.mimeType), bytes: media.bytes });
 }
 
 /** Resolves false when the user cancels the save dialog. */

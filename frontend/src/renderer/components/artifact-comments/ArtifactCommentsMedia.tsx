@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
-import { MediaContextMenu } from "../MediaContextMenu";
+import { MediaContextMenu, type MediaStaleHandler } from "../MediaContextMenu";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
 import { TooltipProvider } from "../ui/tooltip";
 import { COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, handleSeekKey, MediaSlider, PLAYBACK_SPEEDS, VideoStageStatus, VOLUME_STEP } from "../VideoPlayer";
@@ -84,11 +84,12 @@ const ignore = () => undefined;
  * workspace's (without comments), so opening comments keeps the player and
  * the moment it was at.
  */
-export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, positionKey, src, title }: {
+export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onStale, positionKey, src, title }: {
 	/** False while the viewer is mounted but hidden: the video then doesn't start, and pauses if playing. */
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
 	onError?: () => void;
+	onStale?: MediaStaleHandler;
 	positionKey?: string;
 	src: string;
 	title: string;
@@ -101,6 +102,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, posit
 			kind="video"
 			onError={onError}
 			onSelect={ignore}
+			onStale={onStale}
 			onSelection={ignore}
 			picked={null}
 			positionKey={positionKey}
@@ -112,7 +114,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, posit
 	);
 }
 
-export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, focused = null, kind, onError, onPick, onSelect, onSelection, onShown, picked, positionKey, selected, selectedKeys, source, src, threads, title }: {
+export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, focused = null, kind, onError, onPick, onSelect, onSelection, onShown, onStale, picked, positionKey, selected, selectedKeys, source, src, threads, title }: {
 	kind: "image" | "video";
 	/** A video: the anchor key of the thread open in the popover; the frame outlines only its box. */
 	focused?: string | null;
@@ -137,6 +139,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	crossOrigin?: "anonymous" | "use-credentials";
 	/** The file failed to load (after a fresh view token, when it has a source). */
 	onError?: () => void;
+	/** Takes a fresh link for a failed right-click action; without it, a source's own refresh does. */
+	onStale?: MediaStaleHandler;
 	/** A video: where it was is kept under this key, and it opens there. */
 	positionKey?: string;
 	/**
@@ -494,8 +498,18 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	) : null;
 
 	// Menus portal to <body>, which a fullscreen element hides; a shared link's file is not offered for saving.
+	const staleRetry = useRef<((freshSrc: string) => void) | null>(null);
+	useEffect(() => {
+		const retry = staleRetry.current;
+		staleRetry.current = null;
+		retry?.(src);
+	}, [src]);
+	const sourceStale: MediaStaleHandler | undefined = source ? (retry) => {
+		staleRetry.current = retry;
+		source.refresh();
+	} : undefined;
 	const withMediaMenu = (node: ReactElement) => (
-		<MediaContextMenu canSave={!source} disabled={fullscreen} kind={kind} label={title} src={src}>{node}</MediaContextMenu>
+		<MediaContextMenu canSave={!source} cors={crossOrigin !== undefined} disabled={fullscreen} kind={kind} label={title} onStale={onStale ?? sourceStale} src={src}>{node}</MediaContextMenu>
 	);
 
 	if (kind === "image") {
