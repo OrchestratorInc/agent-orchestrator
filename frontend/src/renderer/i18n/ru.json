@@ -7095,6 +7095,7 @@
 	"settings.secrets.removeLabel": "Удалить {{name}}",
 	"settings.secrets.removeTitle": "Удалить {{name}}?",
 	"settings.secrets.removeDescription": "Сессии не смогут использовать его начиная со следующего запроса.",
+	"settings.secrets.removeDescriptionMachine": "Новые сессии его не получат. Уже запущенные сессии сохраняют значение, записанное на их машину, поэтому отзовите его там, где оно выдано, если оно могло утечь.",
 	"settings.secrets.remove": "Удалить",
 	"settings.secrets.addTitle": "Добавить секрет",
 	"settings.secrets.editTitle": "Изменить {{name}}",

@@ -6752,6 +6752,7 @@
 	"settings.secrets.removeLabel": "移除 {{name}}",
 	"settings.secrets.removeTitle": "移除 {{name}}？",
 	"settings.secrets.removeDescription": "会话从下一个请求起将无法再使用它。",
+	"settings.secrets.removeDescriptionMachine": "新会话将不再获得它。已在运行的会话仍保留写入其机器的值；如果它可能已泄露，请在签发处将其吊销。",
 	"settings.secrets.remove": "移除",
 	"settings.secrets.addTitle": "添加密钥",
 	"settings.secrets.editTitle": "编辑 {{name}}",

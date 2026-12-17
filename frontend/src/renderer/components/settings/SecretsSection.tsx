@@ -199,7 +199,7 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 					setRemoveError("");
 				}}
 				title={removing ? t("settings.secrets.removeTitle", { name: removing.secret.name }) : ""}
-				description={t("settings.secrets.removeDescription")}
+				description={t(removing?.secret.mode === "machine" ? "settings.secrets.removeDescriptionMachine" : "settings.secrets.removeDescription")}
 				confirmLabel={t("settings.secrets.remove")}
 				destructive
 				busy={removeBusy}

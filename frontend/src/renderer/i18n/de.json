@@ -6770,6 +6770,7 @@
 	"settings.secrets.removeLabel": "{{name}} entfernen",
 	"settings.secrets.removeTitle": "{{name}} entfernen?",
 	"settings.secrets.removeDescription": "Sitzungen können es ab ihrer nächsten Anfrage nicht mehr verwenden.",
+	"settings.secrets.removeDescriptionMachine": "Neue Sitzungen erhalten es nicht mehr. Laufende Sitzungen behalten den auf ihren Rechner geschriebenen Wert; widerrufe ihn dort, wo er ausgestellt wurde, falls er offengelegt sein könnte.",
 	"settings.secrets.remove": "Entfernen",
 	"settings.secrets.addTitle": "Geheimnis hinzufügen",
 	"settings.secrets.editTitle": "{{name}} bearbeiten",

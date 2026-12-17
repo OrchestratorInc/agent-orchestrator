@@ -6672,6 +6672,7 @@
 	"settings.secrets.removeLabel": "{{name}} kaldır",
 	"settings.secrets.removeTitle": "{{name}} kaldırılsın mı?",
 	"settings.secrets.removeDescription": "Oturumlar bir sonraki istekten itibaren bunu kullanamaz.",
+	"settings.secrets.removeDescriptionMachine": "Yeni oturumlar bunu almaz. Çalışan oturumlar makinelerine yazılan değeri korur; sızmış olabilirse onu verildiği yerde iptal edin.",
 	"settings.secrets.remove": "Kaldır",
 	"settings.secrets.addTitle": "Gizli anahtar ekle",
 	"settings.secrets.editTitle": "{{name}} düzenle",

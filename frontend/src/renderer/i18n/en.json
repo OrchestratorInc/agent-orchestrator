@@ -6750,6 +6750,7 @@
 	"settings.secrets.removeLabel": "Remove {{name}}",
 	"settings.secrets.removeTitle": "Remove {{name}}?",
 	"settings.secrets.removeDescription": "Sessions can no longer use it from their next request.",
+	"settings.secrets.removeDescriptionMachine": "New sessions won't get it. Sessions already running keep the value written to their machine, so revoke it where it was issued if it may have leaked.",
 	"settings.secrets.remove": "Remove",
 	"settings.secrets.addTitle": "Add secret",
 	"settings.secrets.editTitle": "Edit {{name}}",

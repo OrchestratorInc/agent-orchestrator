@@ -6976,6 +6976,7 @@
 	"settings.secrets.removeLabel": "Supprimer {{name}}",
 	"settings.secrets.removeTitle": "Supprimer {{name}} ?",
 	"settings.secrets.removeDescription": "Les sessions ne pourront plus l'utiliser dès leur prochaine requête.",
+	"settings.secrets.removeDescriptionMachine": "Les nouvelles sessions ne le recevront plus. Les sessions en cours conservent la valeur écrite sur leur machine : révoquez-la là où elle a été émise si elle a pu fuiter.",
 	"settings.secrets.remove": "Supprimer",
 	"settings.secrets.addTitle": "Ajouter un secret",
 	"settings.secrets.editTitle": "Modifier {{name}}",

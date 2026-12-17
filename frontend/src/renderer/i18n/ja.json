@@ -6770,6 +6770,7 @@
 	"settings.secrets.removeLabel": "{{name}} を削除",
 	"settings.secrets.removeTitle": "{{name}} を削除しますか？",
 	"settings.secrets.removeDescription": "セッションは次のリクエストからこれを使えなくなります。",
+	"settings.secrets.removeDescriptionMachine": "新しいセッションには渡されません。実行中のセッションはマシンに書き込まれた値を保持し続けるため、漏えいの恐れがある場合は発行元で無効にしてください。",
 	"settings.secrets.remove": "削除",
 	"settings.secrets.addTitle": "シークレットを追加",
 	"settings.secrets.editTitle": "{{name}} を編集",

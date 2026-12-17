@@ -6770,6 +6770,7 @@
 	"settings.secrets.removeLabel": "{{name}} 삭제",
 	"settings.secrets.removeTitle": "{{name}}을(를) 삭제할까요?",
 	"settings.secrets.removeDescription": "세션은 다음 요청부터 이 시크릿을 사용할 수 없습니다.",
+	"settings.secrets.removeDescriptionMachine": "새 세션은 이 시크릿을 받지 않습니다. 실행 중인 세션은 머신에 기록된 값을 계속 가지고 있으므로, 유출되었을 수 있다면 발급한 곳에서 폐기하세요.",
 	"settings.secrets.remove": "삭제",
 	"settings.secrets.addTitle": "시크릿 추가",
 	"settings.secrets.editTitle": "{{name}} 편집",
