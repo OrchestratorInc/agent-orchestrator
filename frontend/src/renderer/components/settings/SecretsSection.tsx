@@ -30,6 +30,8 @@ const SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
 const MODES: CloudCpSecretMode[] = ["proxy", "machine"];
 const INJECTIONS: CloudCpSecretInjection["kind"][] = ["header", "query", "basic"];
 
+type PendingSecret = { identity: string; orgId: string; scope: CloudCpSecretScope };
+
 type Draft = {
 	name: string;
 	value: string;
@@ -99,20 +101,29 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 		retry: false,
 		queryFn: ({ signal }) => client.listSecrets(orgId, scope, { signal }),
 	});
-	const [editing, setEditing] = useState<{ secret?: CloudCpSecret } | null>(null);
-	const [removing, setRemoving] = useState<CloudCpSecret | null>(null);
+	const identity = queryKey.join("\u0000");
+	const [editing, setEditing] = useState<PendingSecret & { secret?: CloudCpSecret } | null>(null);
+	const [removing, setRemoving] = useState<PendingSecret & { secret: CloudCpSecret } | null>(null);
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
+	const [openedFor, setOpenedFor] = useState(identity);
+	if (openedFor !== identity) {
+		setOpenedFor(identity);
+		setEditing(null);
+		setRemoving(null);
+		setRemoveError("");
+	}
+	const pending = { identity, orgId, scope };
 	const refresh = () => queryClient.invalidateQueries({ queryKey });
 	const editable = secrets.data?.editable === true;
 	const now = new Date();
 
 	const confirmRemove = async () => {
-		if (!removing) return;
+		if (!removing || removing.identity !== identity) return;
 		setRemoveBusy(true);
 		setRemoveError("");
 		try {
-			await client.deleteSecret(orgId, scope, removing.name);
+			await client.deleteSecret(removing.orgId, removing.scope, removing.secret.name);
 			setRemoving(null);
 			await refresh();
 		} catch (caught) {
@@ -137,7 +148,7 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 				description={t(scope === "me" ? "settings.secrets.personalDescription" : "settings.secrets.projectDescription")}
 				grouped
 				action={editable ? (
-					<Button onClick={() => setEditing({})} size="sm" type="button" variant="quiet">
+					<Button onClick={() => setEditing(pending)} size="sm" type="button" variant="quiet">
 						<Plus aria-hidden="true" className="size-icon-md" />
 						{t("settings.secrets.add")}
 					</Button>
@@ -158,10 +169,10 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 						<SettingsRow key={secret.name} data-testid="secret" label={<span className="font-mono">{secret.name}</span>} description={describe(secret)}>
 							{editable ? (
 								<div className="flex items-center gap-1">
-									<Button aria-label={t("settings.secrets.editLabel", { name: secret.name })} onClick={() => setEditing({ secret })} size="icon-sm" title={t("settings.secrets.editLabel", { name: secret.name })} type="button" variant="quiet">
+									<Button aria-label={t("settings.secrets.editLabel", { name: secret.name })} onClick={() => setEditing({ ...pending, secret })} size="icon-sm" title={t("settings.secrets.editLabel", { name: secret.name })} type="button" variant="quiet">
 										<Pencil aria-hidden="true" className="size-icon-sm" />
 									</Button>
-									<Button aria-label={t("settings.secrets.removeLabel", { name: secret.name })} disabled={removeBusy} onClick={() => setRemoving(secret)} size="icon-sm" title={t("settings.secrets.removeLabel", { name: secret.name })} type="button" variant="destructive-ghost">
+									<Button aria-label={t("settings.secrets.removeLabel", { name: secret.name })} disabled={removeBusy} onClick={() => setRemoving({ ...pending, secret })} size="icon-sm" title={t("settings.secrets.removeLabel", { name: secret.name })} type="button" variant="destructive-ghost">
 										<Trash2 aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</div>
@@ -170,23 +181,23 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 					))
 				)}
 			</SettingsSection>
-			{editing ? (
+			{editing?.identity === identity ? (
 				<SecretDialog
-					orgId={orgId}
-					scope={scope}
+					orgId={editing.orgId}
+					scope={editing.scope}
 					secret={editing.secret}
 					onClose={() => setEditing(null)}
 					onSaved={() => void refresh()}
 				/>
 			) : null}
 			<ConfirmDialog
-				open={removing !== null}
+				open={removing?.identity === identity}
 				onOpenChange={(open) => {
 					if (open || removeBusy) return;
 					setRemoving(null);
 					setRemoveError("");
 				}}
-				title={removing ? t("settings.secrets.removeTitle", { name: removing.name }) : ""}
+				title={removing ? t("settings.secrets.removeTitle", { name: removing.secret.name }) : ""}
 				description={t("settings.secrets.removeDescription")}
 				confirmLabel={t("settings.secrets.remove")}
 				destructive

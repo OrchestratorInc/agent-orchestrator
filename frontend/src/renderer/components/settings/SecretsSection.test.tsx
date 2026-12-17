@@ -41,13 +41,15 @@ const secret = (over: Partial<CloudCpSecret> = {}): CloudCpSecret => ({
 
 function renderSection() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(
+	const tree = (orgId: string) => (
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<SecretsSection orgId="org-1" scope={{ projectId: "p1" }} />
+				<SecretsSection orgId={orgId} scope={{ projectId: "p1" }} />
 			</TooltipProvider>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	const { rerender } = render(tree("org-1"));
+	return { switchOrg: (orgId: string) => rerender(tree(orgId)) };
 }
 
 describe("SecretsSection", () => {
@@ -96,6 +98,22 @@ describe("SecretsSection", () => {
 		await user.click(within(edit).getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
 		expect(mocks.updateSecret.mock.calls[0][3]).not.toHaveProperty("value");
+	});
+
+	it("drops a pending remove or edit when the organization changes", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		const { switchOrg } = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Remove STRIPE_KEY" }));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		switchOrg("org-2");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		switchOrg("org-3");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(mocks.deleteSecret).not.toHaveBeenCalled();
+		expect(mocks.updateSecret).not.toHaveBeenCalled();
 	});
 
 	it("warns that a machine secret can be read by the agent", async () => {
