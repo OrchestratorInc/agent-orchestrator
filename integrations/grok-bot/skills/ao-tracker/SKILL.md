@@ -7,13 +7,13 @@ description: >-
 ---
 Follow the ao-rules skill. It writes only the tracker file on the box, never project files.
 
-The tracker is `/workspace/ao-bot/trackers/<host>-<project>.md` with these sections: Goal, Milestones (checkbox and target date), Todo (now, next, later), Decisions (dated), Open questions, Risks, Links (each PR as `<session id> <htmlUrl> <state>`), Log (dated one-liners), and a last line `Checked: <UTC time>`, the time of the last Create or Update.
+The tracker is `/workspace/ao-bot/trackers/<host>/<project id>.md`, one folder per host, with `/` in either name written as `_`. Its first line is `Tracker: <host> / <project id>`. Before reading or writing a tracker, check that line names this exact host and project; if it names another, stop and tell the user. Then these sections: Goal, Milestones (checkbox and target date), Todo (now, next, later), Decisions (dated), Open questions, Risks, Links (each PR as `<session id> <htmlUrl> <state>`), Log (dated one-liners), and a last line `Checked: <UTC time>`, the time of the last Create or Update.
 
 ## Create
 1. Find the host and project (ao-orchestrator step 1).
 2. Ask the project's orchestrator for the goal, the plan and what is in flight (ao-orchestrator "Send" and "The reply"). Read the project's sessions and PRs (ao-status).
 3. Nothing states the goal or a date: ask the user.
-4. Show the goal and the top 5 next steps. Write the file after the user confirms.
+4. Show the goal and the top 5 next steps. Write the file after the user confirms. A file already at that path: don't replace it. Say a tracker exists and offer Update instead.
 
 ## Update
 Read the project on its host on its own, not through ao-status's live list or seen lists:
