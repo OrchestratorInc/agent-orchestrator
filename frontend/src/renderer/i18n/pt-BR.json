@@ -3890,7 +3890,7 @@
 	"settings.leftSidebarV2": "Barra lateral esquerda v2",
 	"settings.leftSidebarV2Hint": "Experimente a barra lateral esquerda redesenhada: uma seção de orquestradores, uma lista de sessões que pode ser agrupada por projeto ou pasta e linhas de sessão em duas linhas.",
 	"settings.notificationsRevamp": "Notificações renovadas",
-	"settings.notificationsRevampHint": "Experimente as notificações renovadas: o sino no rodapé da barra lateral com linhas mais simples, pop-ups no app quando as notificações chegam e uma notificação marcada como lida ao abrir a sessão dela.",
+	"settings.notificationsRevampHint": "Experimental. Experimente as notificações renovadas: o sino no rodapé da barra lateral com linhas mais simples, pop-ups no app quando as notificações chegam e uma notificação marcada como lida ao abrir a sessão dela.",
 	"settings.projectInstructions": "Instruções do projeto",
 	"settings.projectInstructionsHint": "Exibe a página Instruções nas configurações locais do projeto para editar regras dos workers e do orquestrador.",
 	"settings.chromeAgents.label": "Usar agentes no meu Chrome",
