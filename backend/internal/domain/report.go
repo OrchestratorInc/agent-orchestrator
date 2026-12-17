@@ -102,14 +102,6 @@ func (s ReportState) Blocking() bool {
 	return s == ReportBlocked || s == ReportNeedsInput || s == ReportStuck
 }
 
-// WaitingUntil is when a waiting report expected its wait to end, or zero when it named no duration.
-func (r ReportRecord) WaitingUntil() time.Time {
-	if r.State != ReportWaiting {
-		return time.Time{}
-	}
-	return r.SettlementDeadline
-}
-
 // ReportOutputKind identifies a durable output reference attached to a report.
 type ReportOutputKind string
 
@@ -188,6 +180,14 @@ type ReportRecord struct {
 	FollowUpID string
 	// WakeKey is the V2 wake that delivered the report.
 	WakeKey string
+}
+
+// WaitingUntil is when a waiting report expected its wait to end, or zero when it named no duration.
+func (r ReportRecord) WaitingUntil() time.Time {
+	if r.State != ReportWaiting {
+		return time.Time{}
+	}
+	return r.SettlementDeadline
 }
 
 // SubagentOutcome is one of a subagent's turns and the last thing it said in it.
