@@ -156,6 +156,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		retry: false,
 		queryFn: ({ signal }) => cloudCp.client.getProject(cloudOrgId ?? "", projectId, { signal }).then((response) => response.project),
 	});
+	const projectOffering = useCloudOffering(isCloudProjectSettings, cloudOrgId);
+	const projectSecrets = isCloudProjectSettings && projectOffering.features?.includes(SECRETS_FEATURE) === true;
 	const isProjectSettings = displaySettings?.scope === "project";
 	// Only a local or self-hosted project shows as an orchestrator, so only its
 	// settings read the mode; a Cloud project's never ask the daemon for it.
@@ -204,7 +206,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
-	if (isCloudProjectSettings && secrets) projectSections.push({ id: "secrets", label: t("settings.secrets.title"), icon: Lock });
+	if (projectSecrets) projectSections.push({ id: "secrets", label: t("settings.secrets.title"), icon: Lock });
 	// Sharing the whole project, as a session's Share does: only the project's
 	// own organization shares it, and only once WorkOS enables sharing for it.
 	const canShareProject = isCloudProjectSettings && cloudOrgId === offering.org?.id && offering.features?.includes(SHARE_FEATURE) === true;
@@ -214,7 +216,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// The list is final only once the Cloud lookup and, for a Cloud project, its
 	// offering (Sharing) have loaded; until then the requested page stands, so a
 	// Cloud page never flashes General while it loads.
-	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || offering.loaded);
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
@@ -434,7 +436,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 					? <CloudProjectScriptsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
 					: <ProjectScriptsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
 			}
-			if (displaySettings?.scope === "project" && isCloudProjectSettings && secrets && cloudOrgId !== undefined && activeProjectSection === "secrets") {
+			if (displaySettings?.scope === "project" && projectSecrets && cloudOrgId !== undefined && activeProjectSection === "secrets") {
 				return <SecretsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "environment") {

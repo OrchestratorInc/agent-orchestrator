@@ -123,7 +123,7 @@ vi.mock("./ProjectInstructionsSettings", () => ({
 // The dialog reads the cloud gate to decide whether the Cloud nav page exists;
 // mocked so these tests need no QueryClientProvider (same pattern as Sidebar).
 // Cloud is off unless a test turns it on (then the org can share, as for Teams).
-const teamsGate = vi.hoisted(() => ({ cloudEnabled: false, teams: true, myTeamsAsked: [] as boolean[] }));
+const teamsGate = vi.hoisted(() => ({ cloudEnabled: false, teams: true, myTeamsAsked: [] as boolean[], secretsOrgs: [] as string[] }));
 vi.mock("../hooks/useCloudGate", () => ({
 	useCloudGate: () => ({ cloudEnabled: teamsGate.cloudEnabled, localEnabled: true }),
 }));
@@ -131,7 +131,14 @@ vi.mock("../hooks/useCloudGate", () => ({
 // The dialog reads the org's offering to gate the Coder and Upgrade pages.
 // Nothing resolved here (signed out), so neither page is visible.
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ customCoder: false, selfServeBilling: false, ...(teamsGate.cloudEnabled ? { features: ["share"], org: { id: "org-1" } } : {}) }),
+	useCloudOffering: (_enabled?: boolean, forOrgId?: string) => {
+		const orgId = forOrgId || "org-1";
+		return { customCoder: false, selfServeBilling: false, ...(teamsGate.cloudEnabled ? { features: ["share", ...(teamsGate.secretsOrgs.includes(orgId) ? ["secrets"] : [])], org: { id: orgId } } : {}) };
+	},
+}));
+
+vi.mock("./settings/SecretsSection", () => ({
+	SecretsSection: ({ orgId, scope }: { orgId: string; scope: { projectId: string } }) => <div data-testid="secrets-section">{orgId}/{scope.projectId}</div>,
 }));
 vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => teamsGate.teams }));
 vi.mock("../hooks/useTeams", async (importOriginal) => ({
@@ -152,6 +159,7 @@ describe("SettingsDialog", () => {
 		postMock.mockReset().mockResolvedValue({ data: { operationId: "login-1", status: "cancelled" } });
 		useUiStore.setState({ developerMode: false, settingsModal: null, navigationGestures: true });
 		cloudProjectsState.data = [];
+		teamsGate.secretsOrgs = [];
 		cloudProjectsState.isLoading = false;
 		cloudProjectsState.isError = false;
 		cloudProjectsState.error = null;
@@ -410,6 +418,21 @@ describe("SettingsDialog", () => {
 		act(() => useUiStore.getState().openProjectSettings("proj-1"));
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Sharing" })).not.toBeInTheDocument();
+	});
+
+	it("shows a cloud project's Secrets by the offering of the project's own organization", async () => {
+		teamsGate.cloudEnabled = true;
+		teamsGate.secretsOrgs = ["org-2"];
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		const first = renderSettingsDialog();
+		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Secrets" })).not.toBeInTheDocument();
+		first.unmount();
+
+		useUiStore.getState().openProjectSettings("cloud-2", { cloudOrgId: "org-2", section: "secrets" });
+		renderSettingsDialog();
+		expect(await screen.findByTestId("secrets-section")).toHaveTextContent("org-2/cloud-2");
 	});
 
 	it("opens a cloud project's Scripts page from the control plane", async () => {
