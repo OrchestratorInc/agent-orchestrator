@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -104,30 +103,31 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 	}
 }
 
-type timedOutSendConversation struct {
+type expiringSendConversation struct {
 	*deferredConversation
-	timeOut atomic.Bool
+	expire context.CancelFunc
 }
 
-func (c *timedOutSendConversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
-	if c.timeOut.CompareAndSwap(true, false) {
-		<-ctx.Done()
+func (c *expiringSendConversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if c.expire != nil {
+		c.expire()
+		c.expire = nil
 		return ports.ChatTurnRef{}, ctx.Err()
 	}
 	return c.deferredConversation.SendTurn(ctx, msg)
 }
 
-func TestTimedOutSendDoesNotFailTheNextMessage(t *testing.T) {
-	provider := newFakeConversation()
-	conv := &timedOutSendConversation{deferredConversation: &deferredConversation{
-		fakeConversation: provider, start: func(string) error { return nil },
-	}}
-	conv.timeOut.Store(true)
-	h := newHarnessWithConversation(t, conv)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+func TestExpiredSendDoesNotFailTheNextMessage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first", ClientMessageID: "first"}); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("first send = %v, want deadline exceeded", err)
+	h := newHarnessWithConversation(t, &expiringSendConversation{
+		deferredConversation: &deferredConversation{
+			fakeConversation: newFakeConversation(), start: func(string) error { return nil },
+		},
+		expire: cancel,
+	})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first", ClientMessageID: "first"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first send = %v, want context canceled", err)
 	}
 	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "second", ClientMessageID: "second"}); err != nil {
 		t.Fatalf("second send = %v", err)
@@ -136,7 +136,7 @@ func TestTimedOutSendDoesNotFailTheNextMessage(t *testing.T) {
 		return turnStateByText(t, s)["second"] == domain.TurnStateRunning
 	})
 	if state := turnStateByText(t, snapshot)["first"]; state != domain.TurnStateFailed {
-		t.Fatalf("timed-out turn = %s, want failed", state)
+		t.Fatalf("expired turn = %s, want failed", state)
 	}
 }
 
