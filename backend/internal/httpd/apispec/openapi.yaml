@@ -22934,6 +22934,50 @@ paths:
         out files that look like secrets
       tags:
       - settings
+  /api/v1/settings/cloud-skills/pack:
+    post:
+      operationId: packChosenSkill
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackSkillRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/gzip:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pack a skill folder or .zip the person picked as a gzipped tar for
+        AO Cloud, with the same rules as their own skills
+      tags:
+      - settings
   /api/v1/settings/commit-attribution:
     patch:
       operationId: updateCommitAttribution
@@ -31898,6 +31942,7 @@ components:
             closes it early; with user, the user event to watch for.
           enum:
           - checkpoint
+          - blocked
           - needs_input
           - stuck
           - done
@@ -31933,14 +31978,16 @@ components:
     CreateReportRequest:
       properties:
         followUpId:
-          description: Id of an open watch that asked this worker to confirm a condition;
-            the report confirms it.
+          description: Id of an open follow-up about this worker; the report closes
+            it, or confirms a watch's condition.
           type: string
         message:
           maxLength: 1000
           type: string
         note:
-          maxLength: 1000
+          description: At most 1000 characters, or 4000 for a routine worker's done
+            report.
+          maxLength: 4000
           type: string
         outputs:
           items:
@@ -31955,6 +32002,12 @@ components:
           - stuck
           - done
           - waiting
+          - blocked
+          type: string
+        waitingFor:
+          description: 'With state waiting in Orchestrator V2: how long the wait is
+            expected to last, as a Go duration from 1m to 24h. Orchestrator flags
+            the worker when it is still quiet after that.'
           type: string
       required:
       - sessionId
@@ -34310,6 +34363,8 @@ components:
           type: boolean
         accountLinked:
           type: boolean
+        accountOwner:
+          type: string
         browserRemoteAccess:
           type: boolean
         enabled:
@@ -35031,6 +35086,14 @@ components:
       - baseBranch
       - open
       - layers
+      type: object
+    PackSkillRequest:
+      properties:
+        path:
+          description: Absolute path of the skill folder or .zip file.
+          type: string
+      required:
+      - path
       type: object
     PostPRCommentRequest:
       properties:

@@ -38,6 +38,7 @@ const (
 	OrchestratorEventCheckpoint    OrchestratorEventKind = "checkpoint"
 	OrchestratorEventNeedsInput    OrchestratorEventKind = "needs_input"
 	OrchestratorEventStuck         OrchestratorEventKind = "stuck"
+	OrchestratorEventBlocked       OrchestratorEventKind = "blocked"
 	OrchestratorEventDone          OrchestratorEventKind = "done"
 	OrchestratorEventWaiting       OrchestratorEventKind = "waiting"
 	OrchestratorEventSilent        OrchestratorEventKind = "silent"
@@ -75,6 +76,8 @@ func ReportEventKind(state ReportState) OrchestratorEventKind {
 		return OrchestratorEventNeedsInput
 	case ReportStuck:
 		return OrchestratorEventStuck
+	case ReportBlocked:
+		return OrchestratorEventBlocked
 	case ReportDone:
 		return OrchestratorEventDone
 	case ReportWaiting:

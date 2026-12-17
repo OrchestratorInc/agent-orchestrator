@@ -251,6 +251,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
 	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
 	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
+	"ControllersPackSkillRequest":                          "PackSkillRequest",
 	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
 	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
@@ -2285,6 +2286,19 @@ func shellTerminalOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, ""},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/settings/cloud-skills/pack", id: "packChosenSkill", tag: "settings",
+			summary: "Pack a skill folder or .zip the person picked as a gzipped tar for AO Cloud, with the same rules as their own skills",
+			reqBody: controllers.PackSkillRequest{},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
