@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish the Grok Bot skills: copy skills/ to published/ and write manifest.json (version plus sha256 per skill).
 
-Merging the result to main updates every installed bot: python3 make-manifest.py <version>   (for example 2026.10.27.1)
+Merging the result to main releases it to every installed bot at its next update: python3 make-manifest.py <version>   (for example 2026.10.27.1)
 """
 import hashlib, json, os, shutil, sys
 

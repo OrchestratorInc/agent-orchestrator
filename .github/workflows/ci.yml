@@ -89,7 +89,7 @@ jobs:
           node-version: 24
 
       - name: Test CI scripts
-        run: node --test scripts/ci-lanes.test.mjs scripts/ci-go-affected.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/ci-test-delta.test.mjs scripts/grok-bot-manifest.test.mjs
+        run: node --test scripts/ci-lanes.test.mjs scripts/ci-go-affected.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/ci-test-delta.test.mjs
 
   ci-ok:
     # Run on any success/failure/skip outcome, but skip when the run itself is

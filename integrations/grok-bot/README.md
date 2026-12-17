@@ -36,15 +36,15 @@ What the operate key can't do, and the skills say so instead: merge (the bot ask
 
 **Grok Bot:** open the [Orchestrator Bot template](https://x.ai/bot/1WTqU5Ql7Ysftsg4KpWjW) and choose **Add to Grok Bot**, then say "set up AO". Setup adds the connector; press Connect, sign in, tick your computers and press Allow. Say "update Orchestrator Bot" later to get skill updates.
 
-To build the bot yourself instead, create a bot and save each `skills/<id>/SKILL.md` as a skill (ask the bot to use UpdateSkill with the frontmatter name and description and the rest of the file as the body).
+To build the bot yourself instead, create a bot and save each `published/<id>/SKILL.md` as a skill (ask the bot to use UpdateSkill with the frontmatter name and description and the rest of the file as the body).
 
 ## Publishing and updates
 
 Edit skills in `skills/`. Installed bots never read that folder, so an edit there reaches no one until you publish it.
 
-To publish, run `python3 make-manifest.py <version>` and merge the result. It copies `skills/` to `published/` and writes `manifest.json` (version plus sha256 per skill, with paths in `published/`). Merging it to `main` updates every installed bot. Never edit or delete `published/` by hand: a file there that doesn't match the manifest stops every bot's update with `HASH_MISMATCH`. CI checks that they match.
+To publish, run `python3 make-manifest.py <version>` with a version never published before, and merge the result. A reused version makes bots treat the changed skills as the user's own edits and skip them. It copies `skills/` to `published/` and writes `manifest.json` (version plus sha256 per skill, with paths in `published/`). Merging it to `main` releases it: every installed bot gets it at its next update. Never edit or delete `published/` by hand: a file there that doesn't match the manifest stops every bot's update with `HASH_MISMATCH`. CI checks that they match.
 
-Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the changed skills from that exact commit, checks every sha256, and rewrites the skills only if all match. A skill the user edited is offered as a merge or kept, never overwritten silently. A skill the release no longer has is deleted only after the user's yes. The one exception is the first update from the 7-skill version: it still runs that version's updater, which replaces every changed skill, as each of its updates does today, so edits to those 7 skills are lost on that update. Save a copy of any you edited first.
+Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the skills from that exact commit, checks every sha256, and rewrites the skills only if all match. A skill the user edited is offered as a merge or kept, never overwritten silently. A skill the release no longer has is deleted only after the user's yes. The one exception is the first update from the 7-skill version: it still runs that version's updater, which replaces every changed skill, as each of its updates does today, so edits to those 7 skills are lost on that update. Save a copy of any you edited first.
 
 `published/` holds only the newest version. Earlier ones stay in git history at the commits that list them in `manifest.json`, and `ao-update` reads them from there when it merges a user's edits.
 
@@ -61,4 +61,4 @@ Run on 2026-12-15 against staging Orchestrator Cloud (release d97dedc0) with a r
 | Install the 17 skills over the 18 | All 17 saved; the bot had no `ao-cleanup` to remove |
 | `ao-setup` with a new connector | Came up signed in, because Grok reused the sign-in of a connector at the same URL, so no Connect card. Found the computer and 3 Cloud projects and saved the hosts note |
 | Start a Cloud worker and relay its reply | Started by the connector's key (owner "www.cursor.com (MCP sign-in)"); replied "ready" 46 s later; the bot relayed it |
-| End that session | Refused: "This key is operate, and DELETE /orgs/{orgId}/sessions/{sessionId} needs manage". The bot told the user to end it in Orchestrator; the session kept running |
+| End that session | Refused: "This key is operate, and DELETE /orgs/{orgId}/sessions/{sessionId} needs manage". The bot told the user to end it in Orchestrator; the session kept running. Since then an operate key can end a session; not run again with a bot |

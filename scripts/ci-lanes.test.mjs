@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { matchesGlob } from 'node:path';
 import test from 'node:test';
@@ -87,8 +88,16 @@ test('files backend tests and Go CI read from outside backend/ run the Go lane',
   assert.ok(pickLanes(pr(['frontend/scripts/prepare-cloudflared.mjs'])).lanes.includes('go'));
 });
 
-test('a Grok Bot skill or manifest change runs the manifest hash check', () => {
-  assert.deepEqual(pickLanes(pr(['integrations/grok-bot/manifest.json', 'integrations/grok-bot/published/ao-event/SKILL.md'])).lanes, ['config']);
+test('a Grok Bot change runs this check: every published skill matches its manifest hash, or no installed bot can update', () => {
+  assert.ok(pickLanes(pr(['integrations/grok-bot/manifest.json'])).lanes.includes('config'));
+  const bot = new URL('../integrations/grok-bot/', import.meta.url);
+  const { skills } = JSON.parse(readFileSync(new URL('manifest.json', bot), 'utf8'));
+  assert.ok(skills.length > 0);
+  for (const { id, path, sha256 } of skills) {
+    assert.equal(path, `published/${id}/SKILL.md`);
+    const actual = createHash('sha256').update(readFileSync(new URL(path, bot))).digest('hex');
+    assert.equal(actual, sha256, `${path}: publish with make-manifest.py, never edit published/ by hand`);
+  }
 });
 
 test('packages/shared reaches the frontend and mobile, with all vitest files', () => {
