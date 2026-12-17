@@ -225,8 +225,10 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		</span>;
 	};
 	return <div className="flex min-h-0 flex-1 flex-col gap-3">
-		{/* A custom endpoint saves its own default model above, with Make default. */}
-		{!endpointDefaults ? <HarnessDefaultModelRow agentId={agentId} hostId={hostId} /> : null}
+		{/* A custom endpoint saves its own default model with Make default; a default
+		    saved here still wins over it, so it stays shown until it is cleared. */}
+		{!endpointDefaults || settings?.harnessDefaults?.[agentId]?.defaultModel || settings?.harnessDefaults?.[agentId]?.defaultEffort
+			? <HarnessDefaultModelRow agentId={agentId} hostId={hostId} /> : null}
 		{showProviders ? <div className="shrink-0 space-y-2">
 			<h3 className="text-sm font-medium text-settings-label">{t("settings.harness.models.provider")}</h3>
 			<SettingsOptionMenu

@@ -999,7 +999,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				</div>
 			) : null}
 
-			{!selectedDetails ? <StandaloneDefaultSettings hostId={hostId} /> : null}
+			{/* The split layout always has an agent open beside the list, so it keeps this card too. */}
+			{split || !selectedDetails ? <StandaloneDefaultSettings hostId={hostId} /> : null}
 			<div ref={layoutRef} data-harness-detail="" className={cn("relative flex w-full min-w-0 max-w-full min-h-0 flex-1 flex-col overflow-hidden", split && "grid-rows-[minmax(0,1fr)]", split && "grid grid-cols-[minmax(14rem,16rem)_minmax(0,1fr)] items-stretch overflow-clip rounded-xl border border-border bg-(--color-bg-primary)")}>
 				{split || !selectedDetails ? (
 					<div className={cn("flex w-full flex-col", split

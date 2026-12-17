@@ -1,5 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { agentModelsQueryOptions } from "../../../hooks/useAgentModelsQuery";
 import { useAgentReadinessQuery } from "../../../hooks/useAgentReadinessQuery";
 import { useSettings, useUpdateHarnessDefault, useUpdateStandaloneDefault } from "../../../hooks/useSettings";
 import { agentLabel } from "../../../lib/agent-options";
@@ -22,11 +24,20 @@ function DefaultModelPicker({ agentId, hostId, value, onChange }: { agentId: str
 	// A mode catalog (Amp) saves its mode as the model; the field reports a pick
 	// as a model and a mode change together, which one render collects.
 	const [edit, setEdit] = useState<{ model: string; mode: string; effort: string }>();
+	// The same catalog read the field makes. A new model saves with an effort it
+	// offers: the field's own reset can arrive after this save, and a model whose
+	// levels are known never keeps one it lacks.
+	const catalog = useQuery(agentModelsQueryOptions(agentId, "", hostId));
 	const onChangeRef = useRef(onChange);
 	onChangeRef.current = onChange;
+	const modelsRef = useRef(catalog.data?.models);
+	modelsRef.current = catalog.data?.models;
 	useEffect(() => {
 		if (!edit) return;
-		onChangeRef.current({ model: edit.model || edit.mode, effort: edit.effort });
+		const model = edit.model || edit.mode;
+		const efforts = modelsRef.current?.find((item) => item.id === model)?.efforts;
+		const effort = edit.effort && efforts && !efforts.includes(edit.effort) ? "" : edit.effort;
+		onChangeRef.current({ model, effort });
 		setEdit(undefined);
 	}, [edit]);
 	const current = edit ?? { model: value.model, mode: value.model, effort: value.effort };

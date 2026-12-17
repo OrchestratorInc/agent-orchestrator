@@ -37,7 +37,7 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 	if base.Model != "" || base.DefaultModel || base.Mode != "" {
 		return cfg
 	}
-	model, effort := "", ""
+	var model, effort string
 	if standalone := reader.StandaloneDefault(ctx); cfg.ProjectID == "" && standalone.Agent == harness && (standalone.Model != "" || standalone.Effort != "") {
 		model, effort = standalone.Model, standalone.Effort
 	} else {

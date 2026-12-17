@@ -713,11 +713,11 @@ describe("HarnessSettingsSection", () => {
 		return page;
 	}
 
-	function mockDefaultModel(defaultModel: string) {
+	function mockDefaultModel(defaultModel: string, defaultEffort = "") {
 		const patch = mockModelSwitches([]);
 		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/settings"
-			? { data: { harnessDefaults: { codex: { defaultModel } } } } as never
+			? { data: { harnessDefaults: { codex: { defaultModel, defaultEffort } } } } as never
 			: (get as (path: string, options: unknown) => Promise<never>)(path, options));
 		return patch;
 	}
@@ -729,6 +729,17 @@ describe("HarnessSettingsSection", () => {
 		await userEvent.click(await screen.findByRole("menuitem", { name: /GPT B/ }));
 		await waitFor(() => expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/harness-defaults/{agent}",
 			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "" } }));
+	});
+
+	it("drops a saved effort the newly picked default model does not offer", async () => {
+		const patch = mockDefaultModel("gpt-a", "xhigh");
+		const page = await openModels();
+		await userEvent.click(within(page).getByRole("button", { name: "Default model" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /GPT B/ }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/harness-defaults/{agent}",
+			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "" } }));
+		expect(patch).not.toHaveBeenCalledWith("/api/v1/settings/harness-defaults/{agent}",
+			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "xhigh" } });
 	});
 
 	it("marks a saved default model the catalog no longer lists", async () => {
