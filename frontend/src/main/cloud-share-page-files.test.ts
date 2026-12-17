@@ -1231,6 +1231,48 @@ const icon = new Image(); icon.src = "icons/" + kind;
 		const { skipped } = await findPageFiles("proto/index.html", html, resolve);
 		expect(skipped).toEqual([{ reference: "hero.png", reason: "missing", relativePath: "proto/hero.png" }]);
 	});
+
+	it("fills in a guess only after every file the page names, in any round", async () => {
+		const js = `fetch("needed.json");`;
+		const files: Record<string, string> = { "proto/app.js": js, "proto/needed.json": "{}", "proto/extra.png": "png" };
+		const resolveAll = async (relative: string) => {
+			if (!(relative in files)) throw new CloudShareError("file_missing", "gone");
+			return { relativePath: relative, size: files[relative].length };
+		};
+		const read = async (file: { relativePath: string }) => (file.relativePath === "proto/app.js" ? { text: js } : null);
+		const html = `<script src="app.js"></script><script>const x = "extra.png";</script>`;
+		const found = await findPageFiles("proto/index.html", html, resolveAll, read, { limits: { files: 2, lookups: 50 } });
+		expect(found.files.map((file) => file.path)).toEqual(["app.js", "needed.json"]);
+		expect(found.skipped).toEqual([]);
+	});
+
+	it("keeps guesses in the page's folder, even when files beside it may go", async () => {
+		const outside = vi.fn(async () => true);
+		// A symlink in the page's folder that leads out of it.
+		const leadsOut = async (relative: string) => {
+			if (relative !== "proto/linked.png") throw new CloudShareError("file_missing", "gone");
+			return { relativePath: "private/linked.png", size: 3 };
+		};
+		const { files, skipped, outside: beside } = await findPageFiles("proto/index.html", `<script>const a = "linked.png";</script>`, leadsOut, undefined, { outside });
+		expect(files).toEqual([]);
+		expect(skipped).toEqual([]);
+		expect(beside).toEqual([]);
+		expect(outside).not.toHaveBeenCalled();
+	});
+
+	it("fills in a built path only from the page its script runs in", async () => {
+		const frame = `<script>const n = "star.svg"; icon.src = "icons/" + n;</script>`;
+		const html = `<iframe src="sub/frame.html"></iframe>${frame}`;
+		const files: Record<string, string> = { "proto/sub/frame.html": frame, "proto/icons/star.svg": "svg" };
+		const resolveAll = async (relative: string) => {
+			if (!(relative in files)) throw new CloudShareError("file_missing", "gone");
+			return { relativePath: relative, size: files[relative].length };
+		};
+		const read = async (file: { relativePath: string }) => (file.relativePath === "proto/sub/frame.html" ? { text: frame } : null);
+		const found = await findPageFiles("proto/index.html", html, resolveAll, read);
+		expect(found.files.map((file) => file.path)).toEqual(["sub/frame.html", "icons/star.svg"]);
+		expect(found.skipped).toEqual([{ reference: "sub/frame.html → icons/…", reason: "script_path" }]);
+	});
 });
 
 describe("scriptBuiltReferences", () => {
@@ -1245,6 +1287,10 @@ describe("scriptBuiltReferences", () => {
 	it("guesses nothing on another site, above the page's folder, or that is not media", () => {
 		const js = `const urls = ["https://cdn.example/a.png", "../up.png", "/abs.png", "data.json", "notes.md"]; img.src = \`\${base}/\${name}\`;`;
 		expect(scriptBuiltReferences(js)).toEqual([]);
+	});
+	it("guesses nothing that climbs out of the page's folder escaped", () => {
+		expect(scriptBuiltReferences(`const a = ["%2e%2e/private.png", "%2E%2E%2Fp.png", "%zz.png"];`)).toEqual([]);
+		expect(scriptBuiltReferences(`const a = "my%20photo.png";`)).toEqual([{ url: "my%20photo.png", fromDocument: true, guessed: true }]);
 	});
 	it("names a built path only where the page loads it", () => {
 		const js = `const route = \`users/\${id}\`; const cls = \`chip-\${kind}\`;`;

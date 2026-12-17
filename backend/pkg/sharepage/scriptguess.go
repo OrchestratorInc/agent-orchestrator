@@ -1,12 +1,18 @@
 package sharepage
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 )
 
-// MaxScriptGuesses is the most paths one script's strings are guessed into: each is looked up.
-const MaxScriptGuesses = 300
+const (
+	// MaxScriptGuesses is the most paths one script's strings are guessed into: each is looked up.
+	MaxScriptGuesses = 300
+	// MaxScriptGuessTries is the most built path and name pairs one script's
+	// guessing tries, so a script with many of both stays quick to scan.
+	MaxScriptGuessTries = 20000
+)
 
 var (
 	// guessedTypes are the files a script's strings are matched against: images, video, audio and fonts.
@@ -31,12 +37,19 @@ func isPathChar(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_-.~%@+/", c) >= 0
 }
 
-// guessable reports whether a guess may name relative: relative, in the page's folder, not on another site.
+// guessable reports whether a guess may name relative: relative, in the page's
+// folder, not on another site. It is read as the browser reads it, with
+// %-escapes decoded and a backslash as a slash, so "%2e%2e/" climbs out too.
 func guessable(relative string) bool {
-	if relative == "" || strings.HasPrefix(relative, "/") || schemePattern.MatchString(relative) {
+	decoded, err := url.PathUnescape(relative)
+	if err != nil {
 		return false
 	}
-	for _, segment := range strings.Split(relative, "/") {
+	decoded = strings.ReplaceAll(decoded, `\`, "/")
+	if decoded == "" || strings.HasPrefix(decoded, "/") || schemePattern.MatchString(decoded) {
+		return false
+	}
+	for _, segment := range strings.Split(decoded, "/") {
 		if segment == ".." {
 			return false
 		}
@@ -125,10 +138,12 @@ func scriptGuesses(js string) ([]scriptGuess, []string) {
 		addPattern(js[start:at], js[closing+1:end], before(js, start))
 	}
 	for _, match := range concatPrefix.FindAllStringSubmatchIndex(js, -1) {
-		prefix := js[match[2]:match[3]]
-		if match[2] < 0 {
-			prefix = js[match[4]:match[5]]
+		// The double-quoted capture or the single-quoted one: the other is unset (-1).
+		start, end := match[2], match[3]
+		if start < 0 {
+			start, end = match[4], match[5]
 		}
+		prefix := js[start:end]
 		addPattern(prefix, "", before(js, match[0]))
 	}
 	var guesses []scriptGuess
@@ -158,8 +173,13 @@ func scriptGuesses(js string) ([]scriptGuess, []string) {
 	for _, name := range names {
 		add(name, "")
 	}
+	tries := 0
+fill:
 	for _, p := range patterns {
 		for _, name := range names {
+			if tries++; tries > MaxScriptGuessTries {
+				break fill
+			}
 			if fillName.MatchString(name) {
 				add(p.prefix+name+p.suffix, p.shown)
 			}

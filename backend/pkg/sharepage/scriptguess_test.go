@@ -66,3 +66,41 @@ func TestScriptGuessesStayInThePagesFolder(t *testing.T) {
 		t.Fatalf("guesses = %+v, loaded = %v", guesses, loaded)
 	}
 }
+
+func TestScriptGuessesSingleQuotedConcatenation(t *testing.T) {
+	guesses, loaded := scriptGuesses(`img.src = 'icons/' + kind; const k = 'star.svg';`)
+	if !reflect.DeepEqual(loaded, []string{"icons/…"}) || len(guesses) != 2 || guesses[1].url != "icons/star.svg" {
+		t.Fatalf("guesses = %+v, loaded = %v", guesses, loaded)
+	}
+}
+
+func TestScriptGuessesNeverClimbOutEscaped(t *testing.T) {
+	for _, name := range []string{`%2e%2e/private.png`, `%2E%2E%2fprivate.png`, `..%5cprivate.png`, `%zz.png`} {
+		if guessable(name) {
+			t.Fatalf("guessable(%q)", name)
+		}
+	}
+	if !guessable("my%20photo.png") {
+		t.Fatal("an escaped space is a name")
+	}
+}
+
+func TestFilesKeepsAGuesssPatternsOnAFileThePageNames(t *testing.T) {
+	page := "<img src=\"icons/logo.png\"><script>const names = ['logo.png']; img.src = `icons/${name}`;</script>"
+	files, _ := Files("index.html", page)
+	var logo *File
+	for i := range files {
+		if files[i].Served == "icons/logo.png" {
+			if logo != nil {
+				t.Fatalf("listed twice: %+v", files)
+			}
+			logo = &files[i]
+		}
+	}
+	if logo == nil || logo.Guessed || !reflect.DeepEqual(logo.Patterns, []string{"icons/…"}) {
+		t.Fatalf("icons/logo.png = %+v", logo)
+	}
+	if got := UnfilledScriptPaths(ScriptPaths(page), []File{*logo}); len(got) != 0 {
+		t.Fatalf("UnfilledScriptPaths = %+v", got)
+	}
+}

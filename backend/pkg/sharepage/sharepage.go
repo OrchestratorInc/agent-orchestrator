@@ -220,6 +220,8 @@ type File struct {
 func Files(pageRelative, page string) (files []File, skipped []Skip) {
 	folder := path.Dir(pageRelative)
 	seen := map[string]bool{}
+	// Where each file the page names is in files, by served path: a guess for it adds its patterns there.
+	listed := map[string]int{}
 	for _, ref := range pageReferences(page) {
 		served, skip, ok := servedPath(ref.url)
 		if !ok {
@@ -254,13 +256,22 @@ func Files(pageRelative, page string) (files []File, skipped []Skip) {
 		if relative == pageRelative {
 			continue
 		}
+		listed[served] = len(files)
 		files = append(files, File{Reference: ref.url, Served: served, Relative: relative})
 	}
 	// Guesses last, so what the page writes is looked up first.
 	guesses, _ := pageScriptGuesses(page)
 	for _, guess := range guesses {
 		served, skip, ok := servedPath(guess.url)
-		if !ok || skip != "" || videoPattern.MatchString(served) || seen["path:"+served] {
+		if !ok || skip != "" || videoPattern.MatchString(served) {
+			continue
+		}
+		// Named by the page too: it is looked up as written, and fills in the guess's built paths.
+		if at, named := listed[served]; named {
+			files[at].Patterns = append(files[at].Patterns, guess.patterns...)
+			continue
+		}
+		if seen["path:"+served] {
 			continue
 		}
 		seen["path:"+served] = true
@@ -268,7 +279,7 @@ func Files(pageRelative, page string) (files []File, skipped []Skip) {
 		if folder != "." {
 			relative = folder + "/" + served
 		}
-		if relative == pageRelative {
+		if relative == pageRelative || !InFolder(pageRelative, relative) {
 			continue
 		}
 		files = append(files, File{Reference: guess.url, Served: served, Relative: relative, Guessed: true, Patterns: guess.patterns})
