@@ -7046,6 +7046,17 @@ describe("ChatWorkspace message actions", () => {
 		expect(edits).toHaveLength(1);
 	});
 
+	it("offers no Edit on the user's messages in a bot's bubbles chat", () => {
+		const promptReplayOnly = { ...idleSnapshot(), capabilities: ["prompt_replay"] };
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={promptReplayOnly} onEditMessage={vi.fn(async () => undefined)} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.queryByRole("button", { name: "Edit user message" })).not.toBeInTheDocument();
+		expect(screen.getAllByRole("button", { name: "Copy user message" }).length).toBeGreaterThan(0);
+	});
+
 	it("offers reconstructed historical edits only when text replay and embedded context are both negotiated", async () => {
 		const user = userEvent.setup();
 		const onEditMessage = vi.fn(async () => undefined);

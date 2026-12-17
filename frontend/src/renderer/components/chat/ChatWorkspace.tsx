@@ -8188,6 +8188,8 @@ const TimelineItem = memo(function TimelineItem({
 	/** This message's PR feedback burst (see `pullRequestBursts` and `reviewBursts`): the messages it draws for, or null when another draws it. */
 	pullRequestBurst?: readonly ConversationMessage[] | null;
 }) {
+	// A bot's chat (drawn as bubbles) offers no Edit on the user's messages.
+	const bubbleChat = useContext(BubbleReplies);
 	if (item.kind === "message") {
 		if (item.role === "assistant") {
 			return (
@@ -8212,7 +8214,7 @@ const TimelineItem = memo(function TimelineItem({
 		// sent through the API, which AO can store as the human's.
 		if (item.origin === "human" && !relayedVia(item)) {
 			const editAvailable = Boolean(
-				item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
+				!bubbleChat && item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
 			);
 			const editing = Boolean(item.turnId && messageEdit?.turnId === item.turnId);
 			return (
