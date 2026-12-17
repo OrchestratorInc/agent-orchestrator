@@ -21,7 +21,7 @@ The page says "Connect Cursor to Orchestrator". That is expected: Grok's connect
 A new sign-in is a new key without events. If memory says "Live events: on", do "Live events" step 2 again, then `session_claim` for each session in `/workspace/ao-bot/relayed`.
 
 ## 2. Find computers
-Call `host_list`, and `project_list` without `host`. For each online computer, in parallel, call `project_list` with its `host`.
+Call `host_list`, and `project_list` without `host`. For each online computer, in parallel, call `project_list` and `capabilities` with its `host`.
 
 | You see | Do |
 |---|---|

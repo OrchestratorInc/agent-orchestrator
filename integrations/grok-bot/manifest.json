@@ -41,10 +41,10 @@
   {
    "id": "ao-orchestrator",
    "path": "published/ao-orchestrator/SKILL.md",
-   "bytes": 3203,
-   "sha256": "b4d1fcc838fabad6aaee8e29d3b55ff8d8a381c5de30f7e028b691e837eebac7",
+   "bytes": 3211,
+   "sha256": "a7e4de218d5bf2ef9bb8aae66caf27896bee255f6ac9a7ef76ccb9aa60e4d69d",
    "known": [
-    "3f5cf86e377c3ab6549e9558e0a7313915e9a366b82588d8126cd7feb51a28c9"
+    "62ed44c06e35b6510aab8297e36ff4a0d8f96e41f07ec235aa230965fb68d46f"
    ]
   },
   {
@@ -59,37 +59,37 @@
   {
    "id": "ao-setup",
    "path": "published/ao-setup/SKILL.md",
-   "bytes": 5951,
-   "sha256": "ffa45c74422eb94066f955fa076171d0247205a35a0df429525a7f871a884b2c",
+   "bytes": 5970,
+   "sha256": "886d78d28c6c033bbd5b3dcfc25665d57705293ad6fddab500722d73bef44eeb",
    "known": [
-    "4773b900489c517df995f988027d20fc02bc7364d51749826cf8a45b3b49c0a5"
+    "0e4d3ee33a76b36bb188724ecc15e73c262d3ac432e960ec2697b6f25372a674"
    ]
   },
   {
    "id": "ao-status",
    "path": "published/ao-status/SKILL.md",
-   "bytes": 3094,
-   "sha256": "63c0a351b38bb9ef1deb8b7d0ec1e809cf9637e3fa4c41087d60fb8cd00dca08",
+   "bytes": 3158,
+   "sha256": "726177d2cc81662e264ec9f5858e0f4c59c8a465924786c50bbdaf616e9b29be",
    "known": [
-    "ae5b339fb69df0261dd95fa7736a5b83b36e3abdbb8c6dee43d5eb9cc4dc7d19"
+    "2cafd48f29e507a2a386fcd6244ed012c072b09c00f4f07d6a2b6c6f814bf744"
    ]
   },
   {
    "id": "ao-update",
    "path": "published/ao-update/SKILL.md",
-   "bytes": 6676,
-   "sha256": "8018c297a769070323b557f72e39454feb49b6e8f0b598cc31288e761f0890ac",
+   "bytes": 6716,
+   "sha256": "0ba3916ba30f3ea9228d4608899482e522f74ec676aa11e4519361c32518000e",
    "known": [
-    "e0e937c3648d411d9747360fd7ca0c48874fa436c6067b5edb8fbb8a4e7a3c45"
+    "ed0079c284cb910b3754821e3de9c023951b99e7b46c3ea536a6eea43ae8ea05"
    ]
   },
   {
    "id": "ao-watch",
    "path": "published/ao-watch/SKILL.md",
-   "bytes": 2167,
-   "sha256": "665ed27936ff82675073ce4747cfb14f8f556856e6437871062a66f806f9a120",
+   "bytes": 2221,
+   "sha256": "cb1e6e73fed7c1cbe56a299b2e001977415f51de4689194bb6e6ff930debc102",
    "known": [
-    "826736c03fbd840c07d3fdc6f552b5fc90805cb8c07afddbcd34dd9f27b79d33"
+    "00d4d72b928de41961d1c5bc9db9b15d700386e15303920088ad4eb4a5a91ee1"
    ]
   }
  ],

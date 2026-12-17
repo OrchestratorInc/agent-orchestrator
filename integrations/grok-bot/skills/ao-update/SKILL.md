@@ -51,7 +51,7 @@ For each one, run `python3 /workspace/ao-bot/update.py diff <commit> <id>` (`-` 
 - Automatic: `Orchestrator Bot update, automatic. Follow ao-update "Routine run".`
 - Only tell me: `Orchestrator Bot update, only tell me. Follow ao-update "Routine run".`
 
-"Update automatically" and "only tell me" change the prompt. A new day or time changes the schedule. "Stop checking" pauses the routine.
+"Update automatically" and "only tell me" change the prompt, and resume the routine if it is paused. A new day or time changes the schedule. "Stop checking" pauses the routine.
 
 ### Routine run
 Check. Send nothing when there is nothing to install or ask.
