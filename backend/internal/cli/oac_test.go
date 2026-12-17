@@ -728,3 +728,48 @@ computers: *boxes
 		t.Fatalf("the anchor changed: %v\n%s", boxes, merged)
 	}
 }
+
+func TestMergeKeepsCommentsAndNestedExtensionsOnceEach(t *testing.T) {
+	existing := `apiVersion: ao/v1
+kind: Setup
+metadata:
+  name: platform
+computers:
+  qa-box:
+    image: old # pinned for QA
+    shared: org
+    sleep:
+      after: 30m
+      x-note: keep me
+    gone: true
+    x-cost-center: local
+`
+	exported := `apiVersion: ao/v1
+kind: Setup
+metadata:
+  name: platform
+computers:
+  qa-box:
+    image: api-dev
+    shared: org
+    sleep:
+      after: 1h
+    x-cost-center: cloud
+`
+	merged, _, err := mergeOACFile([]byte(existing), []byte(exported), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(merged)
+	for _, want := range []string{"image: api-dev # pinned for QA", "after: 1h", "x-note: keep me", "x-cost-center: local"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("merge lost %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "x-cost-center") != 1 || strings.Contains(got, "cloud") || strings.Contains(got, "gone") {
+		t.Fatalf("merge kept a duplicate or a removed field:\n%s", got)
+	}
+	if f, problems := oacfile.Validate("orchestrator.yaml", merged); f == nil || problems.Errors() != 0 {
+		t.Fatalf("merged file is invalid: %+v\n%s", problems, got)
+	}
+}

@@ -180,16 +180,53 @@ func setMappingScalar(m *yaml.Node, key, value, tag string) {
 	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, scalar)
 }
 
+// replaceKeepingExtensions gives old the replacement's fields and values while
+// keeping what only the file has: its comments and its extension (x-) keys, at
+// any depth. An extension key in both keeps the file's value.
 func replaceKeepingExtensions(old, replacement *yaml.Node) {
-	var extensions []*yaml.Node
-	for i := 0; i+1 < len(old.Content); i += 2 {
-		if strings.HasPrefix(old.Content[i].Value, "x-") {
-			extensions = append(extensions, old.Content[i], old.Content[i+1])
-		}
-	}
-	if replacement.Kind != yaml.MappingNode {
+	if old.Kind != yaml.MappingNode || replacement.Kind != yaml.MappingNode {
 		return
 	}
-	old.Content = append(append([]*yaml.Node{}, replacement.Content...), extensions...)
+	content := make([]*yaml.Node, 0, len(replacement.Content))
+	taken := map[string]bool{}
+	for i := 0; i+1 < len(replacement.Content); i += 2 {
+		key, value := replacement.Content[i], replacement.Content[i+1]
+		if taken[key.Value] {
+			continue
+		}
+		taken[key.Value] = true
+		at := mappingIndex(old, key.Value)
+		switch {
+		case at < 0:
+			content = append(content, key, value)
+		case strings.HasPrefix(key.Value, "x-"):
+			content = append(content, old.Content[at-1], old.Content[at])
+		case old.Content[at].Kind == yaml.MappingNode && value.Kind == yaml.MappingNode:
+			replaceKeepingExtensions(old.Content[at], value)
+			content = append(content, old.Content[at-1], old.Content[at])
+		default:
+			keepComments(value, old.Content[at])
+			content = append(content, old.Content[at-1], value)
+		}
+	}
+	for i := 0; i+1 < len(old.Content); i += 2 {
+		if key := old.Content[i]; strings.HasPrefix(key.Value, "x-") && !taken[key.Value] {
+			taken[key.Value] = true
+			content = append(content, key, old.Content[i+1])
+		}
+	}
+	old.Content = content
 	old.Style = replacement.Style
+}
+
+func keepComments(to, from *yaml.Node) {
+	if to.HeadComment == "" {
+		to.HeadComment = from.HeadComment
+	}
+	if to.LineComment == "" {
+		to.LineComment = from.LineComment
+	}
+	if to.FootComment == "" {
+		to.FootComment = from.FootComment
+	}
 }
