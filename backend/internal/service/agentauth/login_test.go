@@ -266,6 +266,15 @@ func TestNativePromptRecognizesArrowPrefixedProviderPickers(t *testing.T) {
 	if kind != "terminal_required" || selected != "" || options != nil {
 		t.Fatalf("piUnreviewed: kind=%q selected=%q options=%v", kind, selected, options)
 	}
+
+	piBulletedCustom := "Select provider to configure:\n\n" +
+		"→ OpenAI • Enterprise [API key] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piBulletedCustom)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piBulletedCustom: kind=%q selected=%q options=%v", kind, selected, options)
+	}
 }
 
 func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
