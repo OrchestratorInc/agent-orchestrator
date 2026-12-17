@@ -100,6 +100,23 @@ func TestAdoptRoutineOutputsKeepsEachRunsFileApart(t *testing.T) {
 	}
 }
 
+func TestAdoptRoutineOutputsNeverWritesOverAnEarlierFile(t *testing.T) {
+	svc, _, worker, src, dst := routineOutputsFixture(t)
+	writeTestFile(t, filepath.Join(dst, "brief.md.routine-tmp"), "earlier")
+	writeTestFile(t, filepath.Join(src, "brief.md"), "new")
+	got := svc.AdoptRoutineOutputs(context.Background(), worker, "rt-1", []domain.ReportOutput{
+		{Kind: domain.ReportOutputArtifact, Reference: filepath.Join(src, "brief.md")},
+	})
+	if got[0].Label != "brief.md" {
+		t.Fatalf("outputs = %+v, want brief.md handed over", got)
+	}
+	for rel, want := range map[string]string{"brief.md.routine-tmp": "earlier", "brief.md": "new"} {
+		if data, err := os.ReadFile(filepath.Join(dst, rel)); err != nil || string(data) != want {
+			t.Fatalf("orchestrator's %s = %q, %v; want %q", rel, data, err, want)
+		}
+	}
+}
+
 func TestAdoptRoutineOutputsAddsTheLinkOfAPRTheWorkerDidNotReport(t *testing.T) {
 	svc, st, worker, _, _ := routineOutputsFixture(t)
 	reported := "https://github.com/o/r/pull/1"

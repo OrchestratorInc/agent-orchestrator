@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // routineResultLead introduces a routine's result in a wake.
@@ -24,12 +25,25 @@ var routineResultExtensions = map[string]bool{
 // routineResult reads the text artifacts a routine worker reported, from its own or its orchestrator's artifact directory.
 // The worker is removed after its result is delivered, so the orchestrator decides from this text. A reported file
 // whose text is not carried (not a text file, or past the limit all its files share) is named with where to read it.
+// Each file is opened through its directory as a root and read from what was opened, so a symlink, or a file swapped
+// for one after it was checked, cannot reach outside the directory.
 func routineResult(dirs []string, outputs []domain.ReportOutput) string {
-	var roots []string
-	for _, dir := range dirs {
-		if root := resolvedDir(dir); root != "" {
-			roots = append(roots, root)
+	var roots []artifactRoot
+	defer func() {
+		for _, r := range roots {
+			_ = r.root.Close()
 		}
+	}()
+	for _, dir := range dirs {
+		resolved := resolvedDir(dir)
+		if resolved == "" {
+			continue
+		}
+		root, err := os.OpenRoot(resolved)
+		if err != nil {
+			continue
+		}
+		roots = append(roots, artifactRoot{dir: resolved, root: root})
 	}
 	if len(roots) == 0 {
 		return ""
@@ -41,28 +55,38 @@ func routineResult(dirs []string, outputs []domain.ReportOutput) string {
 		if output.Kind != domain.ReportOutputArtifact {
 			continue
 		}
-		path, ok := insideAny(roots, output.Reference)
-		if !ok || seen[path] {
+		f, path, ok := openInside(roots, output.Reference)
+		if !ok {
+			continue
+		}
+		if seen[path] {
+			_ = f.Close()
 			continue
 		}
 		seen[path] = true
 		if out.Len() > 0 {
 			out.WriteString("\n")
 		}
-		fmt.Fprintf(&out, "<routine-result file=%q>\n%s\n</routine-result>", filepath.Base(path), fileText(path, &budget))
+		fmt.Fprintf(&out, "<routine-result file=%q>\n%s\n</routine-result>", filepath.Base(path), fileText(f, path, &budget))
+		_ = f.Close()
 	}
 	return out.String()
 }
 
-// fileText is a file's text within the budget left, or why it is not included and where to read it.
-func fileText(path string, budget *int) string {
+type artifactRoot struct {
+	dir  string
+	root *os.Root
+}
+
+// fileText is an opened file's text within the budget left, or why it is not included and where to read it.
+func fileText(f *os.File, path string, budget *int) string {
 	if !routineResultExtensions[strings.ToLower(filepath.Ext(path))] {
 		return "[not a text file, so not included; read it at " + path + "]"
 	}
 	if *budget <= 0 {
 		return fmt.Sprintf("[not included: the %d KB this result carries is used up; read it at %s]", RoutineResultLimit>>10, path)
 	}
-	text, truncated, err := readPrefix(path, *budget)
+	text, truncated, err := readPrefix(f, *budget)
 	if err != nil || strings.TrimSpace(text) == "" {
 		return "[empty or not readable as text; read it at " + path + "]"
 	}
@@ -86,45 +110,32 @@ func resolvedDir(dir string) string {
 	return resolved
 }
 
-func insideAny(roots []string, reference string) (string, bool) {
-	for _, root := range roots {
-		if path, ok := insideDir(root, reference); ok {
-			return path, true
-		}
-	}
-	return "", false
-}
-
-func insideDir(root, reference string) (string, bool) {
+// openInside opens a reported file through the first root it lies in, as a regular file, with its path for display.
+func openInside(roots []artifactRoot, reference string) (*os.File, string, bool) {
 	reference = strings.TrimSpace(reference)
 	if reference == "" {
-		return "", false
+		return nil, "", false
 	}
-	if !filepath.IsAbs(reference) {
-		reference = filepath.Join(root, reference)
+	for _, r := range roots {
+		rel, ok := sessionartifacts.RelPath(r.dir, reference)
+		if !ok || rel == "." {
+			continue
+		}
+		f, err := r.root.Open(filepath.FromSlash(rel))
+		if err != nil {
+			continue
+		}
+		if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+			_ = f.Close()
+			continue
+		}
+		return f, filepath.Join(r.dir, filepath.FromSlash(rel)), true
 	}
-	resolved, err := filepath.EvalSymlinks(reference)
-	if err != nil {
-		return "", false
-	}
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", false
-	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
-	}
-	return resolved, true
+	return nil, "", false
 }
 
 // readPrefix reads up to limit bytes, ending on a whole UTF-8 character.
-func readPrefix(path string, limit int) (string, bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { _ = f.Close() }()
+func readPrefix(f io.Reader, limit int) (string, bool, error) {
 	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return "", false, err

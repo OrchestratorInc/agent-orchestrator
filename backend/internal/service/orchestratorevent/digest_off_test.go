@@ -1,6 +1,7 @@
 package orchestratorevent
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -141,5 +142,40 @@ func TestHeldRoutineTellKeepsItsResultAcrossARestart(t *testing.T) {
 	r.tick(r.h)
 	if len(r.notes) != 1 || r.notes[0].Title != "Brief is in." || r.notes[0].Body != "PR #9107 for #3687 is failing CI." {
 		t.Fatalf("after restart: notes %+v, want the headline with the routine's result under it once", r.notes)
+	}
+}
+
+func TestHeldRoutineTellIsNotSwallowedByTheDigest(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		r := newOutcomeRig(t)
+		r.addWorkerRoutine("rt_brief", "Morning brief")
+		workers := &fakeRoutineWorkers{f: r.flow}
+		r.h.SetRoutineWorkers(workers)
+		r.at(r.h, 14, 9, 0)
+		r.reportAs(workers.started[0], domain.ReportDone, "PR #9107 for #3687 is failing CI.")
+		r.runDue()
+		r.userWrites()
+		if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in."}); !res.Held {
+			t.Fatalf("tell while the user writes = %+v", res)
+		}
+		if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err != nil {
+			t.Fatal(err)
+		}
+		if restart {
+			r.o.mu.Lock()
+			r.o.held = nil
+			r.o.mu.Unlock()
+		}
+		r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+		r.tick(r.h)
+		r.tick(r.h)
+		if len(r.notes) != 1 || r.notes[0].Title != "Brief is in." || r.notes[0].Body != "PR #9107 for #3687 is failing CI." {
+			t.Fatalf("restart %v: notes %+v, want the headline with the routine's result under it once", restart, r.notes)
+		}
+		for _, d := range r.digests() {
+			if strings.Contains(strings.Join(d.Items, "\n"), "Brief is in.") {
+				t.Fatalf("restart %v: the held tell also went into the digest: %+v", restart, d)
+			}
+		}
 	}
 }

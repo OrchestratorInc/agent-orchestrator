@@ -588,6 +588,12 @@ func isHeldStandIn(item domain.OrchestratorDigestItem) bool {
 	return strings.HasPrefix(item.ID, heldDigestPrefix)
 }
 
+// tellOnly reports a held tell's stand-in that carries routine results: the digest, which shows only its line, never
+// takes it, so the results reach the user under the tell.
+func tellOnly(item domain.OrchestratorDigestItem) bool {
+	return isHeldStandIn(item) && item.Detail != ""
+}
+
 func (o *Outcomes) createDigestItem(ctx context.Context, id string, projectID domain.ProjectID, wakeKey, text, detail string) (string, error) {
 	_, err := o.d.Store.CreateOrchestratorDigestItem(ctx, domain.OrchestratorDigestItem{
 		ID: id, ProjectID: projectID, WakeKey: wakeKey, Text: strings.TrimSpace(text), Detail: strings.TrimSpace(detail), CreatedAt: o.d.Now().UTC(),
@@ -620,6 +626,7 @@ func (o *Outcomes) pendingDigest(ctx context.Context) (map[domain.ProjectID][]do
 }
 
 func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID, items []domain.OrchestratorDigestItem, why string) error {
+	items = slices.DeleteFunc(slices.Clone(items), tellOnly)
 	if len(items) == 0 {
 		return nil
 	}
@@ -689,7 +696,12 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 			errs = append(errs, err)
 			continue
 		}
-		if project.Config.Digest.Enabled {
+		// With the digest on, the digest takes the stand-in, except one with routine results, which is sent as a tell.
+		if project.Config.Digest.Enabled && !tellOnly(item) {
+			continue
+		}
+		if project.Config.Paused && project.Config.Digest.Enabled {
+			errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, item.Text, item.ID, now))
 			continue
 		}
 		deliveredIn := "digest-off"
@@ -719,6 +731,15 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// toDigestLine queues a held tell's headline as a digest line and retires its stand-in.
+func (o *Outcomes) toDigestLine(ctx context.Context, projectID domain.ProjectID, wakeKey, text, standIn string, now time.Time) error {
+	if _, err := o.queue(ctx, projectID, wakeKey, text); err != nil {
+		return err
+	}
+	_, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{standIn}, "digest-line", now)
+	return err
 }
 
 func newestLiveOrchestrator(sessions []domain.SessionRecord) (domain.SessionRecord, bool) {
@@ -1048,6 +1069,9 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {
 					errs = append(errs, err)
 				}
+			} else if len(h.wake.RoutineResults) > 0 {
+				// The digest does not take a stand-in with routine results, so its headline joins it as a line.
+				errs = append(errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, h.message, h.digestID, now))
 			}
 			continue
 		}

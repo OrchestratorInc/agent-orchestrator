@@ -193,6 +193,7 @@ func freeName(root *os.Root, rel string) (string, error) {
 	return "", errors.Errorf("no free name for %s", rel)
 }
 
+// copyRootFile copies src in from to name in to, a name nothing holds yet.
 func copyRootFile(from, to *os.Root, src, name string, perm fs.FileMode) error {
 	data, err := from.ReadFile(src)
 	if err != nil {
@@ -203,15 +204,20 @@ func copyRootFile(from, to *os.Root, src, name string, perm fs.FileMode) error {
 			return err
 		}
 	}
-	tmp := name + ".routine-tmp"
-	if err := to.WriteFile(tmp, data, perm|0o600); err != nil {
+	// The name is free (freeName), so it is created exclusively: nothing already there is ever written over, and
+	// on failure only the file made here is removed.
+	f, err := to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm|0o600)
+	if err != nil {
 		return err
 	}
-	if err := to.Rename(tmp, name); err != nil {
-		_ = to.Remove(tmp)
-		return err
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
 	}
-	return nil
+	if err != nil {
+		_ = to.Remove(name)
+	}
+	return err
 }
 
 func (s *Service) warnRoutineOutputs(msg string, args ...any) {
