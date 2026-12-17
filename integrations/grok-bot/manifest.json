@@ -50,19 +50,19 @@
   {
    "id": "ao-rules",
    "path": "published/ao-rules/SKILL.md",
-   "bytes": 6072,
-   "sha256": "f1fe07759d06748fe5737544f803a6958d3b6b6abda1dc43dd6e88cac51cc972",
+   "bytes": 6084,
+   "sha256": "2b7e7f49af904e6586acc09bde52ce2a18607dee16006247c25357f26f667cb6",
    "known": [
-    "0017e646f3f3f82a14ff2c9ff5e638cea7f6b9d8503f033a9ef18fd1c8c348ec"
+    "721aceaddf9c75d91bebd4ae96b0bef6fc09c087234afd546a0fa768736794e7"
    ]
   },
   {
    "id": "ao-setup",
    "path": "published/ao-setup/SKILL.md",
-   "bytes": 5905,
-   "sha256": "52eefb3d3f41147ddf37e6d3b0f6942acf16b5e5e2f7f99e13de360d22deff17",
+   "bytes": 5918,
+   "sha256": "7c1c26d0e70af47e89c5f9dca8813fc220256931280492c9f8686752c283a766",
    "known": [
-    "4bb9873a289798510dfb5ac8f9425e197963f5f7bb3c8440c501e8163869352b"
+    "477333cd6a0e042a1a54ccb5418159edbbf98f2ef5d4ff1646498e2463a15722"
    ]
   },
   {

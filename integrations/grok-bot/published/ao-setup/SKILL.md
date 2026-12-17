@@ -60,7 +60,7 @@ They cover the sessions this bot starts and the ones it watches (ao-watch) from 
 Offer these in one card, nothing picked, plus **none**. The times are suggestions in the user's timezone: say so, and use the days and times the user wants. Create what the user picks, and never a second copy. An older routine with "AO" in its name is the same routine: rename it and keep its time.
 - **Orchestrator waiting check**: every 30 minutes in the user's working hours, for example 9:00 to 19:00 on weekdays. Prompt: `Orchestrator waiting check. Follow ao-answer "Waiting check".` It finds questions in sessions the user started themselves.
 - **Orchestrator daily digest**: once a day, for example at 9:00 on weekdays. Prompt: `Orchestrator daily digest. Follow ao-status "Digest".`
-- **Orchestrator Bot updates**: see ao-update "Updates routine". Ask: install updates automatically, or only tell you?
+- **Orchestrator Bot updates**: once a week, see ao-update "Updates routine". Ask: install updates automatically, or only tell you?
 
 ## 5. Finish
 One line with what is on. Then run ao-status, and end with:
