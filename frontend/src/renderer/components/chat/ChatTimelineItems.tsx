@@ -222,6 +222,7 @@ import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { namedPath } from "../../lib/workspace-file-path";
+import { artifactDragProps } from "../../lib/reference-drag";
 import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -5770,11 +5771,12 @@ export function TurnArtifacts({
 									className={tileClass}
 									onClick={() => onOpenArtifact({ path: artifact.path })}
 									title={artifact.path}
+									{...artifactDragProps(row)}
 								>
 									{body}
 								</Pressable>
 							) : (
-								<div className={tileClass} title={artifact.path}>{body}</div>
+								<div className={tileClass} title={artifact.path} {...artifactDragProps(row)}>{body}</div>
 							)}
 						</li>
 					);

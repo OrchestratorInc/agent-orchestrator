@@ -70,7 +70,7 @@ import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
-import { ArtifactMenuEntry, ArtifactMenuLoading, type AddArtifacts, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import { ArtifactMenuEntry, ArtifactMenuLoading, type ArtifactFileReader } from "./ComposerArtifactEntry";
 import { LazyChunkBoundary } from "../LazyChunkBoundary";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
@@ -162,12 +162,17 @@ import {
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
-import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
+import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerTileRemove } from "./ComposerAttachmentTile";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
 import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
+import type { DraggedReference } from "../../lib/reference-drag";
+import { artifactLink, parseSessionLink } from "../../lib/session-links";
+import { ComposerChipSourcesContext } from "./ComposerChip";
+import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import type { WorkspaceSummary } from "../../types/workspace";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
@@ -197,8 +202,13 @@ const loadArtifactPicker = () => import("./ComposerArtifactPicker");
 const ArtifactMenuPanel = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactMenuPanel })));
 const ArtifactBrowseDialog = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactBrowseDialog })));
 const ComposerArtifactSource = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ComposerArtifactSource })));
+const ComposerArtifactDrop = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ComposerArtifactDrop })));
 const ROOT_LEVEL: MenuLevel = [];
 const NO_ARTIFACT_CANDIDATES: readonly PickerArtifactCandidate[] = [];
+const NO_DROPPED_ARTIFACTS: readonly ArtifactRow[] = [];
+// The artifact each attachment was read from, by attachment id, so its tile shows
+// the artifact while it attaches, once it is staged and after the composer remounts.
+const artifactAttachmentRows = new Map<string, ArtifactRow>();
 /** Artifacts a typed `@` adds after its files, sessions and pull requests. */
 const TYPED_ARTIFACT_ROWS = 3;
 /** The Files row's line when the daemon capped the worktree's file list. */
@@ -789,7 +799,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
 	const artifactSessionId = assetSessionId ?? draftSessionId;
 	// The `@` menu attaches an artifact with the same handler as the + menu.
-	const attachArtifactsRef = useRef<AddArtifacts>(() => undefined);
+	const attachArtifactsRef = useRef<(rows: ArtifactRow[], read: ArtifactFileReader) => Promise<boolean> | undefined>(() => undefined);
 	// Whether an attachment can start now; the + menu's artifact entry is disabled when not.
 	const acceptsFilesRef = useRef<() => boolean>(() => false);
 	useLayoutEffect(() => {
@@ -799,9 +809,11 @@ export const ChatComposer = memo(function ChatComposer({
 	// Reads of picked artifacts a send waits for, and the draft they were picked for.
 	// Each resolves true once its files are attached, false when one could not be read.
 	const pendingArtifactReads = useRef(new Set<Promise<boolean>>());
+	// Dropped artifacts waiting for their reader, each with what hands its read to a send waiting on it.
+	const queuedArtifactDrops = useRef(new Map<ArtifactRow, (landed: Promise<boolean>) => void>());
 	// Reads that landed while React Activity hid this composer (another session
 	// shown): attached when it shows again, never by a composer that is gone.
-	const deferredArtifactFiles = useRef<{ owner: string; files: File[]; error?: string }[]>([]);
+	const deferredArtifactFiles = useRef<{ owner: string; files: File[]; ids?: ReadonlyMap<File, string>; error?: string }[]>([]);
 	const artifactOwnerKey = useRef("");
 	artifactOwnerKey.current = `${artifactSessionId ?? ""}\n${editingQueuedTurnId ?? ""}`;
 	// The composer's current attachFiles (a hoisted declaration below), so a read that lands later uses it.
@@ -812,7 +824,7 @@ export const ChatComposer = memo(function ChatComposer({
 		composerMounted.current = true;
 		const deferred = deferredArtifactFiles.current.splice(0).filter((entry) => entry.owner === artifactOwnerKey.current);
 		for (const entry of deferred) {
-			if (entry.files.length > 0) void attachFilesRef.current(entry.files);
+			if (entry.files.length > 0) void attachFilesRef.current(entry.files, entry.ids);
 		}
 		// After every replayed attach has started, since each one clears earlier errors.
 		const error = [...deferred].reverse().find((entry) => entry.error)?.error;
@@ -1142,6 +1154,11 @@ export const ChatComposer = memo(function ChatComposer({
 	// The artifacts `@` offers, read only while `@` is open (see ComposerArtifactSource).
 	const [artifactCandidates, setArtifactCandidates] = useState<readonly PickerArtifactCandidate[]>(NO_ARTIFACT_CANDIDATES);
 	const artifactSource = useRef<ComposerArtifactSourceHandle | null>(null);
+	// Artifacts dropped on this chat, waiting for the reader that attaches them (see ComposerArtifactDrop).
+	const [droppedArtifacts, setDroppedArtifacts] = useState<readonly ArtifactRow[]>(NO_DROPPED_ARTIFACTS);
+	// Artifacts being read to attach, and the one held over this chat in a drag: shown as their tiles before they land.
+	const [readingArtifacts, setReadingArtifacts] = useState<readonly ArtifactRow[]>(NO_DROPPED_ARTIFACTS);
+	const [previewedArtifact, setPreviewedArtifact] = useState<ArtifactRow>();
 	// Which level of the tree a bare `/` or `@` shows, for the trigger it was opened in.
 	const [menuLevel, setMenuLevel] = useState<{ key: string; level: MenuLevel }>();
 	const menuLevelRef = useRef(menuLevel);
@@ -1365,6 +1382,20 @@ export const ChatComposer = memo(function ChatComposer({
 			? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 		return { file, path, preview, mediaUrl };
 	});
+	// An attached artifact opens where the chat opens its own: in this session's panel,
+	// or, from another session, by its link, as an artifact link in a message does.
+	const chipSources = useContext(ComposerChipSourcesContext);
+	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
+	const artifactOpener = (row: ArtifactRow): (() => void) | undefined => {
+		if (row.sessionId === artifactSessionId) return () => requestWorkspaceFileOpen(row.sessionId, row.path, row.hostId, "artifact");
+		const open = chipSources.openSession;
+		return row.projectId && open ? () => open(artifactLink(row.projectId!, row.sessionId, row.path)) : undefined;
+	};
+	// Dropped or picked artifacts still being read, then the one held over the chat in a drag.
+	// One whose attachment has its own tile already is left out, so the strip never holds
+	// both for a render, which would grow it and scroll it on.
+	const landedArtifacts = new Set([...pendingAttachments, ...stripAttachments.map(({ file }) => file)].flatMap((file) => artifactAttachmentRows.get(file.id) ?? []));
+	const artifactPreviews = [...droppedArtifacts, ...readingArtifacts, ...(previewedArtifact ? [previewedArtifact] : [])].filter((row) => !landedArtifacts.has(row));
 	const composerImages: ComposerImage[] = stripAttachments.flatMap(({ file, path, preview }) =>
 		path && IMAGE_ATTACHMENT_PATH.test(path) ? [{ path, name: file.name, src: preview }] : []);
 	const controlsDisabled = Boolean(disabled || submitting);
@@ -3145,17 +3176,27 @@ export const ChatComposer = memo(function ChatComposer({
 	 * composer moved to another session, or a queued edit opened or closed) is
 	 * dropped, so it never lands in, or overwrites, another draft's files.
 	 */
-	function attachArtifacts(rows: ArtifactRow[], read: ArtifactFileReader) {
-		if (rows.length === 0 || disabled || !acceptsFiles()) return;
+	function attachArtifacts(rows: ArtifactRow[], read: ArtifactFileReader): Promise<boolean> | undefined {
+		if (rows.length === 0) return undefined;
+		if (disabled || !acceptsFiles()) return Promise.resolve(false);
 		uiUsage.attachmentAdded("picker");
 		setArtifactReadError(null);
 		setArtifactReads((count) => count + rows.length);
+		setReadingArtifacts((current) => [...current, ...rows]);
 		const owner = artifactOwnerKey.current;
 		const landed = Promise.allSettled(rows.map((row) => read(row))).then(async (results) => {
-			// Settled whatever happens next, so "Adding artifacts" never stays up.
+			// Settled whatever happens next, so an artifact's tile never stays "Attaching".
 			setArtifactReads((count) => Math.max(0, count - rows.length));
+			setReadingArtifacts((current) => current.filter((row) => !rows.includes(row)));
 			if (artifactOwnerKey.current !== owner) return true;
-			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+			const ids = new Map<File, string>();
+			const files = results.flatMap((result, index) => {
+				if (result.status !== "fulfilled") return [];
+				const id = crypto.randomUUID();
+				ids.set(result.value, id);
+				artifactAttachmentRows.set(id, rows[index]!);
+				return [result.value];
+			});
 			const failed = results.findIndex((result) => result.status === "rejected");
 			const error = failed >= 0
 				? t("artifactPicker.readFailed", {
@@ -3167,11 +3208,11 @@ export const ChatComposer = memo(function ChatComposer({
 				// Hidden by Activity, not gone: its files and error wait for it to show
 				// again. A send waiting on them stops and keeps the draft, so they never
 				// land in the message after it.
-				if (files.length > 0 || error) deferredArtifactFiles.current.push({ owner, files, ...(error ? { error } : {}) });
+				if (files.length > 0 || error) deferredArtifactFiles.current.push({ owner, files, ids, ...(error ? { error } : {}) });
 				return false;
 			}
 			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
-			const attaching = files.length > 0 ? attachFilesRef.current(files) : undefined;
+			const attaching = files.length > 0 ? attachFilesRef.current(files, ids) : undefined;
 			// After the attach, which clears earlier errors, so this batch's own failure stays shown.
 			if (error) setArtifactReadError(error);
 			await attaching;
@@ -3179,6 +3220,7 @@ export const ChatComposer = memo(function ChatComposer({
 		});
 		pendingArtifactReads.current.add(landed);
 		void landed.finally(() => pendingArtifactReads.current.delete(landed));
+		return landed;
 	}
 
 	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
@@ -3229,20 +3271,67 @@ export const ChatComposer = memo(function ChatComposer({
 		if (acceptDroppedFiles(Array.from(event.dataTransfer?.files ?? []))) event.preventDefault();
 	}
 
+	/**
+	 * A session, pull request or artifact dragged onto this chat (see
+	 * reference-drag) goes in as the `@` menu puts it: a session or pull
+	 * request as its chip, an artifact as an attached file. A chat does not
+	 * mention its own session.
+	 */
+	function acceptsReference(reference: DraggedReference): boolean {
+		// An approval in the composer's place has no draft to put it in.
+		if (editorDisabled || approval) return false;
+		if (reference.kind === "artifact") return Boolean(artifactPicker) && acceptsFiles();
+		if (reference.kind === "session") return !artifactSessionId || parseSessionLink(reference.href)?.sessionId !== artifactSessionId;
+		return true;
+	}
+
+	function addReference(reference: DraggedReference): void {
+		if (!acceptsReference(reference)) return;
+		if (reference.kind === "artifact") {
+			// A send waits on the drop from now, not only once its reader has loaded and
+			// started the read: it settles as that read does, or false if it never starts.
+			let hand!: (landed: Promise<boolean>) => void;
+			const queued = new Promise<boolean>((resolve) => {
+				hand = resolve;
+			});
+			queuedArtifactDrops.current.set(reference.row, hand);
+			pendingArtifactReads.current.add(queued);
+			void queued.finally(() => pendingArtifactReads.current.delete(queued));
+			setDroppedArtifacts((rows) => [...rows, reference.row]);
+			return;
+		}
+		editor.current?.insertChip(reference.kind === "session" ? withListedSession(reference) : reference);
+		editor.current?.focus();
+	}
+
+	// A session link dragged out of a message knows its words, not its agent:
+	// this computer's session list has both.
+	function withListedSession(reference: Extract<DraggedReference, { kind: "session" }>): Extract<DraggedReference, { kind: "session" }> {
+		if (reference.provider && reference.title && reference.title !== reference.href) return reference;
+		const target = parseSessionLink(reference.href);
+		const listed = target
+			? queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.find((workspace) => workspace.id === target.projectId)?.sessions.find((session) => session.id === target.sessionId)
+			: undefined;
+		if (!listed) return reference;
+		const title = !reference.title || reference.title === reference.href ? listed.title?.trim() || reference.title : reference.title;
+		return { ...reference, title, provider: reference.provider || listed.provider || "" };
+	}
+
 	// Files dropped anywhere in the window, outside any drop zone of their own,
 	// land here when this is the nearest composer (see composer-drop-targets).
-	const dropHandlersRef = useRef({ accepts: acceptsFiles, attach: acceptDroppedFiles });
-	dropHandlersRef.current = { accepts: acceptsFiles, attach: acceptDroppedFiles };
+	const dropHandlersRef = useRef({ takesFiles: canAttach, accepts: acceptsFiles, attach: acceptDroppedFiles, acceptsReference, addReference });
+	dropHandlersRef.current = { takesFiles: canAttach, accepts: acceptsFiles, attach: acceptDroppedFiles, acceptsReference, addReference };
 	const dropTarget = useMemo<ComposerDropTarget>(() => ({
 		element: () => formRef.current,
+		takesFiles: () => dropHandlersRef.current.takesFiles,
 		accepts: () => dropHandlersRef.current.accepts(),
 		attach: (files) => dropHandlersRef.current.attach(files),
 		setDragging,
+		acceptsReference: (reference) => dropHandlersRef.current.acceptsReference(reference),
+		addReference: (reference) => dropHandlersRef.current.addReference(reference),
+		previewReference: (reference) => setPreviewedArtifact(reference?.kind === "artifact" ? reference.row : undefined),
 	}), []);
-	useEffect(() => {
-		if (!canAttach) return;
-		return registerComposerDropTarget(dropTarget);
-	}, [canAttach, dropTarget]);
+	useEffect(() => registerComposerDropTarget(dropTarget), [dropTarget]);
 
 	// Only modifier transitions re-render: React bails out when the value is unchanged.
 	useEffect(() => {
@@ -3442,6 +3531,23 @@ export const ChatComposer = memo(function ChatComposer({
 						</Suspense>
 					</LazyChunkBoundary>
 				) : null}
+				{droppedArtifacts.length > 0 ? (
+					<LazyChunkBoundary>
+						<Suspense fallback={null}>
+							<ComposerArtifactDrop
+								rows={droppedArtifacts}
+								onAdd={(rows, read) => {
+									setDroppedArtifacts((current) => current.filter((row) => !rows.includes(row)));
+									const landed = attachArtifactsRef.current(rows, read) ?? Promise.resolve(false);
+									for (const row of rows) {
+										queuedArtifactDrops.current.get(row)?.(landed);
+										queuedArtifactDrops.current.delete(row);
+									}
+								}}
+							/>
+						</Suspense>
+					</LazyChunkBoundary>
+				) : null}
 
 				{editingQueuedTurnId ? (
 					<div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -3457,60 +3563,97 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 || pendingCanvasComments.length > 0 ? (
+				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 || contextReferences.length > 0 || pendingCanvasComments.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
 						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
 						className="-mr-1 -mt-2.5 max-w-none pr-2.5 pt-2.5"
-						itemCount={stripAttachments.length + pendingAttachments.length + pendingCanvasComments.length}
+						itemCount={stripAttachments.length + pendingAttachments.length + artifactPreviews.length + pendingCanvasComments.length}
 						data-testid="composer-attachments-and-annotations"
 					>
 						{contextChip}
-						{(staged && !stripConcealed) || pendingAttachments.length > 0 ? (
+						{(staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 ? (
 							<ul className="contents" aria-label="Attached files">
-								{stripAttachments.map(({ file, path, preview, mediaUrl }) => (
-									<ComposerAttachmentTile
-										key={file.id}
-										name={file.name}
-										bytes={"bytes" in file ? file.bytes : undefined}
-										imageSrc={preview}
-										file={"file" in file ? file.file : undefined}
-										mediaUrl={mediaUrl}
-										removeLabel={`Remove ${file.name}`}
-										removeDisabled={controlsDisabled || queuedEditRecovery || draftMutationPending || fileAttachments.preparing}
-										onRemove={() => {
-											if (submitInFlight.current) return;
-											if (path) {
-												editor.current?.removeImage(path);
-												removeImageFromSavedDraft(path);
-											}
-											if (visibleRetainedAttachments.some((attachment) => attachment.id === file.id)) {
-												const next = retainedAttachments.filter((attachment) => attachment.id !== file.id);
-												setRetainedAttachments(next);
-												onQueuedRetainedAttachmentsChange?.(next);
-											} else {
-												fileAttachments.remove(file.id);
-												releaseStagedPaths([path]);
-											}
-											editor.current?.focus();
-										}}
-									/>
-								))}
+								{stripAttachments.map(({ file, path, preview, mediaUrl }) => {
+									const bytes = "bytes" in file ? file.bytes : undefined;
+									const removeLabel = `Remove ${file.name}`;
+									const removeDisabled = controlsDisabled || queuedEditRecovery || draftMutationPending;
+									// Busy rather than disabled while another file attaches: it lasts a few frames,
+									// and dimming every remove control for them made them all blink.
+									const removeBusy = fileAttachments.preparing;
+									const onRemove = () => {
+										if (submitInFlight.current) return;
+										if (path) {
+											editor.current?.removeImage(path);
+											removeImageFromSavedDraft(path);
+										}
+										if (visibleRetainedAttachments.some((attachment) => attachment.id === file.id)) {
+											const next = retainedAttachments.filter((attachment) => attachment.id !== file.id);
+											setRetainedAttachments(next);
+											onQueuedRetainedAttachmentsChange?.(next);
+										} else {
+											fileAttachments.remove(file.id);
+											releaseStagedPaths([path]);
+										}
+										artifactAttachmentRows.delete(file.id);
+										editor.current?.focus();
+									};
+									const artifact = artifactAttachmentRows.get(file.id);
+									if (artifact) {
+										return (
+											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} bytes={bytes} onOpen={artifactOpener(artifact)}>
+												<ComposerTileRemove label={removeLabel} disabled={removeDisabled} busy={removeBusy} onRemove={onRemove} />
+											</ComposerArtifactTile>
+										);
+									}
+									return (
+										<ComposerAttachmentTile
+											key={file.id}
+											name={file.name}
+											bytes={bytes}
+											imageSrc={preview}
+											file={"file" in file ? file.file : undefined}
+											mediaUrl={mediaUrl}
+											removeLabel={removeLabel}
+											removeDisabled={removeDisabled}
+											removeBusy={removeBusy}
+											onRemove={onRemove}
+										/>
+									);
+								})}
 								{/* Removing a file while it attaches cancels it. */}
-								{pendingAttachments.map((file) => (
-									<ComposerPendingTile
-										key={file.id}
-										name={file.name}
-										mimeType={file.mimeType}
-										statusLabel={`Attaching ${file.name}`}
-										cancelLabel={`Cancel attaching ${file.name}`}
-										onCancel={() => {
-											const upload = textPasteUploads.current.get(file.id);
-											if (upload) upload.cancelled = true;
-											fileAttachments.cancelPending(file.id);
-											editor.current?.focus();
-										}}
-									/>
+								{pendingAttachments.map((file) => {
+									const statusLabel = `Attaching ${file.name}`;
+									const cancelLabel = `Cancel attaching ${file.name}`;
+									const onCancel = () => {
+										const upload = textPasteUploads.current.get(file.id);
+										if (upload) upload.cancelled = true;
+										fileAttachments.cancelPending(file.id);
+										artifactAttachmentRows.delete(file.id);
+										editor.current?.focus();
+									};
+									const artifact = artifactAttachmentRows.get(file.id);
+									if (artifact) {
+										return (
+											<ComposerArtifactTile key={file.id} row={artifact} name={file.name} status={statusLabel}>
+												<ComposerTileRemove label={cancelLabel} onRemove={onCancel} />
+											</ComposerArtifactTile>
+										);
+									}
+									return (
+										<ComposerPendingTile
+											key={file.id}
+											name={file.name}
+											mimeType={file.mimeType}
+											statusLabel={statusLabel}
+											cancelLabel={cancelLabel}
+											onCancel={onCancel}
+										/>
+									);
+								})}
+								{/* An artifact on its way in: held over the chat, or being read. */}
+								{artifactPreviews.map((row, index) => (
+									<ComposerArtifactTile key={`preview:${row.sessionId}:${row.path}:${index}`} row={row} status={`Attaching ${row.name}`} />
 								))}
 							</ul>
 						) : null}
@@ -3578,7 +3721,7 @@ export const ChatComposer = memo(function ChatComposer({
 					ref={editor}
 					dictating={dictating}
 					images={composerImages}
-					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || staged || resetContext || durableDelivery?.resetContext ? undefined : promptSuggestion}
+					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || resetContext || durableDelivery?.resetContext ? undefined : promptSuggestion}
 					disabled={editorDisabled}
 					readOnly={typingLocked}
 					enterSends={enterSends}
@@ -3611,11 +3754,6 @@ export const ChatComposer = memo(function ChatComposer({
 				{/* One alert at a time: commandError is the last fallback of attachmentError,
 				    and its raw details fold under it only while it is the one shown. */}
 				{commandError && attachmentError === commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
-				{artifactReads > 0 ? (
-					<p role="status" className="px-1.5 text-xs leading-snug text-muted-foreground">
-						{t("artifactPicker.reading", { count: artifactReads })}
-					</p>
-				) : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button
