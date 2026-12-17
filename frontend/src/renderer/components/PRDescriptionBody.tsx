@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { cn } from "../lib/utils";
 import { AppLink } from "./AppLink";
+import { EmptyState } from "./EmptyState";
 import { isWebImageUrl, linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
 import { PRImageGallery } from "./PRImageGallery";
 import { descriptionMarkdown, descriptionMedia } from "../lib/pr-description";
@@ -85,17 +86,19 @@ export function PRDescriptionBody({ cloud, detailsFailed, narrow = false, pr }: 
 	}), [images]);
 
 	let empty: string | undefined;
+	let none = false;
 	const detailsStatus = prDetailsStatus(pr, { cloud, failed: detailsFailed });
 	if (detailsStatus) {
 		// Only the local GitHub observer fetches details; elsewhere they never arrive.
 		empty = t(prDetailsStatusMessage[detailsStatus]);
 	} else if (!markdown) {
 		empty = t("pr.description.none");
+		none = true;
 	}
 
 	return (
-		<div data-testid="pr-description">
-			{empty ? <p className="m-0 text-sm text-passive">{empty}</p> : (
+		<div className={none ? "flex flex-1 flex-col" : undefined} data-testid="pr-description">
+			{none ? <EmptyState className="flex-1 justify-center py-6" scene="prDescription" size="panel" title={empty} /> : empty ? <p className="m-0 text-sm text-passive">{empty}</p> : (
 				<div className={narrow ? narrowReadingClass : readingClass}>
 					{/* Provider content: react-markdown never renders raw HTML. */}
 					<ReactMarkdown components={components} remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>

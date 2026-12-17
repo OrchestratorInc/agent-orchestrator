@@ -16,6 +16,7 @@ import { ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
+import { withAppOrigin } from "./fetch-origin";
 import { isUnreachableFetchError } from "./network-unreachable";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import {
@@ -377,7 +378,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			return await fetchImpl(input, init);
 		} catch (error) {
 			if (isUnreachableFetchError(error)) throw new ExpectedIpcError((error as Error).message, { cause: error });
-			throw error;
+			throw withAppOrigin(error);
 		}
 	};
 
@@ -459,7 +460,12 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		response.headers.forEach((value, key) => {
 			headers[key] = value;
 		});
-		const body = await response.text();
+		let body: string;
+		try {
+			body = await response.text();
+		} catch (error) {
+			throw withAppOrigin(error);
+		}
 		return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 	}
 

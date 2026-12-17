@@ -240,7 +240,7 @@ func (g controllerGate) lock(ctx context.Context) error {
 	case g <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.WithStack(ctx.Err())
 	}
 }
 
@@ -1158,6 +1158,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			AdditionalDirectories:  cfg.AdditionalDirectories,
 			MCPServers:             cfg.MCPServers,
 			PromptSuggestions:      nativeSuggestions,
+			RequireHistory:         cfg.HistoryMode == ports.ChatHistoryRequired,
 		})
 	} else {
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{

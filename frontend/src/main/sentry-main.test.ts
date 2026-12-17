@@ -1150,3 +1150,14 @@ it("keeps renderer causes, all frames, and closed frame loss tags", async () => 
  transport.capture({...request, tags: {frame_loss: "other"}});
  expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags?.frame_loss).toBeUndefined();
 });
+
+it("passes a renderer query key root hash to Sentry and drops anything else", async () => {
+ const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+ const frame = { function: "renderer_frame", filename: "assets/app-abcdefgh.js", lineno: 1 };
+ const request = { consentGeneration: "generation-1", kind: "exception", message: "", tags: { operation: "query", query_key_hash: "7259d8aa" }, exception: { type: "Error", frames: [frame] } } satisfies RendererTelemetryCapture;
+ transport.capture(request);
+ const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+ expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags?.query_key_hash).toBe("7259d8aa");
+ transport.capture({ ...request, tags: { operation: "query", query_key_hash: "private-project-id" } });
+ expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags?.query_key_hash).toBeUndefined();
+});

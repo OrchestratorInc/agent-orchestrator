@@ -221,8 +221,9 @@ describe("AutomationsView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "New automation" }));
 		expect(await screen.findByRole("menuitem", { name: "Start from scratch" })).toBeInTheDocument();
+		const starters = screen.getByRole("group", { name: "Templates" });
 		for (const name of ["PR review inbox", "Daily issue triage", "Weekly release notes"]) {
-			expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
+			expect(within(starters).getByRole("menuitem", { name })).toBeInTheDocument();
 		}
 		await user.click(screen.getByRole("menuitem", { name: "Weekly release notes" }));
 		expect(within(screen.getByRole("dialog")).getByRole("textbox", { name: "Name" })).toHaveValue("Weekly release notes");
