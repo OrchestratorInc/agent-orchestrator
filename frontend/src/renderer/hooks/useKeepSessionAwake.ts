@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CloudCpSession } from "../lib/cloud-cp";
 import { createRendererCloudCpClient } from "../lib/cloud-cp/renderer-client";
-import type { WorkspaceSession } from "../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
-import { cloudSessionsQueryKey } from "./useWorkspaceQuery";
+import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "./useWorkspaceQuery";
 import { settingsQueryKey, type Settings } from "./useSettings";
 
 /** How long the session menu's Keep awake keeps a Cloud session from its idle pause. */
@@ -30,10 +30,20 @@ export function useKeepSessionAwake() {
 			if (!session.cloud || baseUrl === "") throw new Error("The cloud control plane is not configured.");
 			return createRendererCloudCpClient(baseUrl).setSessionKeepAwake(session.cloud.orgId, session.id, minutes);
 		},
-		onSuccess: (response) => {
+		// The menu reads the session from its own list, from its direct lookup
+		// (one beyond the listed ones) or from the shared projects.
+		onSuccess: ({ sessionId, keepAwakeUntil }) => {
 			queryClient.setQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey }, (current) =>
-				current?.map((candidate) => candidate.id === response.sessionId ? { ...candidate, keepAwakeUntil: response.keepAwakeUntil } : candidate));
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+				current?.map((candidate) => candidate.id === sessionId ? { ...candidate, keepAwakeUntil } : candidate));
+			queryClient.setQueriesData<CloudCpSession | undefined>({ queryKey: ["cloud-session"] }, (current) =>
+				current?.id === sessionId ? { ...current, keepAwakeUntil } : current);
+			queryClient.setQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }, (current) =>
+				current?.map((workspace) => workspace.sessions.some((candidate) => candidate.id === sessionId) ? {
+					...workspace,
+					sessions: workspace.sessions.map((candidate) => candidate.id === sessionId && candidate.cloud
+						? { ...candidate, cloud: { ...candidate.cloud, keepAwakeUntil } } : candidate),
+				} : workspace));
+			for (const queryKey of [cloudSessionsQueryKey, ["cloud-session"], sharedCloudWorkspacesQueryKey]) void queryClient.invalidateQueries({ queryKey });
 		},
 		onError: (error) => {
 			showGlobalToast(error instanceof Error ? error.message : String(error), undefined, "error");
