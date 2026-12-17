@@ -47,6 +47,7 @@ import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
+import { artifactDragProps, pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import {
 	sessionDeliverables,
@@ -76,6 +77,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/contex
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
+import { Switch } from "./ui/switch";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
 export const QUICK_DETAILS_DOCK_MIN_WIDTH_PX = 940;
@@ -92,7 +94,7 @@ const NO_PR_SUMMARIES: readonly SessionPRSummary[] = [];
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
 const numberFormat = new Intl.NumberFormat();
 
-const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string }> = {
+export const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string }> = {
 	open: { icon: GitPullRequest, className: "text-success" },
 	draft: { icon: GitPullRequestDraft, className: "text-passive" },
 	merged: { icon: GitMerge, className: "text-status-merged" },
@@ -105,6 +107,7 @@ const BOT_SESSION_LIMIT = 3;
 const BOT_ROUTINE_LIMIT = 3;
 
 export type SessionQuickDetailsProps = {
+	connectorsRef?: (node: HTMLDivElement | null) => void;
 	session: WorkspaceSession;
 	hostId?: string;
 	orchestrator: boolean;
@@ -124,7 +127,11 @@ export type SessionQuickDetailsProps = {
 	/** Opens one of the bot's sessions from its row. */
 	onOpenSession?: (sessionId: string) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
-	botRoutines?: readonly { id: string; name: string; scheduleText: string }[];
+	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
+	/** Pauses or resumes one routine from its row's switch; absent, the rows have no switch. */
+	onRoutinePaused?: (routineId: string, paused: boolean) => void;
+	/** The routines whose pause is being saved. */
+	routinePausing?: readonly string[];
 };
 
 /**
@@ -207,6 +214,7 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
  * artifact thumbnail previews, and quick Inspector links.
  */
 export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
+	connectorsRef,
 	session,
 	hostId: hostIdProp,
 	orchestrator,
@@ -219,6 +227,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	botSessions,
 	onOpenSession,
 	botRoutines,
+	onRoutinePaused,
+	routinePausing,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
 	const copyToClipboard = useCopyToClipboard();
@@ -303,13 +313,27 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					))}
 				</div>
 				{artifactCount > BOARD_ARTIFACT_LIMIT ? (
-					<div className="-mt-1 flex flex-wrap items-center gap-x-3 pb-1">
-						<QuickOverflowToggle
-							expanded={artifactsExpanded}
-							moreLabel={t("shell.moreArtifacts", { count: artifactCount - BOARD_ARTIFACT_LIMIT })}
-							onToggle={() => setArtifactsExpanded((current) => !current)}
-							testId="quick-details-artifact-overflow-toggle"
-						/>
+					<div className={cn("flex flex-wrap items-center gap-x-3", !botSessions && "-mt-1 pb-1")}>
+						{botSessions ? (
+							// On a bot's page, the same Show more row its sessions and routines have.
+							<Pressable
+								aria-expanded={artifactsExpanded}
+								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								data-testid="quick-details-artifact-overflow-toggle"
+								onClick={() => setArtifactsExpanded((current) => !current)}
+								type="button"
+							>
+								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", artifactsExpanded && "rotate-180")} />
+								<span className="truncate">{artifactsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
+							</Pressable>
+						) : (
+							<QuickOverflowToggle
+								expanded={artifactsExpanded}
+								moreLabel={t("shell.moreArtifacts", { count: artifactCount - BOARD_ARTIFACT_LIMIT })}
+								onToggle={() => setArtifactsExpanded((current) => !current)}
+								testId="quick-details-artifact-overflow-toggle"
+							/>
+						)}
 						{artifactsExpanded && artifactCount > BOARD_ARTIFACT_EXPANDED_LIMIT ? (
 							<Pressable
 								className="text-center rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
@@ -484,6 +508,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
+			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves. */}
+			{connectorsRef ? <div ref={connectorsRef} className="empty:h-7" /> : null}
+
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
 
@@ -521,6 +548,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								title: fullTitle ? `${fullTitle} ${number}` : undefined,
 								onClick: (event) => openPR(pr.url, event, summary?.htmlUrl || pr.url),
 								testId: "quick-details-pr-row",
+								drag: pr.url ? pullRequestDragProps(pr.url) : undefined,
 							};
 							const links = prLinkEntries(pr.url, summary);
 							const copies = prCopyEntries(pr.url, summary);
@@ -622,14 +650,26 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							testId="quick-details-link-routines"
 						/>
 						{(routinesExpanded ? botRoutines : botRoutines.slice(0, BOT_ROUTINE_LIMIT)).map((routine) => (
-							<QuickRow
-								icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-								key={routine.id}
-								label={routine.name}
-								meta={routine.scheduleText}
-								onClick={() => jumpTo("summary")}
-								testId="quick-details-bot-routine"
-							/>
+							// The switch sits beside the row, not in it: the row is itself a button.
+							<div className="flex min-w-0 items-center gap-2" key={routine.id}>
+								<QuickRow
+									icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+									label={routine.name}
+									meta={routine.paused ? t("projectBots.routines.paused") : routine.scheduleText}
+									muted={routine.paused}
+									onClick={() => jumpTo("summary")}
+									testId="quick-details-bot-routine"
+								/>
+								{onRoutinePaused ? (
+									<Switch
+										aria-label={t("projectBots.routines.toggle", { name: routine.name })}
+										checked={!routine.paused}
+										className="mr-2"
+										disabled={routinePausing?.includes(routine.id)}
+										onCheckedChange={(on) => onRoutinePaused(routine.id, !on)}
+									/>
+								) : null}
+							</div>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
 							<button
@@ -752,6 +792,7 @@ function QuickArtifactPreviewTile({
 			onClick={onOpen}
 			title={artifact.path}
 			type="button"
+			{...artifactDragProps(row)}
 		>
 			<span className="relative block aspect-[16/10] w-full overflow-hidden rounded-md bg-background ring-1 ring-border group-hover:ring-foreground/25" data-quick-details-preview="">
 				{/* A local page shows its cached snapshot, like the gallery's cards: a live
@@ -1082,6 +1123,8 @@ type QuickRowProps = {
 	/** Rows of a right-click menu on the row; none, no menu. */
 	menuEntries?: MenuEntry[];
 	menuLoading?: boolean;
+	/** What the row carries when dragged onto a chat (a pull request); none, it does not drag. */
+	drag?: ReturnType<typeof pullRequestDragProps>;
 };
 
 function QuickRow({
@@ -1101,6 +1144,7 @@ function QuickRow({
 	metaEnd,
 	menuEntries,
 	menuLoading = false,
+	drag,
 }: QuickRowProps) {
 	const marquee = useTitleMarquee();
 	const [pendingMenu, setPendingMenu] = useState<{ target: HTMLElement; clientX: number; clientY: number } | null>(null);
@@ -1134,6 +1178,7 @@ function QuickRow({
 			onClick={onClick}
 			title={title}
 			type="button"
+			{...drag}
 		>
 			{stacked ? (
 				<span className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5">

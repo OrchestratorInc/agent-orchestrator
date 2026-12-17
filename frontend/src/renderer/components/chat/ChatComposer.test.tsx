@@ -676,11 +676,11 @@ describe("send keys", () => {
 		expect(document.activeElement).not.toBe(field);
 	});
 
-	it("applies the natural-growth and seven-line scroll-cap styles", () => {
+	it("applies the natural-growth and scroll-cap styles", () => {
 		const { field } = renderComposer();
 		expect(field).toHaveClass(
 			"chat-composer-scrollbar",
-			"min-h-[4.5rem]",
+			"min-h-14",
 			"max-h-40",
 			"overflow-y-auto",
 		);
@@ -709,10 +709,10 @@ describe("send keys", () => {
 	});
 
 
-	it("keeps a taller resting field for the redesigned composer", () => {
+	it("reserves two lines for the editable draft", () => {
 		const { field } = renderComposer();
 		expect(field).toHaveAttribute("contenteditable", "true");
-		expect(field).toHaveClass("min-h-[4.5rem]");
+		expect(field).toHaveClass("min-h-14");
 	});
 
 	it("insets the draft and the toolbar's ends the same from both sides", () => {
@@ -3725,14 +3725,14 @@ describe("unavailable states", () => {
 	it("does not show a loading spinner when no queued edit is saving", () => {
 		renderComposer();
 		expect(
-			screen.getByRole("button", { name: "Send message" }).querySelector(".animate-spin"),
+			screen.getByRole("button", { name: "Send message" }).querySelector(".session-spinner"),
 		).not.toBeInTheDocument();
 	});
 
 	it("shows a loading spinner only while the queued edit being edited is saving", () => {
 		renderComposer({ editingQueuedTurnId: "turn-1", savingQueuedEditPending: true });
 		expect(
-			screen.getByRole("button", { name: "Send message" }).querySelector(".animate-spin"),
+			screen.getByRole("button", { name: "Send message" }).querySelector(".session-spinner"),
 		).toBeInTheDocument();
 	});
 

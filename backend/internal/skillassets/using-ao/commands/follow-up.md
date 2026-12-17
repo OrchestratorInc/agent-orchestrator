@@ -15,7 +15,8 @@ ao follow-up cancel <id>
 ```
 
 `<duration>` looks like `45m` or `2h`, up to 30 days. `--state` is
-`checkpoint`, `needs_input`, `stuck`, `done`, `silent` or `any`. With `--user`,
+`checkpoint`, `blocked`, `needs_input`, `stuck`, `done`, `silent` or `any`;
+`blocked`, `needs_input` and `stuck` each match a worker's blocked report. With `--user`,
 `<event>` is `user_replied` (any message from the user), `question_answered`
 or `user_returned` (the user is back at the app). The text is up to 1000
 characters.
@@ -27,18 +28,19 @@ characters.
   reach you as one wake. With no live orchestrator in the project it waits
   until there is one. `--worker` names who it is about; the worker is not
   told. A timer on a worker closes early and wakes you at once when that worker
-  reports done (or the `--state` you gave: `done`, `needs_input`, `stuck` or
-  `silent`).
-- `watch --state done|needs_input|stuck|silent`: the text is your instruction.
+  reports done (or the `--state` you gave: `done`, `blocked` or `silent`), or
+  sends a report naming the timer with `--follow-up`.
+- `watch --state done|blocked|silent`: the text is your instruction.
   The first report in that state from that worker wakes you at once, with the
-  instruction beside it, even a done report that would otherwise wait.
+  instruction beside it, even a done report that would otherwise wait. A report
+  that names the watch with `--follow-up` fires it too.
   `silent` is the report Orchestrator writes when the worker's turn ended
   mid-task without a report.
 - `watch --state checkpoint|any`: the text is a **condition**, such as "CI
   passes on your PR". Orchestrator sends the worker one message asking it to
-  run `ao report --checkpoint --follow-up <id> --note ...` once the condition is
-  true. Only that report fires the watch; the worker's other checkpoints still
-  wait. If the worker can't be sent that message, the command fails and no
+  run `ao report --done --follow-up <id> --note ...` once the condition is
+  true. Only that report fires the watch and closes it; the worker's other
+  reports do not. If the worker can't be sent that message, the command fails and no
   watch is kept.
 - A worker started by another worker reports to that worker, not to you, so it
   can't be watched: watch the worker that started it, or set a timer.
