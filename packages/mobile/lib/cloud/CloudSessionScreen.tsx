@@ -1,7 +1,7 @@
 import { Stack, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight, useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
 import { CloudChatScope } from "../chat/cloudRenderSource";
@@ -68,10 +68,10 @@ import { useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
-import { shouldPoll } from "../appStatePoll";
 import { cloudErrorMessage } from "./errors";
 import { FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel } from "./plan";
-import { FREE_HOUR_REFRESH_MS, loadCloudPlan, useCloudPlan } from "./planStore";
+import { useCloudPlan } from "./planStore";
+import { useCloudPlanWatch } from "./useCloudPlanWatch";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
 import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "./interfaceSwitchCopy";
 import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
@@ -199,11 +199,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// and then rather than counted down here; a session waiting on the hour
 	// reads the plan too, so a plan chosen on the desktop wakes it.
 	const watchPlan = focused && Boolean(ownOrgId) && (Boolean(freeHour) || freeHourPaused);
-	useEffect(() => {
-		if (!watchPlan || !ownOrgId) return;
-		const timer = setInterval(() => { if (shouldPoll(AppState.currentState)) void loadCloudPlan(client, ownOrgId, { force: true }); }, FREE_HOUR_REFRESH_MS);
-		return () => clearInterval(timer);
-	}, [client, ownOrgId, watchPlan]);
+	useCloudPlanWatch(client, ownOrgId, watchPlan);
 	// The organization got a plan: the control plane resumes what the hour
 	// paused, and a wake it refused is asked again so the chat takes messages.
 	const entitledNow = ownPlan?.summary?.entitled === true;
@@ -843,11 +839,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" />
 			) : sessionNotice?.kind === "archived" ? (
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" body="Restore it to continue where it left off." action={busyAction === "restore" ? "Restoring…" : "Restore"} onPress={busyAction ? undefined : restore} />
-			) : freeHourPaused ? (
-				// The free hour ran out: the work is kept, and it resumes once the
-				// organization has a plan. Facts only, no way to buy here (see plan.ts).
-				<InlineBanner tone="warning" icon="timer" title="Your free hour is used" body={FREE_HOUR_PAUSED_BODY} />
-			) : sessionNotice?.kind === "wake_refused" && wake.phase === "refused" ? (
+			) : sessionNotice?.kind === "wake_refused" && wake.phase === "refused" && !(freeHourPaused && wake.code === FREE_HOUR_USED_CODE) ? (
 				// The plan refused the wake: say so and when it lifts, rather than spin.
 				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached"
 					// A shared session runs on its owner's plan, which only they can change, as the desktop says.
@@ -855,6 +847,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					action="Try again" onPress={conversation.retryWake} />
 			) : sessionNotice?.kind === "wake_failed" && wake.phase === "failed" ? (
 				<InlineBanner tone="danger" icon="warning" title="Couldn't wake this session" body={wake.message} action="Retry" onPress={conversation.retryWake} />
+			) : freeHourPaused ? (
+				// The free hour ran out: the work is kept, and it resumes once the
+				// organization has a plan. A failed wake, or another
+				// refusal, shows above it with its Retry. Facts only, no way to buy here (see plan.ts).
+				<InlineBanner tone="warning" icon="timer" title="Your free hour is used" body={FREE_HOUR_PAUSED_BODY} />
 			) : sessionNotice?.kind === "waking" && !composerShown ? (
 				<InlineBanner tone="muted" icon="busy" title="Waking up" body="Starting its sandbox so the agent can continue." />
 			) : sessionNotice?.kind === "paused" ? (

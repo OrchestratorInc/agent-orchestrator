@@ -2,7 +2,7 @@ import * as Application from "expo-application";
 import * as Clipboard from "expo-clipboard";
 import * as Device from "expo-device";
 import Constants from "expo-constants";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import * as Updates from "expo-updates";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Alert, Linking, Platform, StyleSheet, View } from "react-native";
@@ -13,6 +13,7 @@ import { CloudPushRemovalError, useCloud } from "../../lib/cloud/CloudProvider";
 import { CLOUD_APPEARANCE, CLOUD_HOST_ID } from "../../lib/cloud/mapping";
 import { freeHourOffer } from "../../lib/cloud/plan";
 import { useCloudPlan } from "../../lib/cloud/planStore";
+import { useCloudPlanWatch } from "../../lib/cloud/useCloudPlanWatch";
 import { cloudSettingsStatus } from "../../lib/cloud/settingsStatus";
 import { formatVersionLine, type BuildInfo } from "../../lib/appInfo";
 import { bugReportClipboard, bugReportOpenUrl, bugReportUrl } from "../../lib/bugReport";
@@ -99,6 +100,9 @@ export default function SettingsScreen() {
 	const cloud = useCloud();
 	const cloudPlan = useCloudPlan(cloud.client, cloud.status === "ready" ? cloud.org?.id : undefined);
 	const cloudFreeHour = freeHourOffer(cloudPlan?.summary);
+	// Read again while it is offered here, so an hour used elsewhere stops showing.
+	const pageFocused = useIsFocused();
+	useCloudPlanWatch(cloud.client, cloud.status === "ready" ? cloud.org?.id : undefined, pageFocused && Boolean(cloudFreeHour));
 	// Signed in (a token refresh under way changes nothing here), and the person
 	// shown: also the one whose session expired, or who is signing in again.
 	const account = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account : null;

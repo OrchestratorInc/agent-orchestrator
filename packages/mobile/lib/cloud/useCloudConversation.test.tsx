@@ -365,20 +365,21 @@ describe("opening a session whose agent is not connected", () => {
 		expect(resumeSession).toHaveBeenCalledTimes(1);
 	});
 
-	// The free hour paused it and the wake was refused; once the organization
-	// got a plan, the control plane resumed it on its own. The old refusal must
-	// not keep the composer shut.
-	it("forgets a refused wake once the session is running again", async () => {
+	// The wake's refusal came back after the session had connected (a plan
+	// chosen on the desktop resumed it): it must not shut the composer.
+	it("drops a wake refusal that arrives after the session connected", async () => {
 		const { client, resumeSession } = withSession(PAUSED);
-		resumeSession.mockRejectedValueOnce(new CloudError("Your free hour is used.", { status: 402, code: "FREE_CLOUD_USED" }));
+		let refuse = () => {};
+		resumeSession.mockImplementationOnce(() => new Promise((_, reject) => { refuse = () => reject(new CloudError("Your free hour is used.", { status: 402, code: "FREE_CLOUD_USED" })); }));
 		act(() => { renderer = create(<Opened client={client} initial={PAUSED} />); });
 		await settle();
-		expect(chat.wake).toMatchObject({ phase: "refused", code: "FREE_CLOUD_USED" });
+		expect(chat.wake.phase).toBe("waking");
 		(client.getSession as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ session: SESSION }));
 		await act(async () => { await chat.refresh(); });
 		await settle();
+		await act(async () => { refuse(); });
+		await settle();
 		expect(chat.wake.phase).toBe("idle");
-		expect(resumeSession).toHaveBeenCalledTimes(1);
 	});
 
 	it("leaves a connected session alone", async () => {

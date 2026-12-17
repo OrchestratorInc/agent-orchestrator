@@ -1,10 +1,11 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, View } from "react-native";
 import { BoardHeaderItems } from "../../../lib/BoardHeaderItems";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
-import { cloudAgentsOffered, freeHourPitch } from "../../../lib/cloud/plan";
+import { cloudAgentsOffered, freeHourOffer, freeHourPitch } from "../../../lib/cloud/plan";
 import { useCloudPlan } from "../../../lib/cloud/planStore";
+import { useCloudPlanWatch } from "../../../lib/cloud/useCloudPlanWatch";
 import { CLOUD_HOST_ID } from "../../../lib/cloud/mapping";
 import type { SharedProjectEntry } from "../../../lib/cloud/sharedRows";
 import { useSharedProjects } from "../../../lib/cloud/useSharedProjects";
@@ -59,6 +60,9 @@ export default function ProjectsScreen() {
 	const canCreateCloudProject = Boolean(cloud) && cloudAgentsOffered(cloudPlan, cloudOrg?.offering) === true;
 	// A new person's free first hour, said where they start: an empty list.
 	const freeHourLead = canCreateCloudProject ? freeHourPitch(cloudPlan?.summary) : undefined;
+	// Read again while it is offered here, so an hour used elsewhere stops showing.
+	const pageFocused = useIsFocused();
+	useCloudPlanWatch(cloudClient, cloud ? cloudOrg?.id : undefined, pageFocused && Boolean(freeHourOffer(cloudPlan?.summary)));
 	const cloudReady = Boolean(cloud) && cloudProjectsLoaded;
 	const cloudPending = !cloud && (cloudStatus === "loading" || cloudStatus === "connecting");
 	// Signed in to Cloud with its first list not in yet: still loading, not
