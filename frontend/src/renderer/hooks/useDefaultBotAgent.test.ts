@@ -16,6 +16,16 @@ describe("pickDefaultBotAgent", () => {
 		expect(pickDefaultBotAgent({ agents: [agent("claude-code"), agent("codex")], lastAgent: "codex", chatHarnesses: chat })).toBe("codex");
 	});
 
+	it("prefers the Settings default agent over the last one picked", () => {
+		const agents = [agent("claude-code"), agent("codex")];
+		expect(pickDefaultBotAgent({ agents, settingsAgent: "claude-code", lastAgent: "codex", chatHarnesses: chat })).toBe("claude-code");
+	});
+
+	it("skips a Settings default that is not ready or cannot run in Chat", () => {
+		expect(pickDefaultBotAgent({ agents: [agent("claude-code", false), agent("codex")], settingsAgent: "claude-code", lastAgent: "codex", chatHarnesses: chat })).toBe("codex");
+		expect(pickDefaultBotAgent({ agents: [agent("aider"), agent("codex")], settingsAgent: "aider", chatHarnesses: chat })).toBe("codex");
+	});
+
 	it("falls back to the first ready Chat agent by rank", () => {
 		const agents = [agent("aider"), agent("codex"), agent("claude-code", false)];
 		expect(pickDefaultBotAgent({ agents, lastAgent: "aider", chatHarnesses: chat })).toBe("codex");
