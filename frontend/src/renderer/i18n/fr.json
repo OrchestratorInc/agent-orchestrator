@@ -7368,7 +7368,6 @@
 	"backgroundTasks.agents_many": "{{count}} agents en arrière-plan en cours",
 	"backgroundTasks.tasks_many": "{{count}} tâches en arrière-plan en cours",
 	"chat.compaction.running": "Compactage de la conversation",
-	"chat.live.total": "Total {{time}}",
 	"chat.compaction.done": "Conversation compactée",
 	"chat.compaction.restarted": "Compactée : l'agent repart d'un résumé",
 	"chat.compaction.idle": "Compactée avec un résumé rédigé pendant votre absence",

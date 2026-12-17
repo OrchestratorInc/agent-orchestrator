@@ -7114,7 +7114,6 @@
 	"backgroundTasks.kind.other": "Background task",
 	"backgroundTasks.state.failed": "Failed",
 	"chat.compaction.running": "Compacting conversation",
-	"chat.live.total": "Total {{time}}",
 	"chat.compaction.done": "Compacted conversation",
 	"chat.compaction.restarted": "Compacted: the agent restarts from a summary",
 	"chat.compaction.idle": "Compacted using a summary written while you were away",
