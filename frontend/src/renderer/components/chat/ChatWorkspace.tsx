@@ -240,7 +240,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { accountFailure, daemonTurnIds, shownWakeItems, turnStanding, turnUpdates } from "./background-turns";
+import { accountFailure, daemonTurnIds, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -9538,39 +9538,6 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
 	return inDrawOrder(parts, groups, byTurn);
-}
-
-/**
- * What a turn planned, out of a list the agent keeps across turns.
- *
- * Claude re-sends its whole task list into every turn that touches it, so a new
- * prompt's list opens with the steps the last prompt already finished. Those are
- * the earlier turn's work, and its own plan shows them. Each turn keeps the rest:
- * the steps it added, and any it inherited unfinished. A turn that only re-sent
- * finished steps planned nothing of its own.
- *
- * Matched by count, not by text alone: prompts reuse step names ("Print the
- * file"), and each step the earlier turn finished accounts for one copy only, so
- * a later turn's own step of the same name stays. A step the daemon marks worked
- * stays too: this turn reopened and finished it again, which the final copies
- * alone cannot show.
- */
-function turnOwnPlan(plan: ConversationPlan, previous: ConversationPlan | undefined): ConversationPlan | undefined {
-	if (!previous) return plan;
-	const finishedBefore = new Map<string, number>();
-	for (const step of previous.steps) {
-		if (step.status === "completed") finishedBefore.set(step.text, (finishedBefore.get(step.text) ?? 0) + 1);
-	}
-	if (finishedBefore.size === 0) return plan;
-	const steps = plan.steps.filter((step) => {
-		const carried = step.status === "completed" ? finishedBefore.get(step.text) ?? 0 : 0;
-		if (carried === 0) return true;
-		// The carried copy either way; a reopened one still shows.
-		finishedBefore.set(step.text, carried - 1);
-		return Boolean(step.worked);
-	});
-	if (steps.length === plan.steps.length) return plan;
-	return steps.length ? { ...plan, steps } : undefined;
 }
 
 /** A plan row showing only its own steps; the same object while those do not change, so the row keeps its identity. */

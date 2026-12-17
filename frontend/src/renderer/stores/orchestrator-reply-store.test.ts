@@ -23,6 +23,18 @@ function workerTurn(reply: string): ConversationSnapshot {
 	};
 }
 
+function carriedPlan(worked: boolean): ConversationSnapshot {
+	const quiet = workerTurn("Noted.");
+	const plan = (step: { text: string; status: "completed"; worked?: boolean }) => ({ spansTurns: true, steps: [step] });
+	return {
+		...quiet,
+		turns: [
+			{ id: "t0", state: "completed", hasHumanPrompt: true, requestedAt: "2026-11-08T09:58:00Z", completedAt: "2026-11-08T09:59:00Z", plan: plan({ text: "Strip the palette", status: "completed" }) },
+			...quiet.turns.map((turn) => ({ ...turn, plan: plan({ text: "Strip the palette", status: "completed", ...(worked ? { worked } : {}) }) })),
+		],
+	};
+}
+
 function afterYourReply() {
 	act(() => useOrchestratorReplyStore.setState({ replyAt: { ":project-a": Date.parse("2026-11-08T10:00:00Z") }, seenAt: { ":project-a": Date.parse("2026-11-08T10:00:00Z") }, handledAt: { ":project-a": Date.parse("2026-11-08T09:59:00Z") } }));
 	const hook = setup(orchestrator("active", "2026-11-08T10:05:00Z"));
@@ -258,6 +270,22 @@ describe("useOrchestratorReplyState", () => {
 	it("lights up when worker traffic ticks off the plan", async () => {
 		const ticked = workerTurn("Close-out sent.");
 		fetchRecentConversation.mockResolvedValue({ ...ticked, turns: ticked.turns.map((turn) => ({ ...turn, plan: { steps: [{ text: "Strip the palette", status: "completed" }] } })) });
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(hook.result.current).toBe("unread"));
+	});
+
+	it("stays quiet when worker traffic only re-sends steps an earlier turn finished", async () => {
+		fetchRecentConversation.mockResolvedValue(carriedPlan(false));
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(fetchRecentConversation).toHaveBeenCalled());
+		await act(async () => {});
+		expect(hook.result.current).toBeNull();
+	});
+
+	it("lights up when worker traffic reopens and finishes a step an earlier turn finished", async () => {
+		fetchRecentConversation.mockResolvedValue(carriedPlan(true));
 		const hook = afterYourReply();
 		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
 		await waitFor(() => expect(hook.result.current).toBe("unread"));

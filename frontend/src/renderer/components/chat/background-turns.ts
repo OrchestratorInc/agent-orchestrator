@@ -1,4 +1,4 @@
-import { isSteer, isUserQueuePrompt, type ConversationItem } from "../../types/conversation";
+import { isSteer, isUserQueuePrompt, type ConversationItem, type ConversationPlan, type ConversationTurn } from "../../types/conversation";
 import { automationOf } from "./AutomationMessage";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
 
@@ -75,4 +75,60 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId) || items.some(isYours) || (outcome && accountFailure(outcome))) return items;
 	return items.filter(isOrchestratorMessage);
+}
+
+/**
+ * What a turn planned, out of a list the agent keeps across turns.
+ *
+ * Claude re-sends its whole task list into every turn that touches it, so a new
+ * prompt's list opens with the steps the last prompt already finished. Those are
+ * the earlier turn's work, and its own plan shows them. Each turn keeps the rest:
+ * the steps it added, and any it inherited unfinished. A turn that only re-sent
+ * finished steps planned nothing of its own.
+ *
+ * Matched by count, not by text alone: prompts reuse step names ("Print the
+ * file"), and each step the earlier turn finished accounts for one copy only, so
+ * a later turn's own step of the same name stays. A step the daemon marks worked
+ * stays too: this turn reopened and finished it again, which the final copies
+ * alone cannot show.
+ */
+export function turnOwnPlan(plan: ConversationPlan, previous: ConversationPlan | undefined): ConversationPlan | undefined {
+	if (!previous) return plan;
+	const finishedBefore = new Map<string, number>();
+	for (const step of previous.steps) {
+		if (step.status === "completed") finishedBefore.set(step.text, (finishedBefore.get(step.text) ?? 0) + 1);
+	}
+	if (finishedBefore.size === 0) return plan;
+	const steps = plan.steps.filter((step) => {
+		const carried = step.status === "completed" ? finishedBefore.get(step.text) ?? 0 : 0;
+		if (carried === 0) return true;
+		// The carried copy either way; a reopened one still shows.
+		finishedBefore.set(step.text, carried - 1);
+		return Boolean(step.worked);
+	});
+	if (steps.length === plan.steps.length) return plan;
+	return steps.length ? { ...plan, steps } : undefined;
+}
+
+/**
+ * The plan each turn shows, by turn id, for turns the chat would draw from
+ * `turns` alone: a list kept across turns loses the steps an earlier turn
+ * finished, and a copy no later turn holds is left out.
+ */
+export function ownTurnPlans(turns: readonly ConversationTurn[]): Map<string, ConversationPlan | undefined> {
+	const own = new Map<string, ConversationPlan | undefined>();
+	let last = -1;
+	turns.forEach((turn, index) => {
+		if (turn.plan?.spansTurns && turn.plan.steps.length) last = index;
+	});
+	let previous: ConversationPlan | undefined;
+	turns.forEach((turn, index) => {
+		const plan = turn.plan;
+		if (!plan?.steps.length) return;
+		if (!plan.spansTurns) return void own.set(turn.id, plan);
+		if (plan.superseded && index >= last) return;
+		own.set(turn.id, turnOwnPlan(plan, previous));
+		previous = plan;
+	});
+	return own;
 }
