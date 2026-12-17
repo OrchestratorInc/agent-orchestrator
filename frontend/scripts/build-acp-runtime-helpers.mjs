@@ -38,12 +38,13 @@ function aoFromLatestPrompt(history) {
 
 export function patchClaudeHistoryReplay(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
-	const replay = ": await readHistoryAcrossCompactions(sessionId, current, this.logger);";
+	const read = "await readHistoryAcrossCompactions(sessionId, current, this.logger)";
+	const replay = `: ${read};`;
 	const filters = ["isReplayHiddenMetaMessage, ", "stripLocalCommandMetadata, }", "function isTaskNotificationRecord(message) {"];
 	if ([replay, ...filters].some(marker => source.split(marker).length !== 2)) {
 		throw new Error("claude-agent-acp no longer matches Orchestrator's history replay patch");
 	}
-	const limited = source.replace(replay, ": current.some(aoStartsTurn) ? current : aoFromLatestPrompt(await readHistoryAcrossCompactions(sessionId, current, this.logger));");
+	const limited = source.replace(replay, `: !this.aoTransport ? ${read} : current.some(aoStartsTurn) ? current : aoFromLatestPrompt(${read});`);
 	writeFileSync(adapterPath, `${[aoStartsTurn, aoFromLatestPrompt].map(String).join("\n")}\n${limited}`);
 }
 

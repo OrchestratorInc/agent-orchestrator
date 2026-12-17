@@ -719,23 +719,27 @@ async function replay(current, detached) {
 	const answer = { type: "assistant", uuid: "answer", message: { content: [{ type: "text", text: "done" }] } };
 	const older = [{ ...prompt, uuid: "older" }, { ...answer, uuid: "older-answer" }];
 
-	it("replays the latest turn instead of every compacted message", async () => {
+	it("replays the latest turn on the shared host and every message elsewhere", async () => {
 		const path = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(path, source);
 		patchClaudeHistoryReplay(path);
 		const readFull = vi.fn();
 		const replay = new Function("readHistoryAcrossCompactions", "isReplayHiddenMetaMessage", "stripLocalCommandMetadata", "sessionId",
-			`${readFileSync(path, "utf8").replace(/^import .*$/m, "")}\nreturn replay.bind({});`)(readFull, () => false, content => content, "s");
+			`${readFileSync(path, "utf8").replace(/^import .*$/m, "")}\nreturn replay;`)(readFull, () => false, content => content, "s");
+		const shared = { aoTransport: {} };
 
 		const promptKept = [summary, prompt, toolResult, answer];
-		expect(await replay(promptKept)).toBe(promptKept);
+		expect(await replay.call(shared, promptKept)).toBe(promptKept);
 		expect(readFull).not.toHaveBeenCalled();
 
 		readFull.mockResolvedValue([...older, prompt, toolResult, summary, notice, answer]);
-		expect(await replay([summary, notice, answer])).toEqual([prompt, toolResult, summary, notice, answer]);
+		expect(await replay.call(shared, [summary, notice, answer])).toEqual([prompt, toolResult, summary, notice, answer]);
 
 		readFull.mockResolvedValue([summary, answer]);
-		expect(await replay([summary, answer])).toEqual([summary, answer]);
+		expect(await replay.call(shared, [summary, answer])).toEqual([summary, answer]);
+
+		readFull.mockResolvedValue([...older, ...promptKept]);
+		expect(await replay.call({}, promptKept)).toEqual([...older, ...promptKept]);
 	});
 
 	it("fails packaging when the upstream replay changes", () => {
