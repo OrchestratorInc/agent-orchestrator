@@ -75,8 +75,9 @@ func TestRegisterArtifactsReportsOnlyNewFilesBySourceCategoryAndSize(t *testing.
 		}
 		got[ev.Payload["content_category"].(string)+"/"+ev.Payload["size_bucket"].(string)] = ev.Payload["count"]
 	}
-	// The bundle directory is one artifact, sized by the files in it.
-	want := map[string]any{"html/xs": 2, "image/xs": 1, "other/xs": 1, "pdf/m": 1}
+	// The bundle directory is one bundle artifact, whatever its name's
+	// extension, sized by the files in it.
+	want := map[string]any{"html/xs": 2, "image/xs": 1, "bundle/xs": 1, "pdf/m": 1}
 	if !maps.Equal(got, want) {
 		t.Fatalf("counts = %v, want %v", got, want)
 	}

@@ -115,8 +115,11 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, known m
 			continue
 		}
 		known[path] = true
-		size, listed := registeredSize(path, files)
+		size, listed, bundle := registeredSize(path, files)
 		g := group{category: domain.ArtifactContentCategory(path)}
+		if bundle {
+			g.category = domain.ArtifactBundleCategory
+		}
 		if listed {
 			g.size = domain.ArtifactSizeBucket(size)
 		}
@@ -141,17 +144,18 @@ func (s *Service) emitArtifactsRegistered(source string, paths []string, known m
 }
 
 // registeredSize is the size of the file at path, or of every file in the
-// bundle directory at path, as files lists them, and whether any was listed.
-func registeredSize(path string, files []domain.SessionArtifactFile) (int64, bool) {
-	var size int64
-	listed := false
+// bundle directory at path, as files lists them, whether any was listed, and
+// whether path is a bundle directory (files lists something inside it).
+func registeredSize(path string, files []domain.SessionArtifactFile) (size int64, listed, bundle bool) {
 	for _, file := range files {
-		if file.Path == path || strings.HasPrefix(file.Path, path+"/") {
+		inside := strings.HasPrefix(file.Path, path+"/")
+		if file.Path == path || inside {
 			size += file.Size
 			listed = true
+			bundle = bundle || inside
 		}
 	}
-	return size, listed
+	return size, listed, bundle
 }
 
 // artifactRegisterFailure is the reason category of a path the daemon

@@ -30,6 +30,13 @@ var artifactContentCategories = func() map[string]string {
 		"yaml": "yaml yml",
 		"xml":  "xml",
 		"toml": "toml",
+		// Source code, scripts, styles and diffs. Versions before these count
+		// them, notebooks and archives as other.
+		"code": "py js mjs cjs ts tsx jsx go rs java kt kts swift c h cc cpp cxx hpp cs rb php " +
+			"sh bash zsh fish ps1 bat sql r lua pl scala dart vue svelte css scss sass less " +
+			"diff patch",
+		"notebook": "ipynb",
+		"archive":  "zip tar gz tgz bz2 xz zst 7z rar",
 	}
 	out := map[string]string{}
 	for category, extensions := range groups {
@@ -43,12 +50,14 @@ var artifactContentCategories = func() map[string]string {
 // ArtifactContentCategory is the content category of the artifact at a
 // slash-separated path, from its extension: markdown, html, image, video,
 // audio, pdf, document, spreadsheet, presentation, text, log, csv, json, yaml,
-// xml, toml or other. A bundle directory is other.
+// xml, toml, code, notebook, archive, no_extension (no extension, or a name
+// that starts with its only dot) or other (an extension none of these know).
+// A bundle directory is ArtifactBundleCategory, which only its caller can tell.
 func ArtifactContentCategory(artifactPath string) string {
 	name := path.Base(artifactPath)
 	dot := strings.LastIndex(name, ".")
 	if dot <= 0 {
-		return "other"
+		return "no_extension"
 	}
 	if category, ok := artifactContentCategories[strings.ToLower(name[dot+1:])]; ok {
 		return category
@@ -56,10 +65,14 @@ func ArtifactContentCategory(artifactPath string) string {
 	return "other"
 }
 
+// ArtifactBundleCategory is the content category of a bundle directory.
+const ArtifactBundleCategory = "bundle"
+
 // ValidArtifactContentCategory reports whether value is one of ArtifactContentCategory's values.
 func ValidArtifactContentCategory(value string) bool {
 	switch value {
-	case "markdown", "html", "image", "video", "audio", "pdf", "document", "spreadsheet", "presentation", "text", "log", "csv", "json", "yaml", "xml", "toml", "other":
+	case "markdown", "html", "image", "video", "audio", "pdf", "document", "spreadsheet", "presentation", "text", "log", "csv", "json", "yaml", "xml", "toml",
+		"code", "notebook", "archive", "no_extension", ArtifactBundleCategory, "other":
 		return true
 	}
 	return false
