@@ -167,7 +167,7 @@ describe("Share skills between agents switch", () => {
 });
 
 describe("Archive on merge switch", () => {
-	const name = "Archive sessions when their PRs merge";
+	const name = "Archive on merge";
 
 	it("is hidden on a daemon that predates the setting", () => {
 		settingsMock.mockReturnValue(settings({}));

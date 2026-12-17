@@ -92,7 +92,7 @@ const NO_PR_SUMMARIES: readonly SessionPRSummary[] = [];
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
 const numberFormat = new Intl.NumberFormat();
 
-const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string }> = {
+export const prIcons: Record<PRState, { icon: typeof GitPullRequest; className: string }> = {
 	open: { icon: GitPullRequest, className: "text-success" },
 	draft: { icon: GitPullRequestDraft, className: "text-passive" },
 	merged: { icon: GitMerge, className: "text-status-merged" },
@@ -105,6 +105,7 @@ const BOT_SESSION_LIMIT = 3;
 const BOT_ROUTINE_LIMIT = 3;
 
 export type SessionQuickDetailsProps = {
+	connectorsRef?: (node: HTMLDivElement | null) => void;
 	session: WorkspaceSession;
 	hostId?: string;
 	orchestrator: boolean;
@@ -207,6 +208,7 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
  * artifact thumbnail previews, and quick Inspector links.
  */
 export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
+	connectorsRef,
 	session,
 	hostId: hostIdProp,
 	orchestrator,
@@ -483,6 +485,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					</span>
 				</Pressable>
 			) : null}
+
+			{connectorsRef ? <div ref={connectorsRef} className="contents" /> : null}
 
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}

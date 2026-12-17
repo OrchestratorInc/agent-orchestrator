@@ -366,7 +366,7 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
-	// EngagedAt is when the session was last restored, or last took a person's steer or queued message.
+	// EngagedAt is when the session was last restored, or last took a person's steer, queued message, answer, or side-chat question.
 	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.

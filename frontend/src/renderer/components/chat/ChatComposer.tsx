@@ -3416,7 +3416,7 @@ export const ChatComposer = memo(function ChatComposer({
 						editor.current?.focus();
 					}
 				}}
-				className="cursor-chat-composer relative flex cursor-text flex-col gap-1.5 px-3 pt-3 pb-3"
+				className="cursor-chat-composer relative flex cursor-text flex-col gap-2 p-3"
 			>
 				<span aria-hidden="true" className="chat-composer-startup-shimmer" />
 				{menuShown && trigger ? (
@@ -3643,7 +3643,7 @@ export const ChatComposer = memo(function ChatComposer({
 				) : null}
 
 				<div className="flex h-7 items-center gap-1.5">
-					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-0.5">
+					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-1">
 						{canAttach ? (
 							<>
 								<input
@@ -3784,7 +3784,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{settings}
 					</div>
 
-					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
+					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center gap-1">
 						{showSteerButton && !sendsDirectly && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
 							<Button
 								type="button"
@@ -3805,7 +3805,7 @@ export const ChatComposer = memo(function ChatComposer({
 									event.stopPropagation();
 								}}
 								className={cn(
-									"mr-1 inline-flex h-7 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset transition-[width,box-shadow] duration-moderate ease-out motion-reduce:transition-none",
+									"inline-flex h-7 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset transition-[width,box-shadow] duration-moderate ease-out motion-reduce:transition-none",
 									dictating ? "w-24 justify-between pl-2.5 pr-0.5 text-foreground ring-border-strong" : "w-7 ring-transparent",
 								)}
 							>
