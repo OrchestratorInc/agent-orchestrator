@@ -31940,7 +31940,9 @@ components:
           maxLength: 1000
           type: string
         note:
-          maxLength: 1000
+          description: At most 1000 characters, or 4000 for a routine worker's done
+            report.
+          maxLength: 4000
           type: string
         outputs:
           items:

@@ -37,6 +37,12 @@ type ArtifactRecorder interface {
 	RecordReportedArtifact(ctx context.Context, id domain.SessionID, reference string)
 }
 
+// RoutineOutputs hands a routine worker's reported outputs to its orchestrator, since the worker is hidden and later removed.
+// It returns the outputs as the orchestrator now has them, and is best effort: what it cannot hand over stays as reported.
+type RoutineOutputs interface {
+	AdoptRoutineOutputs(ctx context.Context, worker domain.SessionRecord, orchestrator domain.SessionID, outputs []domain.ReportOutput) []domain.ReportOutput
+}
+
 // Service validates and creates durable worker reports.
 type Service struct {
 	store     Store
@@ -45,6 +51,7 @@ type Service struct {
 	onCreated func(context.Context, domain.ReportRecord)
 	artifacts ArtifactRecorder
 	serialize func(context.Context, func()) error
+	routine   RoutineOutputs
 }
 
 // Deps configures a Service. Artifacts is optional.
@@ -56,6 +63,8 @@ type Deps struct {
 	Artifacts ArtifactRecorder
 	// Serialize runs each insert and its OnCreated together, so delivery cannot claim a report before OnCreated classifies it.
 	Serialize func(context.Context, func()) error
+	// RoutineOutputs, when set, hands a routine worker's done outputs to its orchestrator.
+	RoutineOutputs RoutineOutputs
 }
 
 // New constructs a report Service.
@@ -66,7 +75,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs}
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -107,7 +116,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if input.SessionID == "" {
 		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT_SESSION", "Worker session id is required", nil)
 	}
-	if err := domain.ValidateReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
+	if err := domain.ValidateRoutineReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
 		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "Report state, note, message, or outputs are invalid", nil)
 	}
 	session, ok, err := s.store.GetSession(ctx, input.SessionID)
@@ -116,6 +125,11 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	}
 	if !ok {
 		return domain.ReportRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if session.RequestedOutput != domain.RequestedOutputRoutine {
+		if err := domain.ValidateReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
+			return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "Report state, note, message, or outputs are invalid", nil)
+		}
 	}
 	if session.Kind != domain.KindWorker {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_WORKER_REQUIRED", "Reports can only be created by worker sessions", nil)
@@ -142,6 +156,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	target, err := s.reportTarget(ctx, session)
 	if err != nil {
 		return domain.ReportRecord{}, err
+	}
+	if s.routine != nil && input.State == domain.ReportDone && session.RequestedOutput == domain.RequestedOutputRoutine && target != "" {
+		input.Outputs = s.routine.AdoptRoutineOutputs(ctx, session, target, input.Outputs)
 	}
 	rec := domain.ReportRecord{
 		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID, TargetSessionID: target,

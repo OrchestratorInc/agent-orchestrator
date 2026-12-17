@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -91,6 +92,8 @@ type openWake struct {
 	StartedAt   time.Time
 	// TurnID is the orchestrator turn the wake started, read for its reply when the wake ends without an outcome.
 	TurnID string
+	// RoutineResults are the results of routine workers in the wake, shown in full under its tell.
+	RoutineResults []string
 }
 
 type heldTell struct {
@@ -338,6 +341,10 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 			wake.Facts = append(wake.Facts, plainReportName(r)+" needs your input"+factSuffix(note))
 		case domain.ReportStuck:
 			wake.Facts = append(wake.Facts, plainReportName(r)+" is stuck"+factSuffix(note))
+		case domain.ReportDone:
+			if result := routineResultText(r); r.SessionHidden && result != "" {
+				wake.RoutineResults = append(wake.RoutineResults, result)
+			}
 		}
 	}
 	for _, e := range in.Events {
@@ -533,6 +540,10 @@ func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) b
 
 func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) (string, error) {
 	text, detail := domain.SplitTell(message)
+	if len(wake.RoutineResults) > 0 {
+		detail = strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n")
+		detail = strings.TrimSpace(detail)
+	}
 	id := ""
 	if o.d.Notify != nil {
 		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
@@ -1124,4 +1135,18 @@ func (o *Outcomes) digestOn(ctx context.Context, projectID domain.ProjectID) (bo
 		return false, err
 	}
 	return project.Config.Digest.Enabled, nil
+}
+
+// routineResultText is a routine worker's result as the user reads it under a tell: its note and the links of what it made.
+func routineResultText(r domain.ReportRecord) string {
+	parts := []string{strings.TrimSpace(cmp.Or(r.Note, r.Message))}
+	for _, output := range r.Outputs {
+		switch output.Kind {
+		case domain.ReportOutputPRCreated, domain.ReportOutputPRReviewed:
+			parts = append(parts, "- PR: "+output.Reference)
+		case domain.ReportOutputArtifact:
+			parts = append(parts, "- File: "+filepath.Base(output.Reference))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
 }

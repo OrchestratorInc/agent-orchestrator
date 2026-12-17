@@ -789,3 +789,26 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 		}
 	})
 }
+
+func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.addWorkerRoutine("rt_brief", "Morning brief")
+	workers := &fakeRoutineWorkers{f: r.flow}
+	r.h.SetRoutineWorkers(workers)
+	r.at(r.h, 14, 9, 0)
+	result := "PR #9107 for #3687 is failing CI. " + strings.Repeat("Issue #11642 has no PR yet. ", 50)
+	pr := "https://github.com/o/r/pull/9107"
+	r.reportAs(workers.started[0], domain.ReportDone, result, domain.ReportOutput{Kind: domain.ReportOutputPRCreated, Reference: pr})
+	r.runDue()
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want the routine's result", r.delivery.sent)
+	}
+	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in: one PR is failing CI."})
+	if len(r.shown) != 1 {
+		t.Fatalf("shown = %+v, want the tell", r.shown)
+	}
+	got := r.shown[0]
+	if got.Text != "Brief is in: one PR is failing CI." || !strings.Contains(got.Detail, strings.TrimSpace(result)) || !strings.Contains(got.Detail, "- PR: "+pr) {
+		t.Fatalf("tell = %+v, want the headline with the full result under it", got)
+	}
+}

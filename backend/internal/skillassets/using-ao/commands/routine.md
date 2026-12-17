@@ -30,7 +30,14 @@ characters.
 - `--run-as worker` (the default): Orchestrator starts a hidden worker in a
   fresh checkout of the project's repositories, with the instruction as its
   task. The user never sees it. Its `ao report --done` note wakes the
-  orchestrator with the result; read the rest of its conversation with
+  orchestrator with the result: the whole note (up to 4000 characters), the
+  text of any file it reported with `--artifact` (up to 32 KB), and the links
+  of PRs it opened. A reported file also becomes the orchestrator's own
+  artifact. The worker makes a file or a PR only when the instruction asks for
+  one, so ask for them only when the user did. The orchestrator decides what to
+  do with the result: act on what its objective and rules cover, otherwise
+  recommend and ask. A tell about it shows the full result under the tell.
+  Read the rest of its conversation with
   `session_read` before it is removed, about an hour after the result is
   delivered. If it asks for an approval or an answer, the orchestrator is woken
   to give one with `pending_list` and `pending_respond`. A worker that has not

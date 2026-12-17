@@ -3,6 +3,7 @@ package report
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +91,7 @@ func TestCreateDerivesOwnershipAndFixedDeliveryDeadlines(t *testing.T) {
 
 func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 	worker := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-2", ProjectID: "ao", Kind: domain.KindWorker}}
+	routineWorker := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-3", ProjectID: "ao", Kind: domain.KindWorker, RequestedOutput: domain.RequestedOutputRoutine}}
 	for _, tc := range []struct {
 		name  string
 		store *fakeStore
@@ -101,6 +103,9 @@ func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 		{"bot worker", &fakeStore{ok: true, session: domain.SessionRecord{ID: "bw-1", BotID: "bot-1", Kind: domain.KindWorker}}, CreateInput{SessionID: "bw-1", State: domain.ReportDone, Note: "done"}},
 		{"bad state", worker, CreateInput{SessionID: "ao-2", State: "bad", Note: "note"}},
 		{"bad PR", worker, CreateInput{SessionID: "ao-2", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputPRCreated, Reference: "https://example.com/x"}}}},
+		{"long note", worker, CreateInput{SessionID: "ao-2", State: domain.ReportDone, Note: strings.Repeat("x", domain.MaxReportTextCharacters+1)}},
+		{"routine note over its limit", routineWorker, CreateInput{SessionID: "ao-3", State: domain.ReportDone, Note: strings.Repeat("x", domain.MaxReportNoteCharacters+1)}},
+		{"routine checkpoint over the usual limit", routineWorker, CreateInput{SessionID: "ao-3", State: domain.ReportCheckpoint, Note: strings.Repeat("x", domain.MaxReportTextCharacters+1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := New(Deps{Store: tc.store}).Create(context.Background(), tc.input)
@@ -247,5 +252,14 @@ func TestCreateStoresNothingWhenTheSerializedStepCannotStart(t *testing.T) {
 	}
 	if st.created.ID != "" {
 		t.Fatalf("stored %+v", st.created)
+	}
+}
+
+func TestCreateTakesARoutinesWholeResultInItsDoneNote(t *testing.T) {
+	store := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-3", ProjectID: "ao", Kind: domain.KindWorker, RequestedOutput: domain.RequestedOutputRoutine}}
+	note := strings.Repeat("x", domain.MaxReportNoteCharacters)
+	rec, err := New(Deps{Store: store}).Create(context.Background(), CreateInput{SessionID: "ao-3", State: domain.ReportDone, Note: note})
+	if err != nil || rec.Note != note {
+		t.Fatalf("routine done note of %d characters: %v", len(note), err)
 	}
 }

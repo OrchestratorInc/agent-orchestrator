@@ -3,6 +3,7 @@ package orchestratorevent
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,6 +49,7 @@ type flow struct {
 	workers     []domain.SessionID
 	asked       []submission
 	tellErr     error
+	artifacts   string
 }
 
 func (f *flow) tellWorker(_ context.Context, id domain.SessionID, message string) error {
@@ -70,14 +72,16 @@ func newFlow(t *testing.T) *flow {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	f := &flow{t: t, ctx: ctx, mode: domain.OrchestratorModeV2, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), store: store, delivery: &fakeDelivery{}}
+	f := &flow{t: t, ctx: ctx, mode: domain.OrchestratorModeV2, now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), store: store, delivery: &fakeDelivery{}, artifacts: t.TempDir()}
 	clock := func() time.Time { return f.now }
 	mode := func(context.Context) domain.OrchestratorMode { return f.mode }
 	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: t.TempDir(), RegisteredAt: f.now}); err != nil {
 		t.Fatal(err)
 	}
 	f.session(domain.KindOrchestrator)
-	f.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: store, Delivery: f.delivery, Now: clock, Held: PausedCheck(store, mode)})
+	f.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: store, Delivery: f.delivery, Now: clock, Held: PausedCheck(store, mode), ArtifactDir: func(id domain.SessionID) string {
+		return filepath.Join(f.artifacts, string(id))
+	}})
 	f.filter = NewFilter(store, f.coordinator, clock)
 	f.coordinator.SetEventSource(f.filter)
 	router := New(Deps{
