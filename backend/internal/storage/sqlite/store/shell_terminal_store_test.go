@@ -2,9 +2,11 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -64,6 +66,59 @@ func shellTerminalRecord(handleID, appRunID string) shelltermsvc.ShellTerminalRe
 		Title:      "portfolio",
 		AppRunID:   appRunID,
 		CreatedAt:  time.Now().UTC().Truncate(time.Second),
+	}
+}
+
+func TestRenameShellTerminalCDC(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "portfolio")
+	session, err := s.CreateSession(ctx, sampleRecord("portfolio"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := shellTerminalRecord("shellterm-a", "run-1")
+	rec.SessionID = session.ID
+	if err := s.InsertShellTerminal(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateShellTerminalAppTitle(ctx, rec.HandleID, "Program title"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, step := range []struct {
+		name, title string
+		wantEvents  int
+	}{
+		{"make stored title explicit", rec.Title, 1},
+		{"change explicit title", "Deploy", 1},
+		{"repeat explicit title", "Deploy", 0},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			seq, err := s.LatestSeq(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, found, err := s.UpdateShellTerminalTitle(ctx, rec.HandleID, step.title); err != nil || !found || got.Title != step.title || !got.TitleExplicit {
+				t.Fatalf("rename = %+v, found = %v, err = %v", got, found, err)
+			}
+			events, err := s.EventsAfter(ctx, seq, 2)
+			if err != nil || len(events) != step.wantEvents {
+				t.Fatalf("events = %+v, err = %v; want %d events", events, err, step.wantEvents)
+			}
+			if step.wantEvents == 0 {
+				return
+			}
+			event := events[0]
+			var payload map[string]string
+			if err := json.Unmarshal(event.Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if event.Type != cdc.EventSessionUpdated || event.SessionID != string(session.ID) || event.ProjectID != string(session.ProjectID) ||
+				payload["id"] != string(session.ID) || payload["shellTerminalHandleId"] != rec.HandleID {
+				t.Fatalf("unexpected shell update: %+v, payload = %v", event, payload)
+			}
+		})
 	}
 }
 
