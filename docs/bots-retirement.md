@@ -20,8 +20,10 @@ bot tables, but not their rows.
 
 ## Before you upgrade
 
-If you use bots, write down each bot's name, colour, objective and repos. Use
-`GET /api/v1/bots` and `GET /api/v1/bots/{botId}` on the old build.
+If you use bots, write down each bot's name, colour, objective, repos, and each
+repo's setup settings (such as `postCreate`, `preRemove`, `symlinks`, and
+default branch — including for the repo that will become the project's root
+repo). Use `GET /api/v1/bots` and `GET /api/v1/bots/{botId}` on the old build.
 
 ## After you upgrade
 
@@ -32,7 +34,10 @@ To recreate a bot as a project:
 2. Add any of the bot's repos that the project does not already include with
    `ao project repo add` or `POST /api/v1/projects/{id}/repos` (skip the
    project's own root repo, which is already represented).
-3. Set the bot's name, colour and objective with
+3. Restore any saved repo setup commands and default branches: apply the root
+   repo's setup in Project Settings (or `PUT /api/v1/projects/{id}/config`),
+   and apply each added repo's setup with `PATCH /api/v1/projects/{id}/repos/{name}`.
+4. Set the bot's name, colour and objective with
    `PATCH /api/v1/projects/{id}/identity`.
 
 ## What happens to existing bot sessions
@@ -40,6 +45,12 @@ To recreate a bot as a project:
 Bot sessions are kept as ordinary standalone workers, so no conversation is
 lost. Sessions whose folders still exist under `<data>/bots/<bot>/<session>`
 restore from there; clean-terminated workers whose folders were already removed
-cannot rebuild their checkouts and fail restore explicitly. Removing a session
-that still has a folder keeps it, because the folder holds the session's repo
-checkouts. Delete the folder yourself once you no longer need it.
+cannot rebuild their checkouts and fail restore explicitly.
+
+When you delete a retained bot session with workspace cleanup:
+
+- If its folder still holds repo checkouts or other user files, cleanup refuses
+  and the session is not deleted until you remove or empty the folder yourself.
+- If its folder holds only Orchestrator-managed files (or is empty), cleanup
+  removes the folder and deletes the session, so do not rely on the folder
+  always being kept.
