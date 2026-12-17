@@ -491,7 +491,6 @@ function NewAutomationMenu({ onCreate }: { onCreate: (template?: AutomationTempl
 					<ChevronDown aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</DropdownMenuTrigger>
-			{/* Each row keeps its icon, so the starters read as a set without a heading. */}
 			<DropdownMenuContent align="end" className="menu-keeps-icons min-w-52" data-browser-native-overlay="true">
 				<DropdownMenuItem onSelect={() => onCreate()}>
 					<Plus aria-hidden="true" className="size-icon-sm" />

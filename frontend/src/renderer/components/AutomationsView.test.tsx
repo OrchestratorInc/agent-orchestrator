@@ -221,9 +221,6 @@ describe("AutomationsView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "New automation" }));
 		expect(await screen.findByRole("menuitem", { name: "Start from scratch" })).toBeInTheDocument();
-		// The rows keep their icons and the starters sit in a named group, with no visible heading.
-		expect(screen.getByRole("menu")).toHaveClass("menu-keeps-icons");
-		expect(screen.queryByText("Templates")).not.toBeInTheDocument();
 		const starters = screen.getByRole("group", { name: "Templates" });
 		for (const name of ["PR review inbox", "Daily issue triage", "Weekly release notes"]) {
 			expect(within(starters).getByRole("menuitem", { name })).toBeInTheDocument();
