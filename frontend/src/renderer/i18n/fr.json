@@ -6998,6 +6998,7 @@
 	"settings.secrets.empty": "Aucun secret pour l'instant",
 	"settings.secrets.loadFailed": "Impossible de charger les secrets.",
 	"settings.secrets.saveFailed": "Impossible d'enregistrer le secret.",
+	"settings.secrets.stale": "Quelqu’un a modifié ou supprimé ce secret depuis que vous l’avez ouvert. Fermez cette fenêtre et rouvrez-le pour voir la dernière version.",
 	"settings.secrets.removeFailed": "Impossible de supprimer le secret.",
 	"settings.secrets.updated": "Mis à jour {{when}}",
 	"settings.secrets.modeMachineShort": "Écrit sur la machine",

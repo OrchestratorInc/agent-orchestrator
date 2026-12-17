@@ -6693,6 +6693,7 @@
 	"settings.secrets.empty": "Henüz gizli anahtar yok",
 	"settings.secrets.loadFailed": "Gizli anahtarlar yüklenemedi.",
 	"settings.secrets.saveFailed": "Gizli anahtar kaydedilemedi.",
+	"settings.secrets.stale": "Siz açtıktan sonra biri bu gizli anahtarı değiştirdi veya kaldırdı. En güncel hâlini görmek için kapatıp yeniden açın.",
 	"settings.secrets.removeFailed": "Gizli anahtar kaldırılamadı.",
 	"settings.secrets.updated": "{{when}} güncellendi",
 	"settings.secrets.modeMachineShort": "Makineye yazılır",

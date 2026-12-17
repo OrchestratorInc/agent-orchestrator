@@ -6998,6 +6998,7 @@
 	"settings.secrets.empty": "Aún no hay secretos",
 	"settings.secrets.loadFailed": "No se pudieron cargar los secretos.",
 	"settings.secrets.saveFailed": "No se pudo guardar el secreto.",
+	"settings.secrets.stale": "Alguien cambió o quitó este secreto desde que lo abriste. Ciérralo y vuelve a abrirlo para ver lo más reciente.",
 	"settings.secrets.removeFailed": "No se pudo quitar el secreto.",
 	"settings.secrets.updated": "Actualizado {{when}}",
 	"settings.secrets.modeMachineShort": "Escrito en la máquina",

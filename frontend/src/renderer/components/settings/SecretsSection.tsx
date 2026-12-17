@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { CloudCpSecret, CloudCpSecretInjection, CloudCpSecretMode, CloudCpSecretScope } from "../../lib/cloud-cp";
+import { CloudCpError } from "../../lib/cloud-cp";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -126,11 +127,13 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 		setRemoveBusy(true);
 		setRemoveError("");
 		try {
-			await client.deleteSecret(removing.orgId, removing.scope, removing.secret.name);
+			await client.deleteSecret(removing.orgId, removing.scope, removing.secret.name, removing.secret.updatedAt);
 			setRemoving((current) => current === removing ? null : current);
 			await refreshFor(removing.orgId, removing.scope);
 		} catch (caught) {
-			setRemoveError(caught instanceof Error ? caught.message : t("settings.secrets.removeFailed"));
+			if (caught instanceof CloudCpError && caught.status === 412) void refreshFor(removing.orgId, removing.scope);
+			setRemoveError(caught instanceof CloudCpError && caught.status === 412 ? t("settings.secrets.stale")
+				: caught instanceof Error ? caught.message : t("settings.secrets.removeFailed"));
 		} finally {
 			setRemoveBusy(false);
 		}
@@ -249,11 +252,13 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 		try {
 			const input = secretInput(draft);
 			if (creating) await client.createSecret(orgId, scope, { name: draft.name, value: draft.value, ...input });
-			else await client.updateSecret(orgId, scope, secret.name, input);
+			else await client.updateSecret(orgId, scope, secret.name, secret.updatedAt, input);
 			onSaved();
 			onClose();
 		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : t("settings.secrets.saveFailed"));
+			if (caught instanceof CloudCpError && caught.status === 412) onSaved();
+			setError(caught instanceof CloudCpError && caught.status === 412 ? t("settings.secrets.stale")
+				: caught instanceof Error ? caught.message : t("settings.secrets.saveFailed"));
 		} finally {
 			setBusy(false);
 		}

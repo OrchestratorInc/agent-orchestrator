@@ -6791,6 +6791,7 @@
 	"settings.secrets.empty": "아직 시크릿이 없습니다",
 	"settings.secrets.loadFailed": "시크릿을 불러오지 못했습니다.",
 	"settings.secrets.saveFailed": "시크릿을 저장하지 못했습니다.",
+	"settings.secrets.stale": "이 시크릿을 연 뒤에 누군가 변경하거나 삭제했습니다. 닫고 다시 열어 최신 내용을 확인하세요.",
 	"settings.secrets.removeFailed": "시크릿을 삭제하지 못했습니다.",
 	"settings.secrets.updated": "{{when}} 업데이트됨",
 	"settings.secrets.modeMachineShort": "머신에 기록됨",

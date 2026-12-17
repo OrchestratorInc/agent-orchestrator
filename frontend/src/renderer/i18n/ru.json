@@ -7114,6 +7114,7 @@
 	"settings.secrets.empty": "Секретов пока нет",
 	"settings.secrets.loadFailed": "Не удалось загрузить секреты.",
 	"settings.secrets.saveFailed": "Не удалось сохранить секрет.",
+	"settings.secrets.stale": "Кто-то изменил или удалил этот секрет после того, как вы его открыли. Закройте окно и откройте секрет снова, чтобы увидеть актуальную версию.",
 	"settings.secrets.removeFailed": "Не удалось удалить секрет.",
 	"settings.secrets.updated": "Обновлено {{when}}",
 	"settings.secrets.modeMachineShort": "Записан на машину",

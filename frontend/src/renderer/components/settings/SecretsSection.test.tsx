@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
-import type { CloudCpSecret } from "../../lib/cloud-cp";
+import { CloudCpError, type CloudCpSecret } from "../../lib/cloud-cp";
 import { TooltipProvider } from "../ui/tooltip";
 import { SecretsSection } from "./SecretsSection";
 import { visibleGlobalSettings } from "./settingsCatalog";
@@ -97,7 +97,8 @@ describe("SecretsSection", () => {
 		const edit = await screen.findByRole("dialog");
 		await user.click(within(edit).getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
-		expect(mocks.updateSecret.mock.calls[0][3]).not.toHaveProperty("value");
+		expect(mocks.updateSecret.mock.calls[0][3]).toBe("2026-12-01T00:00:00Z");
+		expect(mocks.updateSecret.mock.calls[0][4]).not.toHaveProperty("value");
 	});
 
 	it("drops a pending remove or edit when the organization changes", async () => {
@@ -124,13 +125,25 @@ describe("SecretsSection", () => {
 		const { switchOrg } = renderSection();
 		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
 		await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
-		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledWith("org-1", { projectId: "p1" }, "STRIPE_KEY", expect.anything()));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledWith("org-1", { projectId: "p1" }, "STRIPE_KEY", "2026-12-01T00:00:00Z", expect.anything()));
 		switchOrg("org-2");
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
 		expect(await screen.findByRole("dialog")).toBeInTheDocument();
 		await act(async () => finish(secret()));
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("removes with the revision it loaded and says so when the secret changed since", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		mocks.deleteSecret.mockRejectedValue(new CloudCpError("The secret changed.", { status: 412, code: "PRECONDITION_FAILED" }));
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Remove STRIPE_KEY" }));
+		await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(mocks.deleteSecret).toHaveBeenCalledWith("org-1", { projectId: "p1" }, "STRIPE_KEY", "2026-12-01T00:00:00Z"));
+		expect(await screen.findByText(/Someone changed or removed this secret since you opened it/)).toBeInTheDocument();
+		await waitFor(() => expect(mocks.listSecrets).toHaveBeenCalledTimes(2));
 	});
 
 	it("keeps the line breaks of a machine secret's value, such as a key file", async () => {

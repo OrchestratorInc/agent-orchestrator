@@ -332,8 +332,8 @@ export interface CloudCpClient {
 	/** Write-only secrets (offered when offering.features lists secrets): no route returns a value. */
 	listSecrets(orgId: string, scope: CloudCpSecretScope, options?: CloudCpRequestOptions): Promise<CloudCpSecretList>;
 	createSecret(orgId: string, scope: CloudCpSecretScope, body: CloudCpCreateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
-	updateSecret(orgId: string, scope: CloudCpSecretScope, name: string, body: CloudCpUpdateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
-	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, options?: CloudCpRequestOptions): Promise<void>;
+	updateSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, body: CloudCpUpdateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
+	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, options?: CloudCpRequestOptions): Promise<void>;
 	listSecretUses(orgId: string, scope: CloudCpSecretScope, name: string, options?: CloudCpRequestOptions): Promise<CloudCpSecretUseList>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
@@ -1371,10 +1371,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}${secretsPath(scope)}`, { signal: o?.signal }),
 		createSecret: (orgId, scope, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}${secretsPath(scope)}`, { body, signal: o?.signal }),
-		updateSecret: (orgId, scope, name, body, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { body, signal: o?.signal }),
-		deleteSecret: (orgId, scope, name, o) =>
-			requestVoid("DELETE", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { signal: o?.signal }),
+		updateSecret: (orgId, scope, name, revision, body, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { body, headers: { "If-Match": revision }, signal: o?.signal }),
+		deleteSecret: (orgId, scope, name, revision, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { headers: { "If-Match": revision }, signal: o?.signal }),
 		listSecretUses: (orgId, scope, name, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}/uses`, { signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>

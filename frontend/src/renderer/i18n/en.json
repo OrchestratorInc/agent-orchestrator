@@ -6771,6 +6771,7 @@
 	"settings.secrets.empty": "No secrets yet",
 	"settings.secrets.loadFailed": "Couldn't load the secrets.",
 	"settings.secrets.saveFailed": "Couldn't save the secret.",
+	"settings.secrets.stale": "Someone changed or removed this secret since you opened it. Close this and open it again to see the latest.",
 	"settings.secrets.removeFailed": "Couldn't remove the secret.",
 	"settings.secrets.updated": "Updated {{when}}",
 	"settings.secrets.modeMachineShort": "Written to the machine",

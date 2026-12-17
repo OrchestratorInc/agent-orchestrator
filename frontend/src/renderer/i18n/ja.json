@@ -6791,6 +6791,7 @@
 	"settings.secrets.empty": "シークレットはまだありません",
 	"settings.secrets.loadFailed": "シークレットを読み込めませんでした。",
 	"settings.secrets.saveFailed": "シークレットを保存できませんでした。",
+	"settings.secrets.stale": "開いた後に、誰かがこのシークレットを変更または削除しました。閉じてからもう一度開き、最新の状態を確認してください。",
 	"settings.secrets.removeFailed": "シークレットを削除できませんでした。",
 	"settings.secrets.updated": "{{when}}に更新",
 	"settings.secrets.modeMachineShort": "マシンに書き込み",

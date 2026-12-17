@@ -6773,6 +6773,7 @@
 	"settings.secrets.empty": "还没有密钥",
 	"settings.secrets.loadFailed": "无法加载密钥。",
 	"settings.secrets.saveFailed": "无法保存密钥。",
+	"settings.secrets.stale": "在你打开后，有人更改或删除了此密钥。请关闭后重新打开以查看最新内容。",
 	"settings.secrets.removeFailed": "无法移除密钥。",
 	"settings.secrets.updated": "{{when}}更新",
 	"settings.secrets.modeMachineShort": "写入机器",
