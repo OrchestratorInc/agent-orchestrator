@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { loadingDelayMs } from "../lib/loading-delay";
 
-export function useDelayedLoading(loading: boolean): boolean {
-	const [elapsed, setElapsed] = useState(loading);
+export function useDelayedLoading(loading: boolean, hasRestingLabel: boolean): boolean {
+	const [elapsed, setElapsed] = useState(loading && !hasRestingLabel);
 	useEffect(() => {
 		if (!loading) {
 			setElapsed(false);

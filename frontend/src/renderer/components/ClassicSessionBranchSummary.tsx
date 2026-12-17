@@ -164,8 +164,8 @@ export function ClassicSessionBranchSummary({
 	let action: ReactNode = null;
 	if (pending) {
 		action = (
-			<Button loading className="w-full" size="sm" type="button" variant="secondary">
-				{pendingLabel(pending.kind, t)}
+			<Button loading loadingLabel={pendingLabel(pending.kind, t)} className="w-full" size="sm" type="button" variant="secondary">
+				{plan ? primaryLabel(plan.primary, facts, openPRNumber, t) : pendingLabel(pending.kind, t)}
 			</Button>
 		);
 	} else if (plan) {

@@ -121,7 +121,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 			},
 			[ref],
 		);
-		const working = useDelayedLoading(loading === true);
+		const working = useDelayedLoading(loading === true, loadingLabel !== undefined);
 		const resolvedSize = variant === "link" ? "none" : size;
 		const classes = buttonVariants({ variant, size: resolvedSize, shape, className });
 		if (asChild) return <Slot className={cn(classes)} ref={ref} {...props}>{children}</Slot>;

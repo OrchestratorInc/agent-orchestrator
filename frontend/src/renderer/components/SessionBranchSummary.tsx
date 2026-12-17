@@ -186,8 +186,8 @@ export function SessionBranchSummary({
 	let action: ReactNode = null;
 	if (pending) {
 		action = (
-			<Button loading className="w-full" size="sm" type="button" variant="secondary">
-				{pendingLabel(pending.kind, behindBase, t)}
+			<Button loading loadingLabel={pendingLabel(pending.kind, behindBase, t)} className="w-full" size="sm" type="button" variant="secondary">
+				{plan ? primaryLabel(plan.primary, openPRNumber, behindBase, t, target) : pendingLabel(pending.kind, behindBase, t)}
 			</Button>
 		);
 	} else if (plan) {
