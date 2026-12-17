@@ -954,10 +954,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Change a project secret's rules, and its value when value is given (rotation). Organization owners and admins only. Sessions use the change from their next request. */
+        /** @description Change a project secret's rules, and its value when value is given (rotation). Organization owners and admins only. A proxy secret's change applies from the next request through the secret proxy. A machine secret is written into a session's machine when the session starts, so its change reaches only sessions started afterwards. */
         put: operations["updateProjectSecret"];
         post?: never;
-        /** @description Remove a project secret. Organization owners and admins only. The secret proxy refuses the next request that names it. */
+        /** @description Remove a project secret. Organization owners and admins only. The secret proxy refuses the next request that names it. A machine secret's value stays on the machines of sessions started before. */
         delete: operations["deleteProjectSecret"];
         options?: never;
         head?: never;
@@ -1018,10 +1018,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Change a personal secret's rules, and its value when value is given. */
+        /** @description Change a personal secret's rules, and its value when value is given. A proxy secret's change applies from the next request through the secret proxy; a machine secret's reaches only sessions started afterwards. */
         put: operations["updateMySecret"];
         post?: never;
-        /** @description Remove a personal secret; the secret proxy refuses the next request that names it. */
+        /** @description Remove a personal secret; the secret proxy refuses the next request that names it. A machine secret's value stays on the machines of sessions started before. */
         delete: operations["deleteMySecret"];
         options?: never;
         head?: never;
