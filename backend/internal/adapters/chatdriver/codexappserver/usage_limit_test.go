@@ -116,6 +116,7 @@ func TestCodexUsageLimitSparseUpdatesMergeWithinTurn(t *testing.T) {
 	}{
 		{"a sparse window update keeps the earlier window", []string{complete, `{"primary":{"usedPercent":100}}`}, firstReset},
 		{"a sparse update without a reset keeps the earlier one", []string{complete, `{"primary":{"usedPercent":100,"windowDurationMins":300}}`}, firstReset},
+		{"a changed window duration drops the earlier reset", []string{`{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1785664860},"secondary":{"usedPercent":10}}`, `{"primary":{"usedPercent":100,"windowDurationMins":10080}}`}, 0},
 		{"another saturated window waits for its reset", []string{complete, `{"secondary":{"usedPercent":100,"resetsAt":1785664920}}`}, secondReset},
 		{"a recovered window stops counting as saturated", []string{complete, `{"primary":{"usedPercent":20}}`}, 0},
 		{"a sparse update without an earlier snapshot stays unknown", []string{`{"primary":{"usedPercent":100,"resetsAt":1785664860}}`}, 0},
