@@ -15,7 +15,7 @@ function ArtifactHistoryContent() {
 	const router = useRouter();
 	// `origin` is "gallery" when opened from a card, where the live file is not open yet, and
 	// "share" from the Share page, where every version opens to compare with the published one.
-	const { sessionId, path, name, hostId, origin, published } = useLocalSearchParams<{ sessionId: string; path: string; name?: string; hostId?: string; origin?: string; published?: string }>();
+	const { sessionId, path, name, hostId, origin, published, current } = useLocalSearchParams<{ sessionId: string; path: string; name?: string; hostId?: string; origin?: string; published?: string; current?: string }>();
 	if (!sessionId || !path) return null;
 	return (
 		<ArtifactHistorySheet
@@ -26,7 +26,7 @@ function ArtifactHistoryContent() {
 			onSelect={(version, picked) => {
 				backOr(router);
 				if (origin === "share") {
-					setTimeout(() => router.push({ pathname: "/artifact-version/[sessionId]", params: { sessionId, path, version: String(picked), hostId, from: "share", ...(published ? { published } : {}) } }), AFTER_CLOSE_MS);
+					setTimeout(() => router.push({ pathname: "/artifact-version/[sessionId]", params: { sessionId, path, version: String(picked), hostId, from: "share", ...(published ? { published } : {}), ...(current ? { current } : {}) } }), AFTER_CLOSE_MS);
 					return;
 				}
 				// The current version is the live file: already open behind the sheet,

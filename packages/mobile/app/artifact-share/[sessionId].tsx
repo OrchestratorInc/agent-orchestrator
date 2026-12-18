@@ -18,7 +18,7 @@ import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords,
 import { AgentLogo } from "../../lib/AgentLogo";
 import { artifactViewKind, canShowArtifactHistory, type SessionArtifact } from "../../lib/artifacts";
 import { artifactVersionHistory } from "../../lib/artifactsBackend";
-import { artifactRestores, formatVersionTime, publishedVersionOf, shareVersionList, versionAuthor, type ArtifactVersionSummary } from "../../lib/artifactVersions";
+import { artifactRestores, currentVersionOf, formatVersionTime, publishedVersionOf, shareVersionList, versionAuthor, type ArtifactVersionSummary } from "../../lib/artifactVersions";
 import { agentName } from "../../lib/chat/useChatModelWheel";
 import { hexDigest } from "../../lib/cloud/attachments";
 import { useCloud } from "../../lib/cloud/CloudProvider";
@@ -190,9 +190,8 @@ function ArtifactShareContent() {
 		void (async () => {
 			try {
 				let next = await artifactVersionHistory(backend, sessionId, path, signal);
-				// The newest edit isn't a kept version yet: record it, so Current is the file on screen.
-				const newest = next.versions[0]?.fingerprint;
-				if (onScreenSha && newest && newest !== onScreenSha && backend.syncVersions) next = { ...next, versions: await backend.syncVersions(sessionId, path, signal) };
+				// The newest edit isn't a kept version yet, or none is: record it, so Current is the file on screen.
+				if (onScreenSha && next.versions[0]?.fingerprint !== onScreenSha && backend.syncVersions) next = { ...next, versions: await backend.syncVersions(sessionId, path, signal) };
 				if (!signal.aborted) setHistory({ path, ...next });
 			} catch {
 				if (!signal.aborted) setHistory(null);
@@ -406,9 +405,11 @@ function ArtifactShareContent() {
 	const keepsVersions = canShowArtifactHistory(artifact) || Boolean(history?.media && (viewKind === "video" || viewKind === "audio" || viewKind === "image"));
 	const versions = history?.path === path && keepsVersions ? history.versions : [];
 	const publishedVersion = publishedVersionOf(versions, link?.sha256);
-	const versionList = shareVersionList(versions, publishedVersion, SHOWN_VERSIONS);
+	// Current only once the newest kept version is the file on screen.
+	const currentVersion = currentVersionOf(versions, onScreenSha);
+	const versionList = shareVersionList(versions, publishedVersion, currentVersion, SHOWN_VERSIONS);
 	const fallbackHarness = sessions.find((session) => session.id === sessionId)?.harness;
-	const versionParams = { sessionId, path, ...(routeHostId ? { hostId: routeHostId } : {}), ...(publishedVersion !== undefined ? { published: String(publishedVersion) } : {}) };
+	const versionParams = { sessionId, path, ...(routeHostId ? { hostId: routeHostId } : {}), ...(publishedVersion !== undefined ? { published: String(publishedVersion) } : {}), ...(currentVersion !== undefined ? { current: String(currentVersion) } : {}) };
 	const openVersion = (version: number) => router.push({ pathname: "/artifact-version/[sessionId]", params: { ...versionParams, version: String(version), from: "share" } });
 	const openAllVersions = () => router.push({ pathname: "/sheets/artifact-history", params: { ...versionParams, name: artifact.name, origin: "share" } });
 	const pageFiles = snapshot?.files.length || snapshot?.skipped.length

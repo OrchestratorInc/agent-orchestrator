@@ -142,11 +142,10 @@ export type ShareVersionRow = ArtifactVersionSummary & { current: boolean; publi
  * The versions the Share page lists: the newest `shown`, the first being the
  * file's current content, and the published one even when it is older.
  */
-export function shareVersionList(versions: readonly ArtifactVersionSummary[], published: number | undefined, shown: number): { rows: ShareVersionRow[]; total: number } {
+export function shareVersionList(versions: readonly ArtifactVersionSummary[], published: number | undefined, current: number | undefined, shown: number): { rows: ShareVersionRow[]; total: number } {
 	const picked = versions.slice(0, shown);
 	const old = published !== undefined && !picked.some((version) => version.version === published) ? versions.find((version) => version.version === published) : undefined;
 	if (old) picked[picked.length - 1] = old;
-	const current = versions[0]?.version;
 	return { rows: picked.map((version) => ({ ...version, current: version.version === current, published: version.version === published })), total: versions.length };
 }
 
@@ -155,12 +154,22 @@ export function shareVersionList(versions: readonly ArtifactVersionSummary[], pu
  * version, this one, and the file's current content, each named once. Empty
  * when there is nothing else to look at.
  */
-export function versionCompareChoices(version: number, current: number, published: number | undefined): Array<{ version: number; label: string }> {
+export function versionCompareChoices(version: number, current: number | undefined, published: number | undefined): Array<{ version: number; label: string }> {
 	const choices: Array<{ version: number; label: string }> = [];
 	if (published !== undefined) choices.push({ version: published, label: "Published" });
 	if (version !== published && version !== current) choices.push({ version, label: "This version" });
-	if (current !== published) choices.push({ version: current, label: "Current" });
+	if (current !== undefined && current !== published) choices.push({ version: current, label: "Current" });
 	return choices.length > 1 ? choices : [];
+}
+
+/**
+ * The kept version that is the file on screen: the newest, once its content
+ * hash matches. A newest version that lags the file, or that has no hash on an
+ * older machine, is not called current.
+ */
+export function currentVersionOf(versions: readonly ArtifactVersionSummary[], sha256: string | undefined): number | undefined {
+	const newest = versions[0];
+	return newest?.fingerprint && sha256 && newest.fingerprint === sha256.toLowerCase() ? newest.version : undefined;
 }
 
 let restores = 0;

@@ -42,13 +42,16 @@ export default function ArtifactVersionScreen() {
 
 function ArtifactVersionContent() {
 	const glassInset = useGlassBarInset();
-	const { sessionId: rawId, path: rawPath, version: rawVersion, hostId: routeHostId, from, published: rawPublished } = useLocalSearchParams<{ sessionId: string; path?: string; version?: string; hostId?: string; from?: string; published?: string }>();
+	const { sessionId: rawId, path: rawPath, version: rawVersion, hostId: routeHostId, from, published: rawPublished, current: rawCurrent } = useLocalSearchParams<{ sessionId: string; path?: string; version?: string; hostId?: string; from?: string; published?: string; current?: string }>();
 	const sessionId = String(rawId ?? "");
 	const path = String(rawPath ?? "");
 	const version = Number(rawVersion);
 	const publishedNumber = Number(rawPublished);
 	// The version the file's share link serves, when opened from the Share page.
 	const published = Number.isInteger(publishedNumber) && publishedNumber > 0 ? publishedNumber : undefined;
+	const currentNumber = Number(rawCurrent);
+	// From Share, the kept version checked to be the file on screen; none when the newest one lags it.
+	const shareCurrent = Number.isInteger(currentNumber) && currentNumber > 0 ? currentNumber : undefined;
 	const navigation = useNavigation();
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
@@ -83,7 +86,7 @@ function ArtifactVersionContent() {
 		if (!backend || !hostMatches || !valid) return;
 		const controller = new AbortController();
 		artifactVersionHistory(backend, sessionId, path, controller.signal)
-			.then(setHistory)
+			.then((result) => { if (!controller.signal.aborted) setHistory(result); })
 			.catch((cause) => { if (!controller.signal.aborted && mediaKind) setLoadError(userFacingError(cause, "Couldn't load this version.")); });
 		return () => controller.abort();
 	}, [attempt, backend, hostMatches, mediaKind, path, sessionId, valid]);
@@ -98,7 +101,7 @@ function ArtifactVersionContent() {
 		return () => controller.abort();
 	}, [attempt, backend, hostMatches, mediaKind, path, sessionId, shown, valid]);
 
-	const current = history?.versions[0]?.version;
+	const current = from === "share" ? shareCurrent : history?.versions[0]?.version;
 	const restore = useCallback(async () => {
 		if (!backend) return;
 		setRestoring(true);
@@ -122,13 +125,29 @@ function ArtifactVersionContent() {
 	if (!valid) return <View style={styles.center}><EmptyState icon="history" title="This version can't be opened" message="Open it again from the artifact's history." /></View>;
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="This version is unavailable" message={unavailable} /></View>;
 	const summary = mediaKind ? history?.versions.find((item) => item.version === shown) : loaded?.version === shown ? loaded : undefined;
-	if (!summary && loadError) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load this version" message={loadError} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} /></View>;
+	// From Share: flip between the published version, this one, and the current file to see what changed.
+	const choices = from === "share" ? versionCompareChoices(version, current, published) : [];
+	const compare = choices.length ? (
+		<View style={styles.compare}>
+			<SegmentedControl
+				options={choices.map((choice) => ({ value: String(choice.version), label: choice.label }))}
+				value={String(shown)}
+				onChange={(next) => { haptics.select(); setRestoreError(undefined); setShown(Number(next)); }}
+				label="Version to view"
+				testID="artifact-version-compare"
+				width={width - space.lg * 2}
+			/>
+		</View>
+	) : null;
+	if (!summary && loadError) {
+		const failed = <EmptyState icon="alert-triangle" title="Couldn't load this version" message={loadError} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} />;
+		// The switcher stays, so another version is one tap away.
+		return compare ? <View style={[styles.screen, { paddingTop: glassInset }]}>{compare}<View style={styles.center}>{failed}</View></View> : <View style={styles.center}>{failed}</View>;
+	}
 	// An older machine serves the live file under a media version's label: nothing to show.
 	if (mediaKind && history && (!history.media || !backend?.savedVersionSource)) return <View style={styles.center}><EmptyState icon="history" title="This version can't be shown here" message="Update Orchestrator on that machine to see earlier versions of media files." /></View>;
 	if (!summary || !backend) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
 
-	// From Share: flip between the published version, this one, and the current file to see what changed.
-	const choices = from === "share" && current !== undefined ? versionCompareChoices(version, current, published) : [];
 	const banner = summary.version === current ? `Viewing the current file, saved ${formatVersionTime(summary.createdAt, now)}` : `Viewing the version from ${formatVersionTime(summary.createdAt, now) || `version ${summary.version}`}`;
 	const text = mediaKind ? undefined : loaded;
 	const markdown = viewKind === "markdown";
@@ -142,18 +161,7 @@ function ArtifactVersionContent() {
 			<View style={styles.banner}>
 				<Text style={styles.bannerText}>{banner}</Text>
 			</View>
-			{choices.length ? (
-				<View style={styles.compare}>
-					<SegmentedControl
-						options={choices.map((choice) => ({ value: String(choice.version), label: choice.label }))}
-						value={String(shown)}
-						onChange={(next) => { haptics.select(); setRestoreError(undefined); setShown(Number(next)); }}
-						label="Version to view"
-						testID="artifact-version-compare"
-						width={width - space.lg * 2}
-					/>
-				</View>
-			) : null}
+			{compare}
 			{text?.truncated || visibleText?.truncated ? (
 				<View style={styles.truncated}><Text style={styles.truncatedText}>Showing the start of this version. Restoring it writes the whole file.</Text></View>
 			) : null}

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BASE_PAGE_CSS, formatVersionTime, parseVersion, parseVersionHistory, parseVersionSummaries, publishedVersionOf, restoredNote, shareVersionList, versionAuthor, versionCompareChoices, versionPageHtml, type ArtifactVersionSummary } from "./artifactVersions";
+import { BASE_PAGE_CSS, currentVersionOf, formatVersionTime, parseVersion, parseVersionHistory, parseVersionSummaries, publishedVersionOf, restoredNote, shareVersionList, versionAuthor, versionCompareChoices, versionPageHtml, type ArtifactVersionSummary } from "./artifactVersions";
 
 describe("parseVersionSummaries", () => {
 	it("keeps well-formed versions in the daemon's order", () => {
@@ -127,17 +127,21 @@ describe("shareVersionList", () => {
 	const versions = [summary(9), summary(8), summary(7), summary(6), summary(5), summary(4)];
 
 	it("lists the newest few, the first current, and says how many there are", () => {
-		const { rows, total } = shareVersionList(versions, 8, 4);
+		const { rows, total } = shareVersionList(versions, 8, 9, 4);
 		expect(rows.map((row) => [row.version, row.current, row.published])).toEqual([[9, true, false], [8, false, true], [7, false, false], [6, false, false]]);
 		expect(total).toBe(6);
 	});
 
 	it("keeps the published version in reach when it is older than those", () => {
-		expect(shareVersionList(versions, 4, 4).rows.map((row) => row.version)).toEqual([9, 8, 7, 4]);
+		expect(shareVersionList(versions, 4, 9, 4).rows.map((row) => row.version)).toEqual([9, 8, 7, 4]);
 	});
 
 	it("marks one version both current and published while the link is up to date", () => {
-		expect(shareVersionList(versions, 9, 4).rows[0]).toMatchObject({ version: 9, current: true, published: true });
+		expect(shareVersionList(versions, 9, 9, 4).rows[0]).toMatchObject({ version: 9, current: true, published: true });
+	});
+
+	it("calls no version current when the newest one isn't the file on screen", () => {
+		expect(shareVersionList(versions, 8, undefined, 4).rows.some((row) => row.current)).toBe(false);
 	});
 });
 
@@ -155,5 +159,23 @@ describe("versionCompareChoices", () => {
 	it("compares with the current file alone when the published version isn't kept", () => {
 		expect(versionCompareChoices(7, 9, undefined)).toEqual([{ version: 7, label: "This version" }, { version: 9, label: "Current" }]);
 		expect(versionCompareChoices(9, 9, undefined)).toEqual([]);
+	});
+
+	it("leaves out Current when the file on screen isn't a kept version", () => {
+		expect(versionCompareChoices(7, undefined, 8)).toEqual([{ version: 8, label: "Published" }, { version: 7, label: "This version" }]);
+		expect(versionCompareChoices(8, undefined, 8)).toEqual([]);
+	});
+});
+
+describe("currentVersionOf", () => {
+	it("is the newest version once its hash is the file's", () => {
+		expect(currentVersionOf([summary(9, "abc"), summary(8, "def")], "ABC")).toBe(9);
+	});
+
+	it("is unknown when the newest version lags the file or has no hash", () => {
+		expect(currentVersionOf([summary(9, "abc")], "def")).toBeUndefined();
+		expect(currentVersionOf([summary(9)], "abc")).toBeUndefined();
+		expect(currentVersionOf([summary(9, "abc")], undefined)).toBeUndefined();
+		expect(currentVersionOf([], "abc")).toBeUndefined();
 	});
 });
