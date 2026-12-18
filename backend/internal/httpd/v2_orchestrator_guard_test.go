@@ -20,7 +20,7 @@ func v2GuardedRouter(mode domain.OrchestratorMode, kinds map[string]domain.Sessi
 	r.Use(caller.Middleware)
 	guard := &v2OrchestratorGuard{
 		routes: r,
-		mode:   func(context.Context) domain.OrchestratorMode { return mode },
+		mode:   func(context.Context) (domain.OrchestratorMode, error) { return mode, nil },
 		orchestrator: func(_ context.Context, id domain.SessionID) (bool, error) {
 			return kinds[string(id)] == domain.KindOrchestrator, nil
 		},
@@ -139,7 +139,7 @@ func TestOrchestratorSessionCheckFailsClosed(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Use(caller.Middleware)
-	guard := &v2OrchestratorGuard{routes: r, mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 }, orchestrator: check}
+	guard := &v2OrchestratorGuard{routes: r, mode: func(context.Context) (domain.OrchestratorMode, error) { return domain.OrchestratorModeV2, nil }, orchestrator: check}
 	r.Use(guard.middleware)
 	r.Get("/api/v1/automations", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/automations", nil)
@@ -148,5 +148,27 @@ func TestOrchestratorSessionCheckFailsClosed(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
 		t.Error("an automation request went through when the caller could not be read")
+	}
+}
+
+func TestV2OrchestratorGuardFailsClosedWhenTheModeCannotBeRead(t *testing.T) {
+	r := chi.NewRouter()
+	r.Use(caller.Middleware)
+	guard := &v2OrchestratorGuard{
+		routes:       r,
+		mode:         func(context.Context) (domain.OrchestratorMode, error) { return "", errors.New("settings unavailable") },
+		orchestrator: func(context.Context, domain.SessionID) (bool, error) { return true, nil },
+	}
+	r.Use(guard.middleware)
+	r.Get("/api/v1/automations", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	r.Get("/api/v1/sessions", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	for path, want := range map[string]bool{"/api/v1/automations": false, "/api/v1/sessions": true} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set(caller.Header, "orch-1")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if (rec.Code == http.StatusOK) != want {
+			t.Errorf("%s with an unreadable mode = %d, want allowed %v", path, rec.Code, want)
+		}
 	}
 }

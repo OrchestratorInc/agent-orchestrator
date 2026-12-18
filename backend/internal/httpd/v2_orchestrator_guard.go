@@ -23,7 +23,8 @@ const automationRoutes = "/api/v1/automations"
 // workers, standalone sessions and the user keep automations.
 type v2OrchestratorGuard struct {
 	routes chi.Routes
-	mode   func(context.Context) domain.OrchestratorMode
+	// mode reads the saved orchestrator mode; a read error refuses the request rather than reading as V1.
+	mode func(context.Context) (domain.OrchestratorMode, error)
 	// orchestrator reports whether a session is an orchestrator; an unknown session is not one.
 	orchestrator func(context.Context, domain.SessionID) (bool, error)
 }
@@ -40,7 +41,13 @@ func (g *v2OrchestratorGuard) middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if g.mode(r.Context()).WithDefault() != domain.OrchestratorModeV2 {
+		mode, err := g.mode(r.Context())
+		if err != nil {
+			// Fail closed: the saved mode may be V2.
+			envelope.WriteError(w, r, err)
+			return
+		}
+		if mode.WithDefault() != domain.OrchestratorModeV2 {
 			next.ServeHTTP(w, r)
 			return
 		}
