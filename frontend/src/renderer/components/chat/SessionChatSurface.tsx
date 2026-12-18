@@ -518,6 +518,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [currentHarness, providerSwitchMarker, snapshot?.settings.approvalMode]);
 	// The modes follow the shown switch, so a sent one keeps its starting mode until the chat catches up.
 	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
+	// A V2 orchestrator always runs with permissions bypassed, when its agent can run so;
+	// until the agent's modes are known it is taken to (nearly every agent can).
+	const fixedPermissionsCandidate = orchestratorMode === "v2" && session.kind === "orchestrator" && !session.cloud;
+	const orchestratorAgentModes = useChatPermissionModes(hostId, fixedPermissionsCandidate ? currentHarness : undefined);
+	const orchestratorModesKnown = currentHarness ? orchestratorAgentModes?.modes.get(currentHarness) : undefined;
+	const permissionsFixed = fixedPermissionsCandidate && (!orchestratorModesKnown || orchestratorModesKnown.includes("bypass-permissions"));
 	const pendingPermissionModes = displayedSwitch ? permissionModes?.modes.get(displayedSwitch.harness) : undefined;
 	// Why the picked agent has no modes, once its Chat check has failed.
 	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
@@ -1057,6 +1063,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				hideComposer={hideComposer}
 				sessionRole={session.kind}
 				orchestratorV2={orchestratorMode === "v2"}
+				permissionsFixed={permissionsFixed}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
 				reviewerTerminal={reviewerTerminal}

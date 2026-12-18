@@ -486,6 +486,8 @@ export interface ChatWorkspaceProps {
 	sessionRole?: SessionKind;
 	/** The app is in Orchestrator V2, so an orchestrator chat shows only the user's own turns. */
 	orchestratorV2?: boolean;
+	/** The chat always runs in one permission mode (a V2 orchestrator whose agent can run bypassed): no permission control. */
+	permissionsFixed?: boolean;
 	/** The turns AO opened, read before a view dropped their opening messages; read from the snapshot when not given. */
 	wakeTurnIds?: ReadonlySet<string>;
 	/** Host-specific proxy origin for images and staged attachments. */
@@ -967,6 +969,7 @@ function ChatWorkspaceContent({
 	sessionTitle,
 	sessionRole = "worker",
 	orchestratorV2 = false,
+	permissionsFixed = false,
 	wakeTurnIds,
 	assetBaseUrl,
 	assetSessionId,
@@ -1171,8 +1174,6 @@ function ChatWorkspaceContent({
 	const retryableTurns = useMemo(() => retryableFailedTurns(snapshot, retrySourceTurnIds(snapshot)), [snapshot]);
 	// The open artifact's unsent comments, which go along with the next message.
 	const artifactComments = useFocusedArtifactComments(snapshot.sessionId);
-	// A V2 orchestrator always runs with permissions bypassed, so it offers no picker.
-	const permissionsFixed = Boolean(orchestratorV2 && sessionRole === "orchestrator" && !session?.cloud);
 	const chatLogin = useChatLogin({
 		snapshot,
 		retryable: retryableTurns,

@@ -1112,6 +1112,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 			cfg.Permissions = fixedPermissions
 			conversation.Settings.ApprovalMode = fixedPermissions
+			if overridesFixedPermissions(conversation.Settings.OpenCodeMode, fixedPermissions) {
+				conversation.Settings.OpenCodeMode = ""
+			}
 			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
 				return nil, errors.Errorf("record fixed orchestrator permissions: %w", err)
 			}
@@ -1278,7 +1281,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// No native history exists to import; continue as a fresh start.
 		cfg.ProviderConversationID = ""
 	}
-	if !liveReconnect && isOpenCodeHarness(cfg.Harness) && conversation.Settings.OpenCodeMode != "" {
+	if !liveReconnect && isOpenCodeHarness(cfg.Harness) && conversation.Settings.OpenCodeMode != "" &&
+		!(permissionsFixed && overridesFixedPermissions(conversation.Settings.OpenCodeMode, fixedPermissions)) {
 		if err := restoreOpenCodeMode(ctx, conv, conversation.Settings.OpenCodeMode); err != nil {
 			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
 			return nil, err
@@ -4042,6 +4046,14 @@ func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
 	default:
 		return "", "", false
 	}
+}
+
+// overridesFixedPermissions reports a saved OpenCode mode that is an approval
+// tier other than the fixed one; restoring it would undo the fixed mode. Other
+// OpenCode agents (plan, build, custom ones) are not approval tiers and stay.
+func overridesFixedPermissions(openCodeMode string, fixed ports.PermissionMode) bool {
+	tier, _, ok := openCodeApprovalTier(openCodeMode)
+	return ok && tier != fixed
 }
 
 func openCodeApprovalTier(value string) (domain.PermissionMode, string, bool) {
