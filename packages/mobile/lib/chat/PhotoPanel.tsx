@@ -1,0 +1,196 @@
+import { Image } from "expo-image";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, { useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
+import { AppSymbol } from "../AppSymbol";
+import { haptics } from "../haptics";
+import { fontScaleCap, iconSize, onCamera, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import type { AttachPanelRequest } from "./attachPanelStore";
+import { photoGridCell, PHOTO_GRID_COLUMNS, PHOTO_GRID_GAP } from "./photoGridLayout";
+import { readLibraryPhoto, recentPhotos } from "./photoLibrary";
+import type { LibraryPhoto } from "./photoLibrary.types";
+import { PanelStill, useAttachPanel } from "./useAttachPanel";
+
+export const PHOTO_READ_FAILED = "Couldn't read that photo. Try again.";
+/** How long a photo may take to read before the panel says it is working on it. */
+const READING_SHOWN_AFTER_MS = 250;
+const DISC_SIZE = touchTarget;
+
+/**
+ * The app's own recent photos, as ChatGPT draws them: the library's newest
+ * photos in a grid of three, filling a rounded panel over the page it was
+ * opened from, with Close and All Photos along its foot. One tap attaches a
+ * photo with no review step: it fills the panel and flies down into its tile
+ * in the composer, where it can be removed. All Photos closes the panel for
+ * the system picker, which can pick several at once.
+ *
+ * It opens, closes and is dragged away as the camera is (see
+ * ./useAttachPanel): dragged down from the top of the grid, it follows the
+ * finger. iOS only (see ./pickPhotos).
+ */
+export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
+	const scrollOffset = useSharedValue(0);
+	const panel = useAttachPanel(request, { scrollOffset });
+	const { frame, closing, close, finish, hold, letGo, land } = panel;
+	const [photos, setPhotos] = useState<LibraryPhoto[] | null>(null);
+	const next = useRef<string | null>(null);
+	const loading = useRef(false);
+	const [reading, setReading] = useState(false);
+	const cell = photoGridCell(frame.width);
+
+	const load = useCallback(async (after: string | null) => {
+		if (loading.current) return;
+		loading.current = true;
+		try {
+			const page = await recentPhotos(after);
+			next.current = page.next;
+			setPhotos((shown) => (after && shown ? [...shown, ...page.photos] : page.photos));
+		} catch {
+			next.current = null;
+			setPhotos((shown) => shown ?? []);
+		} finally {
+			loading.current = false;
+		}
+	}, []);
+	useEffect(() => {
+		void load(null);
+	}, [load]);
+	const loadMore = () => {
+		if (next.current) void load(next.current);
+	};
+
+	const choose = async (photo: LibraryPhoto) => {
+		if (!hold(photo.uri)) return;
+		haptics.tap();
+		const working = setTimeout(() => setReading(true), READING_SHOWN_AFTER_MS);
+		try {
+			const read = await readLibraryPhoto(photo, { base64: request.base64 });
+			clearTimeout(working);
+			setReading(false);
+			void land(read);
+		} catch {
+			clearTimeout(working);
+			setReading(false);
+			letGo(() => request.reject(new Error(PHOTO_READ_FAILED)));
+		}
+	};
+	const browse = () => {
+		if (!closing.value) void finish(() => request.browse());
+	};
+
+	const onScroll = useAnimatedScrollHandler({
+		onScroll: (event) => {
+			scrollOffset.value = event.contentOffset.y;
+		},
+	});
+	// The grid scrolls as the panel is dragged: from its top, the panel follows.
+	const scroll = Gesture.Native();
+
+	return (
+		<View style={StyleSheet.absoluteFill} onLayout={panel.onLayout} accessibilityViewIsModal onAccessibilityEscape={close}>
+			{/* The page above stays in view; a tap on it closes the panel, as on a sheet. */}
+			<Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} testID="photo-panel-outside" />
+			<Animated.View style={[styles.panel, panel.panelStyle]} testID="photo-panel">
+				<Animated.View style={[styles.content, { width: frame.width, height: frame.height, borderRadius: frame.corner }, panel.contentStyle]}>
+					<GestureDetector gesture={Gesture.Simultaneous(panel.drag, scroll)}>
+						<Animated.FlatList
+							data={photos ?? []}
+							keyExtractor={(photo: LibraryPhoto) => photo.id}
+							numColumns={PHOTO_GRID_COLUMNS}
+							columnWrapperStyle={styles.row}
+							contentContainerStyle={[styles.grid, { paddingBottom: DISC_SIZE + space.xxl * 2 }]}
+							getItemLayout={(_data: ArrayLike<LibraryPhoto> | null | undefined, index: number) => ({ length: cell + PHOTO_GRID_GAP, offset: (cell + PHOTO_GRID_GAP) * Math.floor(index / PHOTO_GRID_COLUMNS), index })}
+							renderItem={({ item, index }: { item: LibraryPhoto; index: number }) => (
+								<Pressable
+									accessibilityRole="button"
+									accessibilityLabel={`Photo ${index + 1}`}
+									onPress={() => void choose(item)}
+									style={({ pressed }) => [{ width: cell, height: cell }, pressed && styles.pressed]}
+									testID={`photo-panel-photo-${item.id}`}
+								>
+									<Image source={{ uri: item.uri }} contentFit="cover" recyclingKey={item.id} transition={0} style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />
+								</Pressable>
+							)}
+							onEndReached={loadMore}
+							onEndReachedThreshold={1}
+							onScroll={onScroll}
+							scrollEventThrottle={16}
+							// Pulled down at its top, the grid stays put and the panel moves.
+							bounces={false}
+							showsVerticalScrollIndicator={false}
+							initialNumToRender={PHOTO_GRID_COLUMNS * 8}
+							windowSize={7}
+							testID="photo-panel-grid"
+						/>
+					</GestureDetector>
+					{photos?.length === 0 ? (
+						<View style={styles.empty} pointerEvents="none">
+							<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.emptyText}>No photos to show</Text>
+						</View>
+					) : null}
+					<Animated.View style={[styles.controls, panel.controlsStyle]} pointerEvents="box-none">
+						<Pressable accessibilityRole="button" accessibilityLabel="Close photos" onPress={close} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="photo-panel-close">
+							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
+						</Pressable>
+						<Pressable accessibilityRole="button" accessibilityLabel="All Photos" onPress={browse} hitSlop={space.xs} style={({ pressed }) => [styles.pill, pressed && styles.pressed]} testID="photo-panel-all">
+							<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.pillText}>All Photos</Text>
+						</Pressable>
+					</Animated.View>
+				</Animated.View>
+				<PanelStill panel={panel} />
+				{reading ? (
+					<View style={styles.reading} pointerEvents="none">
+						<ActivityIndicator color={onCamera.controlMark} accessibilityLabel="Reading photo" />
+					</View>
+				) : null}
+			</Animated.View>
+		</View>
+	);
+}
+
+const styles = StyleSheet.create({
+	panel: {
+		position: "absolute",
+		overflow: "hidden",
+		borderCurve: "continuous",
+	},
+	content: {
+		position: "absolute",
+		overflow: "hidden",
+		borderCurve: "continuous",
+		backgroundColor: onCamera.backdrop,
+	},
+	grid: { gap: PHOTO_GRID_GAP },
+	row: { gap: PHOTO_GRID_GAP },
+	empty: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", padding: space.xl },
+	emptyText: { ...type.body, color: onCamera.controlMark, opacity: stateOpacity.pressed },
+	controls: {
+		position: "absolute",
+		left: space.xl,
+		right: space.xl,
+		bottom: space.xxl,
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+	},
+	disc: {
+		width: DISC_SIZE,
+		height: DISC_SIZE,
+		borderRadius: radius.pill,
+		alignItems: "center",
+		justifyContent: "center",
+		backgroundColor: onCamera.control,
+	},
+	pill: {
+		height: DISC_SIZE,
+		paddingHorizontal: space.lg,
+		borderRadius: radius.pill,
+		alignItems: "center",
+		justifyContent: "center",
+		backgroundColor: onCamera.control,
+	},
+	pillText: { ...type.headline, color: onCamera.controlMark },
+	pressed: { opacity: stateOpacity.pressed },
+	reading: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
+});
