@@ -64,6 +64,7 @@ vi.mock("./ui", async () => {
 });
 
 import SessionArtifactsScreen from "../app/artifacts/[sessionId]";
+import { MachineOfflineState } from "./MachineOfflineState";
 
 let screen: ReactTestRenderer;
 const nodes = (name: string) => screen.root.findAll((node) => (node.type as unknown) === name);
@@ -127,6 +128,17 @@ describe("session artifacts while the connection is away", () => {
 		expect(buttons.map((button) => button.props.title)).toEqual(["Scan new code"]);
 		act(() => buttons[0]!.props.onPress());
 		expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/pair", params: { repairHostId: "host-1" } });
+	});
+
+	// Screens that gate on a closed connection (project, device) reach the
+	// offline state for a refusal too; its Retry would resend the rejected
+	// credential toward the lockout.
+	it("shows the refusal, not Retry, when the offline state's machine rejected this phone", async () => {
+		fixtures.error = "Your machine rejected this phone's password.";
+		fixtures.errorStatus = 401;
+		await act(async () => { screen = create(<MachineOfflineState message="This project loads once the app reconnects." />); });
+		expect(titles()).toEqual(["Your machine rejected this phone"]);
+		expect([nodes("EmptyState")[0]!.props.action].flat().map((button) => button.props.title)).toEqual(["Scan new code"]);
 	});
 
 	it("says the machine is pausing this phone under the lockout, with nothing to press", async () => {
