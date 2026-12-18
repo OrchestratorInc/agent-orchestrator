@@ -277,13 +277,16 @@ describe("refreshRemoteConversation", () => {
 		});
 	});
 
-	it("keeps an answered approval closed when a read from before the answer lands last", async () => {
+	it.each([
+		["accepted", { error: undefined }],
+		["already answered", { error: { code: "CHAT_REQUEST_NOT_PENDING" } }],
+	])("keeps an approval closed when a read from before the answer (%s) lands last", async (_, reply) => {
 		const approval = { id: "ap", turnId: "t2", sequence: 7, revision: 1, activityKind: "approval", status: "pending", requestId: "acp:1", summary: "rm -rf build", createdAt: "" };
 		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [page([turn("t2", "running")], [message("m2", "t2", 4), approval as ConversationItem])], pageParams: [undefined] });
 		const tailWith = (row: object) => wire({ afterSequence: 3, oldestSequence: 4, latestSequence: 7, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)], activities: [row] });
 		let answerStale!: (value: unknown) => void;
 		getMock.mockReturnValueOnce(new Promise((resolve) => { answerStale = resolve; })).mockResolvedValue(tailWith({ ...approval, revision: 2, status: "resolved", detail: { decision: "allow-once" } }));
-		postMock.mockResolvedValue({ error: undefined });
+		postMock.mockResolvedValue(reply);
 		const stale = refreshRemoteConversation(client, "s1", "box");
 		const { result } = renderHook(() => useConversationCommands("s1", "box"), {
 			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),

@@ -1683,7 +1683,7 @@ export function useConversationCommands(
 				},
 			);
 			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
-			if (!error) settleAnsweredRequest(queryClient, key, answered, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
@@ -1710,7 +1710,7 @@ export function useConversationCommands(
 				},
 			);
 			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
-			if (!error) settleAnsweredRequest(queryClient, key, answered, () => ({ inputResponse: { action: input.action, content: input.content } }));
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, () => ({ inputResponse: { action: input.action, content: input.content } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
