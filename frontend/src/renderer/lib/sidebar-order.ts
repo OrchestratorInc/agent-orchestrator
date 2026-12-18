@@ -161,6 +161,27 @@ export function readyFirstTree<T extends { session: WorkspaceSession; depth: num
 	return out;
 }
 
+/** A tree row, with how many rows under it it holds. */
+export type FramedRow = { session: WorkspaceSession; depth: number; holds: number };
+
+/**
+ * A tree's rows (depth-first, each with its depth) with every top-level row
+ * that holds rows under it framed together with them, so a blocker and the
+ * sessions waiting on it read as one block; other rows stay on their own.
+ */
+export function blockerFrames(rows: ReadonlyArray<{ session: WorkspaceSession; depth: number }>): Array<FramedRow | { frame: FramedRow[] }> {
+	const framed = rows.map((row, i): FramedRow => {
+		let end = i + 1;
+		while (end < rows.length && rows[end].depth > row.depth) end++;
+		return { session: row.session, depth: row.depth, holds: end - i - 1 };
+	});
+	const out: Array<FramedRow | { frame: FramedRow[] }> = [];
+	for (let i = 0; i < framed.length; i += framed[i].holds + 1) {
+		out.push(framed[i].holds > 0 ? { frame: framed.slice(i, i + framed[i].holds + 1) } : framed[i]);
+	}
+	return out;
+}
+
 export type SidebarNavSession = {
 	sessionId: string;
 	projectId: string;

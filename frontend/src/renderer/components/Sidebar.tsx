@@ -29,6 +29,7 @@ import {
 	Columns2,
 	Copy,
 	GitFork,
+	Hourglass,
 	LayoutGrid,
 	Layers,
 	List,
@@ -188,7 +189,7 @@ import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
-import { applyOrder, isPinnedWorker, pinnedFirst, readyFirstTree, splitGroupOrder } from "../lib/sidebar-order";
+import { applyOrder, blockerFrames, isPinnedWorker, pinnedFirst, readyFirstTree, splitGroupOrder, type FramedRow } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -3194,6 +3195,7 @@ function SessionReorderList({
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: (sessionId: string) => void;
 }) {
+	const { t } = useTranslation();
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
 	const listRef = useRef<HTMLUListElement | null>(null);
@@ -3248,21 +3250,39 @@ function SessionReorderList({
 	}, [endListDrag]);
 
 	if (depths) {
+		// A blocker and the sessions waiting on it share one frame, with a line
+		// saying how many it holds above them (and under any blocker deeper in
+		// the chain); sessions nothing waits on stay outside any frame.
+		const titles = new Map(sessions.map((session) => [session.id, session.title]));
+		const blockedBy = (session: WorkspaceSession) => {
+			const names = (session.blockedBy ?? []).map((link) => (link.number > 0 ? `#${link.number}` : titles.get(link.session ?? "") ?? link.session)).filter(Boolean);
+			return names.length > 0 ? t("shell.blockedBy", { blockers: names.join(", ") }) : undefined;
+		};
+		const rows = ({ session, depth, holds }: FramedRow) => [
+			<SessionRow
+				key={session.id}
+				session={session}
+				active={activeSessionId === session.id}
+				cloud={cloudBadge && Boolean(session.cloud)}
+				indented={indented}
+				tree={tree}
+				depth={depth}
+				blockedBy={blockedBy(session)}
+				onKilled={onKilled}
+				onOpen={() => onOpen(session.id)}
+			/>,
+			holds > 0 ? <BlockerHeading count={holds} depth={depth + 1} indented={indented} key={`${session.id}:holds`} /> : null,
+		];
 		return (
 			<SidebarMenuSub className={className} data-testid={testId}>
-				{sessions.map((session) => (
-					<SessionRow
-						key={session.id}
-						session={session}
-						active={activeSessionId === session.id}
-						cloud={cloudBadge && Boolean(session.cloud)}
-						indented={indented}
-						tree={tree}
-						depth={depths.get(session.id)}
-						onKilled={onKilled}
-						onOpen={() => onOpen(session.id)}
-					/>
-				))}
+				{blockerFrames(sessions.map((session) => ({ session, depth: depths.get(session.id) ?? 0 }))).map((item) =>
+					"frame" in item ? (
+						<li className="sidebar-blocker-group my-1 first:mt-0 last:mb-0" data-testid="sidebar-blocker-group" key={`frame:${item.frame[0].session.id}`}>
+							<span aria-hidden="true" className="sidebar-blocker-frame rounded-lg border border-status-in-review/30 bg-status-in-review/8" />
+							<ul className={cn("relative flex flex-col gap-px py-0.5", tree ? "pr-0.5" : "px-0.5")}>{item.frame.flatMap(rows)}</ul>
+						</li>
+					) : rows(item),
+				)}
 			</SidebarMenuSub>
 		);
 	}
@@ -3309,6 +3329,21 @@ type SessionDragHandle = {
 	setActivatorNodeRef: SortableRow["setActivatorNodeRef"];
 };
 
+/** The line under a blocker in the tree: "Blocking 2 sessions", then a hairline. */
+function BlockerHeading({ count, depth, indented }: { count: number; depth: number; indented: boolean }) {
+	const { t } = useTranslation();
+	return (
+		<li
+			className="sidebar-blocker-heading flex h-5 items-center gap-2 pr-2 text-caption text-muted-foreground"
+			data-testid="sidebar-blocker-heading"
+			style={{ "--session-depth": depth, "--session-indent": indented ? "0.125rem" : "0px" } as CSSProperties}
+		>
+			<span className="shrink-0">{t("shell.blockingSessions", { count })}</span>
+			<span aria-hidden="true" className="h-px min-w-0 flex-1 bg-border" />
+		</li>
+	);
+}
+
 // One worker-session row. Reads as a link by default; double-click/double-tap
 // on the name or F2 flips the label into an inline input (Enter/blur saves,
 // Escape cancels) that persists through the daemon rename endpoint.
@@ -3326,6 +3361,7 @@ const SessionRow = memo(function SessionRow({
 	onOpen,
 	dragHandle,
 	stack,
+	blockedBy,
 }: {
 	session: WorkspaceSession;
 	active: boolean;
@@ -3345,6 +3381,8 @@ const SessionRow = memo(function SessionRow({
 	/** Present only for rows inside a reorderable project list. */
 	dragHandle?: SessionDragHandle;
 	stack?: SidebarStackPlacement;
+	/** In the tree: what the session waits on ("Blocked by #12"), shown as a mark with that tooltip. */
+	blockedBy?: string;
 }) {
 	const { t } = useTranslation();
 	const stackLabel = stack?.base ? t("shell.stackBase") : stack?.onNumber ? t("shell.stackedOn", { number: stack.onNumber }) : undefined;
@@ -3550,6 +3588,7 @@ const SessionRow = memo(function SessionRow({
 					aria-current={active ? "page" : undefined}
 					data-testid={session.hostId ? "remote-session-row" : undefined}
 					aria-keyshortcuts="F2"
+					aria-description={blockedBy}
 					data-telemetry-id="sidebar.session_row"
 					aria-label={t("shell.openSession", { title: [session.title, stackLabel, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 					className={cn(
@@ -3638,6 +3677,7 @@ const SessionRow = memo(function SessionRow({
 							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
 						</span>
 						{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-icon-xs" /></span> : null}
+						{blockedBy ? <span className="flex shrink-0 text-muted-foreground" data-testid="sidebar-blocked-by" title={blockedBy}><Hourglass aria-hidden="true" className="size-icon-xs" /></span> : null}
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 						{cloud ? <CloudMark /> : null}
 					</span>

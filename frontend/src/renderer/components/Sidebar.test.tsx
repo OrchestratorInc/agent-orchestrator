@@ -5942,6 +5942,37 @@ describe("Sidebar pins in their home group", () => {
 		expect(useViewPreferencesStore.getState().sessionTree).toBe(false);
 	});
 
+	// Indentation alone did not say which way a block runs, so a blocker and
+	// everything waiting on it share a frame headed "Blocking N sessions", a
+	// blocker deeper in the chain says how many it holds too, and each blocked
+	// row's mark says what it waits on. Sessions nothing waits on stay outside.
+	it("frames a blocker with the sessions waiting on it and says how many it holds", () => {
+		act(() => useViewPreferencesStore.getState().setSessionTree(true));
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-a", title: "blocker", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-b", title: "waits on blocker", blockedBy: [{ number: 0, url: "", session: "proj-1-a" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+					{ ...session, id: "proj-1-c", title: "waits on the waiter", blockedBy: [{ number: 12, url: "https://github.com/o/r/pull/12", session: "proj-1-b" }], createdAt: "2026-06-03T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
+					{ ...session, id: "proj-1-d", title: "on its own", createdAt: "2026-06-04T00:00:00Z", updatedAt: "2026-06-04T00:00:00Z" },
+				],
+			}],
+		});
+		const frame = screen.getByTestId("sidebar-blocker-group");
+		expect(within(frame).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label")))
+			.toEqual(["Open blocker", "Open waits on blocker", "Open waits on the waiter"]);
+		expect(within(frame).getAllByTestId("sidebar-blocker-heading").map((heading) => heading.textContent))
+			.toEqual(["Blocking 2 sessions", "Blocking 1 session"]);
+		expect(screen.getByRole("button", { name: "Open on its own" }).closest("[data-testid='sidebar-blocker-group']")).toBeNull();
+
+		const waiter = screen.getByRole("button", { name: "Open waits on blocker" });
+		expect(waiter).toHaveAttribute("aria-description", "Blocked by blocker");
+		expect(within(waiter.closest("li")!).getByTestId("sidebar-blocked-by")).toHaveAttribute("title", "Blocked by blocker");
+		expect(screen.getByRole("button", { name: "Open waits on the waiter" })).toHaveAttribute("aria-description", "Blocked by #12");
+		expect(screen.getByRole("button", { name: "Open blocker" })).not.toHaveAttribute("aria-description");
+	});
+
 	// A person's review is next on a Ready to merge session, so the tree lifts
 	// it: first among its siblings, and its whole tree above trees without one.
 	// Pins still lead, and keyboard navigation and the numbered shortcuts walk

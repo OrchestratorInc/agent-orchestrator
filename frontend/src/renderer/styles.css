@@ -2549,6 +2549,38 @@ li.sidebar-tree-item[data-session-depth] {
 	padding-left: calc(var(--tree-indent) + var(--session-depth) * 12px);
 }
 
+/* A blocker and the sessions waiting on it, framed together in the session
+   tree. In a project's list the frame starts where the rail's arms end, so
+   each row's arm runs into it. */
+.sidebar-blocker-group {
+	position: relative;
+}
+
+.sidebar-blocker-frame {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.sidebar-tree .sidebar-blocker-frame {
+	left: calc(var(--tree-x) + var(--tree-arm));
+}
+
+/* "Blocking N sessions" starts where the rows it heads start their status
+   dot. */
+.sidebar-blocker-heading {
+	padding-left: calc(var(--session-indent, 0px) + var(--session-depth) * 12px + 6px);
+}
+
+.sidebar-tree .sidebar-blocker-heading {
+	padding-left: calc(var(--tree-indent) + var(--session-depth) * 12px + 2px);
+}
+
+/* A frame that ends the list keeps its last row 2px (its inset) higher. */
+.sidebar-tree:not([data-tree-more]):has([data-slot="sidebar-menu-sub"] > .sidebar-blocker-group:last-child) {
+	--tree-tail: calc(var(--spacing) * 5.5);
+}
+
 /* An archived session the tree shows for the live sessions it started. */
 li[data-session-archived] {
 	opacity: 0.6;
@@ -2600,11 +2632,13 @@ li[data-session-archived] {
 /* The last child (Show more when the list is capped): the spine turns into its
    arm through one rounded elbow and stops there. */
 .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::before,
+.sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-blocker-group:last-child > ul > .sidebar-tree-item:last-child::before,
 .sidebar-tree-item[data-tree-more]::before {
 	display: none;
 }
 
 .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after,
+.sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-blocker-group:last-child > ul > .sidebar-tree-item:last-child::after,
 .sidebar-tree-item[data-tree-more]::after {
 	display: block;
 	top: calc(50% - var(--tree-elbow));

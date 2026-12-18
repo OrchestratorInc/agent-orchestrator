@@ -8,6 +8,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import type { BaseCIFailure, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 
 async function send(hostId: string | undefined, sessionId: string, message: string, fallback: string) {
 	const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/send", {
@@ -44,9 +45,9 @@ function FailureLinks({ failure, host, openSessionFor }: { failure: BaseCIFailur
 						<>
 							{" ("}
 							{openFix ? (
-								<Button className="h-auto p-0 text-xs font-normal text-muted-foreground hover:text-foreground hover:underline" onClick={(event) => { event.stopPropagation(); openFix(); }} size="none" type="button" variant="quiet">
+								<Pressable className={linkClass} onClick={(event) => { event.stopPropagation(); openFix(); }}>
 									{failure.fixSession}
-								</Button>
+								</Pressable>
 							) : failure.fixSession}
 							{")"}
 						</>
@@ -130,7 +131,6 @@ export function WakeAgentAnyway({ hostId, session }: { hostId?: string; session:
 	return (
 		<div className="relative z-10 flex items-center gap-2 border-t border-border px-2 py-1 text-caption text-muted-foreground">
 			<Button
-				className="text-muted-foreground"
 				disabled={wake.isPending || wake.isSuccess}
 				onClick={(event: MouseEvent) => {
 					event.stopPropagation();
