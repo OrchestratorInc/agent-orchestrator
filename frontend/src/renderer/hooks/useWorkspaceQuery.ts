@@ -23,6 +23,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "./useRemoteHosts";
@@ -648,8 +649,10 @@ export const workspaceQueryOptions = {
 	refetchOnWindowFocus: refetchWhenOlderThan(10_000),
 };
 
-export const workspaceRefetchInterval = (query: Query<WorkspaceSummary[]>) =>
-	workspaceStatusesChecking(query.state.data) ? 300 : 15_000;
+export const workspaceRefetchInterval = (query: Query<WorkspaceSummary[]>) => {
+	if (workspaceStatusesChecking(query.state.data)) return 300;
+	return getEventsConnectionState() === "connected" ? 60_000 : 15_000;
+};
 
 /**
  * Drives the workspace poll from one place. Mounted once by the shell; it never

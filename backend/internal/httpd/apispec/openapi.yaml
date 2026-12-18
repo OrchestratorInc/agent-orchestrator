@@ -31074,6 +31074,8 @@ components:
           - auto
           - bypass-permissions
           type: string
+        unavailableReason:
+          type: string
         value:
           type: string
       required:
@@ -33264,6 +33266,13 @@ components:
             type: string
           maxItems: 20000
           type: array
+        permissions:
+          enum:
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type: string
       type: object
     HostMoveResponse:
       properties:
@@ -41206,8 +41215,16 @@ components:
           type:
           - "null"
           - array
-      required:
-      - disabledModels
+        permissions:
+          enum:
+          - ""
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type:
+          - "null"
+          - string
       type: object
     UpdateMemoryFileRequest:
       properties:

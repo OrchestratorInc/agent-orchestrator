@@ -894,6 +894,9 @@ func (c *conversation) askServerOrigins(sessionID string) {
 		defer cancel()
 		// Only icons depend on it, so a failure is left for the next opening report.
 		if _, err := c.conn.CallExtension(ctx, "_ao/session/mcp_status", map[string]any{"sessionId": sessionID}); err != nil {
+			if c.log != nil {
+				c.log.Debug("failed to query Claude MCP server origins", "err", err)
+			}
 			c.mu.Lock()
 			c.askedServerOrigins = false
 			c.mu.Unlock()
@@ -1321,6 +1324,14 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			// A compaction the agent runs between prompts, as when a background
 			// task wakes it: tracked by its cycle, its row turn-less like the rest.
 			c.trackCompactionStatus(cycle.id, update.SessionInfoUpdate.Meta, emit)
+		}
+	case update.CurrentModeUpdate != nil:
+		modeID := string(update.CurrentModeUpdate.CurrentModeId)
+		c.mu.Lock()
+		c.appliedMode = modeID
+		c.mu.Unlock()
+		if modeID != "" && c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: modeID}) && !c.historyReplayActive() {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
 		}
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can
