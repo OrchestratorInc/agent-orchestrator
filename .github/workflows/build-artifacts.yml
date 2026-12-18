@@ -81,6 +81,8 @@ jobs:
       - id: resolve
         shell: bash
         run: |
+          # Linux tmux links glibc dynamically (#4616); build on the oldest
+          # supported glibc baseline so the bundle also runs on Ubuntu 22.04.
           include='[
             {"os":"macos-latest","platform":"darwin-arm64","artifact":"mac-arm64"},
             {"os":"macos-15-intel","platform":"darwin-x64","artifact":"mac-x64"},
