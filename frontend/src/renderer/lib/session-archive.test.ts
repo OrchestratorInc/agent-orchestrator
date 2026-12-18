@@ -128,6 +128,18 @@ describe("readSessionArchive", () => {
 		await expect(readSessionArchive(summary, async () => older, 2)).resolves.toBe(newer);
 	});
 
+	it("does not hand an older read another daemon's newer archive", async () => {
+		const fromA = [session("a-old", "a", "2026-01-01T00:00:00Z", true)];
+		const fromB = [session("b-old", "a", "2026-01-01T00:00:00Z", true)];
+		let releaseA!: () => void;
+		const first = readSessionArchive(summary, () => new Promise((resolve) => { releaseA = () => resolve(fromA); }), 0, "http://127.0.0.1:3001");
+		await readSessionArchive(summary, async () => fromB, 1, "http://127.0.0.1:4001");
+		releaseA();
+		await expect(first).resolves.toBe(fromA);
+		// The newer read stays the stored archive.
+		expect(sessionArchiveNeedsRead(summary, 2, "http://127.0.0.1:4001")).toBe(false);
+	});
+
 	it("never reuses or falls back to another daemon's archive", async () => {
 		const kept = [session("old", "a", "2026-01-01T00:00:00Z", true)];
 		await readSessionArchive(summary, async () => kept, 0, "http://127.0.0.1:3001");

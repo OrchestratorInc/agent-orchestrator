@@ -110,7 +110,9 @@ export async function readSessionArchive(
 	const promise = read().then(
 		(sessions) => {
 			// A newer read already landed: keep it, and keep any staleness it carries.
-			if (state && state.seq > seq) return state.sessions;
+			// Its sessions stand in for this read's only when they are from the
+			// same daemon; otherwise this read's own (already checked) sessions do.
+			if (state && state.seq > seq) return state.source === source ? state.sessions : sessions;
 			state = {
 				sessions,
 				ids: new Set(sessions.map((session) => session.id)),
