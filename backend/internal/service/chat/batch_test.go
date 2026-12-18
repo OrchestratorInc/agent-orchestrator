@@ -940,6 +940,15 @@ func TestCodexGetsAPointerForOrchestratorText(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(workspace, ".ao")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(workspace, ".ao"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err == nil || len(h.conv.sentMessages()) != 1 {
+		t.Fatalf("retry with an unrestorable file = %v after %d sends, want it refused unsent", err, len(h.conv.sentMessages()))
+	}
+	if err := os.Remove(filepath.Join(workspace, ".ao")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err != nil {
 		t.Fatal(err)
 	}
