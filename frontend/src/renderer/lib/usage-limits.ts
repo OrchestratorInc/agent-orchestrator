@@ -53,6 +53,13 @@ export function formatCountdown(resetsAt: string | null | undefined, now: Date):
 	return `${minutes}m`;
 }
 
+export function formatPlanName(plan: string | null | undefined): string | null {
+	const value = plan?.trim();
+	if (!value) return null;
+	const known: Record<string, string> = { free: "Free", plus: "Plus", pro: "Pro", max: "Max", team: "Team", business: "Business", enterprise: "Enterprise" };
+	return known[value.toLowerCase()] ?? value;
+}
+
 export type LimitPace = {
 	atReset: number;
 	runsOutAt: Date | null;

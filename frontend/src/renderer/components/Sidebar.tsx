@@ -164,6 +164,7 @@ import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { SidebarToastSlot } from "./SidebarToastSlot";
 import { NotificationCenter } from "./NotificationCenter";
+import { QuickUsagePopover } from "./usage/QuickUsagePopover";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHarnessUpdate";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
@@ -1597,14 +1598,14 @@ export const Sidebar = memo(function Sidebar({
 						/>
 						<CloudSignInRailButton tabIndex={isCollapsed ? 0 : -1} />
 						<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
-						<Tooltip>
-							<TooltipTrigger asChild>
+						<QuickUsagePopover
+							onOpenUsage={selection.goUsage}
+							trigger={
 								<Pressable
 									data-telemetry-id="sidebar.usage"
 									aria-current={selection.isUsage ? "page" : undefined}
 									aria-label={t("usage.title")}
 									className={FOOTER_RAIL_BUTTON_CLASS}
-									onClick={selection.goUsage}
 									tabIndex={isCollapsed ? 0 : -1}
 									type="button"
 								>
@@ -1613,9 +1614,8 @@ export const Sidebar = memo(function Sidebar({
 										<Gauge aria-hidden="true" />
 									</span>
 								</Pressable>
-							</TooltipTrigger>
-							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
-						</Tooltip>
+							}
+						/>
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
@@ -3866,13 +3866,13 @@ function FooterAccountRow({
 					</Pressable>
 				)}
 			</div>
-			<Tooltip>
-				<TooltipTrigger asChild>
+			<QuickUsagePopover
+				onOpenUsage={onOpenUsage}
+				trigger={
 					<Button
 						data-telemetry-id="sidebar.usage"
 						aria-current={usageActive ? "page" : undefined}
 						aria-label={t("usage.title")}
-						onClick={onOpenUsage}
 						tabIndex={tabIndex}
 						data-active={usageActive || undefined}
 						className={FOOTER_ICON_BUTTON_SIZE}
@@ -3883,9 +3883,8 @@ function FooterAccountRow({
 							<Gauge aria-hidden="true" />
 						</span>
 					</Button>
-				</TooltipTrigger>
-				<TooltipContent>{t("usage.title")}</TooltipContent>
-			</Tooltip>
+				}
+			/>
 			<FooterMobileMenu onConnectMobile={onConnectMobile} tabIndex={tabIndex} />
 			{notifications}
 			{configured ? (
