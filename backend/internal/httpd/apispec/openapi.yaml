@@ -24245,6 +24245,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         refreshing:
           type: boolean
@@ -36398,6 +36399,8 @@ components:
           type: string
         codex:
           type: string
+        opencode:
+          type: string
       type: object
     SessionArchiveSummary:
       properties:
@@ -39126,6 +39129,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         secret:
           type: string
@@ -39145,6 +39149,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'
@@ -40305,6 +40310,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         windows:
           items:
