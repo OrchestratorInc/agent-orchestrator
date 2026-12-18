@@ -793,24 +793,52 @@ describe("an unread worker row", () => {
 	};
 	const flat = (style: unknown) => Object.assign({}, ...([style].flat(Infinity).filter(Boolean) as object[]));
 
-	it("fills its ring, sets its title in semibold, and says Unread", () => {
+	const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
+	const time = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-updated" }).props.style);
+	const dots = (r: ReactTestRenderer) => r.root.findAllByProps({ testID: "worker-unread-dot" }).length;
+
+	it("puts a dot before its time, sets title and time at full strength, and says Unread", () => {
 		const h = handlers();
 		const unread = render({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" }, h);
 		const read = render({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" }, h);
+		expect(dots(unread)).toBe(1);
+		expect(dots(read)).toBe(0);
+		// The lead ring stays the quiet ring: the dot by the time is the one mark.
 		const ring = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-status-ring" }).props.style);
-		expect(ring(unread).backgroundColor).toBeDefined();
-		expect(ring(read).backgroundColor).toBeUndefined();
-		const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
-		expect(title(unread).fontWeight).toBe("600");
-		expect(title(read).fontWeight).not.toBe("600");
-		const time = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-updated" }).props.style);
-		expect(time(unread)).toMatchObject({ fontWeight: "600", color: "secondary" });
+		expect(ring(unread).backgroundColor).toBeUndefined();
+		expect(title(unread)).toMatchObject({ fontWeight: "600", color: "primary" });
+		expect(time(unread)).toMatchObject({ fontWeight: "600", color: "primary" });
 		expect(time(read).fontWeight).not.toBe("600");
 		expect(time(read).color).toBe("faint");
 		const label = (r: ReactTestRenderer) => r.root.findByType("RowInteraction" as never).props.accessibilityLabel as string;
 		expect(label(unread)).toContain("Unread");
 		expect(label(read)).not.toContain("Unread");
 		act(() => { unread.unmount(); read.unmount(); });
+	});
+
+	it("steps a read row back to a regular grey title when it asks nothing of the person", () => {
+		const h = handlers();
+		const read = render({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" }, h);
+		expect(title(read)).toMatchObject({ fontWeight: "400", color: "secondary" });
+		act(() => read.unmount());
+	});
+
+	it("keeps a read row at full strength while it works or needs the person", () => {
+		const h = handlers();
+		for (const over of [{ status: "working" }, { status: "needs_input" }] as Partial<DashboardSession>[]) {
+			const read = render({ ...over, unread: false, replyAt: "2026-12-15T10:00:00Z" }, h);
+			expect(title(read)).toMatchObject({ fontWeight: "500", color: "primary" });
+			act(() => read.unmount());
+		}
+	});
+
+	it("draws a row as before where the machine keeps no read state", () => {
+		const h = handlers();
+		const renderer = render({ status: "idle", unread: undefined }, h);
+		expect(dots(renderer)).toBe(0);
+		expect(title(renderer)).toMatchObject({ fontWeight: "500", color: "primary" });
+		expect(time(renderer).color).toBe("faint");
+		act(() => renderer.unmount());
 	});
 
 	it("marks itself read or unread from the menu, and never archives", () => {
