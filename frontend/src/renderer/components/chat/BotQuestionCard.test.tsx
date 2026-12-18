@@ -1,7 +1,15 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
+import { TooltipProvider } from "../ui/tooltip";
 import { AnsweredQuestions, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
+
+/** The card's time and Copy carry tooltips, which the app provides once for every chat. */
+function render(ui: ReactElement) {
+	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	return { ...result, rerender: (next: ReactElement) => result.rerender(<TooltipProvider>{next}</TooltipProvider>) };
+}
 
 const custom = (questionId: string) => ({ _askUserQuestionCustomAnswer: { questionId, isCustomAnswer: true } });
 
@@ -87,7 +95,9 @@ describe("BotQuestionCard", () => {
 		first.unmount();
 		render(<BotQuestionCard activity={form} onResolve={vi.fn()} />);
 		expect(screen.getByText("And then?")).toBeInTheDocument();
-		expect(screen.getByTestId("bot-question-answered")).toHaveTextContent("alpha");
+		// The first answer comes back with it: Back opens that question with its pick.
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("radio", { name: /alpha/ })).toHaveAttribute("aria-checked", "true");
 	});
 
 	it("takes several picks before Continue on a multi-choice question", () => {

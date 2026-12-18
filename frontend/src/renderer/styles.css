@@ -4760,7 +4760,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    10px apart, and 10px from the bubble above and below (the 2px row gap plus
    8px of their own). A card straight after the user's message keeps that
    message's own gap. */
-[data-bubble-stack] > :is(:has(> .chat-question-card), :has(> [data-bubble-row] > .chat-question-card)) {
+[data-bubble-stack] > :has(> .chat-question-card),
+[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) {
 	row-gap: 10px;
 	margin-block: 8px;
 }

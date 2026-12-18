@@ -2159,7 +2159,9 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("First repo?")).toBeNull();
 		view.rerender(draw(true));
 		expect(screen.getByText("Then?")).toBeInTheDocument();
-		expect(screen.getByTestId("bot-question-answered")).toHaveTextContent("storefront-api");
+		// The first answer is kept: Back opens that question with its pick.
+		fireEvent.click(within(screen.getByTestId("bot-question-card")).getByRole("button", { name: "Back" }));
+		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /storefront-api/ })).toHaveAttribute("aria-checked", "true");
 	});
 
 	it("keeps a settled bubbles turn's mid-turn replies, with no face and Copy beside each bubble", () => {
@@ -5528,7 +5530,9 @@ describe("ChatWorkspace timeline", () => {
 		expect(log.querySelector('[data-index="58"]')).toBeNull();
 		expect(log.querySelector(`[data-index="${asking}"]`)).toBeInTheDocument();
 		expect(screen.getByText("Then?")).toBeInTheDocument();
-		expect(screen.getByTestId("bot-question-answered")).toHaveTextContent("storefront-api");
+		// The first answer is kept: Back opens that question with its pick.
+		fireEvent.click(within(screen.getByTestId("bot-question-card")).getByRole("button", { name: "Back" }));
+		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /storefront-api/ })).toHaveAttribute("aria-checked", "true");
 	});
 
 	it("opens at the bottom after measuring very tall latest turns", async () => {
