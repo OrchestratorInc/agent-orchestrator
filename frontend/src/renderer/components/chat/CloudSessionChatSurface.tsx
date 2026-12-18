@@ -2629,10 +2629,10 @@ export function CloudSessionChatSurface({
 	const [acceptedThrough, setAcceptedThrough] = useState<Readonly<Record<string, number>>>({});
 	// Turns the control plane answered TURN_FINISHED for, per session, with the newest sequence the chat held then.
 	const [endedTurns, setEndedTurns] = useState<Readonly<Record<string, Readonly<Record<string, number>>>>>({});
-	const markTurnEnded = (sessionId: string, turnId: string) => {
-		const held = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud?.orgId ?? "", sessionId])?.at(-1)?.sequence ?? 0;
+	const heldSequence = (sessionId: string) => queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud?.orgId ?? "", sessionId])?.at(-1)?.sequence ?? 0;
+	// Read before the refused request, so a later attempt started while it was on its way still counts as a restart.
+	const markTurnEnded = (sessionId: string, turnId: string, held: number) =>
 		setEndedTurns((current) => ({ ...current, [sessionId]: { ...current[sessionId], [turnId]: held } }));
-	};
 	const send = useMutation({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
@@ -3032,12 +3032,13 @@ export function CloudSessionChatSurface({
 	const interrupt = useMutation({
 		mutationFn: async () => {
 			if (!cloud || !workerTurn) return;
+			const held = heldSequence(session.id);
 			try {
 				await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
 			} catch (error) {
 				// The turn ended before the Stop landed: that answers the Stop.
 				if (!cloudTurnEnded(error)) throw error;
-				markTurnEnded(session.id, workerTurn.id);
+				markTurnEnded(session.id, workerTurn.id, held);
 			}
 		},
 		onSettled: () => void invalidate(),
@@ -3100,6 +3101,7 @@ export function CloudSessionChatSurface({
 			if (!cloud || !workerTurn) return { status: "not-accepted" as const, reason: "There is no active turn." };
 			const key = clientMessageId ?? crypto.randomUUID();
 			const composerEpoch = leaseRef.current.epoch;
+			const held = heldSequence(session.id);
 			let accepted;
 			try {
 				accepted = await client.steerTurn(cloud.orgId, session.id, workerTurn.id, {
@@ -3110,7 +3112,7 @@ export function CloudSessionChatSurface({
 			} catch (error) {
 				// Nothing was delivered: the chat sends the text as a new message.
 				if (cloudTurnEnded(error)) {
-					markTurnEnded(session.id, workerTurn.id);
+					markTurnEnded(session.id, workerTurn.id, held);
 					return { status: "not-accepted" as const, reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" };
 				}
 				// A refused mention sent nothing: the steer goes back to the draft.
