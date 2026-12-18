@@ -40,7 +40,7 @@ import { handOffComposerDraft, type ComposerHandoff } from "../lib/chat-context-
 import { sessionUiKey } from "../lib/hosts";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
-import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar, withUltracode } from "./chat/TurnSettingsBar";
+import { ComposerMenuRow, hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar, withUltracode } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
@@ -53,8 +53,7 @@ import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentA
 import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { Textarea } from "./ui/textarea";
+import { NewChatEnvironmentDialog } from "./NewChatEnvironmentDialog";
 import { cn } from "../lib/utils";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
@@ -149,6 +148,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const [reportedLoadError, setReportedLoadError] = useState<string>();
 	// Why the daemon refused a retry of a send whose first answer was lost.
 	const [refusedRetry, setRefusedRetry] = useState<string>();
+	const [environmentOpen, setEnvironmentOpen] = useState(false);
 	// The reason the composer shows with a refused brief, so a notice under it does not repeat it.
 	const [reportedSendError, setReportedSendError] = useState<string>();
 	// A fallback start keeps its request id until it is answered, so a retry after a
@@ -701,8 +701,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 					<>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 						{developerMode ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
-						{/* A saved send that carried an environment stays open to it: its retry after a reload needs the values again. */}
-						{task.environment ? <NewChatEnvironment {...task.environment} disabled={pending || report || (frozen && !pendingLaunch?.replay.withEnvironment)} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
@@ -744,7 +742,27 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 					</>
 				)}
 				draftNotice={notice}
+				// A Cloud standalone session's own secrets, from "+". A saved send that
+				// carried some stays open to them: its retry after a reload needs them again.
+				composerAddMenuExtras={task.environment ? (
+					<ComposerMenuRow
+						icon={KeyRound}
+						title={t("newTask.environment")}
+						description={task.environment.count > 0 ? t("newTask.environmentCount", { count: task.environment.count }) : t("newTask.environmentMenuDescription")}
+						disabled={pending || report || (frozen && !pendingLaunch?.replay.withEnvironment)}
+						onSelect={() => setEnvironmentOpen(true)}
+					/>
+				) : undefined}
 			/>
+			{task.environment ? (
+				<NewChatEnvironmentDialog
+					open={environmentOpen}
+					onOpenChange={setEnvironmentOpen}
+					rows={task.environment.rows}
+					onChange={task.environment.onChange}
+					invalidRow={task.environment.invalidRow}
+				/>
+			) : null}
 			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
 			    that never moves the composer, gone once a task is on its way. */}
 			<div className="pointer-events-none absolute inset-x-0 bottom-8">
@@ -1065,48 +1083,6 @@ function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: 
 		<span aria-hidden="true" className={cn("inline-flex shrink-0 [&>svg]:size-full", size, className)}>
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={project.name} seed={project.path || project.id} />
 		</span>
-	);
-}
-
-/**
- * A Cloud standalone agent's environment variables, as NAME=value lines. Its
- * hidden project has no Settings to reach, so they are given here, at creation.
- */
-export function NewChatEnvironment({ text, onChange, count, invalidLine, disabled }: {
-	text: string;
-	onChange: (text: string) => void;
-	count: number;
-	invalidLine?: number;
-	disabled?: boolean;
-}) {
-	const { t } = useTranslation();
-	return (
-		<Popover>
-			<PopoverTrigger asChild>
-				<Button type="button" variant="quiet" size="sm" className="w-fit" disabled={disabled}>
-					<KeyRound aria-hidden="true" className="size-icon-sm shrink-0" />
-					{count > 0 ? t("newTask.environmentCount", { count }) : t("newTask.environment")}
-				</Button>
-			</PopoverTrigger>
-			<PopoverContent align="start" className="w-96">
-				<div className="flex flex-col gap-2 p-3">
-					<Textarea
-						aria-label={t("newTask.environmentLabel")}
-						autoComplete="off"
-						className="min-h-(--size-textarea-min) resize-none"
-						placeholder={t("newTask.environmentPlaceholder")}
-						spellCheck={false}
-						value={text}
-						onChange={(event) => onChange(event.target.value)}
-					/>
-					{invalidLine ? (
-						<p role="alert" className="text-xs text-error">{t("newTask.environmentInvalid", { line: invalidLine })}</p>
-					) : (
-						<p className="text-xs text-muted-foreground">{t("newTask.environmentHint")}</p>
-					)}
-				</div>
-			</PopoverContent>
-		</Popover>
 	);
 }
 

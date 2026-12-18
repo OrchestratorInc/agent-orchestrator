@@ -838,6 +838,8 @@ export interface ChatWorkspaceProps {
 	draftSettings?: ReactNode;
 	/** Shown under the composer, for a chat whose session does not exist yet. */
 	draftNotice?: ReactNode;
+	/** Rows the page adds to the composer's "+" menu, after its own. */
+	composerAddMenuExtras?: ReactNode;
 	/**
 	 * When the user sent the brief that started this chat. Until the first turn
 	 * settles the chat reads as working from that moment, with no connecting banner.
@@ -1131,6 +1133,7 @@ function ChatWorkspaceContent({
 	editQueuedTurnPendingTurnId,
 	draftSettings,
 	draftNotice,
+	composerAddMenuExtras,
 	openingStartedAt,
 	followUpWhileOpening = false,
 	composerRef,
@@ -2308,17 +2311,22 @@ function ChatWorkspaceContent({
 	);
 	const composerAddMenuItems = useMemo(
 		() =>
-			agentSwitch && !terminated ? (
-				<ComposerModeItems
-					configOptions={configOptions ?? []}
-					settings={stableSettings}
-					nativePlan={canPlanMode}
-					onChange={newWorkDisabled ? undefined : onChooseSettings}
-					onChangeConfigOption={newWorkDisabled ? undefined : onChooseConfigOption}
-					disabled={configOptionPending || controllerTransitioning}
-				/>
+			(agentSwitch && !terminated) || composerAddMenuExtras ? (
+				<>
+					{agentSwitch && !terminated ? (
+						<ComposerModeItems
+							configOptions={configOptions ?? []}
+							settings={stableSettings}
+							nativePlan={canPlanMode}
+							onChange={newWorkDisabled ? undefined : onChooseSettings}
+							onChangeConfigOption={newWorkDisabled ? undefined : onChooseConfigOption}
+							disabled={configOptionPending || controllerTransitioning}
+						/>
+					) : null}
+					{composerAddMenuExtras}
+				</>
 			) : undefined,
-		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning],
+		[composerAddMenuExtras, agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning],
 	);
 	const composerContextChip = useMemo(
 		() => (artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined),

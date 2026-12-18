@@ -17,7 +17,7 @@ type Project = components["schemas"]["Project"];
 const rowsFromEnv = (env?: Record<string, string>): Row[] =>
 	Object.entries(env ?? {}).map(([name, value]) => ({ name, value, visible: false }));
 
-export function parsePastedEnv(text: string): { rows: Row[]; invalidLine?: number } {
+function parsePastedEnv(text: string): { rows: Row[]; invalidLine?: number } {
 	const rows: Row[] = [];
 	const names = new Set<string>();
 	const lines = text.split(/\r?\n/);

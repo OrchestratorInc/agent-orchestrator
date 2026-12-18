@@ -12,7 +12,7 @@ import { Label } from "../ui/label";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
-const orgSecretsQueryKey = ["cloud-org-secrets"] as const;
+export const orgSecretsQueryKey = ["cloud-org-secrets"] as const;
 
 /** A name a project's Environment would take: a shell name, not an AO_ one. */
 export function validSecretName(name: string): boolean {

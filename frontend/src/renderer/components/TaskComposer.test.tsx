@@ -156,7 +156,7 @@ vi.mock("../lib/cloud-attachments", async (importOriginal) => ({
 	uploadCloudAttachment: h.cloudUpload,
 }));
 
-import { resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
+import { parseEnvironmentRows, resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
 import { CloudCpError } from "../lib/cloud-cp";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
@@ -312,6 +312,15 @@ afterEach(() => {
 	h.agentValues.length = 0;
 	window.localStorage.removeItem("ao.taskComposer.preferences.v1");
 	clearCachedAgentModels("codex");
+});
+
+describe("parseEnvironmentRows", () => {
+	it("skips blank rows and refuses a bad, duplicate or AO_ name by its row", () => {
+		expect(parseEnvironmentRows([{ name: " API_TOKEN ", value: "a" }, { name: "", value: "" }])).toEqual({ env: { API_TOKEN: "a" }, count: 1 });
+		expect(parseEnvironmentRows([{ name: "A", value: "1" }, { name: "a", value: "2" }]).invalidRow).toBe(2);
+		expect(parseEnvironmentRows([{ name: "AO_X", value: "1" }]).invalidRow).toBe(1);
+		expect(parseEnvironmentRows([{ name: "", value: "orphan" }]).invalidRow).toBe(1);
+	});
 });
 
 describe("TaskComposer", () => {
@@ -4768,21 +4777,21 @@ describe("useTaskLaunch Cloud start on send", () => {
 		h.cloudFeatures = ["standalone_agents.environment"];
 		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
 		await screen.findByText("ready");
-		act(() => standalone.environment?.onChange("1BAD=x"));
-		expect(standalone.environment?.invalidLine).toBe(1);
+		act(() => standalone.environment?.onChange([{ name: "1BAD", value: "x" }]));
+		expect(standalone.environment?.invalidRow).toBe(1);
 		let refused: unknown;
 		await act(async () => { refused = await standalone.launch("Do it", { clientRequestId: "req-e1" }).catch((error: unknown) => error); });
 		expect(refused).toMatchObject({ code: "ENVIRONMENT_INVALID" });
 		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
 
-		act(() => standalone.environment?.onChange("# keys\nAPI_TOKEN=abc\nexport REGION=\"eu west\""));
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }, { name: "", value: "" }, { name: "REGION", value: "eu west" }]));
 		expect(standalone.environment?.count).toBe(2);
 		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e2" }); });
 		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
 			expect.objectContaining({ environment: { API_TOKEN: "abc", REGION: "eu west" } }),
 			{ idempotencyKey: "req-e2" });
 		// The next task starts without them.
-		expect(standalone.environment?.text).toBe("");
+		expect(standalone.environment?.rows).toEqual([]);
 	});
 
 	it("drops a standalone environment draft when the Cloud org changes", async () => {
@@ -4795,11 +4804,11 @@ describe("useTaskLaunch Cloud start on send", () => {
 		}
 		const { rerender } = render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
 		await screen.findByText("ready");
-		act(() => standalone.environment?.onChange("API_TOKEN=abc"));
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
 		expect(standalone.environment?.count).toBe(1);
 		h.cloudOrgId = "org-2";
 		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
-		expect(standalone.environment?.text).toBe("");
+		expect(standalone.environment?.rows).toEqual([]);
 		expect(standalone.environment?.count).toBe(0);
 	});
 
@@ -4816,16 +4825,16 @@ describe("useTaskLaunch Cloud start on send", () => {
 		}
 		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
 		await screen.findByText("ready");
-		act(() => standalone.environment?.onChange("API_TOKEN=abc"));
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
 		const replay = standalone.launchSnapshot();
 		expect(replay.withEnvironment).toBe(true);
 		expect(JSON.stringify(replay)).not.toContain("abc");
-		act(() => standalone.environment?.onChange(""));
+		act(() => standalone.environment?.onChange([]));
 		let refused: unknown;
 		await act(async () => { refused = await standalone.launch("Do it", { clientRequestId: "req-e4", replay }).catch((error: unknown) => error); });
 		expect(refused).toMatchObject({ code: "ENVIRONMENT_REQUIRED" });
 		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
-		act(() => standalone.environment?.onChange("API_TOKEN=abc"));
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
 		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e4", replay }); });
 		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
 			expect.objectContaining({ environment: { API_TOKEN: "abc" } }), { idempotencyKey: "req-e4" });

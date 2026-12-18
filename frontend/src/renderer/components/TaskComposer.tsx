@@ -75,7 +75,7 @@ import { useUiStore } from "../stores/ui-store";
 import { CloudAgentLoginNotice, ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
 import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, STANDALONE_ENVIRONMENT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
-import { parsePastedEnv } from "./ProjectEnvironmentSettings";
+import { validSecretName } from "./settings/OrgSecretsSection";
 import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
 import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
@@ -117,6 +117,28 @@ type CreateTaskInput = {
 	/** A Cloud standalone agent's environment, sealed on its hidden project before it starts. */
 	environment?: Record<string, string>;
 };
+
+/** One secret given for a Cloud standalone session only. */
+export type EnvironmentRow = { name: string; value: string };
+const NO_ENVIRONMENT_ROWS: EnvironmentRow[] = [];
+
+/**
+ * The env map a session's secrets make, skipping blank rows. invalidRow (1-based)
+ * is the first row whose name is not a shell name, is the app's own (AO_), or
+ * repeats another, ignoring case.
+ */
+export function parseEnvironmentRows(rows: EnvironmentRow[]): { env: Record<string, string>; count: number; invalidRow?: number } {
+	const env: Record<string, string> = {};
+	const names = new Set<string>();
+	for (const [index, row] of rows.entries()) {
+		const name = row.name.trim();
+		if (!name && !row.value) continue;
+		if (!validSecretName(name) || names.has(name.toUpperCase())) return { env: {}, count: 0, invalidRow: index + 1 };
+		names.add(name.toUpperCase());
+		env[name] = row.value;
+	}
+	return { env, count: names.size };
+}
 
 const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
@@ -352,10 +374,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The draft belongs to the Cloud server, person and org it was typed for:
 	// after a switch it reads empty, so it never goes to another org.
 	const environmentIdentity = `${cloudBaseUrl}|${cloudUserId ?? ""}|${cloudOrg?.id ?? ""}`;
-	const [environmentDraft, setEnvironmentDraft] = useState({ identity: "", text: "" });
-	const environmentText = environmentDraft.identity === environmentIdentity ? environmentDraft.text : "";
-	const setEnvironmentText = (text: string) => setEnvironmentDraft({ identity: environmentIdentity, text });
-	const parsedEnvironment = useMemo(() => parsePastedEnv(environmentText), [environmentText]);
+	const [environmentDraft, setEnvironmentDraft] = useState<{ identity: string; rows: EnvironmentRow[] }>({ identity: "", rows: [] });
+	const environmentRows = environmentDraft.identity === environmentIdentity ? environmentDraft.rows : NO_ENVIRONMENT_ROWS;
+	const setEnvironmentRows = (rows: EnvironmentRow[]) => setEnvironmentDraft({ identity: environmentIdentity, rows });
+	const parsedEnvironment = useMemo(() => parseEnvironmentRows(environmentRows), [environmentRows]);
 	// The org's own compute (its default cloud sandbox) is fixed in Settings >
 	// Compute, by owners and admins; a role the renderer does not know may try.
 	const computeAdmin = cloudOffering.org?.role === undefined || cloudOffering.canManageBilling;
@@ -1418,12 +1440,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// One that resolved while the checks above ran is claimed too.
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
-			if (offersEnvironment && parsedEnvironment.invalidLine) {
-				throw new TaskCreateError(t("newTask.environmentInvalid", { line: parsedEnvironment.invalidLine }), "ENVIRONMENT_INVALID");
+			if (offersEnvironment && parsedEnvironment.invalidRow) {
+				throw new TaskCreateError(t("newTask.environmentInvalid", { line: parsedEnvironment.invalidRow }), "ENVIRONMENT_INVALID");
 			}
-			const environment = offersEnvironment && parsedEnvironment.rows.length > 0
-				? Object.fromEntries(parsedEnvironment.rows.map((row) => [row.name, row.value]))
-				: undefined;
+			const environment = offersEnvironment && parsedEnvironment.count > 0 ? parsedEnvironment.env : undefined;
 			// A retry of a send that carried an environment, after a reload lost it,
 			// waits for it to be entered again; it keeps its request id meanwhile.
 			// A control plane confirmed (its offering loaded) to no longer take one
@@ -1497,7 +1517,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 			}
 			// The values went with this task alone; the next one starts without them.
-			if (environment) setEnvironmentText("");
+			if (environment) setEnvironmentRows([]);
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
 			// DELETE is intentionally idempotent after a successful claim. It also
@@ -1734,12 +1754,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 	return {
 		launch,
 		launchFallback,
-		/** A Cloud standalone agent's optional environment (NAME=value lines); undefined where the create takes none. */
+		/** A Cloud standalone agent's secrets for this session only; undefined where the create takes none. */
 		environment: offersEnvironment ? {
-			text: environmentText,
-			onChange: setEnvironmentText,
-			count: parsedEnvironment.rows.length,
-			invalidLine: parsedEnvironment.invalidLine,
+			rows: environmentRows,
+			onChange: setEnvironmentRows,
+			count: parsedEnvironment.count,
+			invalidRow: parsedEnvironment.invalidRow,
 		} : undefined,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
@@ -1752,7 +1772,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
 			modelConnectionId: isCloudProject ? endpointConnection?.id : undefined,
-			...(offersEnvironment && parsedEnvironment.rows.length > 0 ? { withEnvironment: true } : {}),
+			...(offersEnvironment && parsedEnvironment.count > 0 ? { withEnvironment: true } : {}),
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,
