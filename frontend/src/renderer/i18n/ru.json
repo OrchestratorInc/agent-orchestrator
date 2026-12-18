@@ -6104,6 +6104,8 @@
 	"usage.limits.emptyBody": "Войдите в Codex или Claude Code в разделе «Настройки» → «Агенты», чтобы видеть лимиты подписок.",
 	"usage.limits.openSettings": "Открыть настройки агентов",
 	"usage.limits.refreshFailed": "Не удалось обновить лимиты",
+	"usage.quick.title": "Быстрый просмотр использования",
+	"usage.quick.open": "Открыть Использование",
 	"usage.cloudLimits.title": "Аккаунты AO Cloud",
 	"usage.cloudLimits.stale": "Может быть устаревшим",
 	"usage.cloudLimits.noReading": "Данных пока нет. Они появятся после следующего облачного сеанса этого аккаунта.",

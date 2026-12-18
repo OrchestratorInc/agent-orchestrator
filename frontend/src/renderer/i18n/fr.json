@@ -5853,6 +5853,8 @@
 	"usage.limits.emptyBody": "Connectez-vous à Codex ou Claude Code dans Paramètres → Agents pour voir leurs limites d’abonnement.",
 	"usage.limits.openSettings": "Ouvrir les paramètres des agents",
 	"usage.limits.refreshFailed": "Impossible d'actualiser les limites",
+	"usage.quick.title": "Utilisation rapide",
+	"usage.quick.open": "Ouvrir Utilisation",
 	"usage.cloudLimits.title": "Comptes AO Cloud",
 	"usage.cloudLimits.stale": "Peut-être obsolète",
 	"usage.cloudLimits.noReading": "Pas encore de relevé. Il apparaît après la prochaine session Cloud de ce compte.",

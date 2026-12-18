@@ -5853,6 +5853,8 @@
 	"usage.limits.emptyBody": "Inicia sesión en Codex o Claude Code en Ajustes → Agentes para ver sus límites de suscripción.",
 	"usage.limits.openSettings": "Abrir ajustes de agentes",
 	"usage.limits.refreshFailed": "No se pudieron actualizar los límites",
+	"usage.quick.title": "Uso rápido",
+	"usage.quick.open": "Abrir Uso",
 	"usage.cloudLimits.title": "Cuentas de AO Cloud",
 	"usage.cloudLimits.stale": "Puede estar desactualizado",
 	"usage.cloudLimits.noReading": "Aún no hay lectura. Aparecerá tras la próxima sesión en la nube de esta cuenta.",

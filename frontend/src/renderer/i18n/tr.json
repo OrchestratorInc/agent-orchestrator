@@ -5638,6 +5638,8 @@
 	"usage.limits.emptyBody": "Abonelik limitlerini görmek için Ayarlar → Ajanlar altında Codex veya Claude Code oturumu açın.",
 	"usage.limits.openSettings": "Ajan ayarlarını aç",
 	"usage.limits.refreshFailed": "Limitler yenilenemedi",
+	"usage.quick.title": "Hızlı kullanım",
+	"usage.quick.open": "Kullanımı aç",
 	"usage.cloudLimits.title": "AO Cloud hesapları",
 	"usage.cloudLimits.stale": "Güncel olmayabilir",
 	"usage.cloudLimits.noReading": "Henüz ölçüm yok. Bu hesabın bir sonraki Cloud oturumundan sonra görünür.",

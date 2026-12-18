@@ -5695,6 +5695,8 @@
 	"usage.limits.emptyBody": "設定 → エージェントで Codex または Claude Code にサインインすると、サブスクリプションの上限が表示されます。",
 	"usage.limits.openSettings": "エージェント設定を開く",
 	"usage.limits.refreshFailed": "上限を更新できませんでした",
+	"usage.quick.title": "簡単な使用状況",
+	"usage.quick.open": "使用状況を開く",
 	"usage.cloudLimits.title": "AO Cloud アカウント",
 	"usage.cloudLimits.stale": "古い可能性があります",
 	"usage.cloudLimits.noReading": "まだ計測値がありません。このアカウントの次の Cloud セッション後に表示されます。",
