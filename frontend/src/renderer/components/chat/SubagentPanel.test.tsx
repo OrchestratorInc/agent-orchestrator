@@ -187,6 +187,17 @@ describe("SubagentPanel", () => {
 		expect(screen.queryByText("Report")).not.toBeInTheDocument();
 	});
 
+	it("times the step a working child is on, not the whole run", () => {
+		const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+		const timed: SubagentRef = {
+			...working,
+			launch: { ...working.launch, createdAt: ago(10) },
+			steps: [{ ...working.steps[0]!, createdAt: ago(2) }],
+		};
+		panel({ subagents: [finished, timed, failed], openId: "b" });
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^2m$/);
+	});
+
 	it("folds a long prompt until the reader asks for all of it", async () => {
 		const user = userEvent.setup();
 		const long: SubagentRef = {

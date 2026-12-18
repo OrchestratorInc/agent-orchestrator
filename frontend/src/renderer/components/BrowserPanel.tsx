@@ -184,6 +184,12 @@ type BrowserPanelProps = {
 	/** Maximize and back; without it (a page with no centre to fill) there is no button. */
 	onTogglePopOut?: (next: boolean) => void;
 	topbarHost?: HTMLElement | null;
+	/** True when browser tabs are hosted in the modular right-sidebar tab strip instead of inside this panel. */
+	externalTabs?: boolean;
+	/** Monotonic counter incremented when the host opens a new browser tab and wants focus in the URL bar. */
+	focusUrlRequest?: number;
+	/** True while an optimistically opened browser tab is waiting for the main process to finish creating it. */
+	pendingNewTab?: boolean;
 };
 
 type AnnotationStatus = "idle" | "picking" | "queued" | "sending" | "sent" | "error";
@@ -442,6 +448,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	browserView,
 	annotationQueue,
 	topbarHost,
+	externalTabs = false,
+	focusUrlRequest = 0,
+	pendingNewTab = false,
 }: BrowserPanelProps & { annotationQueue: BrowserAnnotationQueueModel; browserView: BrowserViewModel }) {
 	const { t } = useTranslation();
 	const prefersReducedMotion = useReducedMotion();
@@ -494,6 +503,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const historyMenuId = useId();
 	const [activeHistorySuggestion, setActiveHistorySuggestion] = useState(-1);
 	const [urlEditing, setUrlEditing] = useState(false);
+	const urlEditingRef = useRef(urlEditing);
+	urlEditingRef.current = urlEditing;
 	const { beginPicking, cancelPicking, enqueue, error, failPicking, queuedCount, retryQueued, status } =
 		annotationQueue;
 	const hasNativeBrowser = Boolean(window.ao?.browser);
@@ -660,6 +671,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			}),
 		[viewId],
 	);
+	const lastHandledFocusUrlRequestRef = useRef(focusUrlRequest);
+	useEffect(() => {
+		if (focusUrlRequest <= lastHandledFocusUrlRequestRef.current || !active) return;
+		lastHandledFocusUrlRequestRef.current = focusUrlRequest;
+		if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+		if (document.activeElement === urlInputRef.current) return;
+		const frame = window.requestAnimationFrame(() => {
+			if (document.activeElement === urlInputRef.current) return;
+			urlInputRef.current?.focus();
+			urlInputRef.current?.select();
+		});
+		return () => window.cancelAnimationFrame(frame);
+	}, [active, focusUrlRequest, viewId]);
 	useEffect(() => {
 		if (findOpenRequest <= 0) return;
 		if (findOpenRef.current) {
@@ -859,6 +883,17 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	}, [showGlobalToast, t, viewId]);
 
 	useEffect(() => {
+		if (!pendingNewTab) return;
+		setUrlInput("");
+		setUrlEditing(true);
+		if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+		const frame = window.requestAnimationFrame(() => {
+			urlInputRef.current?.focus();
+		});
+		return () => window.cancelAnimationFrame(frame);
+	}, [pendingNewTab, viewId]);
+	useEffect(() => {
+		if (urlEditingRef.current && !navState.url) return;
 		setUrlInput(navState.url);
 		setUrlCopied(false);
 		clearTimeout(copyFeedbackTimeoutRef.current);
@@ -1161,7 +1196,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							onKeyDown={handleURLKeyDown}
 							placeholder={t("browser.urlPlaceholder")}
 							ref={urlInputRef}
-							value={urlEditing || poppedOut ? urlInput : getDisplayUrl(navState.url)}
+							value={pendingNewTab || urlEditing || poppedOut ? urlInput : getDisplayUrl(navState.url)}
 						/>
 						{navState.url ? (
 							<BrowserControlTooltip label={copyURLLabel}>
@@ -1420,133 +1455,83 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			</div>
 		</div>
 	);
-	const localImportStart = (
-		<BrowserImportStart
-			blank={navState.url === ""}
-			fallback={
-				<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
-					{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
-					<p>{t("browser.emptyUrl")}</p>
-				</div>
-			}
-			onUseProfile={switchToImportedProfile}
-			profileId={hasNativeBrowser ? profileState.profileId : null}
-		/>
-	);
-	return (
-		<div
-			className={cn(
-				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
-			)}
-			data-browser-dock-target={poppedOut ? undefined : ""}
-			data-browser-native-page={active && navState.url ? "live" : "empty"}
-			data-testid="browser-panel"
-			onBlurCapture={(event: FocusEvent<HTMLDivElement>) => {
-				if (!viewId || event.currentTarget.contains(event.relatedTarget)) return;
-				// Focus moving into the portaled omnibox is still browser chrome — do
-				// not drop the shortcut target or ⌘T/⌘W will create/close terminals.
-				if (topbarHost && event.relatedTarget instanceof Node && topbarHost.contains(event.relatedTarget)) {
-					return;
-				}
-				// relatedTarget is null or body/documentElement when focus leaves the
-				// document entirely (e.g. into the native page after a shortcut-driven
-				// tab close) or when an unmounting element drops focus to document.body.
-				// That is still browser context, so keep the shortcut target.
-				if (
-					!event.relatedTarget ||
-					event.relatedTarget === document.body ||
-					event.relatedTarget === document.documentElement
-				) {
-					return;
-				}
-				window.ao?.browser.notifyPanelBlur(viewId);
-			}}
-			onFocusCapture={() => {
-				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
-			}}
-			onPointerDownCapture={() => {
-				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
-			}}
-			role="tabpanel"
-		>
-			{topbarHost ? createPortal(browserAddressBar, topbarHost) : browserAddressBar}
-			<div
-				className="browser-panel__tab-row"
-				data-testid="browser-tab-row"
-			>
-				{browserTabBar}
-				<div className="browser-panel__toolbar" data-testid="browser-toolbar">
-							{lentTo ? (
-								<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
-									{t("browser.lentTo", { name: lentTo })}
-								</span>
-							) : null}
-							{runtimeDisconnected ? (
-								<div className="flex min-w-0 items-center gap-1.5 text-caption text-destructive" data-testid="browser-runtime-alert" role="alert">
-									<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
-										{runtimeRejectedMessage ?? t("browser.runtimeDisconnected")}
-									</span>
-									{/* Reconnecting sends the same token, which the daemon would refuse again. */}
-									{runtimeState.rejected ? null : (
-										<Button
-											className="shrink-0"
-											disabled={runtimeReconnectPending}
-											onClick={() => void reconnectRuntime()}
-											size="sm"
-											type="button"
-											variant="secondary"
-										>
-											{t("browser.reconnectRuntime")}
-										</Button>
-									)}
-								</div>
-							) : null}
-							<BrowserControlTooltip label={t("browser.back")}>
-								<span className="browser-panel__navigation-control inline-flex">
-							<Button
-								aria-label={t("browser.back")}
-								className="browser-panel__navigation-btn"
-								disabled={!navState.canGoBack}
-								onClick={() => void goBack()}
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<ArrowLeft aria-hidden="true" className="size-icon-md" />
-							</Button>
-					</span>
-				</BrowserControlTooltip>
-				<BrowserControlTooltip label={t("browser.forward")}>
-					<span className="browser-panel__navigation-control inline-flex">
-							<Button
-								aria-label={t("browser.forward")}
-								className="browser-panel__navigation-btn"
-								disabled={!navState.canGoForward}
-								onClick={() => void goForward()}
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<ArrowRight aria-hidden="true" className="size-icon-md" />
-							</Button>
-					</span>
-				</BrowserControlTooltip>
-				<BrowserControlTooltip label={navState.isLoading ? t("browser.stop") : t("browser.reload")}>
+	const browserNavButtons = (
+		<>
+			<BrowserControlTooltip label={t("browser.back")}>
+				<span className="browser-panel__navigation-control inline-flex">
 					<Button
-							aria-label={navState.isLoading ? t("browser.stop") : t("browser.reload")}
-							className="browser-panel__navigation-btn"
-							onClick={() => void (navState.isLoading ? stop() : reload())}
-							size="icon-sm"
-							type="button"
-							variant="quiet"
-						>
-							{navState.isLoading ? (
-								<X aria-hidden="true" className="size-icon-md" />
-							) : (
-								<RefreshCw aria-hidden="true" className="size-icon-md" />
-							)}
+						aria-label={t("browser.back")}
+						className="browser-panel__navigation-btn"
+						disabled={!navState.canGoBack}
+						onClick={() => void goBack()}
+						size="icon-sm"
+						type="button"
+						variant="quiet"
+					>
+						<ArrowLeft aria-hidden="true" className="size-icon-md" />
 					</Button>
-				</BrowserControlTooltip>
+				</span>
+			</BrowserControlTooltip>
+			<BrowserControlTooltip label={t("browser.forward")}>
+				<span className="browser-panel__navigation-control inline-flex">
+					<Button
+						aria-label={t("browser.forward")}
+						className="browser-panel__navigation-btn"
+						disabled={!navState.canGoForward}
+						onClick={() => void goForward()}
+						size="icon-sm"
+						type="button"
+						variant="quiet"
+					>
+						<ArrowRight aria-hidden="true" className="size-icon-md" />
+					</Button>
+				</span>
+			</BrowserControlTooltip>
+			<BrowserControlTooltip label={navState.isLoading ? t("browser.stop") : t("browser.reload")}>
+				<Button
+					aria-label={navState.isLoading ? t("browser.stop") : t("browser.reload")}
+					className="browser-panel__navigation-btn"
+					onClick={() => void (navState.isLoading ? stop() : reload())}
+					size="icon-sm"
+					type="button"
+					variant="quiet"
+				>
+					{navState.isLoading ? (
+						<X aria-hidden="true" className="size-icon-md" />
+					) : (
+						<RefreshCw aria-hidden="true" className="size-icon-md" />
+					)}
+				</Button>
+			</BrowserControlTooltip>
+		</>
+	);
+	const browserToolbarActions = (
+		<>
+			{lentTo ? (
+				<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
+					{t("browser.lentTo", { name: lentTo })}
+				</span>
+			) : null}
+			{runtimeDisconnected ? (
+				<div className="flex min-w-0 items-center gap-1.5 text-caption text-destructive" data-testid="browser-runtime-alert" role="alert">
+					<span className="truncate" title={runtimeRejectedMessage ?? undefined}>
+						{runtimeRejectedMessage ?? t("browser.runtimeDisconnected")}
+					</span>
+					{/* Reconnecting sends the same token, which the daemon would refuse again. */}
+					{runtimeState.rejected ? null : (
+						<Button
+							className="shrink-0"
+							disabled={runtimeReconnectPending}
+							onClick={() => void reconnectRuntime()}
+							size="sm"
+							type="button"
+							variant="secondary"
+						>
+							{t("browser.reconnectRuntime")}
+						</Button>
+					)}
+				</div>
+			) : null}
 				{annotationStatusLabel ? (
 					<span className="sr-only" role="status">
 						{annotationStatusLabel}
@@ -1891,8 +1876,96 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						projectId={signinsTarget.projectId}
 					/>
 				) : null}
+		</>
+	);
+	const unifiedBrowserToolbar = (
+		<div
+			className="browser-panel__unified-toolbar flex min-w-0 flex-1 items-center gap-1"
+			data-testid="browser-toolbar"
+			onFocusCapture={() => {
+				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+			}}
+			onPointerDownCapture={() => {
+				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+			}}
+		>
+			<div className="flex shrink-0 items-center gap-0.5">{browserNavButtons}</div>
+			{browserAddressBar}
+			<div className="flex shrink-0 items-center gap-0.5">{browserToolbarActions}</div>
+		</div>
+	);
+	const localImportStart = (
+		<BrowserImportStart
+			blank={navState.url === ""}
+			fallback={
+				<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
+					{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
+					<p>{t("browser.emptyUrl")}</p>
 				</div>
-			</div>
+			}
+			onUseProfile={switchToImportedProfile}
+			profileId={hasNativeBrowser ? profileState.profileId : null}
+		/>
+	);
+	return (
+		<div
+			className={cn(
+				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
+			)}
+			data-browser-dock-target={poppedOut ? undefined : ""}
+			data-browser-native-page={active && navState.url ? "live" : "empty"}
+			data-testid="browser-panel"
+			onBlurCapture={(event: FocusEvent<HTMLDivElement>) => {
+				if (!viewId || event.currentTarget.contains(event.relatedTarget)) return;
+				// Focus moving into the portaled omnibox is still browser chrome — do
+				// not drop the shortcut target or ⌘T/⌘W will create/close terminals.
+				if (topbarHost && event.relatedTarget instanceof Node && topbarHost.contains(event.relatedTarget)) {
+					return;
+				}
+				// relatedTarget is null or body/documentElement when focus leaves the
+				// document entirely (e.g. into the native page after a shortcut-driven
+				// tab close) or when an unmounting element drops focus to document.body.
+				// That is still browser context, so keep the shortcut target.
+				if (
+					!event.relatedTarget ||
+					event.relatedTarget === document.body ||
+					event.relatedTarget === document.documentElement
+				) {
+					return;
+				}
+				window.ao?.browser.notifyPanelBlur(viewId);
+			}}
+			onFocusCapture={() => {
+				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+			}}
+			onPointerDownCapture={() => {
+				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
+			}}
+			role="tabpanel"
+		>
+			{externalTabs ? (
+				topbarHost ? (
+					createPortal(unifiedBrowserToolbar, topbarHost)
+				) : (
+					<div className="flex h-inspector-tabs shrink-0 items-center gap-1 border-b border-border-strong px-2">
+						{unifiedBrowserToolbar}
+					</div>
+				)
+			) : (
+				<>
+					{topbarHost ? createPortal(browserAddressBar, topbarHost) : browserAddressBar}
+					<div
+						className="browser-panel__tab-row"
+						data-testid="browser-tab-row"
+					>
+						{browserTabBar}
+						<div className="browser-panel__toolbar" data-testid="browser-toolbar">
+							{browserNavButtons}
+							{browserToolbarActions}
+						</div>
+					</div>
+				</>
+			)}
 			<BrowserSiteBlockRow siteBlock={navState.siteBlock} viewId={viewId} />
 			<AnimatePresence initial={false}>
 				{annotationMode ? (
@@ -2188,7 +2261,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	);
 });
 
-function BrowserTabIcon({ favicon }: { favicon?: string }) {
+export function BrowserTabIcon({ favicon }: { favicon?: string }) {
 	return favicon ? (
 		<img alt="" className="size-icon-sm object-cover" src={favicon} />
 	) : (

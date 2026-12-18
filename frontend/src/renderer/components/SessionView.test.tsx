@@ -876,6 +876,7 @@ vi.mock("./SessionInspector", async () => {
 		onOpenReviewerChat,
 		onToggleBrowserPopOut,
 		onViewChange,
+		onViewPRThreadInDiff,
 		onWorkerMessageSent,
 		view,
 	}: {
@@ -889,6 +890,7 @@ vi.mock("./SessionInspector", async () => {
 		onOpenReviewerChat?: (reviewId: string) => void;
 		onToggleBrowserPopOut?: (next: boolean) => void;
 		onViewChange?: (view: InspectorView) => void;
+		onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string; source?: import("../hooks/useSessionWorkspaceFiles").FilesSource }) => void;
 		onWorkerMessageSent?: () => void;
 		view?: string;
 	}) => {
@@ -920,6 +922,9 @@ vi.mock("./SessionInspector", async () => {
 				</button>
 				<button type="button" onClick={() => onOpenArtifact?.({ feedback: true, path: "report.html" })}>
 					open artifact feedback
+				</button>
+				<button type="button" onClick={() => onViewPRThreadInDiff?.({ path: "src/menu.tsx", line: 12, threadId: "t-1", source: { kind: "snapshot", view: { prNumber: 7, sourceUrl: "https://github.com/acme/app/pull/7" }, label: "PR #7" } })}>
+					view pr thread in diff
 				</button>
 				<button type="button" onClick={() => onOpenReviewFile?.({ path: "src/panel.tsx", line: 42 })}>
 					view review file
@@ -1583,6 +1588,22 @@ describe("SessionView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "open reviewer chat" }));
 		expect(screen.getByTestId("reviewer-chat-surface")).toBeInTheDocument();
 		expect(shown()).toBe("false");
+	});
+
+	// A Cloud thread opens on the PR's diff in the centre: Cloud's Files view takes no thread request.
+	it("opens a Cloud PR thread's View in diff on the PR's snapshot", () => {
+		const cloudSession: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", mode: "chat", cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [
+			...workspaces,
+			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudSession] },
+		];
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "view pr thread in diff" }));
+		const file = screen.getByTestId("cloud-file-workspace");
+		expect(file).toHaveTextContent("src/menu.tsx");
+		expect(file).toHaveAttribute("data-mode", "diff");
+		expect(file).toHaveAttribute("data-source", "snapshot:7:");
 	});
 
 	it("polls the direct Cloud lookup only while the session list does not have it", () => {
@@ -3934,7 +3955,7 @@ describe("SessionView", () => {
 		render(<SessionView sessionId="sess-1" />);
 		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
 		expect(screen.getByTestId("terminal-center")).toHaveAttribute("data-agent-input-disabled", "false");
-		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".animate-spin")).not.toBeNull();
+		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".session-spinner")).not.toBeNull();
 	});
 
 	it("shows the full-page Cloud switch loader while the request is starting", () => {

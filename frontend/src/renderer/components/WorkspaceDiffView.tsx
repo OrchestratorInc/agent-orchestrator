@@ -12,7 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Check, LoaderCircle, Plus, Send as SendIcon } from "@/components/app-icons";
+import { Check, Plus, Send as SendIcon } from "@/components/app-icons";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import {
 	type WorkspaceCompareMode,
@@ -867,7 +867,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					)}
 					{add ? (
 						<>
-							<Button className="px-2" disabled={!text.trim() || sending || sent} size="sm" type="submit" variant="quiet">
+							<Button className="px-2" loading={sending} loadingLabel={t("browser.sending")} disabled={!text.trim() || sent} size="sm" type="submit" variant="quiet">
 								{t("artifactComments.local.send")}
 							</Button>
 							<Button className="px-2" disabled={!text.trim() || sending || sent} onClick={addComment} size="sm" type="button" variant="primary">
@@ -878,13 +878,14 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						<Button
 							aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
 							className="disabled:opacity-100"
-							disabled={!text.trim() || sending || sent}
+							loading={sending}
+							disabled={!text.trim() || sent}
 							size="icon-sm"
 							title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
 							type="submit"
 							variant="quiet"
 						>
-							{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
+							{sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
 						</Button>
 					)}
 				</div>
@@ -911,8 +912,8 @@ export function FileAnnotationSendBar({ annotation, className, surface }: { anno
 			<Button className="px-2" disabled={sending || sent} onClick={() => annotation.cancel()} size="sm" type="button" variant="destructive-ghost">
 				{t("files.discardFeedback")}
 			</Button>
-			<Button className="px-2" disabled={sending || sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
-				{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
+			<Button className="px-2" loading={sending} loadingLabel={t("browser.sending")} disabled={sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
+				{sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
 				{t("files.sendAllFeedback", { count: written.length })}
 			</Button>
 		</div>

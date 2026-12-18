@@ -70,6 +70,21 @@ describe("BotPanel routines", () => {
 		expect(setPaused).toHaveBeenCalledWith("rt_dance", false);
 	});
 
+	it("keeps every routine with a pause still saving disabled, not only the latest", () => {
+		const walk = { ...dance, id: "rt_walk", name: "Walk reminder" };
+		const rest = { ...dance, id: "rt_rest", name: "Rest reminder" };
+		const base = ops([dance, walk, rest], vi.fn());
+		render(
+			<TooltipProvider>
+				<BotOpsProvider ops={{ ...base, routines: { ...base.routines!, pausing: ["rt_dance", "rt_walk"] } }}><BotPanel bot={bot} /></BotOpsProvider>
+			</TooltipProvider>,
+		);
+		const [first, second, third] = screen.getAllByRole("switch");
+		expect(first).toBeDisabled();
+		expect(second).toBeDisabled();
+		expect(third).not.toBeDisabled();
+	});
+
 	it("hides the switch where routines can't be changed", () => {
 		show([dance]);
 		expect(screen.queryByRole("switch")).toBeNull();

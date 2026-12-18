@@ -1255,6 +1255,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if rolePermission := roleOverride(cfg.Kind, project.Config).AgentConfig.Permissions; rolePermission != "" {
 		projectPermission = rolePermission
 	}
+	appPermissions := m.defaultPermissions(ctx, resolvedHarness, cfg.Kind, project.Config)
+	inheritsOrchestrator := false
 	if cfg.ParentSessionID != "" {
 		parentHarness, parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
 		if err != nil {
@@ -1286,11 +1288,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				}
 			}
 		}
-		if !sameProject || !isOrchestrator {
-			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config); err != nil {
+		inheritsOrchestrator = sameProject && isOrchestrator
+		if !inheritsOrchestrator {
+			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions); err != nil {
 				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
 		}
+	}
+	if cfg.AgentConfig.Permissions == "" && !inheritsOrchestrator {
+		cfg.AgentConfig.Permissions = appPermissions
 	}
 	// A per-project role override picks the harness when the spawn names none,
 	// so a project can default workers to one agent and orchestrators to another.
@@ -2152,14 +2158,15 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	resolved := applySpawnAgentConfig(base, requested)
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
-	// Role or project settings may carry a stale Pi, Prime Agent, OMP, or Open
-	// Interpreter effort that the selected model does not advertise. Clear it instead of failing
-	// the launch; terminals let the CLI judge levels the catalog cannot confirm.
-	// A level the request carries itself (a flagged override, or a nonempty effort
-	// in the spawn request) is explicit and still validated, so an unsupported
-	// choice is rejected rather than silently dropped.
+	// Role or project settings may carry a stale Pi, Prime Agent, OMP, Open
+	// Interpreter, or OpenCode effort that the selected model does not advertise.
+	// Clear it instead of failing the launch; terminals let the CLI judge levels
+	// the catalog cannot confirm. A level the request carries itself (a flagged
+	// override, or a nonempty effort in the spawn request) is explicit and still
+	// validated, so an unsupported choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
-		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP || cfg.Harness == domain.HarnessOpenInterpreter)
+		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
+			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {
@@ -2174,7 +2181,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		}
 		return resolved, nil
 	}
-	if !harnessTakesEffort(cfg.Harness) {
+	if !harnessTakesEffortInMode(cfg.Harness, cfg.RequestedMode) {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
 		// the harness cannot honor. Unflagged or inherited effort still clears
@@ -8336,7 +8343,8 @@ const artifactOutputPrompt = "## Artifact Output\n\n" +
 const routineWorkerPrompt = "## Routine Run\n\n" +
 	"You run one scheduled routine for this project's orchestrator. Nobody watches this session: the user does not see it, and it is removed about an hour after your result is delivered. " +
 	"Your workspace is a fresh checkout of the project's repositories on a throwaway branch. " +
-	"Do the routine's task, then run `ao report --done --note \"<result>\"` once: the note is what the orchestrator receives, so put the result itself in it, at most 1000 characters, and say what needs attention first. " +
+	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result: the user reads it as you wrote it, so put everything in it, up to 4000 characters, with what needs attention first. " +
+	"Write a file or open a PR only when the routine's task asks for one. Then register the file with `ao artifact add <path>` and add `--artifact <path>`, or add `--pr-created <url>`, to the same report. " +
 	"The orchestrator can read this conversation for more detail until the session is removed. " +
 	"Do not push, open a PR/MR, or change anything outside this checkout unless the routine's task says to. " +
 	"If you need a decision, run `ao report --needs-input --note \"<question>\"` and wait. Approvals you ask for go to the orchestrator, not to the user."

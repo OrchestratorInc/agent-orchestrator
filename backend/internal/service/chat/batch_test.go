@@ -848,3 +848,29 @@ func TestQueuedPRFeedbackOverTheLimitGoesToAFile(t *testing.T) {
 		t.Fatalf("overflow file is missing the full text (%d bytes)", len(data))
 	}
 }
+
+func TestSingleQueuedPRFeedbackOverTheLimitGoesToAFileWithoutRewritingTranscript(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessCodex, workspace)
+	ctx := context.Background()
+	long := "CI is failing on PR #1\n" + strings.Repeat("x", 4500)
+	relayParked(t, h, long, domain.PRNudgeClientIDPrefix+"ci:1")
+	if err := h.svc.ReleaseQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	snap := h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 1 })
+	got := h.conv.sentTexts()[0]
+	if !strings.Contains(got, "Read .ao/attachments/attachment-pr-updates-") {
+		t.Fatalf("provider input = %q, want overflow pointer", got)
+	}
+	var found bool
+	for _, msg := range snap.Messages {
+		if msg.Text == long {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("transcript should keep original PR nudge text")
+	}
+}
