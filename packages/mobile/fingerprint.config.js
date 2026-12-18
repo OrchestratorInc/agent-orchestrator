@@ -48,8 +48,9 @@ const jsOnlyPatch = "patches/react-native-worklets+0.13.0.patch";
 
 function changesOnlyJs(file) {
 	try {
-		const changed = [...fs.readFileSync(path.join(__dirname, file), "utf8").matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
-		return changed.length > 0 && changed.every((name) => /\.(ts|tsx|js)$/.test(name));
+		const headers = fs.readFileSync(path.join(__dirname, file), "utf8").split("\n").filter((line) => line.startsWith("diff --git "));
+		const jsOnly = /^diff --git a\/\S+\.(ts|tsx|js) b\/\S+\.(ts|tsx|js)$/;
+		return headers.length > 0 && headers.every((line) => jsOnly.test(line));
 	} catch {
 		return false;
 	}
