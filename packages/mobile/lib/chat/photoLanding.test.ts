@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claimPhotoLanding, endPhotoLanding, expectPhotoLanding, isExpectingPhoto, landingFollow, landingPhotoKey, landingTileRevealed, landingTileShown, photoTileRevealed, photoTileShown, reportPhotoLanding, subscribePhotoLanding } from "./photoLanding";
+import { claimPhotoLanding, endPhotoLanding, endPhotoLandingOf, expectPhotoLanding, isExpectingPhoto, landingFollow, landingPhotoKey, landingTileRevealed, landingTileShown, photoTileRevealed, photoTileShown, reportPhotoLanding, subscribePhotoLanding } from "./photoLanding";
 
 const spot = { x: 24, y: 760, width: 80, height: 80, corner: 16 };
 
@@ -9,6 +9,17 @@ afterEach(() => {
 });
 
 describe("photo landing", () => {
+	it("ends a landing for its own panel only", async () => {
+		const mine = { value: null };
+		const theirs = { value: null };
+		const arriving = expectPhotoLanding(1000, theirs as never);
+		endPhotoLandingOf(mine as never);
+		expect(isExpectingPhoto()).toBe(true);
+		endPhotoLandingOf(theirs as never);
+		expect(isExpectingPhoto()).toBe(false);
+		await expect(arriving).resolves.toBeNull();
+	});
+
 	it("goes to the first tile claimed, which stays hidden until the photo lands", async () => {
 		const listener = vi.fn();
 		const unsubscribe = subscribePhotoLanding(listener);

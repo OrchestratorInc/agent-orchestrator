@@ -110,6 +110,11 @@ export function landingTileShown(timeoutMs: number): Promise<void> {
 }
 
 /** The photo is in place (or not coming): the tile shows again. */
+/** Ends the landing only if it is the one following `follow`: a panel's own. */
+export function endPhotoLandingOf(follow: SharedValue<PhotoLandingSpot | null>) {
+	if (landing?.follow === follow) endPhotoLanding();
+}
+
 export function endPhotoLanding() {
 	if (!landing) return;
 	const ended = landing;

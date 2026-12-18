@@ -12,7 +12,7 @@ import { EMPHASIZED_DECELERATE, PANEL_CLOSE_MS, PANEL_OPEN_MS, PANEL_SPRING, PAN
 import type { AttachPanelRequest, CapturedPhoto } from "./attachPanelStore";
 import { cameraPanelFrame, cameraPanelRest, dragOffset, panelFootGap, dragShrink, shouldDismissDrag, throwTarget, type PanelBox } from "./cameraPanelLayout";
 import { photoFlight, type PhotoFlight } from "./photoFlight";
-import { arrivePhotoLanding, endPhotoLanding, expectPhotoLanding, landingPhotoKey, landingTileRevealed, landingTileShown, type PhotoLandingSpot } from "./photoLanding";
+import { arrivePhotoLanding, endPhotoLanding, endPhotoLandingOf, expectPhotoLanding, landingPhotoKey, landingTileRevealed, landingTileShown, type PhotoLandingSpot } from "./photoLanding";
 
 /** How the panel's fill and contents lead and trail its frame. */
 const CONTENT_IN_DELAY_MS = 60;
@@ -117,8 +117,17 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	const flightAlpha = useSharedValue(1);
 	const held = useRef(false);
 	const landing = useRef(false);
+	// A capture or photo read can finish after the panel is gone: it must not
+	// start a landing then, or end the one a later panel has started.
+	const alive = useRef(true);
 	const controlsAlpha = useSharedValue(1);
-	useEffect(() => () => { if (landing.current) endPhotoLanding(); }, []);
+	useEffect(() => {
+		alive.current = true;
+		return () => {
+			alive.current = false;
+			if (landing.current) endPhotoLandingOf(flightTo);
+		};
+	}, [flightTo]);
 
 	useEffect(() => {
 		if (!grows) {
@@ -268,11 +277,16 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	 * off. With no tile to land on it goes into the plus instead.
 	 */
 	const land = useCallback(async (photo: CapturedPhoto) => {
+		if (!alive.current) return;
 		if (!held.current && !hold(photo.uri, photo)) return;
 		if (reduceMotion) {
 			letGo(() => request.resolve(photo));
 			return;
 		}
+		// Where the photo flies from is known before the tile can say where it is,
+		// so the flight is never worked out from an empty box.
+		if (stillBox.current) flightFrom.value = stillBox.current;
+		flightPhoto.value = stillSize.current;
 		landing.current = true;
 		const arriving = expectPhotoLanding(LANDING_WAIT_MS, flightTo);
 		request.deliver(photo);
@@ -285,6 +299,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		try {
 			// A photo just taken can take a moment to decode: it flies once drawn, not as a blank.
 			const [spot] = await Promise.all([arriving, stillDrawn(PHOTO_DRAWN_WAIT_MS)]);
+			if (!alive.current) return;
 			const box = stillBox.current;
 			if (!spot || !box) return giveUp();
 			const key = landingPhotoKey();

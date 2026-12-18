@@ -100,7 +100,7 @@ vi.mock("./photoLibrary", () => ({ recentPhotos: fixtures.recentPhotos, readLibr
 
 import { AttachPanelHost } from "./AttachPanelHost";
 import { currentAttachPanel, handPanelOrigin, openPhotoPanel, type PanelOrigin } from "./attachPanelStore";
-import { claimPhotoLanding, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding } from "./photoLanding";
+import { claimPhotoLanding, endPhotoLanding, expectPhotoLanding, isExpectingPhoto, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding } from "./photoLanding";
 import { PHOTO_READ_FAILED } from "./PhotoPanel";
 
 const library = (count: number, from = 0) => Array.from({ length: count }, (_, index) => ({
@@ -196,6 +196,22 @@ describe("PhotoPanel", () => {
 		act(() => { void openPhotoPanel({ base64: true }); });
 		expect(panelStyle()).toMatchObject({ left: CARD.x, top: CARD.y, width: CARD.width, height: CARD.height, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderBottomLeftRadius: 28, borderBottomRightRadius: 28, backgroundColor: "#27272a" });
 		await settled();
+	});
+
+	it("drops a photo still being read once the panel is gone, leaving the next photo's landing alone", async () => {
+		let finish!: (photo: unknown) => void;
+		fixtures.readLibraryPhoto.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+		await openPanel();
+		act(() => { void cells()[0].props.onPress(); });
+		act(() => renderer!.unmount());
+		let nextEnded = false;
+		const next = expectPhotoLanding(1000).then(() => { nextEnded = true; });
+		await act(async () => { finish(read); });
+		await settled();
+		expect(nextEnded).toBe(false);
+		expect(isExpectingPhoto()).toBe(true);
+		endPhotoLanding();
+		await next;
 	});
 
 	it("attaches a photo in one tap and flies it into its tile in the composer", async () => {
