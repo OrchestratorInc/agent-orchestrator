@@ -6,10 +6,16 @@ import { apiRequest } from "../api";
 
 let viewSequence = 0;
 
-type StackRoute = { key: string; name: string };
+type StackRoute = { key: string; name: string; params?: object };
 
 // Routes app/_layout.tsx presents as a sheet, modal or transparent overlay on some platform.
-const OVERLAY_ROUTES = new Set(["conversation-actions", "files/[sessionId]/review", "render", "media", "share", "cloud/share", "cloud/new-project"]);
+const OVERLAY_ROUTES = new Set(["conversation-actions", "files/[sessionId]/review", "render", "media", "share", "cloud/new-project"]);
+
+function isOverlay(route: StackRoute): boolean {
+	// cloud/share is a transparent overlay only while it opens a link; otherwise it is a page.
+	if (route.name === "cloud/share") return Boolean((route.params as { link?: string } | undefined)?.link);
+	return route.name.startsWith("sheets/") || OVERLAY_ROUTES.has(route.name);
+}
 
 /**
  * The screen is still on screen when only sheets and overlays sit above it. A
@@ -19,7 +25,7 @@ const OVERLAY_ROUTES = new Set(["conversation-actions", "files/[sessionId]/revie
 export function coveredOnlyBySheets(routes: readonly StackRoute[] | undefined, key: string): boolean {
 	if (!routes) return false;
 	const index = routes.findIndex((route) => route.key === key);
-	return index >= 0 && routes.slice(index + 1).every((route) => route.name.startsWith("sheets/") || OVERLAY_ROUTES.has(route.name));
+	return index >= 0 && routes.slice(index + 1).every(isOverlay);
 }
 
 /** Whether this screen can be seen: focused, or under nothing but sheets and overlays. */
