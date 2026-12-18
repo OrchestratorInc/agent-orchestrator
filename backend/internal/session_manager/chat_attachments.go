@@ -184,8 +184,9 @@ func (m *Manager) updateDraftFiles(ctx context.Context, release, renew []string)
 }
 
 // draftFilePath finds the files a brief names by the random names staging gives.
-// Their extension can come from a MIME type, such as ".vnd.ms-excel".
-var draftFilePath = regexp.MustCompile(`\.ao/attachments/attachment-[0-9a-f]{32}\.[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*`)
+// Their extension can come from a MIME type, such as ".vnd.ms-excel" or ".x_foo",
+// so it takes every character the store does.
+var draftFilePath = regexp.MustCompile(`\.ao/attachments/attachment-[0-9a-f]{32}(?:\.[A-Za-z0-9_-]+)+`)
 
 // takeDraftFiles gives a new session its own copy of every draft file its brief
 // names, and reports whether there were any. They reach the worktree with the

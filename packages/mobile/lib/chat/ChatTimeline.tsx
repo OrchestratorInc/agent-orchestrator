@@ -1156,7 +1156,7 @@ function Timeline({
 						{/* An unresolved edit whose prompt left the conversation keeps its Retry and
 						    Abandon controls here, apart from the list, as the desktop does. */}
 						{detached && editDraft ? <View style={styles.detachedEditor}>
-							<InlineMessageEditor key={editDraft.turnId} draft={editDraft} blocked onCancel={cancelEdit} onEdit={submitEdit} />
+							<InlineMessageEditor key={editDraft.turnId} sessionId={snapshot.sessionId} draft={editDraft} blocked onCancel={cancelEdit} onEdit={submitEdit} />
 						</View> : null}
 						{/* Floating above whatever sits over the list's end, so it never moves
 						    the composer or the conversation; it fades rather than pops. */}
@@ -1249,7 +1249,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		: group.items, lifecycle);
 	// Only the prompt being edited gets an element, so every other row keeps its memo.
 	const editorFor = (item: ConversationItem) => editDraft && item.kind === "message" && item.role === "user" && item.origin === "human" && item.turnId === editDraft.turnId
-		? <InlineMessageEditor key={editDraft.turnId} draft={editDraft} blocked={!editableTurns?.has(editDraft.turnId)} stopsTurn={editStopsTurn} onCancel={onCancelEdit} onEdit={onSubmitEdit} onFocus={onEditFocus} />
+		? <InlineMessageEditor key={editDraft.turnId} sessionId={sessionId} draft={editDraft} blocked={!editableTurns?.has(editDraft.turnId)} stopsTurn={editStopsTurn} onCancel={onCancelEdit} onEdit={onSubmitEdit} onFocus={onEditFocus} />
 		: undefined;
 	// `measured`: drawn in the turn itself, not inside the fold (see `roomStyleFor`).
 	const renderRows = (list: ConversationItem[], measured = true) => activityRuns(list).map((row) => row.kind === "activities"

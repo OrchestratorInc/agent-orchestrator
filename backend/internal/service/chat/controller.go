@@ -3039,30 +3039,66 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	return c.beginIdleBranchHandoff(ctx, false, "")
 }
 
-// editStopLimit bounds how long an edit waits for the turn it stopped to end.
-const editStopLimit = 15 * time.Second
+// editStopLimit bounds how long an edit waits for the turn it stops to end.
+var editStopLimit = 15 * time.Second
 
 // beginEditBranchHandoff is BeginIdleBranchHandoff for an edit. The edit replaces
 // what follows the edited message, so a running turn, that message's own or a later
 // one, is stopped first. Queued messages refuse the edit: Stop would cancel them.
 func (c *Controller) beginEditBranchHandoff(ctx context.Context) error {
-	err := c.BeginIdleBranchHandoff(ctx)
-	if !errors.Is(err, ErrTurnRunning) {
+	if err := c.BeginIdleBranchHandoff(ctx); !errors.Is(err, ErrTurnRunning) {
 		return err
 	}
-	if _, queueErr := c.store.NextQueuedTurn(ctx, c.conversation.ID); queueErr == nil {
+	if err := c.fenceRunningTurnForEdit(ctx); err != nil {
 		return err
-	} else if !errors.Is(queueErr, domain.ErrNoQueuedTurn) {
-		return errors.Errorf("check queue before stopping the running turn: %w", queueErr)
 	}
-	if stopErr := c.InterruptTurn(ctx, ""); stopErr != nil && !errors.Is(stopErr, ErrNoActiveTurn) {
-		return errors.Errorf("stop the running turn: %w", stopErr)
+	stopCtx, cancel := context.WithTimeout(ctx, editStopLimit)
+	defer cancel()
+	if err := c.stopFencedTurn(stopCtx); err != nil {
+		c.AbortHandoff()
+		if ctx.Err() == nil && stopCtx.Err() != nil {
+			return ErrTurnRunning
+		}
+		return err
 	}
-	deadline := time.Now().Add(editStopLimit)
+	return nil
+}
+
+// fenceRunningTurnForEdit closes intake and checks the queue as one step, so a
+// message already on its way in either refuses the edit or is itself refused. It
+// can never join the queue that stopping the turn cancels.
+func (c *Controller) fenceRunningTurnForEdit(ctx context.Context) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.handoff != controllerHandoffNone {
+		return ErrControllerHandoff
+	}
+	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
+		return ErrTurnRunning
+	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return errors.Errorf("check queue before stopping the running turn: %w", err)
+	}
+	c.keepQueuedThroughHandoff = false
+	c.handoff = controllerHandoffIdleBranch
+	c.branchHandoffDone = make(chan struct{})
+	return nil
+}
+
+// stopFencedTurn interrupts the running turn and waits for it to settle.
+func (c *Controller) stopFencedTurn(ctx context.Context) error {
+	if err := c.InterruptTurn(ctx, ""); err != nil && !errors.Is(err, ErrNoActiveTurn) {
+		return errors.Errorf("stop the running turn: %w", err)
+	}
 	for {
-		err = c.BeginIdleBranchHandoff(ctx)
-		if !errors.Is(err, ErrTurnRunning) || !time.Now().Before(deadline) {
-			return err
+		c.sendMu.Lock()
+		c.mu.Lock()
+		running := c.pendingTurnID != ""
+		c.mu.Unlock()
+		c.sendMu.Unlock()
+		if !running {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

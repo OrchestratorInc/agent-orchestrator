@@ -889,7 +889,12 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 			reportBackgroundStartFailure(t, live, hostId, text, error, true);
 			return;
 		}
-		writeChatAttachments(scope, live.draftFiles);
+		// Both or neither: a brief restored without its files would start without them.
+		if (!writeChatAttachments(scope, live.draftFiles).ok) {
+			writeChatComposerText(scope, "");
+			reportBackgroundStartFailure(t, live, hostId, text, error, true);
+			return;
+		}
 		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
 		useUiStore.getState().requestNewTask(live.projectId, hostId, { report: live.report });
 	};

@@ -42,6 +42,11 @@ export function withEditedBody(body: string, attachments: string[]): string {
 // numbered like the image tiles. Mirrors desktop's labelInlineImages.
 const INLINE_IMAGE_PATH = /(?<!\/)\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp)(?![A-Za-z0-9_-])/gi;
 
+/** Takes one inline image's path out of the body, with one following space, as desktop does. */
+export function removeInlineImagePath(body: string, path: string): string {
+	return body.replace(new RegExp(`${INLINE_IMAGE_PATH.source} ?`, "gi"), (match) => match.trimEnd() === path ? "" : match);
+}
+
 function labelInlineImages(body: string, attachments: string[]): string {
 	const images = attachments.filter(isImageAttachment);
 	if (images.length === 0) return body;

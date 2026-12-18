@@ -11,7 +11,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, iconSize, onImage, radius, space, touchTarget, type } from "../tokens";
 
 /** One attachment waiting to be sent: a picture when there is one to show, else its name. */
-export type ComposerTrayItem = { key: string; name: string; previewUri?: string };
+export type ComposerTrayItem = { key: string; name: string; previewUri?: string; previewHeaders?: Record<string, string> };
 
 export const TRAY_TILE_SIZE = 80;
 // The pill's corner is its inset plus the tile's, so the two curves run
@@ -33,7 +33,7 @@ const REMOVE_INSET = Math.max(space.xs, removeSlop);
  * else as a tile of the same height that names it, each with a remove disc in
  * its corner. Shared by the session, reviewer and new-task composers.
  */
-export function ComposerAttachmentTray({ items, onRemove }: { items: readonly ComposerTrayItem[]; onRemove(key: string): void }) {
+export function ComposerAttachmentTray({ items, onRemove }: { items: readonly ComposerTrayItem[]; onRemove?(key: string): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	// The photo covers the tile's own background, so Android's ripple is drawn
@@ -55,7 +55,7 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 		<View collapsable={false} style={styles.tray}>
 			<ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
 				{items.map((item) => {
-					const remove = (
+					const remove = onRemove ? (
 						<Pressable
 							hitSlop={removeSlop}
 							accessibilityRole="button"
@@ -66,7 +66,7 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 						>
 							<AppSymbol name="close" size={iconSize.xs} color={onImage.mark} weight="bold" />
 						</Pressable>
-					);
+					) : null;
 					const preview = item.previewUri;
 					return preview ? (
 						<View key={item.key} style={styles.thumb}>
@@ -77,7 +77,7 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 								onPress={() => setViewingKey(item.key)}
 								style={({ pressed }) => [styles.thumbOpen, pressed && openFeedback.pressed]}
 							>
-								<Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} style={styles.thumbImage} />
+								<Image accessibilityIgnoresInvertColors source={{ uri: preview, headers: item.previewHeaders }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} style={styles.thumbImage} />
 							</Pressable>
 							{remove}
 						</View>
@@ -91,7 +91,7 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 				})}
 			</ScrollView>
 		</View>
-		{viewing?.previewUri ? <ImageViewer visible name={viewing.name} source={{ uri: viewing.previewUri }} onClose={() => setViewingKey(undefined)} /> : null}
+		{viewing?.previewUri ? <ImageViewer visible name={viewing.name} source={{ uri: viewing.previewUri, headers: viewing.previewHeaders ?? {} }} onClose={() => setViewingKey(undefined)} /> : null}
 	</>;
 }
 

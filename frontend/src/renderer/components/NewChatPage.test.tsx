@@ -227,7 +227,7 @@ describe("NewChatPage", () => {
 			} finally {
 				vi.unstubAllGlobals();
 			}
-			expect(read).toHaveBeenCalledWith(expect.stringContaining(`/sessions/draft-files/preview/files/${path}`));
+			expect(read).toHaveBeenCalledWith(expect.stringContaining(`/sessions/draft-files/preview/files/${path}?raw=true`));
 			expect(h.launch).toHaveBeenCalledWith("Match this", expect.objectContaining({
 				attachments: [expect.objectContaining({ mimeType: "image/png", data: btoa("png") })],
 			}));

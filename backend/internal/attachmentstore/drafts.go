@@ -53,6 +53,9 @@ func (s *Store) RenewDraftFile(ctx context.Context, name string, now time.Time) 
 		return false, err
 	}
 	defer func() { _ = root.Close() }()
+	lock := s.projectionLock(DraftFilesID)
+	lock.Lock()
+	defer lock.Unlock()
 	if err := root.Chtimes(name, now, now); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	} else if err != nil {
@@ -69,6 +72,10 @@ func (s *Store) SweepDraftFiles(ctx context.Context, now time.Time) {
 		return
 	}
 	defer func() { _ = root.Close() }()
+	// A renewal must not land between reading a file's age and removing it.
+	lock := s.projectionLock(DraftFilesID)
+	lock.Lock()
+	defer lock.Unlock()
 	sweepOlderThan(ctx, root, now.Add(-DraftFileTTL))
 }
 
