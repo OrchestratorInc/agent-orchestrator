@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -67,4 +68,9 @@ func TestModelEffortConfigSpecAndFlag(t *testing.T) {
 	if len(cmd) != 3 {
 		t.Fatalf("blank effort changed cmd: %q", cmd)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := NativeJSONSessionExists(context.Background(), "/ao-nonexistent-binary", nil, ports.SessionRef{}, "native-id", nil)
+	errorstest.RequireOriginStack(t, err, "adapters/agent/agentbase")
 }

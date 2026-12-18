@@ -1,8 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
+import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { BubbleReplies, humanBubbleClass, LiveWorkingMarkOverride, MessageTimestamp } from "./ChatTimelineItems";
+import { CopyButton } from "./CopyButton";
+import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -61,7 +64,7 @@ export function ElicitationDock({
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
-				<FormRequest activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
+				<FormRequest submitting={submitting} activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
 			)}
 
 			{error ? (
@@ -73,7 +76,12 @@ export function ElicitationDock({
 	);
 }
 
+/** Copy (and a time) beside a question or answer bubble, shown while its row is hovered or focused. */
+const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
+
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
+	const bubbles = useContext(BubbleReplies);
+	const face = useContext(LiveWorkingMarkOverride);
 	const response = activity.inputResponse;
 	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
 	const outcome = activity.status === "failed" ? "Question expired"
@@ -90,6 +98,59 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	// there is no answer to show. An answer needs no "Answered" label above it.
 	const showsAnswers = answered && properties.length > 0;
 	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
+
+	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
+	// answer as the user's, as if both had been said in the conversation.
+	if (bubbles) {
+		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
+			? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
+			: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
+		return (
+			<section aria-label="Agent question history" className={cn("flex min-w-0 flex-col gap-2.5", face !== undefined && "ml-7")}>
+				{asked.map((question, index) => {
+					const answers = showsAnswers ? givenAnswers(question.fields, content) : [];
+					return (
+						<Fragment key={question.key}>
+							{/* Each reads as a message, so each carries Copy on hover, as a reply's bubble does. */}
+							<div className="group/part flex min-w-0 items-center gap-1">
+								<div data-history-question="" className={REPLY_BUBBLE_CLASS}>
+									<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words" />
+									{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
+									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <p className="break-all text-muted-foreground">{activity.detail.url}</p> : null}
+								</div>
+								<div className={HISTORY_ACTIONS_CLASS} data-bubble-copy="">
+									<div className="size-7 shrink-0">
+										<CopyButton text={question.prompt} label="Copy message as markdown" compact />
+									</div>
+									<MessageTimestamp createdAt={activity.createdAt} />
+								</div>
+							</div>
+							{answers.length > 0 ? (
+								<div className="group/part flex items-center justify-end gap-1" data-history-answer="">
+									{/* The answer's own time is not recorded, so it shows Copy alone. */}
+									<div className={HISTORY_ACTIONS_CLASS} data-bubble-actions="">
+										<div className="size-7 shrink-0">
+											<CopyButton text={answers.map(([name, property]) => `${question.labelled ? `${propertyLabel([name, property])}: ` : ""}${answerText(property, content?.[name])}`).join("\n")} label="Copy user message" compact />
+										</div>
+									</div>
+									<div className={cn(humanBubbleClass(), "break-words")}>
+										{answers.map(([name, property]) => (
+											<p key={name}>{question.labelled ? `${propertyLabel([name, property])}: ` : ""}{answerText(property, content?.[name])}</p>
+										))}
+									</div>
+								</div>
+							) : index === asked.length - 1 ? (
+								// Not the user's words, so not their bubble: the bot says how its question ended.
+								<div data-history-ending="" className={cn(REPLY_BUBBLE_CLASS, "text-muted-foreground")}>
+									{showsAnswers ? (content ? "No answer provided" : "Answer unavailable") : outcome === "Question closed" ? "This question was not answered." : outcome}
+								</div>
+							) : null}
+						</Fragment>
+					);
+				})}
+			</section>
+		);
+	}
 
 	return (
 		<section aria-label="Agent question history" className="min-w-0 space-y-3 rounded-lg border border-border bg-surface/45 p-3 text-xs leading-relaxed">
@@ -127,10 +188,7 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 	content?: Record<string, unknown>;
 	labelled?: boolean;
 }) {
-	const answers = properties.filter(([name]) => {
-		const value = content?.[name];
-		return value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0);
-	});
+	const answers = givenAnswers(properties, content);
 	if (answers.length === 0) {
 		return <p className="text-muted-foreground">{content ? "No answer provided" : "Answer unavailable"}</p>;
 	}
@@ -153,6 +211,14 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 			))}
 		</dl>
 	);
+}
+
+/** The fields the user gave an answer for. */
+function givenAnswers(properties: PropertyEntry[], content?: Record<string, unknown>): PropertyEntry[] {
+	return properties.filter(([name]) => {
+		const value = content?.[name];
+		return value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0);
+	});
 }
 
 function answerText(property: Record<string, unknown>, value: unknown): string {
@@ -210,7 +276,7 @@ function DockHeader({
 					onClick={onToggleCollapsed}
 					className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 				>
-					<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform", collapsed && "-rotate-90")} />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform", collapsed && "-rotate-90")} />
 				</Pressable>
 			) : null}
 			{onDismiss ? (
@@ -299,6 +365,7 @@ function URLRequest({
 					</Button>
 				</div>
 				<Button
+					loading={opening} loadingLabel="Opening"
 					type="button"
 					variant="accent"
 					size="sm"
@@ -306,11 +373,7 @@ function URLRequest({
 					disabled={disabled || !parsed}
 					onClick={() => void consent()}
 				>
-					{opening ? (
-						<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-					) : (
-						<ExternalLink aria-hidden="true" className="size-3.5" />
-					)}
+					<ExternalLink aria-hidden="true" className="size-icon-sm" />
 					Open {parsed?.hostname ?? "link"}
 				</Button>
 			</DockFooter>
@@ -319,6 +382,7 @@ function URLRequest({
 }
 
 function FormRequest({
+	submitting,
 	activity,
 	harness,
 	disabled,
@@ -326,6 +390,7 @@ function FormRequest({
 }: {
 	activity: ConversationActivity;
 	harness?: string;
+	submitting: boolean;
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 }) {
@@ -521,7 +586,7 @@ function FormRequest({
 									setActiveQuestion((current) => current - 1);
 								}}
 							>
-								<ChevronLeft aria-hidden="true" className="size-4" />
+								<ChevronLeft aria-hidden="true" className="size-icon-md" />
 							</Button>
 						) : null}
 						{questionGroups && questionGroups.length > 1 ? (
@@ -568,15 +633,15 @@ function FormRequest({
 						shape="pill"
 						className="min-w-20"
 						disabled={disabled}
+						loading={submitting} loadingLabel="Sending"
+						aria-label={submitting ? "Sending answer" : undefined}
 					>
-						{disabled ? (
-							<Loader2 aria-label="Sending answer" className="size-3.5 animate-spin" />
-						) : hasNextQuestion ? (
+						{hasNextQuestion ? (
 							"Next"
 						) : (
 							<>
 								Continue
-								<ArrowUp aria-hidden="true" className="size-3.5" />
+								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							</>
 						)}
 					</Button>
@@ -645,7 +710,7 @@ function FormField({
 							<label
 								key={option.value}
 								className={cn(
-									"group relative flex min-w-0 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+									"group relative flex min-w-0 items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
 									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
 								)}
 							>
@@ -660,13 +725,13 @@ function FormField({
 									}
 									// Invisible but laid over the whole row, so a pointer on the row
 									// lands on the real radio rather than on its label.
-									className="absolute inset-0 m-0 size-full cursor-pointer opacity-0"
+									className="absolute inset-0 m-0 size-full opacity-0"
 								/>
 								{/* The number doubles as the keyboard shortcut and the selection mark. */}
 								<span
 									aria-hidden="true"
 									className={cn(
-										"mt-px grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-micro font-medium leading-none tabular-nums transition-colors",
+										"mt-px grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors",
 										checked
 											? "border-logo-accent bg-logo-accent text-logo-accent-foreground"
 											: "border-border-strong text-muted-foreground group-hover:text-foreground",
@@ -700,7 +765,7 @@ function FormField({
 			<>
 				<label
 					className={cn(
-						"flex min-h-10 min-w-0 cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
+						"flex min-h-10 min-w-0 items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
 						rows ? "" : "rounded-lg",
 					)}
 				>
@@ -770,7 +835,7 @@ function FormField({
 				{/* The field itself is borderless here and global CSS strips rings from
 				    the focused element, so the row carries focus like a choice row does. */}
 				<div className="mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
-					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-micro font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
+					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
 						0
 					</span>
 					<label htmlFor={id} className="sr-only">

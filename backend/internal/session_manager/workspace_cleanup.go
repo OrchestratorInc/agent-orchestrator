@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -55,21 +56,21 @@ func (e *stepTimeoutError) Unwrap() error { return e.cause }
 
 // runPreRemove is called only for permanent AO-owned workspace retirement,
 // after the session's processes have stopped and before worktree removal.
-func (m *Manager) runPreRemove(projectID domain.ProjectID, workspacePath string) error {
+func (m *Manager) runPreRemove(rec domain.SessionRecord, workspacePath string) error {
 	// Cleanup belongs to the daemon, not the request or its teardown deadline.
 	// It has no execution timer, but shutdown must still stop it.
-	return m.runPreRemoveContext(m.backgroundContext, projectID, workspacePath)
+	return m.runPreRemoveContext(m.backgroundContext, rec, workspacePath)
 }
 
 // runReplacementPreRemove runs cleanup for a forced orchestrator retirement.
 // Replacement holds the project's orchestrator lock and must release the
 // branch, so a slow or failing script is logged instead of blocking or
 // vetoing the forced removal.
-func (m *Manager) runReplacementPreRemove(id domain.SessionID, projectID domain.ProjectID, workspacePath string) {
+func (m *Manager) runReplacementPreRemove(rec domain.SessionRecord, workspacePath string) {
 	ctx, cancel := context.WithTimeout(m.backgroundContext, replacementCleanupBudget)
 	defer cancel()
-	if err := m.runPreRemoveContext(ctx, projectID, workspacePath); err != nil {
-		m.logger.Warn("retire replacement: workspace cleanup failed; removing workspace anyway", "sessionID", id, "error", err)
+	if err := m.runPreRemoveContext(ctx, rec, workspacePath); err != nil {
+		m.logger.Warn("retire replacement: workspace cleanup failed; removing workspace anyway", "sessionID", rec.ID, "error", err)
 	}
 }
 
@@ -90,15 +91,27 @@ func ReplacementCleanupBudget(project domain.ProjectRecord) time.Duration {
 	return 0
 }
 
-func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.ProjectID, workspacePath string) error {
+// runPreRemoveContext runs cleanup for the project as the session knows it:
+// a session made before its project changed shape cleans up the way it was
+// made (see loadSessionProject and sessionSetupView).
+func (m *Manager) runPreRemoveContext(ctx context.Context, rec domain.SessionRecord, workspacePath string) error {
 	if workspacePath == "" {
 		return nil
 	}
-	project, err := m.loadProject(ctx, projectID)
+	projectID := rec.ProjectID
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
-	if project.Kind.WithDefault() == domain.ProjectKindScratch || len(project.Config.PreRemove) == 0 {
+	project = m.sessionSetupView(ctx, project, rec)
+	if project.Kind.WithDefault() == domain.ProjectKindScratch {
+		return nil
+	}
+	repos, err := m.reposWithCleanup(ctx, project)
+	if err != nil {
+		return err
+	}
+	if len(project.Config.PreRemove) == 0 && len(repos) == 0 {
 		return nil
 	}
 	if _, err := os.Stat(workspacePath); errors.Is(err, os.ErrNotExist) {
@@ -118,23 +131,78 @@ func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.Proj
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return errors.New("cleanup path is outside managed workspaces")
 	}
-	for index, step := range project.Config.PreRemove {
+	step, err := m.runCleanupSteps(ctx, projectID, project.Config.PreRemove, workspacePath, project.Path, project.Config.Env, 0)
+	if err != nil {
+		return err
+	}
+	for _, repo := range repos {
+		dir := filepath.Join(workspacePath, filepath.FromSlash(repo.RelativePath))
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return errors.Errorf("inspect repo %s for cleanup: %w", repo.Name, err)
+		}
+		// A repo folder replaced by a link out of the workspace (to its source
+		// checkout, say) must never be where cleanup commands run.
+		physicalDir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return errors.Errorf("resolve repo %s for cleanup: %w", repo.Name, err)
+		}
+		if rel, err := filepath.Rel(physicalPath, physicalDir); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return errors.Errorf("cleanup path for repo %s is outside the session workspace", repo.Name)
+		}
+		next, err := m.runCleanupSteps(ctx, projectID, repo.Setup.PreRemove, physicalDir, repo.SourcePathUnder(project.Path), project.Config.Env, step)
+		if err != nil {
+			return err
+		}
+		step = next
+	}
+	return nil
+}
+
+// reposWithCleanup lists a workspace project's repos that carry their own
+// cleanup steps.
+// A failed lookup is returned: cleanup must not remove a workspace whose
+// repo steps it could not read.
+func (m *Manager) reposWithCleanup(ctx context.Context, project domain.ProjectRecord) ([]domain.WorkspaceRepoRecord, error) {
+	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return nil, nil
+	}
+	repos, err := m.workspaceReposFor(ctx, project)
+	if err != nil {
+		return nil, errors.Errorf("list repos for cleanup: %w", err)
+	}
+	var out []domain.WorkspaceRepoRecord
+	for _, repo := range repos {
+		if len(repo.Setup.PreRemove) > 0 {
+			out = append(out, repo)
+		}
+	}
+	return out, nil
+}
+
+// runCleanupSteps runs steps in dir and returns the number of the last step
+// run, counting on from offset so a failure names its place across repos.
+func (m *Manager) runCleanupSteps(ctx context.Context, projectID domain.ProjectID, steps []string, dir, sourcePath string, projectEnv map[string]string, offset int) (int, error) {
+	index := offset
+	for _, step := range steps {
 		// A step runs without a limit unless it sets its own; its marker
 		// line never reaches the shell (cmd on Windows has no # comments).
+		index++
 		command, timeout := scriptStepTimeout(step, 0)
 		if strings.TrimSpace(command) == "" {
 			continue
 		}
 		out := &cleanupOutput{}
-		env := agentlaunch.MergeEnv(project.Config.Env, map[string]string{
-			"AO_SOURCE_TREE_PATH": project.Path,
-			"AO_WORKTREE_PATH":    workspacePath,
+		env := agentlaunch.MergeEnv(projectEnv, map[string]string{
+			"AO_SOURCE_TREE_PATH": sourcePath,
+			"AO_WORKTREE_PATH":    dir,
 		})
 		stepCtx, cancel := ctx, context.CancelFunc(func() {})
 		if timeout > 0 {
 			stepCtx, cancel = context.WithTimeout(ctx, timeout)
 		}
-		err := runCleanupStep(stepCtx, workspacePath, command, env, out)
+		err := runCleanupStep(stepCtx, dir, command, env, out)
 		// A step that exits cleanly right at its deadline succeeded; only a
 		// failing step can have timed out.
 		timedOut := err != nil && timeout > 0 && errors.Is(stepCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
@@ -143,15 +211,15 @@ func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.Proj
 			err = &stepTimeoutError{timeout: timeout, cause: err}
 		}
 		if err != nil {
-			m.logger.Warn("workspace cleanup step failed", "projectID", projectID, "step", index+1,
+			m.logger.Warn("workspace cleanup step failed", "projectID", projectID, "step", index,
 				"error", err, "output", agentlaunch.RedactValues(strings.TrimSpace(string(out.tail)), env))
 			if ctx.Err() != nil {
 				err = ctx.Err()
 			}
-			return &cleanupStepError{step: index + 1, cause: err}
+			return index, &cleanupStepError{step: index, cause: err}
 		}
 	}
-	return nil
+	return index, nil
 }
 
 // runCleanupStep runs one Cleanup step; tests swap it to pin deadline races.
@@ -460,7 +528,7 @@ type terminatedSessionDeleter interface {
 // `ao session cleanup` does it, never forced. The delete holds the session's
 // operation guard, so a restore cannot run between the checks and the delete.
 // Branches and PRs are not touched, and the store keeps the session's spend in
-// the agent account usage totals.
+// the agent account usage totals. Its subagents go with it.
 func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanup bool) error {
 	deleter, ok := m.store.(terminatedSessionDeleter)
 	if !ok {
@@ -517,6 +585,9 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 			}
 		}
 	}
+	if err := m.deleteSubagents(ctx, rec, cleanup); err != nil {
+		return errors.Errorf("delete %s: %w", id, err)
+	}
 	deleted, err := deleter.DeleteTerminatedSession(ctx, id)
 	if err != nil {
 		return errors.Errorf("delete %s: %w", id, err)
@@ -529,7 +600,50 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	}
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
+	m.cleanupChatHost(ctx, id)
+	m.destroyBrowserForceBestEffort(ctx, id)
 	return nil
+}
+
+func (m *Manager) deleteSubagents(ctx context.Context, rec domain.SessionRecord, cleanup bool) error {
+	if err := m.EndSubagents(ctx, rec.ID); err != nil {
+		return err
+	}
+	subagents, err := m.subagentsOf(ctx, rec)
+	if err != nil {
+		return err
+	}
+	for _, subagent := range subagents {
+		if err := m.DeleteSession(ctx, subagent.ID, cleanup); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cleanupChatHost shuts down and removes a deleted session's persistent chat
+// host directory, including its background-task start times. The session record
+// is already gone, so nothing can resume the host or read the file again.
+func (m *Manager) cleanupChatHost(ctx context.Context, id domain.SessionID) {
+	if m.dataDir == "" || id == "" {
+		return
+	}
+	dir := filepath.Join(m.dataDir, "chat-hosts", string(id))
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := persistenthost.Shutdown(ctx, m.dataDir, string(id)); err != nil {
+		m.logger.Warn("chat host shutdown failed", "sessionID", id, "error", err)
+		// Retain host.json / host.lock while the host may still be running so AO
+		// can still track and stop it; only drop the persisted task records.
+		if rmErr := os.Remove(filepath.Join(dir, "background-tasks.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			m.logger.Warn("background task file cleanup failed", "sessionID", id, "error", rmErr)
+		}
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.logger.Warn("chat host cleanup failed", "sessionID", id, "path", dir, "error", err)
+	}
 }
 
 // cleanupBeforeDelete releases a terminated session's worktree the way Cleanup

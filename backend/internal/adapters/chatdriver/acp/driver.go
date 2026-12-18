@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -17,10 +16,14 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 const handshakeTimeout = ports.ChatStartHandshakeLimit
@@ -29,26 +32,35 @@ const handshakeTimeout = ports.ChatStartHandshakeLimit
 // protocol bridge or the exact user-installed provider executable resolved by
 // the existing agent plugin.
 type Launch struct {
-	Command string
-	Args    []string
-	Env     map[string]string
+	ShareClaude bool
+	Command     string
+	Args        []string
+	Env         map[string]string
 }
 
 // LaunchConfig is the resolved AO session context a provider binding may use to
 // construct its process. It intentionally contains no install mechanism: binary
 // ownership stays with the existing agent plugin.
 type LaunchConfig struct {
-	ReconnectOnly   bool
-	SessionID       domain.SessionID
-	DataDir         string
-	WorkspacePath   string
-	Env             map[string]string
-	Model           string
-	Permissions     ports.PermissionMode
-	SystemPrompt    string
-	DisableTools    bool
-	ReadOnly        bool // a review-owned session; see Config.ReadOnly
+	// ResolvedBinary is the executable selected by the native binding. Its
+	// setup commands must use the same installation as the ACP process.
+	ResolvedBinary string
+	ReconnectOnly  bool
+	SessionID      domain.SessionID
+	DataDir        string
+	WorkspacePath  string
+	Env            map[string]string
+	Model          string
+	Permissions    ports.PermissionMode
+	SystemPrompt   string
+	DisableTools   bool
+	ReadOnly       bool // a review-owned session; see Config.ReadOnly
+	// NoFileEdits: see ports.ChatStartConfig.NoFileEdits.
+	NoFileEdits     bool
 	ProviderScopeID string
+	// PromptSuggestions: see ports.ChatStartConfig.PromptSuggestions.
+	PromptSuggestions bool
+	RequireHistory    bool
 	// ProviderConversationID carries the stored native conversation on resume so
 	// a binding can migrate provider-side history into a fresh process home.
 	// Empty on first start.
@@ -124,6 +136,9 @@ type Config struct {
 	// copy then looks like a mode that flips under the user whenever the
 	// approval choice moves.
 	SuppressSessionModes bool
+	// LoadLosesContext marks an agent whose session/load accepts the id but not the conversation, so restoring a
+	// session that is no longer running fails with ErrChatResumeFailed instead of continuing without its context.
+	LoadLosesContext bool
 	// ImplicitWorkspaceDirectories declares that this agent's filesystem reach
 	// is the whole workspace root through its own process (a shell-executing
 	// agent bound to the session cwd), so multi-repo workspaces' child
@@ -138,6 +153,14 @@ type Config struct {
 	OptionalDirectories func(LaunchConfig) []string
 	// SessionOptions maps AO's per-turn choices onto ACP config option ids.
 	SessionOptions func(ports.ChatTurnSettings) []SessionOption
+	// FixedAgentMode identifies a provider whose mode selector changes agents.
+	// Keep the launch-selected agent: switching away discards AO's standing
+	// instructions. Models, effort, and AO's permission policy remain separate.
+	FixedAgentMode bool
+	// EmptyTurnNotice is an optional provider-specific explanation for a normal
+	// turn that completes without visible output. It does not infer a failure or
+	// demand reauthentication from an ambiguous empty response.
+	EmptyTurnNotice string
 	// SplitModelVariant maps a model id the session does not offer onto the base
 	// model it may offer instead, plus the option that selects the variant. Set
 	// it for agents that moved a suffix of their model ids into its own option.
@@ -220,6 +243,9 @@ type Config struct {
 	// into its own transcript. Replay starts no turn for it, so the agent's
 	// output after it stays in the turn before, as it did live.
 	HistoryNotice func(string) bool
+	// AgentNotice reports a reply chunk that is the adapter's own notice rather
+	// than the agent's words. A recognized chunk is dropped.
+	AgentNotice func(string) bool
 	// HistoryUserChunkIsMessage makes each id-less replayed user chunk its own
 	// prompt, for an agent that replays a user message as one chunk (pi-acp).
 	HistoryUserChunkIsMessage bool
@@ -290,7 +316,9 @@ type Config struct {
 	// Nil for agents without them. See announced_subagents.go.
 	AnnouncedSubagents *AnnouncedSubagents
 	// BackgroundTasks reads native background work without issuing a prompt.
-	BackgroundTasks func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
+	// ErrBackgroundTasksUnsupported is final; ErrBackgroundTasksPartial means not ready yet.
+	BackgroundTasks      func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
+	WatchBackgroundTasks func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, bool, error)
 	// StopBackgroundTask stops one native background task. Nil when the
 	// provider has no stop control; tasks are then never reported stoppable.
 	StopBackgroundTask func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
@@ -303,6 +331,9 @@ type Config struct {
 	// MCPToggle turns one of the provider's own tool servers on or off. Nil
 	// when the provider has no switch.
 	MCPToggle func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
+	// Rollback discards history for an agent whose server can be reached some
+	// way besides ACP; nil leaves rollback unsupported. See rollback.go.
+	Rollback *Rollback
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the
 	// raw value on the ACP wire.
@@ -461,7 +492,7 @@ func (c *probeCleanup) remove(
 
 func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, cleanup *probeCleanup) ([]ports.ChatConfigOption, error) {
 	if !filepath.IsAbs(workingDir) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", workingDir)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", workingDir)
 	}
 	cfg := LaunchConfig{WorkspacePath: workingDir}
 	launch, err := d.cfg.Launch(ctx, cfg)
@@ -546,19 +577,72 @@ func (d *Driver) Harness() domain.AgentHarness { return d.cfg.Harness }
 func (d *Driver) sessionPolicy(
 	cfg LaunchConfig,
 	init acpsdk.InitializeResponse,
-) (func(ports.PermissionMode) string, PermissionPolicy) {
-	if !cfg.ReadOnly || d.cfg.ReadOnly == nil {
-		return d.sessionMode(init), d.cfg.PermissionPolicy
+) (func(ports.PermissionMode) string, func(ports.ChatTurnSettings) []SessionOption, PermissionPolicy) {
+	if cfg.ReadOnly && d.cfg.ReadOnly != nil {
+		session := d.cfg.ReadOnly(cfg)
+		return func(ports.PermissionMode) string { return session.Mode }, d.cfg.SessionOptions, session.PermissionPolicy
 	}
-	session := d.cfg.ReadOnly(cfg)
-	return func(ports.PermissionMode) string { return session.Mode }, session.PermissionPolicy
+	modeFor, optionsFor := d.sessionMode(init), d.cfg.SessionOptions
+	if !d.asksForEdits(cfg) {
+		return modeFor, optionsFor, d.cfg.PermissionPolicy
+	}
+	// The provider never auto-approves an edit; AO keeps the user's mode for everything else.
+	var askingMode func(ports.PermissionMode) string
+	if modeFor != nil {
+		askingMode = func(mode ports.PermissionMode) string { return modeFor(askingPermission(mode)) }
+	}
+	var askingOptions func(ports.ChatTurnSettings) []SessionOption
+	if optionsFor != nil {
+		askingOptions = func(settings ports.ChatTurnSettings) []SessionOption {
+			settings.Approval = askingPermission(settings.Approval)
+			return optionsFor(settings)
+		}
+	}
+	return askingMode, askingOptions, d.cfg.PermissionPolicy
+}
+
+// launch builds the provider command. A launch that may write only its
+// artifacts gets no bypass or auto-edit flag, so the provider asks before every
+// edit and AO decides by path.
+func (d *Driver) launch(ctx context.Context, cfg LaunchConfig) (Launch, error) {
+	if d.asksForEdits(cfg) {
+		cfg.Permissions = askingPermission(cfg.Permissions)
+	}
+	return d.cfg.Launch(ctx, cfg)
+}
+
+// checkNoFileEdits refuses a launch that may write only its artifacts on a binding
+// that cannot ask before an edit: nothing would stop an edit elsewhere.
+func (d *Driver) checkNoFileEdits(noFileEdits, readOnly bool) error {
+	if !noFileEdits || readOnly || d.cfg.Capabilities[ports.ChatCapabilityApprovals] {
+		return nil
+	}
+	return errors.Errorf("%s cannot run without file edits because it has no approval channel; choose another agent for this orchestrator", d.cfg.Harness)
+}
+
+// asksForEdits reports a launch that may write only its artifacts: the provider
+// runs in its ask-first mode so each edit reaches RequestPermission.
+func (d *Driver) asksForEdits(cfg LaunchConfig) bool {
+	return cfg.NoFileEdits && !cfg.ReadOnly
+}
+
+// askingPermission is the provider-side mode for a launch that may not edit files:
+// a mode in which the provider approves edits itself (bypass, accept edits, auto)
+// becomes default, so it asks AO, which allows only artifact edits and applies the user's mode
+// to the rest. Default and ask are kept.
+func askingPermission(mode ports.PermissionMode) ports.PermissionMode {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+		return ports.PermissionModeDefault
+	}
+	return mode
 }
 
 // checkReadOnly refuses a read-only launch the binding cannot honor. A launch
 // with its tools disabled has nothing left to restrict.
 func (d *Driver) checkReadOnly(cfg LaunchConfig) error {
 	if cfg.ReadOnly && !cfg.DisableTools && d.cfg.ReadOnly == nil {
-		return fmt.Errorf("%w: %s chat cannot run read-only", ports.ErrChatCapabilityUnavailable, d.cfg.Harness)
+		return errors.Errorf("%w: %s chat cannot run read-only", ports.ErrChatCapabilityUnavailable, d.cfg.Harness)
 	}
 	return nil
 }
@@ -566,7 +650,7 @@ func (d *Driver) checkReadOnly(cfg LaunchConfig) error {
 // Probe checks the provider binding without creating an ACP session or worktree.
 func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	if d.cfg.Probe == nil || d.cfg.Launch == nil {
-		return nil, fmt.Errorf("%w: incomplete ACP binding", ports.ErrChatDriverUnavailable)
+		return nil, errors.Errorf("%w: incomplete ACP binding", ports.ErrChatDriverUnavailable)
 	}
 	if err := d.cfg.Probe(ctx); err != nil {
 		return nil, err
@@ -607,23 +691,28 @@ func (d *Driver) SupportsPermissionMode(mode ports.PermissionMode) bool {
 func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
 	totalStarted := time.Now()
 	if !filepath.IsAbs(cfg.WorkspacePath) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+	}
+	if err := d.checkNoFileEdits(cfg.NoFileEdits, cfg.ReadOnly); err != nil {
+		return nil, err
 	}
 	if d.cfg.ValidateTurnSettings != nil {
 		if err := d.cfg.ValidateTurnSettings(cfg.Permissions, ports.ChatTurnSettings{
 			Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions,
 		}); err != nil {
-			return nil, fmt.Errorf("validate ACP session settings: %w", err)
+			return nil, errors.Errorf("validate ACP session settings: %w", err)
 		}
 	}
 	launchCfg := LaunchConfig{
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
-		DisableTools:    cfg.DisableTools,
-		ReadOnly:        cfg.ReadOnly,
-		ProviderScopeID: cfg.ProviderScopeID,
-		SkillSessionID:  ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		DisableTools:      cfg.DisableTools,
+		ReadOnly:          cfg.ReadOnly,
+		NoFileEdits:       cfg.NoFileEdits,
+		ProviderScopeID:   cfg.ProviderScopeID,
+		SkillSessionID:    ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		PromptSuggestions: cfg.PromptSuggestions,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, err
@@ -638,7 +727,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		// A fresh-start request colliding with a surviving host is a durable-state
 		// mismatch. Detach without destroying a provider that may still be working.
 		conv.discard()
-		return nil, fmt.Errorf("%w: fresh ACP start found an existing initialized session", ports.ErrChatRecoveryInconclusive)
+		return nil, errors.Errorf("%w: fresh ACP start found an existing initialized session", ports.ErrChatRecoveryInconclusive)
 	}
 	// An agent that does not advertise session/resume can still start new
 	// sessions; it just cannot be resumed after a disconnect. The resume
@@ -689,16 +778,19 @@ func (d *Driver) openNewSession(
 		McpServers:            mcpServers,
 	})
 	d.logStartStage(launchCfg.SessionID, "session_new", sessionStarted, err)
+	if err == nil {
+		conv.rememberSession(sessionParams{cwd: launchCfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})
+	}
 	if err != nil {
 		return normalizeACPError("ACP session/new", err)
 	}
 	if resp.SessionId == "" {
 		return errors.New("ACP session/new returned no session id")
 	}
-	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
-		string(resp.SessionId), conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
-		modeFor, d.cfg.SessionOptions, permissionFor,
+		string(resp.SessionId), d.sessionCapabilities(init),
+		modeFor, optionsFor, permissionFor,
 		settings.Approval, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(resp.ConfigOptions),
 		conv.legacyWire.modelState(), d.sessionModes(resp.Modes),
 	)
@@ -707,7 +799,7 @@ func (d *Driver) openNewSession(
 	}
 	conv.setSessionPreamble(d.sessionPreamble(launchCfg))
 	if err := d.applyLaunchSessionOptions(ctx, conv, launchCfg); err != nil {
-		return fmt.Errorf("configure ACP session: %w", err)
+		return errors.Errorf("configure ACP session: %w", err)
 	}
 	settingsStarted := time.Now()
 	err = conv.applyTurnSettings(ctx, settings)
@@ -718,7 +810,7 @@ func (d *Driver) openNewSession(
 		// does not implement the runtime ACP setters returns -32601; tolerate it
 		// at session start so those bindings can still open a session.
 		if !errors.Is(err, ErrACPSetterUnsupported) {
-			return fmt.Errorf("configure ACP session: %w", err)
+			return errors.Errorf("configure ACP session: %w", err)
 		}
 	}
 	return nil
@@ -766,7 +858,10 @@ func (d *Driver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (por
 // typed history replay is available.
 func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
 	if cfg.ProviderConversationID == "" {
-		return nil, fmt.Errorf("%w: no stored ACP session id", ports.ErrChatResumeFailed)
+		return nil, errors.Errorf("%w: no stored ACP session id", ports.ErrChatResumeFailed)
+	}
+	if err := d.checkNoFileEdits(cfg.NoFileEdits, cfg.ReadOnly); err != nil {
+		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 	reportedProviderConversationID := cfg.ProviderConversationID
 	if d.cfg.DecodeProviderConversationID != nil {
@@ -777,13 +872,13 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		cfg.ProviderConversationID = providerConversationID
 	}
 	if !filepath.IsAbs(cfg.WorkspacePath) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 	if d.cfg.ValidateTurnSettings != nil {
 		if err := d.cfg.ValidateTurnSettings(cfg.Permissions, ports.ChatTurnSettings{
 			Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions,
 		}); err != nil {
-			return nil, fmt.Errorf("%w: validate ACP session settings: %w", ports.ErrChatResumeFailed, err)
+			return nil, errors.Errorf("%w: validate ACP session settings: %w", ports.ErrChatResumeFailed, err)
 		}
 	}
 	launchCfg := LaunchConfig{
@@ -791,15 +886,18 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		ReadOnly:        cfg.ReadOnly,
+		NoFileEdits:     cfg.NoFileEdits,
 		ProviderScopeID: cfg.ProviderScopeID,
 		ReconnectOnly:   cfg.ReconnectOnly,
 		// The connect below spawns a fresh process, so a resumed conversation's
 		// provider-side history has to be reachable from the new process home.
 		ProviderConversationID: cfg.ProviderConversationID,
 		SkillSessionID:         ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		PromptSuggestions:      cfg.PromptSuggestions,
+		RequireHistory:         cfg.RequireHistory,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
 	if err != nil {
@@ -808,7 +906,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if live != nil {
 		if live.SessionID != cfg.ProviderConversationID {
 			conv.discard()
-			return nil, fmt.Errorf("%w: persistent ACP session %q does not match %q",
+			return nil, errors.Errorf("%w: persistent ACP session %q does not match %q",
 				ports.ErrChatRecoveryInconclusive, live.SessionID, cfg.ProviderConversationID)
 		}
 		var setup struct {
@@ -818,22 +916,31 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		}
 		if len(live.SessionResult) == 0 {
 			conv.discard()
-			return nil, fmt.Errorf("%w: persistent ACP session has no setup response", ports.ErrChatRecoveryInconclusive)
+			return nil, errors.Errorf("%w: persistent ACP session has no setup response", ports.ErrChatRecoveryInconclusive)
 		}
 		if decodeErr := json.Unmarshal(live.SessionResult, &setup); decodeErr != nil {
 			conv.discard()
-			return nil, fmt.Errorf("%w: decode persistent ACP session: %w", ports.ErrChatRecoveryInconclusive, decodeErr)
+			return nil, errors.Errorf("%w: decode persistent ACP session: %w", ports.ErrChatRecoveryInconclusive, decodeErr)
 		}
 		if d.cfg.ValidateTurnSettings != nil {
 			if err := d.cfg.ValidateTurnSettings(ports.PermissionMode(live.InitialPermissions), ports.ChatTurnSettings{
 				Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions,
 			}); err != nil {
 				conv.discard()
-				return nil, fmt.Errorf("%w: live ACP launch settings: %w", ports.ErrChatRecoveryInconclusive, err)
+				return nil, errors.Errorf("%w: live ACP launch settings: %w", ports.ErrChatRecoveryInconclusive, err)
 			}
 		}
 		conv.liveState = live
 		conv.hasDurableTurns = cfg.HasPriorTurns
+		// The host opened the session for an earlier daemon. Record how, as the
+		// cold-resume path does, so a rollback can reopen it in place rather than
+		// stopping the provider.
+		if params, paramsErr := d.resumeSessionParams(launchCfg, cfg, init); paramsErr == nil {
+			conv.rememberSession(params)
+		} else {
+			d.log.Warn("chat: ACP session parameters unknown after reattach; a rollback will restart the provider",
+				"sessionID", launchCfg.SessionID, "error", paramsErr)
+		}
 		// The adapter announced its commands once, to the controller that set
 		// the session up. Without the host's copy a reattached chat has no
 		// slash commands until the provider happens to send a new catalog.
@@ -847,10 +954,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// frames still file under their launches. Restored before the reader
 		// gate opens, ahead of any frame.
 		conv.restoreAnnouncedSubagents(live.ClientState)
-		modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
+		modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
 		conv.start(
-			cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
-			modeFor, d.cfg.SessionOptions, permissionFor,
+			cfg.ProviderConversationID, d.sessionCapabilities(init),
+			modeFor, optionsFor, permissionFor,
 			cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(setup.ConfigOptions),
 			setup.Models, d.sessionModes(setup.Modes),
 		)
@@ -865,6 +972,28 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
 }
 
+// resumeSessionParams is how a resumed session is opened: the same directories,
+// MCP servers and metadata resumeSession sends.
+func (d *Driver) resumeSessionParams(
+	launchCfg LaunchConfig,
+	cfg ports.ChatResumeConfig,
+	init acpsdk.InitializeResponse,
+) (sessionParams, error) {
+	additional, err := d.sessionDirectories(launchCfg, cfg.AdditionalDirectories, init)
+	if err != nil {
+		return sessionParams{}, err
+	}
+	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	if err != nil {
+		return sessionParams{}, err
+	}
+	var meta map[string]any
+	if d.cfg.SessionMeta != nil {
+		meta = d.cfg.SessionMeta(launchCfg)
+	}
+	return sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta}, nil
+}
+
 func (d *Driver) resumeSession(
 	ctx context.Context,
 	conv *conversation,
@@ -875,7 +1004,11 @@ func (d *Driver) resumeSession(
 ) (ports.ChatConversation, error) {
 	if !supportsSessionRestore(init) {
 		conv.discard()
-		return nil, fmt.Errorf("%w: ACP agent supports neither session/load nor session/resume", ports.ErrChatResumeFailed)
+		return nil, errors.Errorf("%w: ACP agent supports neither session/load nor session/resume", ports.ErrChatResumeFailed)
+	}
+	if d.cfg.LoadLosesContext {
+		conv.discard()
+		return nil, errors.Errorf("%w: %s does not restore a conversation's context after its process exits", ports.ErrChatResumeFailed, d.cfg.Harness)
 	}
 	additional, err := d.sessionDirectories(launchCfg, cfg.AdditionalDirectories, init)
 	if err != nil {
@@ -883,12 +1016,12 @@ func (d *Driver) resumeSession(
 		if isACPAuthRequired(err) {
 			return nil, normalizeACPError("ACP session/resume", err)
 		}
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
 	if err != nil {
 		conv.discard()
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 
 	resumeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
@@ -897,6 +1030,7 @@ func (d *Driver) resumeSession(
 	if d.cfg.SessionMeta != nil {
 		meta = d.cfg.SessionMeta(launchCfg)
 	}
+	conv.rememberSession(sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})
 	var configOptions []acpsdk.SessionConfigOption
 	var modes *acpsdk.SessionModeState
 	var historyConversation *refreshableConversation
@@ -912,13 +1046,14 @@ func (d *Driver) resumeSession(
 			init.AgentCapabilities.SessionCapabilities.Close != nil
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
+		contextErr := resumeCtx.Err()
 		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", err))
+			return nil, resumeLoadError(contextErr, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -931,13 +1066,14 @@ func (d *Driver) resumeSession(
 			AdditionalDirectories: additional,
 			McpServers:            mcpServers,
 		})
+		contextErr := resumeCtx.Err()
 		d.logStartStage(launchCfg.SessionID, "session_resume", resumeStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+			return nil, resumeSessionError(contextErr, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -945,14 +1081,14 @@ func (d *Driver) resumeSession(
 	if !init.AgentCapabilities.LoadSession {
 		if err := d.replayNativeHistory(resumeCtx, conv, launchCfg, cfg.ProviderConversationID); err != nil {
 			conv.discard()
-			return nil, fmt.Errorf("%w: native history: %w", ports.ErrChatResumeFailed, err)
+			return nil, errors.Errorf("%w: native history: %w", ports.ErrChatResumeFailed, err)
 		}
 	}
 	conv.hasDurableTurns = cfg.HasPriorTurns
-	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
-		cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
-		modeFor, d.cfg.SessionOptions, permissionFor,
+		cfg.ProviderConversationID, d.sessionCapabilities(init),
+		modeFor, optionsFor, permissionFor,
 		cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(configOptions),
 		conv.legacyWire.modelState(), d.sessionModes(modes),
 	)
@@ -963,12 +1099,12 @@ func (d *Driver) resumeSession(
 	conv.setSessionPreamble(d.sessionPreamble(launchCfg))
 	if err := d.applyLaunchSessionOptions(ctx, conv, launchCfg); err != nil {
 		conv.discard()
-		return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
+		return nil, errors.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
 	}
 	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
 		if !errors.Is(err, ErrACPSetterUnsupported) {
 			conv.discard()
-			return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
+			return nil, errors.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
 		}
 	}
 	if historyConversation != nil {
@@ -994,7 +1130,7 @@ func (d *Driver) resumeFresh(
 	settings := ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}
 	if err := d.openNewSession(ctx, conv, init, launchCfg, settings, additional, mcpServers); err != nil {
 		conv.discard()
-		return nil, fmt.Errorf("%w: start fresh in place of missing ACP session: %w", ports.ErrChatResumeFailed, err)
+		return nil, errors.Errorf("%w: start fresh in place of missing ACP session: %w", ports.ErrChatResumeFailed, err)
 	}
 	d.log.Info("chat: ACP session missing; started fresh",
 		"sessionID", cfg.SessionID, "harness", d.cfg.Harness)
@@ -1033,7 +1169,7 @@ func (d *Driver) connect(
 		// start, then start the agent afresh, which reloads the conversation.
 		d.log.Info("chat: ACP host never finished starting; replacing it", "sessionID", cfg.SessionID, "harness", d.cfg.Harness)
 		if stopErr := proc.terminate(); stopErr != nil {
-			return nil, acpsdk.InitializeResponse{}, nil, fmt.Errorf(
+			return nil, acpsdk.InitializeResponse{}, nil, errors.Errorf(
 				"%w: stop ACP host that never finished starting: %w", ports.ErrChatRecoveryInconclusive, stopErr)
 		}
 		if cfg.ReconnectOnly {
@@ -1089,7 +1225,14 @@ func (d *Driver) initialize(
 	conv := newConversation(
 		proc, d.log, cfg.ProviderScopeID, d.cfg.ClientExtension, d.clientExtensionAliases(),
 	)
+	conv.backgroundObserved.SessionID = string(cfg.SessionID)
+	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(cfg.DataDir)
+	conv.backgroundObserved.Log = d.log
 	conv.harness = d.cfg.Harness
+	conv.noFileEdits = cfg.NoFileEdits
+	if cfg.NoFileEdits {
+		conv.writableDir = sessionartifacts.Dir(cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
+	}
 	conv.suppressSessionModes = d.cfg.SuppressSessionModes
 	conv.resetsConversation = d.cfg.ResetsConversation
 	conv.steering = steeringFor(d.cfg)
@@ -1098,11 +1241,14 @@ func (d *Driver) initialize(
 	}
 	conv.onAuthRejected = d.cfg.OnAuthRejected
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
+	conv.fixedAgentMode = d.cfg.FixedAgentMode
+	conv.emptyTurnNotice = d.cfg.EmptyTurnNotice
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
+	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {
 		conv.rewriteUpdate = d.cfg.RewriteUpdates()
@@ -1118,6 +1264,14 @@ func (d *Driver) initialize(
 		})
 	}
 	conv.backgroundTasks = d.cfg.BackgroundTasks
+	if watch := d.cfg.WatchBackgroundTasks; watch != nil {
+		conv.backgroundTasks = func(ctx context.Context, conn *acpsdk.ClientSideConnection, id acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+			tasks, watching, err := watch(ctx, conn, id)
+			conv.awaitingNativeTasks.Store(watching && errors.Is(err, ports.ErrBackgroundTasksPartial))
+			conv.backgroundWatching.Store(watching)
+			return tasks, err
+		}
+	}
 	if d.cfg.ChildSessions != nil && cfg.WorkspacePath != "" {
 		conv.childSessions, conv.childEnv, conv.childCwd = d.cfg.ChildSessions, cfg.Env, cfg.WorkspacePath
 	}
@@ -1127,6 +1281,7 @@ func (d *Driver) initialize(
 	conv.mcpToggle = d.cfg.MCPToggle
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
+	conv.agentNotice = d.cfg.AgentNotice
 	conv.compactionMessage = d.cfg.CompactionMessage
 	conv.hideCommand = d.cfg.HideCommand
 	conv.historyUserChunkIsMessage = d.cfg.HistoryUserChunkIsMessage
@@ -1156,19 +1311,19 @@ func (d *Driver) initialize(
 		}
 		if len(state.InitializeResult) == 0 || len(state.SessionResult) == 0 {
 			conv.discard()
-			return nil, acpsdk.InitializeResponse{}, nil, fmt.Errorf(
+			return nil, acpsdk.InitializeResponse{}, nil, errors.Errorf(
 				"%w: persistent ACP host has incomplete reconnect state", ports.ErrChatRecoveryInconclusive)
 		}
 		var init acpsdk.InitializeResponse
 		if err := json.Unmarshal(state.InitializeResult, &init); err != nil {
 			conv.discard()
-			return nil, acpsdk.InitializeResponse{}, nil, fmt.Errorf(
+			return nil, acpsdk.InitializeResponse{}, nil, errors.Errorf(
 				"%w: decode persistent ACP initialize: %w", ports.ErrChatRecoveryInconclusive, err)
 		}
 		if d.cfg.ValidateInitialize != nil {
 			if err := d.cfg.ValidateInitialize(init); err != nil {
 				conv.discard()
-				return nil, acpsdk.InitializeResponse{}, nil, fmt.Errorf("%w: %w", ports.ErrChatDriverIncompatible, err)
+				return nil, acpsdk.InitializeResponse{}, nil, errors.Errorf("%w: %w", ports.ErrChatDriverIncompatible, err)
 			}
 		}
 		conv.canDeleteFork = init.AgentCapabilities.SessionCapabilities.Delete != nil
@@ -1190,6 +1345,9 @@ func (d *Driver) initialize(
 	}
 	if d.cfg.AnnouncedSubagents != nil && d.cfg.AnnouncedSubagents.SessionUpdates {
 		conv.legacyWire.advertiseClientCapability(sessionSubagentCapabilityID, map[string]any{})
+	}
+	if d.cfg.Harness == domain.HarnessClaudeCode {
+		conv.legacyWire.advertiseClientCapability("session", map[string]any{"compaction": map[string]any{}})
 	}
 	init, err := conv.conn.Initialize(initCtx, acpsdk.InitializeRequest{
 		Meta: map[string]any{
@@ -1215,12 +1373,12 @@ func (d *Driver) initialize(
 		if isACPAuthRequired(err) {
 			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP initialize", err)
 		}
-		return nil, acpsdk.InitializeResponse{}, nil, markAgentAnswered(fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
+		return nil, acpsdk.InitializeResponse{}, nil, markAgentAnswered(errors.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
 	}
 	if d.cfg.ValidateInitialize != nil {
 		if err := d.cfg.ValidateInitialize(init); err != nil {
 			conv.discard()
-			return nil, acpsdk.InitializeResponse{}, nil, fmt.Errorf("%w: %w", ports.ErrChatDriverIncompatible, err)
+			return nil, acpsdk.InitializeResponse{}, nil, errors.Errorf("%w: %w", ports.ErrChatDriverIncompatible, err)
 		}
 	}
 	conv.canDeleteFork = init.AgentCapabilities.SessionCapabilities.Delete != nil
@@ -1242,7 +1400,14 @@ func (d *Driver) connectProcess(
 	// Ownership is stable across app upgrades and mutable model/approval choices.
 	// An adopted provider keeps its original launch environment and instructions;
 	// changes to those take effect only when the provider is explicitly replaced.
-	owner, _ := json.Marshal([]string{filepath.Clean(cfg.WorkspacePath), string(d.cfg.Harness), cfg.ProviderScopeID})
+	ownerParts := []string{filepath.Clean(cfg.WorkspacePath), string(d.cfg.Harness), cfg.ProviderScopeID}
+	if cfg.NoFileEdits {
+		// Edit denial is fixed at launch: a host started with edits is never
+		// adopted for a session that may not edit files (and the reverse).
+		// Only set for such sessions, so every other host keeps its identity.
+		ownerParts = append(ownerParts, "no-file-edits")
+	}
+	owner, _ := json.Marshal(ownerParts)
 	identity := fmt.Sprintf("%x", sha256.Sum256(owner))
 	hostConfig := persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath,
@@ -1258,16 +1423,17 @@ func (d *Driver) connectProcess(
 			}
 			// Binary resolution, generated provider files, and credential rotation
 			// are launch-only effects. None run when reconnecting to a live host.
-			launch, err := d.cfg.Launch(prepareCtx, cfg)
+			launch, err := d.launch(prepareCtx, cfg)
 			if err != nil {
 				return persistenthost.PreparedProvider{}, err
 			}
 			if launch.Command == "" {
-				return persistenthost.PreparedProvider{}, fmt.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
+				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
 			}
 			return persistenthost.PreparedProvider{
-				Env:  processenv.Merge(launch.Env),
-				Argv: append([]string{launch.Command}, launch.Args...),
+				ShareClaude: launch.ShareClaude,
+				Env:         processenv.Merge(launch.Env),
+				Argv:        append([]string{launch.Command}, launch.Args...),
 			}, nil
 		},
 	}
@@ -1280,14 +1446,18 @@ func (d *Driver) connectProcess(
 			errors.Is(err, persistenthost.ErrAttached) ||
 			errors.Is(err, persistenthost.ErrIncompatible) ||
 			errors.Is(err, persistenthost.ErrUnauthorized) {
-			return nil, fmt.Errorf("%w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive, err)
+			return nil, errors.Errorf("%w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive, err)
 		}
-		return nil, fmt.Errorf("%w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, err)
+		if errors.Is(err, ports.ErrAgentAuthRequired) || errors.Is(err, ports.ErrChatAuthRequired) {
+			return nil, errors.Errorf("persistent ACP host: %w", err)
+		}
+		return nil, errors.Errorf("%w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	gate := newGatedReader(transport.Stdout, !transport.Reconnected)
 	proc := &process{
 		stdin: transport.Stdin, stdout: gate, gate: gate,
-		reconnected: transport.Reconnected, acpState: transport.ACPState,
+		shared: transport.SharedClaude, reconnected: transport.Reconnected,
+		acpState: transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
 	if d.cfg.QuickStop {
@@ -1334,6 +1504,14 @@ func (d *Driver) clientExtensionAliases() map[string]string {
 	}
 	aliases[drain.Method] = "_" + drain.Method
 	return aliases
+}
+
+// sessionCapabilities is what a session on the server that answered init can
+// do. Rollback is the binding's to grant, since ACP has no method for it.
+func (d *Driver) sessionCapabilities(init acpsdk.InitializeResponse) ports.ChatCapabilities {
+	caps := conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg))
+	caps[ports.ChatCapabilityRollback] = d.cfg.Rollback.supported(init)
+	return caps
 }
 
 func conversationCapabilities(
@@ -1384,6 +1562,39 @@ func pointer[T any](value T) *T { return &value }
 // isACPAuthRequired reports whether err is the agent telling us the credential
 // was refused, so the caller can raise a reauth prompt instead of a generic
 // turn failure.
+// resumeLoadError classifies a failed session/load from the state of the
+// resume's context when the load returned, not after cleanup. As in
+// RefreshHistory: when AO's own context ended, the SDK's synthetic -32603
+// carries that context error, not a provider verdict, so it must not read as a
+// history load failure. An error the agent itself sent back, a sign-in demand
+// included, is its verdict even if the deadline passed as it arrived, so it
+// keeps its own error and is marked as the agent's answer.
+func resumeLoadError(contextErr, err error) error {
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return errors.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+	}
+	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))
+}
+
+// resumeSessionError classifies a failed session/resume the same way
+// resumeLoadError classifies a failed session/load.
+func resumeSessionError(contextErr, err error) error {
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return errors.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+	}
+	if isACPAuthRequired(err) {
+		return normalizeACPError("ACP session/resume", markAgentAnswered(err))
+	}
+	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, markAgentAnswered(err))
+}
+
+// agentAnsweredRequest reports an error the agent sent back, as opposed to one
+// the ACP SDK built locally when the request could not complete.
+func agentAnsweredRequest(err error) bool {
+	var requestErr *acpsdk.RequestError
+	return errors.As(err, &requestErr) && !sdkMadeRequestError(requestErr)
+}
+
 func isACPAuthRequired(err error) bool {
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) {
@@ -1445,7 +1656,63 @@ func isACPPromptStalled(err error) bool {
 	return stalled
 }
 
+// RequestErrorUsageLimit returns the quota refusal sentence from an ACP request error.
+func RequestErrorUsageLimit(err error) string {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code == -32000 || requestErr.Code == -32800 {
+		return ""
+	}
+	candidates := []string{requestErr.Message}
+	appendRequestErrorData(&candidates, requestErr.Data, true)
+	for _, candidate := range candidates {
+		sentence := usagelimit.StripErrorWrapper(candidate)
+		if sentence == "" {
+			continue
+		}
+		if _, ok := usagelimit.Parse(sentence, nil); ok {
+			return sentence
+		}
+	}
+	return ""
+}
+
+func appendRequestErrorData(out *[]string, data any, allowProviderData bool) {
+	if data == nil {
+		return
+	}
+	switch v := data.(type) {
+	case string:
+		*out = append(*out, v)
+	case map[string]any:
+		for _, key := range []string{"details", "error", "message"} {
+			if s, ok := v[key].(string); ok {
+				*out = append(*out, s)
+			}
+		}
+		if allowProviderData {
+			if provider, ok := v["providerData"]; ok {
+				appendRequestErrorData(out, provider, false)
+			}
+		}
+	default:
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return
+		}
+		var decoded any
+		if json.Unmarshal(raw, &decoded) == nil {
+			switch decoded.(type) {
+			case string, map[string]any:
+				appendRequestErrorData(out, decoded, allowProviderData)
+			}
+		}
+	}
+}
+
 func isACPUsageLimit(err error) bool {
+	if RequestErrorUsageLimit(err) != "" {
+		return true
+	}
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
 		return false
@@ -1460,7 +1727,7 @@ func isACPUsageLimit(err error) bool {
 
 func usageLimitedOr(err error) error {
 	if isACPUsageLimit(err) {
-		return fmt.Errorf("%w: %w", ports.ErrChatUsageLimited, err)
+		return errors.Errorf("%w: %w", ports.ErrChatUsageLimited, err)
 	}
 	return err
 }
@@ -1508,8 +1775,7 @@ func (e agentAnsweredError) FailureCause() string { return "agent_error" }
 // markAgentAnswered wraps err as agentAnsweredError when the agent answered a
 // request with an error; any other failure is returned unchanged.
 func markAgentAnswered(err error) error {
-	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) || sdkMadeRequestError(requestErr) {
+	if !agentAnsweredRequest(err) {
 		return err
 	}
 	return agentAnsweredError{err: err}
@@ -1551,12 +1817,12 @@ func isACPRequestCancelled(err error) bool {
 
 func normalizeACPError(operation string, err error) error {
 	if isACPAuthRequired(err) {
-		return fmt.Errorf("%w: %s: %w", ports.ErrChatAuthRequired, operation, err)
+		return errors.Errorf("%w: %s: %w", ports.ErrChatAuthRequired, operation, err)
 	}
 	if isACPPromptStalled(err) {
-		return fmt.Errorf("%s: %w", operation, promptStalledError{err})
+		return errors.Errorf("%s: %w", operation, promptStalledError{err})
 	}
-	return fmt.Errorf("%s: %w", operation, err)
+	return errors.Errorf("%s: %w", operation, err)
 }
 
 // normalizeACPLoadError normalizes a failed ACP session/load whose calling
@@ -1568,7 +1834,7 @@ func normalizeACPError(operation string, err error) error {
 // caller's context ends mid-request.
 func normalizeACPLoadError(operation string, err error) error {
 	if isACPInternalError(err) && !isACPAuthRequired(err) {
-		return fmt.Errorf("%w: %s: %w", ports.ErrChatHistoryLoadFailed, operation, err)
+		return errors.Errorf("%w: %s: %w", ports.ErrChatHistoryLoadFailed, operation, err)
 	}
 	return normalizeACPError(operation, err)
 }

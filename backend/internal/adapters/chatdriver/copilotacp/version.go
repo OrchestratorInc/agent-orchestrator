@@ -1,11 +1,12 @@
 package copilotacp
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Copilot CLI identifies itself as "Copilot" in the ACP handshake. 1.0.93 is
@@ -20,20 +21,20 @@ const (
 // `copilot --version`, which would start a second CLI process per probe.
 func validateInitialize(init acpsdk.InitializeResponse) error {
 	if init.AgentInfo == nil {
-		return fmt.Errorf("ACP agent did not identify itself; Orchestrator requires GitHub Copilot CLI %s or newer",
+		return errors.Errorf("ACP agent did not identify itself; Orchestrator requires GitHub Copilot CLI %s or newer",
 			minimumCopilotVersion)
 	}
 	if init.AgentInfo.Name != copilotAgentName {
-		return fmt.Errorf("ACP agent %q is not GitHub Copilot CLI", init.AgentInfo.Name)
+		return errors.Errorf("ACP agent %q is not GitHub Copilot CLI", init.AgentInfo.Name)
 	}
 	installed, ok := parseVersion(init.AgentInfo.Version)
 	if !ok {
-		return fmt.Errorf("unrecognized GitHub Copilot CLI version %q (Orchestrator requires %s or newer)",
+		return errors.Errorf("unrecognized GitHub Copilot CLI version %q (Orchestrator requires %s or newer)",
 			init.AgentInfo.Version, minimumCopilotVersion)
 	}
 	minimum, _ := parseVersion(minimumCopilotVersion)
 	if installed.less(minimum) {
-		return fmt.Errorf("GitHub Copilot CLI %s is older than Orchestrator's tested minimum %s",
+		return errors.Errorf("GitHub Copilot CLI %s is older than Orchestrator's tested minimum %s",
 			init.AgentInfo.Version, minimumCopilotVersion)
 	}
 	return nil

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { FilesBranchTarget, WorkspaceBranch, WorkspaceCommitSummary, WorkspaceFilesResponse, WorkspaceFileSummary, WorkspaceHistoryResponse } from "../hooks/useSessionWorkspaceFiles";
 import {

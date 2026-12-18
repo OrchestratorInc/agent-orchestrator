@@ -92,7 +92,7 @@ func newStatusCommand(ctx *commandContext) *cobra.Command {
 			return writeStatus(cmd, st)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output status as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 

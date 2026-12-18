@@ -107,7 +107,7 @@ type recordingLauncher struct {
 	drained  []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
@@ -443,6 +443,27 @@ func TestReconcileLive_ChatReconnectPreservesActivity(t *testing.T) {
 	}
 	if m.lcm.(*fakeLCM).completed != 0 {
 		t.Fatal("live reconnect used the spawn lifecycle")
+	}
+}
+
+// A live reconnect adopts a provider still running with the launch Claude in
+// Chrome recorded for it; only a new provider process drops that record.
+func TestReconcileLive_ChatKeepsClaudeLaunchOnlyForALiveReconnect(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		launcher := &recordingLauncher{liveReconnect: live}
+		m, st, _ := newChatManager(t, launcher)
+		m.browserCapabilities = browsersvc.NewAuthority()
+		rec := domain.SessionRecord{ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
+			Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+			Metadata: domain.SessionMetadata{Branch: "ao/mer-1/root", WorkspacePath: "/ws/mer-1", ProviderConversationID: "thread-1"}}
+		st.sessions[rec.ID] = rec
+		m.claudeInChrome.chats = map[domain.SessionID]claudeChatLaunch{rec.ID: {on: true}}
+		if err := m.reconcileLive(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+		if _, kept := m.claudeInChrome.chats[rec.ID]; kept != live {
+			t.Fatalf("live reconnect %v: recorded launch kept = %v, want %v", live, kept, live)
+		}
 	}
 }
 
@@ -1872,31 +1893,71 @@ func TestAgyChatSpawnPreservesRequestedModelWhenConversationSettingsAreEmpty(t *
 	}
 }
 
-// A controller that fails to start must leave nothing running and no live row.
+type deadlineConsumingSeedDeleteStore struct {
+	*fakeStore
+	err error
+}
+
+func (s *deadlineConsumingSeedDeleteStore) DeleteSession(ctx context.Context, _ domain.SessionID) (bool, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return false, errors.New("seed deletion has no deadline")
+	}
+	<-ctx.Done()
+	s.err = ctx.Err()
+	return false, s.err
+}
+
 func TestChatSpawnRollsBackWhenControllerFailsToStart(t *testing.T) {
-	mgr, store, runtime := newChatManager(t, &recordingLauncher{startErr: errors.New("app-server exited")})
+	previousBudget := spawnRollbackBudget
+	spawnRollbackBudget = 250 * time.Millisecond
+	t.Cleanup(func() { spawnRollbackBudget = previousBudget })
 
-	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID:     chatTestProject,
-		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessCodex,
-		RequestedMode: domain.SessionModeChat,
-	})
-	if err == nil {
-		t.Fatal("expected a failed controller start to fail the spawn")
-	}
-	if runtime.created != 0 {
-		t.Error("a failed chat spawn created a terminal runtime")
-	}
+	for _, tc := range []struct {
+		name      string
+		deleteErr error
+	}{
+		{name: "delete_succeeds"},
+		{name: "delete_fails", deleteErr: errors.New("seed deletion failed")},
+		{name: "delete_exhausts_deadline", deleteErr: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			startErr := errors.New("app-server exited")
+			launcher := &recordingLauncher{startErr: startErr}
+			mgr, store, runtime := newChatManager(t, launcher)
+			workspace := mgr.workspace.(*fakeWorkspace)
+			workspace.path = t.TempDir()
+			deadlineStore := &deadlineConsumingSeedDeleteStore{fakeStore: store}
+			deleteExhaustsDeadline := errors.Is(tc.deleteErr, context.DeadlineExceeded)
+			if deleteExhaustsDeadline {
+				mgr.store = deadlineStore
+			} else {
+				store.deleteErr = tc.deleteErr
+			}
 
-	sessions, listErr := store.ListAllSessions(context.Background())
-	if listErr != nil {
-		t.Fatalf("list sessions: %v", listErr)
-	}
-	for _, session := range sessions {
-		if !session.IsTerminated {
-			t.Errorf("session %s left live after a failed chat spawn", session.ID)
-		}
+			result, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessCodex,
+				Prompt:        "review the proposed change",
+				RequestedMode: domain.SessionModeChat,
+			})
+			if !errors.Is(err, ErrChatController) || !errors.Is(err, startErr) || result.ID != "" {
+				t.Fatalf("spawn returned session %q and error %v, want the controller startup error only", result.ID, err)
+			}
+			if len(launcher.started) != 1 || len(launcher.turns) != 0 || runtime.created != 0 || workspace.destroyed != 1 {
+				t.Fatalf("controller starts=%d, turns=%d, terminal runtimes=%d, workspaces destroyed=%d", len(launcher.started), len(launcher.turns), runtime.created, workspace.destroyed)
+			}
+			if deleteExhaustsDeadline && !errors.Is(deadlineStore.err, context.DeadlineExceeded) {
+				t.Fatalf("seed deletion error = %v, want deadline exceeded", deadlineStore.err)
+			}
+			session, retained := store.sessions["mer-1"]
+			if retained != (tc.deleteErr != nil) {
+				t.Fatalf("seed retained=%t after delete error %v", retained, tc.deleteErr)
+			}
+			if retained && (!session.IsTerminated || session.Activity.State != domain.ActivityExited) {
+				t.Fatalf("retained seed terminated=%t, activity=%s, want terminated and exited", session.IsTerminated, session.Activity.State)
+			}
+		})
 	}
 }
 
@@ -2027,7 +2088,7 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 	} {
 		options.InteractionAt = time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
 		for _, key := range []string{"", "outbox-message-1"} {
-			handled, err := mgr.sendChat(ctx, rec.ID, "direction", key, options)
+			_, handled, err := mgr.sendChat(ctx, rec.ID, "direction", key, options)
 			if err != nil || !handled {
 				t.Fatalf("sendChat: handled=%v err=%v", handled, err)
 			}
@@ -2161,7 +2222,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	}
 }
 
-func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
 	return "", nil
 }
 
@@ -2377,38 +2438,6 @@ func TestDockerAgentRejectsOnlyExplicitEffortBeforeSessionAllocation(t *testing.
 		if len(st.sessions) != 0 || runtime.created != 0 {
 			t.Fatal("unsupported effort allocated session or terminal runtime")
 		}
-	}
-}
-
-type suggestionRecordingLauncher struct {
-	*recordingLauncher
-	source domain.SessionID
-	turn   string
-}
-
-func (l *suggestionRecordingLauncher) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turn string, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	l.source, l.turn = id, turn
-	return l.RunBackgroundTask(ctx, harness, cfg, prompt)
-}
-func TestRunPromptSuggestionTaskPassesForkSourceWithScratchPolicy(t *testing.T) {
-	launcher := &suggestionRecordingLauncher{recordingLauncher: &recordingLauncher{}}
-	m, st, _ := newChatManager(t, launcher)
-	m.dataDir = t.TempDir()
-	rec := domain.SessionRecord{ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Metadata: domain.SessionMetadata{WorkspacePath: "/foreground", Model: "selected-model", Permissions: ports.PermissionModeAuto}}
-	st.sessions[rec.ID] = rec
-	got, err := m.RunPromptSuggestionTask(t.Context(), rec.ID, "completed-turn", "suggestion only", "Suggest next message")
-	if err != nil || got != "Generated title" || launcher.source != rec.ID || launcher.turn != "completed-turn" || len(launcher.background) != 1 {
-		t.Fatalf("source=%q turn=%q result=%q err=%v", launcher.source, launcher.turn, got, err)
-	}
-	cfg := launcher.background[0]
-	if launcher.backgroundHarnesses[0] != rec.Harness || cfg.WorkspacePath == rec.Metadata.WorkspacePath || cfg.Model != rec.Metadata.Model || cfg.Permissions != ports.PermissionModeAcceptEdits || cfg.SystemPrompt != "suggestion only" {
-		t.Fatalf("suggestion config=%+v", cfg)
-	}
-	if _, ok := cfg.Env[EnvSessionID]; ok {
-		t.Fatal("suggestion inherited foreground hook identity")
-	}
-	if _, err := os.Stat(cfg.WorkspacePath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("scratch workspace survived suggestion")
 	}
 }
 

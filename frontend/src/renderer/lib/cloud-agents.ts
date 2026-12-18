@@ -1,13 +1,15 @@
 import { agentLabel } from "./agent-options";
 import type { AgentInfo } from "./agent-select-options";
 import type { CloudCpProviderConnection } from "./cloud-cp";
+import { CLOUD_AGENTS } from "../../../../packages/shared/cloud/agents";
 
 /** The agents AO cloud offers: the ones with a cloud login on the Harness
  * settings page. Each must be accepted by the control plane's
  * validAgentProvider (the control plane's internal/httpapi/provider_handlers.go). Unlike
  * local's full AGENT_OPTIONS list, cloud has no "install" step, so any
- * unlisted agent would just be a dead end. */
-export const CLOUD_AGENT_PROVIDERS = ["claude-code", "codex", "cursor", "opencode", "agy"] as const;
+ * unlisted agent would just be a dead end. One list with the phone
+ * (packages/shared/cloud/agents.ts), so an agent added there is offered by both. */
+export const CLOUD_AGENT_PROVIDERS = CLOUD_AGENTS;
 
 /** The cloud harnesses the model warmer loads ahead of time: those whose CLI the
  * control plane pins, so it keeps a model list for them. OpenCode has none yet,
@@ -76,9 +78,14 @@ export function isCloudHarnessConnected(connections: CloudCpProviderConnection[]
  * never a "Needs install" row. Lives here (not in a component) so both the
  * create-project flow and the task composer can source the cloud picker without
  * importing a heavy component module. */
-export function cloudAgentInfos(connections: CloudCpProviderConnection[] | undefined): AgentInfo[] {
+export function cloudAgentInfos(
+	connections: CloudCpProviderConnection[] | undefined,
+	/** Harnesses a session can start on through a saved custom model endpoint,
+	 * which needs no login of the harness's own. */
+	endpointReady?: ReadonlySet<string>,
+): AgentInfo[] {
 	return CLOUD_AGENT_PROVIDERS.map((id) => {
-		const authorized = isCloudHarnessConnected(connections, id);
+		const authorized = isCloudHarnessConnected(connections, id) || Boolean(endpointReady?.has(id));
 		return {
 			id,
 			label: agentLabel(id),

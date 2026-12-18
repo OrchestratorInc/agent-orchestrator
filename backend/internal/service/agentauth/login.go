@@ -6,11 +6,14 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -120,6 +123,9 @@ type LoginSnapshot struct {
 	NativePrompt   string   `json:"nativePrompt,omitempty" enum:"waiting,menu,terminal_required"`
 	SelectedOption string   `json:"selectedOption,omitempty"`
 	NativeOptions  []string `json:"nativeOptions,omitempty"`
+	// PanelOpensLink asks the panel to open LoginURL itself: the CLI was told
+	// not to open a browser, so nothing else will.
+	PanelOpensLink bool `json:"panelOpensLink,omitempty"`
 	// WithdrawFailed reports, for a key saved with sharing turned off, that
 	// AO could not take its copy back out of the OS user environment: the
 	// save succeeded, but programs started outside AO may still see the key
@@ -129,13 +135,14 @@ type LoginSnapshot struct {
 }
 
 type loginOperation struct {
-	snapshot      LoginSnapshot
-	cancel        context.CancelFunc
-	done          chan struct{}
-	terminalID    string
-	cleanupFailed bool
-	stdin         io.WriteCloser
-	codeSubmitted bool
+	snapshot        LoginSnapshot
+	cancel          context.CancelFunc
+	done            chan struct{}
+	terminalID      string
+	cleanupFailed   bool
+	alreadyLoggedIn bool
+	stdin           io.WriteCloser
+	codeSubmitted   bool
 	// rejectionsSeen counts the plan's codeRejected text in the output last
 	// observed before the code was typed, so only a rejection printed after
 	// it fails the login.
@@ -300,6 +307,12 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		if secret != "" || model != "" || opts.sharesDevice() {
 			return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "This sign-in method does not accept a credential or setting.", nil)
 		}
+		// A CLI with a login command that prints its link instead of opening
+		// a browser is run with it: no menu to walk, and so no menu redesign
+		// to break the sign-in. An older CLI without it keeps the menu steps.
+		if plan := planByAgentID[agentID]; plan.loginCommandMethod == method && s.hasLoginCommand(ctx, plan) {
+			return s.startHiddenLogin(ctx, agentID, method, nil, opts, plan.loginCommand...)
+		}
 		return s.startHiddenLogin(ctx, agentID, method, steps, opts)
 	}
 	args, needsSecret, err := loginArgs(agentID, method)
@@ -417,6 +430,14 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		if op.stdin != nil {
 			_ = op.stdin.Close()
 		}
+		if err != nil && agentID == "kiro" && loginCtx.Err() == nil {
+			s.mu.Lock()
+			alreadyLoggedIn := op.alreadyLoggedIn
+			s.mu.Unlock()
+			if alreadyLoggedIn && s.probeOwnAccountSignIn(afterLogin, agentID) {
+				err = nil
+			}
+		}
 		// A successful sign-in also replaces an AO-saved key that would
 		// override it. Do that before "succeeded" is visible, so no session
 		// started after it still gets the key. A failed release fails the
@@ -503,7 +524,9 @@ func (s *Service) startNativeLogin(ctx context.Context, agentID string) (LoginSn
 // startHiddenLogin runs the plan's native command in a hidden terminal. The
 // "native" method lets the user answer the CLI's own prompts from the panel;
 // a guided method walks the CLI's menu with its reviewed steps instead.
-func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, steps []guidedStep, opts LoginOptions) (LoginSnapshot, error) {
+// loginCommand, when given, is the CLI's login subcommand and flags; it runs
+// after the account folder's arguments, and the panel opens its link.
+func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, steps []guidedStep, opts LoginOptions, loginCommand ...string) (LoginSnapshot, error) {
 	plan, ok := planByAgentID[agentID]
 	if !ok || len(plan.command) == 0 || plan.LaunchMode != LaunchTerminal {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness has no native login command.", nil)
@@ -519,6 +542,10 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 		accountSignedIn = opts.AccountSignedIn
 		plan.command = append(append([]string(nil), plan.command...), opts.AccountArgs...)
 		plan.accountEnv = accountEnv
+	}
+	if len(loginCommand) > 0 {
+		// Agy takes its folder flag only before the subcommand.
+		plan.command = append(append([]string(nil), plan.command...), loginCommand...)
 	}
 	terminal, ok := s.terminals.(guidedAuthTerminal)
 	if !ok {
@@ -567,6 +594,7 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 	if method == "native" {
 		op.snapshot.NativePrompt = "waiting"
 	}
+	op.snapshot.PanelOpensLink = len(loginCommand) > 0
 	s.operations[op.snapshot.ID] = op
 	s.mu.Unlock()
 	// #nosec G118 -- The bounded native login must continue after its HTTP request returns.
@@ -617,6 +645,12 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 			// key send, fails without probing: an earlier sign-in (a Google
 			// account in the Keychain, say) is not the one the user chose.
 			found := len(op.guidedSteps) == 0 && !op.guidedStuck && s.signedIn(ctx, op)
+			if found && op.snapshot.PanelOpensLink {
+				// A login command that exits after a rejected code leaves an
+				// earlier sign-in in place, which the probe would accept: it
+				// succeeds only if it also reported its own sign-in.
+				found = strings.Contains(terminalui.PlainTerminalText(observation.Output), op.plan.loginCommandDone)
+			}
 			s.mu.Lock()
 			if op.snapshot.Status == "running" {
 				op.snapshot.Status = "failed"
@@ -693,17 +727,19 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 		s.advanceGuidedLogin(ctx, terminal, op, output)
 		plan := planByAgentID[op.snapshot.AgentID]
 		plain := terminalui.PlainTerminalText(output)
-		for _, text := range plan.unsupportedScreens {
-			if strings.Contains(plain, text) {
-				// No reviewed step answers this screen: fail now so the
-				// panel offers a retry instead of waiting for the deadline.
-				s.mu.Lock()
-				if op.snapshot.Status == "running" {
-					op.snapshot.Status = "failed"
-				}
-				s.mu.Unlock()
-				return true
+		unsupported := slices.ContainsFunc(plan.unsupportedScreens, func(text string) bool { return strings.Contains(plain, text) })
+		if !unsupported {
+			unsupported = slices.ContainsFunc(plan.methodUnsupportedScreens[op.snapshot.Method], func(screen guidedStep) bool { return screen.shows(plain) })
+		}
+		if unsupported {
+			// No reviewed step answers this screen: fail now so the
+			// panel offers a retry instead of waiting for the deadline.
+			s.mu.Lock()
+			if op.snapshot.Status == "running" {
+				op.snapshot.Status = "failed"
 			}
+			s.mu.Unlock()
+			return true
 		}
 		rejections := 0
 		if plan.codeRejected != "" {
@@ -736,7 +772,7 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 			if link := printedLoginURL(op.snapshot.AgentID, output); link != "" {
 				op.snapshot.LoginURL = link
 			}
-			op.snapshot.AcceptsCode = len(op.guidedSteps) == 0 && !op.guidedStuck && plan.codePrompt != "" && strings.Contains(plain, plan.codePrompt)
+			op.snapshot.AcceptsCode = len(op.guidedSteps) == 0 && !op.guidedStuck && showsCodePrompt(plan, plain)
 		}
 		s.mu.Unlock()
 		if rejected {
@@ -814,13 +850,14 @@ func (s *Service) advanceGuidedLogin(ctx context.Context, terminal guidedAuthTer
 		return
 	}
 	plain := terminalui.PlainTerminalText(output)
-	step := op.guidedSteps[0]
-	if step.optional && len(op.guidedSteps) > 1 && !strings.Contains(plain, step.readyText) && strings.Contains(plain, op.guidedSteps[1].readyText) {
-		op.guidedSteps = op.guidedSteps[1:]
+	// Skip optional steps whose screen is absent while a later step's shows:
+	// that later screen belongs to another version of the CLI's menus.
+	for skip := laterStepShowing(op.guidedSteps, plain); skip > 0; skip = laterStepShowing(op.guidedSteps, plain) {
+		op.guidedSteps = op.guidedSteps[skip:]
 		op.guidedReady = false
-		step = op.guidedSteps[0]
 	}
-	if !strings.Contains(plain, step.readyText) {
+	step := op.guidedSteps[0]
+	if !step.shows(plain) {
 		op.guidedReady = false
 		return
 	}
@@ -855,10 +892,116 @@ func (s *Service) advanceGuidedLogin(ctx context.Context, terminal guidedAuthTer
 		}
 	}
 	op.guidedSteps = op.guidedSteps[1:]
+	if step.last {
+		// Only the method's own steps follow a last step: sign-out steps
+		// always run before them.
+		op.guidedSteps = nil
+	}
 	op.guidedReady = false
 	if step.restart {
 		op.restartAt = time.Now().Add(restartCheckDelay)
 	}
+}
+
+// laterStepShowing returns how many leading optional steps to skip: the
+// count before the first later step whose screen shows, when every step
+// before it is optional and absent. It returns 0 when the first step shows or
+// a required step stands before any showing one.
+func laterStepShowing(steps []guidedStep, plain string) int {
+	for i, step := range steps {
+		if step.shows(plain) {
+			return i
+		}
+		if !step.optional {
+			return 0
+		}
+	}
+	return 0
+}
+
+// hasLoginCommand reports whether the plan's CLI offers its login command
+// with every flag AO passes, read from that command's own help. A CLI too old
+// to have it, or one that does not answer in time, keeps its menu steps.
+func (s *Service) hasLoginCommand(ctx context.Context, plan Plan) bool {
+	if len(plan.loginCommand) < 2 || s.commandContext == nil {
+		return false
+	}
+	resolved := s.resolve(ctx, plan)
+	if !resolved.Available {
+		return false
+	}
+	key, cacheable := newLoginCommandKey(resolved.command[0], plan.loginCommand)
+	if cacheable {
+		s.loginCommandsMu.Lock()
+		has, ok := s.loginCommands[key]
+		s.loginCommandsMu.Unlock()
+		if ok {
+			return has
+		}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, loginCommandProbeTimeout)
+	defer cancel()
+	cmd := s.commandContext(probeCtx, resolved.command[0], plan.loginCommand[0], "--help")
+	if cmd == nil {
+		return false
+	}
+	cmd.Stdin = nil
+	// Help may exit non-zero; only its text matters.
+	out, runErr := cmd.CombinedOutput()
+	help := string(out)
+	has := true
+	for _, flag := range plan.loginCommand[1:] {
+		if !strings.Contains(help, flag) {
+			has = false
+			break
+		}
+	}
+	// A probe cut short, or one whose process never ran, says nothing about
+	// the CLI, so it is asked again. A help that exits non-zero still answers.
+	var exitErr *exec.ExitError
+	if cacheable && probeCtx.Err() == nil && (runErr == nil || errors.As(runErr, &exitErr)) {
+		s.loginCommandsMu.Lock()
+		if s.loginCommands == nil {
+			s.loginCommands = map[loginCommandKey]bool{}
+		}
+		s.loginCommands[key] = has
+		s.loginCommandsMu.Unlock()
+	}
+	return has
+}
+
+// loginCommandKey names one build of a CLI binary and the login command asked
+// of it: an update rewrites the file, which changes its size or time.
+type loginCommandKey struct {
+	path    string
+	size    int64
+	modTime time.Time
+	command string
+}
+
+// newLoginCommandKey keys binary's current file. A binary that cannot be
+// read is not cached.
+func newLoginCommandKey(binary string, command []string) (loginCommandKey, bool) {
+	info, err := os.Stat(binary)
+	if err != nil {
+		return loginCommandKey{}, false
+	}
+	return loginCommandKey{path: binary, size: info.Size(), modTime: info.ModTime(), command: strings.Join(command, "\x00")}, true
+}
+
+// loginCommandProbeTimeout bounds the login command's help check.
+var loginCommandProbeTimeout = 10 * time.Second
+
+// showsCodePrompt reports whether a plan's code prompt is on screen, without
+// regard to case.
+func showsCodePrompt(plan Plan, plain string) bool {
+	lower := strings.ToLower(plain)
+	for _, prompt := range plan.codePrompts {
+		if strings.Contains(lower, prompt) {
+			return true
+		}
+	}
+	return false
 }
 
 // commandSettleDelay is how long a typed command sits before Enter;
@@ -942,13 +1085,28 @@ func (s *Service) signInConfirmedWhileRunning(ctx context.Context, op *loginOper
 // satisfied by it, and given back unless the probe finds the harness's own
 // sign-in.
 func (s *Service) probeOwnSignIn(ctx context.Context, agentID string) bool {
+	return s.probeOwnSignInWith(ctx, agentID, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State)
+	})
+}
+
+func (s *Service) probeOwnAccountSignIn(ctx context.Context, agentID string) bool {
+	return s.probeOwnSignInWith(ctx, agentID, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State) &&
+			auth.Account != nil &&
+			auth.Account.Method == domain.AgentAccountMethodAccount &&
+			auth.Account.SourceKind != domain.AgentCredentialSourceEnvironment
+	})
+}
+
+func (s *Service) probeOwnSignInWith(ctx context.Context, agentID string, accept func(domain.AgentAuthenticationObservation) bool) bool {
 	probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer probeCancel()
 	released, err := s.releaseSubscriptionKey(probeCtx, agentID)
 	if err != nil {
 		return false
 	}
-	if nativeSignInFound(s.nativeSignInState(probeCtx, agentID)) {
+	if auth, ok := s.nativeSignInObservation(probeCtx, agentID); ok && accept(auth) {
 		return true
 	}
 	restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -969,19 +1127,33 @@ var urlTextLine = regexp.MustCompile(`^[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+$`)
 // complete link followed by a short URL-like word stays unchanged.
 func printedLoginURL(agentID, output string) string {
 	lines := strings.Split(terminalui.PlainTerminalText(output), "\n")
+	// The widest row stands in for the terminal's width: a row that reaches
+	// it was wrapped by the terminal when the link on it goes on.
+	// Widths count characters, not bytes: TUI rows carry spinners, arrows
+	// and box borders that take one column but several bytes.
+	screenWidth := 0
+	for _, row := range lines {
+		screenWidth = max(screenWidth, utf8.RuneCountInString(strings.TrimRight(row, " ")))
+	}
 	found := ""
 	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
+		// A row's width is compared both trimmed and with its indent kept:
+		// a link the CLI indents and the terminal wraps (`agy login
+		// --no-browser` prints "  https://…") starts on a row two columns
+		// shorter trimmed than the full-width rows it continues on.
+		raw := strings.TrimRight(lines[i], " ")
+		line := strings.TrimSpace(raw)
 		start := strings.Index(line, "https://")
 		if start < 0 {
 			continue
 		}
-		link, width, wrapped := line[start:], len(line), false
+		link, width, rawWidth, wrapped := line[start:], utf8.RuneCountInString(line), utf8.RuneCountInString(raw), false
 		if !urlTextLine.MatchString(link) {
 			link = strings.Fields(link)[0]
 		} else {
 			for i+1 < len(lines) {
-				next := strings.TrimSpace(lines[i+1])
+				nextRaw := strings.TrimRight(lines[i+1], " ")
+				next := strings.TrimSpace(nextRaw)
 				if next == "" {
 					break
 				}
@@ -995,12 +1167,19 @@ func printedLoginURL(agentID, output string) string {
 					}
 					break
 				}
-				fullWidth := len(next) == width
-				if !fullWidth && !wrapped {
+				fullWidth := utf8.RuneCountInString(next) == width || utf8.RuneCountInString(nextRaw) == rawWidth
+				// A link wrapped only once has a full-width first row and a
+				// shorter last one, so neither rule above joins them: a row
+				// that reaches the screen's edge with its link still
+				// incomplete goes on in the next row of link text. A complete
+				// link never takes the next row this way.
+				atEdge := utf8.RuneCountInString(raw) == screenWidth && !safeLoginURL(agentID, link)
+				if !fullWidth && !wrapped && !atEdge {
 					break
 				}
 				link += next
 				i++
+				raw = nextRaw
 				if !fullWidth {
 					break
 				}
@@ -1031,21 +1210,29 @@ type signInProber interface {
 // nativeSignInState probes agentID afresh after its native sign-in exited.
 // Without a prober, or when the probe fails, the state is unknown.
 func (s *Service) nativeSignInState(ctx context.Context, agentID string) domain.AgentAuthenticationState {
-	prober, ok := s.agents.(signInProber)
+	auth, ok := s.nativeSignInObservation(ctx, agentID)
 	if !ok {
 		return domain.AgentAuthenticationUnknown
+	}
+	return auth.State
+}
+
+func (s *Service) nativeSignInObservation(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, bool) {
+	prober, ok := s.agents.(signInProber)
+	if !ok {
+		return domain.AgentAuthenticationObservation{}, false
 	}
 	prober.InvalidateAgentAuthentication(agentID)
 	snapshot, err := prober.EnsureAgentReadiness(ctx, agentID, domain.AgentReadinessPurposeLaunch)
 	if err != nil {
-		return domain.AgentAuthenticationUnknown
+		return domain.AgentAuthenticationObservation{}, false
 	}
 	// An inconclusive check keeps the last state it saw, marked stale: after
 	// a CLI signs out, that is the old sign-in. Only a fresh check counts.
 	if snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
-		return domain.AgentAuthenticationUnknown
+		return domain.AgentAuthenticationObservation{}, false
 	}
-	return snapshot.Authentication.State
+	return snapshot.Authentication, true
 }
 
 var (
@@ -1290,7 +1477,7 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 		s.mu.Unlock()
 		return LoginSnapshot{}, apierr.NotFound("AGENT_AUTH_OPERATION_NOT_FOUND", "Login operation not found.")
 	}
-	if op.snapshot.Status == "running" && op.snapshot.AcceptsCode && op.terminalID != "" && planByAgentID[agentID].codePrompt != "" {
+	if op.snapshot.Status == "running" && op.snapshot.AcceptsCode && op.terminalID != "" && len(planByAgentID[agentID].codePrompts) > 0 {
 		op.snapshot.AcceptsCode = false
 		op.codeSubmitted = true
 		op.snapshot.LoginURL = ""
@@ -1377,7 +1564,9 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 	}
 	if method == "browser" {
 		switch agentID {
-		case "kiro", "cursor", "continue", "grok", "command-code":
+		case "kiro":
+			return []string{"login", "--license", "free"}, false, nil
+		case "cursor", "continue", "grok", "command-code":
 			return []string{"login"}, false, nil
 		}
 	}
@@ -1685,6 +1874,9 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 	w.tail += string(p)
 	if len(w.tail) > 16*1024 {
 		w.tail = w.tail[len(w.tail)-16*1024:]
+	}
+	if w.operation.snapshot.AgentID == "kiro" && strings.Contains(strings.ToLower(w.tail), "already logged in") {
+		w.operation.alreadyLoggedIn = true
 	}
 	// Never publish a link whose query string might still be arriving.
 	end := strings.LastIndexAny(w.tail, "\r\n")

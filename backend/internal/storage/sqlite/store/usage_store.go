@@ -4,13 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -18,7 +17,7 @@ import (
 // session and a native root session/thread.
 func (s *Store) UpsertUsageBinding(ctx context.Context, rec domain.UsageBindingRecord) (domain.UsageBindingRecord, error) {
 	if !rec.Harness.IsKnown() {
-		return domain.UsageBindingRecord{}, fmt.Errorf("upsert usage binding: unknown harness %q", rec.Harness)
+		return domain.UsageBindingRecord{}, errors.Errorf("upsert usage binding: unknown harness %q", rec.Harness)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -33,7 +32,7 @@ func (s *Store) UpsertUsageBinding(ctx context.Context, rec domain.UsageBindingR
 		UpdatedAt:      timeOrNow(rec.UpdatedAt),
 	})
 	if err != nil {
-		return domain.UsageBindingRecord{}, fmt.Errorf("upsert usage binding for session %s root %q: %w", rec.SessionID, rec.NativeRootID, err)
+		return domain.UsageBindingRecord{}, errors.Errorf("upsert usage binding for session %s root %q: %w", rec.SessionID, rec.NativeRootID, err)
 	}
 	return usageBindingFromGen(row), nil
 }
@@ -49,7 +48,7 @@ func (s *Store) GetUsageBinding(ctx context.Context, sessionID domain.SessionID,
 		return domain.UsageBindingRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.UsageBindingRecord{}, false, fmt.Errorf("get usage binding for session %s root %q: %w", sessionID, nativeRootID, err)
+		return domain.UsageBindingRecord{}, false, errors.Errorf("get usage binding for session %s root %q: %w", sessionID, nativeRootID, err)
 	}
 	return usageBindingFromGen(row), true, nil
 }
@@ -58,7 +57,7 @@ func (s *Store) GetUsageBinding(ctx context.Context, sessionID domain.SessionID,
 func (s *Store) ListUsageBindingsForSession(ctx context.Context, sessionID domain.SessionID) ([]domain.UsageBindingRecord, error) {
 	rows, err := s.qr.ListUsageBindingsForSession(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("list usage bindings for session %s: %w", sessionID, err)
+		return nil, errors.Errorf("list usage bindings for session %s: %w", sessionID, err)
 	}
 	out := make([]domain.UsageBindingRecord, 0, len(rows))
 	for _, row := range rows {
@@ -86,7 +85,7 @@ func (s *Store) FinalizeUsageBindingsForSessionLaunch(
 		FinalizedAt:             timeOrNow(at),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("finalize usage bindings for session %s launch %q: %w", sessionID, expectedRuntimeLaunchID, err)
+		return nil, errors.Errorf("finalize usage bindings for session %s launch %q: %w", sessionID, expectedRuntimeLaunchID, err)
 	}
 	out := make([]domain.UsageBindingRecord, 0, len(rows))
 	for _, row := range rows {
@@ -106,7 +105,7 @@ func (s *Store) UpdateUsageBindingState(ctx context.Context, id int64, state dom
 		UpdatedAt:     timeOrNow(at),
 	})
 	if err != nil {
-		return false, fmt.Errorf("update usage binding %d: %w", id, err)
+		return false, errors.Errorf("update usage binding %d: %w", id, err)
 	}
 	return n > 0, nil
 }
@@ -123,7 +122,7 @@ func (s *Store) UpdateUsageBindingErrorCode(ctx context.Context, id int64, lastE
 		UpdatedAt:     timeOrNow(at),
 	})
 	if err != nil {
-		return false, fmt.Errorf("update usage binding %d error code: %w", id, err)
+		return false, errors.Errorf("update usage binding %d error code: %w", id, err)
 	}
 	return n > 0, nil
 }
@@ -138,7 +137,7 @@ func (s *Store) CompleteUsageBindingIfSettled(ctx context.Context, bindingID int
 		UpdatedAt:      timeOrNow(at),
 	})
 	if err != nil {
-		return false, fmt.Errorf("complete settled usage binding %d: %w", bindingID, err)
+		return false, errors.Errorf("complete settled usage binding %d: %w", bindingID, err)
 	}
 	return n > 0, nil
 }
@@ -156,7 +155,7 @@ func (s *Store) InsertUsageSource(ctx context.Context, rec domain.UsageSourceRec
 	defer s.writeMu.Unlock()
 	row, err := s.qw.InsertUsageSource(ctx, usageSourceInsertParams(rec))
 	if err != nil {
-		return domain.UsageSourceRecord{}, fmt.Errorf("insert usage source for binding %d generation %d: %w", rec.BindingID, rec.Generation, err)
+		return domain.UsageSourceRecord{}, errors.Errorf("insert usage source for binding %d generation %d: %w", rec.BindingID, rec.Generation, err)
 	}
 	return usageSourceFromGen(row), nil
 }
@@ -192,7 +191,7 @@ func (s *Store) ReplaceUsageSource(
 			return err
 		}
 		if n == 0 {
-			return fmt.Errorf("usage source %d not found", oldSourceID)
+			return errors.Errorf("usage source %d not found", oldSourceID)
 		}
 		row, err := q.InsertUsageSource(ctx, usageSourceInsertParams(rec))
 		if err != nil {
@@ -202,7 +201,7 @@ func (s *Store) ReplaceUsageSource(
 		return nil
 	})
 	if err != nil {
-		return domain.UsageSourceRecord{}, fmt.Errorf("replace usage source %d: %w", oldSourceID, err)
+		return domain.UsageSourceRecord{}, errors.Errorf("replace usage source %d: %w", oldSourceID, err)
 	}
 	return replaced, nil
 }
@@ -212,7 +211,7 @@ func (s *Store) ReplaceUsageSource(
 func (s *Store) ListUsageSourcesForBinding(ctx context.Context, bindingID int64) ([]domain.UsageSourceRecord, error) {
 	rows, err := s.qr.ListUsageSourcesForBinding(ctx, bindingID)
 	if err != nil {
-		return nil, fmt.Errorf("list usage sources for binding %d: %w", bindingID, err)
+		return nil, errors.Errorf("list usage sources for binding %d: %w", bindingID, err)
 	}
 	out := make([]domain.UsageSourceRecord, 0, len(rows))
 	for _, row := range rows {
@@ -227,7 +226,7 @@ func (s *Store) ListUsageSourcesForBinding(ctx context.Context, bindingID int64)
 func (s *Store) ListWatchableUsageSources(ctx context.Context) ([]domain.UsageSourceRecord, error) {
 	rows, err := s.qr.ListWatchableUsageSources(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list watchable usage sources: %w", err)
+		return nil, errors.Errorf("list watchable usage sources: %w", err)
 	}
 	out := make([]domain.UsageSourceRecord, 0, len(rows))
 	for _, row := range rows {
@@ -240,7 +239,7 @@ func (s *Store) ListWatchableUsageSources(ctx context.Context) ([]domain.UsageSo
 func (s *Store) ListFinalizingUsageSourceIDs(ctx context.Context) ([]int64, error) {
 	ids, err := s.qr.ListFinalizingUsageSourceIDs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list finalizing usage sources: %w", err)
+		return nil, errors.Errorf("list finalizing usage sources: %w", err)
 	}
 	return ids, nil
 }
@@ -251,7 +250,7 @@ func (s *Store) ListFinalizingUsageSourceIDs(ctx context.Context) ([]int64, erro
 func (s *Store) HasPendingUsageDiscovery(ctx context.Context) (bool, error) {
 	pending, err := s.qr.HasPendingUsageDiscovery(ctx)
 	if err != nil {
-		return false, fmt.Errorf("check pending usage discovery: %w", err)
+		return false, errors.Errorf("check pending usage discovery: %w", err)
 	}
 	return pending != 0, nil
 }
@@ -262,7 +261,7 @@ func (s *Store) HasPendingUsageDiscovery(ctx context.Context) (bool, error) {
 func (s *Store) HasUsageSourceByPath(ctx context.Context, artifactPath string) (bool, error) {
 	exists, err := s.qr.ExistsUsageSourceByArtifactPath(ctx, artifactPath)
 	if err != nil {
-		return false, fmt.Errorf("check usage source by path: %w", err)
+		return false, errors.Errorf("check usage source by path: %w", err)
 	}
 	return exists != 0, nil
 }
@@ -275,7 +274,7 @@ func (s *Store) ListLatestRetiredCodexReplacementClaimsByPath(
 ) ([]domain.UsageSourceRecord, error) {
 	rows, err := s.qr.ListLatestRetiredCodexReplacementClaimsByPath(ctx, artifactPath)
 	if err != nil {
-		return nil, fmt.Errorf("list retired Codex replacement claims: %w", err)
+		return nil, errors.Errorf("list retired Codex replacement claims: %w", err)
 	}
 	out := make([]domain.UsageSourceRecord, 0, len(rows))
 	for _, row := range rows {
@@ -290,7 +289,7 @@ func (s *Store) ListLatestRetiredCodexReplacementClaimsByPath(
 func (s *Store) ListUsageDiscoveryBindings(ctx context.Context, afterID, limit int64) ([]domain.UsageBindingRecord, error) {
 	rows, err := s.qr.ListUsageDiscoveryBindings(ctx, gen.ListUsageDiscoveryBindingsParams{AfterID: afterID, RowLimit: limit})
 	if err != nil {
-		return nil, fmt.Errorf("list usage discovery bindings: %w", err)
+		return nil, errors.Errorf("list usage discovery bindings: %w", err)
 	}
 	out := make([]domain.UsageBindingRecord, 0, len(rows))
 	for _, row := range rows {
@@ -305,7 +304,7 @@ func (s *Store) ListUsageDiscoveryBindings(ctx context.Context, afterID, limit i
 func (s *Store) ListUsageBindingsForCodexParent(ctx context.Context, parentNativeSessionID string) ([]domain.UsageBindingRecord, error) {
 	rows, err := s.qr.ListUsageBindingsForCodexParent(ctx, parentNativeSessionID)
 	if err != nil {
-		return nil, fmt.Errorf("list usage bindings for Codex parent: %w", err)
+		return nil, errors.Errorf("list usage bindings for Codex parent: %w", err)
 	}
 	out := make([]domain.UsageBindingRecord, 0, len(rows))
 	for _, row := range rows {
@@ -322,7 +321,7 @@ func (s *Store) GetUsageSourceForIngestion(ctx context.Context, id int64) (domai
 		return domain.UsageSourceContext{}, false, nil
 	}
 	if err != nil {
-		return domain.UsageSourceContext{}, false, fmt.Errorf("get usage source %d: %w", id, err)
+		return domain.UsageSourceContext{}, false, errors.Errorf("get usage source %d: %w", id, err)
 	}
 	return usageSourceContextFromGen(row), true, nil
 }
@@ -340,7 +339,7 @@ func (s *Store) MarkUsageSourceState(ctx context.Context, id int64, state domain
 		UpdatedAt:     timeOrNow(updatedAt),
 	})
 	if err != nil {
-		return false, fmt.Errorf("mark usage source %d: %w", id, err)
+		return false, errors.Errorf("mark usage source %d: %w", id, err)
 	}
 	return n > 0, nil
 }
@@ -359,7 +358,7 @@ func (s *Store) ReactivateUsageSource(ctx context.Context, id int64, updatedAt t
 		UpdatedAt:     timeOrNow(updatedAt),
 	})
 	if err != nil {
-		return false, fmt.Errorf("reactivate usage source %d: %w", id, err)
+		return false, errors.Errorf("reactivate usage source %d: %w", id, err)
 	}
 	return n > 0, nil
 }
@@ -378,7 +377,7 @@ func (s *Store) MarkUsageSourceFailure(ctx context.Context, id, failureCount int
 		UpdatedAt:     timeOrNow(updatedAt),
 	})
 	if err != nil {
-		return false, fmt.Errorf("mark usage source %d failure: %w", id, err)
+		return false, errors.Errorf("mark usage source %d failure: %w", id, err)
 	}
 	return n > 0, nil
 }
@@ -403,17 +402,17 @@ func (s *Store) ApplyUsageChunk(
 	err := s.inTx(ctx, "apply usage chunk", func(q *gen.Queries) error {
 		source, err := q.GetUsageSourceWithBindingAndSession(ctx, sourceID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("usage source %d not found", sourceID)
+			return errors.Errorf("usage source %d not found", sourceID)
 		}
 		if err != nil {
 			return err
 		}
 		if source.ByteOffset != expectedOffset {
-			return fmt.Errorf("%w: source %d has offset %d, expected %d", domain.ErrUsageSourceOffsetConflict, sourceID, source.ByteOffset, expectedOffset)
+			return errors.Errorf("%w: source %d has offset %d, expected %d", domain.ErrUsageSourceOffsetConflict, sourceID, source.ByteOffset, expectedOffset)
 		}
 		if !source.SourceUpdatedAt.Equal(expectedRevision) ||
 			(source.SourceState == domain.UsageSourceComplete && source.SourceLastErrorCode == domain.UsageErrorArtifactReplaced) {
-			return fmt.Errorf("%w: source %d changed while its chunk was being read", domain.ErrUsageSourceRevisionConflict, sourceID)
+			return errors.Errorf("%w: source %d changed while its chunk was being read", domain.ErrUsageSourceRevisionConflict, sourceID)
 		}
 		insertedEvent := false
 		for _, ev := range events {
@@ -432,7 +431,7 @@ func (s *Store) ApplyUsageChunk(
 			if err == nil {
 				matches, promoteAttribution := usageEventReplayDisposition(existing, ev)
 				if !matches {
-					return fmt.Errorf("%w: binding %d event %q", domain.ErrUsageSourceEventConflict, source.BindingID, ev.SourceEventKey)
+					return errors.Errorf("%w: binding %d event %q", domain.ErrUsageSourceEventConflict, source.BindingID, ev.SourceEventKey)
 				}
 				// A replaced transcript re-emits the same logical event under
 				// the same stable key, so this dedup hit can be a row still
@@ -467,7 +466,7 @@ func (s *Store) ApplyUsageChunk(
 						return err
 					}
 					if rows != 1 {
-						return fmt.Errorf("%w: binding %d event %q attribution changed", domain.ErrUsageSourceEventConflict, source.BindingID, ev.SourceEventKey)
+						return errors.Errorf("%w: binding %d event %q attribution changed", domain.ErrUsageSourceEventConflict, source.BindingID, ev.SourceEventKey)
 					}
 					insertedEvent = true
 				}
@@ -535,7 +534,7 @@ func (s *Store) ListUsageCostCandidates(
 		AfterID:           afterID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list %s usage cost candidates: %w", billingProviderID, err)
+		return nil, errors.Errorf("list %s usage cost candidates: %w", billingProviderID, err)
 	}
 	out := make([]domain.UsageCostCandidate, 0, len(rows))
 	for _, row := range rows {
@@ -567,7 +566,7 @@ func (s *Store) ListUsagePricedVersions(ctx context.Context, providerID string) 
 		VersionTo:   "ao-catalog:" + providerID + ";",
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list %s priced usage versions: %w", providerID, err)
+		return nil, errors.Errorf("list %s priced usage versions: %w", providerID, err)
 	}
 	return versions, nil
 }
@@ -576,7 +575,7 @@ func (s *Store) ListUsagePricedVersions(ctx context.Context, providerID string) 
 func (s *Store) ListUsageRepriceCandidates(ctx context.Context, version string, afterID int64) ([]domain.UsageCostCandidate, error) {
 	rows, err := s.qr.ListUsageRepriceCandidates(ctx, gen.ListUsageRepriceCandidatesParams{PricingVersion: version, AfterID: afterID})
 	if err != nil {
-		return nil, fmt.Errorf("list usage reprice candidates at %s: %w", version, err)
+		return nil, errors.Errorf("list usage reprice candidates at %s: %w", version, err)
 	}
 	out := make([]domain.UsageCostCandidate, 0, len(rows))
 	for _, row := range rows {
@@ -589,7 +588,7 @@ func (s *Store) ListUsageRepriceCandidates(ctx context.Context, version string, 
 func (s *Store) ListUsageModelCostCandidates(ctx context.Context, modelID string, afterID int64) ([]domain.UsageCostCandidate, error) {
 	rows, err := s.qr.ListUsageModelCostCandidates(ctx, gen.ListUsageModelCostCandidatesParams{ModelID: modelID, AfterID: afterID})
 	if err != nil {
-		return nil, fmt.Errorf("list %s usage cost candidates: %w", modelID, err)
+		return nil, errors.Errorf("list %s usage cost candidates: %w", modelID, err)
 	}
 	out := make([]domain.UsageCostCandidate, 0, len(rows))
 	for _, row := range rows {
@@ -638,7 +637,7 @@ func (s *Store) ApplyUsageCostUpdates(
 		return 0, nil
 	}
 	if len(updates) > 256 {
-		return 0, fmt.Errorf("usage cost update batch has %d rows, maximum is 256", len(updates))
+		return 0, errors.Errorf("usage cost update batch has %d rows, maximum is 256", len(updates))
 	}
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return 0, err
@@ -705,7 +704,7 @@ func (s *Store) ApplyUsageCostUpdates(
 func (s *Store) ListLegacyUsageSources(ctx context.Context) ([]domain.UsageSourceContext, error) {
 	ids, err := s.qr.ListLegacyUsageSourceIDs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list legacy usage sources: %w", err)
+		return nil, errors.Errorf("list legacy usage sources: %w", err)
 	}
 	out := make([]domain.UsageSourceContext, 0, len(ids))
 	for _, id := range ids {
@@ -714,7 +713,7 @@ func (s *Store) ListLegacyUsageSources(ctx context.Context) ([]domain.UsageSourc
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("get legacy usage source %d: %w", id, err)
+			return nil, errors.Errorf("get legacy usage source %d: %w", id, err)
 		}
 		out = append(out, usageSourceContextFromGen(row))
 	}
@@ -725,7 +724,7 @@ func (s *Store) ListLegacyUsageSources(ctx context.Context) ([]domain.UsageSourc
 func (s *Store) ListUsageSourcesWithUntimedEvents(ctx context.Context) ([]domain.UsageSourceContext, error) {
 	ids, err := s.qr.ListUntimedUsageSourceIDs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list untimed usage sources: %w", err)
+		return nil, errors.Errorf("list untimed usage sources: %w", err)
 	}
 	out := make([]domain.UsageSourceContext, 0, len(ids))
 	for _, id := range ids {
@@ -734,7 +733,7 @@ func (s *Store) ListUsageSourcesWithUntimedEvents(ctx context.Context) ([]domain
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("get untimed usage source %d: %w", id, err)
+			return nil, errors.Errorf("get untimed usage source %d: %w", id, err)
 		}
 		out = append(out, usageSourceContextFromGen(row))
 	}
@@ -776,7 +775,7 @@ func (s *Store) SetUsageEventTimes(ctx context.Context, bindingID int64, times m
 func (s *Store) ListUsageTierRepairSources(ctx context.Context) ([]domain.UsageSourceContext, error) {
 	ids, err := s.qr.ListUsageTierRepairSourceIDs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list usage tier repair sources: %w", err)
+		return nil, errors.Errorf("list usage tier repair sources: %w", err)
 	}
 	out := make([]domain.UsageSourceContext, 0, len(ids))
 	for _, id := range ids {
@@ -785,7 +784,7 @@ func (s *Store) ListUsageTierRepairSources(ctx context.Context) ([]domain.UsageS
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("get usage tier repair source %d: %w", id, err)
+			return nil, errors.Errorf("get usage tier repair source %d: %w", id, err)
 		}
 		out = append(out, usageSourceContextFromGen(row))
 	}
@@ -831,7 +830,7 @@ func (s *Store) CompleteUsageTierRepair(ctx context.Context, sourceID, bindingID
 func (s *Store) ListUsagePriceOverrides(ctx context.Context) ([]domain.UsagePriceOverride, error) {
 	rows, err := s.qr.ListUsagePriceOverrides(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list usage price overrides: %w", err)
+		return nil, errors.Errorf("list usage price overrides: %w", err)
 	}
 	out := make([]domain.UsagePriceOverride, 0, len(rows))
 	for _, row := range rows {
@@ -871,7 +870,7 @@ func (s *Store) ReplaceUsagePriceOverrides(ctx context.Context, overrides []doma
 func (s *Store) ListLegacyUsageEvents(ctx context.Context, sourceID int64) ([]domain.LegacyUsageEvent, error) {
 	rows, err := s.qr.ListLegacyUsageEvents(ctx, sourceID)
 	if err != nil {
-		return nil, fmt.Errorf("list legacy usage events for source %d: %w", sourceID, err)
+		return nil, errors.Errorf("list legacy usage events for source %d: %w", sourceID, err)
 	}
 	out := make([]domain.LegacyUsageEvent, 0, len(rows))
 	for _, row := range rows {
@@ -907,7 +906,7 @@ func (s *Store) ApplyLegacyUsageRepairs(
 		return 0, nil
 	}
 	if len(repairs) > 256 {
-		return 0, fmt.Errorf("legacy usage repair batch has %d rows, maximum is 256", len(repairs))
+		return 0, errors.Errorf("legacy usage repair batch has %d rows, maximum is 256", len(repairs))
 	}
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return 0, err
@@ -924,7 +923,7 @@ func (s *Store) ApplyLegacyUsageRepairs(
 			switch repair.BillingProviderSource {
 			case domain.UsageBillingProviderObserved, domain.UsageBillingProviderInferred:
 			default:
-				return fmt.Errorf("invalid usage billing provider source %q", repair.BillingProviderSource)
+				return errors.Errorf("invalid usage billing provider source %q", repair.BillingProviderSource)
 			}
 			candidate := repair.Candidate
 			bindingID, err := q.UpdateLegacyUsageEvent(ctx, gen.UpdateLegacyUsageEventParams{
@@ -990,7 +989,7 @@ func (s *Store) ApplyLegacyUsageRepairs(
 func (s *Store) ListUsageModelAggregates(ctx context.Context, sessionID domain.SessionID) ([]domain.UsageModelAggregate, error) {
 	rows, err := s.qr.AggregateUsageBySessionHarnessModel(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("aggregate usage for session %s: %w", sessionID, err)
+		return nil, errors.Errorf("aggregate usage for session %s: %w", sessionID, err)
 	}
 	out := make([]domain.UsageModelAggregate, 0, len(rows))
 	for _, row := range rows {
@@ -1004,7 +1003,7 @@ func (s *Store) ListUsageModelAggregates(ctx context.Context, sessionID domain.S
 func (s *Store) ListCompactSessionUsageAggregates(ctx context.Context, projectID domain.ProjectID) ([]domain.CompactSessionUsageAggregate, error) {
 	rows, err := s.qr.ListCompactSessionUsage(ctx, projectID)
 	if err != nil {
-		return nil, fmt.Errorf("list compact session usage for project %s: %w", projectID, err)
+		return nil, errors.Errorf("list compact session usage for project %s: %w", projectID, err)
 	}
 	out := make([]domain.CompactSessionUsageAggregate, 0, len(rows))
 	for _, row := range rows {
@@ -1092,7 +1091,7 @@ func usageSourceContextFromGen(row gen.GetUsageSourceWithBindingAndSessionRow) d
 
 func validateUsageSourceKind(kind domain.UsageSourceKind) error {
 	if !kind.IsKnown() {
-		return fmt.Errorf("unknown usage source kind %q", kind)
+		return errors.Errorf("unknown usage source kind %q", kind)
 	}
 	return nil
 }
@@ -1157,7 +1156,7 @@ func stringOrNull(value string) sql.NullString {
 func (s *Store) HasOpenUsageAttribution(ctx context.Context, sourceID int64) (bool, error) {
 	open, err := s.qr.HasOpenUsageAttribution(ctx, sourceID)
 	if err != nil {
-		return false, fmt.Errorf("check open usage attribution for source %d: %w", sourceID, err)
+		return false, errors.Errorf("check open usage attribution for source %d: %w", sourceID, err)
 	}
 	return open != 0, nil
 }
@@ -1228,13 +1227,13 @@ func validateUsageEvent(harness domain.AgentHarness, event domain.ModelUsageEven
 			event.ProviderID == domain.UsageProviderAnthropic
 	}
 	if !validProvider || event.ModelID == "" || event.SourceEventKey == "" {
-		return fmt.Errorf("invalid usage event identity for %s", harness)
+		return errors.Errorf("invalid usage event identity for %s", harness)
 	}
 	switch event.MeasurementKind {
 	case domain.UsageMeasurementNativeReported, domain.UsageMeasurementAOEstimated,
 		domain.UsageMeasurementMixed, domain.UsageMeasurementUnknown:
 	default:
-		return fmt.Errorf("invalid usage measurement kind %q", event.MeasurementKind)
+		return errors.Errorf("invalid usage measurement kind %q", event.MeasurementKind)
 	}
 	metrics := event.Tokens
 	for _, value := range []*int64{
@@ -1262,12 +1261,12 @@ func validateUsageEvent(harness domain.AgentHarness, event domain.ModelUsageEven
 			return errors.New("usage event billing provider requires a source")
 		}
 	default:
-		return fmt.Errorf("invalid usage billing provider source %q", event.BillingProviderSource)
+		return errors.Errorf("invalid usage billing provider source %q", event.BillingProviderSource)
 	}
 	if event.ProviderUsageJSON != "" {
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(event.ProviderUsageJSON), &object); err != nil {
-			return fmt.Errorf("provider usage must be a JSON object: %w", err)
+			return errors.Errorf("provider usage must be a JSON object: %w", err)
 		}
 	}
 	return nil

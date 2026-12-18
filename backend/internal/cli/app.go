@@ -65,7 +65,7 @@ func newAppCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	highlight.Flags().StringVar(&note, "note", "", fmt.Sprintf("One line shown beside the outline (at most %d characters)", appHighlightNoteMax))
-	highlight.Flags().BoolVar(&jsonOutput, "json", false, "Output the result as JSON")
+	ctx.bindJSON(highlight, &jsonOutput)
 	cmd.AddCommand(highlight)
 	return cmd
 }

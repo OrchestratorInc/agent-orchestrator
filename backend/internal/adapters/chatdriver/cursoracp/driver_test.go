@@ -13,6 +13,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -383,4 +384,9 @@ func TestConfigureRemovesTheOldPluginFolders(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(data, "cursor", "acp-plugins")); !os.IsNotExist(err) {
 		t.Fatalf("old plugin folders still there: %v", err)
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions})
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/cursoracp")
 }

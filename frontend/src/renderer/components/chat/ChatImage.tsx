@@ -12,7 +12,7 @@
  * Images mixed into a sentence stay in the sentence.
  */
 
-import { mediaCrossOrigin } from "../../lib/file-media";
+import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
@@ -23,7 +23,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { copyChatImage, saveChatImage } from "./chat-image-actions";
-import { useChatImageSrc } from "./chat-image-source";
+import { useChatImageSrc, useCloudChatImagePath, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { ATTACHMENT_TILE_CLASS } from "./messageAttachments";
 
 /** Thumbnails in a gallery share one height so the row reads as a set. */
@@ -41,8 +41,11 @@ export function isImageOnlyParagraph(node: ExtraProps["node"]): boolean {
 	if (!node) return false;
 	let images = 0;
 	for (const child of node.children) {
-		if (child.type === "element" && child.tagName === "img") images++;
-		else if (child.type === "element" && child.tagName === "br") continue;
+		if (child.type === "element" && child.tagName === "img") {
+			const src = typeof child.properties?.src === "string" ? child.properties.src : "";
+			if (fileMediaKind(src.replace(/[?#].*$/, "")) === "video") return false;
+			images++;
+		} else if (child.type === "element" && child.tagName === "br") continue;
 		else if (!(child.type === "text" && child.value.trim() === "")) return false;
 	}
 	return images >= 2;
@@ -101,14 +104,27 @@ function ChatImageMenu({ url, label, children }: { url: string; label: string; c
  * A source that fails falls back to its alt text rather than a broken-image box,
  * matching `MarkdownImage` in the file viewer.
  */
-export function ChatImage({ src, alt, inline, onError: onLoadError }: {
+type ChatImageProps = {
 	src?: string | Blob;
 	alt?: string;
 	/** A chip sized for a line of prose. */
 	inline?: boolean;
 	/** Told when `src` fails, so the caller can offer another source in its place. */
 	onError?: () => void;
-}) {
+};
+
+export function ChatImage(props: ChatImageProps) {
+	const cloudPath = useCloudChatImagePath(typeof props.src === "string" ? props.src : undefined);
+	return cloudPath ? <CloudChatImage {...props} path={cloudPath} /> : <ChatImageView {...props} />;
+}
+
+/** A Cloud chat's workspace image, read through the control plane and drawn as any chat image. */
+function CloudChatImage({ path, ...props }: ChatImageProps & { path: string }) {
+	const src = useCloudWorkspaceImageSrc(path);
+	return <ChatImageView {...props} src={src ?? (typeof props.src === "string" ? undefined : props.src)} alt={props.alt ?? path} />;
+}
+
+function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProps) {
 	const { t } = useTranslation();
 	const inGallery = useContext(InGallery);
 	const inAttachmentRow = useContext(InAttachmentRow);

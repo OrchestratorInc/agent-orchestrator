@@ -52,8 +52,15 @@ export function CloudSessionStartupLoader({
 	const timing = startedAt !== undefined && !completed;
 	useEffect(() => {
 		if (!timing) return;
-		const timer = window.setInterval(() => setTick((tick) => tick + 1), 1_000);
-		return () => window.clearInterval(timer);
+		const update = () => {
+			if (!document.hidden) setTick((tick) => tick + 1);
+		};
+		const timer = window.setInterval(update, 1_000);
+		document.addEventListener("visibilitychange", update);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", update);
+		};
 	}, [timing]);
 	const elapsedMs = timing ? Date.now() - startedAt : 0;
 	const slow = elapsedMs >= CLOUD_STARTUP_SLOW_MS;

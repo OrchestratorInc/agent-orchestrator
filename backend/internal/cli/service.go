@@ -140,7 +140,7 @@ func newServiceInstallCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVar(&opts.port, "port", 0, "Loopback port the service's daemon uses (default: AO_PORT, else 3001)")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().BoolVar(&opts.noWait, "no-wait", false, "Return once the service is loaded, without waiting for the daemon")
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultServeReadyTimeout, "How long to wait for the daemon to become ready")
 	return cmd
@@ -160,7 +160,7 @@ func newServiceStatusCommand(ctx *commandContext) *cobra.Command {
 			return writeServiceStatus(cmd.OutOrStdout(), st, opts.json, "")
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output status as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -178,7 +178,7 @@ func newServiceUninstallCommand(ctx *commandContext) *cobra.Command {
 			return writeServiceStatus(cmd.OutOrStdout(), st, opts.json, "uninstalled")
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
