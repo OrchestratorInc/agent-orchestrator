@@ -26,8 +26,13 @@ func (s *Service) RecordOrchestratorMessage(ctx context.Context, id domain.Sessi
 	}
 	providerTurnID := ""
 	if reader, ok := s.store.(orchestratorMessageTurnReader); ok && msg.TurnID != "" {
-		// A wake's tell is written after its turn ended, when the next turn may already be running.
-		if turn, err := reader.TurnByID(ctx, msg.TurnID); err == nil && turn.ConversationID == conversation.ID {
+		// A wake's tell is written after its turn ended, when the next turn may already be running, so a
+		// failed lookup is returned rather than placing the message on that turn.
+		turn, err := reader.TurnByID(ctx, msg.TurnID)
+		if err != nil && !errors.Is(err, domain.ErrNoConversationTurn) {
+			return errors.Errorf("orchestrator message turn %s: %w", msg.TurnID, err)
+		}
+		if err == nil && turn.ConversationID == conversation.ID {
 			providerTurnID = turn.ProviderTurnID
 		}
 	}

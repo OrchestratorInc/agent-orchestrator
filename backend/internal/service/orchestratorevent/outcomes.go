@@ -907,10 +907,15 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 			errs = append(errs, err)
 			continue
 		}
-		// Taken first, so a turn end and a health tick never both end it.
-		if !ended || o.take(w.SessionID, w.Key) == nil {
+		if !ended {
 			continue
 		}
+		// Taken first, so a turn end and a health tick never both end it; the taken wake has the latest retry state.
+		taken := o.take(w.SessionID, w.Key)
+		if taken == nil {
+			continue
+		}
+		w = *taken
 		if res, err := o.endWake(ctx, w, reply); err != nil {
 			if now.Sub(w.StartedAt) >= WakeAbandonAfter {
 				o.d.Logger.Warn("orchestrator wake: gave up ending it", "wakeKey", w.Key, "error", err)
@@ -947,6 +952,16 @@ const DigestMarker = "[digest]"
 // A tell's guardrails still apply: it is held while the user is writing and digested while paused.
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
+	if w.NotificationID != "" {
+		// Its tell already notified the user and only its chat card failed: write the card, past the guardrails
+		// it already passed.
+		res = wakeResult{Outcome: domain.WakeOutcomeTell, Reason: "final reply", Message: reply, NotificationID: w.NotificationID, DowngradedBy: domain.WakeDowngradeNone}
+		if _, err := o.sendTell(ctx, w, reply); err != nil {
+			return res, err
+		}
+		o.log(w, res)
+		return res, nil
+	}
 	if line, ok := digestLine(reply); ok {
 		if line != "" {
 			var err error

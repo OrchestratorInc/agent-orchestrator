@@ -804,6 +804,8 @@ func TestFailedChatWriteRetriesOnlyTheCardOnTheWakesTurn(t *testing.T) {
 	if len(r.notes) != 1 || len(r.shown) != 0 || len(r.o.open) != 1 {
 		t.Fatalf("notes = %+v chat = %+v open = %+v, want notified and the wake kept for its card", r.notes, r.shown, r.o.open)
 	}
+	// A pause after the notification went out does not turn the missing card into a digest line.
+	r.setPaused(true)
 	r.tick(r.h)
 	if len(r.notes) != 1 {
 		t.Fatalf("notes = %+v, want no second notification on retry", r.notes)
