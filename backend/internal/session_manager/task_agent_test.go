@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -180,11 +181,66 @@ func (l stuckLauncher) StartChat(ctx context.Context, _ ChatStart) (ChatStarted,
 func TestStartupStopsALeftoverEarlyAgent(t *testing.T) {
 	m, st, launcher, token := newTaskAgentManager(t)
 	m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+	files := sessionFiles(t, m, domain.SessionID(token))
 	m.taskPreparations = map[domain.TaskPreparationToken]*taskPreparation{} // a new daemon
 	if err := m.CleanupInterruptedTaskPreparations(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := st.sessions["mer-1"]; ok || len(launcher.stopped) != 1 {
 		t.Fatalf("row kept = %v, stops = %d", ok, len(launcher.stopped))
+	}
+	assertRemoved(t, files)
+}
+
+func TestUnusedPreparationRemovesItsSessionFiles(t *testing.T) {
+	m, _, _, token := newTaskAgentManager(t)
+	m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+	files := sessionFiles(t, m, domain.SessionID(token))
+	if err := m.CancelTaskPreparation(context.Background(), token); err != nil {
+		t.Fatal(err)
+	}
+	assertRemoved(t, files)
+}
+
+// sessionFiles is what an early start leaves on disk for the session id.
+func sessionFiles(t *testing.T, m *Manager, id domain.SessionID) []string {
+	t.Helper()
+	files := []string{m.systemPromptDir(id), m.artifactDir(id)}
+	for _, f := range files {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatalf("early start made no %s: %v", f, err)
+		}
+	}
+	return files
+}
+
+func assertRemoved(t *testing.T, files []string) {
+	t.Helper()
+	for _, f := range files {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind: %v", f, err)
+		}
+	}
+}
+
+// unstoppableLauncher keeps its controller when asked to stop.
+type unstoppableLauncher struct{ statefulLauncher }
+
+func (unstoppableLauncher) StopChat(context.Context, domain.SessionID) error {
+	return errors.New("controller still running")
+}
+
+func TestSendAbortsWhenTheEarlyAgentCannotStop(t *testing.T) {
+	m, st, launcher, token := newTaskAgentManager(t)
+	m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+	m.chat = unstoppableLauncher{statefulLauncher{launcher}}
+	send := asyncChatSpawnConfig("do the thing")
+	send.TaskPreparation = token
+	send.AgentConfig.Model = "other"
+	if _, _, _, err := m.Spawn(context.Background(), send); err == nil {
+		t.Fatal("send went ahead while the previous agent was still running")
+	}
+	if len(launcher.queued) != 0 || !st.sessions["mer-1"].IsTaskPreparation {
+		t.Fatalf("prompts queued %d, hidden %v", len(launcher.queued), st.sessions["mer-1"].IsTaskPreparation)
 	}
 }
