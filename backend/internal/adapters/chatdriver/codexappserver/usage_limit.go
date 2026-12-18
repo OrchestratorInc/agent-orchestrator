@@ -94,7 +94,7 @@ func (u *usageLimitTracker) invalidateFailureReset() {
 }
 
 func capacityWindowMissingReset(window *capacityWireWindow) bool {
-	return window == nil || window.ResetsAt == nil
+	return window == nil || window.ResetsAt == nil || *window.ResetsAt <= 0
 }
 
 func capacityWindowSuppliedReset(window *capacityWireWindow, reset time.Time) bool {

@@ -143,6 +143,7 @@ func TestCodexUsageLimitNotificationOrdering(t *testing.T) {
 	const changedDuration = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"windowDurationMins":10080}}}}`
 	const changedSecondaryDuration = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"secondary":{"windowDurationMins":20160}}}}`
 	const changedDurationBelowLimit = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":20,"windowDurationMins":10080}}}}`
+	const changedDurationWithZeroReset = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":20,"windowDurationMins":10080,"resetsAt":0}}}}`
 	const recovered = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":20,"windowDurationMins":300}}}}`
 	const recoveredWithNewReset = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":20,"resetsAt":4102444860}}}}`
 	const spendCap = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"spendControlReached":true}}}`
@@ -172,6 +173,7 @@ func TestCodexUsageLimitNotificationOrdering(t *testing.T) {
 		{"malformed update invalidates cached failure reset", []string{start, window, failure, malformed, completed}, []int64{reset, 0}},
 		{"changed window duration invalidates cached failure reset", []string{start, window, failure, changedDuration, completed}, []int64{reset, 0}},
 		{"changed duration below limit invalidates cached failure reset", []string{start, window, failure, changedDurationBelowLimit, completed}, []int64{reset, 0}},
+		{"zero reset on changed duration invalidates cached failure reset", []string{start, window, failure, changedDurationWithZeroReset, completed}, []int64{reset, 0}},
 		{"other bucket invalidates cached failure reset", []string{start, window, failure, otherBucket, completed}, []int64{reset, 0}},
 		{"spend cap invalidates cached failure reset", []string{start, window, failure, spendCap, completed}, []int64{reset, 0}},
 		{"same window recovery preserves cached failure reset", []string{start, window, failure, recovered, completed}, []int64{reset, reset}},
