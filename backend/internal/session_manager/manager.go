@@ -1469,6 +1469,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	var prep *taskPreparation
 	if cfg.AutomationRunID == nil && cfg.Branch == "" {
 		prep = m.claimTaskPreparation(cfg.TaskPreparation, cfg.ProjectID)
+		if prep != nil {
+			m.settleTaskAgent(prep)
+		}
 	}
 	var rec domain.SessionRecord
 	if prep != nil {
@@ -1602,12 +1605,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	earlyAgent := false
 	if prep != nil {
 		// Decided while the session is still hidden.
-		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, systemPrompt, asyncChat)
+		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, project.Config.Env, systemPrompt, asyncChat)
 		if err != nil {
-			m.cleanupArtifactDir(id)
-			cleanupCtx, cancel := spawnRollbackContext(ctx)
-			m.discardClaimedTaskPreparation(cleanupCtx, prep)
-			cancel()
+			m.returnTaskPreparation(prep)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrChatController, err)
 		}
 		// A synchronous spawn can be promoted as ready only after the hidden

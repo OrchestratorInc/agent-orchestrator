@@ -159,18 +159,32 @@ function agentSelectionBody(input: Pick<CreateTaskInput, "agent" | "model" | "ef
 	};
 }
 
+// The last early-agent request per host and preparation: each waits for the one
+// before it, so a stop on leaving never reaches the host before a start.
+const earlyAgentRequests = new Map<string, Promise<unknown>>();
+
 /** Starts selection's agent in a prepared worktree before its send, or stops it. */
 function setEarlyAgent(token: string, selection: ReturnType<typeof agentSelectionBody> | undefined, hostId?: string): void {
 	const params = { path: { token } };
-	try {
-		const client = hostId ? clientForHost(hostId) : apiClient;
-		void (selection
-			? client.PUT("/api/v1/task-preparations/{token}/agent", { params, body: selection })
-			: client.DELETE("/api/v1/task-preparations/{token}/agent", { params })
-		).catch(() => { /* The send starts the agent itself. */ });
-	} catch {
-		// A disconnected host stops the agent when the preparation expires.
-	}
+	const key = `${hostId ?? ""}\u0000${token}`;
+	const send = () => {
+		try {
+			const client = hostId ? clientForHost(hostId) : apiClient;
+			return selection
+				? client.PUT("/api/v1/task-preparations/{token}/agent", { params, body: selection })
+				: client.DELETE("/api/v1/task-preparations/{token}/agent", { params });
+		} catch {
+			// A disconnected host stops the agent when the preparation expires.
+			return undefined;
+		}
+	};
+	const request = (earlyAgentRequests.get(key) ?? Promise.resolve())
+		.then(send)
+		.catch(() => { /* The send starts the agent itself. */ });
+	earlyAgentRequests.set(key, request);
+	void request.finally(() => {
+		if (earlyAgentRequests.get(key) === request) earlyAgentRequests.delete(key);
+	});
 }
 
 // A host deletes a preparation five minutes after it was made or last used
