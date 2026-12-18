@@ -76,7 +76,7 @@ vi.mock("../ThemeProvider", () => ({
 }));
 
 import { CARD_PADDING, cardRowHeight } from "./attachCardLayout";
-import { beginPanelAsk, currentAttachPanel, endPanelAsk, openCameraPanel, openPhotoPanel } from "./attachPanelStore";
+import { beginPanelAsk, currentAttachPanel, endPanelAsk, markAttachPanelDrawn, openCameraPanel, openPhotoPanel } from "./attachPanelStore";
 import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
 
 const PLUS_TARGET = { x: 10, y: 796, width: 44, height: 44 };
@@ -199,6 +199,9 @@ describe("ChatAttachmentMenu", () => {
 		expect(card()).toBeDefined();
 		act(() => { void openCameraPanel({ base64: true }); });
 		await settled();
+		// Until the panel is on screen (over the keyboard it can take a frame or two).
+		expect(card()).toBeDefined();
+		act(() => markAttachPanelDrawn(currentAttachPanel()!.id));
 		expect(card()).toBeUndefined();
 		const origin = currentAttachPanel()!.origin!;
 		expect(origin.card).toEqual({ x: style.left, y: style.top, width: style.width, height: style.height });
@@ -212,9 +215,10 @@ describe("ChatAttachmentMenu", () => {
 		await openCard();
 		act(() => find("attach-card-camera").props.onPress());
 		act(() => { void openCameraPanel({ base64: true }); });
+		act(() => markAttachPanelDrawn(currentAttachPanel()!.id));
 		await settled();
 		expect(card()).toBeUndefined();
-		// The keyboard went down for the panel: the plus is lower now.
+		// The plus moved while the panel was up (a keyboard that went down with no panel over it).
 		const lower = { ...PLUS_TARGET, y: PLUS_TARGET.y + 300 };
 		fixtures.rects["chat-attachment-menu"] = lower;
 		const menuReturn = await currentAttachPanel()!.origin!.backToMenu();
@@ -228,23 +232,6 @@ describe("ChatAttachmentMenu", () => {
 		expect({ x: style.left, y: style.top, width: style.width, height: style.height }).toEqual(menuReturn!.card);
 		expect(style.opacity).toBe(1);
 		expect(rowLabels()).toEqual(["Camera", "Photos", "Files"]);
-	});
-
-	it("goes back to where the plus was when it opened, for a panel bringing the keyboard back", async () => {
-		pickers.onTakePhoto.mockImplementation(() => beginPanelAsk());
-		act(() => { renderer = create(menu()); });
-		await openCard();
-		const opened = cardStyle();
-		act(() => find("attach-card-camera").props.onPress());
-		act(() => { void openCameraPanel({ base64: true }); });
-		await settled();
-		const origin = currentAttachPanel()!.origin!;
-		// The keyboard went down for the panel: the plus is lower now.
-		fixtures.rects["chat-attachment-menu"] = { ...PLUS_TARGET, y: PLUS_TARGET.y + 300 };
-		fixtures.rects["chat-attachment-disc"] = { ...PLUS_DISC, y: PLUS_DISC.y + 300 };
-		await expect(origin.measureButton(true)).resolves.toEqual(PLUS_DISC);
-		const menuReturn = await origin.backToMenu(true);
-		expect(menuReturn!.card).toEqual({ x: opened.left, y: opened.top, width: opened.width, height: opened.height });
 	});
 
 	it("has nothing to go back to once attachments turn off", async () => {
@@ -271,6 +258,8 @@ describe("ChatAttachmentMenu", () => {
 		expect(card()).toBeDefined();
 		act(() => { void openPhotoPanel({ base64: true }); });
 		await settled();
+		expect(card()).toBeDefined();
+		act(() => markAttachPanelDrawn(currentAttachPanel()!.id));
 		expect(card()).toBeUndefined();
 		const panel = currentAttachPanel()!;
 		expect(panel.kind).toBe("photos");

@@ -4,11 +4,11 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
-	/** The field the keyboard is up for as a panel opens, if any. */
-	field: null as { focus: ReturnType<typeof vi.fn> } | null,
 	platform: { OS: "ios" as "ios" | "android" },
 	insets: { top: 59, bottom: 34, left: 0, right: 0 },
 	dismissKeyboard: vi.fn(),
+	keyboardVisible: false,
+	keyboardHidden: [] as (() => void)[],
 	tap: vi.fn(),
 	select: vi.fn(),
 	takePictureAsync: vi.fn(),
@@ -26,8 +26,14 @@ vi.mock("react-native", async () => {
 				return { remove: () => { fixtures.back = fixtures.back.filter((entry) => entry !== listener); } };
 			},
 		},
-		Keyboard: { dismiss: fixtures.dismissKeyboard },
-		TextInput: { State: { currentlyFocusedInput: () => fixtures.field } },
+		Keyboard: {
+			dismiss: fixtures.dismissKeyboard,
+			isVisible: () => fixtures.keyboardVisible,
+			addListener: (name: string, listener: () => void) => {
+				if (name === "keyboardDidHide") fixtures.keyboardHidden.push(listener);
+				return { remove: () => { fixtures.keyboardHidden = fixtures.keyboardHidden.filter((entry) => entry !== listener); } };
+			},
+		},
 		Platform: fixtures.platform,
 		Pressable: ({ children, style: _style, ...props }: PressableProps) => createElement("Pressable", props, typeof children === "function" ? children({ pressed: false }) : children),
 		StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: { position: "absolute" } },
@@ -69,7 +75,12 @@ vi.mock("react-native-gesture-handler", () => {
 	return {
 		Gesture: { Pinch: () => chain(), Pan: () => chain(fixtures.pan), Simultaneous: (...gestures: unknown[]) => gestures },
 		GestureDetector: ({ children }: { children: ReactNode }) => children,
+		GestureHandlerRootView: "GestureHandlerRootView",
 	};
+});
+vi.mock("react-native-keyboard-controller", async () => {
+	const { createElement } = await import("react");
+	return { OverKeyboardView: ({ children, ...props }: { children?: ReactNode }) => createElement("OverKeyboardView", props, children) };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => fixtures.insets }));
 vi.mock("expo-camera", async () => {
@@ -99,19 +110,23 @@ vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("./PhotoPanel", () => ({ PhotoPanel: "PhotoPanel" }));
 
 import { AttachPanelHost } from "./AttachPanelHost";
-import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentAttachPanel, handPanelOrigin, hasAttachPanelHost, openCameraPanel, type PanelOrigin } from "./attachPanelStore";
+import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentAttachPanel, handPanelOrigin, hasAttachPanelHost, isAttachPanelDrawn, openCameraPanel, type PanelOrigin } from "./attachPanelStore";
 import { NORMAL_LENS } from "../cameraLens";
 import { claimPhotoLanding, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding } from "./photoLanding";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	// Frames come at once here; a test that needs them one by one queues its own.
+	vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 0; });
+	vi.stubGlobal("cancelAnimationFrame", () => {});
 	fixtures.platform.OS = "ios";
 	fixtures.dismissKeyboard.mockClear();
+	fixtures.keyboardVisible = false;
+	fixtures.keyboardHidden = [];
 	fixtures.tap.mockClear();
 	fixtures.select.mockClear();
 	fixtures.back = [];
-	fixtures.field = null;
 	fixtures.pan = {};
 	fixtures.takePictureAsync.mockReset().mockResolvedValue({ uri: "file:///shot.jpg", width: 3024, height: 4032, base64: "aGVsbG8=" });
 	fixtures.getAvailableLensesAsync.mockReset().mockResolvedValue([
@@ -175,8 +190,50 @@ describe("AttachPanelHost with the camera", () => {
 		expect(renderer!.root.findAllByType("WindowOverlay" as never)).toHaveLength(0);
 		await openPanel();
 		expect(renderer!.root.findAllByType("WindowOverlay" as never)).toHaveLength(1);
-		// The keyboard would sit over the shutter.
+		expect(renderer!.root.findAllByType("OverKeyboardView" as never)).toHaveLength(0);
+		// With no keyboard up, one on its way would come up over the shutter.
 		expect(fixtures.dismissKeyboard).toHaveBeenCalled();
+		// Drawn in the same frame as the card it takes over from.
+		expect(isAttachPanelDrawn()).toBe(true);
+	});
+
+	it("closes when the keyboard goes down under it on iOS, whose keyboard window takes the panel with it", async () => {
+		fixtures.keyboardVisible = true;
+		mountHost();
+		let taken!: ReturnType<typeof openCameraPanel>;
+		await act(async () => { taken = openCameraPanel({ base64: true }); });
+		expect(fixtures.keyboardHidden).toHaveLength(1);
+		act(() => fixtures.keyboardHidden[0]!());
+		await expect(taken).resolves.toBeNull();
+		expect(currentAttachPanel()).toBeNull();
+	});
+
+	it("stays when the keyboard goes down under it on Android, where its window is its own", async () => {
+		fixtures.platform.OS = "android";
+		fixtures.keyboardVisible = true;
+		mountHost();
+		await openPanel();
+		expect(fixtures.keyboardHidden).toHaveLength(0);
+		expect(currentAttachPanel()).not.toBeNull();
+	});
+
+	it("opens over the keyboard when it is up, leaving it where it is", async () => {
+		const frames: FrameRequestCallback[] = [];
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+		fixtures.keyboardVisible = true;
+		mountHost();
+		await openPanel();
+		const window = renderer!.root.findByProps({ testID: "attach-panel-over-keyboard" });
+		expect(renderer!.root.findAllByType("OverKeyboardView" as never)).toHaveLength(1);
+		expect(byTestId("camera-panel-shutter")).toBeDefined();
+		expect(fixtures.dismissKeyboard).not.toHaveBeenCalled();
+		// Its own window can show a frame or two late: the card stays until then.
+		expect(isAttachPanelDrawn()).toBe(false);
+		act(() => window.props.onLayout());
+		act(() => frames.shift()!(0));
+		expect(isAttachPanelDrawn()).toBe(false);
+		act(() => frames.shift()!(0));
+		expect(isAttachPanelDrawn()).toBe(true);
 	});
 
 	it("draws the preview at the photo's 3:4 with Back, the shutter and the options along its foot", async () => {
@@ -342,19 +399,6 @@ describe("AttachPanelHost with the camera", () => {
 			await expect(taken).resolves.toBeNull();
 			fixtures.select.mockClear();
 		}
-	});
-
-	it("brings the keyboard back for its field when dragged away", async () => {
-		const focus = vi.fn();
-		fixtures.field = { focus };
-		mountHost();
-		const { taken } = await openPanel();
-		expect(fixtures.dismissKeyboard).toHaveBeenCalled();
-		act(() => fixtures.pan.onUpdate({ translationX: 0, translationY: 140 }));
-		act(() => fixtures.pan.onEnd({ translationX: 0, translationY: 140, velocityX: 0, velocityY: 0 }));
-		await settled();
-		await expect(taken).resolves.toBeNull();
-		expect(focus).toHaveBeenCalledOnce();
 	});
 
 	it("never moves up or across, and stays open when dragged that way", async () => {

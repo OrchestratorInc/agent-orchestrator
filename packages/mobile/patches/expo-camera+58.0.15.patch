@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
-index a676d64..850151a 100644
+index a676d64..a5ece1c 100644
 --- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
 +++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
 @@ -33,6 +33,7 @@ import androidx.camera.core.ImageCaptureException
@@ -38,7 +38,18 @@ index a676d64..850151a 100644
      camera?.let {
        observeCameraState(it.cameraInfo)
      }
-@@ -897,7 +905,10 @@ class ExpoCameraView(
+@@ -868,6 +876,10 @@ class ExpoCameraView(
+     previewView.setOnHierarchyChangeListener(object : OnHierarchyChangeListener {
+       override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+       override fun onChildViewAdded(parent: View?, child: View?) {
++        // Not opaque: drawn as opaque, the preview's TextureView fading out
++        // writes its own alpha into the window, and a window of its own (the
++        // panel drawn over the keyboard) turns see-through under it.
++        (child as? android.view.TextureView)?.isOpaque = false
+         parent?.measure(
+           MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+           MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
+@@ -897,7 +909,10 @@ class ExpoCameraView(
    fun cleanupCamera() {
      orientationEventListener.disable()
      cancelCoroutineScope()
