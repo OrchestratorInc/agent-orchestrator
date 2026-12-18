@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -44,16 +45,55 @@ func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspace
 	if err != nil {
 		return "", err
 	}
+	if err := ignoreWorkspaceAttachments(ctx, workspacePath); err != nil {
+		return "", err
+	}
 	if !exists {
 		if err := s.Put(ctx, id, workspacePath, name, []byte(text)); err != nil {
 			return "", err
 		}
 	} else if !workspaceFileHolds(ctx, workspacePath, name, text) {
-		if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, strings.NewReader(text), true, noLimit); err != nil {
+		if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, strings.NewReader(text), true); err != nil {
 			return "", errors.Errorf("restore workspace attachment: %w", err)
 		}
 	}
 	return overflowPointer(path.Join(WorkspaceDir, name), items, limit), nil
+}
+
+var overflowRef = regexp.MustCompile(`\.ao/attachments/(attachment-(?:pr-)?updates-[0-9a-f]{16}\.md)`)
+
+// RestoreOverflow rewrites the worktree copy of each overflow file text points
+// at from its canonical copy, for a retry sent after the worktree was cleaned.
+func (s *Store) RestoreOverflow(ctx context.Context, id domain.SessionID, workspacePath, text string) error {
+	matches := overflowRef.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	if err := ignoreWorkspaceAttachments(ctx, workspacePath); err != nil {
+		return err
+	}
+	for _, match := range matches {
+		file, _, err := s.Open(ctx, id, match[1])
+		if err != nil {
+			return errors.Errorf("open canonical %s: %w", match[1], err)
+		}
+		err = writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), match[1], file, true)
+		_ = file.Close()
+		if err != nil {
+			return errors.Errorf("restore workspace %s: %w", match[1], err)
+		}
+	}
+	return nil
+}
+
+// ignoreWorkspaceAttachments keeps overflow files out of git in a worktree
+// whose attachment directory has no exclude rule yet.
+func ignoreWorkspaceAttachments(ctx context.Context, workspacePath string) error {
+	err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), ".gitignore", strings.NewReader("*\n"), false)
+	if err != nil && !errors.Is(err, ErrExists) {
+		return errors.Errorf("ignore workspace attachments: %w", err)
+	}
+	return nil
 }
 
 func workspaceFileHolds(ctx context.Context, workspacePath, name, text string) bool {

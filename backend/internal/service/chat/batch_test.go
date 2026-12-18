@@ -914,7 +914,9 @@ func TestCodexGetsAPointerForOrchestratorText(t *testing.T) {
 	h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
 	msg := ports.ChatUserMessage{Text: longText("[from worker-1] build finished"), ClientMessageID: "x-1",
 		Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"}
-	if _, err := h.svc.Send(context.Background(), testSession, msg); err != nil {
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, msg)
+	if err != nil {
 		t.Fatal(err)
 	}
 	sent := awaitSentTexts(h.conv, 1)
@@ -925,8 +927,28 @@ func TestCodexGetsAPointerForOrchestratorText(t *testing.T) {
 	if got := overflowFile(t, workspace, sent[0]); got != msg.Text {
 		t.Fatalf("overflow file holds %d bytes, want the full %d", len(got), len(msg.Text))
 	}
+	if ignore, err := os.ReadFile(filepath.Join(workspace, ".ao", "attachments", ".gitignore")); err != nil || string(ignore) != "*\n" {
+		t.Fatalf("overflow files are not kept out of git: %q, %v", ignore, err)
+	}
 	if !transcriptHas(t, h, msg.Text) {
 		t.Fatal("transcript should keep the full text")
+	}
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: errors.New("provider failed")})
+	failedTurnSnapshot(t, h, turn.ID)
+	if err := os.RemoveAll(filepath.Join(workspace, ".ao")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	sent = awaitSentTexts(h.conv, 2)
+	if sent[1] != sent[0] || overflowFile(t, workspace, sent[1]) != msg.Text {
+		t.Fatalf("retry = %q, want the same pointer with its file restored", sent[1])
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".ao", "attachments", ".gitignore")); err != nil {
+		t.Fatalf("retry left overflow files visible to git: %v", err)
 	}
 }
 

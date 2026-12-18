@@ -42,6 +42,20 @@ func TestFitAgentText(t *testing.T) {
 		t.Fatalf("worktree copy = %d bytes, %v", len(data), err)
 	}
 
+	if err := os.RemoveAll(filepath.Join(workspace, ".ao")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RestoreOverflow(ctx, "s1", workspace, got); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(filepath.Join(workspace, WorkspaceDir, OverflowName(long)))
+	if err != nil || string(data) != long {
+		t.Fatalf("restored worktree copy = %d bytes, %v", len(data), err)
+	}
+	if ignore, err := os.ReadFile(filepath.Join(workspace, WorkspaceDir, ".gitignore")); err != nil || string(ignore) != "*\n" {
+		t.Fatalf("restored overflow files are visible to git: %q, %v", ignore, err)
+	}
+
 	// A later batch that starts the same but carries more must not point at
 	// the earlier file, which lacks the new item.
 	more := append(items, "New review comment on PR #1\nthird finding")

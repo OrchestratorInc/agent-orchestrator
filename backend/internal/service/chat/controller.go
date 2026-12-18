@@ -2052,6 +2052,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	}
 	if prompt.ProviderInputText != "" {
 		prompt.Text = prompt.ProviderInputText
+		c.restoreOverflow(ctx, prompt.Text)
 	}
 
 	now := c.now()

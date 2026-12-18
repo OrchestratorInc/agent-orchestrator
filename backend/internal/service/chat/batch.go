@@ -172,6 +172,15 @@ func (c *Controller) fitAgentMessage(ctx context.Context, msg ports.ChatUserMess
 	return msg
 }
 
+func (c *Controller) restoreOverflow(ctx context.Context, text string) {
+	if c.workspaceDir == "" || c.dataDir == "" {
+		return
+	}
+	if err := attachmentstore.New(c.dataDir).RestoreOverflow(ctx, c.sessionID, c.workspaceDir, text); err != nil {
+		c.log.Warn("chat: retry points at an overflow file that could not be restored", "session", c.sessionID, "err", err)
+	}
+}
+
 func (c *Controller) fitAgentText(ctx context.Context, items []batchInputItem) []batchInputItem {
 	var texts []string
 	first, steer := -1, false
