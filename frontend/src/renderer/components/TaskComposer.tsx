@@ -396,7 +396,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// predates the field starts it in the terminal (createCloudSession).
 				const body = {
 					harness: input.agent,
-					displayName: clipCodeUnits(input.brief.trim(), 100) || input.agent,
+					displayName: clipCodeUnits(input.brief.trim(), 100).trimEnd() || input.agent,
 					prompt: input.brief,
 					...(input.model ? { model: input.model } : {}),
 					...(input.modelConnectionId ? { modelConnectionId: input.modelConnectionId } : {}),
