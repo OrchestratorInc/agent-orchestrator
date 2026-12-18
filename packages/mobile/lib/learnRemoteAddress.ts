@@ -15,6 +15,23 @@ import { mergeEndpoints } from "./mergeEndpoints";
 export const LEARN_REMOTE_EVERY_MS = 5_000;
 export const LEARN_REMOTE_FOR_MS = 2 * 60_000;
 
+const askingSince = new Map<string, number>();
+
+/**
+ * When this app run first asked the machine. The 2 minutes run once, not again
+ * after every return to the app: each connect reads the addresses anyway.
+ */
+export function learnRemoteStartedAt(machine: string): number {
+	const since = askingSince.get(machine) ?? Date.now();
+	askingSince.set(machine, since);
+	return since;
+}
+
+/** A newly scanned code may again be older than the machine's internet address. */
+export function restartLearnRemote(): void {
+	askingSince.clear();
+}
+
 /** Whether stored endpoints reach their machine from any network. */
 export function knowsRemoteAddress(endpoints: readonly Endpoint[]): boolean {
 	return endpoints.some((endpoint) => endpoint.kind === "tunnel" || endpoint.kind === "relay");

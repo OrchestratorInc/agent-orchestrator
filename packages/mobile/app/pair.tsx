@@ -22,6 +22,7 @@ import { completeOnboarding } from "../lib/onboardingNavigation";
 import { pairThisDevice, releaseThisDevice } from "../lib/deviceTokenRuntime";
 import { pairedNotice, pairFromCode, type MachineNameChoice, type PairedNotice } from "../lib/pairFlow";
 import { registerForPush } from "../lib/push";
+import { restartLearnRemote } from "../lib/learnRemoteAddress";
 import { isLegacyPairingCode, parsePairingCode } from "../lib/pairingCode";
 import { findHost, saveHost, setActiveHost, type Host } from "../lib/hosts";
 import { loadAccount } from "../lib/account";
@@ -144,6 +145,7 @@ export default function PairScreen() {
 			// Android already reads it through accessibilityLiveRegion.
 			if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility([notice.title, notice.message].filter(Boolean).join(". "));
 		}
+		restartLearnRemote();
 		await Promise.all([
 			clearOnboardingSkipped().then(() => reloadConfig()), // reconnect with the new credentials
 			// Held long enough to read; the reconnect runs meanwhile.

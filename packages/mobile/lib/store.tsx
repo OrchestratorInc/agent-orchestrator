@@ -40,7 +40,7 @@ import { endpointStillAnswers, fetchAdvertisedEndpoints, rejectedEndpointNeedsRa
 import type { Endpoint } from "./endpoints";
 import { activeHost, loadHosts, sameHostConnections, setActiveHost, updateHostEndpoints, type Host } from "./hosts";
 import { createLaunchConnect } from "./launchConnect";
-import { knowsRemoteAddress, learnRemoteAddress, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
+import { knowsRemoteAddress, learnRemoteAddress, learnRemoteStartedAt, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
 import { loadAccount } from "./account";
 import { cancelAccountHostSync, syncAccountHosts } from "./accountHosts";
 import { RE_RACE_COOLDOWN_MS, recoveryDelayMs, shouldReRace } from "./reRace";
@@ -1210,7 +1210,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		if (!config || !isConfigured(config) || !appActive) return;
 		let stopped = false;
 		let id: ReturnType<typeof setInterval> | undefined;
-		const started = Date.now();
+		const started = learnRemoteStartedAt(machineIdentity(config));
 		const stop = () => {
 			stopped = true;
 			clearInterval(id);
