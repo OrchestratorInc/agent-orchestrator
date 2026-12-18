@@ -56,6 +56,7 @@ export function withBaseFailureNodes(sessions: WorkspaceSession[]): WorkspaceSes
 			id: NODE_PREFIX + key,
 			workspaceId: held[0].workspaceId,
 			workspaceName: held[0].workspaceName,
+			hostId: held[0].hostId,
 			title: failure.check,
 			provider: held[0].provider,
 			status: "ci_failed",
