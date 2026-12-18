@@ -4,6 +4,8 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -26,6 +28,80 @@ var relayRefused = map[string]struct{}{
 	"app-highlight": {}, "devtools-open": {}, "devtools-close": {},
 }
 
+const (
+	// relaySettle bounds how long a cancelled relayed command may keep the
+	// session's teardown waiting for Chrome to stop it. The extension answers
+	// a cancel at once, and the broker's liveness check drops a wedged one
+	// well within this.
+	relaySettle = 30 * time.Second
+	// relayTeardownTimeout bounds the teardown a session's last command runs
+	// once it finishes after the session ended.
+	relayTeardownTimeout = 10 * time.Second
+	// relayEndedFor is how long an ended cloud session's commands keep being
+	// refused. Cloud session ids are not reused; this only bounds memory.
+	relayEndedFor = 24 * time.Hour
+)
+
+// settlingRuntime is a runtime that can wait, on cancel, until the browser has
+// stopped the command. The Chrome broker is one.
+type settlingRuntime interface {
+	ExecuteSettled(ctx context.Context, settle time.Duration, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error)
+}
+
+// relayTracker orders each relayed session's commands against its teardown.
+// The extension runs commands concurrently, and a command that is still
+// running can recreate the session's tab group after a teardown removed it.
+// So once a session ends, it takes no new commands, its running ones are
+// cancelled, and the teardown runs only after Chrome has answered every one
+// of them.
+type relayTracker struct {
+	mu       sync.Mutex
+	sessions map[domain.SessionID]*relaySession
+}
+
+type relaySession struct {
+	running map[uint64]context.CancelFunc
+	next    uint64
+	endedAt time.Time
+	// tornDown is closed once the teardown after the end has run.
+	tornDown chan struct{}
+	err      error
+}
+
+func (r *relayTracker) sessionLocked(id domain.SessionID) *relaySession {
+	if r.sessions == nil {
+		r.sessions = map[domain.SessionID]*relaySession{}
+	}
+	rs := r.sessions[id]
+	if rs == nil {
+		rs = &relaySession{running: map[uint64]context.CancelFunc{}}
+		r.sessions[id] = rs
+	}
+	return rs
+}
+
+// pruneLocked forgets idle live sessions, which hold nothing, and sessions
+// that ended long ago and are torn down.
+func (r *relayTracker) pruneLocked(now time.Time) {
+	for id, rs := range r.sessions {
+		if len(rs.running) > 0 {
+			continue
+		}
+		if rs.endedAt.IsZero() {
+			delete(r.sessions, id)
+			continue
+		}
+		if now.Sub(rs.endedAt) < relayEndedFor {
+			continue
+		}
+		select {
+		case <-rs.tornDown:
+			delete(r.sessions, id)
+		default:
+		}
+	}
+}
+
 // RelaySessionID returns the local browser session a cloud session runs as,
 // or an error when the id is not a plain cloud session id.
 func RelaySessionID(cloudSessionID string) (domain.SessionID, error) {
@@ -42,7 +118,7 @@ func RelaySessionID(cloudSessionID string) (domain.SessionID, error) {
 // only the commands of sessions the machine's account owns. Everything else is
 // a Chrome-mode command: the extension asks the user to allow the session on
 // its first command, keeps it in its own tab group, and applies the user's
-// site policy.
+// site policy. A session that ended takes no more commands.
 func (s *Service) ExecuteRelayed(ctx context.Context, cloudSessionID, action string, args map[string]interface{}) (browserruntime.Result, error) {
 	sessionID, err := RelaySessionID(cloudSessionID)
 	if err != nil {
@@ -59,22 +135,97 @@ func (s *Service) ExecuteRelayed(ctx context.Context, cloudSessionID, action str
 		return browserruntime.Result{}, apierr.Forbidden("BROWSER_RELAY_ACTION_FORBIDDEN",
 			"Cloud sessions cannot run "+action+" in the user's Chrome")
 	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.relay.mu.Lock()
+	rs := s.relay.sessionLocked(sessionID)
+	if !rs.endedAt.IsZero() {
+		s.relay.mu.Unlock()
+		return browserruntime.Result{}, apierr.Conflict("BROWSER_RELAY_SESSION_ENDED", "This cloud session has ended", nil)
+	}
+	id := rs.next
+	rs.next++
+	rs.running[id] = cancel
+	s.relay.mu.Unlock()
+	defer s.finishRelayed(sessionID, rs, id)
+
 	// The user's real identity acts: one audit line per command, never its
 	// arguments, which can hold typed text.
 	s.log.Info("browser chrome relay command", "session", sessionID, "action", action)
+	if settling, ok := s.chrome.(settlingRuntime); ok {
+		return settling.ExecuteSettled(ctx, relaySettle, sessionID, action, args)
+	}
 	return s.chrome.Execute(ctx, sessionID, action, args)
 }
 
+// finishRelayed drops a finished command and, when it was the last one of a
+// session that ended meanwhile, runs that session's teardown.
+func (s *Service) finishRelayed(sessionID domain.SessionID, rs *relaySession, id uint64) {
+	s.relay.mu.Lock()
+	delete(rs.running, id)
+	last := !rs.endedAt.IsZero() && len(rs.running) == 0
+	s.relay.mu.Unlock()
+	if last {
+		ctx, cancel := context.WithTimeout(context.Background(), relayTeardownTimeout)
+		defer cancel()
+		s.tearDownRelayed(ctx, sessionID, rs)
+	}
+}
+
+func (s *Service) tearDownRelayed(ctx context.Context, sessionID domain.SessionID, rs *relaySession) {
+	var err error
+	if destroyer, ok := s.chrome.(sessionDestroyer); ok {
+		err = destroyer.DestroySession(ctx, sessionID)
+	}
+	if err != nil {
+		s.log.Warn("browser chrome relay: close ended session", "session", sessionID, "err", err)
+	}
+	s.relay.mu.Lock()
+	rs.err = err
+	s.relay.mu.Unlock()
+	close(rs.tornDown)
+}
+
 // EndRelayed closes a cloud session's tab group in the user's Chrome once AO
-// Cloud reports the session gone.
+// Cloud reports the session gone. The session takes no new commands from
+// then on; its running commands are cancelled, and the tab group closes once
+// Chrome has stopped all of them, so none can reopen it. It returns when the
+// teardown ran, or with ctx's error while commands are still stopping (the
+// teardown then still runs when the last one finishes).
 func (s *Service) EndRelayed(ctx context.Context, cloudSessionID string) error {
 	sessionID, err := RelaySessionID(cloudSessionID)
 	if err != nil {
 		return err
 	}
-	destroyer, ok := s.chrome.(sessionDestroyer)
-	if s.chrome == nil || !ok {
+	if s.chrome == nil {
 		return nil
 	}
-	return destroyer.DestroySession(ctx, sessionID)
+	now := time.Now()
+	s.relay.mu.Lock()
+	s.relay.pruneLocked(now)
+	rs := s.relay.sessionLocked(sessionID)
+	first := rs.endedAt.IsZero()
+	if first {
+		rs.endedAt = now
+		rs.tornDown = make(chan struct{})
+		for _, stop := range rs.running {
+			stop()
+		}
+	}
+	idle := first && len(rs.running) == 0
+	tornDown := rs.tornDown
+	s.relay.mu.Unlock()
+
+	if idle {
+		s.tearDownRelayed(ctx, sessionID, rs)
+	}
+	select {
+	case <-tornDown:
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		return rs.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

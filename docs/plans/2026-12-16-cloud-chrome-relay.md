@@ -40,6 +40,11 @@ cloud session: ao browser click @e3
   leave the machine.
 - One audit log line per relayed command, never its arguments. At most 16
   commands run at once; more are refused, not queued.
+- `end-session` is ordered against the session's own commands: from then on
+  the session takes no new commands, its running ones are cancelled, and its
+  tab group closes only after Chrome has answered every one of them
+  (`Broker.ExecuteSettled`), so a command still running in the extension
+  cannot recreate the group after teardown.
 
 ## Latency
 

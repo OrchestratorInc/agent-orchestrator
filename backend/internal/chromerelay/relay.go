@@ -52,6 +52,9 @@ const (
 	// stableAfter is how long a connection must last before a drop counts as
 	// new trouble rather than more of the same, resetting the backoff.
 	stableAfter = 30 * time.Second
+	// endSessionTimeout bounds an end-session: the session's running
+	// commands stopping in Chrome, then its teardown.
+	endSessionTimeout = 45 * time.Second
 )
 
 // Executor runs relayed commands. *browser.Service implements it.
@@ -225,7 +228,9 @@ func (s *session) read(ctx context.Context) error {
 			go func() {
 				defer sentryobs.RecoverBackground()
 				defer s.wg.Done()
-				endCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				// Ending waits for the session's running commands to stop
+				// in Chrome before its tab group closes.
+				endCtx, cancel := context.WithTimeout(ctx, endSessionTimeout)
 				defer cancel()
 				if err := s.client.Exec.EndRelayed(endCtx, frame.SessionID); err != nil {
 					s.client.log().Warn("chrome relay: end session", "session", frame.SessionID, "err", err)

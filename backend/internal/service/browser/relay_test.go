@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -103,5 +104,109 @@ func TestEndRelayedClosesTheCloudSessionInChrome(t *testing.T) {
 	}
 	if !slices.Equal(chrome.destroyed, []domain.SessionID{"cloud-abc"}) {
 		t.Fatalf("destroyed %v", chrome.destroyed)
+	}
+}
+
+// settlingChrome plays an extension that keeps working on a cancelled
+// command until the test lets it stop, as ExecuteSettled waits for.
+type settlingChrome struct {
+	relayChrome
+	started  chan struct{}
+	release  chan struct{}
+	order    []string
+	orderMu  sync.Mutex
+	canceled chan struct{}
+}
+
+func newSettlingChrome() *settlingChrome {
+	return &settlingChrome{started: make(chan struct{}, 8), release: make(chan struct{}), canceled: make(chan struct{}, 8)}
+}
+
+func (c *settlingChrome) note(event string) {
+	c.orderMu.Lock()
+	defer c.orderMu.Unlock()
+	c.order = append(c.order, event)
+}
+
+func (c *settlingChrome) events() []string {
+	c.orderMu.Lock()
+	defer c.orderMu.Unlock()
+	return slices.Clone(c.order)
+}
+
+func (c *settlingChrome) ExecuteSettled(ctx context.Context, _ time.Duration, _ domain.SessionID, action string, _ map[string]interface{}) (browserruntime.Result, error) {
+	c.started <- struct{}{}
+	<-ctx.Done()
+	c.canceled <- struct{}{}
+	<-c.release // Chrome is still finishing the command.
+	c.note("stopped " + action)
+	return browserruntime.Result{}, ctx.Err()
+}
+
+func (c *settlingChrome) DestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	c.note("destroy " + string(sessionID))
+	return c.relayChrome.DestroySession(ctx, sessionID)
+}
+
+func TestEndRelayedWaitsForRunningCommandsToStopInChrome(t *testing.T) {
+	chrome := newSettlingChrome()
+	svc := relayService(t, chrome)
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.ExecuteRelayed(context.Background(), "abc", "wait", nil)
+		done <- err
+	}()
+	<-chrome.started
+
+	ended := make(chan error, 1)
+	go func() { ended <- svc.EndRelayed(context.Background(), "abc") }()
+	<-chrome.canceled // the end cancelled the running command
+	if _, err := svc.ExecuteRelayed(context.Background(), "abc", "snapshot", nil); apiErrorCode(err) != "BROWSER_RELAY_SESSION_ENDED" {
+		t.Fatalf("command after end: err = %v", err)
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("teardown finished while Chrome still ran a command: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if got := chrome.events(); len(got) != 0 {
+		t.Fatalf("events before Chrome stopped: %v", got)
+	}
+
+	close(chrome.release)
+	if err := <-ended; err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	<-done
+	if got := chrome.events(); !slices.Equal(got, []string{"stopped wait", "destroy cloud-abc"}) {
+		t.Fatalf("events = %v", got)
+	}
+	// Ending again only waits for the teardown that already ran.
+	if err := svc.EndRelayed(context.Background(), "abc"); err != nil {
+		t.Fatalf("second end: %v", err)
+	}
+	if len(chrome.destroyed) != 1 {
+		t.Fatalf("destroyed %v", chrome.destroyed)
+	}
+}
+
+func TestEndRelayedTearsDownLaterWhenItsWaitRunsOut(t *testing.T) {
+	chrome := newSettlingChrome()
+	svc := relayService(t, chrome)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = svc.ExecuteRelayed(context.Background(), "abc", "wait", nil)
+	}()
+	<-chrome.started
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := svc.EndRelayed(ctx, "abc"); err == nil {
+		t.Fatal("end returned before Chrome stopped the command")
+	}
+	close(chrome.release)
+	<-done
+	if got := chrome.events(); !slices.Equal(got, []string{"stopped wait", "destroy cloud-abc"}) {
+		t.Fatalf("events = %v", got)
 	}
 }
