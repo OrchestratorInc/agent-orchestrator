@@ -16,6 +16,13 @@ func TestAuthStatusFromOutputVerifiedIsAuthorized(t *testing.T) {
 	}
 }
 
+func TestAuthStatusFromOutputEnvVarIsConfigured(t *testing.T) {
+	out := "- Checking authentication status...\n✔ Authentication verified\n✔ Authenticated\n  Provider: Command Code\n  Source:   $COMMAND_CODE_API_KEY (env var)\n"
+	if got := commandCodeAuthStatusFromOutput(out); got != ports.AgentAuthStatusConfigured {
+		t.Fatalf("status = %q, want configured", got)
+	}
+}
+
 func TestAuthStatusFromOutputUnauthorized(t *testing.T) {
 	for _, out := range []string{"Authentication required", "not logged in", "No credentials found"} {
 		if got := commandCodeAuthStatusFromOutput(out); got != ports.AgentAuthStatusUnauthorized {

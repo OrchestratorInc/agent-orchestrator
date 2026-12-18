@@ -53,6 +53,9 @@ func commandCodeAuthStatusFromOutput(out string) ports.AgentAuthStatus {
 	if strings.Contains(text, "not verified") {
 		return ports.AgentAuthStatusUnauthorized
 	}
+	if strings.Contains(text, "(env var)") {
+		return ports.AgentAuthStatusConfigured
+	}
 	status := authprobe.StatusFromText(out)
 	if status == ports.AgentAuthStatusUnknown && strings.Contains(text, "verified") {
 		return ports.AgentAuthStatusAuthorized
