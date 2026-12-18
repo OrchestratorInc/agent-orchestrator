@@ -1,4 +1,5 @@
 import { createWorkOS, type User } from "@workos-inc/node";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { app, dialog, ipcMain, safeStorage, shell } from "electron";
 import { createHash } from "node:crypto";
 import {
@@ -1211,7 +1212,7 @@ export function installCloudIPC(
     if (store?.session) return false;
     if (store === null || isSavedSignInHidden(dataDir)) {
       if (account === undefined) return false;
-      throw new Error("The saved Orchestrator Cloud sign-in can't be checked right now. Try again in a moment.");
+      throw new AoError("CLOUD_SIGN_OUT_UNVERIFIED", "The saved Orchestrator Cloud sign-in can't be checked right now. Try again in a moment.");
     }
     notifyRenderers(null);
     return true;
