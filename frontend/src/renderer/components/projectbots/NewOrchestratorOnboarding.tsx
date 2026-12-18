@@ -1,5 +1,4 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Cloud, Laptop } from "@/components/app-icons";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
@@ -7,14 +6,13 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
-import { BOT_CHARACTERS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
+import { BOT_CHARACTERS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, isBotColor, parseBotLook } from "../../lib/bot-palette";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { ORCHESTRATORS_FEATURE } from "../../lib/cloud-offering";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { BotCharacterPicker } from "../bots/BotCharacterPicker";
 import { BotColorPicker } from "../bots/BotColorPicker";
-import { BotMascot } from "../bots/BotMascot";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { CloudMark } from "../CloudMark";
 import { PageTopbar } from "../PageTopbar";
@@ -43,13 +41,29 @@ export function nextOrchestratorName(taken: readonly string[], label: (n: number
 	}
 }
 
-/** One of the two places its agents can work, as a tile with the orchestrator sitting on the picked one. */
-function PlacementTile({ icon, label, hint, look, checked, onSelect }: {
+/** The placement tiles' drawings: the laptop and cloud icons' outlines, drawn large (DESIGN.md, Icons). */
+function PlacementArt({ kind }: { kind: Placement }) {
+	return (
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-40" data-placement-art={kind}>
+			{kind === "local" ? (
+				<>
+					<path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z" />
+					<path d="M20.054 15.987H3.946" />
+				</>
+			) : (
+				<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+			)}
+		</svg>
+	);
+}
+
+/** One of the two places its agents can work, as a tile. */
+function PlacementTile({ icon, label, hint, checked, disabled, onSelect }: {
 	icon: ReactNode;
 	label: string;
 	hint: string;
-	look: string;
 	checked: boolean;
+	disabled: boolean;
 	onSelect: () => void;
 }) {
 	return (
@@ -57,6 +71,7 @@ function PlacementTile({ icon, label, hint, look, checked, onSelect }: {
 			role="radio"
 			aria-checked={checked}
 			aria-label={label}
+			disabled={disabled}
 			onClick={onSelect}
 			data-placement-tile=""
 			className={cn(
@@ -64,10 +79,7 @@ function PlacementTile({ icon, label, hint, look, checked, onSelect }: {
 				checked ? "bg-interactive-hover ring-border-strong" : "ring-border hover:bg-interactive-hover",
 			)}
 		>
-			<span className="relative mb-3 flex h-24 items-end justify-center text-muted-foreground">
-				{icon}
-				{checked ? <BotMascot color={look} size="lg" className="absolute bottom-7 left-1/2 -translate-x-1/2" /> : null}
-			</span>
+			<span className="mb-3 flex justify-center text-muted-foreground">{icon}</span>
 			<span className="text-body font-medium text-foreground">{label}</span>
 			<span className="text-label text-muted-foreground">{hint}</span>
 		</Pressable>
@@ -82,7 +94,10 @@ function PlacementTile({ icon, label, hint, look, checked, onSelect }: {
  * there is nothing to choose, so the first step creates it. Cloud without
  * orchestrators continues into Add Project's cloud step, as in the dialog.
  */
-export function NewOrchestratorOnboarding() {
+/** Where Back on a new orchestrator's repos page returns: its placement step, with its name and look. */
+export type NewOrchestratorReturn = { step?: "where"; name?: string; look?: string };
+
+export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorReturn }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { cloudEnabled, loading: cloudLoading } = useCloudGate();
@@ -91,29 +106,32 @@ export function NewOrchestratorOnboarding() {
 	const offering = useCloudOffering();
 	const cloudOrgId = offering.org?.id;
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
-	const [step, setStep] = useState<Step>("meet");
-	const [placement, setPlacement] = useState<Placement>("local");
+	const [step, setStep] = useState<Step>(back?.step ?? "meet");
+	// Nothing is picked until a tile is clicked, and the click makes the orchestrator.
+	const [placement, setPlacement] = useState<Placement>();
 	const createLocal = useCreateOrchestratorProject();
 	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
 	const create = placement === "cloud" ? createCloud : createLocal;
+	const backLook = back?.look ? parseBotLook(back.look) : undefined;
 
 	const taken = projects.flatMap((project) => [project.name, project.identity?.name ?? ""]).filter(Boolean);
 	const defaultName = nextOrchestratorName(taken, (n) => t("projectBots.create.defaultName", { n }));
-	const [name, setName] = useState<string>();
-	const [color, setColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : []))));
-	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
+	const [name, setName] = useState<string | undefined>(back?.name);
+	const [color, setColor] = useState<BotColor>(() => (backLook && isBotColor(backLook.color) ? backLook.color : nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : [])))));
+	const [character, setCharacter] = useState<BotCharacter>(backLook?.character ?? DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
 	const shownName = name ?? defaultName;
 	const busy = create.isPending;
 	// Moving between steps clears the last attempt's error.
 	const resetCreate = create.reset;
-	useEffect(() => resetCreate(), [step, placement, resetCreate]);
+	useEffect(() => resetCreate(), [step, resetCreate]);
 
-	const submit = async () => {
+	const submit = async (where: Placement) => {
 		const value = shownName.trim();
-		if (!value || busy) return;
+		if (!value || createLocal.isPending || createCloud.isPending) return;
+		setPlacement(where);
 		try {
-			const projectId = await create.mutateAsync({ name: value, color: look });
+			const projectId = await (where === "cloud" ? createCloud : createLocal).mutateAsync({ name: value, color: look });
 			// Its repos are asked on a page of their own before its chat.
 			writeBotSetup(projectId, { page: true });
 			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
@@ -127,7 +145,7 @@ export function NewOrchestratorOnboarding() {
 		<div className="flex h-full min-h-0 flex-col" data-new-orchestrator-onboarding={step}>
 			<PageTopbar lead={<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{t("projectBots.create.title")}</h1>} />
 			<div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-7">
-				<div className="flex min-h-full flex-col items-center justify-center gap-3.5">
+				<div key={step} className="flex min-h-full animate-in fade-in-0 duration-moderate flex-col items-center justify-center gap-3.5 motion-reduce:animate-none">
 					{step === "meet" ? (
 						<>
 							<p className={cn(REPLY_BUBBLE_CLASS, "text-control")} aria-live="polite">{t("bots.setup.hello", { name: shownName.trim() || "…" })}</p>
@@ -143,7 +161,7 @@ export function NewOrchestratorOnboarding() {
 									event.preventDefault();
 									if (!shownName.trim() || busy) return;
 									if (cloudEnabled || cloudLoading) setStep("where");
-									else void submit();
+									else void submit("local");
 								}}
 							>
 								<Input
@@ -166,22 +184,22 @@ export function NewOrchestratorOnboarding() {
 							<h2 className="text-heading font-semibold text-foreground">{t("projectBots.create.placementQuestion")}</h2>
 							<div role="radiogroup" aria-label={t("projectBots.create.placementQuestion")} className="grid w-full max-w-xl grid-cols-2 gap-3">
 								<PlacementTile
-									icon={<Laptop className="size-icon-display" aria-hidden="true" />}
+									icon={<PlacementArt kind="local" />}
 									label={t("createProject.placementLocal")}
 									hint={t("createProject.placementLocalDesc")}
-									look={look}
 									checked={placement === "local"}
-									onSelect={() => setPlacement("local")}
+									disabled={busy}
+									onSelect={() => void submit("local")}
 								/>
 								<PlacementTile
-									icon={<Cloud className="size-icon-display" aria-hidden="true" />}
+									icon={<PlacementArt kind="cloud" />}
 									label={t("createProject.placementCloud")}
 									hint={t("createProject.placementCloudDesc")}
-									look={look}
 									checked={placement === "cloud"}
+									disabled={busy}
 									onSelect={() => {
 										if (cloudOrchestrators) {
-											setPlacement("cloud");
+											void submit("cloud");
 											return;
 										}
 										// Cloud without orchestrators is still Add Project's cloud step.
@@ -195,10 +213,7 @@ export function NewOrchestratorOnboarding() {
 									{t("projectBots.create.cloudPlacement", { org: offering.org?.displayName ?? "" })}
 								</p>
 							) : null}
-							<div className="flex gap-2">
-								<Button variant="quiet" disabled={busy} onClick={() => setStep("meet")}>{t("createProject.backToPlacement")}</Button>
-								<Button variant="primary" disabled={busy || !shownName.trim()} onClick={() => void submit()}>{t("projectBots.create.submit")}</Button>
-							</div>
+							<Button variant="quiet" disabled={busy} onClick={() => setStep("meet")}>{t("createProject.backToPlacement")}</Button>
 							{error}
 						</>
 					)}

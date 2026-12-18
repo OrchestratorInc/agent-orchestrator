@@ -180,6 +180,26 @@ export function useCreateOrchestratorProject() {
 }
 
 /**
+ * Deletes an orchestrator the New orchestrator onboarding just made, when Back
+ * leaves its repos page for the placement step. Unlike removing a project, it
+ * says nothing: the user is only going back a step.
+ */
+export function useDiscardNewOrchestrator(projectId: string, target: OrchestratorTarget) {
+	const queryClient = useQueryClient();
+	const { client } = useCloudCp(Boolean(target.cloudOrgId));
+	return async () => {
+		if (target.cloudOrgId) {
+			await client.deleteProject(target.cloudOrgId, projectId);
+			await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+			return;
+		}
+		const { error } = await clientForSessionHost(target.hostId).DELETE("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
+		if (error) throw error;
+		await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
+	};
+}
+
+/**
  * Creates a cloud orchestrator in the organization: a project with no repo
  * yet, the caller's own, in the chosen look and name. Resolves to the
  * project's id.

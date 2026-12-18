@@ -24,6 +24,7 @@ vi.mock("../../hooks/useProjectBot", () => ({
 	useEnsureChatOrchestrator: () => ({ ...state.ensure, refetch }),
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
 	useProjectRepos: () => ({ data: [] }),
+	useDiscardNewOrchestrator: () => async () => undefined,
 }));
 vi.mock("../bots/bot-ops", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../bots/bot-ops")>()),

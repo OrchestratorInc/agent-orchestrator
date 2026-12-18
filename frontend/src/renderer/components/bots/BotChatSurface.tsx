@@ -41,8 +41,10 @@ export function BotNotice({ children, alert, action }: { children: ReactNode; al
  * messages the user did not write are hidden by origin. The bot's changes go
  * through its BotOpsProvider. Until it has a home session, `noHome` shows.
  */
-export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, onPanelOpenChange }: {
+export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, onPanelOpenChange, onSetupBack }: {
 	bot: BotView;
+	/** Back under the onboarding's repos page, to the placement step before it. */
+	onSetupBack?: () => void;
 	hostId?: string;
 	/** Beside the name in the header, such as a remote host's label. */
 	headerBadge?: ReactNode;
@@ -110,8 +112,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 							// Made through the New orchestrator onboarding: its repos are asked here,
 							// on a page of their own, before the chat (which needs no home yet).
 							<div className="h-full overflow-y-auto px-5 pt-2 pb-7" data-setup-page="">
-								<div className="flex min-h-full flex-col items-center justify-center">
+								<div className="flex min-h-full animate-in fade-in-0 duration-moderate flex-col items-center justify-center gap-3.5 motion-reduce:animate-none">
 									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} layout="page" />
+									{onSetupBack ? <Button variant="quiet" onClick={onSetupBack}>{t("createProject.backToPlacement")}</Button> : null}
 								</div>
 							</div>
 						) : !homeSessionId ? (

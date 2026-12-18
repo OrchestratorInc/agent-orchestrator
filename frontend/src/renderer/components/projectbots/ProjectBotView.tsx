@@ -2,10 +2,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { type OrchestratorTarget, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, useDiscardNewOrchestrator, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
+import { forgetBotSetup } from "../../lib/bot-setup";
+import { useUiStore } from "../../stores/ui-store";
 import { type BotCharacter, type BotColor, botLookToken, isBotColor, parseBotLook } from "../../lib/bot-palette";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice } from "../bots/BotChatSurface";
@@ -177,6 +179,21 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	const ops = useProjectBotOps(workspace, target, homeId || undefined, hostLabel);
 	const repos = useProjectRepos(workspace.id, target).data ?? [];
 	const view = projectBotView(workspace, bot, repos, homeId || undefined);
+	const navigate = useNavigate();
+	const discard = useDiscardNewOrchestrator(workspace.id, target);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	// Back from the onboarding's repos page: the placement step again, with this
+	// name and look, and the just-made orchestrator gone, so picking the other
+	// place leaves no stray one behind.
+	const setupBack = async () => {
+		forgetBotSetup(view.id);
+		await navigate({ to: "/orchestrators/new", search: { step: "where", name: bot.name, look: bot.color }, replace: true });
+		try {
+			await discard();
+		} catch (error) {
+			showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name: bot.name }), apiErrorMessage(error, t("shell.couldNotRemoveProject")), { tone: "error", dismissible: true });
+		}
+	};
 	return (
 		<BotOpsProvider ops={ops}>
 			<BotChatSurface
@@ -192,6 +209,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 				noHome={noHome}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
+				onSetupBack={() => void setupBack()}
 			/>
 		</BotOpsProvider>
 	);

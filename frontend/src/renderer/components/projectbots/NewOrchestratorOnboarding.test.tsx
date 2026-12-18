@@ -51,12 +51,21 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 
 		expect(screen.getByRole("heading", { name: "Where should its agents work?" })).toBeInTheDocument();
-		expect(screen.getByRole("radio", { name: "On this computer" })).toHaveAttribute("aria-checked", "true");
-		await userEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
+		// Nothing is picked, and there is no separate Create: picking a place makes it.
+		expect(screen.getByRole("radio", { name: "On this computer" })).toHaveAttribute("aria-checked", "false");
+		expect(screen.getByRole("radio", { name: "Cloud" })).toHaveAttribute("aria-checked", "false");
+		expect(screen.queryByRole("button", { name: "Create orchestrator" })).toBeNull();
+		await userEvent.click(screen.getByRole("radio", { name: "On this computer" }));
 		expect(create).toHaveBeenCalledWith({ name: "Kiki", color: "green" });
 		// Its repos are asked on the onboarding's own page, not in the chat.
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true });
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
+	});
+
+	it("comes back from a repos page's Back on the placement step, with that orchestrator's name and look", () => {
+		render(<NewOrchestratorOnboarding back={{ step: "where", name: "Kiki", look: "violet.drummer" }} />);
+		expect(screen.getByRole("heading", { name: "Where should its agents work?" })).toBeInTheDocument();
+		expect(screen.getByRole("radio", { name: "On this computer" })).toHaveAttribute("aria-checked", "false");
 	});
 
 	it("goes back from where its agents work to the look and name, keeping the name", async () => {
@@ -72,8 +81,6 @@ describe("NewOrchestratorOnboarding", () => {
 		render(<NewOrchestratorOnboarding />);
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
-		expect(screen.getByText(/Runs in Orchestrator Cloud \(Acme\)/)).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
 		expect(createCloud).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
 		expect(create).not.toHaveBeenCalled();
 		expect(readBotSetup("cloud-orchestrator")).toEqual({ page: true });
@@ -85,7 +92,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		expect(useUiStore.getState().createCloudProjectNonce).toBe(before + 1);
-		expect(screen.getByRole("radio", { name: "On this computer" })).toHaveAttribute("aria-checked", "true");
+		expect(create).not.toHaveBeenCalled();
 	});
 
 	it("creates from the first step when Cloud is off: there is nowhere else to choose", async () => {
