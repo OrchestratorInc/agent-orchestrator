@@ -163,7 +163,7 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 		return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 	}
 	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
-	b.WriteString("\n\nWhat you write after your last command reaches the user as a notification. End with no text if nothing here needs them.")
+	b.WriteString("\n\nWhat you write after your last command reaches the user as a notification. Start it with " + DigestMarker + " to put it in their digest instead, or end with no text if nothing here needs them.")
 	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 }
 
@@ -921,11 +921,23 @@ func (o *Outcomes) wakeEnded(ctx context.Context, w openWake, sessions map[domai
 	return gone || settled || now.Sub(w.StartedAt) >= WakeAbandonAfter, "", nil
 }
 
-// endWake applies how a wake ended: the orchestrator's final reply is told to the user, and no reply keeps the
-// wake silent. The tell's guardrails still apply: it is held while the user is writing and digested while paused.
+// DigestMarker starts a final reply the orchestrator wants in the user's digest rather than as a notification.
+const DigestMarker = "[digest]"
+
+// endWake applies how a wake ended: the orchestrator's final reply is told to the user, a reply starting with
+// DigestMarker becomes a digest line (dropped while the user's digest is off), and no reply keeps the wake silent.
+// A tell's guardrails still apply: it is held while the user is writing and digested while paused.
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
-	if reply != "" {
+	if line, ok := digestLine(reply); ok {
+		if line != "" {
+			var err error
+			res = wakeResult{Outcome: domain.WakeOutcomeDigest, Reason: "digest marker", Message: line, DowngradedBy: domain.WakeDowngradeNone}
+			if res.DigestItemID, err = o.queue(ctx, w.ProjectID, w.Key, line); err != nil {
+				return res, err
+			}
+		}
+	} else if reply != "" {
 		res = wakeResult{Outcome: domain.WakeOutcomeTell, Reason: "final reply", Message: reply, DowngradedBy: domain.WakeDowngradeNone}
 		if err := o.tell(ctx, w, reply, &res); err != nil {
 			return res, err
@@ -933,6 +945,15 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply string) (wakeR
 	}
 	o.log(w, res)
 	return res, nil
+}
+
+// digestLine reports a reply that starts with DigestMarker, in any case, and the text after it.
+func digestLine(reply string) (string, bool) {
+	reply = strings.TrimSpace(reply)
+	if len(reply) < len(DigestMarker) || !strings.EqualFold(reply[:len(DigestMarker)], DigestMarker) {
+		return "", false
+	}
+	return strings.TrimSpace(reply[len(DigestMarker):]), true
 }
 
 func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {

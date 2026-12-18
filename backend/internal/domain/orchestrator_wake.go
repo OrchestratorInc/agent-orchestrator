@@ -55,7 +55,8 @@ func (c ProjectConfig) validateWakeOutcomes() error {
 type WakeOutcome string
 
 // Wake outcomes, recorded when a wake ends: tell when the orchestrator ended it with a reply to the user,
-// digest when a pause turned that tell into a digest line, and silent when it ended with no reply.
+// digest when that reply was marked for the digest or a pause turned it into a digest line, and silent when
+// it ended with no reply.
 const (
 	WakeOutcomeSilent WakeOutcome = "silent"
 	WakeOutcomeDigest WakeOutcome = "digest"

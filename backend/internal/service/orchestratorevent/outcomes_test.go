@@ -363,6 +363,31 @@ func TestWakeEndingTellsTheUserTheFinalReply(t *testing.T) {
 	}
 }
 
+func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		r := newOutcomeRig(t)
+		r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = on })
+		res := r.endWith("[Digest]  A merged the schema change.")
+		if len(r.notes) != 0 || len(r.shown) != 0 {
+			t.Fatalf("digest on=%v: notes %+v chat %+v, want no notification", on, r.notes, r.shown)
+		}
+		digest := r.pendingDigestTexts()
+		if on && (len(digest) != 1 || digest[0] != "A merged the schema change." || res.Outcome != domain.WakeOutcomeDigest) {
+			t.Fatalf("digest on: pending %v result %+v, want the line without its marker", digest, res)
+		}
+		if !on && len(digest) != 0 {
+			t.Fatalf("digest off: pending %v, want it dropped", digest)
+		}
+	}
+	r := newOutcomeRig(t)
+	if res := r.endWith("[digest]"); res.Outcome != domain.WakeOutcomeSilent || len(r.pendingDigestTexts()) != 0 || len(r.notes) != 0 {
+		t.Fatalf("a bare marker = %+v, want silent", res)
+	}
+	if r.endWith("See [digest] below."); len(r.notes) != 1 {
+		t.Fatalf("notes = %+v, want a marker mid-reply told as written", r.notes)
+	}
+}
+
 func TestTurnEndEndsTheWakeAtOnceAndOnlyOnce(t *testing.T) {
 	r := newOutcomeRig(t)
 	worker := r.session(domain.KindWorker)
