@@ -132,7 +132,7 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			t.Fatalf("browser_run schema = %+v", got.InputSchema)
 		}
 		for _, want := range []string{
-			"Start with snapshot(page)",
+			"start with snapshot(page)",
 			"safely redeclared",
 			"selectOption(values)",
 			"page.setViewportSize({ width: 1280, height: 900 })",
@@ -140,10 +140,10 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			"no routine waitFor(), waitForFunction() or fixed sleep",
 			"An error or explicit no-results message is an outcome",
 			"An empty extraction alone is not evidence",
-			"Only if the page you just read shows it is still loading, wait once",
+			"Only if the page shows a loading placeholder",
 			"never hide it with catch(() => {})",
 			"document.body.innerText",
-			`{ selector: 'main, [role="main"]' }`,
+			`never pass { selector: 'main, [role="main"]' } or guessed selectors before confirming`,
 			"page.pdf(opts?)",
 			"page.cookies(urls?)",
 			"page.frames()",
@@ -162,7 +162,7 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			"attachBrowserTab(targetId)",
 			"attachActiveBrowserTab()",
 			"getTabByTargetId(targetId)",
-			"borrowed",
+			"Borrowed tabs",
 			"page becomes null",
 			"active-form title",
 			"confirm/prompt dialogs",
@@ -171,13 +171,14 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			"in-page fetch/XHR inside page.evaluate",
 			"snapshot(page, opts?) -> { tree, diff, refs, truncated }",
 			"s.truncated",
-			".evaluateAll(",
+			"evaluateAll",
 			"Promise.allSettled",
 			"page.waitForFunction(predicate, arg,",
-			"Never automatically repeat a write",
+			"never automatically repeat a write",
 			"NEVER truncate or filter snapshots with .split(), .slice(), or .substring()",
+			"selectTab(tab) before capturing a background tab",
 			"page.ref(ref).click()",
-			"comma-separated selectors",
+			"comma-separated CSS selectors",
 			"STRICT_MODE_VIOLATION",
 			"page.url(), page.viewportSize(), and locator builders (getByRole, locator, ref, first, nth) are synchronous",
 			"page.scroll(dir?, { pages?, amount? })",
@@ -196,6 +197,8 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			`[hint="..."]`,
 			`aria-haspopup="listbox"`,
 			"tabs.find(...)",
+			"new URL(path, page.url()).href",
+			"up to 4 images per call",
 		} {
 			if !strings.Contains(got.Description, want) {
 				t.Fatalf("browser_run description missing %q", want)
