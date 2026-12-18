@@ -8,6 +8,7 @@ import CircleAlert from "lucide-react-native/icons/circle-alert";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import Archive from "lucide-react-native/icons/archive";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
+import BookOpen from "lucide-react-native/icons/book-open";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import ArrowUpFromLine from "lucide-react-native/icons/arrow-up-from-line";
 import ArrowRight from "lucide-react-native/icons/arrow-right";
@@ -116,6 +117,7 @@ export const glyphs = {
 	"home": House,
 	"square": Square,
 	"bar-chart": ChartBar,
+	"book-open": BookOpen,
 	"check": Check,
 	"check-circle": CircleCheck,
 	"circle": Circle,

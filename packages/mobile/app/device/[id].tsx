@@ -10,7 +10,10 @@ import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { clampPoint, missingPlatforms, phoneConnecting, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
 import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple";
-import { DeviceStreamView } from "../../modules/device-stream";
+import { DeviceStreamView, streamTurns } from "../../modules/device-stream";
+import { foldPose, rawPoint, screenTurn, type ScreenTurn } from "../../../shared/devices/device-screen";
+import { useHubScreen } from "../../lib/useHubScreen";
+import { fitBox, turnedBox } from "../../lib/turnedBox";
 import { useDeviceQuality } from "../../lib/deviceQuality";
 import { haptics } from "../../lib/haptics";
 import { PlatformLogo } from "../../lib/PlatformLogo";
@@ -283,6 +286,17 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	const { report: reportStream } = useDeviceQuality(config, sessionID, target);
 	const socket = useRef<WebSocket | null>(null);
 	const size = useRef({ width: 0, height: 0 });
+	const [box, setBox] = useState({ width: 0, height: 0 });
+	// The room the device has between the bars: its box is fitted in here, as an
+	// aspect ratio alone stretched a device wider than the room (a Duo opened).
+	const [room, setRoom] = useState({ width: 0, height: 0 });
+	const hub = useHubScreen(device.id, () => setActionError(`${device.name} couldn't change its pose.`));
+	const hubRef = useRef(hub);
+	hubRef.current = hub;
+	const screenInfo = device.platform === "ios" ? hub.screen : undefined;
+	// iOS turns the stream's view; Android's native view turns its own picture.
+	const turn: ScreenTurn = NativeStream && (Platform.OS === "ios" || streamTurns) ? screenTurn(screenInfo) : 0;
+	const unfolds = foldPose(screenInfo) === "closed";
 
 	useEffect(() => {
 		if (NativeStream) return;
@@ -316,8 +330,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 			const ws = openDeviceInput(config, deviceInputURL(config, sessionID, device.platform, device.id, named));
 			socket.current = ws;
 			ws.onopen = () => { failures = 0; setLive(true); };
+			// The hub's word on the simulator's screen and on fold requests.
+			if (device.platform === "ios") ws.onmessage = (event) => hubRef.current.onMessage(event.data);
 			ws.onclose = () => {
 				if (stopped || socket.current !== ws) return;
+				hubRef.current.onSocketClosed();
 				setLive(false);
 				retry = setTimeout(connect, Math.min(SOCKET_RETRY_MS * 2 ** Math.min(failures, 5), SOCKET_RETRY_MAX_MS));
 				failures += 1;
@@ -331,6 +348,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 			const ws = socket.current;
 			socket.current = null;
 			ws?.close();
+			hubRef.current.onSocketClosed();
 		};
 	}, [config, device.id, device.platform, foreground, named, off, sessionID]);
 
@@ -339,10 +357,16 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 		if (payload !== null && ws?.readyState === WebSocket.OPEN) ws.send(payload);
 	}, []);
 	const touch = useCallback((phase: TouchPhase, event: GestureResponderEvent) => {
-		const point = clampPoint(event.nativeEvent.locationX, event.nativeEvent.locationY, size.current.width, size.current.height);
+		const shown = clampPoint(event.nativeEvent.locationX, event.nativeEvent.locationY, size.current.width, size.current.height);
+		const point = rawPoint(turn, shown.x, shown.y);
 		send(encodeTouch(device.platform, phase, point.x, point.y, event.nativeEvent.timestamp));
 		if (phase === "begin") setRipple({ x: event.nativeEvent.locationX, y: event.nativeEvent.locationY, id: ++rippleCount.current });
-	}, [device.platform, send]);
+	}, [device.platform, send, turn]);
+	const fold = () => {
+		haptics.tap();
+		setActionError(undefined);
+		hub.fold(unfolds ? "open" : "closed", send);
+	};
 	const press = (button: DeviceButton) => {
 		haptics.tap();
 		const viaSocket = () => send(encodeButton(device.platform, button));
@@ -449,10 +473,20 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 		if (off) setStreamFailures(0);
 	}, [off]);
 	const streamTrouble = !off && streamFailures >= STREAM_FAILURES_SHOWN;
+	const stageTop = insets.top + PILL_HEIGHT + space.lg;
+	const stageBottom = Math.max(insets.bottom, space.md) + CAPSULE_HEIGHT + space.lg;
+	const shownAspect = turn === 90 || turn === -90 ? 1 / aspect : aspect;
+	const fitted = fitBox(room, shownAspect);
 
 	return <View style={styles.screen}>
 		<StatusBar hidden animated />
-		<View style={[styles.stage, { paddingTop: insets.top + PILL_HEIGHT + space.lg, paddingBottom: Math.max(insets.bottom, space.md) + CAPSULE_HEIGHT + space.lg }]}>
+		<View
+			onLayout={(event: LayoutChangeEvent) => {
+				const { width, height } = event.nativeEvent.layout;
+				setRoom({ width: width - 2 * space.md, height: height - stageTop - stageBottom });
+			}}
+			style={[styles.stage, { paddingTop: stageTop, paddingBottom: stageBottom }]}
+		>
 			{/* The frame stays whatever the device is doing: AO starting it, asleep, or
 			    live. Never unmounted: React Native reuses the native stream view, and a
 			    reused one connected but drew nothing. An empty url stops the stream
@@ -460,16 +494,20 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 			    runs: off, Start and its info mark take their own taps. */}
 			<View
 				accessibilityLabel={`${device.name} screen`}
-				onLayout={(event: LayoutChangeEvent) => { size.current = event.nativeEvent.layout; }}
+				onLayout={(event: LayoutChangeEvent) => {
+					const { width, height } = event.nativeEvent.layout;
+					size.current = { width, height };
+					setBox({ width, height });
+				}}
 				onMoveShouldSetResponder={() => !off}
 				onResponderGrant={(event) => touch("begin", event)}
 				onResponderMove={(event) => touch("move", event)}
 				onResponderRelease={(event) => touch("end", event)}
 				onResponderTerminate={(event) => touch("end", event)}
 				onStartShouldSetResponder={() => !off}
-				style={[styles.device, { aspectRatio: aspect, borderRadius: device.platform === "ios" ? 40 : 24 }]}
+				style={[styles.device, fitted ?? { aspectRatio: shownAspect }, { borderRadius: device.platform === "ios" ? 40 : 24 }]}
 			>
-				{NativeStream ? <NativeStream
+				{NativeStream ? <View pointerEvents="none" style={turnedBox(box, Platform.OS === "ios" ? turn : 0)}><NativeStream
 					headers={device.platform === "android" ? deviceSocketHeaders(config) : authHeaders(config)}
 					mode={streamMode}
 					onSize={(event) => { const { width, height } = event.nativeEvent; if (width && height) setAspect(width / height); }}
@@ -482,8 +520,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 					onStats={(event) => reportStream(event.nativeEvent)}
 					pointerEvents="none"
 					style={StyleSheet.absoluteFill}
+					turn={Platform.OS === "android" ? turn : undefined}
 					url={off || !foreground ? "" : streamMode === "h264" ? deviceVideoURL(config, sessionID, device.id, named) : streamMode === "avcc" ? deviceAvccURL(config, sessionID, device.id, named) : deviceMjpegURL(config, sessionID, device.id, named)}
-				/> : null}
+				/></View> : null}
+				{/* Dark while the simulator changes display or turns, as Simulator's own window is. */}
+				{hub.changing && !off ? <View pointerEvents="none" style={styles.screenCover} /> : null}
 				{/* Over the screen while it shows nothing live: Ruto at work while AO
 				    boots the device or its stream connects (no touch target there: a
 				    touch starting on it would be measured from its own corner), Ruto
@@ -580,6 +621,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 					<Feather name={icon} size={iconSize.sm} color={t.textPrimary} />
 					{named ? null : <Text style={styles.capsuleLabel}>{label}</Text>}
 				</Pressable>)}
+				{/* A simulator that folds (iPhone Duo): one button that folds it when open and opens it when folded. */}
+				{screenInfo?.foldable ? <Pressable accessibilityRole="button" accessibilityLabel={unfolds ? "Unfold" : "Fold"} disabled={!live || hub.folding !== undefined} onPress={fold} style={({ pressed }) => [styles.capsuleButton, named && styles.capsuleIconButton, styles.capsuleDivider, (!live || hub.folding !== undefined || pressed) && styles.dimmed]}>
+					<Feather name={unfolds ? "book-open" : "smartphone"} size={iconSize.sm} color={t.textPrimary} />
+					{named ? null : <Text style={styles.capsuleLabel}>{unfolds ? "Unfold" : "Fold"}</Text>}
+				</Pressable> : null}
 			</View>
 		</View>
 	</View>;
