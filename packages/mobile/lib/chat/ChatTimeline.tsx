@@ -81,6 +81,7 @@ import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedR
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
 import { FollowScrollView, glideStyles, useFollowGlide } from "./followGlide";
 import { useReducedMotion } from "../useReducedMotion";
+import { useScreenReaderEnabled } from "../useScreenReaderEnabled";
 
 /** The jump back to the newest message fades in and out rather than popping. */
 const JUMP_FADE_MS = 160;
@@ -385,6 +386,7 @@ function Timeline({
 	};
 	const followRef = glide.scrollRef;
 	const reduceMotion = useReducedMotion();
+	const screenReader = useScreenReaderEnabled();
 	// keyboard-controller's chat scroll view moves the content with the keyboard
 	// on the UI thread; a list that shrank and chased its end from JS jittered.
 	// "always": "whenAtEnd" read a cached content size that could be stale.
@@ -1067,9 +1069,10 @@ function Timeline({
 							windowSize={5}
 							// iOS updates every text view in the list on each new line of a reply, on
 							// screen or not. Off while the list holds its place, which React Native
-							// 0.88 cannot do once it has removed that row, and while editing, so the
-							// field keeps its focus off screen.
-							removeClippedSubviews={Platform.OS !== "ios" || (following && !editing)}
+							// 0.88 cannot do once it has removed that row, while editing, so the
+							// field keeps its focus off screen, and for VoiceOver, which can only
+							// swipe to rows that are there.
+							removeClippedSubviews={Platform.OS !== "ios" || (following && !editing && !screenReader)}
 							// Content off screen can resize (a page measured ahead, earlier history
 							// loading in); what is on screen stays put on both platforms. Not on
 							// iOS while following the newest message (see `visibleContentAnchor`).
