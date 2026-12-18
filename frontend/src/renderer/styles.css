@@ -2624,10 +2624,7 @@ html[data-new-desktop-ui] .chat-tree > :not(:last-child)::after {
 	background: var(--chat-tree-arm-paint);
 }
 
-/* The last child: the spine runs down to its header and turns into its arm. Painted
-   like the spine above it, not bordered: a 1.5px border is drawn 1px wide, so the line
-   would thin where the elbow takes over. A straight piece down, a quarter ring for the
-   rounded turn, and a straight piece across. */
+/* The last child's elbow is painted, not bordered: a 1.5px border draws 1px wide. */
 html[data-new-desktop-ui] .chat-tree > :last-child::before {
 	top: calc(-1 * var(--chat-tree-gap));
 	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) - var(--chat-tree-stroke) / 2);
@@ -2669,18 +2666,12 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	--chat-tree-gap: 0px;
 }
 
-/* An opened step's details (a command and its output, a diff, an action's lines) hang
-   on one straight line under the step's icon, in the tree rail's stroke and colour,
-   and start where the step's label does. It is drawn the same for a step on its own
-   and for one already on a group's tree, beside that tree's spine, not instead of it. */
 html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-step-open]) {
 	--step-line: color-mix(in srgb, var(--color-text-muted) 15%, transparent);
 	--step-stroke: 1.5px;
 }
 
-/* Under the opened row's icon: the row sets --step-icon-x (7px for a compact row), and
-   the details start 15px past it, at the compact row's label. Painted as a fill, like
-   the tree's spine, since a 1.5px border is rounded down to 1px. */
+/* Painted as a fill, not a border: a 1.5px border draws 1px wide. */
 html[data-new-desktop-ui] .activity-step-line {
 	position: relative;
 	margin-left: calc(var(--step-icon-x, 7px) - var(--step-stroke) / 2);
@@ -2688,8 +2679,6 @@ html[data-new-desktop-ui] .activity-step-line {
 	background: linear-gradient(var(--step-line), var(--step-line)) 0 0 / var(--step-stroke) 100% no-repeat;
 }
 
-/* Up through the space above the details (cut off by their own frame, so it never
-   reaches past the row). */
 html[data-new-desktop-ui] .activity-step-line::before {
 	content: "";
 	position: absolute;
@@ -2701,7 +2690,10 @@ html[data-new-desktop-ui] .activity-step-line::before {
 	pointer-events: none;
 }
 
-/* The row whose details drew that line starts it 3px under its icon. */
+html[data-new-desktop-ui] .activity-action-lines {
+	padding-inline: 0;
+}
+
 html[data-new-desktop-ui] .activity-row-toggle[data-step-open] {
 	position: relative;
 }

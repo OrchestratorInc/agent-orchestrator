@@ -172,7 +172,6 @@ describe("step rows and their threads", () => {
 		expect(container.querySelectorAll("[data-activity-rail]")).toHaveLength(1);
 		fireEvent.click(container.querySelector('.activity-row-toggle[aria-expanded="false"]')!);
 		const rails = container.querySelectorAll("[data-activity-rail]");
-		// The run's thread stays, and the opened step adds its straight line inside it.
 		expect(rails).toHaveLength(2);
 		expect(rails[0]).toHaveClass("activity-thread");
 		expect(rails[1]).toHaveClass("activity-step-line");
@@ -180,7 +179,6 @@ describe("step rows and their threads", () => {
 		const line = container.querySelector("[data-command-line]");
 		expect(line).not.toBeNull();
 		expect(line?.closest(".activity-step-line")).toBe(rails[1]);
-		// The row starts that line under its icon (styles.css), as a step on its own does.
 		expect(container.querySelectorAll("[data-step-open]")).toHaveLength(1);
 	});
 

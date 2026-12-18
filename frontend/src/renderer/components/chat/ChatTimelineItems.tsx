@@ -2835,13 +2835,7 @@ export function ActivityRail({ children, className }: { children: ReactNode; cla
 	);
 }
 
-/**
- * An opened step's details, on a straight line under the step's icon, starting where its
- * label does. The same for a step on its own and one already hanging on a run's thread:
- * the thread joins the steps, this line joins one step to what it opened onto. The row
- * marks itself `data-step-open` so styles.css can start the line under its icon without
- * a `:has()` over the timeline.
- */
+/** The row marks itself `data-step-open` so styles.css starts this line under its icon without `:has()`. */
 function ActivityStepBody({ children, list = false, className }: {
 	children: ReactNode;
 	/** A list of its own (an edit's files): it hangs on a thread of its own. */
@@ -3784,8 +3778,7 @@ function FileChangeRow({ file, cwd, name }: {
 					)}
 				/>
 			</Pressable>
-			{/* The diff starts where the row's text does, under "Edited". A file row has
-			    no icon for a step line to drop from, so its diff hangs on the edit's thread. */}
+			{/* A file row has no icon for a step line, so its diff hangs on the edit's thread. */}
 			{open ? (
 				<div className="activity-file-inset">
 					<FileChangePatchCard file={file} hints={{ cwd }} />
