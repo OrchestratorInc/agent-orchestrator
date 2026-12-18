@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { dirname, join, win32 } from "node:path";
 
 const ROOT_BUILD_TOOLS = ["corepack", "corepack.cmd", "npm", "npm.cmd", "npx", "npx.cmd"];
 const BIN_BUILD_TOOLS = ["corepack", "npm", "npx"];
@@ -50,10 +50,12 @@ export function patchClaudeHistoryReplay(adapterPath) {
 
 export function patchClaudePlaceholderTurn(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
+	const tasks = readFileSync(join(dirname(adapterPath), "..", "async-tasks.js"), "utf8");
 	const result = "const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();";
 	const idle = 'if (message.state === "idle") {';
 	const output = "this.startAutonomousCycle(params.sessionId, session, message);";
-	if ([result, idle, output].some(marker => source.split(marker).length !== 2)) {
+	if ([result, idle, output].some(marker => source.split(marker).length !== 2) ||
+		["    autonomousTurn;", "async autonomousTurnEnded(state) {"].some(marker => tasks.split(marker).length !== 2)) {
 		throw new Error("claude-agent-acp no longer matches Orchestrator's placeholder turn patch");
 	}
 	writeFileSync(adapterPath, source

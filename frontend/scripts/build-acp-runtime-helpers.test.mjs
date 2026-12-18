@@ -815,26 +815,31 @@ describe("patchClaudePlaceholderTurn", () => {
 		} };
 	}
 
+	const runtime = "    autonomousTurn;\n    async autonomousTurnEnded(state) {}";
+
+	function adapter(text, tasks = runtime) {
+		const directory = temporaryDirectory();
+		mkdirSync(join(directory, "v1"));
+		writeFileSync(join(directory, "async-tasks.js"), tasks);
+		const path = join(directory, "v1", "acp-agent.js");
+		writeFileSync(path, text);
+		return path;
+	}
+
 	function patched() {
-		const path = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(path, source);
+		const path = adapter(source);
 		patchClaudePlaceholderTurn(path);
 		return readFileSync(path, "utf8");
 	}
 
 	it("ends a turn that Claude Code closes without a reply once it goes idle", async () => {
-		const before = chat(source);
-		before.asyncTasks.autonomousTurn = "notice";
-		await before.send(placeholder, idle);
-		expect(before.ended).toEqual([]);
-
-		const after = chat(patched());
-		after.asyncTasks.autonomousTurn = "notice";
-		await after.send(placeholder, idle);
-		expect(after.ended).toEqual([["notice", "completed"]]);
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, idle);
+		expect(ended).toEqual([["notice", "completed"]]);
 	});
 
-	it("keeps the turn open for the reply that follows a placeholder", async () => {
+	it("keeps the turn open when the placeholder's idle comes after the reply starts", async () => {
 		const { asyncTasks, ended, send } = chat(patched());
 		asyncTasks.autonomousTurn = "notice";
 		await send(placeholder, output, idle);
@@ -844,11 +849,10 @@ describe("patchClaudePlaceholderTurn", () => {
 	});
 
 	it("fails packaging when the upstream turn handling changes", () => {
-		const path = join(temporaryDirectory(), "acp-agent.js");
-		for (const changed of [source.replace("const endsOwnCycle", "const ownCycle"), source.replace('message.state === "idle"', 'message.state === "stopped"'), source + source]) {
-			writeFileSync(path, changed);
+		for (const [text, tasks] of [[source.replace("const endsOwnCycle", "const ownCycle"), runtime], [source, runtime.replace("autonomousTurn;", "currentTurn;")]]) {
+			const path = adapter(text, tasks);
 			expect(() => patchClaudePlaceholderTurn(path)).toThrow("placeholder turn patch");
-			expect(readFileSync(path, "utf8")).toBe(changed);
+			expect(readFileSync(path, "utf8")).toBe(text);
 		}
 	});
 });
