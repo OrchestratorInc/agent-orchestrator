@@ -285,12 +285,15 @@ describe("CameraPanelHost", () => {
 		}
 	});
 
-	it("never moves up, and stays open when dragged up or across", async () => {
+	it("never moves up or across, and stays open when dragged that way", async () => {
 		mountHost();
 		await openPanel();
 		act(() => fixtures.pan.onUpdate({ translationX: 40, translationY: -300 }));
 		rerender();
-		expect(panelMove()).toMatchObject({ translateX: 40, translateY: 0 });
+		expect(panelMove()).toMatchObject({ translateX: 0, translateY: 0 });
+		act(() => fixtures.pan.onUpdate({ translationX: -200, translationY: 60 }));
+		rerender();
+		expect(panelMove()).toMatchObject({ translateX: -60, translateY: 60 });
 		for (const [x, y] of [[0, -300], [300, 0], [-300, -300]]) {
 			act(() => fixtures.pan.onUpdate({ translationX: x, translationY: y }));
 			act(() => fixtures.pan.onEnd({ translationX: x, translationY: y, velocityX: x * 5, velocityY: y * 5 }));
@@ -333,6 +336,41 @@ describe("CameraPanelHost", () => {
 		await failed;
 	});
 
+	it("starts a camera that hasn't come up again, then says there is none", async () => {
+		mountHost();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		let taken!: ReturnType<typeof openCameraPanel>;
+		try {
+			act(() => { taken = openCameraPanel({ base64: true }); });
+			const failed = expect(taken).rejects.toThrow(CAMERA_UNAVAILABLE);
+			const first = camera();
+			await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+			const second = camera();
+			expect(second).not.toBe(first);
+			await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+			expect(camera()).not.toBe(second);
+			expect(shown()).toBe(true);
+			await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+			await failed;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("leaves a running camera alone", async () => {
+		mountHost();
+		await openPanel();
+		const running = camera();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(camera()).toBe(running);
+		expect(currentCameraPanel()).not.toBeNull();
+	});
+
 	it("stays open when a running camera is reset and restarts itself", async () => {
 		mountHost();
 		await openPanel();
@@ -341,10 +379,14 @@ describe("CameraPanelHost", () => {
 		expect(shown()).toBe(true);
 	});
 
-	it("opens on the 1x lens on iOS rather than the widest", async () => {
+	it("asks for the 1x lens on iOS from the start, so it never jumps from the widest", () => {
 		mountHost();
-		await openPanel();
+		act(() => { void openCameraPanel({ base64: true }); });
 		expect(camera().props.selectedLens).toBe(NORMAL_LENS);
+		expect(fixtures.getAvailableLensesAsync).not.toHaveBeenCalled();
+		fixtures.platform.OS = "android";
+		rerender();
+		expect(camera().props.selectedLens).toBeUndefined();
 	});
 
 	it("flips the camera and sets the flash from its options, with no flash on the front camera", async () => {
