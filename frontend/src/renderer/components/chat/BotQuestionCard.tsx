@@ -72,7 +72,8 @@ const blank = (value: unknown) => value === undefined || value === "" || (Array.
  * A bot's question, asked in the chat as a card in the bot's bubble: one question
  * at a time, each option a row, then "Something else" for an answer of the person's own.
  * Picking an option answers at once; a question that takes several picks has
- * Continue. A question already answered stays above as its own card.
+ * Continue. One card goes through the questions in place, with Back to return to
+ * the one before; once all are sent they read as answered cards in the history.
  */
 export function BotQuestionCard({ activity, harness, onResolve }: { activity: ConversationActivity; harness?: string; onResolve?: Resolve }) {
 	const { t } = useTranslation();
@@ -156,9 +157,6 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-bot-question="">
-			{questions.slice(0, step).map((done) => (
-				<AnsweredCard key={done.name} prompt={done.prompt} options={done.options} picks={cardPicks(done, values)} createdAt={activity.createdAt} multi={done.multi} />
-			))}
 			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
 			<div role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card">
 				<ChatMarkdown safeOrigin text={question.prompt} className="break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />

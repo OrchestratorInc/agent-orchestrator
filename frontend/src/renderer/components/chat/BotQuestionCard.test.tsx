@@ -46,14 +46,17 @@ describe("BotQuestionCard", () => {
 		expect(screen.getByRole("radio", { name: /alpha/ }).querySelector("[data-pick-box]")).toBeNull();
 	});
 
-	it("asks one question at a time and keeps an answered one as a card above", () => {
+	it("asks one question at a time, in one card that moves on in place", () => {
 		const onResolve = vi.fn();
 		render(<BotQuestionCard activity={asked({ question_0: repo, question_1: { ...repo, description: "And then?" } })} onResolve={onResolve} />);
 		expect(screen.getByText("1 of 2")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
 		expect(onResolve).not.toHaveBeenCalled();
-		expect(screen.getByTestId("bot-question-answered")).toHaveTextContent("alpha");
+		// The first question is not left behind as a card above: one card, now on the second question.
+		expect(screen.queryByTestId("bot-question-answered")).toBeNull();
+		expect(screen.getAllByTestId("bot-question-card")).toHaveLength(1);
 		expect(screen.getByText("And then?")).toBeInTheDocument();
+		expect(screen.getByText("2 of 2")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("radio", { name: /ao-landing/ }));
 		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: "alpha", question_1: "landing" });
 	});
