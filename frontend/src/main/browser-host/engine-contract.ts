@@ -215,6 +215,9 @@ export type BrowserReplSessionOptions = {
 	approvalPrompt?: (request: ApprovalPromptRequest) => MaybePromise<ApprovalDecision>;
 	secretGuard?: SecretGuard;
 	imageResizer?: ReplImageResizer;
+	maxImages?: number;
+	maxImageBytes?: number;
+	maxTotalImageBytes?: number;
 	onViewportOverrideChange?: (
 		targetId: string,
 		size: { width: number; height: number } | null,

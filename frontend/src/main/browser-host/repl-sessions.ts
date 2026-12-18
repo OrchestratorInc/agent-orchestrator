@@ -45,6 +45,7 @@ import {
 
 /** Longest `browser_run` timeout the host accepts (the engine default is 300 s). */
 const MAX_REPL_TIMEOUT_MS = 120_000;
+const MAX_REPL_TOTAL_IMAGE_BYTES = 660 * 1024;
 
 function needsAgentFocusEmulation(
   session: BrowserSessionEntry,
@@ -561,6 +562,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         ? { secretGuard: createCredentialSecretGuard(options.credentialFiller, currentSession) }
         : {}),
       imageResizer: createNativeImageResizer(),
+      maxTotalImageBytes: MAX_REPL_TOTAL_IMAGE_BYTES,
       maxTimeoutMs: MAX_REPL_TIMEOUT_MS,
       onViewportOverrideChange: (targetId, size) => {
         const liveSession = currentSession();
