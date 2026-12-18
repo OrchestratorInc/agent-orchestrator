@@ -1064,14 +1064,6 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	var detailLimit int64
-	if raw := query.Get("detailLimit"); raw != "" {
-		detailLimit, err = strconv.ParseInt(raw, 10, 64)
-		if err != nil || detailLimit < 64 || detailLimit > 65536 {
-			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_DETAIL_LIMIT_INVALID", "detailLimit must be between 64 and 65536", nil)
-			return
-		}
-	}
 	settledThrough, err := optionalPositiveInt64(query.Get("settledThrough"))
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "settledThrough must be a positive integer", nil)
@@ -1093,9 +1085,9 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			capActivityOutput(activity.Detail, int(outputLimit))
 		}
 	}
-	if detailLimit > 0 {
+	if query.Get("omitCommandCopies") == "true" {
 		for i := range response.Activities {
-			trimSettledToolActivity(&response.Activities[i], int(detailLimit))
+			omitCommandCopies(&response.Activities[i])
 		}
 	}
 	// Excerpt verification is owned by AO, independently of provider capabilities.
@@ -1129,63 +1121,28 @@ func capActivityOutput(detail map[string]any, limit int) {
 	detail["outputBytes"] = len(output)
 }
 
-// trimSettledToolActivity cuts a finished command's copies of itself and its long
-// inputs. The command, output and prose summary stay whole: a collapsed row reads them.
-func trimSettledToolActivity(activity *ConversationActivityResponse, limit int) {
-	if activity.ActivityKind != string(domain.ActivityKindCommand) {
+// minOmittedCommand is the shortest command whose copies outweigh naming them.
+const minOmittedCommand = 64
+
+// omitCommandCopies leaves out the fields that repeat detail.command exactly and
+// names them in CommandCopies, so the client can put them back.
+func omitCommandCopies(activity *ConversationActivityResponse) {
+	command, ok := activity.Detail["command"].(string)
+	if !ok || len(command) < minOmittedCommand {
 		return
 	}
-	if activity.Status == string(domain.ActivityStatusRunning) || activity.Status == string(domain.ActivityStatusPending) {
-		return
+	if activity.Summary == command {
+		activity.Summary = ""
+		activity.CommandCopies = append(activity.CommandCopies, "summary")
 	}
-	cut := false
-	summaryCopiesCommand := activity.Summary == activity.Detail["command"] || activity.Summary == activity.Detail["rawCommand"]
-	if raw, ok := activity.Detail["rawCommand"].(string); ok && len(raw) > limit && raw == activity.Detail["command"] {
+	if activity.Detail["rawCommand"] == command {
 		delete(activity.Detail, "rawCommand")
-		cut = true
+		activity.CommandCopies = append(activity.CommandCopies, "rawCommand")
 	}
-	for key, value := range activity.Detail {
-		switch key {
-		case "command", "rawCommand", "output":
-		default:
-			activity.Detail[key] = trimLongStrings(value, limit, &cut)
-		}
+	if input, ok := activity.Detail["input"].(map[string]any); ok && input["command"] == command {
+		delete(input, "command")
+		activity.CommandCopies = append(activity.CommandCopies, "input.command")
 	}
-	if summaryCopiesCommand {
-		activity.Summary = trimLongString(activity.Summary, limit, &cut)
-	}
-	activity.DetailTruncated = cut
-}
-
-func trimLongStrings(value any, limit int, cut *bool) any {
-	switch typed := value.(type) {
-	case string:
-		return trimLongString(typed, limit, cut)
-	case []any:
-		for i, item := range typed {
-			typed[i] = trimLongStrings(item, limit, cut)
-		}
-		return typed
-	case map[string]any:
-		for key, item := range typed {
-			typed[key] = trimLongStrings(item, limit, cut)
-		}
-		return typed
-	default:
-		return value
-	}
-}
-
-func trimLongString(text string, limit int, cut *bool) string {
-	if len(text) <= limit {
-		return text
-	}
-	end := limit
-	for end > 0 && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	*cut = true
-	return text[:end]
 }
 
 // settledRowsDigest must match the renderer's settledRowsDigest: the row count, then the 64-bit

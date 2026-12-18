@@ -117,7 +117,7 @@ type Outcome = "merged" | "full read";
 const paths = {
 	remote: {
 		key: conversationQueryKey("s1", "box"),
-		query: { afterSequence: 3, limit: 30, outputLimit: 512, detailLimit: 256, settledThrough: 5, settledDigest: SETTLED_DIGEST },
+		query: { afterSequence: 3, limit: 30, outputLimit: 512, omitCommandCopies: true, settledThrough: 5, settledDigest: SETTLED_DIGEST },
 		async refresh(client: QueryClient): Promise<Outcome> {
 			await refreshRemoteConversation(client, "s1", "box");
 			return getMock.mock.calls.some((call) => call[1].params.query.afterSequence === undefined) ? "full read" : "merged";
@@ -125,7 +125,7 @@ const paths = {
 	},
 	local: {
 		key: conversationQueryKey("s1"),
-		query: { afterSequence: 3, limit: 30, outputLimit: 512, detailLimit: 256, settledThrough: 5, settledDigest: SETTLED_DIGEST },
+		query: { afterSequence: 3, limit: 30, outputLimit: 512, omitCommandCopies: true, settledThrough: 5, settledDigest: SETTLED_DIGEST },
 		async refresh(client: QueryClient): Promise<Outcome> {
 			return (await refreshLocalConversationTail(client, "s1")) ? "merged" : "full read";
 		},
@@ -229,7 +229,7 @@ describe("a remote chat whose live page changed during the tail read", () => {
 			.mockResolvedValue(livePage);
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledTimes(2);
-		expect(getMock.mock.calls[1][1].params.query).toEqual({ beforeSequence: undefined, limit: 30, outputLimit: 512, detailLimit: 256 });
+		expect(getMock.mock.calls[1][1].params.query).toEqual({ beforeSequence: undefined, limit: 30, outputLimit: 512, omitCommandCopies: true });
 		expect(client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0].items.find((item) => item.id === "r2")).toMatchObject({ text: "done" });
 	});
 });

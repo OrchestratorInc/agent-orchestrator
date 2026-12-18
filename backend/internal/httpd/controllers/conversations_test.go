@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -852,66 +853,35 @@ func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
 	}
 }
 
-// detailLimit cuts a finished command's inputs and copies and flags the row. The
-// command and output stay whole, since a collapsed row is named and filtered by them;
-// running rows and other kinds, MCP tool calls included, stay whole.
-func TestSnapshotDetailLimitTrimsSettledToolCalls(t *testing.T) {
-	script := "python3 - <<'EOF'\n" + strings.Repeat("é", 200) + "\nEOF"
-	detail, err := json.Marshal(map[string]any{
-		"command":    script,
-		"rawCommand": script,
-		"input":      map[string]any{"command": script, "description": "Rewrite the test"},
-		"exitCode":   0,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	body := conversationSnapshotBodyQuery(t, chatsvc.Snapshot{
-		SessionID: domain.SessionID("p1-1"),
-		Mode:      domain.SessionModeChat,
-		Activities: []domain.ConversationActivity{
-			{ID: "done", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: script, Detail: detail, CommandOutput: strings.Repeat("o", 300), CreatedAt: now},
-			{ID: "live", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusRunning, Summary: script, Detail: detail, CreatedAt: now},
-			{ID: "short", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: "ls", Detail: []byte(`{"command":"ls","rawCommand":"ls"}`), CreatedAt: now},
-			{ID: "thought", Kind: domain.ActivityKindReasoning, Status: domain.ActivityStatusCompleted, Summary: script, StreamedText: script, CreatedAt: now},
-			{ID: "report", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Summary: script, Detail: detail, CreatedAt: now},
-			{ID: "prose", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: "Inspect " + strings.Repeat("a", 300), Detail: []byte(`{"command":"ls"}`), CreatedAt: now},
-		},
-	}, "?detailLimit=64")
-	activities := body["activities"].([]any)
-	done := activities[0].(map[string]any)
-	doneDetail := done["detail"].(map[string]any)
-	command, _ := doneDetail["command"].(string)
-	summary, _ := done["summary"].(string)
-	input := doneDetail["input"].(map[string]any)
-	inputCommand, _ := input["command"].(string)
-	if done["detailTruncated"] != true || command != script || len(inputCommand) > 64 || !utf8.ValidString(inputCommand) || !strings.HasPrefix(script, inputCommand) ||
-		len(summary) > 64 || doneDetail["rawCommand"] != nil || input["description"] != "Rewrite the test" || doneDetail["output"] != strings.Repeat("o", 300) {
-		t.Fatalf("settled row = %#v", done)
-	}
-	for _, index := range []int{1, 2, 3, 4, 5} {
-		row := activities[index].(map[string]any)
-		if row["detailTruncated"] != nil {
-			t.Errorf("%s was cut: %#v", row["id"], row)
+// omitCommandCopies leaves out only exact repeats of the command and names them.
+func TestSnapshotOmitsCommandCopies(t *testing.T) {
+	script := "cd app && " + strings.Repeat("npm test && ", 10) + "true"
+	row := func(id, summary string, detail map[string]any) domain.ConversationActivity {
+		raw, err := json.Marshal(detail)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return domain.ConversationActivity{ID: id, Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: summary, Detail: raw, CreatedAt: time.Now().UTC()}
 	}
-	if live := activities[1].(map[string]any); live["summary"] != script || live["detail"].(map[string]any)["rawCommand"] != script {
-		t.Errorf("running row = %#v", live)
-	}
+	snapshot := chatsvc.Snapshot{SessionID: domain.SessionID("p1-1"), Mode: domain.SessionModeChat, Activities: []domain.ConversationActivity{
+		row("copies", script, map[string]any{"command": script, "rawCommand": script, "input": map[string]any{"command": script, "description": "Run the tests"}}),
+		row("differs", "Run the tests", map[string]any{"command": script, "rawCommand": "bash -lc '" + script + "'", "input": map[string]any{"command": script + " "}}),
+	}}
+	plain := conversationSnapshotBodyQuery(t, snapshot, "")["activities"].([]any)
+	lean := conversationSnapshotBodyQuery(t, snapshot, "?omitCommandCopies=true")["activities"].([]any)
 
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
-		Sessions: newFakeSessionService(), Conversations: &fakeConversationService{},
-	}, httpd.ControlDeps{}))
-	defer srv.Close()
-	resp, err := http.Get(srv.URL + "/api/v1/sessions/p1-1/conversation?detailLimit=1")
-	if err != nil {
-		t.Fatal(err)
+	copies := lean[0].(map[string]any)
+	if want := []any{"summary", "rawCommand", "input.command"}; !reflect.DeepEqual(copies["commandCopies"], want) {
+		t.Fatalf("commandCopies = %#v, want %#v", copies["commandCopies"], want)
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("detailLimit=1 status = %d, want 400", resp.StatusCode)
+	if want := map[string]any{"command": script, "input": map[string]any{"description": "Run the tests"}}; copies["summary"] != "" || !reflect.DeepEqual(copies["detail"], want) {
+		t.Fatalf("row with copies = %#v", copies)
+	}
+	if !reflect.DeepEqual(lean[1], plain[1]) {
+		t.Fatalf("row without copies changed: %#v", lean[1])
+	}
+	if whole := plain[0].(map[string]any); whole["summary"] != script || whole["commandCopies"] != nil {
+		t.Fatalf("row changed without being asked: %#v", whole)
 	}
 }
 

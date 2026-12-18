@@ -13970,25 +13970,18 @@ paths:
           type:
           - "null"
           - integer
-      - description: 'Keep at most this many bytes of each long text a finished command
-          carries beside its command and output: its inputs, and a summary that copies
-          the command. A repeated rawCommand is left out. A cut row carries detailTruncated;
-          read it again with a page that holds only that row and no detailLimit, and
-          no outputLimit too for its whole output. Omit for whole rows.'
+      - description: Leave out the activity fields that repeat detail.command exactly.
+          Each row names what it left out in commandCopies; the client puts detail.command
+          back there.
         in: query
-        name: detailLimit
+        name: omitCommandCopies
         schema:
-          description: 'Keep at most this many bytes of each long text a finished
-            command carries beside its command and output: its inputs, and a summary
-            that copies the command. A repeated rawCommand is left out. A cut row
-            carries detailTruncated; read it again with a page that holds only that
-            row and no detailLimit, and no outputLimit too for its whole output. Omit
-            for whole rows.'
-          maximum: 65536
-          minimum: 64
+          description: Leave out the activity fields that repeat detail.command exactly.
+            Each row names what it left out in commandCopies; the client puts detail.command
+            back there.
           type:
           - "null"
-          - integer
+          - boolean
       - description: 'With afterSequence: the client already holds every row after
           afterSequence up to this sequence, settled. When settledDigest matches the
           daemon''s copies of those rows, they are left out and the response echoes
@@ -30987,13 +30980,15 @@ components:
           - user_input
           - ao_action
           type: string
+        commandCopies:
+          items:
+            type: string
+          type: array
         createdAt:
           type: string
         detail:
           additionalProperties: {}
           type: object
-        detailTruncated:
-          type: boolean
         id:
           type: string
         kind:
