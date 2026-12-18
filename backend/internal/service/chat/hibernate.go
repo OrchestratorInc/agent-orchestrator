@@ -18,12 +18,10 @@ import (
 // View leases survive a missed renderer heartbeat but expire after a crash.
 const chatViewLease = 30 * time.Second
 const chatHibernateGrace = 30 * time.Second
-const excessIdleBeforeHibernate = 60 * time.Second
-const warmIdleChatLimit = 1
 
 // IdleBeforeHibernate is how long a quiet provider stays parked, prompt
 // cache and all, before idle hibernation may stop it.
-const IdleBeforeHibernate = 5 * time.Minute
+const IdleBeforeHibernate = 10 * time.Minute
 
 type wakeRun struct {
 	done    chan struct{}
@@ -340,12 +338,6 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		if provider, ok := controller.conv.(interface{ IdleTimeout() time.Duration }); ok && provider.IdleTimeout() > 0 {
 			opts.minIdle = provider.IdleTimeout()
 		}
-		if opts.minIdle > excessIdleBeforeHibernate && rec.EligibleForChatHibernation() &&
-			!rec.Activity.LastActivityAt.Add(excessIdleBeforeHibernate).After(s.now()) &&
-			rec.Activity.LastActivityAt.Add(opts.minIdle).After(s.now()) &&
-			s.exceedsWarmIdleLimit(ctx, id, rec) {
-			opts.minIdle = excessIdleBeforeHibernate
-		}
 	}
 	if !opts.eligible(s, rec) {
 		gate.unlock()
@@ -520,45 +512,6 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	s.log.Info("chat session hibernated", "session", id, "harness", fresh.Harness)
 	return true, nil
-}
-
-func (s *Service) exceedsWarmIdleLimit(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) bool {
-	type liveController struct {
-		id   domain.SessionID
-		ctrl *Controller
-	}
-	s.mu.RLock()
-	if len(s.controllers) <= warmIdleChatLimit {
-		s.mu.RUnlock()
-		return false
-	}
-	others := make([]liveController, 0, len(s.controllers)-1)
-	for otherID, otherCtrl := range s.controllers {
-		if otherID != id && otherCtrl != nil {
-			others = append(others, liveController{id: otherID, ctrl: otherCtrl})
-		}
-	}
-	s.mu.RUnlock()
-	newer := 0
-	for _, other := range others {
-		if other.ctrl.State() != ports.ChatControllerReady ||
-			!other.ctrl.Capabilities().Has(ports.ChatCapabilityResume) ||
-			s.HasChatView(other.id) {
-			continue
-		}
-		otherRec, found, err := s.sessions.GetSession(ctx, other.id)
-		if err != nil || !found || otherRec.Kind == domain.KindSubagent || !otherRec.EligibleForChatHibernation() {
-			continue
-		}
-		if otherRec.Activity.LastActivityAt.After(rec.Activity.LastActivityAt) ||
-			(otherRec.Activity.LastActivityAt.Equal(rec.Activity.LastActivityAt) && other.id > id) {
-			newer++
-			if newer >= warmIdleChatLimit {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // Explicit controller teardown (kill or interface switch) consumes the cold

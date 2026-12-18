@@ -1322,6 +1322,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				retries.add(retry);
 			});
 		};
+		sync("chatHibernation", () => apiClient.PATCH("/api/v1/settings/chat-hibernation", { body: { enabled: developerMode } }));
 		sync("limitHistory", () => apiClient.PUT("/api/v1/usage/limit-history", { body: { enabled: developerMode } }));
 		sync("devices", () => apiClient.PUT("/api/v1/devices/availability", { body: { enabled: developerMode } }));
 		return () => {

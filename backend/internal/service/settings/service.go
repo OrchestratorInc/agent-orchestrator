@@ -178,9 +178,7 @@ func New(store Store, chat ChatCapability, offering Offering, now func() time.Ti
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	s := &Service{store: store, chat: chat, offering: offering, now: now}
-	s.chatHibernation.Store(true)
-	return s
+	return &Service{store: store, chat: chat, offering: offering, now: now}
 }
 
 // Offering reports the boot-resolved offering gates.
