@@ -196,7 +196,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 								placeholder={t("bots.question.somethingElse")}
 								value={draft}
 							/>
-							<Button type="submit" variant="primary" size="icon-xs" shape="pill" aria-label={t("bots.question.send")} disabled={disabled || !draft.trim()}>
+							<Button type="submit" variant="primary" size="icon-xs" className="rounded-sm" aria-label={t("bots.question.send")} disabled={disabled || !draft.trim()}>
 								<ArrowUp aria-hidden="true" className="size-icon-xs" />
 							</Button>
 						</form>
@@ -207,21 +207,21 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
 				{questions.length > 1 || step > 0 || !question.required || question.multi ? (
 					// Where the question stands on the left; Back, Skip and the next step on the right.
-					<div className="flex items-center justify-between gap-3 px-1.5 pb-0.5 pt-2">
-						<PagerDots total={questions.length} at={step} />
+					<div className="flex items-center justify-between gap-3 pt-2">
+						<span className="pl-1.5"><PagerDots total={questions.length} at={step} /></span>
 						<div className="flex items-center gap-1.5">
 							{step > 0 ? (
-								<Button type="button" variant="secondary" size="sm" shape="pill" disabled={sending} onClick={back}>
+								<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={sending} onClick={back}>
 									{t("bots.question.back")}
 								</Button>
 							) : null}
 							{question.required ? null : (
-								<Button type="button" variant="secondary" size="sm" shape="pill" disabled={disabled} onClick={() => answer(withAnswer(undefined, undefined))}>
+								<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={disabled} onClick={() => answer(withAnswer(undefined, undefined))}>
 									{t("bots.question.skip")}
 								</Button>
 							)}
 							{question.multi ? (
-								<Button type="button" variant="primary" size="sm" shape="pill" disabled={disabled || blank(values[question.name])} loading={sending} onClick={() => answer(values)}>
+								<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || blank(values[question.name])} loading={sending} onClick={() => answer(values)}>
 									{t("bots.question.continue")}
 								</Button>
 							) : null}
@@ -439,13 +439,13 @@ export function AnsweredQuestions({ activity, harness, content, ending, open = f
 				// One card is one message: Copy takes every question in it.
 				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), open ? undefined : "Skipped")).join("\n\n") : undefined}
 				footer={stepping ? (
-					<div className="flex items-center justify-between gap-3 px-1.5 pb-0.5 pt-2">
-						<PagerDots total={shown.length} at={at} />
+					<div className="flex items-center justify-between gap-3 pt-2">
+						<span className="pl-1.5"><PagerDots total={shown.length} at={at} /></span>
 						<div className="flex items-center gap-1.5">
-							<Button type="button" variant="secondary" size="sm" shape="pill" disabled={at === 0} onClick={() => setAt(at - 1)}>
+							<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={at === 0} onClick={() => setAt(at - 1)}>
 								{t("bots.question.back")}
 							</Button>
-							<Button type="button" variant="primary" size="sm" shape="pill" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
+							<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
 								{t("bots.question.next")}
 							</Button>
 						</div>
