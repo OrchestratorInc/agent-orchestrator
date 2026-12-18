@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
@@ -4396,6 +4397,8 @@ type ConversationConfigChoiceResponse struct {
 	Description    string                `json:"description,omitempty"`
 	Group          string                `json:"group,omitempty"`
 	GroupName      string                `json:"groupName,omitempty"`
+	// UnavailableReason says why the agent refused this choice; empty when it can be picked.
+	UnavailableReason string `json:"unavailableReason,omitempty"`
 }
 
 // SetConversationConfigOptionRequest selects one provider-advertised value.
@@ -5189,11 +5192,15 @@ type UpdateSessionInterfaceRequest struct {
 	DefaultSessionMode string `json:"defaultSessionMode" enum:"chat,tui"`
 }
 
-// UpdateHarnessDefaultRequest replaces one harness's picker preference.
+// UpdateHarnessDefaultRequest changes one harness's preferences. A field left
+// out keeps its saved value; at least one is required.
 type UpdateHarnessDefaultRequest struct {
 	// DisabledModels lists the model ids (each up to 256 characters) clients
 	// should leave out of their pickers. An empty list offers every catalog model.
-	DisabledModels *[]string `json:"disabledModels" required:"true" maxItems:"20000"`
+	DisabledModels *[]string `json:"disabledModels,omitempty" maxItems:"20000"`
+	// Permissions is the mode new sessions start in when neither the session nor
+	// its project sets one; empty clears it. Claude Code only.
+	Permissions *domain.PermissionMode `json:"permissions,omitempty" enum:",default,accept-edits,auto,bypass-permissions"`
 }
 
 // UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.
@@ -5557,6 +5564,8 @@ type AgentAccountResponse struct {
 	SameLoginAs string                         `json:"sameLoginAs,omitempty"`
 	OrgID       string                         `json:"orgId,omitempty"`
 	OrgName     string                         `json:"orgName,omitempty"`
+	// Refreshing marks an old reading that a new one is about to replace: ask again soon.
+	Refreshing bool `json:"refreshing,omitempty"`
 }
 
 // AgentAccountsResponse is the body of GET /agents/accounts.
@@ -5695,6 +5704,15 @@ type SessionImportRequest struct {
 // SessionImportResponse retains an outcome for every selected history.
 type SessionImportResponse struct {
 	Results []sessionimport.Result `json:"results"`
+}
+
+// DictationStatusResponse reports local model readiness.
+type DictationStatusResponse = dictation.Status
+
+// DictationRequest changes a catalog model or cancels its installation.
+type DictationRequest struct {
+	Action string `json:"action" enum:"install,select,delete,cancel"`
+	Model  string `json:"model,omitempty"`
 }
 
 // SessionForkOptionsResponse is the body of GET /sessions/{sessionId}/fork-options.

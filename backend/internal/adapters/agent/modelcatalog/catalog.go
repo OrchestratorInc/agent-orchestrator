@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -840,11 +841,13 @@ func discoverACPOptionCatalog(
 		return base, errors.Errorf("%s ACP model discovery: %w", request.AgentID, err)
 	}
 	var models []ports.AgentModelInfo
+	var selected string
 	for _, option := range options {
 		if option.Type != ports.ChatConfigOptionSelect ||
 			(option.Category != "model" && option.ID != "model") {
 			continue
 		}
+		selected = strings.TrimSpace(option.Current.Select)
 		for _, choice := range option.Choices {
 			id := strings.TrimSpace(choice.Value)
 			if id == "" {
@@ -867,9 +870,41 @@ func discoverACPOptionCatalog(
 			})
 		}
 	}
+	// ACP advertises effort levels for the selected model only, so they stay on it.
+	var efforts []string
+	var defaultEffort string
+	for _, option := range options {
+		if option.Type != ports.ChatConfigOptionSelect ||
+			(option.Category != "thought_level" && option.ID != "effort") {
+			continue
+		}
+		for _, choice := range option.Choices {
+			level := strings.TrimSpace(choice.Value)
+			if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
+				continue
+			}
+			efforts = append(efforts, level)
+		}
+		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
+			defaultEffort = current
+		}
+		// A session advertises one effort option for the selected model; a second
+		// one would describe another model or repeat the same choices.
+		break
+	}
 	// OpenCode reports the selected model explicitly. Choice names are display
 	// labels, even when they say "Default" or end in " (default)".
 	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
+	// Only drivers that send Effort may expose levels: Docker Agent rejects any
+	// effort and Hermes drops it, and the composer auto-sends a fallback level.
+	if openCode && selected != "" && len(efforts) > 0 {
+		for index := range models {
+			if models[index].ID == selected {
+				models[index].Efforts = efforts
+				models[index].DefaultEffort = defaultEffort
+			}
+		}
+	}
 	models = normalizeModels(models, !openCode)
 	if len(models) == 0 {
 		return base, errors.Errorf("%s ACP model discovery returned no models", request.AgentID)
@@ -1042,8 +1077,8 @@ var catalogSchemaVersions = map[string]string{
 	"crush":       "path-labels-v1",
 	"kilocode":    "path-labels-v1",
 	"mimo-code":   "path-labels-v1",
-	"opencode":    "acp-model-options-v1",
-	"opencode-v2": "acp-model-options-v1",
+	"opencode":    "acp-model-options-v2",
+	"opencode-v2": "acp-model-options-v2",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the

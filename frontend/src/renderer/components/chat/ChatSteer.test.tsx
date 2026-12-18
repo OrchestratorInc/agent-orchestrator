@@ -1016,7 +1016,7 @@ describe("ChatWorkspace steering", () => {
 				}}
 			/>,
 		);
-		const carried = screen.getByText(/Rename the pairing helper/);
+		const carried = screen.getByText("Automation update");
 		const answer = screen.getByText("Writing the explainer first.");
 		expect(carried.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
@@ -1279,7 +1279,7 @@ describe("ChatWorkspace steering", () => {
 			fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
 		});
 		const echo = await screen.findByText("Then update the docs", { selector: ":not([contenteditable] *)" });
-		expect(screen.getByText(/Rename the pairing helper/).compareDocumentPosition(echo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Automation update").compareDocumentPosition(echo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it("keeps each steer's carried rows before the next row when many steers carry turns", () => {
