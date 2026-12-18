@@ -74,6 +74,8 @@ export type TaskComposerModelCatalog = {
 	selectionMode: "catalog" | "text" | "mode";
 	/** Where the catalog came from; "configured" marks a gateway that may omit efforts. */
 	source?: string;
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	customEndpoint?: boolean;
 };
 
 export type TaskComposerModelControl = {

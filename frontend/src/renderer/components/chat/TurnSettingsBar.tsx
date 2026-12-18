@@ -18,7 +18,7 @@
  */
 
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
+import { Fragment, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
@@ -163,6 +163,7 @@ export function TurnSettingsBar({
 	disabled,
 	autoSelectEffortOnOpen = false,
 	catalogSource,
+	customEndpointCatalog,
 	agentSwitch,
 	beforePicker,
 	afterPicker,
@@ -215,6 +216,8 @@ export function TurnSettingsBar({
 	autoSelectEffortOnOpen?: boolean;
 	/** Catalog provenance; configured gateways may omit model effort capabilities. */
 	catalogSource?: string;
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	customEndpointCatalog?: boolean;
 	error?: string;
 	disabled?: boolean;
 	/** Turns the model control into one picker for agent, model and effort, laid out before the permissions. */
@@ -254,13 +257,36 @@ export function TurnSettingsBar({
 		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
 		: undefined;
 	const modelLabel = rerouted ?? chosenLabel;
-	const offerEffortFallback = allowsUnverifiedEffortFallback(
+	const settingsOwnerRef = useRef<{ harness: string | undefined; model: string | undefined }>({
 		harness,
-		!modelsLoading,
-		Boolean(isConcreteModelID(settings.model ?? "") || (selected ?? fallback)),
-		Boolean(selected ?? fallback),
-		catalogSource === "configured",
+		model: settings.model,
+	});
+	const matchedListedModel = Boolean(selected ?? fallback);
+	if (
+		settingsOwnerRef.current.harness === harness ||
+		!settings.model ||
+		settings.model !== settingsOwnerRef.current.model ||
+		matchedListedModel
+	) {
+		settingsOwnerRef.current = { harness, model: settings.model };
+	}
+	const settingsBelongToOtherAgent = Boolean(
+		settings.model &&
+		settingsOwnerRef.current.harness !== undefined &&
+		settingsOwnerRef.current.harness !== harness &&
+		!matchedListedModel,
 	);
+	const switchingAgent = Boolean(agentSwitch?.pending);
+	const offerEffortFallback =
+		!switchingAgent &&
+		!settingsBelongToOtherAgent &&
+		allowsUnverifiedEffortFallback(
+			harness,
+			!modelsLoading,
+			Boolean(isConcreteModelID(settings.model ?? "") || matchedListedModel),
+			matchedListedModel,
+			Boolean(customEndpointCatalog || catalogSource === "configured"),
+		);
 	const { choices: efforts, unverified: unverifiedEfforts } = resolveEffortChoices(
 		(selected ?? fallback)?.efforts,
 		offerEffortFallback,
@@ -537,6 +563,7 @@ export function TurnSettingsBar({
 							defaultEffort={(selected ?? fallback)?.defaultEffort}
 							availability={efforts.length ? "supported" : (selected ?? fallback)?.efforts !== undefined ? "unsupported" : "unknown"}
 							unverified={unverifiedEfforts}
+							agentId={harness}
 							reroute={reroute}
 							rerouted={rerouted}
 							chosenLabel={chosenLabel}
@@ -725,6 +752,7 @@ function ModelEffortPicker({
 	defaultEffort,
 	availability,
 	unverified = false,
+	agentId,
 	reroute,
 	rerouted,
 	chosenLabel,
@@ -744,6 +772,7 @@ function ModelEffortPicker({
 	defaultEffort?: string;
 	availability: "supported" | "unsupported" | "unknown";
 	unverified?: boolean;
+	agentId?: string;
 	reroute?: ModelReroute;
 	rerouted?: string;
 	chosenLabel: string;
@@ -821,6 +850,7 @@ function ModelEffortPicker({
 								choices={effortChoices}
 								availability={availability}
 								unverified={unverified}
+								agentId={agentId}
 								defaultEffort={defaultEffort}
 								compact
 								onChange={(value) => change({ ...settings, reasoningEffort: value || undefined })}

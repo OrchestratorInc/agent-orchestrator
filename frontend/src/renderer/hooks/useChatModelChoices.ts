@@ -22,6 +22,7 @@ export function useChatModelChoices(
 	hostId?: string,
 	liveModelsLoaded = true,
 	runsOnDevice = true,
+	projectId = "",
 ) {
 	// Claude's live list is family aliases; the new-task picker's catalog carries the versions.
 	const isClaude = harness === "claude-code";
@@ -41,7 +42,7 @@ export function useChatModelChoices(
 	// live list, which reflects this account's entitlements, replaces it.
 	const showSavedCatalog = (isClaude && !ownList) || (!liveModelsLoaded && !providerModelOption);
 	const savedCatalog = useQuery({
-		...agentModelsQueryOptions(harness ?? "", "", hostId),
+		...agentModelsQueryOptions(harness ?? "", projectId, hostId),
 		enabled: Boolean(harness) && (showSavedCatalog || needCatalogSource),
 	}).data;
 	const catalogModels = useMemo(() => {
@@ -102,5 +103,10 @@ export function useChatModelChoices(
 			? { ...option, choices: option.choices.filter((choice) => offered.has(choice.value)).map(markUnavailable) }
 			: option);
 	}, [options, offeredProviderModels, providerModelOption, unavailableReasons]);
-	return { models, configOptions, catalogSource: runsOnDevice ? savedCatalog?.source : undefined };
+	return {
+		models,
+		configOptions,
+		catalogSource: runsOnDevice ? savedCatalog?.source : undefined,
+		customEndpointCatalog: runsOnDevice ? Boolean(savedCatalog?.customEndpoint || savedCatalog?.source === "configured") : false,
+	};
 }

@@ -26,8 +26,10 @@ export function TaskEffortPicker({
 	value,
 	defaultEffort,
 	availability,
+	unverified,
+	agentId,
 	footer,
-}: TaskComposerEffortControl & { defaultEffort?: string; availability: EffortAvailability; footer?: ReactNode }) {
+}: TaskComposerEffortControl & { defaultEffort?: string; availability: EffortAvailability; unverified?: boolean; agentId?: string; footer?: ReactNode }) {
 	return (
 		<EffortPicker
 			label={label}
@@ -36,6 +38,8 @@ export function TaskEffortPicker({
 			choices={options.map((option) => ({ value: option }))}
 			defaultEffort={defaultEffort}
 			availability={availability}
+			unverified={unverified}
+			agentId={agentId}
 			onChange={onChange}
 			triggerClassName="composer-chip composer-toolbar-option w-fit"
 			menuClassName={COMPOSER_MENU_WIDTH}
@@ -120,6 +124,7 @@ export function TaskModelPicker({
 			models={displayModels}
 			catalogLoaded={catalog !== undefined}
 			catalogSource={catalog?.source}
+			catalogCustomEndpoint={catalog?.customEndpoint}
 			allowCustom={allowNativeSelection ? catalog?.allowCustom : directEntry}
 			customModelEntry={allowNativeSelection ? catalog?.customModelEntry : directEntry ? "direct" : catalog?.customModelEntry === "configured" ? "configured" : "none"}
 			onCustom={acceptsCustom ? onModelChange : undefined}
@@ -175,6 +180,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 		onEffortReset: props.onEffortReset,
 		catalogLoaded: catalog !== undefined,
 		catalogSource: catalog?.source,
+		catalogCustomEndpoint: catalog?.customEndpoint,
 		agentId,
 	});
 	const problemId = useId();
