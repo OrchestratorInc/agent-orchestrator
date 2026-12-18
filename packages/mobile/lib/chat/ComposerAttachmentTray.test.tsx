@@ -19,19 +19,26 @@ vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) =>
 		React.createElement(name, props, children);
+	// Laid out where a tray tile sits over the composer.
+	const View = React.forwardRef(({ children, ...props }: { children?: React.ReactNode }, ref) => {
+		React.useImperativeHandle(ref, () => ({ measureInWindow: (done: (...rect: number[]) => void) => done(24, 760, 80, 80) }));
+		return React.createElement("View", props, children);
+	});
 	return {
+		Dimensions: { get: () => ({ width: 400, height: 860 }) },
 		Image: host("Image"),
 		Platform: { OS: "ios" },
 		Pressable: host("Pressable"),
 		ScrollView: host("ScrollView"),
 		StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 		Text: host("Text"),
-		View: host("View"),
+		View,
 	};
 });
 
 import { ComposerAttachmentTray, removeSlop } from "./ComposerAttachmentTray";
-import { iconSize, touchTarget } from "../tokens";
+import { iconSize, radius, touchTarget } from "../tokens";
+import { endPhotoLanding, expectPhotoLanding, landingPhotoKey } from "./photoLanding";
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -125,5 +132,36 @@ describe("ComposerAttachmentTray", () => {
 	it("draws nothing without attachments", async () => {
 		await act(async () => { renderer = create(<ComposerAttachmentTray items={[]} onRemove={vi.fn()} />); });
 		expect(renderer!.toJSON()).toBeNull();
+	});
+
+	describe("a photo the camera is carrying here", () => {
+		const hidden = () => renderer!.root.findAll((node) => String(node.type) === "View" && [node.props.style].flat().some((style) => style?.opacity === 0));
+		beforeEach(() => {
+			vi.stubGlobal("requestAnimationFrame", (frame: () => void) => { frame(); return 1; });
+			vi.stubGlobal("cancelAnimationFrame", () => {});
+		});
+		afterEach(() => endPhotoLanding());
+
+		it("hides its new tile until the photo lands, and says where the tile is", async () => {
+			await act(async () => { renderer = create(<ComposerAttachmentTray items={[notes]} onRemove={vi.fn()} />); });
+			const arriving = expectPhotoLanding(1000);
+			await act(async () => { renderer!.update(<ComposerAttachmentTray items={[notes, photo]} onRemove={vi.fn()} />); });
+			expect(landingPhotoKey()).toBe("photo");
+			await expect(arriving).resolves.toEqual({ x: 24, y: 760, width: 80, height: 80, corner: radius.lg });
+			expect(hidden()).toHaveLength(1);
+			await act(async () => endPhotoLanding());
+			expect(hidden()).toHaveLength(0);
+		});
+
+		it("leaves photos it already had, files and photos added with no camera waiting alone", async () => {
+			await act(async () => { renderer = create(<ComposerAttachmentTray items={[photo]} onRemove={vi.fn()} />); });
+			const arriving = expectPhotoLanding(10);
+			await act(async () => { renderer!.update(<ComposerAttachmentTray items={[photo, notes]} onRemove={vi.fn()} />); });
+			await expect(arriving).resolves.toBeNull();
+			const later = { key: "later", name: "IMG_0112.jpg", previewUri: "file:///IMG_0112.jpg" };
+			await act(async () => { renderer!.update(<ComposerAttachmentTray items={[photo, notes, later]} onRemove={vi.fn()} />); });
+			expect(landingPhotoKey()).toBeNull();
+			expect(hidden()).toHaveLength(0);
+		});
 	});
 });

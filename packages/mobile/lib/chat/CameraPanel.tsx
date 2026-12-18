@@ -1,9 +1,10 @@
 import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/community/menu";
 import { CameraView, type CameraType, type FlashMode } from "expo-camera";
+import { Image } from "expo-image";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { Easing, interpolateColor, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { Easing, interpolateColor, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
@@ -12,10 +13,11 @@ import { haptics } from "../haptics";
 import { iconSize, onCamera, press, radius, space, stateOpacity, touchTarget } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
 import { WindowOverlay } from "../WindowOverlay";
-import { EMPHASIZED_DECELERATE, PANEL_CLOSE_MS, PANEL_OPEN_MS, PANEL_SPRING, PANEL_THROW_MS, REDUCED_FADE_MS, STANDARD } from "./attachMotion";
+import { EMPHASIZED_DECELERATE, PANEL_CLOSE_MS, PANEL_OPEN_MS, PANEL_SPRING, PANEL_THROW_MS, PHOTO_FREEZE_MS, PHOTO_HANDOFF_MS, PHOTO_LAND_MS, PHOTO_LAND_SPRING, REDUCED_FADE_MS, STANDARD } from "./attachMotion";
 import { cameraMenuIcons } from "./cameraMenuIcons";
-import { cameraPanelFrame, cameraPanelRest, dragShrink, pinchedZoom, shouldDismissDrag, throwTarget, type PanelBox } from "./cameraPanelLayout";
-import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentCameraPanel, registerCameraPanelHost, subscribeCameraPanel, type CameraPanelRequest } from "./cameraPanelStore";
+import { cameraPanelFrame, cameraPanelRest, dragOffset, dragShrink, pinchedZoom, shouldDismissDrag, throwTarget, type PanelBox } from "./cameraPanelLayout";
+import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentCameraPanel, registerCameraPanelHost, subscribeCameraPanel, type CameraPanelRequest, type CapturedPhoto } from "./cameraPanelStore";
+import { endPhotoLanding, expectPhotoLanding, landingTileShown } from "./photoLanding";
 
 /** The shutter's ring and the white button inside it. */
 export const SHUTTER_SIZE = 68;
@@ -56,19 +58,27 @@ const CONTENT_OUT_MS = 120;
 const TINT_MS = 200;
 /** Where a panel opened with no card to grow from starts: a little low and faded. */
 const RISE_FROM = 48;
+/** How long a photo waits for its tile in the composer before going into the plus instead. */
+const LANDING_WAIT_MS = 700;
+/** How long the panel may wait for the tile to draw the photo before fading off it. */
+const TILE_SHOWN_WAIT_MS = 250;
+/** The shutter's blink over the preview, as the photo is taken. */
+const BLINK_IN_MS = 40;
+const BLINK_OUT_MS = 200;
+const BLINK_DEPTH = 0.6;
 
 /**
  * The app's own camera, as ChatGPT draws it: a live preview in a rounded
  * panel over the page it was opened from, with Close, the shutter and a "⋯"
  * menu (flip, flash) along its foot. One tap on the shutter takes the photo
- * and closes the panel, with no review step: the photo lands in the composer,
- * where it can be removed. A pinch zooms.
+ * with no review step: the picture freezes and flies down into its tile in the
+ * composer, where it can be removed. A pinch zooms.
  *
- * Opened from the attach menu it grows out of the menu's card, and every way
- * of closing it (Close, a tap outside, Android's back, the shutter) shrinks it
- * back into the composer's plus. It can also be dragged away in any direction:
- * it follows the finger, shrinking as it goes, and let go far or fast enough it
- * is thrown off; otherwise it springs back.
+ * Opened from the attach menu it grows out of the menu's card, and closing it
+ * (Close, a tap outside, Android's back) shrinks it back into the composer's
+ * plus. It can also be dragged down, or towards a bottom corner, to close: it
+ * follows the finger, shrinking as it goes, and let go far or fast enough it
+ * is thrown off; otherwise it springs back. It never moves up.
  */
 export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 	const insets = useSafeAreaInsets();
@@ -107,6 +117,15 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 	const scale = useSharedValue(1);
 	const closing = useSharedValue(false);
 	const armed = useSharedValue(false);
+	// The photo just taken, drawn over the camera while it flies to the composer.
+	const [still, setStill] = useState<string | null>(null);
+	const stillAlpha = useSharedValue(0);
+	const landing = useRef(false);
+	// While it flies, the camera scales with the frame rather than being cropped by it.
+	const flying = useSharedValue(false);
+	const controlsAlpha = useSharedValue(1);
+	const blink = useSharedValue(0);
+	useEffect(() => () => { if (landing.current) endPhotoLanding(); }, []);
 
 	useEffect(() => {
 		if (!grows) {
@@ -131,6 +150,22 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 		if (width !== area.width || height !== area.height) setArea({ width, height });
 	};
 
+	/** Sends the frame from wherever it is now towards `box`, from morph 0. */
+	const retarget = useCallback((box: PanelBox) => {
+		const k = morph.value;
+		const a = from.value;
+		const b = to.value;
+		from.value = {
+			x: a.x + (b.x - a.x) * k,
+			y: a.y + (b.y - a.y) * k,
+			width: a.width + (b.width - a.width) * k,
+			height: a.height + (b.height - a.height) * k,
+			corner: a.corner + (b.corner - a.corner) * k,
+		};
+		to.value = box;
+		morph.value = 0;
+	}, [from, morph, to]);
+
 	/**
 	 * Closes the panel, shrinking it into the plus (or fading it, with no plus
 	 * to go to or under reduced motion), then settles the request: the photo
@@ -146,19 +181,7 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 			if (!reduceMotion) scale.value = withTiming(0.92, { duration: REDUCED_FADE_MS });
 			return;
 		}
-		// From wherever the frame is now.
-		const k = morph.value;
-		const a = from.value;
-		const b = to.value;
-		from.value = {
-			x: a.x + (b.x - a.x) * k,
-			y: a.y + (b.y - a.y) * k,
-			width: a.width + (b.width - a.width) * k,
-			height: a.height + (b.height - a.height) * k,
-			corner: a.corner + (b.corner - a.corner) * k,
-		};
-		to.value = { ...button, corner: Math.min(button.width, button.height) / 2 };
-		morph.value = 0;
+		retarget({ ...button, corner: Math.min(button.width, button.height) / 2 });
 		fromColor.value = onCamera.backdrop;
 		toColor.value = origin!.buttonColor;
 		tint.value = 0;
@@ -167,7 +190,7 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 		morph.value = withTiming(1, { duration: PANEL_CLOSE_MS, easing: STANDARD }, done);
 		// The last of it fades into the plus, which is drawn under it.
 		alpha.value = withDelay(PANEL_CLOSE_MS * 0.7, withTiming(0, { duration: PANEL_CLOSE_MS * 0.3 }));
-	}, [alpha, closing, content, from, fromColor, ios, morph, origin, reduceMotion, scale, tint, to, toColor]);
+	}, [alpha, closing, content, fromColor, morph, origin, reduceMotion, retarget, scale, tint, toColor]);
 
 	const close = useCallback(() => void finish(() => request.resolve(null)), [finish, request]);
 
@@ -196,15 +219,64 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 		if (!ready || busy || closing.value) return;
 		setBusy(true);
 		haptics.tap();
+		blink.value = withSequence(withTiming(BLINK_DEPTH, { duration: BLINK_IN_MS }), withTiming(0, { duration: BLINK_OUT_MS }));
 		try {
 			const picture = await camera.current?.takePictureAsync({ quality: 0.82, base64: request.base64, imageType: "jpg", exif: false });
 			if (!picture) throw new Error(CAMERA_CAPTURE_FAILED);
 			const photo = { uri: picture.uri, width: picture.width, height: picture.height, mimeType: "image/jpeg", base64: picture.base64 ?? null };
-			void finish(() => request.resolve(photo));
+			void land(photo);
 		} catch {
 			void finish(() => request.reject(new Error(CAMERA_CAPTURE_FAILED)));
 		}
 	}
+
+	/**
+	 * Carries the photo to the composer: the composer is handed the photo and
+	 * adds its tile (hidden for now), and the panel flies onto that tile, the
+	 * camera scaling down with it and the photo itself fading in over it as soon
+	 * as it is drawn. Once there it fades off the tile, which by then shows the
+	 * photo. With no tile to land on it goes into the plus instead.
+	 */
+	async function land(photo: CapturedPhoto) {
+		if (closing.value) return;
+		if (reduceMotion) {
+			void finish(() => request.resolve(photo));
+			return;
+		}
+		closing.value = true;
+		controlsAlpha.value = withTiming(0, { duration: PHOTO_FREEZE_MS });
+		setStill(photo.uri);
+		landing.current = true;
+		const arriving = expectPhotoLanding(LANDING_WAIT_MS);
+		request.deliver(photo);
+		const spot = await arriving;
+		if (!spot) {
+			landing.current = false;
+			endPhotoLanding();
+			closing.value = false;
+			void finish(() => request.resolve(null));
+			return;
+		}
+		const release = () => request.resolve(null);
+		const handOff = async () => {
+			await landingTileShown(TILE_SHOWN_WAIT_MS);
+			landing.current = false;
+			endPhotoLanding();
+			alpha.value = withTiming(0, { duration: PHOTO_HANDOFF_MS }, () => scheduleOnRN(release));
+		};
+		// Scheduled by reference: a function made inside a worklet can't run on the JS thread.
+		const handOffSoon = () => void handOff();
+		const arrived = (finished?: boolean) => {
+			"worklet";
+			if (finished) scheduleOnRN(handOffSoon);
+		};
+		flying.value = true;
+		retarget(spot);
+		morph.value = ios ? withSpring(1, PHOTO_LAND_SPRING, arrived) : withTiming(1, { duration: PHOTO_LAND_MS, easing: STANDARD }, arrived);
+	}
+	const onStillShown = () => {
+		stillAlpha.value = withTiming(1, { duration: PHOTO_FREEZE_MS });
+	};
 
 	const pinch = Gesture.Pinch()
 		.runOnJS(true)
@@ -212,6 +284,7 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 		.onUpdate((event) => setZoom(pinchedZoom(Platform.OS === "ios" ? "ios" : "android", zoomAtPinchStart.current, event.scale)));
 
 	// A tick as the drag crosses the point where letting go closes, both ways.
+	// The panel follows the finger down and across, never above where it rests.
 	const tick = () => haptics.select();
 	const thrown = () => {
 		request.resolve(null);
@@ -228,8 +301,9 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 		.minDistance(space.sm)
 		.onUpdate((event) => {
 			if (closing.value) return;
-			tx.value = event.translationX;
-			ty.value = event.translationY;
+			const offset = dragOffset(event.translationX, event.translationY);
+			tx.value = offset.x;
+			ty.value = offset.y;
 			scale.value = dragShrink(event.translationX, event.translationY);
 			const past = shouldDismissDrag(event.translationX, event.translationY, 0, 0);
 			if (past !== armed.value) {
@@ -276,12 +350,21 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 		const a = from.value;
 		const b = to.value;
 		const k = morph.value;
+		const width = a.width + (b.width - a.width) * k;
+		const height = a.height + (b.height - a.height) * k;
 		return {
-			left: (a.width + (b.width - a.width) * k - frame.width) / 2,
-			top: (a.height + (b.height - a.height) * k - frame.height) / 2,
+			left: (width - frame.width) / 2,
+			top: (height - frame.height) / 2,
 			opacity: content.value,
+			// Flying to a tile, it fills the frame as the tile's picture does.
+			transform: [{ scale: flying.value ? Math.max(width / frame.width, height / frame.height) : 1 }],
 		};
 	});
+	const controlsStyle = useAnimatedStyle(() => ({ opacity: controlsAlpha.value }));
+	const blinkStyle = useAnimatedStyle(() => ({ opacity: blink.value }));
+
+	// The still fills the frame as it shrinks, so the photo itself goes into the tile.
+	const stillStyle = useAnimatedStyle(() => ({ opacity: stillAlpha.value * content.value }));
 
 	// The front camera has no flash to set.
 	const actions: MenuAction[] = [
@@ -323,13 +406,16 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 								zoom={zoom}
 								selectedLens={facing === "back" ? lens : undefined}
 								onCameraReady={onCameraReady}
+								// Android's own shutter whitens the whole window; the panel blinks instead.
+								animateShutter={false}
 								// Once running, a mount error is iOS resetting media services, and
 								// the camera restarts itself.
 								onMountError={() => { if (!started.current) void finish(() => request.reject(new Error(CAMERA_UNAVAILABLE))); }}
 							/>
 						</View>
 					</GestureDetector>
-					<View style={styles.controls} pointerEvents="box-none">
+					<Animated.View style={[styles.blink, blinkStyle]} pointerEvents="none" />
+					<Animated.View style={[styles.controls, controlsStyle]} pointerEvents="box-none">
 						<Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="camera-panel-close">
 							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
 						</Pressable>
@@ -350,8 +436,13 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 								<AppSymbol name="moreHorizontal" size={iconSize.lg} color={onCamera.controlMark} />
 							</View>
 						</MenuView>
-					</View>
+					</Animated.View>
 				</Animated.View>
+				{still ? (
+					<Animated.View style={[StyleSheet.absoluteFill, stillStyle]} pointerEvents="none" testID="camera-panel-still">
+						<Image source={{ uri: still }} contentFit="cover" style={StyleSheet.absoluteFill} onDisplay={onStillShown} accessibilityIgnoresInvertColors />
+					</Animated.View>
+				) : null}
 			</Animated.View>
 		</View>
 	);
@@ -387,6 +478,7 @@ const styles = StyleSheet.create({
 		backgroundColor: onCamera.control,
 	},
 	pressed: { opacity: stateOpacity.pressed },
+	blink: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: onCamera.backdrop },
 	shutterRing: {
 		width: SHUTTER_SIZE,
 		height: SHUTTER_SIZE,

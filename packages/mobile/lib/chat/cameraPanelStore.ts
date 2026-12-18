@@ -37,8 +37,14 @@ export type CameraPanelRequest = {
 	base64: boolean;
 	/** Null when the camera was opened from anywhere but the attach menu. */
 	origin: CameraOrigin | null;
+	/** Settles the request and closes the panel. */
 	resolve(photo: CapturedPhoto | null): void;
 	reject(error: Error): void;
+	/**
+	 * Hands the photo to the composer while the panel stays up, so the panel
+	 * can carry it to the tile it becomes. A later resolve only closes.
+	 */
+	deliver(photo: CapturedPhoto): void;
 };
 
 let current: CameraPanelRequest | null = null;
@@ -59,18 +65,30 @@ function emit() {
 export function openCameraPanel({ base64 }: { base64: boolean }): Promise<CapturedPhoto | null> {
 	current?.resolve(null);
 	return new Promise((resolve, reject) => {
-		const settle = (finish: () => void) => {
+		let settled = false;
+		const answer = (finish: () => void) => {
+			if (settled) return;
+			settled = true;
+			finish();
+		};
+		const close = () => {
 			if (current !== request) return;
 			current = null;
 			emit();
-			finish();
 		};
 		const request: CameraPanelRequest = {
 			id: nextId++,
 			base64,
 			origin: handedOrigin,
-			resolve: (photo) => settle(() => resolve(photo)),
-			reject: (error) => settle(() => reject(error)),
+			resolve: (photo) => {
+				close();
+				answer(() => resolve(photo));
+			},
+			reject: (error) => {
+				close();
+				answer(() => reject(error));
+			},
+			deliver: (photo) => answer(() => resolve(photo)),
 		};
 		handedOrigin = null;
 		current = request;
