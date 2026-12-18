@@ -1960,6 +1960,50 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 		t.Fatalf("turn set effort %q, want the agent's own left in place", effort)
 	}
 
+	// Once the user replaces the restored effort, picking the rejected value
+	// again is their new choice and is applied (the agent now offers it).
+	effortAfterTurn := func(agent *fakeAgent, conv ports.ChatConversation, effort string) string {
+		t.Helper()
+		settings := ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: effort}
+		if err := conv.(*conversation).applyTurnSettings(context.Background(), settings); err != nil {
+			t.Fatalf("turn with effort %q: %v", effort, err)
+		}
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		return agent.options["effort"]
+	}
+	agent.mu.Lock()
+	agent.rejectOptionID = ""
+	agent.mu.Unlock()
+	c := conv.(*conversation)
+	c.mu.Lock()
+	c.configOptions = append(c.configOptions, ports.ChatConfigOption{
+		ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "high"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
+	})
+	c.mu.Unlock()
+	if _, err := c.SetConfigOption(context.Background(), "effort", ports.ChatConfigOptionValue{Select: "low"}); err != nil {
+		t.Fatalf("pick effort low: %v", err)
+	}
+	if got := effortAfterTurn(agent, conv, "medium"); got != "medium" {
+		t.Fatalf("after an effort pick, a turn choosing medium set effort %q, want medium", got)
+	}
+	repicked := &fakeAgent{rejectOptionID: "effort"}
+	conv2, err := resume(repicked)
+	if err != nil {
+		t.Fatalf("Resume with a rejected effort: %v", err)
+	}
+	defer conv2.Close()
+	repicked.mu.Lock()
+	repicked.rejectOptionID = ""
+	repicked.mu.Unlock()
+	for _, want := range []string{"low", "medium"} {
+		if got := effortAfterTurn(repicked, conv2, want); got != want {
+			t.Fatalf("a turn choosing %s set effort %q", want, got)
+		}
+	}
+
 	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {
 		t.Fatalf("Resume with a rejected model: err = %v, want ErrChatResumeFailed", err)
 	}
