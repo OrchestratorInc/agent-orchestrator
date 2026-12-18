@@ -19,18 +19,21 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// An Orchestrator V2 orchestrator never edits files: edit-kind tool calls are
-// refused even when the permission policy would grant them automatically.
+// An Orchestrator V2 orchestrator never edits files: edit-kind tool calls and
+// shell commands that could write are refused even when the permission policy
+// would grant them automatically.
 func TestACPDriverRefusesFileEditsWhenLaunchedWithoutThem(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		noFileEdits bool
 		kind        acpsdk.ToolKind
+		command     string
 		want        acpsdk.PermissionOptionId
 	}{
-		{"edit refused", true, acpsdk.ToolKindEdit, "reject-once"},
-		{"shell still runs", true, acpsdk.ToolKindExecute, "allow-once"},
-		{"workers keep edits", false, acpsdk.ToolKindEdit, "allow-once"},
+		{"edit refused", true, acpsdk.ToolKindEdit, "", "reject-once"},
+		{"ao still runs", true, acpsdk.ToolKindExecute, "ao session list", "allow-once"},
+		{"code-writing shell refused", true, acpsdk.ToolKindExecute, "echo x > main.go", "reject-once"},
+		{"workers keep edits", false, acpsdk.ToolKindEdit, "", "allow-once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := &fakeAgent{promptNoPermission: true}
@@ -52,7 +55,7 @@ func TestACPDriverRefusesFileEditsWhenLaunchedWithoutThem(t *testing.T) {
 			}
 			defer opened.Close()
 			response, err := opened.(*conversation).RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
-				ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(tc.kind)},
+				ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(tc.kind), RawInput: map[string]any{"command": tc.command}},
 				Options: []acpsdk.PermissionOption{
 					{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
 					{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
@@ -144,23 +147,42 @@ func TestACPNoFileEditsAskFirstOptions(t *testing.T) {
 	}
 }
 
-// With the provider asking first, AO keeps the user's bypass for everything but
-// edits, even without a binding permission policy.
+// With the provider asking first, AO keeps the user's bypass for tools that
+// cannot change files, runs only shell commands an orchestrator may run, and
+// refuses edits, deletes and moves outside the artifacts folder.
 func TestACPNoFileEditsKeepsBypassForOtherTools(t *testing.T) {
-	conv := &conversation{noFileEdits: true, permissionMode: ports.PermissionModeBypassPermissions}
+	artifacts := "/nonexistent-ao/artifacts/ao-1"
+	conv := &conversation{noFileEdits: true, permissionMode: ports.PermissionModeBypassPermissions, writableDir: artifacts}
 	options := []acpsdk.PermissionOption{
 		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
 		{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
 	}
-	for kind, want := range map[acpsdk.ToolKind]acpsdk.PermissionOptionId{
-		acpsdk.ToolKindExecute: "allow-once",
-		acpsdk.ToolKindEdit:    "reject-once",
+	for _, tc := range []struct {
+		name  string
+		kind  acpsdk.ToolKind
+		input any
+		want  acpsdk.PermissionOptionId
+	}{
+		{"read", acpsdk.ToolKindRead, map[string]any{"file_path": "/repo/main.go"}, "allow-once"},
+		{"fetch", acpsdk.ToolKindFetch, nil, "allow-once"},
+		{"ao command", acpsdk.ToolKindExecute, map[string]any{"command": "ao session list"}, "allow-once"},
+		{"read-only git", acpsdk.ToolKindExecute, map[string]any{"command": "git status && gh pr view 4"}, "allow-once"},
+		{"argv command", acpsdk.ToolKindExecute, map[string]any{"command": []any{"git", "log", "-1"}}, "allow-once"},
+		{"artifact write", acpsdk.ToolKindExecute, map[string]any{"command": "echo hi > " + artifacts + "/a.md"}, "allow-once"},
+		{"code write", acpsdk.ToolKindExecute, map[string]any{"command": "echo hi > /repo/main.go"}, "reject-once"},
+		{"commit", acpsdk.ToolKindExecute, map[string]any{"command": "git commit -am wip"}, "reject-once"},
+		{"pr merge", acpsdk.ToolKindExecute, map[string]any{"command": "gh pr merge 4"}, "reject-once"},
+		{"unreadable command", acpsdk.ToolKindExecute, nil, "reject-once"},
+		{"edit", acpsdk.ToolKindEdit, map[string]any{"file_path": "/repo/main.go"}, "reject-once"},
+		{"delete", acpsdk.ToolKindDelete, map[string]any{"path": "/repo/main.go"}, "reject-once"},
+		{"move", acpsdk.ToolKindMove, map[string]any{"path": "/repo/main.go"}, "reject-once"},
+		{"artifact edit", acpsdk.ToolKindEdit, map[string]any{"file_path": artifacts + "/a.md"}, "allow-once"},
 	} {
 		response, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
-			ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(kind)}, Options: options,
+			ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(tc.kind), RawInput: tc.input}, Options: options,
 		})
-		if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != want {
-			t.Fatalf("%s: response = %#v, %v, want %s", kind, response, err, want)
+		if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
+			t.Fatalf("%s: response = %#v, %v, want %s", tc.name, response, err, tc.want)
 		}
 	}
 }

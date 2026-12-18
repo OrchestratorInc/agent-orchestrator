@@ -669,6 +669,16 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if permissionsFixed {
 		cfg.Permissions = fixedPermissions
 	}
+	// A V2 orchestrator and its subagents coordinate workers; the code and its
+	// edits are theirs. They write only their artifacts and run only ao and
+	// read-only shell commands.
+	writesOnlyArtifacts, err := s.orchestratorWritesOnlyArtifacts(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if writesOnlyArtifacts {
+		cfg.NoFileEdits = true
+	}
 	if target := cfg.AwakeReconnectTarget; target != nil {
 		s.mu.Lock()
 		candidate, exists := s.awakeInterrupted[owner]
@@ -1120,7 +1130,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 				// The provider it would reconnect to is gone; the next start launches
 				// one. Close what the stopped provider left open first.
 				s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID)
-				return nil, ports.ErrChatHostNotRunning
+				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 			}
 		}
 	}
@@ -3583,6 +3593,49 @@ func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartCon
 		return "", false, nil
 	}
 	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
+}
+
+// orchestratorWritesOnlyArtifacts reports an Orchestrator V2 orchestrator's own
+// chat, or a subagent working for one, which may not edit files outside its
+// artifacts folder. A subagent whose parents cannot be read does not start.
+func (s *Service) orchestratorWritesOnlyArtifacts(ctx context.Context, cfg StartConfig) (bool, error) {
+	if conversationOwner(cfg).Kind != domain.ConversationOwnerSession || s.orchestratorsBypass == nil ||
+		(cfg.Kind != domain.KindOrchestrator && cfg.Kind != domain.KindSubagent) {
+		return false, nil
+	}
+	v2, err := s.orchestratorsBypass(ctx)
+	if err != nil {
+		return false, errors.Errorf("read orchestrator mode for edit access: %w", err)
+	}
+	if !v2 {
+		return false, nil
+	}
+	switch cfg.Kind {
+	case domain.KindOrchestrator:
+		return true, nil
+	case domain.KindSubagent:
+	default:
+		return false, nil
+	}
+	if s.sessions == nil {
+		return false, nil
+	}
+	id, seen := cfg.SessionID, map[domain.SessionID]bool{}
+	for !seen[id] {
+		seen[id] = true
+		record, ok, err := s.sessions.GetSession(ctx, id)
+		if err != nil {
+			return false, errors.Errorf("read session %s for its edit access: %w", id, err)
+		}
+		if !ok {
+			return false, nil
+		}
+		if record.Kind != domain.KindSubagent || record.ParentSessionID == "" {
+			return record.Kind == domain.KindOrchestrator, nil
+		}
+		id = record.ParentSessionID
+	}
+	return false, nil
 }
 
 // sessionPermissionsFixed reports whether the controller's session is a V2

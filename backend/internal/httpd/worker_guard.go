@@ -30,6 +30,21 @@ var orchestratorOnlyRoutes = map[string]string{
 	"POST /api/v1/projects/{id}/orchestrator/ensure-chat":              "starting the orchestrator chat",
 }
 
+// projectAdminRoutes add, remove, move or re-wire projects and their repos. In
+// Orchestrator V2 the user does that in the app; no agent session does.
+var projectAdminRoutes = map[string]string{
+	"POST /api/v1/projects":                      "ao project add",
+	"POST /api/v1/projects/clone":                "cloning a project",
+	"POST /api/v1/projects/clone/prepare":        "cloning a project",
+	"POST /api/v1/projects/clone/prepare/stream": "cloning a project",
+	"POST /api/v1/projects/initialize":           "creating a project",
+	"DELETE /api/v1/projects/{id}":               "ao project rm",
+	"POST /api/v1/projects/{id}/move":            "moving a project",
+	"POST /api/v1/projects/{id}/repos":           "ao project repo add",
+	"PATCH /api/v1/projects/{id}/repos/{name}":   "changing a project repo",
+	"DELETE /api/v1/projects/{id}/repos/{name}":  "ao project repo rm",
+}
+
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:
 // only the orchestrator starts workers. A worker still starts its own subagents, and a
 // standalone session, in a project with no orchestrator, keeps every command.
@@ -44,12 +59,22 @@ type workerGuard struct {
 func (g *workerGuard) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := caller.From(r.Context())
-		if id == "" || g.mode == nil || g.orchestratedWorker == nil || r.Method != http.MethodPost {
+		if id == "" || g.mode == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
 		rctx := chi.NewRouteContext()
 		if !g.routes.Match(rctx, r.Method, routePath(r)) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if command, admin := projectAdminRoutes[r.Method+" "+rctx.RoutePattern()]; admin &&
+			g.mode(r.Context()).WithDefault() == domain.OrchestratorModeV2 {
+			envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "PROJECT_ADMIN_USER_ONLY",
+				command+" is not available to agents in Orchestrator V2. Ask the user to change projects and repos in the app.", nil)
+			return
+		}
+		if g.orchestratedWorker == nil || r.Method != http.MethodPost {
 			next.ServeHTTP(w, r)
 			return
 		}
