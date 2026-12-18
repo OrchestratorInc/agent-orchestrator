@@ -2632,7 +2632,7 @@ export function CloudSessionChatSurface({
 	const heldSequence = (sessionId: string) => queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud?.orgId ?? "", sessionId])?.at(-1)?.sequence ?? 0;
 	// Read before the refused request, so a later attempt started while it was on its way still counts as a restart.
 	const markTurnEnded = (sessionId: string, turnId: string, held: number) =>
-		setEndedTurns((current) => ({ ...current, [sessionId]: { ...current[sessionId], [turnId]: held } }));
+		setEndedTurns((current) => ({ ...current, [sessionId]: { ...current[sessionId], [turnId]: Math.max(held, current[sessionId]?.[turnId] ?? 0) } }));
 	const send = useMutation({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
