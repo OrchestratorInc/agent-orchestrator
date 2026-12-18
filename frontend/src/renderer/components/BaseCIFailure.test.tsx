@@ -38,6 +38,18 @@ describe("BaseCIBanner", () => {
 		expect(await screen.findByRole("button", { name: "Orchestrator asked" })).toBeDisabled();
 	});
 
+	it("opens the session fixing it on the held session's host", async () => {
+		const user = userEvent.setup();
+		const open = vi.fn();
+		const openSessionFor = vi.fn(() => open);
+		const fixed = { ...held("w1", 11), hostId: "remote-1", baseFailure: { ...failure, pr: 11, fixPr: 20, fixUrl: "https://github.com/o/r/pull/20", fixSession: "w9" } };
+		render(wrap(<BaseCIBanner openSessionFor={openSessionFor} sessions={[fixed]} workspaces={workspaces} />));
+		expect(screen.getByRole("link", { name: "Fix #20" })).toHaveAttribute("href", "https://github.com/o/r/pull/20");
+		await user.click(screen.getByRole("button", { name: "w9" }));
+		expect(openSessionFor).toHaveBeenCalledWith("w9", "remote-1");
+		expect(open).toHaveBeenCalled();
+	});
+
 	it("shows nothing when no base check fails", () => {
 		const { container } = render(wrap(<BaseCIBanner sessions={[{ ...held("w1", 11), baseFailure: undefined }]} workspaces={workspaces} />));
 		expect(container).toBeEmptyDOMElement();

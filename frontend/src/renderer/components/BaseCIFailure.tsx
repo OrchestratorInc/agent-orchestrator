@@ -17,12 +17,15 @@ async function send(hostId: string | undefined, sessionId: string, message: stri
 	if (error) throw apiErrorException(error, fallback);
 }
 
+/** Opens a session by id on its host (the held session's), when it is on this board. */
+type OpenSessionFor = (sessionId: string, sessionHost?: string) => (() => void) | undefined;
+
 const linkClass = "underline-offset-2 hover:text-foreground hover:underline";
 
 /** The failing run and the PR fixing it, as links: "Failing run · Fix #12 (mer-4)". */
-function FailureLinks({ failure, openSessionFor }: { failure: BaseCIFailure; openSessionFor?: (sessionId: string) => (() => void) | undefined }) {
+function FailureLinks({ failure, host, openSessionFor }: { failure: BaseCIFailure; host?: string; openSessionFor?: OpenSessionFor }) {
 	const { t } = useTranslation();
-	const openFix = failure.fixSession ? openSessionFor?.(failure.fixSession) : undefined;
+	const openFix = failure.fixSession ? openSessionFor?.(failure.fixSession, host) : undefined;
 	return (
 		<>
 			{failure.url ? (
@@ -61,7 +64,7 @@ function FailureLinks({ failure, openSessionFor }: { failure: BaseCIFailure; ope
  */
 export function BaseCIBanner({ hostId, openSessionFor, sessions, workspaces }: {
 	hostId?: string;
-	openSessionFor?: (sessionId: string) => (() => void) | undefined;
+	openSessionFor?: OpenSessionFor;
 	sessions: WorkspaceSession[];
 	workspaces: WorkspaceSummary[];
 }) {
@@ -79,7 +82,7 @@ export function BaseCIBanner({ hostId, openSessionFor, sessions, workspaces }: {
 function BaseCIBannerRow({ group, hostId, openSessionFor, workspaces }: {
 	group: BaseFailureGroup;
 	hostId?: string;
-	openSessionFor?: (sessionId: string) => (() => void) | undefined;
+	openSessionFor?: OpenSessionFor;
 	workspaces: WorkspaceSummary[];
 }) {
 	const { t } = useTranslation();
@@ -101,7 +104,7 @@ function BaseCIBannerRow({ group, hostId, openSessionFor, workspaces }: {
 			<AlertTriangle className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
 			<span className="min-w-0 flex-1">
 				{t("board.baseCI.holds", { check: failure.check, branch: failure.branch, count: sessions.length })}
-				<FailureLinks failure={failure} openSessionFor={openSessionFor} />
+				<FailureLinks failure={failure} host={sessions[0].hostId ?? hostId} openSessionFor={openSessionFor} />
 				{ask.error ? <span className="text-destructive">{" · "}{ask.error.message}</span> : null}
 			</span>
 			{orchestrator ? (
@@ -145,7 +148,7 @@ export function WakeAgentAnyway({ hostId, session }: { hostId?: string; session:
 }
 
 /** The graph's node for a failing base check, above the sessions it holds. */
-export function BaseCIFailureNode({ node, openSessionFor }: { node: WorkspaceSession; openSessionFor?: (sessionId: string) => (() => void) | undefined }) {
+export function BaseCIFailureNode({ node, openSessionFor }: { node: WorkspaceSession; openSessionFor?: OpenSessionFor }) {
 	const { t } = useTranslation();
 	const failure = node.baseFailure!;
 	return (
@@ -157,7 +160,7 @@ export function BaseCIFailureNode({ node, openSessionFor }: { node: WorkspaceSes
 			<div className="mt-1 truncate text-label font-semibold text-foreground" title={failure.check}>{failure.check}</div>
 			<div className="mt-1 min-w-0 truncate text-caption text-muted-foreground">
 				{failure.branch}
-				<FailureLinks failure={failure} openSessionFor={openSessionFor} />
+				<FailureLinks failure={failure} host={node.hostId} openSessionFor={openSessionFor} />
 			</div>
 		</div>
 	);
