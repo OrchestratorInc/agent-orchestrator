@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -205,8 +206,15 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 			"source_path", "sourcePath", "destination_path", "destinationPath",
 			"target_path", "targetPath", "source", "destination",
 		}
-		if pointerValue(call.Kind) == acpsdk.ToolKindMove {
+		switch pointerValue(call.Kind) {
+		case acpsdk.ToolKindMove:
 			keys = append(keys, "from", "to", "target")
+		case "":
+			for _, key := range []string{"from", "to", "target"} {
+				if path, ok := input[key].(string); ok && filepath.IsAbs(path) {
+					paths = append(paths, path)
+				}
+			}
 		}
 		for _, key := range keys {
 			if path, ok := input[key].(string); ok {

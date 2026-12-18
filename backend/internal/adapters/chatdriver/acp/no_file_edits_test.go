@@ -406,6 +406,11 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 			want: "reject-once",
 		},
 		{
+			name: "unstored absolute move path without kind refused",
+			req:  acpsdk.ToolCallUpdate{ToolCallId: "raced-move", RawInput: map[string]any{"from": filepath.Join(dir, "a.html"), "to": outside}},
+			want: "reject-once",
+		},
+		{
 			name: "explicit execute still allowed in bypass",
 			req:  acpsdk.ToolCallUpdate{ToolCallId: "explicit-exec", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
 			want: "allow-once",
@@ -443,6 +448,10 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 		{
 			name: "opaque call without kind or paths parks for approval instead of bypassing",
 			req:  acpsdk.ToolCallUpdate{ToolCallId: "raced-unknown"},
+		},
+		{
+			name: "relative target value without kind parks for approval",
+			req:  acpsdk.ToolCallUpdate{ToolCallId: "non-edit-target", RawInput: map[string]any{"to": "agent-orchestrator-1", "target": "staging"}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
