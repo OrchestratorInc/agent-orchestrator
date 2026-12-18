@@ -156,6 +156,14 @@ func (c *conversation) SetConfigOption(
 		c.unofferedModel = ""
 		c.mu.Unlock()
 	}
+	if id == "effort" || option.Category == "thought_level" {
+		// The agent took an effort pick, which the service now saves, so a
+		// rejected saved effort no longer needs leaving out. Other picks, such as
+		// the OpenCode mode restored right after resume, keep it left out.
+		c.mu.Lock()
+		c.rejectedEffort = ""
+		c.mu.Unlock()
+	}
 	// ACP marks the response's configOptions required and defines it as the full
 	// rebuilt catalog, but some agents accept the change and answer without it.
 	// Replacing wholesale on that emptied the catalog and made the entire
