@@ -1725,6 +1725,15 @@ function ChatWorkspaceContent({
 			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
+			// Typing instead of choosing is not an answer to a bot's open question: the question
+			// is cancelled, so the agent stops waiting on it and reads the message.
+			if (questionInChat && onResolveInput) {
+				try {
+					await onResolveInput(questionInChat.id, "cancel");
+				} catch {
+					// The message still goes; a question that could not be cancelled stays as it was.
+				}
+			}
 			try {
 				// A refused send throws past the count.
 				sent = resetContext
