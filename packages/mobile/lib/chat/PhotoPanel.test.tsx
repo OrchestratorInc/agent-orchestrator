@@ -96,7 +96,7 @@ vi.mock("./photoLibrary", () => ({ recentPhotos: fixtures.recentPhotos, readLibr
 
 import { AttachPanelHost } from "./AttachPanelHost";
 import { currentAttachPanel, handPanelOrigin, openPhotoPanel, type PanelOrigin } from "./attachPanelStore";
-import { claimPhotoLanding, landingPhotoKey, photoTileShown, reportPhotoLanding } from "./photoLanding";
+import { claimPhotoLanding, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding } from "./photoLanding";
 import { PHOTO_READ_FAILED } from "./PhotoPanel";
 
 const library = (count: number, from = 0) => Array.from({ length: count }, (_, index) => ({
@@ -204,11 +204,14 @@ describe("PhotoPanel", () => {
 		// The chosen photo fills the panel while it is carried to the composer.
 		const still = renderer!.root.find((node) => node.props.testID === "attach-panel-still").findByType("Image" as never);
 		expect(still.props.source).toEqual({ uri: "ph://asset-0" });
+		act(() => { still.props.onDisplay(); });
 		act(() => { claimPhotoLanding("photo-1"); });
 		photoTileShown("photo-1");
 		await act(async () => { reportPhotoLanding("photo-1", { x: 24, y: 760, width: 80, height: 80, corner: 16 }); });
 		await settled();
 		expect(landingPhotoKey()).toBeNull();
+		await act(async () => { photoTileRevealed("photo-1"); });
+		await settled();
 		expect(shown()).toBe(false);
 		expect(measureButton).not.toHaveBeenCalled();
 	});

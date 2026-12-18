@@ -1,3 +1,4 @@
+import type { SharedValue } from "react-native-reanimated";
 import type { WindowRect } from "./attachPanelStore";
 
 /** Where a photo lands: its tile in a composer's tray, and the tile's corner. */
@@ -11,6 +12,10 @@ type Landing = {
 	/** Tiles whose picture is on screen, so the panel leaves no empty tile behind. */
 	shown: Set<string>;
 	onShown: (() => void) | null;
+	/** Kept up to date by the claiming tray while the tile moves. */
+	follow: SharedValue<PhotoLandingSpot | null> | null;
+	/** The photo is on the tile, for the tile to draw its own picture under it. */
+	arrived: boolean;
 };
 
 let landing: Landing | null = null;
@@ -27,11 +32,17 @@ function emit() {
  * tile, and reports where it is. The wait ends with null when no tile turns up
  * in time (the composer turned the photo down) or the tile can't be placed.
  * The tile stays hidden until endPhotoLanding, as the photo reaches it.
+ *
+ * The composer can still be settling around the new tile when it is first
+ * placed, so with `follow` the tray also writes where the tile is into it,
+ * each frame until the landing ends, for the photo to fly to. The tile waits
+ * to draw its picture until arrivePhotoLanding, so drawing a whole photo can't
+ * hold the screen up while the photo is still moving.
  */
-export function expectPhotoLanding(timeoutMs: number): Promise<PhotoLandingSpot | null> {
+export function expectPhotoLanding(timeoutMs: number, follow: SharedValue<PhotoLandingSpot | null> | null = null): Promise<PhotoLandingSpot | null> {
 	endPhotoLanding();
 	return new Promise((resolve) => {
-		const entry: Landing = { key: null, arrive: null, shown: new Set(), onShown: null };
+		const entry: Landing = { key: null, arrive: null, shown: new Set(), onShown: null, follow, arrived: false };
 		const timer = setTimeout(() => {
 			if (!entry.arrive) return;
 			entry.arrive = null;
@@ -106,6 +117,47 @@ export function endPhotoLanding() {
 	ended.arrive?.(null);
 	ended.onShown?.();
 	emit();
+}
+
+const revealing = new Map<string, () => void>();
+
+/**
+ * Waits until the tray shows the tile `key` again after its landing ended,
+ * or `timeoutMs` at most, so the photo flown onto it leaves only once the tile
+ * is there under it. Call before endPhotoLanding.
+ */
+export function landingTileRevealed(key: string, timeoutMs: number): Promise<void> {
+	return new Promise((resolve) => {
+		const timer = setTimeout(done, timeoutMs);
+		function done() {
+			clearTimeout(timer);
+			if (revealing.get(key) === done) revealing.delete(key);
+			resolve();
+		}
+		revealing.set(key, done);
+	});
+}
+
+/** The tray has drawn a landed tile again. */
+export function photoTileRevealed(key: string) {
+	revealing.get(key)?.();
+}
+
+/** The photo is still on its tile: the tile can draw its picture now. */
+export function arrivePhotoLanding() {
+	if (!landing || landing.arrived) return;
+	landing.arrived = true;
+	emit();
+}
+
+/** Whether the photo being landed has reached its tile. */
+export function landingPhotoArrived(): boolean {
+	return landing?.arrived ?? false;
+}
+
+/** Where the claiming tray writes the tile's place as it moves, if anywhere. */
+export function landingFollow(): SharedValue<PhotoLandingSpot | null> | null {
+	return landing?.key ? landing.follow : null;
 }
 
 /** The tile being landed on, which its tray keeps hidden until the photo arrives. */

@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { BackHandler, Platform, StyleSheet, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import Animated, { Easing, interpolateColor, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
@@ -8,10 +8,11 @@ import { scheduleOnRN } from "react-native-worklets";
 import { haptics } from "../haptics";
 import { onCamera, space } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
-import { EMPHASIZED_DECELERATE, PANEL_CLOSE_MS, PANEL_OPEN_MS, PANEL_SPRING, PANEL_THROW_MS, PHOTO_FREEZE_MS, PHOTO_HANDOFF_MS, PHOTO_LAND_MS, PHOTO_LAND_SPRING, REDUCED_FADE_MS, STANDARD } from "./attachMotion";
+import { EMPHASIZED_DECELERATE, PANEL_CLOSE_MS, PANEL_OPEN_MS, PANEL_SPRING, PANEL_THROW_MS, PHOTO_DRAWN_WAIT_MS, PHOTO_FREEZE_MS, PHOTO_HANDOFF_MS, PHOTO_LAND_MS, REDUCED_FADE_MS, STANDARD } from "./attachMotion";
 import type { AttachPanelRequest, CapturedPhoto } from "./attachPanelStore";
 import { cameraPanelFrame, cameraPanelRest, dragOffset, dragShrink, shouldDismissDrag, throwTarget, type PanelBox } from "./cameraPanelLayout";
-import { endPhotoLanding, expectPhotoLanding, landingTileShown } from "./photoLanding";
+import { photoFlight, type PhotoFlight } from "./photoFlight";
+import { arrivePhotoLanding, endPhotoLanding, expectPhotoLanding, landingPhotoKey, landingTileRevealed, landingTileShown, type PhotoLandingSpot } from "./photoLanding";
 
 /** How the panel's fill and contents lead and trail its frame. */
 const CONTENT_IN_DELAY_MS = 60;
@@ -22,8 +23,34 @@ const TINT_MS = 200;
 const RISE_FROM = 48;
 /** How long a photo waits for its tile in the composer before going into the plus instead. */
 const LANDING_WAIT_MS = 700;
-/** How long the panel may wait for the tile to draw the photo before fading off it. */
-const TILE_SHOWN_WAIT_MS = 250;
+/** How long the photo may sit on its tile, waiting for the tile to draw it, before fading off. */
+const TILE_SHOWN_WAIT_MS = 800;
+/** How long the photo may wait for its tile to be drawn again before fading off it. */
+const TILE_REVEAL_WAIT_MS = 200;
+/** A flight that goes nowhere: the photo where the panel is. */
+const STAY: PhotoFlight = { x: 0, y: 0, scale: 1, cropX: 0, cropY: 0, corner: 0, imageScale: 1 };
+const NO_BOX: PanelBox = { x: 0, y: 0, width: 0, height: 0, corner: 0 };
+
+type PhotoSize = { width: number; height: number };
+/** Where a photo sits in a box it covers, centred: past the box on its long side. */
+type PictureFrame = { left: number; top: number; width: number; height: number };
+
+function coverFrame(box: PanelBox, photo: PhotoSize): PictureFrame {
+	const k = Math.max(box.width / photo.width, box.height / photo.height);
+	const width = photo.width * k;
+	const height = photo.height * k;
+	return { left: (box.width - width) / 2, top: (box.height - height) / 2, width, height };
+}
+
+function boxAt(a: PanelBox, b: PanelBox, k: number): PanelBox {
+	return {
+		x: a.x + (b.x - a.x) * k,
+		y: a.y + (b.y - a.y) * k,
+		width: a.width + (b.width - a.width) * k,
+		height: a.height + (b.height - a.height) * k,
+		corner: Math.max(0, a.corner + (b.corner - a.corner) * k),
+	};
+}
 
 /**
  * The motion the attach panels (the camera, the recent photos) share, as
@@ -71,13 +98,23 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 	// starts following from there rather than jumping; and whether it did.
 	const dragBase = useSharedValue({ x: 0, y: 0 });
 	const dragScrolled = useSharedValue(false);
-	// The photo being handed over, drawn over the panel while it flies to the composer.
-	const [still, setStill] = useState<string | null>(null);
+	// The photo being handed over, drawn over the panel in the panel's box, and
+	// flown from there to the composer.
+	const [still, setStill] = useState<{ uri: string; box: PanelBox; picture: PictureFrame | null } | null>(null);
+	const stillBox = useRef<PanelBox | null>(null);
+	const stillSize = useRef<PhotoSize | null>(null);
 	const stillAlpha = useSharedValue(0);
+	const drawn = useSharedValue(false);
+	const drawnWaiters = useRef<(() => void)[]>([]);
+	// Where the photo flies from and to (the tile, kept up to date by its tray
+	// as the composer settles), what it is, and how far along it is.
+	const flightFrom = useSharedValue<PanelBox>(NO_BOX);
+	const flightTo = useSharedValue<PhotoLandingSpot | null>(null);
+	const flightPhoto = useSharedValue<PhotoSize | null>(null);
+	const fly = useSharedValue(0);
+	const flightAlpha = useSharedValue(1);
 	const held = useRef(false);
 	const landing = useRef(false);
-	// While it flies, the content scales with the frame rather than being cropped by it.
-	const flying = useSharedValue(false);
 	const controlsAlpha = useSharedValue(1);
 	useEffect(() => () => { if (landing.current) endPhotoLanding(); }, []);
 
@@ -106,16 +143,7 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 
 	/** Sends the frame from wherever it is now towards `box`, from morph 0. */
 	const retarget = useCallback((box: PanelBox) => {
-		const k = morph.value;
-		const a = from.value;
-		const b = to.value;
-		from.value = {
-			x: a.x + (b.x - a.x) * k,
-			y: a.y + (b.y - a.y) * k,
-			width: a.width + (b.width - a.width) * k,
-			height: a.height + (b.height - a.height) * k,
-			corner: a.corner + (b.corner - a.corner) * k,
-		};
+		from.value = boxAt(from.value, to.value, morph.value);
 		to.value = box;
 		morph.value = 0;
 	}, [from, morph, to]);
@@ -158,16 +186,33 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 	/**
 	 * Freezes the panel on a photo about to be handed over: the controls fade
 	 * and the photo fades in over the panel once drawn. Nothing else answers
-	 * from then on. False when the panel is already closing.
+	 * from then on. False when the panel is already closing. With its `size`
+	 * the photo can be cropped to its tile's shape the way the tile crops it.
 	 */
-	const hold = useCallback((uri: string) => {
+	const hold = useCallback((uri: string, size?: PhotoSize) => {
 		if (closing.value) return false;
 		closing.value = true;
 		held.current = true;
 		controlsAlpha.value = withTiming(0, { duration: PHOTO_FREEZE_MS });
-		setStill(uri);
+		const box = boxAt(from.value, to.value, morph.value);
+		const known = size && size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : null;
+		stillBox.current = box;
+		stillSize.current = known;
+		setStill({ uri, box, picture: known ? coverFrame(box, known) : null });
 		return true;
-	}, [closing, controlsAlpha]);
+	}, [closing, controlsAlpha, from, morph, to]);
+
+	/** Waits until the photo being handed over is drawn, or `timeoutMs` at most. */
+	const stillDrawn = useCallback((timeoutMs: number) => new Promise<void>((resolve) => {
+		if (drawn.value) return resolve();
+		const timer = setTimeout(done, timeoutMs);
+		function done() {
+			clearTimeout(timer);
+			drawnWaiters.current = drawnWaiters.current.filter((waiter) => waiter !== done);
+			resolve();
+		}
+		drawnWaiters.current.push(done);
+	}), [drawn]);
 
 	/** After a hold that came to nothing (the photo couldn't be read): closes, settling as given. */
 	const letGo = useCallback((settle: () => void) => {
@@ -178,48 +223,70 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 
 	/**
 	 * Carries the photo to the composer: the composer is handed the photo and
-	 * adds its tile (hidden for now), and the panel flies onto that tile, its
-	 * content scaling down with it and the photo itself fading in over it as
-	 * soon as it is drawn. Once there it fades off the tile, which by then shows
-	 * the photo. With no tile to land on it goes into the plus instead.
+	 * adds its tile (hidden for now). Once the photo is drawn over the panel and
+	 * the tile has a place, the panel goes and the photo alone flies onto the
+	 * tile, shrinking and cropping to its shape. It moves by transforms only, so
+	 * no frame lays the page out again. Once the tile is drawn under it, it fades
+	 * off. With no tile to land on it goes into the plus instead.
 	 */
 	const land = useCallback(async (photo: CapturedPhoto) => {
-		if (!held.current && !hold(photo.uri)) return;
+		if (!held.current && !hold(photo.uri, photo)) return;
 		if (reduceMotion) {
 			letGo(() => request.resolve(photo));
 			return;
 		}
 		landing.current = true;
-		const arriving = expectPhotoLanding(LANDING_WAIT_MS);
+		const arriving = expectPhotoLanding(LANDING_WAIT_MS, flightTo);
 		request.deliver(photo);
-		const spot = await arriving;
-		if (!spot) {
-			landing.current = false;
-			endPhotoLanding();
-			letGo(() => request.resolve(null));
-			return;
-		}
 		const release = () => request.resolve(null);
-		const handOff = async () => {
-			await landingTileShown(TILE_SHOWN_WAIT_MS);
+		const giveUp = () => {
 			landing.current = false;
 			endPhotoLanding();
-			alpha.value = withTiming(0, { duration: PHOTO_HANDOFF_MS }, () => scheduleOnRN(release));
+			letGo(release);
 		};
-		// Scheduled by reference: a function made inside a worklet can't run on the JS thread.
-		const handOffSoon = () => void handOff();
-		const arrived = (finished?: boolean) => {
-			"worklet";
-			if (finished) scheduleOnRN(handOffSoon);
-		};
-		flying.value = true;
-		retarget(spot);
-		morph.value = ios ? withSpring(1, PHOTO_LAND_SPRING, arrived) : withTiming(1, { duration: PHOTO_LAND_MS, easing: STANDARD }, arrived);
-	}, [alpha, flying, hold, ios, letGo, morph, reduceMotion, request, retarget]);
+		try {
+			// A photo just taken can take a moment to decode: it flies once drawn, not as a blank.
+			const [spot] = await Promise.all([arriving, stillDrawn(PHOTO_DRAWN_WAIT_MS)]);
+			const box = stillBox.current;
+			if (!spot || !box) return giveUp();
+			const key = landingPhotoKey();
+			const handOff = async () => {
+				try {
+					arrivePhotoLanding();
+					await landingTileShown(TILE_SHOWN_WAIT_MS);
+					const revealed = key ? landingTileRevealed(key, TILE_REVEAL_WAIT_MS) : Promise.resolve();
+					landing.current = false;
+					endPhotoLanding();
+					await revealed;
+				} finally {
+					flightAlpha.value = withTiming(0, { duration: PHOTO_HANDOFF_MS }, () => scheduleOnRN(release));
+				}
+			};
+			// Scheduled by reference: a function made inside a worklet can't run on the JS thread.
+			const handOffSoon = () => void handOff();
+			const arrived = (finished?: boolean) => {
+				"worklet";
+				if (finished) scheduleOnRN(handOffSoon);
+			};
+			flightFrom.value = box;
+			flightPhoto.value = stillSize.current;
+			if (!flightTo.value) flightTo.value = spot;
+			// The photo covers the panel exactly, so the panel can go from under it.
+			stillAlpha.value = 1;
+			alpha.value = 0;
+			fly.value = withTiming(1, { duration: PHOTO_LAND_MS, easing: STANDARD }, arrived);
+		} catch {
+			// Never leave the photo frozen over the page.
+			giveUp();
+		}
+	}, [alpha, flightAlpha, flightFrom, flightPhoto, flightTo, fly, hold, letGo, reduceMotion, request, stillAlpha, stillDrawn]);
 
 	const onStillShown = useCallback(() => {
+		if (drawn.value) return;
+		drawn.value = true;
 		stillAlpha.value = withTiming(1, { duration: PHOTO_FREEZE_MS });
-	}, [stillAlpha]);
+		for (const waiter of drawnWaiters.current) waiter();
+	}, [drawn, stillAlpha]);
 
 	// A tick as the drag crosses the point where letting go closes, both ways.
 	// The panel follows the finger down and across, never above where it rests.
@@ -311,13 +378,53 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 			left: (width - frame.width) / 2,
 			top: (height - frame.height) / 2,
 			opacity: content.value,
-			// Flying to a tile, it fills the frame as the tile's picture does.
-			transform: [{ scale: flying.value ? Math.max(width / frame.width, height / frame.height) : 1 }],
 		};
 	});
 	const controlsStyle = useAnimatedStyle(() => ({ opacity: controlsAlpha.value }));
-	// The still fills the frame as it shrinks, so the photo itself goes into the tile.
-	const stillStyle = useAnimatedStyle(() => ({ opacity: stillAlpha.value * content.value }));
+	// The photo over the panel follows the panel's own drag until it flies off
+	// to the tile. Only transforms, opacity and corners change on the way.
+	const stillStyle = useAnimatedStyle(() => {
+		const k = fly.value;
+		const f = flightTo.value ? photoFlight(flightFrom.value, flightTo.value, flightPhoto.value) : STAY;
+		return {
+			opacity: stillAlpha.value * content.value * flightAlpha.value,
+			transform: [
+				{ translateX: tx.value + (f.x - tx.value) * k },
+				{ translateY: ty.value + (f.y - ty.value) * k },
+				{ scale: scale.value + (f.scale - scale.value) * k },
+			],
+		};
+	});
+	// Two clips slid apart crop the photo to the tile's shape: the outer one
+	// moves its top-left edges in and the inner one, moved back twice as far,
+	// its bottom-right edges, so all four corners stay round. (The flight crops
+	// one axis only; cropping both at once would square two corners.)
+	const corner = still?.box.corner ?? 0;
+	const outerClipStyle = useAnimatedStyle(() => {
+		const k = fly.value;
+		const f = flightTo.value ? photoFlight(flightFrom.value, flightTo.value, flightPhoto.value) : STAY;
+		return {
+			borderRadius: corner + (f.corner - corner) * k,
+			transform: [{ translateX: f.cropX * k }, { translateY: f.cropY * k }],
+		};
+	});
+	const innerClipStyle = useAnimatedStyle(() => {
+		const k = fly.value;
+		const f = flightTo.value ? photoFlight(flightFrom.value, flightTo.value, flightPhoto.value) : STAY;
+		return {
+			borderRadius: corner + (f.corner - corner) * k,
+			// Until the photo is drawn, a dark box stands in for it.
+			backgroundColor: drawn.value ? "transparent" : onCamera.backdrop,
+			transform: [{ translateX: -2 * f.cropX * k }, { translateY: -2 * f.cropY * k }],
+		};
+	});
+	const pictureStyle = useAnimatedStyle(() => {
+		const k = fly.value;
+		const f = flightTo.value ? photoFlight(flightFrom.value, flightTo.value, flightPhoto.value) : STAY;
+		return {
+			transform: [{ translateX: f.cropX * k }, { translateY: f.cropY * k }, { scale: 1 + (f.imageScale - 1) * k }],
+		};
+	});
 
 	return {
 		frame,
@@ -336,18 +443,40 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 		controlsStyle,
 		still,
 		stillStyle,
+		outerClipStyle,
+		innerClipStyle,
+		pictureStyle,
 		onStillShown,
 	};
 }
 
 export type AttachPanel = ReturnType<typeof useAttachPanel>;
 
-/** The photo being handed over, over everything else in the panel. */
-export function PanelStill({ panel }: { panel: AttachPanel }) {
+/**
+ * The photo being handed over: over the panel, in the panel's box, and flown
+ * from there into its tile. Render it after the panel, not inside it.
+ * `children` are drawn over the photo while it waits.
+ */
+export function PanelStill({ panel, children }: { panel: AttachPanel; children?: ReactNode }) {
 	if (!panel.still) return null;
+	const { box } = panel.still;
 	return (
-		<Animated.View style={[StyleSheet.absoluteFill, panel.stillStyle]} pointerEvents="none" testID="attach-panel-still">
-			<Image source={{ uri: panel.still }} contentFit="cover" style={StyleSheet.absoluteFill} onDisplay={panel.onStillShown} accessibilityIgnoresInvertColors />
+		<Animated.View style={[styles.still, { left: box.x, top: box.y, width: box.width, height: box.height }, panel.stillStyle]} pointerEvents="none" testID="attach-panel-still">
+			<Animated.View style={[styles.clip, panel.outerClipStyle]}>
+				<Animated.View style={[styles.clip, panel.innerClipStyle]}>
+					{/* The whole photo, past the box on its long side, so shrinking it
+					    to the tile's crop shows what the tile's own picture shows. */}
+					<Animated.View style={[panel.still.picture ? { position: "absolute", ...panel.still.picture } : StyleSheet.absoluteFill, panel.pictureStyle]}>
+						<Image source={{ uri: panel.still.uri }} contentFit="cover" style={StyleSheet.absoluteFill} onDisplay={panel.onStillShown} accessibilityIgnoresInvertColors />
+					</Animated.View>
+				</Animated.View>
+			</Animated.View>
+			{children}
 		</Animated.View>
 	);
 }
+
+const styles = StyleSheet.create({
+	still: { position: "absolute" },
+	clip: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, overflow: "hidden", borderCurve: "continuous" },
+});
