@@ -486,6 +486,10 @@ html[data-modal-handoff] .dialog-overlay,
 	width: min(var(--size-command-palette), calc(100vw - var(--space-8)));
 }
 
+@utility min-w-menu-trigger {
+	min-width: max(11rem, var(--radix-dropdown-menu-trigger-width));
+}
+
 @utility max-h-command-palette-list {
 	max-height: min(var(--size-command-palette-list-max), var(--size-command-palette-list-vh));
 }

@@ -1046,7 +1046,7 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByRole("menuitem", { name: "Version history" })).not.toBeInTheDocument();
 	});
 
-	it("shows the open artifact full screen, keeping the same viewer, until Escape", async () => {
+	it("opens the artifact in a modal, keeping the same viewer, until Escape", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		const viewer = screen.getByTestId("artifact-view");
@@ -1056,8 +1056,8 @@ describe("SessionArtifactsView", () => {
 		const overlay = screen.getByRole("dialog", { name: "notes.md" });
 		expect(overlay.parentElement).toBe(document.body);
 		expect(within(overlay).getByTestId("artifact-view")).toBe(viewer);
-		expect(overlay).toHaveFocus();
-		expect(within(overlay).getByRole("button", { name: "Return to panel" })).toBeInTheDocument();
+		expect(overlay.contains(document.activeElement)).toBe(true);
+		expect(within(overlay).getByRole("button", { name: "Close" })).toBeInTheDocument();
 
 		await userEvent.keyboard("{Escape}");
 
@@ -1229,27 +1229,35 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
 	});
 
-	it("covers the whole app window without taking the window itself full screen", async () => {
+	it("opens in a dismissible modal without taking the window full screen and closes when clicking outside", async () => {
 		const action = vi.spyOn(aoBridge.menu, "action").mockResolvedValue(undefined);
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
+		const viewer = screen.getByTestId("artifact-view");
 
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
 
-		expect(screen.getByRole("dialog", { name: "notes.md" })).toHaveClass("fixed", "inset-0");
-		await userEvent.click(screen.getByRole("button", { name: "Return to panel" }));
+		const dialog = screen.getByRole("dialog", { name: "notes.md" });
+		expect(dialog).not.toHaveClass("inset-0");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		fireEvent.pointerDown(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!);
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(screen.getByTestId("artifact-view")).toBe(viewer);
 		expect(action).not.toHaveBeenCalled();
 		action.mockRestore();
 	});
 
-	it("leaves full screen when going back to the list", async () => {
+	it("hides the back button inside the modal and shows it again when returned to the panel", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
 
-		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Back to artifacts" }));
+		const dialog = screen.getByRole("dialog", { name: "notes.md" });
+		expect(within(dialog).queryByRole("button", { name: "Back to artifacts" })).not.toBeInTheDocument();
 
+		await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
 		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 

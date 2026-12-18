@@ -3,7 +3,7 @@ import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
+import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
@@ -47,6 +47,8 @@ import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { ArtifactHistoryMenu, ArtifactVersionPreview } from "./ArtifactHistory";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { Button } from "./ui/button";
+import { CloseButton } from "./ui/close-button";
+import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { BrowserIcon } from "./icons";
@@ -350,21 +352,8 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 	));
 }
 
-// Full screen covers the whole app window; Markdown keeps its shared reading layout.
-const FULLSCREEN_FRAME_CLASS =
-	"fixed inset-0 z-overlay flex flex-col bg-background outline-none";
-// The window's macOS traffic lights sit over the overlay's header unless the
-// window itself is full screen.
-const FULLSCREEN_MAC_HEADER_CLASS =
-	"min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) pr-[calc(var(--size-center-panel-inset-mac)+var(--gap-topbar-control))] [html[data-native-fullscreen]_&]:min-h-9 [html[data-native-fullscreen]_&]:pl-1 [html[data-native-fullscreen]_&]:pr-1";
-const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
+const VIEWER_FRAME_CLASS = "flex h-full min-h-0 flex-1 flex-col outline-none";
 
-/**
- * The open artifact's viewer, in the inspector or full screen. It renders
- * into one node that moves between its inspector slot and a window overlay,
- * so an edit in progress survives the switch. Escape leaves full screen, also
- * from inside a framed page, whose keys main reports.
- */
 function ArtifactViewerFrame({
 	children,
 	fullscreen,
@@ -376,19 +365,29 @@ function ArtifactViewerFrame({
 	children: ReactNode;
 	fullscreen: boolean;
 	label: string;
-	/** Told whether the viewer is under the pointer or holds focus, also inside a framed page. */
 	onEngagedChange?: (engaged: boolean) => void;
 	onExitFullscreen: () => void;
-	/** Keys pressed with focus in the viewer, which stays the same node in and out of full screen. */
 	onKeyDown?: (event: KeyboardEvent) => void;
 }) {
 	const [frame] = useState(() => {
 		const element = document.createElement("div");
 		element.tabIndex = -1;
+		element.className = VIEWER_FRAME_CLASS;
 		return element;
 	});
 	const slotRef = useRef<HTMLDivElement>(null);
+	const modalSlotRef = useRef<HTMLDivElement | null>(null);
 	const switchedRef = useRef(false);
+	const setModalSlot = useCallback((node: HTMLDivElement | null) => {
+		modalSlotRef.current = node;
+		if (node) {
+			moveElement(node, frame);
+			commitArtifactFramesInside(frame);
+		} else if (slotRef.current) {
+			moveElement(slotRef.current, frame);
+			commitArtifactFramesInside(frame);
+		}
+	}, [frame]);
 	useLayoutEffect(() => () => {
 		parkArtifactFramesInside(frame);
 		frame.remove();
@@ -407,7 +406,6 @@ function ArtifactViewerFrame({
 			// A DOM without :hover support starts unhovered.
 		}
 		let reported: boolean | undefined;
-		// A framed page that takes focus leaves the iframe as this document's activeElement.
 		const update = () => {
 			const engaged = hovered || frame.contains(document.activeElement);
 			if (engaged === reported) return;
@@ -416,7 +414,6 @@ function ArtifactViewerFrame({
 		};
 		const enter = () => { hovered = true; update(); };
 		const leave = () => { hovered = false; update(); };
-		// Focus settles after focusout and window blur, so read it a tick later.
 		const later = () => window.setTimeout(update, 0);
 		frame.addEventListener("pointerenter", enter);
 		frame.addEventListener("pointerleave", leave);
@@ -434,40 +431,45 @@ function ArtifactViewerFrame({
 		};
 	}, [frame, onEngagedChange]);
 	useLayoutEffect(() => {
-		frame.className = fullscreen ? FULLSCREEN_FRAME_CLASS : INLINE_FRAME_CLASS;
 		if (fullscreen) {
-			// A dialog role also hides the native Browser view and gives the
-			// overlay solid surfaces in a translucent window.
-			frame.setAttribute("role", "dialog");
-			frame.setAttribute("aria-modal", "true");
-			frame.setAttribute("aria-label", label);
-			frame.dataset.state = "open";
-			moveElement(document.body, frame);
-		} else {
-			for (const name of ["role", "aria-modal", "aria-label", "data-state"]) frame.removeAttribute(name);
-			if (slotRef.current) moveElement(slotRef.current, frame);
+			if (modalSlotRef.current) {
+				moveElement(modalSlotRef.current, frame);
+				commitArtifactFramesInside(frame);
+			}
+		} else if (slotRef.current) {
+			moveElement(slotRef.current, frame);
+			commitArtifactFramesInside(frame);
 		}
-		commitArtifactFramesInside(frame);
-		// Moving the node drops focus; after a switch it lands on the frame.
 		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
 		switchedRef.current = true;
-	}, [frame, fullscreen, label]);
-	useEffect(() => {
-		if (!fullscreen) return;
-		// Escape from a menu or dialog opened over the artifact is theirs.
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented || !frame.contains(event.target as Node)) return;
-			event.preventDefault();
-			onExitFullscreen();
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [frame, fullscreen, onExitFullscreen]);
+	}, [frame, fullscreen]);
 	useArtifactFrameEscape(fullscreen, () => frame, onExitFullscreen);
 	return (
-		<div className="h-full min-h-0" ref={slotRef} role="tabpanel">
-			{createPortal(children, frame)}
-		</div>
+		<>
+			<div className="h-full min-h-0" ref={slotRef} role="tabpanel">
+				{createPortal(children, frame)}
+			</div>
+			<Dialog open={fullscreen} onOpenChange={(open) => { if (!open) onExitFullscreen(); }}>
+				{fullscreen ? (
+					<DialogContent
+						aria-describedby={undefined}
+						onCloseAutoFocus={(event) => {
+							event.preventDefault();
+							frame.focus({ preventScroll: true });
+						}}
+						onOpenAutoFocus={(event) => {
+							event.preventDefault();
+							frame.focus({ preventScroll: true });
+						}}
+						showCloseButton={false}
+						size="artifact"
+					>
+						<DialogTitle className="sr-only">{label}</DialogTitle>
+						<div className="flex min-h-0 flex-1 flex-col" ref={setModalSlot} />
+					</DialogContent>
+				) : null}
+			</Dialog>
+		</>
 	);
 }
 
@@ -1093,10 +1095,6 @@ export function SessionArtifactsView({
 	// Only the cards in view and near it are built; the list itself scrolls.
 	const grid = useVirtualGridRows(listedArtifacts.length);
 	if (selected) {
-		const fullscreenLabel = t(fullscreen ? "common.returnToPanel" : "common.maximize");
-		const FullscreenIcon = fullscreen ? Minimize2 : Maximize2;
-		// The page also opens in the session's Browser, the same target as
-		// `ao preview` on its path; full screen is left first since it covers it.
 		const browserUrl = openInBrowser && !cloud && previewVersion === null ? selected.previewUrl : undefined;
 		// Comments: a published Markdown or HTML file, for whoever sees its Publish button (its owner).
 		const shareOwner = !editingFile && !session.cloud?.shared && (!session.cloud || cloudOwner);
@@ -1110,16 +1108,18 @@ export function SessionArtifactsView({
 		return (
 			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
 				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
-				<div className={cn("flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1", fullscreen && isMacPlatform() && FULLSCREEN_MAC_HEADER_CLASS)}>
-					<Button
-						aria-label={t("artifacts.back")}
-						onClick={() => setSelectedPath(null)}
-						size="icon-sm"
-						type="button"
-						variant="ghost"
-					>
-						<ChevronLeft aria-hidden="true" className="size-icon-sm" />
-					</Button>
+				<div className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1">
+					{fullscreen ? null : (
+						<Button
+							aria-label={t("artifacts.back")}
+							onClick={() => setSelectedPath(null)}
+							size="icon-sm"
+							type="button"
+							variant="ghost"
+						>
+							<ChevronLeft aria-hidden="true" className="size-icon-sm" />
+						</Button>
+					)}
 					<ArtifactActionsMenu artifact={selected} viewingHistoricalVersion={previewVersion !== null} downloadUrl={listed?.rawUrl} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
 						<ArtifactViewMenuItems
 							fileActions={fileMenuActions}
@@ -1177,21 +1177,33 @@ export function SessionArtifactsView({
 							// Not published: comments wait here, for this session's agent, until sent.
 							<LocalArtifactCommentsButton queueKey={artifactCommentsKey(session.id, selected.path, hostId)} />
 						) : null}
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									aria-label={fullscreenLabel}
-									aria-pressed={fullscreen}
-									onClick={() => { if (cloud) pinned.refresh(); setFullscreen((current) => !current); }}
-									size="icon-sm"
-									type="button"
-									variant="quiet"
-								>
-									<FullscreenIcon aria-hidden="true" className="size-icon-sm" />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent side="bottom">{fullscreenLabel}</TooltipContent>
-						</Tooltip>
+						{fullscreen ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<CloseButton
+										aria-label={t("common.close")}
+										onClick={exitFullscreen}
+										size="icon-sm"
+									/>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">{t("common.close")}</TooltipContent>
+							</Tooltip>
+						) : (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										aria-label={t("common.maximize")}
+										onClick={() => { if (cloud) pinned.refresh(); setFullscreen(true); }}
+										size="icon-sm"
+										type="button"
+										variant="quiet"
+									>
+										<Maximize2 aria-hidden="true" className="size-icon-sm" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">{t("common.maximize")}</TooltipContent>
+							</Tooltip>
+						)}
 					</div>
 				</div>
 				<div className="relative min-h-0 flex-1" ref={setContent}>
