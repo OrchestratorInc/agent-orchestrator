@@ -7,6 +7,7 @@ import {
 	agentAccountsQueryKeyFor,
 	agentAccountProviderHarness,
 	agentAccountProviderNames,
+	describeAccountProblem,
 	fetchAgentAccounts,
 	useAgentAccountActions,
 	useAgentAccounts,
@@ -15,6 +16,7 @@ import {
 } from "../../hooks/useAgentAccounts";
 import { useNow } from "../../hooks/useNow";
 import { formatCountdown, formatPlanName, groupAccounts, usedPercent } from "../../lib/usage-limits";
+import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { Badge } from "../ui/badge";
@@ -150,13 +152,13 @@ function QuickAccountRow({ account, peers, harness, now }: {
 	harness: string;
 	now: Date;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const windows = account.limits?.windows ?? [];
 	const plan = formatPlanName(account.plan);
-	const problem = account.problem?.trim();
-	const issue = account.signedIn
-		? problem || (windows.length === 0 ? t("usage.limits.noWindows") : null)
-		: t("usage.limits.signedOut");
+	const problem = describeAccountProblem(account, t);
+	const issue = problem?.text ?? (account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("usage.limits.signedOut"));
+	const fetchedAt = account.limits?.fetchedAt;
+	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
 
 	return (
 		<div className="flex flex-col gap-1.5 px-1.5 py-1.5" data-usage-account={account.id}>
@@ -169,8 +171,11 @@ function QuickAccountRow({ account, peers, harness, now }: {
 				<div className="flex flex-col gap-1.5 ps-6">
 					{windows.map((window) => <QuickWindowRow harness={harness} key={window.id} now={now} window={window} />)}
 				</div>
-			) : issue ? (
-				<p className="ps-6 text-caption text-muted-foreground">{issue}</p>
+			) : null}
+			{issue ? (
+				<p className="ps-6 text-caption text-muted-foreground">{staleFrom ? `${issue} · ${staleFrom}` : issue}</p>
+			) : windows.length === 0 ? (
+				<p className="ps-6 text-caption text-muted-foreground">{t("usage.limits.noWindows")}</p>
 			) : null}
 		</div>
 	);

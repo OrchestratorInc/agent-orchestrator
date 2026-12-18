@@ -57,7 +57,8 @@ export function formatPlanName(plan: string | null | undefined): string | null {
 	const value = plan?.trim();
 	if (!value) return null;
 	const known: Record<string, string> = { free: "Free", plus: "Plus", pro: "Pro", max: "Max", team: "Team", business: "Business", enterprise: "Enterprise" };
-	return known[value.toLowerCase()] ?? value;
+	const key = value.toLowerCase();
+	return Object.hasOwn(known, key) ? known[key] : value;
 }
 
 export type LimitPace = {
