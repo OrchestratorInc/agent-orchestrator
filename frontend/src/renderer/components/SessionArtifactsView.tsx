@@ -393,6 +393,7 @@ function ArtifactViewerFrame({
 	const slotRef = useRef<HTMLDivElement>(null);
 	const modalSlotRef = useRef<HTMLDivElement | null>(null);
 	const switchedRef = useRef(false);
+	const suppressRadixEscapeRef = useRef(false);
 	const setModalSlot = useCallback((node: HTMLDivElement | null) => {
 		modalSlotRef.current = node;
 		if (node) {
@@ -474,7 +475,18 @@ function ArtifactViewerFrame({
 			<div className="h-full min-h-0" ref={slotRef} role="tabpanel">
 				{createPortal(children, frame)}
 			</div>
-			<Dialog modal={false} open={fullscreen} onOpenChange={(open) => { if (!open) onExitFullscreen(); }}>
+			<Dialog
+				modal={false}
+				open={fullscreen}
+				onOpenChange={(open) => {
+					if (open) return;
+					if (suppressRadixEscapeRef.current) {
+						suppressRadixEscapeRef.current = false;
+						return;
+					}
+					onExitFullscreen();
+				}}
+			>
 				{fullscreen ? (
 					<DialogContent
 						aria-describedby={undefined}
@@ -483,8 +495,8 @@ function ArtifactViewerFrame({
 							event.preventDefault();
 							frame.focus({ preventScroll: true });
 						}}
-						onEscapeKeyDown={(event) => {
-							event.preventDefault();
+						onEscapeKeyDown={() => {
+							suppressRadixEscapeRef.current = true;
 						}}
 						onFocusOutside={(event) => {
 							event.preventDefault();
