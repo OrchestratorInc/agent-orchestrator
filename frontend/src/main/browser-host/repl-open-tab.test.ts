@@ -211,7 +211,7 @@ describe("browser_run openTab", () => {
 
 	it("paints only the parked target and cleans up after success or missing frames", async () => {
 		const selected = test.last();
-		const calls: string[] = [];
+		const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
 		const capture = vi.fn(async () => "image");
 		engine.state.script = async (provider) => {
 			const pending = provider.createBackgroundTarget!(FAST);
@@ -220,8 +220,8 @@ describe("browser_run openTab", () => {
 			let frames = true;
 			Object.assign(parked.debugger, {
 				on: bus.on.bind(bus), removeListener: bus.removeListener.bind(bus),
-				sendCommand: async (method: string) => {
-					calls.push(method);
+				sendCommand: async (method: string, params?: Record<string, unknown>) => {
+					calls.push({ method, params });
 					if (frames && method === "Page.startScreencast")
 						bus.emit("message", {}, "Page.screencastFrame", { sessionId: 1 });
 				},
@@ -243,8 +243,9 @@ describe("browser_run openTab", () => {
 		expect(running.error).toBeUndefined();
 		expect(running.value).toBeDefined();
 		expect(capture).toHaveBeenCalledTimes(1);
-		expect(calls.filter(method => method === "Page.stopScreencast")).toHaveLength(2);
-		expect(calls.includes("Emulation.setFocusEmulationEnabled")).toBe(false);
+		expect(calls.filter(c => c.method === "Page.startScreencast").every(c => c.params?.everyNthFrame === 1)).toBe(true);
+		expect(calls.filter(c => c.method === "Page.stopScreencast")).toHaveLength(2);
+		expect(calls.some(c => c.method === "Emulation.setFocusEmulationEnabled")).toBe(false);
 		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" });
 	});
 

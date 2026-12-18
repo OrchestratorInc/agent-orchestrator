@@ -161,6 +161,7 @@ import { createReplSessionManager } from "./browser-host/repl-sessions";
 import { wireJavaScriptDialogs } from "./browser-host/js-dialogs";
 import { watchPersonInput } from "./browser-host/person-input";
 import {
+  DESKTOP_FIT_MIN_PANEL_WIDTH,
   initAgentTabZoom,
   markUserZoomOverride,
   reconcileTabZoom,
@@ -1424,7 +1425,10 @@ export function createBrowserViewHost(
   // Starts the keepalive screencast on a parked agent tab. Best effort: it
   // needs agent-browser's debugger attachment, and a page that refuses it
   // only loses fresh screenshots (the capturePage fallback remains).
-  const startKeepalive = (entry: BrowserEntry): void => {
+  const startKeepalive = (
+    entry: BrowserEntry,
+    screencastParams: Record<string, unknown> = AGENT_KEEPALIVE_SCREENCAST,
+  ): void => {
     if (entry.stopKeepalive) return;
     const debug = entry.view.webContents.debugger;
     if (!debug?.isAttached()) return;
@@ -1440,7 +1444,7 @@ export function createBrowserViewHost(
       if (debug.isAttached()) void debug.sendCommand("Page.stopScreencast").catch(() => undefined);
     };
     entry.stopKeepalive = stop;
-    void debug.sendCommand("Page.startScreencast", AGENT_KEEPALIVE_SCREENCAST).catch(stop);
+    void debug.sendCommand("Page.startScreencast", screencastParams).catch(stop);
   };
 
   // Stops what keeps the agent's tab working out of sight: the keepalive
@@ -1516,12 +1520,19 @@ export function createBrowserViewHost(
     const size = session.visible && session.bounds.width > 0 && session.bounds.height > 0
       ? session.bounds
       : session.lastVisibleSize ?? OFFSCREEN_BOUNDS;
-    const parked = {
-      x: OFFSCREEN_BOUNDS.x,
-      y: OFFSCREEN_BOUNDS.y,
-      width: Math.round(size.width),
-      height: Math.round(size.height),
-    };
+    const useDesktopOffscreen =
+      entry.openedByAgent === true &&
+      entry.zoomPolicy !== "user-override" &&
+      entry.zoomPolicy !== "explicit-viewport" &&
+      size.width < DESKTOP_FIT_MIN_PANEL_WIDTH;
+    const parked = useDesktopOffscreen
+      ? OFFSCREEN_BOUNDS
+      : {
+          x: OFFSCREEN_BOUNDS.x,
+          y: OFFSCREEN_BOUNDS.y,
+          width: Math.round(size.width),
+          height: Math.round(size.height),
+        };
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
     reconcileTabZoom(session, entry, { parked: true });
@@ -2476,8 +2487,17 @@ export function createBrowserViewHost(
         if (isTabOnScreen(session, entry) || entry.stopKeepalive || session.live?.tabId === id)
           return capture();
         const debug = entry.view.webContents.debugger;
-        if (!debug?.isAttached())
+        if (!debug)
           throw browserError("SCREENSHOT_UNAVAILABLE", "Parked tab debugger is unavailable");
+        if (!debug.isAttached()) {
+          await ensureDebugger(entry).catch(() => undefined);
+          throwIfAborted(signal);
+          if (session.tabs.get(id) !== entry || (entry.agentDebugger ?? entry.view.webContents.debugger) !== expected ||
+              entry.view.webContents.isDestroyed?.())
+            throw browserError("BROWSER_TARGET_MISMATCH", "Screenshot target closed");
+          if (!debug.isAttached())
+            throw browserError("SCREENSHOT_UNAVAILABLE", "Parked tab debugger is unavailable");
+        }
 
         // Draw only outside the window. Never activate the view, emulate focus,
         // move it under the translucent shell or interrupt the selected tab.
@@ -2491,7 +2511,7 @@ export function createBrowserViewHost(
         try {
           applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, true);
           reconcileTabZoom(session, entry, { parked: true });
-          startKeepalive(entry);
+          startKeepalive(entry, { ...AGENT_KEEPALIVE_SCREENCAST, everyNthFrame: 1 });
           await abortableBrowserResult(Promise.race([frame, new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(browserError("SCREENSHOT_UNAVAILABLE",
               "Parked tab did not produce an offscreen frame")), 1500);
@@ -2505,9 +2525,14 @@ export function createBrowserViewHost(
           clearTimeout(timer);
           debug.removeListener("message", listener);
           if (session.tabs.get(id) === entry && !isTabOnScreen(session, entry) &&
-              session.live?.tabId !== id && session.agentTargetTabId !== id) {
-            releaseAgentTab(entry);
-            applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
+              session.live?.tabId !== id) {
+            if (session.agentTargetTabId !== id) {
+              releaseAgentTab(entry);
+              applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
+            } else if (entry.stopKeepalive) {
+              entry.stopKeepalive();
+              startKeepalive(entry);
+            }
           }
         }
       },

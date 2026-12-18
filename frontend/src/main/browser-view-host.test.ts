@@ -4253,7 +4253,7 @@ describe("agent browser runtime", () => {
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
 		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
 		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1280, height: 720 });
 		await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({
 			code: "STALE_REFERENCE",
 		});
@@ -4528,7 +4528,7 @@ describe("agent browser runtime", () => {
 		// The new tab draws parked outside the window, and never enters it.
 		expect(views[2].setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ x: 10 }));
 		expect(views[2].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1280, height: 720 });
 	});
 
 	it("describes the agent's tab for an approval, not the tab the person has in front", async () => {
