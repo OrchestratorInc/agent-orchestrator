@@ -6274,8 +6274,8 @@ paths:
         itself when it refuses such a write (there is no route to create
         one), once per session and repository while it is pending, and tells
         the agent it is waiting for a decision. A member of the organization
-        sees every request; someone the project or a session was shared with
-        sees those of the sessions they may open.
+        sees every request; someone the project was shared with sees the
+        requests made on their behalf.
       parameters:
         - name: status
           in: query
