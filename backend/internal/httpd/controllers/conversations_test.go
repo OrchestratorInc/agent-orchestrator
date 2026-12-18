@@ -875,6 +875,7 @@ func TestSnapshotDetailLimitTrimsSettledToolCalls(t *testing.T) {
 			{ID: "short", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: "ls", Detail: []byte(`{"command":"ls","rawCommand":"ls"}`), CreatedAt: now},
 			{ID: "thought", Kind: domain.ActivityKindReasoning, Status: domain.ActivityStatusCompleted, Summary: script, StreamedText: script, CreatedAt: now},
 			{ID: "report", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Summary: script, Detail: detail, CreatedAt: now},
+			{ID: "prose", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: "Inspect " + strings.Repeat("a", 300), Detail: []byte(`{"command":"ls"}`), CreatedAt: now},
 		},
 	}, "?detailLimit=64")
 	activities := body["activities"].([]any)
@@ -887,7 +888,7 @@ func TestSnapshotDetailLimitTrimsSettledToolCalls(t *testing.T) {
 		len(summary) > 64 || doneDetail["rawCommand"] != nil || description != "Rewrite the test" || doneDetail["output"] != strings.Repeat("o", 64) {
 		t.Fatalf("settled row = %#v", done)
 	}
-	for _, index := range []int{1, 2, 3, 4} {
+	for _, index := range []int{1, 2, 3, 4, 5} {
 		row := activities[index].(map[string]any)
 		if row["detailTruncated"] != nil {
 			t.Errorf("%s was cut: %#v", row["id"], row)
