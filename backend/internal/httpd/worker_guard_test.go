@@ -62,7 +62,6 @@ func TestWorkerGuardRefusesOrchestratorOnlyCommandsFromV2Workers(t *testing.T) {
 		"/api/v1/sessions/ao-1/fork",
 		"/api/v1/sessions/ao-1/follow-ups",
 		"/api/v1/sessions/ao-1/follow-ups/fu-1/cancel",
-		"/api/v1/sessions/ao-1/wake/done",
 		"/api/v1/projects/p1/routines/r1/pause",
 		"/api/v1/projects/p1/orchestrator/ensure-chat",
 	} {

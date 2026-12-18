@@ -69,18 +69,3 @@ func TestUserFollowUpValidation(t *testing.T) {
 		}
 	}
 }
-
-func TestTellTooLongCountsVisibleTextOnly(t *testing.T) {
-	short := "Green theme preview is ready: [preview](ao://sessions/grit/grit-3/artifacts/green-accent-preview.html). Build the color picker?"
-	if TellTooLong(short) {
-		t.Errorf("rejected a short tell with a long link: %q", short)
-	}
-	verbose := "The green preview is ready: [green-accent-preview.html](ao://sessions/grit/grit-3/artifacts/green-accent-preview.html) shows 10 screens in the current blue and in emerald green (#0B6E4F) side by side. " +
-		"Most of the blue comes from one shared setting, so letting users pick any color looks straightforward. Should I go ahead and build the custom color feature?"
-	if !TellTooLong(verbose) {
-		t.Error("accepted the verbose green-preview tell")
-	}
-	if !TellTooLong("A is done. B is done. C is done.") {
-		t.Error("accepted three sentences")
-	}
-}

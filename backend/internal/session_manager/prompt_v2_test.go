@@ -64,13 +64,13 @@ func TestOrchestratorV1PromptKeepsProjectCommands(t *testing.T) {
 	}
 }
 
-func TestV2WorkersStopTheirOwnMonitorsAndWakeTextStaysPrivate(t *testing.T) {
+func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2 := orchestratorV2SystemPrompt(project)
 	if strings.Contains(v2, "to stop its monitors and background tasks") {
 		t.Error("V2 orchestrator is still told to message finished workers to stop their monitors")
 	}
-	for _, want := range []string{"don't message it to do so", "In a wake, the user never sees the text you write"} {
+	for _, want := range []string{"don't message it to do so", "Text you write before or between commands is not sent."} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
 		}

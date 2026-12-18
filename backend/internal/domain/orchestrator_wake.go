@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,8 +23,6 @@ const (
 	TellQuietWindow = 60 * time.Second
 	// MaxTellCharacters is the longest tell: one notification-sized line.
 	MaxTellCharacters = 240
-	// MaxWakeMessageCharacters bounds the message of ao wake done.
-	MaxWakeMessageCharacters = 4000
 )
 
 // DigestConfig turns the V2 digest on or off.
@@ -57,13 +54,12 @@ func (c ProjectConfig) validateWakeOutcomes() error {
 // WakeOutcome is how a V2 orchestrator finished a wake.
 type WakeOutcome string
 
-// Wake outcomes. WakeOutcomeNone and WakeOutcomeReply are recorded by Orchestrator, never chosen.
+// Wake outcomes, recorded when a wake ends: tell when the orchestrator ended it with a reply to the user,
+// digest when a pause turned that tell into a digest line, and silent when it ended with no reply.
 const (
 	WakeOutcomeSilent WakeOutcome = "silent"
 	WakeOutcomeDigest WakeOutcome = "digest"
 	WakeOutcomeTell   WakeOutcome = "tell"
-	WakeOutcomeAct    WakeOutcome = "act"
-	WakeOutcomeNone   WakeOutcome = "none"
 	// WakeOutcomeReply is a user's own turn that carried reports; the orchestrator answers the user directly.
 	WakeOutcomeReply WakeOutcome = "reply"
 )
@@ -90,41 +86,6 @@ const (
 	WakeDowngradeQuietWindow WakeDowngrade = "quiet_window"
 	WakeDowngradePaused      WakeDowngrade = "paused"
 )
-
-// ErrInvalidWakeOutcome reports an ao wake done call that breaks its outcome's rules.
-var ErrInvalidWakeOutcome = errors.New("invalid wake outcome")
-
-// WakeDoneInput is what the orchestrator sends with ao wake done.
-type WakeDoneInput struct {
-	Outcome WakeOutcome
-	Reason  string
-	Message string
-	WakeKey string
-}
-
-// Validate checks an ao wake done call.
-func (in WakeDoneInput) Validate() error {
-	message := strings.TrimSpace(in.Message)
-	if strings.TrimSpace(in.Reason) == "" || utf8.RuneCountInString(in.Reason) > MaxReportTextCharacters ||
-		utf8.RuneCountInString(in.Message) > MaxWakeMessageCharacters {
-		return ErrInvalidWakeOutcome
-	}
-	switch in.Outcome {
-	case WakeOutcomeSilent:
-		return nil
-	case WakeOutcomeDigest, WakeOutcomeTell:
-		if message == "" {
-			return ErrInvalidWakeOutcome
-		}
-	case WakeOutcomeAct:
-		if message == "" || strings.Contains(message, "\n") {
-			return ErrInvalidWakeOutcome
-		}
-	default:
-		return ErrInvalidWakeOutcome
-	}
-	return nil
-}
 
 // OrchestratorDigestItem is one line waiting for the user's next "While you were away" message.
 type OrchestratorDigestItem struct {
@@ -161,14 +122,6 @@ type OrchestratorMessage struct {
 	WakeKey        string                  `json:"wakeKey,omitempty"`
 	NotificationID string                  `json:"notificationId,omitempty"`
 }
-
-// TellTooLong reports a tell longer than two sentences or MaxTellCharacters of visible text; link targets do not count.
-func TellTooLong(message string) bool {
-	_, rest := SplitTell(markdownLinkTarget.ReplaceAllString(message, "]"))
-	return rest != ""
-}
-
-var markdownLinkTarget = regexp.MustCompile(`\]\([^)\s]*\)`)
 
 // SplitTell keeps the first two sentences, up to MaxTellCharacters, as the tell and returns the rest as detail.
 func SplitTell(message string) (string, string) {

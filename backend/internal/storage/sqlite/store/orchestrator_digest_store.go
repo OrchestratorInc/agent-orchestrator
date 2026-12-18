@@ -126,16 +126,28 @@ func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDige
 	}
 }
 
-// LatestAssistantText returns the newest non-blank assistant message of a turn, or "".
-func (s *Store) LatestAssistantText(ctx context.Context, turnID string) (string, error) {
-	texts, err := s.qr.SelectAssistantMessageTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
-	if err != nil {
-		return "", errors.Errorf("read replies of turn %s: %w", turnID, err)
+// WakeTurnReply reports whether a turn has ended and, once it has, what it ended by saying: its
+// assistant text after its last tool call, or "" when it ended on a tool call or said nothing.
+func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (bool, string, error) {
+	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
 	}
+	if err != nil {
+		return false, "", errors.Errorf("read turn %s: %w", turnID, err)
+	}
+	if !turn.State.Terminal() {
+		return false, "", nil
+	}
+	texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
+	if err != nil {
+		return false, "", errors.Errorf("read final reply of turn %s: %w", turnID, err)
+	}
+	var parts []string
 	for _, text := range texts {
 		if text = strings.TrimSpace(text); text != "" {
-			return text, nil
+			parts = append(parts, text)
 		}
 	}
-	return "", nil
+	return true, strings.Join(parts, "\n\n"), nil
 }

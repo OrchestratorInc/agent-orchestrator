@@ -5024,6 +5024,45 @@ func (q *Queries) SelectConversationsAwaitingLogin(ctx context.Context) ([]Selec
 	return items, nil
 }
 
+const selectFinalAssistantTextsForTurn = `-- name: SelectFinalAssistantTextsForTurn :many
+SELECT message.text FROM conversation_messages AS message
+WHERE message.turn_id = ?1
+  AND message.role = 'assistant'
+  AND message.text != ''
+  AND message.sequence > COALESCE((
+    SELECT MAX(activity.sequence) FROM conversation_activities AS activity
+    WHERE activity.turn_id = message.turn_id
+      AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
+  ), 0)
+ORDER BY message.sequence ASC
+`
+
+// The texts of a turn's assistant messages after its last tool call, oldest
+// first: what the turn ended by saying. Narration before a tool call is not
+// part of it, nor are usage, reasoning or system rows, which can come later.
+func (q *Queries) SelectFinalAssistantTextsForTurn(ctx context.Context, turnID sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, selectFinalAssistantTextsForTurn, turnID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		items = append(items, text)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectFirstHumanTurnOnBranch = `-- name: SelectFirstHumanTurnOnBranch :one
 SELECT conversation_turns.id
 FROM conversation_turns
