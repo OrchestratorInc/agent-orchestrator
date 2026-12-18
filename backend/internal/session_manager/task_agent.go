@@ -26,6 +26,8 @@ type earlyAgent struct {
 	fastMode          bool
 	autoCompactWindow string
 	systemPrompt      string
+	// projectEnv is the project's environment the agent was launched with.
+	projectEnv map[string]string
 }
 
 func (a *earlyAgent) matches(b *earlyAgent) bool { return a != nil && reflect.DeepEqual(a, b) }
@@ -45,11 +47,20 @@ func (m *Manager) StopTaskAgent(token domain.TaskPreparationToken) {
 
 func (m *Manager) changeTaskAgent(token domain.TaskPreparationToken, cfg *ports.SpawnConfig) {
 	token = domain.TaskPreparationToken(strings.TrimSpace(string(token)))
-	for _, apply := range m.recordTaskAgentChoice(token, cfg) {
-		m.runInBackground(apply)
+	work := m.recordTaskAgentChoice(token, cfg)
+	if len(work) == 0 {
+		return
 	}
+	// In order: every other preparation's agent stops before this one starts.
+	m.runInBackground(func() {
+		for _, apply := range work {
+			apply()
+		}
+	})
 }
 
+// recordTaskAgentChoice returns the stops of other preparations' agents, then
+// token's own change.
 func (m *Manager) recordTaskAgentChoice(token domain.TaskPreparationToken, cfg *ports.SpawnConfig) []func() {
 	m.taskPreparationsMu.Lock()
 	defer m.taskPreparationsMu.Unlock()
@@ -57,6 +68,7 @@ func (m *Manager) recordTaskAgentChoice(token domain.TaskPreparationToken, cfg *
 		return nil
 	}
 	var work []func()
+	var own func()
 	for key, prep := range m.taskPreparations {
 		want := cfg
 		if key != token {
@@ -70,12 +82,24 @@ func (m *Manager) recordTaskAgentChoice(token domain.TaskPreparationToken, cfg *
 		if prep.cancelAgentStart != nil {
 			prep.cancelAgentStart()
 		}
-		work = append(work, func() { m.applyTaskAgent(m.backgroundContext, prep, want, choice) })
+		apply := func() { m.applyTaskAgent(m.backgroundContext, prep, want, choice) }
+		if key == token {
+			own = apply
+		} else {
+			work = append(work, apply)
+		}
 	}
-	return work
+	return append(work, own)
 }
 
 func (m *Manager) applyTaskAgent(ctx context.Context, prep *taskPreparation, cfg *ports.SpawnConfig, choice int) {
+	if cfg == nil {
+		select {
+		case <-prep.done:
+		default:
+			return // no agent starts before its worktree exists
+		}
+	}
 	select {
 	case <-prep.done:
 	case <-ctx.Done():
@@ -99,6 +123,16 @@ func (m *Manager) applyTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	}
 }
 
+// settleTaskAgent waits for a claimed preparation's agent start to finish,
+// interrupting it after taskAgentSendWait, so the send's own account binding
+// comes after the early start's.
+func (m *Manager) settleTaskAgent(prep *taskPreparation) {
+	timer := time.AfterFunc(taskAgentSendWait, func() { m.interruptTaskAgentStart(prep) })
+	prep.agentMu.Lock()
+	timer.Stop()
+	prep.agentMu.Unlock()
+}
+
 func (m *Manager) interruptTaskAgentStart(prep *taskPreparation) {
 	m.taskPreparationsMu.Lock()
 	defer m.taskPreparationsMu.Unlock()
@@ -118,6 +152,9 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	spawn.ProjectID = domain.ProjectID(prep.project.ID)
 	spawn.Harness = effectiveHarness(spawn.Harness, spawn.Kind, prep.project.Config)
 	spawn.RequestedMode = domain.SessionModeChat
+	if spawn.AgentConfig.Permissions == "" {
+		spawn.AgentConfig.Permissions = m.defaultPermissions(ctx, spawn.Harness, spawn.Kind, prep.project.Config)
+	}
 	resolved, err := m.resolveAgentConfig(ctx, spawn, prep.project.Config)
 	if err != nil {
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
@@ -133,7 +170,7 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	if err != nil {
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
-	want, err := m.earlyAgentFor(ctx, id, spawn, systemPrompt)
+	want, err := m.earlyAgentFor(ctx, id, spawn, systemPrompt, prep.project.Config.Env)
 	if err != nil {
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
@@ -173,10 +210,13 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	return nil
 }
 
-func (m *Manager) earlyAgentFor(ctx context.Context, id domain.SessionID, cfg ports.SpawnConfig, systemPrompt string) (*earlyAgent, error) {
+func (m *Manager) earlyAgentFor(ctx context.Context, id domain.SessionID, cfg ports.SpawnConfig, systemPrompt string, projectEnv map[string]string) (*earlyAgent, error) {
 	agent := &earlyAgent{
 		harness: cfg.Harness, agentConfig: cfg.AgentConfig, fastMode: cfg.FastMode,
 		autoCompactWindow: cfg.AutoCompactWindow, systemPrompt: systemPrompt,
+	}
+	if len(projectEnv) > 0 {
+		agent.projectEnv = projectEnv
 	}
 	if m.agentAccounts != nil {
 		accountID, err := m.agentAccounts.SessionAccountID(ctx, id, cfg.Harness)
@@ -233,15 +273,13 @@ func (m *Manager) clearTaskPreparationChat(ctx context.Context, id domain.Sessio
 // the replaced agent leaves nothing in the user's thread. A synchronous spawn
 // (usable false) always starts its own. An agent that fails to stop is an
 // error: it would take the send's prompt.
-func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, systemPrompt string, usable bool) (bool, error) {
-	timer := time.AfterFunc(taskAgentSendWait, func() { m.interruptTaskAgentStart(prep) })
+func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, projectEnv map[string]string, systemPrompt string, usable bool) (bool, error) {
 	prep.agentMu.Lock()
 	defer prep.agentMu.Unlock()
-	timer.Stop()
 	if prep.agent == nil {
 		return false, nil
 	}
-	want, err := m.earlyAgentFor(ctx, prep.record.ID, cfg, systemPrompt)
+	want, err := m.earlyAgentFor(ctx, prep.record.ID, cfg, systemPrompt, projectEnv)
 	if err == nil && usable && cfg.Fork == nil &&
 		prep.agent.matches(want) && m.chat.HasLiveChatController(prep.record.ID) {
 		return true, nil

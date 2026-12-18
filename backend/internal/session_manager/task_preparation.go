@@ -311,6 +311,15 @@ func (m *Manager) deleteTaskPreparation(ctx context.Context, id domain.SessionID
 	return nil
 }
 
+// returnTaskPreparation gives a claimed preparation that was never promoted back
+// to its page, so a retried send finds the files staged in its worktree.
+func (m *Manager) returnTaskPreparation(prep *taskPreparation) {
+	m.taskPreparationsMu.Lock()
+	defer m.taskPreparationsMu.Unlock()
+	m.taskPreparations[domain.TaskPreparationToken(prep.record.ID)] = prep
+	prep.timer.Reset(m.taskPreparationTTL)
+}
+
 func (m *Manager) discardClaimedTaskPreparation(ctx context.Context, prep *taskPreparation) {
 	prep.cancel()
 	defer m.cleanupSystemPromptDir(prep.record.ID)
@@ -345,8 +354,9 @@ func (m *Manager) CleanupInterruptedTaskPreparations(ctx context.Context) error 
 }
 
 func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.SessionRecord) error {
-	if rec.Metadata.ControllerGeneration != "" {
-		// Its agent outlives the daemon that started it.
+	if m.chat != nil {
+		// An early agent outlives the daemon, also one stopped before its
+		// controller generation was saved.
 		if err := m.clearTaskPreparationChat(ctx, rec.ID); err != nil {
 			return err
 		}

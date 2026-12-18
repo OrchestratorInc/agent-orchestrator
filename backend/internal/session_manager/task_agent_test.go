@@ -243,4 +243,129 @@ func TestSendAbortsWhenTheEarlyAgentCannotStop(t *testing.T) {
 	if len(launcher.queued) != 0 || !st.sessions["mer-1"].IsTaskPreparation {
 		t.Fatalf("prompts queued %d, hidden %v", len(launcher.queued), st.sessions["mer-1"].IsTaskPreparation)
 	}
+	// The retry gets the same preparation, so files staged in its worktree stay.
+	m.chat = statefulLauncher{launcher}
+	rec, _, _, err := m.Spawn(context.Background(), send)
+	if err != nil || rec.ID != "mer-1" || len(launcher.queued) != 1 {
+		t.Fatalf("retry = %s, %v; prompts queued %d", rec.ID, err, len(launcher.queued))
+	}
+}
+
+func TestOtherPreparationsAgentStopsBeforeTheNextStarts(t *testing.T) {
+	for range 20 {
+		m, st, launcher, first := newTaskAgentManager(t)
+		m.StartTaskAgent(first, asyncChatSpawnConfig(""))
+		second, err := m.PrepareTaskWorkspace(context.Background(), st.projects[string(chatTestProject)])
+		if err != nil {
+			t.Fatal(err)
+		}
+		launcher.beforeStart = func(cfg ChatStart) {
+			if cfg.SessionID == domain.SessionID(second) && len(launcher.stopped) == 0 {
+				t.Errorf("%s started while %s's agent still ran", second, first)
+			}
+		}
+		m.StartTaskAgent(second, asyncChatSpawnConfig(""))
+		if len(launcher.started) != 2 {
+			t.Fatalf("starts = %d", len(launcher.started))
+		}
+	}
+}
+
+// chatPermissionDefaults opens Chat with this app-wide permission default.
+type chatPermissionDefaults domain.PermissionMode
+
+func (chatPermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeChat
+}
+
+func (d chatPermissionDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	return domain.PermissionMode(d)
+}
+
+func TestEarlyAgentUsesTheAppPermissionDefault(t *testing.T) {
+	m, _, launcher, token := newTaskAgentManager(t)
+	m.defaults = chatPermissionDefaults(domain.PermissionModeAcceptEdits)
+	m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+	send := asyncChatSpawnConfig("do the thing")
+	send.TaskPreparation = token
+	if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.started) != 1 || launcher.started[0].Permissions != domain.PermissionModeAcceptEdits {
+		t.Fatalf("starts = %d, permissions %q", len(launcher.started), launcher.started[0].Permissions)
+	}
+}
+
+func TestProjectEnvironmentChangeRestartsTheEarlyAgent(t *testing.T) {
+	m, st, launcher, token := newTaskAgentManager(t)
+	m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+	project := st.projects[string(chatTestProject)]
+	project.Config.Env = map[string]string{"API_TOKEN": "rotated"}
+	st.projects[string(chatTestProject)] = project
+	send := asyncChatSpawnConfig("do the thing")
+	send.TaskPreparation = token
+	if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.started) != 2 || launcher.started[1].Env["API_TOKEN"] != "rotated" {
+		t.Fatalf("starts = %d", len(launcher.started))
+	}
+}
+
+// slowBindAccounts holds the bind of one account until released.
+type slowBindAccounts struct {
+	*transitionAccounts
+	slow    string
+	release chan struct{}
+}
+
+func (a slowBindAccounts) BindSession(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
+	if accountID == a.slow {
+		<-a.release
+	}
+	return a.transitionAccounts.BindSession(ctx, id, harness, accountID)
+}
+
+func TestSendBindsItsAccountAfterTheEarlyStart(t *testing.T) {
+	m, _, launcher, token := newTaskAgentManager(t)
+	var log []string
+	accounts := slowBindAccounts{newTransitionAccounts(&log), "acct-a", make(chan struct{})}
+	m.agentAccounts = accounts
+	early := asyncChatSpawnConfig("")
+	early.AgentAccountID = "acct-a"
+	started := make(chan struct{})
+	m.runBackground = func(work func()) { go func() { work(); close(started) }() }
+	m.StartTaskAgent(token, early)
+	send := asyncChatSpawnConfig("do the thing")
+	send.TaskPreparation = token
+	send.AgentAccountID = "acct-b"
+	sent := make(chan error, 1)
+	go func() {
+		m.runBackground = func(work func()) { work() }
+		_, _, _, err := m.Spawn(context.Background(), send)
+		sent <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	close(accounts.release)
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if got, _ := accounts.SessionAccountID(context.Background(), "mer-1", domain.HarnessCodex); got != "acct-b" {
+		t.Fatalf("session account = %q, want acct-b", got)
+	}
+	if n := len(launcher.started); n == 1 && launcher.started[0].SessionID == "mer-1" && log[len(log)-1] == "bind:acct-a" {
+		t.Fatal("the send used the early agent started on acct-a")
+	}
+}
+
+func TestStartupStopsAnAgentWithNoSavedGeneration(t *testing.T) {
+	m, _, launcher, _ := newTaskAgentManager(t)
+	m.taskPreparations = map[domain.TaskPreparationToken]*taskPreparation{} // a new daemon
+	if err := m.CleanupInterruptedTaskPreparations(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.stopped) != 1 || launcher.stopped[0] != "mer-1" {
+		t.Fatalf("stopped = %v", launcher.stopped)
+	}
 }
