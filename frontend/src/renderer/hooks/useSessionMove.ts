@@ -81,10 +81,6 @@ export function useSessionMove(session: WorkspaceSession) {
 	const hostLabel = sourceHost === LOCAL_HOST ? undefined : labelForHost(sourceHost) ?? sourceHost;
 	const sourceErrorText = (code: string | undefined, message: string): string =>
 		code === MOVE_ORIGIN_AUTH && hostLabel ? t("move.originAuthOnHost", { host: hostLabel }) : message;
-	const nameSourceHost = (error: MoveError): MoveError => {
-		const text = sourceErrorText(error.code, error.message);
-		return text === error.message ? error : new MoveError(text, error.step, error.code, error.rolledBack, error.pushed, error.followUp, error.mayBePushed);
-	};
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
 	const [error, setError] = useState<MoveError | Error>();
@@ -298,6 +294,7 @@ export function useSessionMove(session: WorkspaceSession) {
 						createdProject.current = id;
 					},
 					cloudRequest,
+					sourceErrorText,
 					onCreate: ({ request, key, pushed }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
 							moveId, orgId: target.orgId, request, key, pushed, projectId: createdProject.current, accountId: userId,
@@ -329,7 +326,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, projectId: createdProject.current, accountId: userId }
 					: undefined,
 			);
-			setError(failure instanceof MoveError ? nameSourceHost(failure) : failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
+			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 			return undefined;
 		} finally {
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) });

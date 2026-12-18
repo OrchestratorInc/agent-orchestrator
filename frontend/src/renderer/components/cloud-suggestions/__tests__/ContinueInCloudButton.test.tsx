@@ -51,6 +51,13 @@ describe("Continue in cloud", () => {
 		expect(useUiStore.getState().moveSessionTarget).toMatchObject({ id: "w1", hostId: "host-2" });
 	});
 
+	it("is not held by a sign-in started for a local session with the same id", async () => {
+		useCloudSuggestionsStore.getState().setSigningIn({ key: "header:w1", surface: "session_header", startedAt: Date.now(), sessionIds: ["w1"] });
+		const session = workerSession("w1", { hostId: "host-2" });
+		renderWithApp(<ContinueInCloudButton session={session} />, [session]);
+		expect(await screen.findByRole("button", { name: "Continue in cloud" })).toBeEnabled();
+	});
+
 	it("opens the move for a remote host's session when signed out, which offers the sign-in itself", async () => {
 		cloud.status = "unauthenticated";
 		const session = workerSession("w1", { hostId: "host-2" });

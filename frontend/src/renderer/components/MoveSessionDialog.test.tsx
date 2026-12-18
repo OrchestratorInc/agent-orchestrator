@@ -235,6 +235,36 @@ describe("a session on a remote host", () => {
 		expect(cloud.createSession).not.toHaveBeenCalled();
 	});
 
+	it("keeps the recovery guidance, naming the host, when the agent there does not answer after its push is refused", async () => {
+		daemon.posts = {
+			...moveReplies,
+			[exportPath]: { error: { code: "MOVE_ORIGIN_AUTH", message: localAuth } },
+			"/api/v1/sessions/{sessionId}/resume-agent": () => {
+				throw new TypeError("fetch failed");
+			},
+		};
+		renderDialog(remote);
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+		expect(await screen.findByText(`${hostAuth} Box A's Orchestrator did not answer, so the outcome is unknown. Check the session before trying again.`)).toBeTruthy();
+		expect(screen.queryByText("The session continues here, unchanged.")).toBeNull();
+		expect(cloud.createSession).not.toHaveBeenCalled();
+	});
+
+	it("names the host, not this computer, when it does not answer", async () => {
+		daemon.posts = {
+			...moveReplies,
+			[exportPath]: () => {
+				throw new TypeError("fetch failed");
+			},
+		};
+		renderDialog(remote);
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+		expect(await screen.findByText("Box A's Orchestrator did not answer, so the outcome is unknown. Check the session before trying again.")).toBeTruthy();
+		expect(screen.queryByText(/This computer's Orchestrator/)).toBeNull();
+	});
+
 	it("keeps the daemon's wording for a session on this computer", async () => {
 		daemon.preview = { error: { code: "MOVE_ORIGIN_AUTH", message: localAuth } };
 		renderDialog();
