@@ -11231,6 +11231,7 @@ export interface components {
             languages?: string[];
             license?: string;
             name: string;
+            unavailableReason?: string;
         };
         DictationRequest: {
             /** @enum {string} */

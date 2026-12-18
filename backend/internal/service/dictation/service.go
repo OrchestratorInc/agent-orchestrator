@@ -35,14 +35,15 @@ const runtimeVersion = "0.2.15"
 
 // Model describes a built-in or downloaded local recognizer.
 type Model struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	DownloadBytes int64    `json:"downloadBytes"`
-	Installed     bool     `json:"installed"`
-	Available     bool     `json:"available"`
-	Description   string   `json:"description,omitempty"`
-	Languages     []string `json:"languages,omitempty"`
-	License       string   `json:"license,omitempty"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	DownloadBytes     int64    `json:"downloadBytes"`
+	Installed         bool     `json:"installed"`
+	Available         bool     `json:"available"`
+	UnavailableReason string   `json:"unavailableReason,omitempty"`
+	Description       string   `json:"description,omitempty"`
+	Languages         []string `json:"languages,omitempty"`
+	License           string   `json:"license,omitempty"`
 }
 
 // Status reports model selection and live installation/recording state.
@@ -158,6 +159,7 @@ func (b *tailBuffer) lastLine() string {
 // Service serializes model installation and owns the reusable inference worker.
 type Service struct {
 	mu                                                   sync.Mutex
+	host                                                 hostEnv
 	root, selected, installing, deleting, stage, failure string
 	progressDone, progressTotal                          int64
 	stepFrom, stepTo                                     int64
@@ -173,7 +175,7 @@ func (s *Service) marker(m modelSpec) string {
 
 // New restores the selection. Open loads the model for the first recording.
 func New(dataDir string) *Service {
-	s := &Service{root: filepath.Join(dataDir, "dictation"), selected: "phonon-2.5"}
+	s := &Service{host: currentHost, root: filepath.Join(dataDir, "dictation"), selected: "phonon-2.5"}
 	if runtime.GOOS == "darwin" {
 		s.selected = "native-macos"
 	}
@@ -210,7 +212,8 @@ func (s *Service) downloaded(m modelSpec) bool {
 	return fileExists(filepath.Join(s.modelPath(m), "config.json")) && fileExists(filepath.Join(s.modelPath(m), "packed_manifest.json"))
 }
 func (s *Service) installed(m modelSpec) bool {
-	py, lock := s.python(), fermionLock
+	py := s.python()
+	lock, _ := fermionLockFor(s.host)
 	if m.gguf() {
 		py, lock = s.ggufPython(), ggufLock
 		if !fileExists(s.vadPath()) {
@@ -232,9 +235,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if runtime.GOOS == "darwin" {
 		result.Models = append(result.Models, Model{ID: "native-macos", Name: "macOS · on-device", Installed: true, Available: true})
 	}
-	_, available := uvAsset()
 	for _, m := range models {
-		result.Models = append(result.Models, Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, Description: m.description, Languages: m.languages, License: m.license})
+		available, reason := modelAvailability(m, s.host)
+		result.Models = append(result.Models, Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license})
 	}
 	return result, nil
 }

@@ -21,6 +21,10 @@ import (
 type asset struct{ name, checksum string }
 
 func uvAsset() (asset, bool) {
+	return uvAssetFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func uvAssetFor(goos, goarch string) (asset, bool) {
 	assets := map[string]asset{
 		"darwin/arm64":  {"uv-aarch64-apple-darwin.tar.gz", "81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731"},
 		"darwin/amd64":  {"uv-x86_64-apple-darwin.tar.gz", "20c47e4c1f630b8abaff8c291fa9b9aa300fef92c4fbff95adf198b55287cda7"},
@@ -28,7 +32,7 @@ func uvAsset() (asset, bool) {
 		"linux/amd64":   {"uv-x86_64-unknown-linux-gnu.tar.gz", "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"},
 		"windows/amd64": {"uv-x86_64-pc-windows-msvc.zip", "0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021"},
 	}
-	a, ok := assets[runtime.GOOS+"/"+runtime.GOARCH]
+	a, ok := assets[goos+"/"+goarch]
 	return a, ok
 }
 
@@ -43,8 +47,8 @@ func (s *Service) Install(requestCtx context.Context, id string) error {
 	if !ok {
 		return InvalidError("unknown model")
 	}
-	if _, ok := uvAsset(); !ok {
-		return ConflictError("local speech models are not supported on this platform")
+	if available, reason := modelAvailability(m, s.host); !available {
+		return ConflictError(reason)
 	}
 	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
 		return ConflictError("wait for dictation or installation to finish")
@@ -93,7 +97,8 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 		return err
 	}
 	runtimePath := filepath.Dir(filepath.Dir(s.python()))
-	marker := filepath.Join(runtimePath, fermionLock.marker)
+	lock, cpuTorch := fermionLockFor(s.host)
+	marker := filepath.Join(runtimePath, lock.marker)
 	needRuntime := !fileExists(marker) || !fileExists(s.python())
 	// Only the work still to do counts toward the bar, so a second model starts from zero
 	// and finishes at the end instead of skipping ahead.
@@ -130,7 +135,7 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 		}
 		step("Installing speech engine (first download may take several minutes)")
 		stopEasing = s.easeStep(60 * time.Second)
-		err = s.installPackages(ctx, uv, s.python(), fermionLock, runtime.GOOS != "darwin")
+		err = s.installPackages(ctx, uv, s.python(), lock, cpuTorch)
 		stopEasing()
 		if err != nil {
 			return err

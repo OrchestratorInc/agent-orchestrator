@@ -176,6 +176,83 @@ func TestCancelAndCloseStopOwnedProcesses(t *testing.T) {
 	}
 }
 
+func TestModelAvailabilityAndDarwinFallbackLock(t *testing.T) {
+	phonon, ok := findModel("phonon-2.5")
+	if !ok {
+		t.Fatal("missing phonon-2.5")
+	}
+	parakeet, ok := findModel("handy-computer/parakeet-tdt-0.6b-v3-gguf")
+	if !ok {
+		t.Fatal("missing parakeet")
+	}
+
+	mlxLock, mlxCPU := fermionLockFor(hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14})
+	cpuLock, armCPU := fermionLockFor(hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 13})
+	if mlxCPU || !armCPU || mlxLock.marker == "" || cpuLock.marker == "" || mlxLock.marker == cpuLock.marker {
+		t.Fatalf("expected distinct MLX and CPU-torch locks for macOS 14 vs 13 arm64 (mlxCPU=%v armCPU=%v)", mlxCPU, armCPU)
+	}
+
+	cases := []struct {
+		name              string
+		env               hostEnv
+		phononAvailable   bool
+		phononReason      string
+		parakeetAvailable bool
+		parakeetReason    string
+	}{
+		{"macos14-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}, true, "", true, ""},
+		{"macos13-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 13}, true, "", true, ""},
+		{"macos12-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 12}, true, "", true, ""},
+		{"macos11-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 11}, false, "Needs macOS 12 or later", true, ""},
+		{"linux-glibc-2.35", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 35}, true, "", true, ""},
+		{"linux-glibc-2.27", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 27}, false, "Needs glibc 2.28 or later", true, ""},
+		{"linux-glibc-2.26", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 26}, false, "Needs glibc 2.28 or later", false, "Needs glibc 2.27 or later"},
+		{"linux-musl", hostEnv{goos: "linux", goarch: "amd64", musl: true}, false, "Needs glibc Linux (musl is not supported)", false, "Needs glibc Linux (musl is not supported)"},
+		{"unsupported-arch", hostEnv{goos: "freebsd", goarch: "amd64"}, false, "Local speech models are not supported on this platform", false, "Local speech models are not supported on this platform"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pAvail, pReason := modelAvailability(phonon, tc.env)
+			if pAvail != tc.phononAvailable || pReason != tc.phononReason {
+				t.Fatalf("phonon: got (%v, %q), want (%v, %q)", pAvail, pReason, tc.phononAvailable, tc.phononReason)
+			}
+			gAvail, gReason := modelAvailability(parakeet, tc.env)
+			if gAvail != tc.parakeetAvailable || gReason != tc.parakeetReason {
+				t.Fatalf("parakeet: got (%v, %q), want (%v, %q)", gAvail, gReason, tc.parakeetAvailable, tc.parakeetReason)
+			}
+		})
+	}
+
+	s := New(t.TempDir())
+	s.host = hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 27}
+	status, err := s.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seenPhonon, seenParakeet bool
+	for _, m := range status.Models {
+		if m.ID == phonon.id {
+			seenPhonon = true
+			if m.Available || m.UnavailableReason != "Needs glibc 2.28 or later" {
+				t.Fatalf("unexpected phonon status: %+v", m)
+			}
+		}
+		if m.ID == parakeet.id {
+			seenParakeet = true
+			if !m.Available || m.UnavailableReason != "" {
+				t.Fatalf("unexpected parakeet status: %+v", m)
+			}
+		}
+	}
+	if !seenPhonon || !seenParakeet {
+		t.Fatal("missing expected catalog models in Status")
+	}
+	if err := s.Install(context.Background(), phonon.id); err == nil || !strings.Contains(err.Error(), "glibc 2.28") {
+		t.Fatalf("expected glibc error from Install, got %v", err)
+	}
+}
+
 func statusForTest(t *testing.T, s *Service) Status {
 	t.Helper()
 	status, err := s.Status(context.Background())

@@ -32594,6 +32594,8 @@ components:
           type: string
         name:
           type: string
+        unavailableReason:
+          type: string
       required:
       - id
       - name

@@ -32,7 +32,7 @@ const modelNames: Record<string, string> = {
 	[accurateModel]: "Parakeet TDT 0.6B v3",
 };
 
-type ModelOption = { installed: boolean; available: boolean; bytes: number };
+type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number };
 
 function DictationRow({
 	icon,
@@ -141,6 +141,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 					models[id] = {
 						installed: found.installed,
 						available: found.available,
+						unavailableReason: found.unavailableReason,
 						bytes: found.downloadBytes ?? 0,
 					};
 			}
@@ -268,12 +269,16 @@ export function useDictationUpgrade(ownerKey?: string) {
 									icon={modelIcon(options.models[recommendedModel])}
 									label="Phonon 2.5"
 									badge={t("dictation.upgrade.recommended")}
-									hint={t(
-										options.models[recommendedModel].installed
-											? "dictation.upgrade.installed"
-											: "dictation.upgrade.download",
-										{ size: Math.round(options.models[recommendedModel].bytes / 1_000_000) },
-									)}
+									hint={
+										!options.models[recommendedModel].available && options.models[recommendedModel].unavailableReason
+											? options.models[recommendedModel].unavailableReason
+											: t(
+													options.models[recommendedModel].installed
+														? "dictation.upgrade.installed"
+														: "dictation.upgrade.download",
+													{ size: Math.round(options.models[recommendedModel].bytes / 1_000_000) },
+												)
+									}
 									action={t("dictation.upgrade.install")}
 									disabled={busy || !options.models[recommendedModel].available}
 									onClick={() => void choose(recommendedModel)}
@@ -284,12 +289,16 @@ export function useDictationUpgrade(ownerKey?: string) {
 									icon={modelIcon(options.models[accurateModel])}
 									label="Parakeet TDT 0.6B v3"
 									badge={t("dictation.upgrade.accurate")}
-									hint={t(
-										options.models[accurateModel].installed
-											? "dictation.upgrade.installed"
-											: "dictation.upgrade.download",
-										{ size: Math.round(options.models[accurateModel].bytes / 1_000_000) },
-									)}
+									hint={
+										!options.models[accurateModel].available && options.models[accurateModel].unavailableReason
+											? options.models[accurateModel].unavailableReason
+											: t(
+													options.models[accurateModel].installed
+														? "dictation.upgrade.installed"
+														: "dictation.upgrade.download",
+													{ size: Math.round(options.models[accurateModel].bytes / 1_000_000) },
+												)
+									}
 									action={t("dictation.upgrade.useAccurate")}
 									disabled={busy || !options.models[accurateModel].available}
 									onClick={() => void choose(accurateModel)}

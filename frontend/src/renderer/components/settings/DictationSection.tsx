@@ -123,10 +123,12 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 							<div className="text-xs text-muted-foreground">
 								{model.id === "native-macos"
 									? t("dictation.nativeDetail")
-									: t("dictation.modelDetail", {
-											size: Math.round(model.downloadBytes / 1_000_000),
-											status: model.installed ? t("dictation.installed") : t("dictation.notInstalled"),
-										})}
+									: !model.available && model.unavailableReason
+										? model.unavailableReason
+										: t("dictation.modelDetail", {
+												size: Math.round(model.downloadBytes / 1_000_000),
+												status: model.installed ? t("dictation.installed") : t("dictation.notInstalled"),
+											})}
 							</div>
 						</div>
 						<div className="flex shrink-0 gap-2">
