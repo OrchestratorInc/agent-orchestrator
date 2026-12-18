@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,6 +190,26 @@ func TestAddRepoRefusesReposThatAreNotValidChildren(t *testing.T) {
 	if got, _, _ := f.store.GetProject(ctx, "ao"); got.RootManaged || got.Kind != domain.ProjectKindSingleRepo {
 		t.Fatalf("a refused add changed the project: %+v", got)
 	}
+}
+
+func TestAddRepoWithoutANameTakesTheFolderChecksName(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "ao"), ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("add project: %v", err)
+	}
+	spaced := f.repo(t, "My Project")
+	p, err := f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: spaced})
+	if err != nil {
+		t.Fatalf("add a checkout in a folder with a space: %v", err)
+	}
+	if !slices.ContainsFunc(p.WorkspaceRepos, func(r project.WorkspaceRepo) bool { return r.Name == "My-Project" && r.SourcePath == spaced }) {
+		t.Fatalf("repos = %+v, want My-Project from %s", p.WorkspaceRepos, spaced)
+	}
+	_, err = f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: f.repo(t, "My-Project")})
+	wantCode(t, err, "PROJECT_REPO_NAME_TAKEN")
+	_, err = f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: f.repo(t, "REPOS.md")})
+	wantCode(t, err, "INVALID_REPO_NAME")
 }
 
 func TestCreateOwnedProjectWithAndWithoutRepos(t *testing.T) {

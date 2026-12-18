@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoCheck as BotRepoCheck, RepoPlan as BotRepoPlan, RepoSetupInput as BotRepoSetupInput, RepoSetupProgress as BotRepoSetupProgress, RepoSetupResult as BotRepoSetupResult } from "../../hooks/useRepoSetup";
 
-const { plans, apply, openExternal, state } = vi.hoisted(() => ({
+const { plans, apply, check, openExternal, state } = vi.hoisted(() => ({
 	plans: vi.fn(),
 	apply: vi.fn(),
+	check: vi.fn(),
 	openExternal: vi.fn(),
 	state: { plan: undefined as BotRepoPlan | undefined },
 }));
@@ -16,6 +17,7 @@ vi.mock("../../hooks/useRepoSetup", () => ({
 		return { data: enabled ? state.plan : undefined, isError: false, error: null, isFetching: false };
 	},
 	applyRepoSetup: apply,
+	checkRepo: check,
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-query")>()),
@@ -25,7 +27,8 @@ vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { openExternal } } }));
 
 type Apply = (input: BotRepoSetupInput, onProgress: (progress: BotRepoSetupProgress) => void) => Promise<BotRepoSetupResult>;
 
-import { BotRepoSetupQueue } from "./BotRepoSetup";
+import { BotRepoSetupQueue, useBotRepoAdd } from "./BotRepoSetup";
+import type { BotView } from "./bot-ops";
 
 const notGit = (path: string, name: string, owners = ["me", "acme"]): BotRepoCheck => ({
 	path,
@@ -259,5 +262,38 @@ describe("BotRepoSetupQueue", () => {
 		await userEvent.keyboard("a");
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));
 		expect(screen.getByRole("group", { name: "scratch isn't a Git repo yet, and it isn't on GitHub." })).toBeInTheDocument();
+	});
+});
+
+describe("useBotRepoAdd", () => {
+	const bot = { repos: [{ id: "r1", name: "ao", path: "/src/ao" }] } as unknown as BotView;
+	function Adder({ save }: { save: (paths: string[]) => Promise<unknown> }) {
+		const adding = useBotRepoAdd(bot, save);
+		return (
+			<>
+				<button type="button" onClick={() => void adding.add("/src/My Project")}>Add</button>
+				{adding.element}
+			</>
+		);
+	}
+
+	beforeEach(() => {
+		apply.mockReset();
+		check.mockReset();
+		state.plan = { repository: "me/My-Project", private: true, newCommit: true, includedFiles: 1, includedBytes: 1, included: [], leftOut: [], gitignore: "", steps: ["git_init", "pushed"], secrets: [] };
+	});
+
+	it("says why the repo wasn't saved after its folder was set up", async () => {
+		check.mockResolvedValue(notGit("/src/My Project", "My-Project"));
+		apply.mockResolvedValue(pushed("/src/My Project", "My-Project", "me/My-Project"));
+		const save = vi.fn().mockRejectedValue(new Error("name \"My Project\" must be 1-64 letters, digits, '.', '_' or '-'"));
+		render(<Adder save={save} />);
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await screen.findByRole("group", { name: /My-Project/ });
+		await userEvent.keyboard("a");
+		await userEvent.click(screen.getByRole("button", { name: "Create and push" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("must be 1-64 letters");
+		expect(save).toHaveBeenCalledWith(["/src/ao", "/src/My Project"]);
+		expect(screen.queryByRole("group")).not.toBeInTheDocument();
 	});
 });
