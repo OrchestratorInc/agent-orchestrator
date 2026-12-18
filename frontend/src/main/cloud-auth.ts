@@ -8,6 +8,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -375,6 +376,21 @@ function noteFileRead(dataDir: string, store: AuthStore): void {
  */
 export function isSavedSignInHidden(dataDir: string): boolean {
   return unreadFiles.has(dataDir);
+}
+
+/**
+ * Whether a saved sign-in may still be there unread: it is hidden and its file
+ * exists (checked without decrypting it). A sign-in only ever held in memory,
+ * once removed, leaves no file, so a storage outage alone does not count.
+ */
+export async function savedSignInMayExist(dataDir: string): Promise<boolean> {
+  if (!isSavedSignInHidden(dataDir)) return false;
+  try {
+    await stat(storePath(dataDir));
+    return true;
+  } catch (error) {
+    return errorCode(error) !== "ENOENT";
+  }
 }
 
 /**
@@ -962,10 +978,14 @@ export async function signOutCloud(dataDir: string, account?: string): Promise<b
   }
   return withAuthMutation(dataDir, async () => {
     const store = await readAuthStore(dataDir);
-    if (store.session === null && isSavedSignInHidden(dataDir)) {
-      throw new Error("The saved Orchestrator Cloud sign-in can't be checked right now, so it was kept. Try again in a moment.");
+    if (store.session === null) {
+      if (await savedSignInMayExist(dataDir)) {
+        throw new Error("The saved Orchestrator Cloud sign-in can't be checked right now, so it was kept. Try again in a moment.");
+      }
+      // The account is already signed out; a sign-in started since stays pending.
+      return true;
     }
-    if (store.session !== null && store.session.user.id !== account) return false;
+    if (store.session.user.id !== account) return false;
     invalidateAuthOperations(dataDir);
     await removeAuthStore(dataDir);
     return true;
@@ -991,7 +1011,7 @@ export async function signOutDeletedCloudAccount(dataDir: string, token: string)
   if (!signedOut) return false;
   await onSignedOutFn().catch(() => undefined);
   const after = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
-  if (after === null || after.session !== null || isSavedSignInHidden(dataDir)) return false;
+  if (after === null || after.session !== null || await savedSignInMayExist(dataDir)) return false;
   notifyRenderersFn?.(null);
   return true;
 }
@@ -1210,7 +1230,7 @@ export function installCloudIPC(
     // is told to try again instead of being told it is signed out.
     const store = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
     if (store?.session) return false;
-    if (store === null || isSavedSignInHidden(dataDir)) {
+    if (store === null || await savedSignInMayExist(dataDir)) {
       if (account === undefined) return false;
       throw new AoError("CLOUD_SIGN_OUT_UNVERIFIED", "The saved Orchestrator Cloud sign-in can't be checked right now. Try again in a moment.");
     }
