@@ -8055,19 +8055,21 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	background-color: color-mix(in srgb, var(--background) 100%, transparent);
 }
 
-/* Ruto empty-state drawings (components/illustrations): an ink sketch in the
- * theme's own greys. Every colour is mixed from the foreground and the opaque
- * page colour (a translucent window clears --background), so the same drawing
- * reads on dark and light themes. No hue, no glow, no motion. */
+/* Ruto empty-state drawings (components/illustrations): an ink sketch tinted
+ * by the active theme. Every colour is mixed from --primary, --foreground and
+ * the opaque page colour (a translucent window clears --background), so neutral
+ * themes stay grey and coloured themes tint Ruto and his props. */
 .ruto-illustration {
 	--ruto-surface: var(--solid-bg-primary, var(--color-bg-primary));
-	--ruto-fill: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+	--ruto-tint: color-mix(in srgb, var(--primary) 55%, var(--foreground));
+	--ruto-prop-tint: color-mix(in srgb, var(--primary) 28%, var(--foreground));
+	--ruto-fill: color-mix(in srgb, var(--ruto-tint) 30%, var(--ruto-surface));
 	--ruto-top: color-mix(in srgb, var(--ruto-fill), white 16%);
 	--ruto-side: color-mix(in srgb, var(--ruto-fill), black 28%);
 	--ruto-hi: color-mix(in srgb, var(--ruto-fill), white 32%);
 	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 64%);
-	--ruto-line: color-mix(in srgb, var(--foreground) 36%, var(--ruto-surface));
-	--ruto-p-front: color-mix(in srgb, var(--foreground) 20%, var(--ruto-surface));
+	--ruto-line: color-mix(in srgb, var(--ruto-tint) 42%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--ruto-prop-tint) 22%, var(--ruto-surface));
 	--ruto-p-top: color-mix(in srgb, var(--ruto-p-front), white 14%);
 	--ruto-p-side: color-mix(in srgb, var(--ruto-p-front), black 28%);
 	--ruto-p-hi: var(--ruto-hi);
@@ -8081,10 +8083,10 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 }
 
 :is(.dark, :root:not([data-theme="light"])) .ruto-illustration {
-	--ruto-fill: color-mix(in srgb, var(--foreground) 34%, var(--ruto-surface));
-	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 48%);
-	--ruto-line: color-mix(in srgb, var(--foreground) 46%, var(--ruto-surface));
-	--ruto-p-front: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+	--ruto-fill: color-mix(in srgb, var(--ruto-tint) 38%, var(--ruto-surface));
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 50%);
+	--ruto-line: color-mix(in srgb, var(--ruto-tint) 50%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--ruto-prop-tint) 28%, var(--ruto-surface));
 }
 
 .ruto-illustration :is(.ruto-rf, .ruto-rt, .ruto-rs, .ruto-pf, .ruto-pt, .ruto-ps, .ruto-ph, .ruto-pd) {
