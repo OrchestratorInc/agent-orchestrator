@@ -3773,6 +3773,10 @@ export function createBrowserViewHost(
     keepAgentTabPainted,
     reconcileZoom: reconcileTabZoom,
     setExplicitViewport: setTabExplicitViewport,
+    closeBlankPlaceholder: (session, tabId, showTabId) => {
+      if (!session.tabs.has(tabId) || tabId === showTabId) return;
+      closeTab(session, tabId, showTabId, false);
+    },
     onAgentActivityTabChange: (session, tabId) =>
       updateAgentBrowserActivityTab(session, tabId),
   });

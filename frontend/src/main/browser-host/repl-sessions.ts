@@ -33,6 +33,7 @@ import { ensureDebugger } from "./network-capture";
 import {
   agentEntry,
   browserError,
+  isBlankBrowserEntry,
   isTabOnScreen,
   throwIfAborted,
 } from "./utils";
@@ -50,6 +51,21 @@ function needsAgentFocusEmulation(
   entry: BrowserEntry,
 ): boolean {
   return entry.agentTab === undefined && !isTabOnScreen(session, entry);
+}
+
+function isUntouchedBlankTab(
+  session: BrowserSessionEntry,
+  entry: BrowserEntry,
+): boolean {
+  if (entry.agentTab !== undefined) return false;
+  if (session.previewTabId === entry.tabId) return false;
+  if (entry.pendingNavigation) return false;
+  const wc = entry.view.webContents;
+  if (!wc || wc.isDestroyed?.()) return false;
+  if (!isBlankBrowserEntry(entry)) return false;
+  if (wc.isLoading?.()) return false;
+  if (wc.canGoBack?.() || wc.canGoForward?.()) return false;
+  return true;
 }
 
 // The engine cannot see a dialog the page opened while loading, before it
@@ -170,6 +186,7 @@ export type ReplSessionManagerDeps = {
   keepAgentTabPainted: (session: BrowserSessionEntry, entry: BrowserEntry) => Promise<void>;
   reconcileZoom: (session: BrowserSessionEntry, entry: BrowserEntry) => number | null;
   setExplicitViewport: (session: BrowserSessionEntry, entry: BrowserEntry, active: boolean) => void;
+  closeBlankPlaceholder?: (session: BrowserSessionEntry, tabId: string, showTabId: string) => void;
   onAgentActivityTabChange?: (session: BrowserSessionEntry, tabId: string | undefined) => void;
   enableApprovals?: boolean;
 };
@@ -181,6 +198,7 @@ type ActiveReplRun = {
   signal: AbortSignal;
   /** Added to the run's output. */
   notes: string[];
+  blankPlaceholderId: string | null;
 };
 
 type ManagedReplSession = {
@@ -226,6 +244,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     keepAgentTabPainted,
     reconcileZoom,
     setExplicitViewport,
+    closeBlankPlaceholder,
     onAgentActivityTabChange,
   } = deps;
   const enableApprovals = (deps.enableApprovals ?? options.enableApprovals) !== false;
@@ -362,6 +381,23 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       }
     };
 
+    const reclaimBlankPlaceholder = (
+      liveSession: BrowserSessionEntry,
+      replacementId: string,
+    ) => {
+      const run = managed.activeRun;
+      const placeholderId = run?.blankPlaceholderId;
+      if (!run || !placeholderId || placeholderId === replacementId) return;
+      run.blankPlaceholderId = null;
+      const placeholder = liveSession.tabs.get(placeholderId);
+      if (!placeholder || !isUntouchedBlankTab(liveSession, placeholder)) return;
+      for (const tab of liveSession.tabs.values()) {
+        if (tab.tabId !== placeholderId && tab.openedByAgent !== true) return;
+      }
+      closeBlankPlaceholder?.(liveSession, placeholderId, replacementId);
+      runtime.reconcileTargets(sessionId);
+    };
+
     const createOwned = async (url: string, background: boolean, signal?: AbortSignal) => {
       assertOpen();
       const run = managed.activeRun;
@@ -369,6 +405,16 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       const lifetime = signal ? AbortSignal.any([run.signal, signal]) : run.signal;
       throwIfAborted(lifetime);
       const liveSession = run.session;
+      if (
+        url !== "about:blank" &&
+        run.blankPlaceholderId === null &&
+        liveSession.tabs.size === 1
+      ) {
+        const [only] = liveSession.tabs.values();
+        if (only && isUntouchedBlankTab(liveSession, only)) {
+          run.blankPlaceholderId = only.tabId;
+        }
+      }
       const targets = agentBrowserTargets(liveSession, background ? "background" : "agent");
       const created = await targets.createTarget(url, lifetime);
       const entry = liveSession.tabs.get(created.id);
@@ -408,8 +454,12 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       },
       createTarget: async (url) => {
         const created = await createOwned(url, false);
-        const entry = currentSession().tabs.get(created.id);
-        if (entry) await focusAgentTab(currentSession(), entry);
+        const liveSession = currentSession();
+        const entry = liveSession.tabs.get(created.id);
+        if (entry) {
+          await focusAgentTab(liveSession, entry);
+          reclaimBlankPlaceholder(liveSession, entry.tabId);
+        }
         return created;
       },
       withScreenshotTarget: (id, expected, signal, capture) => {
@@ -432,6 +482,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         if (!entry || entry.agentTab !== undefined)
           throw browserError("BROWSER_TARGET_MISMATCH", "Tab is no longer available");
         await focusAgentTab(liveSession, entry);
+        reclaimBlankPlaceholder(liveSession, entry.tabId);
       },
       attachTab: async (targetId) => {
         assertOpen();
@@ -654,6 +705,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         requestApproval: context?.requestApproval,
         signal: AbortSignal.any([signal, over.signal]),
         notes: retargetNote ? [retargetNote] : [],
+        blankPlaceholderId: null,
       };
       managed.activeRun = activeRun;
       let result: ReplRunResult;
@@ -708,6 +760,9 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     onTabClosed: (session, tabId) => {
       const managed = sessions.get(session.sessionId);
       if (!managed || managed.disposed) return;
+      if (managed.activeRun?.blankPlaceholderId === tabId) {
+        managed.activeRun.blankPlaceholderId = null;
+      }
       managed.explicitViewportTabs.delete(tabId);
       managed.repl.emitPageEvent(tabId, "close");
     },

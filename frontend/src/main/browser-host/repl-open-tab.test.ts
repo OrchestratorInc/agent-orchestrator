@@ -110,7 +110,7 @@ const tick = (ms = 1) => vi.advanceTimersByTimeAsync(ms);
 
 describe("browser_run openTab", () => {
 	let test: ReturnType<typeof setup>;
-	// The agent's earlier tab is t2, behind the person's blank t1; a test opens t3.
+	// Opening FAST in beforeEach reclaims the initial blank t1, leaving t2; each test opens t3.
 	beforeEach(async () => {
 		vi.useFakeTimers();
 		engine.state.register.mockReset();
@@ -205,7 +205,7 @@ describe("browser_run openTab", () => {
 		await tick();
 		expect(page.loading).toBe(false);
 		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({
-			activeTabId: "t2", tabs: [{ id: "t1" }, { id: "t2" }],
+			activeTabId: "t2", tabs: [{ id: "t2" }],
 		});
 	});
 
@@ -283,7 +283,7 @@ describe("browser_run openTab", () => {
 		await tick();
 		expect(tabs.getTabOwnership!("t5")).toBe("owned");
 		expect(engine.state.events).toContainEqual(["t3", "popup", expect.objectContaining({ targetId: "t5" })]);
-		expect(await test.invoke("browser:getTabs", viewId)).toMatchObject({ activeTabId: "t1" });
+		expect(await test.invoke("browser:getTabs", viewId)).toMatchObject({ activeTabId: "t2" });
 		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" });
 		last.commit(FAST);
 		await tick();
@@ -293,7 +293,7 @@ describe("browser_run openTab", () => {
 		expect(run.value).toBeDefined();
 		expect(firstId).toBe("t3");
 		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t4" });
-		expect(await test.invoke("browser:getTabs", viewId)).toMatchObject({ activeTabId: "t1" });
+		expect(await test.invoke("browser:getTabs", viewId)).toMatchObject({ activeTabId: "t2" });
 	});
 
 	it("keeps approval context on the original action and rejects late replies after the run", async () => {
@@ -355,7 +355,7 @@ describe("browser_run openTab", () => {
 		await tick();
 		expect(next.opened.value).toMatchObject({ url: FAST });
 		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({
-			activeTabId: "t5", tabs: [{ id: "t1" }, { id: "t2" }, { id: "t5" }],
+			activeTabId: "t5", tabs: [{ id: "t2" }, { id: "t5" }],
 		});
 	});
 
@@ -370,7 +370,7 @@ describe("browser_run openTab", () => {
 		await tick();
 		expect(opened.error?.message).toBe(message);
 		expect(test.last().listenerCount("did-navigate")).toBe(listeners - 1);
-		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ tabs: [{ id: "t1" }, { id: "t2" }], activeTabId: "t2" });
+		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ tabs: [{ id: "t2" }], activeTabId: "t2" });
 	});
 
 	it("returns a silent tab after 15 s and says so in the output", async () => {
@@ -424,5 +424,55 @@ describe("browser_run openTab", () => {
 		test.last().load.resolve();
 		await tick();
 		expect(opened.value).toBeDefined();
+	});
+
+	it("reclaims a lone untouched blank tab on openTab(url) via background open+activate, but keeps navigated or failed tabs", async () => {
+		const fresh = setup();
+		const { viewId } = (await fresh.invoke("browser:ensure", "sess-bg")) as { viewId: string };
+		// Failing first openTab keeps the lone blank t1 alive.
+		engine.state.script = async (provider) => {
+			await provider.createBackgroundTarget!(SLOW).catch(noop);
+		};
+		const failedRun = track(fresh.host.execute("sess-bg", "run", { code: "fail-first" }));
+		await tick();
+		fresh.last().loading = false;
+		fresh.last().load.reject(new Error("ERR_CONNECTION_REFUSED (-102)"));
+		await tick();
+		expect(failedRun.value).toBeDefined();
+		expect(await fresh.invoke("browser:getTabs", viewId)).toMatchObject({
+			activeTabId: "t1", tabs: [{ id: "t1" }],
+		});
+
+		// Succeeding background open + activate reclaims untouched blank t1 and shows t3 in front.
+		engine.state.script = async (provider) => {
+			const created = await provider.createBackgroundTarget!(FAST);
+			await provider.activateTarget(created.id);
+		};
+		const okRun = track(fresh.host.execute("sess-bg", "run", { code: "open-ok" }));
+		await tick();
+		fresh.last().commit(FAST);
+		await tick();
+		expect(okRun.value).toBeDefined();
+		expect(await fresh.invoke("browser:getTabs", viewId)).toMatchObject({
+			activeTabId: "t3", tabs: [{ id: "t3", url: FAST }],
+		});
+
+		// A navigated user tab t1 is never closed when openTab(url) runs.
+		const navigated = setup();
+		const navView = (await navigated.invoke("browser:ensure", "sess-nav")) as { viewId: string };
+		navigated.last().commit(SLOW);
+		await tick();
+		engine.state.script = async (provider) => {
+			const created = await provider.createBackgroundTarget!(FAST);
+			await provider.activateTarget(created.id);
+		};
+		const navRun = track(navigated.host.execute("sess-nav", "run", { code: "keep-user" }));
+		await tick();
+		navigated.last().commit(FAST);
+		await tick();
+		expect(navRun.value).toBeDefined();
+		expect(await navigated.invoke("browser:getTabs", navView.viewId)).toMatchObject({
+			activeTabId: "t1", tabs: [{ id: "t1", url: SLOW }, { id: "t2", url: FAST }],
+		});
 	});
 });
