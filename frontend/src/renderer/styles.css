@@ -4820,24 +4820,23 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-/* The typing bubble eases in from the bot's side, as one does in a phone's chat. */
+/* The typing bubble fades in where it will sit. */
 .bot-typing-enter {
-	transform-origin: 0 100%;
-	animation: chat-bubble-pop 250ms cubic-bezier(0.23, 1, 0.32, 1) both;
+	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
-/* A bubble arriving in a bubbles chat: it rises a little and grows from its own corner. */
-@keyframes chat-bubble-pop {
+/* A bubble arriving in a bubbles chat fades in where it will sit. It does not
+   move: the view's own glide to the end (shared with every chat) brings it into
+   sight, and a rise on top of that read as two motions at once. */
+@keyframes chat-bubble-in {
 	from {
 		opacity: 0;
-		transform: translateY(10px) scale(0.96);
 	}
 }
 
-/* The user's own message arrives the same way, from its corner on the right. */
+/* The user's own message arrives the same way. */
 [data-bubble-turn] .chat-human-message-enter {
-	transform-origin: 100% 100%;
-	animation: chat-bubble-pop 320ms cubic-bezier(0.23, 1, 0.32, 1) both;
+	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* The typing bubble steps away and comes back where it stands, keeping its room. */
