@@ -58,6 +58,7 @@ import {
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
 import { notificationsRevampEnabled } from "../lib/notifications-revamp";
+import { registerNotificationBell } from "../lib/notification-bell-anchor";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
 	allowsEveryNotification,
@@ -821,6 +822,11 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// A fullscreen pane mounts its own bell and covers the panel's; only the bell
 	// the user can see answers the menu.
 	const anchorRef = useRef<HTMLSpanElement>(null);
+	// With the revamp, notification popups come out of the bell, wherever it is.
+	useLayoutEffect(() => {
+		const element = anchorRef.current;
+		return revamp && element ? registerNotificationBell(element, placement) : undefined;
+	}, [placement, revamp]);
 	useAppMenuAvailable("toggle-notifications", true);
 	useAppMenuAction("toggle-notifications", () => {
 		const fullscreenElement = document.fullscreenElement;
