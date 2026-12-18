@@ -1177,6 +1177,10 @@ export function installCloudIPC(
     }
     if (!(await signOutCloud(dataDir, account))) return false;
     await onSignedOut().catch(() => undefined);
+    // An account signed in during the cleanup stays signed in, in every renderer too.
+    const replaced = await withAuthMutation(dataDir, () => readAuthStore(dataDir))
+      .then((store) => store.session !== null, () => false);
+    if (replaced) return false;
     notifyRenderers(null);
     return true;
   });

@@ -99,6 +99,7 @@ import {
   showCloudSignInFailure,
   signOutCloud,
   writeAuthStore,
+  type StoredSession,
 } from "./cloud-auth";
 
 describe("native WorkOS authentication", () => {
@@ -1632,6 +1633,31 @@ describe("cloud:signOut", () => {
     const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as () => Promise<void>;
     await handler();
     expect(order).toEqual(["telemetry retired", "notified"]);
+    await rm(dataDir, { recursive: true, force: true });
+  });
+});
+
+describe("cloud:signOut for one account", () => {
+  it("keeps an account signed in during the cleanup, and does not tell the renderers otherwise", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    const session = (id: string): StoredSession => ({
+      accessToken: `token_${id}`,
+      refreshToken: `refresh_${id}`,
+      authProvider: "workos",
+      user: { id, email: `${id}@example.com`, displayName: id },
+      storedAt: new Date().toISOString(),
+    });
+    await writeAuthStore(dataDir, { session: session("user_A"), pkce: null });
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockClear();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => {
+      await writeAuthStore(dataDir, { session: session("user_B"), pkce: null });
+    });
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
+
+    await expect(handler({}, "user_A")).resolves.toBe(false);
+    expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: { user: { id: "user_B" } } });
     await rm(dataDir, { recursive: true, force: true });
   });
 });
