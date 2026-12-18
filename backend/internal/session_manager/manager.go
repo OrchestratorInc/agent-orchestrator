@@ -441,6 +441,7 @@ type Store interface {
 	SetTaskPreparationBase(ctx context.Context, id domain.SessionID, baseSHA, baseRef string) (bool, error)
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
+	ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error
 }
 
 // conversationSettingsStore is the narrow optional read boundary for deriving
@@ -1626,7 +1627,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
 	}
+	earlyAgent := false
 	if prep != nil {
+		// Decided while the session is still hidden.
+		earlyAgent = m.takeTaskAgent(ctx, prep, cfg, systemPrompt, asyncChat)
 		// A synchronous spawn can be promoted as ready only after the hidden
 		// preparation has finished publishing its worktree. Otherwise its late
 		// publication loses the provisioning-state fence and deletes the worktree.
@@ -1716,6 +1720,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			promptBytes:       promptBytes,
 			systemPromptBytes: systemPromptBytes,
 			preparation:       prep,
+			earlyAgent:        earlyAgent,
 			releaseHarness:    releaseHarness,
 		})
 		if err == nil {

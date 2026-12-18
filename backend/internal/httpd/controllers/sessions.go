@@ -123,6 +123,7 @@ type SessionService interface {
 	DelegateTask(ctx context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error)
 	PrepareTask(ctx context.Context, projectID domain.ProjectID) (string, error)
 	CancelTaskPreparation(ctx context.Context, token string) error
+	SetTaskAgent(ctx context.Context, token string, in *sessionsvc.DelegateTaskInput)
 	ListPRListing(ctx context.Context, id domain.SessionID) (sessionsvc.PRListing, error)
 	ClaimPR(ctx context.Context, id domain.SessionID, ref string, opts sessionsvc.ClaimPROptions) (sessionsvc.ClaimPRResult, error)
 	StageAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error)
@@ -370,6 +371,8 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/orchestrators/delegate", c.delegateTask)
 	r.Post("/projects/{id}/tasks/prepare", c.prepareTask)
 	r.Delete("/task-preparations/{token}", c.cancelTaskPreparation)
+	r.Put("/task-preparations/{token}/agent", c.setTaskAgent)
+	r.Delete("/task-preparations/{token}/agent", c.stopTaskAgent)
 	r.Get("/orchestrators/{id}", c.getOrchestrator)
 }
 
@@ -2889,6 +2892,43 @@ func (c *SessionsController) prepareTask(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, PrepareTaskResponse{OK: true, TaskPreparation: token})
+}
+
+// setTaskAgent answers before the agent has started: the send does not depend on it.
+func (c *SessionsController) setTaskAgent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/task-preparations/{token}/agent")
+		return
+	}
+	var in SetTaskAgentRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if !in.ApprovalMode.Valid() {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_APPROVAL_MODE", "approvalMode is invalid", nil)
+		return
+	}
+	c.Svc.SetTaskAgent(r.Context(), chi.URLParam(r, "token"), &sessionsvc.DelegateTaskInput{
+		RequestedAgent:    in.Agent,
+		Model:             domain.SanitizeControlChars(strings.TrimSpace(in.Model)),
+		Effort:            sanitizedOptionalString(in.Effort),
+		ApprovalMode:      in.ApprovalMode,
+		RequestedMode:     in.Mode,
+		AccountID:         strings.TrimSpace(in.AccountID),
+		FastMode:          in.FastMode,
+		AutoCompactWindow: in.AutoCompactWindow,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *SessionsController) stopTaskAgent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "DELETE", "/api/v1/task-preparations/{token}/agent")
+		return
+	}
+	c.Svc.SetTaskAgent(r.Context(), chi.URLParam(r, "token"), nil)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *SessionsController) cancelTaskPreparation(w http.ResponseWriter, r *http.Request) {

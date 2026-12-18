@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
 	delete: vi.fn(),
 	get: vi.fn(),
 	post: vi.fn(),
+	put: vi.fn(),
 	remoteGet: vi.fn(),
 	remotePost: vi.fn(),
 	remoteDelete: vi.fn(),
@@ -101,6 +102,7 @@ vi.mock("../lib/api-client", () => ({
 		DELETE: h.delete,
 		GET: h.get,
 		POST: h.post,
+		PUT: h.put,
 	},
 	apiErrorCode: (error: { code?: string }) => error?.code,
 	apiErrorMessage: (error: { message?: string }, fallback = "err") => error?.message ?? fallback,
@@ -4978,6 +4980,30 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(h.delete).toHaveBeenCalledWith("/api/v1/task-preparations/{token}", { params: { path: { token: "proj-1-7" } } });
 	});
 
+	it("starts the selected agent in the prepared worktree and stops it when the page goes away", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+		h.delete.mockResolvedValue({});
+		h.put.mockResolvedValue({});
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}/tasks/prepare"
+			? { data: { taskPreparation: "proj-1-7" } }
+			: { data: {} });
+		function Launcher() {
+			const task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		const { unmount } = render(<Wrap><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		const agentRoute = ["/api/v1/task-preparations/{token}/agent", expect.objectContaining({ params: { path: { token: "proj-1-7" } } })];
+		await waitFor(() => expect(h.put).toHaveBeenCalledWith(agentRoute[0], expect.objectContaining({
+			params: { path: { token: "proj-1-7" } },
+			body: expect.objectContaining({ agent: "claude-code" }),
+		})));
+		expect(h.put).toHaveBeenCalledTimes(1);
+		unmount();
+		expect(h.delete).toHaveBeenCalledWith(...agentRoute);
+	});
+
 	it("prepares a listed project's worktree before the project read answers", async () => {
 		h.listedProjects.push("proj-1");
 		h.get.mockImplementation(() => new Promise(() => {}));
@@ -5006,13 +5032,13 @@ describe("useTaskLaunch on the new chat page", () => {
 		const first = render(<Wrap><Launcher /></Wrap>);
 		await screen.findByText("proj-1-7");
 		first.unmount();
-		expect(h.delete).not.toHaveBeenCalled();
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 
 		render(<Wrap><Launcher /></Wrap>);
 		await screen.findByText("proj-1-7");
 		const prepares = h.post.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/tasks/prepare");
 		expect(prepares).toHaveLength(1);
-		expect(h.delete).not.toHaveBeenCalled();
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 	});
 
 	it("keeps the newer left worktree when an older request answers late", async () => {
@@ -5084,7 +5110,7 @@ describe("useTaskLaunch on the new chat page", () => {
 			await screen.findByText("proj-1-7");
 			const prepares = h.post.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/tasks/prepare");
 			expect(prepares).toHaveLength(1);
-			expect(h.delete).not.toHaveBeenCalled();
+			expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 		} finally {
 			now.mockRestore();
 		}

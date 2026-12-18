@@ -142,6 +142,37 @@ function cancelTaskPreparation(token: string, hostId?: string): void {
 	}
 }
 
+// Long enough that clicking through agents does not start each one.
+const EARLY_AGENT_DELAY_MS = 400;
+
+/** The agent choices a send and an early start both give the host. */
+function agentSelectionBody(input: Pick<CreateTaskInput, "agent" | "model" | "effort" | "mode" | "approvalMode" | "accountId" | "fastMode" | "autoCompactWindow">) {
+	return {
+		agent: input.agent,
+		...(input.model ? { model: input.model } : {}),
+		...(input.effort !== undefined ? { effort: input.effort } : {}),
+		...(input.mode ? { mode: input.mode } : {}),
+		...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
+		...(input.accountId ? { accountId: input.accountId } : {}),
+		...(input.fastMode ? { fastMode: true } : {}),
+		...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
+	};
+}
+
+/** Starts selection's agent in a prepared worktree before its send, or stops it. */
+function setEarlyAgent(token: string, selection: ReturnType<typeof agentSelectionBody> | undefined, hostId?: string): void {
+	const params = { path: { token } };
+	try {
+		const client = hostId ? clientForHost(hostId) : apiClient;
+		void (selection
+			? client.PUT("/api/v1/task-preparations/{token}/agent", { params, body: selection })
+			: client.DELETE("/api/v1/task-preparations/{token}/agent", { params })
+		).catch(() => { /* The send starts the agent itself. */ });
+	} catch {
+		// A disconnected host stops the agent when the preparation expires.
+	}
+}
+
 // A host deletes a preparation five minutes after it was made or last used
 // (the daemon's defaultTaskPreparationTTL; reading or staging its files counts
 // as use). A kept one is offered again for a minute less, so a send does not
@@ -482,16 +513,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 						projectId: input.projectId,
 						brief: input.brief,
 						...(input.branch ? { branch: input.branch } : {}),
-						agent: input.agent,
-						...(input.model ? { model: input.model } : {}),
-						...(input.effort !== undefined ? { effort: input.effort } : {}),
-						...(input.mode ? { mode: input.mode } : {}),
-						...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
-						...(input.accountId ? { accountId: input.accountId } : {}),
+						...agentSelectionBody(input),
 						...(wireAttachments ? { attachments: wireAttachments } : {}),
 						...(input.taskPreparation ? { taskPreparation: input.taskPreparation } : {}),
-						...(input.fastMode ? { fastMode: true } : {}),
-						...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
 					},
 				});
 				if (error) {
@@ -639,6 +663,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// A send in flight claims its preparation; any other is kept for the
 			// next visit to this project rather than thrown away.
 			if (token && token !== launchingPreparationRef.current) {
+				setEarlyAgent(token, undefined, hostId);
 				keepPreparation(key, { token, aliveAt: taskPreparationAliveAtRef.current }, hostId);
 			}
 		};
@@ -1548,6 +1573,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 	// The interface a plain submit asks for; a TUI-only agent cannot open Chat.
 	const submitMode: TaskLaunchOptions["interfaceMode"] = isChatOnlyAgent(selectedAgent) ? "chat" : requiresTuiFallback ? "tui" : undefined;
+	// A branch of the user's own does not use the prepared worktree.
+	const earlyAgentSelection = preparedSessionId && canSubmit && !isSubmitting && !branchOverride
+		? JSON.stringify(agentSelectionBody({
+			agent: selectedAgent as CreateTaskInput["agent"],
+			model: requestedModel,
+			effort: requestedEffort,
+			mode: submitMode,
+			approvalMode: launchApproval,
+			accountId,
+			fastMode: requestedFast,
+			autoCompactWindow: requestedAutoCompact,
+		}))
+		: "";
+	useEffect(() => {
+		if (!earlyAgentSelection) return;
+		const timer = window.setTimeout(() => setEarlyAgent(preparedSessionId, JSON.parse(earlyAgentSelection), hostId), EARLY_AGENT_DELAY_MS);
+		return () => window.clearTimeout(timer);
+	}, [earlyAgentSelection, hostId, preparedSessionId]);
 	const launchFallback = (brief: string, clientRequestId?: string, files?: FileAttachmentPayload[]) =>
 		fallbackAction === "bypass-permissions"
 			? launch(brief, { interfaceMode: isChatOnlyAgent(selectedAgent) ? "chat" : undefined, approvalMode: "bypass-permissions", clientRequestId, attachments: files })
