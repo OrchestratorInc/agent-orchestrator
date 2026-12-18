@@ -106,7 +106,9 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 			await signOutAccount(account);
 			leave();
 		} catch (failure) {
-			setError(t("profile.delete.signOutFailed", { message: failure instanceof Error ? failure.message : String(failure) }));
+			const message = (failure instanceof Error ? failure.message : String(failure))
+				.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, "");
+			setError(t("profile.delete.signOutFailed", { message }));
 		}
 	};
 

@@ -219,9 +219,9 @@ describe("ProfilePage", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
 		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
 		answer();
-		mocks.signOut.mockRejectedValueOnce(new Error("The saved sign-in could not be removed."));
+		mocks.signOut.mockRejectedValueOnce(new Error("Error invoking remote method 'cloud:signOut': Error: The saved sign-in could not be removed."));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
-		expect(await within(dialog).findByRole("alert")).toHaveTextContent("The saved sign-in could not be removed.");
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("failed: The saved sign-in could not be removed.");
 		expect(mocks.navigate).not.toHaveBeenCalled();
 
 		await userEvent.click(within(dialog).getByRole("button", { name: "Sign out" }));

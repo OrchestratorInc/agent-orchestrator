@@ -948,6 +948,8 @@ function startLoopbackCallbackServer(dataDir: string): void {
 /**
  * Removes the sign-in. With `account`, only that account's: one signed in
  * since is kept, checked where the store is removed, and this answers false.
+ * A saved sign-in that cannot be read or is hidden by a storage outage is
+ * kept too, and this throws so the caller can try again.
  */
 export async function signOutCloud(dataDir: string, account?: string): Promise<boolean> {
   if (account === undefined) {
@@ -956,8 +958,11 @@ export async function signOutCloud(dataDir: string, account?: string): Promise<b
     return true;
   }
   return withAuthMutation(dataDir, async () => {
-    const signedIn = await readAuthStore(dataDir).then((store) => store.session?.user.id, () => undefined);
-    if (signedIn !== undefined && signedIn !== account) return false;
+    const store = await readAuthStore(dataDir);
+    if (store.session === null && isSavedSignInHidden(dataDir)) {
+      throw new Error("The saved Orchestrator Cloud sign-in can't be checked right now, so it was kept. Try again in a moment.");
+    }
+    if (store.session !== null && store.session.user.id !== account) return false;
     invalidateAuthOperations(dataDir);
     await removeAuthStore(dataDir);
     return true;

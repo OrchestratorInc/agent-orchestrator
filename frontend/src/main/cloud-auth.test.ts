@@ -242,6 +242,21 @@ describe("native WorkOS authentication", () => {
     await expect(getCloudSession(dataDir)).resolves.toBeNull();
   });
 
+  it("keeps a sign-in it cannot check when signing out one account", async () => {
+    await beginCloudSignIn(dataDir);
+    const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
+    if (!account) throw new Error("expected a signed-in account");
+
+    mocks.storeReadFailures = ["EACCES"];
+    await expect(signOutCloud(dataDir, "user_other")).rejects.toThrow("could not be read");
+    mocks.encryptionAvailable = false;
+    await expect(signOutCloud(dataDir, "user_other")).rejects.toThrow("can't be checked right now");
+    mocks.encryptionAvailable = true;
+    await expect(getCloudSession(dataDir)).resolves.toMatchObject({ user: { id: account.user.id } });
+    await expect(signOutCloud(dataDir, "user_other")).resolves.toBe(false);
+    await expect(signOutCloud(dataDir, account.user.id)).resolves.toBe(true);
+  });
+
   it("keeps a newer pending login when an already completed callback repeats", async () => {
     await beginCloudSignIn(dataDir);
     const callback = "ao-app://callback?code=code_123&state=state_123";
