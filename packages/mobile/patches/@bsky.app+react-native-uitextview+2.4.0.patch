@@ -194,6 +194,35 @@ index 45700cd..ecb864d 100644
  - (void)textViewDidChangeSelection:(UITextView *)textView
  {
    if (_suppressSelectionChange) {
+diff --git a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewComponentDescriptor.h b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewComponentDescriptor.h
+index 916c44d..d38c6b2 100644
+--- a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewComponentDescriptor.h
++++ b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewComponentDescriptor.h
+@@ -6,7 +6,23 @@
+ #include <react/renderer/componentregistry/ComponentDescriptorProviderRegistry.h>
+ 
+ namespace facebook::react {
+-using RNUITextViewComponentDescriptor = ConcreteComponentDescriptor<RNUITextViewShadowNode>;
++// One TextLayoutManager for every text view, as ParagraphComponentDescriptor
++// keeps for Text: its measure cache belongs to the instance.
++class RNUITextViewComponentDescriptor final : public ConcreteComponentDescriptor<RNUITextViewShadowNode> {
++ public:
++  explicit RNUITextViewComponentDescriptor(const ComponentDescriptorParameters &parameters)
++      : ConcreteComponentDescriptor<RNUITextViewShadowNode>(parameters),
++        textLayoutManager_(std::make_shared<const TextLayoutManager>(contextContainer_)) {}
++
++ protected:
++  void adopt(ShadowNode &shadowNode) const override {
++    ConcreteComponentDescriptor<RNUITextViewShadowNode>::adopt(shadowNode);
++    static_cast<RNUITextViewShadowNode &>(shadowNode).setTextLayoutManager(textLayoutManager_);
++  }
++
++ private:
++  const std::shared_ptr<const TextLayoutManager> textLayoutManager_;
++};
+ 
+ void RNUITextViewSpec_registerComponentDescriptorsFromCodegen(
+   std::shared_ptr<const ComponentDescriptorProviderRegistry> registry);
 diff --git a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewManager.mm b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewManager.mm
 index e2e062d..de049ab 100644
 --- a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewManager.mm
@@ -206,7 +235,7 @@ index e2e062d..de049ab 100644
  @interface RNUITextViewManager : RCTViewManager
  @end
 diff --git a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.cpp b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.cpp
-index 15b5c6b..e7f8e76 100644
+index 15b5c6b..72734a2 100644
 --- a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.cpp
 +++ b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.cpp
 @@ -9,9 +9,8 @@ namespace facebook::react {
@@ -221,6 +250,40 @@ index 15b5c6b..e7f8e76 100644
    shadowView.state = nullptr;
    return shadowView;
  }
+@@ -44,9 +43,7 @@ Size RNUITextViewShadowNode::measureContent(
+       .pointScaleFactor = layoutContext.pointScaleFactor,
+       .surfaceId = getSurfaceId(),
+     };
+-    const auto textLayoutManager = std::make_shared<const TextLayoutManager>(getContextContainer());
+-
+-    return textLayoutManager->measure(
++    return textLayoutManager_->measure(
+       AttributedStringBox{attributedString},
+       paragraphAttributes,
+       textLayoutContext,
+diff --git a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.h b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.h
+index fdc8592..fb3dc74 100644
+--- a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.h
++++ b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.h
+@@ -36,6 +36,11 @@ public:
+     return traits;
+   }
+ 
++  void setTextLayoutManager(std::shared_ptr<const TextLayoutManager> textLayoutManager) {
++    ensureUnsealed();
++    textLayoutManager_ = std::move(textLayoutManager);
++  }
++
+   void layout(LayoutContext layoutContext) override;
+ 
+   Size measureContent(
+@@ -44,5 +49,6 @@ public:
+ 
+ private:
+   AttributedString getAttributedString(const LayoutContext& layoutContext) const;
++  std::shared_ptr<const TextLayoutManager> textLayoutManager_;
+ };
+ } // namespace facebook::React
 diff --git a/node_modules/@bsky.app/react-native-uitextview/lib/commonjs/RNUITextViewNativeComponent.ts b/node_modules/@bsky.app/react-native-uitextview/lib/commonjs/RNUITextViewNativeComponent.ts
 index 30b49b0..85e7686 100644
 --- a/node_modules/@bsky.app/react-native-uitextview/lib/commonjs/RNUITextViewNativeComponent.ts
