@@ -124,7 +124,7 @@ import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
 import { closeSidebarTab, DOCKABLE_PANELS, panelTabId, panelTabView } from "../lib/dock-panels";
 import { DockedPanelChip, DockedPanelHost } from "./DockedPanel";
 import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
-import { sessionPRDisplaySummaries } from "../lib/pr-display";
+import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { ArtifactOpenRequest } from "./SessionArtifactsView";
 import { SessionTopbarActions } from "./SessionTopbarActions";
@@ -184,7 +184,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
-import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
+import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type FilesSource, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { isAbsoluteFileReference, matchWorkspaceFilePath, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
 import { isKnownTextFilePath, isUnpreviewableBinaryPath } from "../../shared/local-file";
 import { fileMediaKind } from "../lib/file-media";
@@ -1005,14 +1005,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// session's facts, so a PR the summary found first keeps the tab it opened.
 	// Nothing closes until the summary has loaded, and nothing asks for it while
 	// no PR tab is open.
-	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session) && !session?.cloud, undefined, false, hostId);
+	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
-		const urls = new Set(sessionPRUrls.split("\n"));
+		const urls = sessionPRUrls.split("\n");
 		// A docked sidebar panel's tab is not a PR's: it stays.
-		for (const url of prTabs.open) if (!urls.has(url) && !panelTabView(url)) closePRTab(uiSessionId, url);
+		for (const url of prTabs.open) if (!urls.some((listed) => samePRUrl(listed, url)) && !panelTabView(url)) closePRTab(uiSessionId, url);
 	}, [prTabs.open, sessionPRUrls, uiSessionId]);
 	const [dirtyFilesBySession, setDirtyFilesBySession] = useState<Record<string, Record<string, true>>>({});
 	const dirtyFiles = dirtyFilesBySession[uiSessionId] ?? {};
@@ -3159,10 +3159,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [hostId, prepareFilesInspector, queryClient, resetFilesSelection, sessionId, t, uiSessionId]);
 
 	const handleOpenReviewFile = useCallback(
-		(target: { line?: number; path: string }) => {
-			void revealResolvedWorkspaceFile(target.path, { line: target.line, mode: "diff" });
+		(target: { line?: number; path: string; source?: FilesSource }) => {
+			// A Cloud session's files are not in this machine's workspace manifest.
+			if (session?.cloud) openCenterFile(target.path, { line: target.line, mode: "diff", source: target.source });
+			else void revealResolvedWorkspaceFile(target.path, { line: target.line, mode: "diff" });
 		},
-		[revealResolvedWorkspaceFile],
+		[openCenterFile, revealResolvedWorkspaceFile, session?.cloud],
 	);
 
 	// A review thread the Files review should bring into view, until it has.
@@ -3171,9 +3173,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const threadRequestTargets = useRef(new Map<number, { line?: number; path: string }>());
 	const setFilesSelection = useUiStore((state) => state.setFilesSelection);
 	const handleViewThreadInDiff = useLatestCallback(
-		(target: { line?: number; path: string; threadId?: string }) => {
+		(target: { line?: number; path: string; threadId?: string; source?: FilesSource }) => {
 			const { threadId } = target;
-			if (!threadId) {
+			// Cloud's Files view takes no thread request: its threads open on the file's diff.
+			if (session?.cloud || !threadId) {
 				handleOpenReviewFile(target);
 				return;
 			}
@@ -4139,7 +4142,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								<div className={cn("absolute inset-0 z-10", url !== activePRUrl && "invisible pointer-events-none")} key={url}>
 									<DockedPanelHost sessionKey={uiSessionId} view={panelTabView(url)!} />
 								</div>
-							) : session && !session.cloud ? (
+							) : session ? (
 								<div className={cn("absolute inset-0 z-10", url !== activePRUrl && "invisible pointer-events-none [content-visibility:hidden]")} key={url}>
 									<Activity mode={url === activePRUrl ? "visible" : "hidden"}>
 										<PRTabPane

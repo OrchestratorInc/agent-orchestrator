@@ -1265,6 +1265,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if rolePermission := roleOverride(cfg.Kind, project.Config).AgentConfig.Permissions; rolePermission != "" {
 		projectPermission = rolePermission
 	}
+	appPermissions := m.defaultPermissions(ctx, resolvedHarness, cfg.Kind, project.Config)
+	inheritsOrchestrator := false
 	if cfg.ParentSessionID != "" {
 		parent, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
 		if err != nil {
@@ -1304,11 +1306,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				}
 			}
 		}
-		if !sameProject || !isOrchestrator {
-			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config); err != nil {
+		inheritsOrchestrator = sameProject && isOrchestrator
+		if !inheritsOrchestrator {
+			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions); err != nil {
 				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
 		}
+	}
+	if cfg.AgentConfig.Permissions == "" && !inheritsOrchestrator {
+		cfg.AgentConfig.Permissions = appPermissions
 	}
 	// A per-project role override picks the harness when the spawn names none,
 	// so a project can default workers to one agent and orchestrators to another.

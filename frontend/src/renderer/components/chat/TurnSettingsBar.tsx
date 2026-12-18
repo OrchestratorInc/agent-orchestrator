@@ -36,6 +36,7 @@ import { cn } from "../../lib/utils";
 import { effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel } from "../settings/EffortPicker";
 import { agentModelDisplayLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { Switch } from "../ui/switch";
+import { DropdownMenuSegment, DropdownMenuSegmentedRow } from "../ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { agentLabel } from "../../lib/agent-options";
@@ -156,6 +157,8 @@ export function TurnSettingsBar({
 	rememberPermissionsPending,
 	rememberPermissionsError,
 	rememberedPermissionMode,
+	appPermissionMode,
+	onRememberForAllProjects,
 	configOptions,
 	onChangeConfigOption,
 	configPending,
@@ -196,6 +199,10 @@ export function TurnSettingsBar({
 	rememberPermissionsPending?: boolean;
 	rememberPermissionsError?: string;
 	rememberedPermissionMode?: ApprovalMode;
+	/** The mode every project starts in, for an agent that has one. */
+	appPermissionMode?: ApprovalMode;
+	/** Saves the mode every project starts in; `null` clears it. Replaces the switch with Off, This project and All projects. */
+	onRememberForAllProjects?: (mode: ApprovalMode | null) => Promise<unknown> | void;
 	/** Controls advertised by an ACP agent for this exact live session. */
 	configOptions?: ChatConfigOption[];
 	onChangeConfigOption?: (
@@ -343,7 +350,30 @@ export function TurnSettingsBar({
 		rememberedPermissionMode === rememberMode ||
 		(harness === "codex" && rememberMode === "default" && rememberedPermissionMode === "bypass-permissions")
 	);
-	const rememberAction = onRememberPermissions && rememberMode && !planning ? (
+	const projectStored = rememberedPermissionMode !== undefined;
+	const rememberScope = remembered ? "project" : !projectStored && appPermissionMode === rememberMode ? "all" : "off";
+	const chooseRememberScope = async (scope: string) => {
+		if (!onRememberPermissions || !onRememberForAllProjects || !rememberMode || scope === rememberScope) return;
+		if (scope === "project") {
+			await onRememberPermissions(rememberMode);
+			return;
+		}
+		if (scope === "all") await onRememberForAllProjects(rememberMode);
+		if (projectStored) await onRememberPermissions(null);
+		if (scope === "off" && appPermissionMode === rememberMode) await onRememberForAllProjects(null);
+	};
+	const rememberAction = onRememberPermissions && rememberMode && !planning ? onRememberForAllProjects ? (
+		<DropdownMenuSegmentedRow
+			label="Remember this mode"
+			value={rememberScope}
+			onValueChange={optionDisabled ? () => {} : (scope) => void chooseRememberScope(scope).catch(() => {})}
+			className="mt-1 border-t border-border px-1 pt-2"
+		>
+			{([["off", "Off"], ["project", "This project"], ["all", "All projects"]] as const).map(([value, label]) => (
+				<DropdownMenuSegment key={value} value={value} onSelect={(event) => event.preventDefault()}>{label}</DropdownMenuSegment>
+			))}
+		</DropdownMenuSegmentedRow>
+	) : (
 		<ToggleRow
 			label="Remember for this project"
 			checked={remembered}
@@ -369,6 +399,8 @@ export function TurnSettingsBar({
 		: modeOption;
 	// With another agent picked, the permission control is the mode it will start in,
 	// which it may not share with the chat (Kimi runs only in its default, Pi only bypassed).
+	const refusedAuto = settings.approvalMode === "auto" && shownModeOption?.choices.find((choice) => choice.permissionMode === "auto" && choice.unavailableReason);
+	const modeNote = refusedAuto && shownModeOption ? `${refusedAuto.name} isn't available; using ${optionCurrentLabel(shownModeOption)}.` : undefined;
 	const pending = agentSwitch?.pending;
 	const pendingModes = pending ? agentSwitch?.pendingPermissionModes : undefined;
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
@@ -607,6 +639,7 @@ export function TurnSettingsBar({
 								title={harness === "agy" ? "Approval policy for the next turn" : undefined}
 								disabled={optionDisabled}
 								onChange={(value) => applyOption(shownModeOption.id, value)}
+								note={modeNote}
 								footer={rememberAction}
 								leadIcon={unified ? modeChoiceIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)) : undefined}
 								showCaret
@@ -1152,6 +1185,7 @@ function ConfigOptionPicker({
 	title,
 	onChange,
 	disabled,
+	note,
 	footer,
 	leadIcon,
 	showCaret,
@@ -1163,6 +1197,7 @@ function ConfigOptionPicker({
 	title?: string;
 	onChange: (value: ChatConfigOptionValue) => void;
 	disabled?: boolean;
+	note?: string;
 	footer?: ReactNode;
 	leadIcon?: AppIcon;
 	/** Set on the permission control only. */
@@ -1180,6 +1215,7 @@ function ConfigOptionPicker({
 			showCaret={showCaret}
 			onFocus={isModelOption(option) ? focusModelSearch : undefined}
 		>
+			{note ? <p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{note}</p> : null}
 			{isModelOption(option) ? (
 				<ConfigModelChoices option={option} onChange={onChange} groupClaude={groupClaude} />
 			) : leadIcon && option.type === "select" ? (
@@ -1189,8 +1225,9 @@ function ConfigOptionPicker({
 						mode={choice.permissionMode}
 						refuses={!choice.permissionMode && isDontAskChoice(choice)}
 						title={choice.name}
-						description={choice.description}
+						description={choice.unavailableReason ?? choice.description}
 						active={choice.value === option.currentValue}
+						disabled={Boolean(choice.unavailableReason)}
 						onSelect={() => onChange({ value: choice.value })}
 					/>
 				))
@@ -1377,7 +1414,7 @@ function PermissionRow({
 	title: string;
 	description?: string;
 	active: boolean;
-	/** The agent picked for the next message cannot run in this mode. */
+	/** The agent cannot run in this mode. */
 	disabled?: boolean;
 	onSelect: () => void;
 }) {
