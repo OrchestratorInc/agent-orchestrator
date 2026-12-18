@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -20,6 +21,7 @@ func TestCheckEffortOffline(t *testing.T) {
 		{harness: domain.HarnessAider, effort: "  "},
 		{harness: "", effort: "turbo"},
 		{harness: domain.HarnessGrok, effort: "high"},
+		{harness: domain.HarnessCopilot, effort: "high"},
 		{harness: domain.HarnessKiro, effort: " High "},
 		{harness: domain.HarnessClaudeCode, effort: "xhigh"},
 		{harness: domain.HarnessCodex, effort: "anything-the-catalog-decides"},
@@ -28,5 +30,33 @@ func TestCheckEffortOffline(t *testing.T) {
 		if refused := errors.Is(err, ports.ErrUnsupportedEffort); refused != tc.refused || (!tc.refused && err != nil) {
 			t.Errorf("CheckEffortOffline(%q, %q) = %v, want refused=%t", tc.harness, tc.effort, err, tc.refused)
 		}
+	}
+}
+
+// TestResolveAgentConfigCopilotEffortDependsOnMode asserts Copilot forwards a
+// requested effort only to its Terminal: an inherited role level keeps the
+// provider default there, and Chat, whose ACP connection takes no effort,
+// refuses an explicit level and clears an inherited one.
+func TestResolveAgentConfigCopilotEffortDependsOnMode(t *testing.T) {
+	m := &Manager{}
+	project := domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "xhigh"}}}
+	resolve := func(mode domain.SessionMode, effort string, override bool) (ports.AgentConfig, error) {
+		return m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCopilot, RequestedMode: mode,
+			AgentConfig: ports.AgentConfig{Effort: effort}, EffortOverride: override,
+		}, project)
+	}
+
+	if resolved, err := resolve(domain.SessionModeTUI, " high ", true); err != nil || resolved.Effort != "high" {
+		t.Fatalf("terminal explicit effort = %#v, %v, want high", resolved, err)
+	}
+	if resolved, err := resolve(domain.SessionModeTUI, "", false); err != nil || resolved.Effort != "" {
+		t.Fatalf("terminal inherited effort = %#v, %v, want provider default", resolved, err)
+	}
+	if _, err := resolve(domain.SessionModeChat, "high", true); !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("chat explicit effort err = %v, want ErrUnsupportedEffort", err)
+	}
+	if resolved, err := resolve(domain.SessionModeChat, "", false); err != nil || resolved.Effort != "" {
+		t.Fatalf("chat inherited effort = %#v, %v, want provider default", resolved, err)
 	}
 }

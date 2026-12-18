@@ -10,7 +10,8 @@ import (
 )
 
 // harnessTakesEffort reports whether a harness's launch takes an effort level
-// in every mode. Grok takes one only in Chat mode, so it is not listed.
+// in every mode. Grok takes one only in Chat mode and Copilot only in Terminal
+// mode, so neither is listed.
 func harnessTakesEffort(harness domain.AgentHarness) bool {
 	switch harness {
 	case domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessCommandCode, domain.HarnessHermes,
@@ -21,7 +22,7 @@ func harnessTakesEffort(harness domain.AgentHarness) bool {
 }
 
 func harnessEffortUnsupportedError(harness domain.AgentHarness) error {
-	return errors.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter agents, or Grok Chat", ports.ErrUnsupportedEffort, harness)
+	return errors.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter agents, Grok Chat, or Copilot Terminal", ports.ErrUnsupportedEffort, harness)
 }
 
 func kiroEffortLevelError(harness domain.AgentHarness, effort string) error {
@@ -35,12 +36,12 @@ func kiroEffortLevelError(harness domain.AgentHarness, effort string) error {
 // and a level no Claude model accepts. It returns an error wrapping
 // ports.ErrUnsupportedEffort, the same one a spawn gives for these cases.
 //
-// An empty effort or harness passes, and so does Grok (whose effort depends on
-// the session mode) and every catalog-backed level (Codex, Pi, ...), which only
-// the selected model's catalog or the agent's CLI can confirm.
+// An empty effort or harness passes, and so do Grok and Copilot (whose effort
+// depends on the session mode) and every catalog-backed level (Codex, Pi, ...),
+// which only the selected model's catalog or the agent's CLI can confirm.
 func CheckEffortOffline(harness domain.AgentHarness, effort string) error {
 	effort = strings.TrimSpace(effort)
-	if effort == "" || harness == "" || harness == domain.HarnessGrok {
+	if effort == "" || harness == "" || harness == domain.HarnessGrok || harness == domain.HarnessCopilot {
 		return nil
 	}
 	if !harnessTakesEffort(harness) {

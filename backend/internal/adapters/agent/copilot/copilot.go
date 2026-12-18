@@ -93,7 +93,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 
 // GetLaunchCommand builds the argv to start a new interactive Copilot session:
 //
-//	copilot [permission flags] [--agent ao-<session>] [--interactive <prompt>]
+//	copilot [permission flags] [--model <m>] [--reasoning-effort <level>] [--agent ao-<session>] [--interactive <prompt>]
 //
 // `--interactive <prompt>` keeps the durable Copilot terminal session open while
 // automatically submitting the initial task. `-p` is deliberately avoided
@@ -110,6 +110,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	cmd = append(cmd, binary, "--no-auto-update")
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	appendModelFlag(&cmd, cfg.Config)
+	// The session manager passes only an explicitly requested level and leaves
+	// judging it to the CLI; empty keeps Copilot's own default.
+	agentbase.AppendEffortFlag(&cmd, cfg.Config, "--reasoning-effort")
 	if agentName := copilotAgentName(cfg.WorkspacePath, cfg.SessionID, cfg.SystemPrompt, cfg.SystemPromptFile); agentName != "" {
 		cmd = append(cmd, "--agent="+agentName)
 	}

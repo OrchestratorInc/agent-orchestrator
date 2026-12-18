@@ -55,6 +55,8 @@ func TestCreateAcceptsEffortsOnlyARunCanJudge(t *testing.T) {
 		{name: "Codex level", harness: domain.HarnessCodex, effort: "minimal"},
 		// Grok takes effort in Chat mode only, which the run decides.
 		{name: "Grok", harness: domain.HarnessGrok, effort: "high"},
+		// A Copilot worker's run is started in Terminal, where it takes effort.
+		{name: "Copilot worker", harness: domain.HarnessCopilot, effort: "high"},
 		// No harness: the project's default agent decides at run time.
 		{name: "project default harness", effort: "turbo"},
 		{name: "no effort on a harness without effort", harness: domain.HarnessAider},
@@ -129,5 +131,72 @@ func TestUpdateKeepsAStoredEffortItDoesNotChange(t *testing.T) {
 	empty := ""
 	if updated, err = svc.Update(ctx, created.ID, UpdateInput{Effort: &empty}); err != nil || updated.Effort != "" {
 		t.Fatalf("clear legacy effort = (%q, %v)", updated.Effort, err)
+	}
+}
+
+// Copilot takes effort only in its Terminal. An orchestrator run always starts
+// in Chat, so saving one with an effort is refused up front, including by an
+// update that only changes the kind.
+func TestCopilotEffortIsRefusedForOrchestratorAutomations(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	svc := New(Deps{Store: store})
+
+	orchestrator := scheduledInput(domain.HarnessCopilot, "high")
+	orchestrator.Kind = domain.KindOrchestrator
+	_, err := svc.Create(ctx, orchestrator)
+	requireUnsupportedEffort(t, err)
+
+	created, err := svc.Create(ctx, scheduledInput(domain.HarnessCopilot, "high"))
+	if err != nil {
+		t.Fatalf("worker Copilot effort: %v", err)
+	}
+	kind := domain.KindOrchestrator
+	_, err = svc.Update(ctx, created.ID, UpdateInput{Kind: &kind})
+	requireUnsupportedEffort(t, err)
+	if stored := store.automations[created.ID]; stored.Kind != domain.KindWorker || stored.Effort != "high" {
+		t.Fatalf("stored after refused kind change = (%q, %q), want unchanged", stored.Kind, stored.Effort)
+	}
+	empty := ""
+	if updated, err := svc.Update(ctx, created.ID, UpdateInput{Kind: &kind, Effort: &empty}); err != nil || updated.Kind != kind {
+		t.Fatalf("kind change clearing effort = (%q, %v)", updated.Kind, err)
+	}
+}
+
+// A Copilot worker run with an effort requests Terminal, so the effort does
+// not depend on the daemon's default mode; other runs request no mode.
+func TestAutomationRunRequestsTerminalForCopilotEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		harness domain.AgentHarness
+		effort  string
+		want    domain.SessionMode
+	}{
+		{name: "Copilot with effort", harness: domain.HarnessCopilot, effort: "high", want: domain.SessionModeTUI},
+		{name: "Copilot without effort", harness: domain.HarnessCopilot},
+		{name: "Codex with effort", harness: domain.HarnessCodex, effort: "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunNowFixture(t)
+			enabled := false
+			auto, err := f.svc.Create(f.ctx, CreateInput{
+				ProjectID: "p1", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindWorker,
+				Harness: tc.harness, Effort: tc.effort,
+				RRule: "FREQ=HOURLY;BYMINUTE=30;BYSECOND=0", Timezone: "UTC", Enabled: &enabled,
+			})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if _, err := f.svc.RunNow(f.ctx, auto.ID); err != nil {
+				t.Fatalf("RunNow: %v", err)
+			}
+			_ = f.svc.Tick(f.ctx, *f.now)
+			if len(f.spawner.calls) != 1 {
+				t.Fatalf("launches = %d, want 1", len(f.spawner.calls))
+			}
+			if got := f.spawner.calls[0].RequestedMode; got != tc.want {
+				t.Fatalf("requested mode = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
