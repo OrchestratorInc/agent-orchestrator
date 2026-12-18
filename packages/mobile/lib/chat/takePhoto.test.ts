@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
 	requestCameraPermissionsAsync: vi.fn(),
+	getCameraPermissionsAsync: vi.fn(),
 }));
 vi.mock("expo-image-picker", () => ({
 	requestCameraPermissionsAsync: fixtures.requestCameraPermissionsAsync,
+	getCameraPermissionsAsync: fixtures.getCameraPermissionsAsync,
 }));
 
 import { currentAttachPanel, isAskingForPanel, registerAttachPanelHost } from "./attachPanelStore";
@@ -23,6 +25,7 @@ async function openedPanel() {
 
 beforeEach(() => {
 	fixtures.requestCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: true });
+	fixtures.getCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: false });
 	unsubscribeHost = registerAttachPanelHost();
 });
 afterEach(() => {
@@ -39,6 +42,15 @@ describe("takeAttachmentPhoto", () => {
 		panel.resolve(photo);
 		await expect(taken).resolves.toEqual([photo]);
 		expect(currentAttachPanel()).toBeNull();
+	});
+
+	it("doesn't ask again once access is granted: on Android asking takes the keyboard down", async () => {
+		fixtures.getCameraPermissionsAsync.mockResolvedValue({ granted: true });
+		const taking = takeAttachmentPhoto({ base64: true });
+		await vi.waitFor(() => expect(currentAttachPanel()).not.toBeNull());
+		expect(fixtures.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+		currentAttachPanel()!.resolve(null);
+		await expect(taking).resolves.toBeNull();
 	});
 
 	it("is asking for a photo from the first moment until the panel closes", async () => {

@@ -3,8 +3,6 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
-	/** The field the keyboard is up for as a panel opens, if any. */
-	field: null as { focus: ReturnType<typeof vi.fn> } | null,
 	tap: vi.fn(),
 	select: vi.fn(),
 	recentPhotos: vi.fn(),
@@ -30,8 +28,7 @@ vi.mock("react-native", async () => {
 				return { remove: () => { fixtures.back = fixtures.back.filter((entry) => entry !== listener); } };
 			},
 		},
-		Keyboard: { dismiss: () => {} },
-		TextInput: { State: { currentlyFocusedInput: () => fixtures.field } },
+		Keyboard: { dismiss: () => {}, isVisible: () => false },
 		Platform: { OS: "ios" },
 		Pressable: ({ children, style: _style, ...props }: PressableProps) => createElement("Pressable", props, typeof children === "function" ? children({ pressed: false }) : children),
 		StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: { position: "absolute" } },
@@ -61,6 +58,10 @@ vi.mock("react-native-reanimated", async () => {
 	};
 });
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
+vi.mock("react-native-keyboard-controller", async () => {
+	const { createElement } = await import("react");
+	return { OverKeyboardView: ({ children }: { children?: ReactNode }) => createElement("OverKeyboardView", null, children) };
+});
 vi.mock("react-native-gesture-handler", () => {
 	const chain = (record?: Record<string, unknown>): Record<string, unknown> => {
 		const self: Record<string, unknown> = {};
@@ -79,6 +80,7 @@ vi.mock("react-native-gesture-handler", () => {
 			fixtures.detected.push(gesture);
 			return children;
 		},
+		GestureHandlerRootView: "GestureHandlerRootView",
 	};
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) }));
@@ -113,10 +115,12 @@ const read = { uri: "file:///cache/chosen.jpg", width: 4032, height: 3024, mimeT
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	// Frames come at once here; a test that needs them one by one queues its own.
+	vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 0; });
+	vi.stubGlobal("cancelAnimationFrame", () => {});
 	fixtures.tap.mockClear();
 	fixtures.select.mockClear();
 	fixtures.back = [];
-	fixtures.field = null;
 	fixtures.pan = {};
 	fixtures.detected = [];
 	fixtures.recentPhotos.mockReset().mockImplementation(async (after?: string | null) => (after ? { photos: library(3, 6), next: null } : { photos: library(6), next: "asset-5" }));
@@ -165,6 +169,8 @@ describe("PhotoPanel", () => {
 		expect(fixtures.recentPhotos).toHaveBeenCalledWith(null);
 		expect(cells().map((cell) => cell.props.testID)).toEqual(library(6).map((photo) => `photo-panel-photo-${photo.id}`));
 		expect(byTestId("photo-panel-grid").props.numColumns).toBe(3);
+		// Over the keyboard, a tap on a photo picks it rather than putting the keyboard down.
+		expect(byTestId("photo-panel-grid").props.keyboardShouldPersistTaps).toBe("always");
 		expect(byTestId("photo-panel-back").props.accessibilityLabel).toBe("Back");
 		expect(byTestId("photo-panel-all").props.accessibilityLabel).toBe("All Photos");
 	});
@@ -266,67 +272,6 @@ describe("PhotoPanel", () => {
 		expect(reopen).toHaveBeenCalledOnce();
 		// It went into the card, not the plus.
 		expect(measureButton).not.toHaveBeenCalled();
-	});
-
-	it("brings the keyboard back for the field it was up for, going back to where the menu was with it up", async () => {
-		const focus = vi.fn();
-		fixtures.field = { focus };
-		const reopen = vi.fn();
-		const backToMenu = vi.fn(async () => ({ card: CARD, corner: 28, color: "#27272a", open: reopen }));
-		act(() => { renderer = create(<AttachPanelHost />); });
-		handPanelOrigin(cardOrigin(undefined, backToMenu));
-		let chosen!: ReturnType<typeof openPhotoPanel>;
-		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
-		await act(async () => { byTestId("photo-panel-back").props.onPress(); });
-		await settled();
-		await expect(chosen).resolves.toBeNull();
-		expect(backToMenu).toHaveBeenCalledWith(true);
-		expect(focus).toHaveBeenCalledOnce();
-		expect(reopen).toHaveBeenCalledOnce();
-	});
-
-	it("brings the keyboard back on a tap outside too, closing into the plus where it was with it up", async () => {
-		const focus = vi.fn();
-		fixtures.field = { focus };
-		const measureButton = vi.fn(async () => PLUS);
-		act(() => { renderer = create(<AttachPanelHost />); });
-		handPanelOrigin(cardOrigin(measureButton));
-		let chosen!: ReturnType<typeof openPhotoPanel>;
-		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
-		await act(async () => { byTestId("photo-panel-outside").props.onPress(); });
-		await settled();
-		await expect(chosen).resolves.toBeNull();
-		expect(measureButton).toHaveBeenCalledWith(true);
-		expect(focus).toHaveBeenCalledOnce();
-	});
-
-	it("leaves the keyboard down for the system picker", async () => {
-		const focus = vi.fn();
-		fixtures.field = { focus };
-		const measureButton = vi.fn(async () => PLUS);
-		act(() => { renderer = create(<AttachPanelHost />); });
-		handPanelOrigin(cardOrigin(measureButton));
-		let chosen!: ReturnType<typeof openPhotoPanel>;
-		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
-		await act(async () => { byTestId("photo-panel-all").props.onPress(); });
-		await settled();
-		await expect(chosen).resolves.toBe("library");
-		expect(measureButton).toHaveBeenCalledWith(false);
-		expect(focus).not.toHaveBeenCalled();
-	});
-
-	it("measures the menu where it is now when the keyboard wasn't up", async () => {
-		const backToMenu = vi.fn(async () => null);
-		const measureButton = vi.fn(async () => PLUS);
-		act(() => { renderer = create(<AttachPanelHost />); });
-		handPanelOrigin(cardOrigin(measureButton, backToMenu));
-		let chosen!: ReturnType<typeof openPhotoPanel>;
-		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
-		await act(async () => { byTestId("photo-panel-back").props.onPress(); });
-		await settled();
-		await expect(chosen).resolves.toBeNull();
-		expect(backToMenu).toHaveBeenCalledWith(false);
-		expect(measureButton).toHaveBeenCalledWith(false);
 	});
 
 	it("closes into the plus on a tap outside, and on Back with no menu to go back to", async () => {

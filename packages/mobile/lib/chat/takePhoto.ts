@@ -21,7 +21,11 @@ export async function takeAttachmentPhoto({ base64 }: { base64: boolean }): Prom
 	try {
 		if (!hasAttachPanelHost()) throw new Error(CAMERA_UNAVAILABLE);
 		// The system camera permission, which the panel's preview needs too.
-		const permission = await ImagePicker.requestCameraPermissionsAsync();
+		// Checked before it is asked for: on Android asking always starts the
+		// system's permission page, granted or not, and the page taking focus
+		// for that moment puts the keyboard down under the panel.
+		const known = await ImagePicker.getCameraPermissionsAsync();
+		const permission = known.granted ? known : await ImagePicker.requestCameraPermissionsAsync();
 		if (!permission.granted) throw new Error(CAMERA_DENIED);
 		const photo = await openCameraPanel({ base64 });
 		return photo ? [photo] : null;

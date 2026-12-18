@@ -76,7 +76,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 		}
 	};
 	const browse = () => {
-		if (!closing.value) void finish(() => request.browse(), { keyboard: false });
+		if (!closing.value) void finish(() => request.browse());
 	};
 
 	return (
@@ -93,6 +93,10 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 						contentContainerStyle={[styles.grid, { paddingBottom: DISC_SIZE + space.xxl * 2 }]}
 						// Asked by row: the list lays out rows of three.
 						getItemLayout={(_data: ArrayLike<LibraryPhoto> | null | undefined, row: number) => photoGridRowLayout(cell, row)}
+						// Drawn over the keyboard, the grid leaves it up: by default a tap in
+						// a list with the keyboard up only puts it down, and the photo never
+						// heard it.
+						keyboardShouldPersistTaps="always"
 						renderItem={({ item, index }: { item: LibraryPhoto; index: number }) => (
 							<Pressable
 								accessibilityRole="button"
