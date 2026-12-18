@@ -2004,6 +2004,40 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 		}
 	}
 
+	// A live reattach marks the saved settings applied without sending them, so
+	// the first turn after it sends the saved effort again. The agent rejecting
+	// it there must not fail that turn and every later one.
+	reattached := &fakeAgent{}
+	conv3, err := resume(reattached)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv3.Close()
+	reattached.mu.Lock()
+	reattached.rejectOptionID = "effort"
+	reattached.mu.Unlock()
+	c3 := conv3.(*conversation)
+	saved := ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "medium"}
+	c3.markSettingsApplied(saved)
+	ref, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "after reattach", Settings: saved})
+	if err != nil {
+		t.Fatalf("first turn after a reattach with a rejected saved effort: %v", err)
+	}
+	c3.DiscardDeferredTurn(ref.ProviderTurnID)
+	c3.mu.Lock()
+	rejected := c3.rejectedEffort
+	c3.mu.Unlock()
+	if rejected != "medium" {
+		t.Fatalf("rejected effort after reattach = %q, want medium left out of later turns", rejected)
+	}
+	// An effort picked after the reattach is still checked, not dropped.
+	c3.markSettingsApplied(saved)
+	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "low", Settings: ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "low"},
+	}); err == nil {
+		t.Fatal("an effort picked after a reattach was dropped instead of being checked")
+	}
+
 	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {
 		t.Fatalf("Resume with a rejected model: err = %v, want ErrChatResumeFailed", err)
 	}

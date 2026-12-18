@@ -106,7 +106,11 @@ type conversation struct {
 	// left out of turns until a turn asks for another effort or the agent takes
 	// an effort pick. After that, choosing it again is the user's new choice and
 	// is applied.
-	rejectedEffort       string
+	rejectedEffort string
+	// restoredEffort is the saved effort a live reattach marked as applied. The
+	// first turn after it sends that effort again, and it gets the same
+	// fallback as a cold resume. See applyRestoredSettings.
+	restoredEffort       string
 	harness              domain.AgentHarness
 	suppressSessionModes bool
 	backgroundObserved   backgroundtasks.Tracker
@@ -770,7 +774,14 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
-	if err := c.applyTurnSettings(ctx, msg.Settings); err != nil {
+	c.mu.Lock()
+	apply := c.applyTurnSettings
+	if c.reapplySettings && msg.Settings.Effort == c.restoredEffort {
+		// The first turn after a live reattach sends the restored settings again.
+		apply = c.applyRestoredSettings
+	}
+	c.mu.Unlock()
+	if err := apply(ctx, msg.Settings); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
 	c.mu.Lock()
@@ -870,6 +881,7 @@ func (c *conversation) markSettingsApplied(settings ports.ChatTurnSettings) {
 	modeFor, optionsFor := c.modeFor, c.optionsFor
 	legacyModel := c.legacyModel && !c.modelConfigOption
 	c.reapplySettings = true
+	c.restoredEffort = settings.Effort
 	c.mu.Unlock()
 	if modeFor != nil && settings.Approval != "" {
 		if mode := modeFor(settings.Approval); mode != "" {
@@ -998,6 +1010,24 @@ func (c *conversation) revertRestored(id string) {
 			c.mu.Unlock()
 		}
 	}
+}
+
+// applyRestoredSettings applies the saved settings a resumed conversation
+// restores. A saved effort the model no longer offers (OpenCode names efforts
+// after a model's variants, which a provider can rename) must not make the
+// conversation unrecoverable. When the agent rejects it as invalid params, the
+// agent keeps the effort it has, which it offers, and later turns leave the
+// saved one out too.
+func (c *conversation) applyRestoredSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
+	err := c.applyTurnSettings(ctx, settings)
+	if err == nil || settings.Effort == "" || !isACPInvalidParams(err) {
+		return err
+	}
+	c.mu.Lock()
+	c.log.Warn("acp resume: saved effort rejected; resuming without it", "sessionID", c.sessionID, "effort", settings.Effort, "error", err)
+	c.rejectedEffort = settings.Effort
+	c.mu.Unlock()
+	return c.applyTurnSettings(ctx, settings)
 }
 
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
