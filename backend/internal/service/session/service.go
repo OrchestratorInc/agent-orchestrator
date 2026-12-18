@@ -244,7 +244,9 @@ type Service struct {
 	projectMoves  sync.Map
 	projectIntake ProjectIntake
 	// moveRequests holds each session's open ask from its agent to move: domain.SessionID -> MoveRequest.
-	moveRequests        sync.Map
+	moveRequests sync.Map
+	// moveFitnessCache holds each session's last move fitness check: domain.SessionID -> moveFitnessEntry.
+	moveFitnessCache    sync.Map
 	store               Store
 	prClaimer           ports.PRClaimer
 	scm                 scmProvider

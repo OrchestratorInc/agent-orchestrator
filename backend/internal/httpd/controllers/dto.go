@@ -5894,6 +5894,48 @@ type MovePreviewResponse struct {
 	Changes       []MoveChange       `json:"changes"`
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
+	Fitness       *MoveFitnessView   `json:"fitness,omitempty" description:"What the session needs from this computer, which stays here when it moves."`
+}
+
+// MoveFitnessView says whether a session can continue in Orchestrator Cloud
+// without anything only this computer has.
+type MoveFitnessView struct {
+	Verdict   string               `json:"verdict" enum:"ok,warn,block,unknown" description:"ok: nothing found that needs this computer. warn: something stays here that the session may need. block: it runs, writes or reads files, keys or services only this computer has. unknown: not checked, such as a session with no worktree."`
+	CheckedAt string               `json:"checkedAt" format:"date-time"`
+	Touches   int                  `json:"touches" description:"Distinct places outside the worktree, and local services, the session used."`
+	Findings  []MoveFitnessFinding `json:"findings"`
+}
+
+// MoveFitnessFinding is one reason a session needs this computer.
+type MoveFitnessFinding struct {
+	Code     string                `json:"code" enum:"outside_run,outside_write,local_key_file,outside_task,key_env,outside_read,secret_env_file,project_env,project_symlink,local_service,scheduled_step"`
+	Severity string                `json:"severity" enum:"warn,block"`
+	Summary  string                `json:"summary"`
+	Evidence []MoveFitnessEvidence `json:"evidence"`
+	Remedy   string                `json:"remedy"`
+}
+
+// MoveFitnessEvidence is one thing a finding rests on.
+type MoveFitnessEvidence struct {
+	Source string `json:"source" enum:"task,message,command,file_change,tool,worktree,project"`
+	Sample string `json:"sample" description:"A path with the home folder written as ~, a variable name, a host or a step. Never a command line or a value."`
+}
+
+// MoveFitnessBatchRequest names the sessions to check.
+type MoveFitnessBatchRequest struct {
+	SessionIDs []string `json:"sessionIds" minItems:"1" maxItems:"100"`
+}
+
+// MoveFitnessBatchResponse is each session's check, in the order asked.
+type MoveFitnessBatchResponse struct {
+	Sessions []MoveFitnessSessionView `json:"sessions"`
+}
+
+// MoveFitnessSessionView is one session's check; a session that cannot be
+// read is unknown.
+type MoveFitnessSessionView struct {
+	SessionID string          `json:"sessionId"`
+	Fitness   MoveFitnessView `json:"fitness"`
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation

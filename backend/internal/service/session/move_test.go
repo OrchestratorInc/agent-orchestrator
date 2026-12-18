@@ -791,8 +791,8 @@ func TestExportMoveRecordsTheMoveBeforePushing(t *testing.T) {
 		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
-	if preview, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil || preview.DefaultBranch != "main" {
-		t.Fatalf("PreviewMove = %+v, %v; want default branch main", preview, err)
+	if preview, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil || preview.DefaultBranch != "main" || preview.Fitness.Verdict != sessionmove.FitnessOK {
+		t.Fatalf("PreviewMove = %+v, %v; want default branch main and a fit session", preview, err)
 	}
 	out, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"})
 	if err != nil {
@@ -1190,5 +1190,196 @@ func TestAbandonMoveDoesNotClearANewerMove(t *testing.T) {
 	}
 	if got := st.sessions["mer-2"].MoveStarted; got != "move-b" {
 		t.Fatalf("move_started = %q, want the newer move-b kept", got)
+	}
+}
+
+// fitnessStore holds a session's conversation and transcript for a move
+// fitness check, and counts the reads that rebuild one.
+type fitnessStore struct {
+	*fakeStore
+	conversation domain.ConversationRecord
+	messages     []domain.SessionSearchMessage
+	activities   []domain.SessionSearchActivity
+	turns        []domain.HandoffTurn
+	native       []domain.SessionSearchNativeText
+	source       domain.SessionSearchSource
+	reads        int
+}
+
+func (f *fitnessStore) ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error) {
+	if f.conversation.ID == "" {
+		return domain.ConversationRecord{}, domain.ErrNoConversation
+	}
+	return f.conversation, nil
+}
+
+func (f *fitnessStore) SessionSearchVisibleMessages(context.Context, string) ([]domain.SessionSearchMessage, error) {
+	return f.messages, nil
+}
+
+func (f *fitnessStore) SessionSearchActivities(context.Context, string) ([]domain.SessionSearchActivity, error) {
+	return f.activities, nil
+}
+
+func (f *fitnessStore) ListTerminalTurns(context.Context, domain.SessionID) ([]domain.HandoffTurn, error) {
+	f.reads++
+	return f.turns, nil
+}
+
+func (f *fitnessStore) GetSessionSearchSource(_ context.Context, key string) (domain.SessionSearchSource, bool, error) {
+	return f.source, f.source.SourceKey == key, nil
+}
+
+func (f *fitnessStore) SessionSearchNativeTexts(context.Context, string, int) ([]domain.SessionSearchNativeText, error) {
+	return f.native, nil
+}
+
+func newFitnessService(t *testing.T, mode domain.SessionMode, prompt string) (*Service, *fitnessStore, string) {
+	t.Helper()
+	t.Setenv("HOME", "/Users/dev")
+	wt := t.TempDir()
+	st := &fitnessStore{fakeStore: newFakeStore()}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/Users/dev/code/mer", RepoOriginURL: "https://github.com/acme/mer"}
+	st.sessions["mer-2"] = domain.SessionRecord{
+		ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: mode,
+		Metadata: domain.SessionMetadata{WorkspacePath: wt, Prompt: prompt},
+	}
+	return NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, DataDir: "/Users/dev/.ao"}), st, wt
+}
+
+func fitnessCodes(f MoveFitness) map[string]sessionmove.FitnessFinding {
+	out := map[string]sessionmove.FitnessFinding{}
+	for _, finding := range f.Findings {
+		out[finding.Code] = finding
+	}
+	return out
+}
+
+// A Chat session is checked from its task, the messages it was sent, and the
+// commands and file changes on its timeline; secret env files in its worktree
+// count too.
+func TestMoveFitnessReadsAChatSession(t *testing.T) {
+	svc, st, wt := newFitnessService(t, domain.SessionModeChat, "Fix the weekly report layout")
+	if err := os.WriteFile(filepath.Join(wt, ".env"), []byte("REPORT_TOKEN=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st.conversation = domain.ConversationRecord{ID: "conv-2", LatestSequence: 4}
+	st.messages = []domain.SessionSearchMessage{
+		{Role: domain.MessageRoleUser, Text: "Then run ~/ops/report/publish.sh"},
+		{Role: domain.MessageRoleAssistant, Text: "I will look at ~/Desktop/ideas.md"},
+	}
+	st.activities = []domain.SessionSearchActivity{
+		{Kind: domain.ActivityKindCommand, Summary: "cat …", Detail: `{"command":"cat ~/.config/report/api_key"}`},
+		{Kind: domain.ActivityKindFileChange, Detail: `{"files":[{"path":"src/report.ts"},{"path":"/Users/dev/Desktop/report.pdf"}]}`},
+		{Kind: domain.ActivityKindReasoning, Summary: "~/secret/plan.md"},
+	}
+	got, err := svc.MoveFitness(context.Background(), "mer-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Verdict != sessionmove.FitnessBlock || got.CheckedAt.IsZero() {
+		t.Fatalf("fitness = %+v", got)
+	}
+	findings := fitnessCodes(got)
+	for code, want := range map[string]sessionmove.FitnessEvidence{
+		sessionmove.FindingOutsideTask:  {Source: sessionmove.FitnessFromMessage, Sample: "~/ops/report/publish.sh"},
+		sessionmove.FindingLocalKeyFile: {Source: sessionmove.FitnessFromCommand, Sample: "~/.config/report/api_key"},
+		sessionmove.FindingOutsideWrite: {Source: sessionmove.FitnessFromFileChange, Sample: "~/Desktop/report.pdf"},
+		sessionmove.FindingEnvFile:      {Source: sessionmove.FitnessFromWorktree, Sample: ".env"},
+	} {
+		if evidence := findings[code].Evidence; !slices.Contains(evidence, want) {
+			t.Errorf("%s evidence = %+v, want %+v", code, evidence, want)
+		}
+	}
+	// The agent's own words and its reasoning are not what it was asked or did.
+	for _, finding := range got.Findings {
+		for _, e := range finding.Evidence {
+			if strings.Contains(e.Sample, "ideas.md") || strings.Contains(e.Sample, "plan.md") {
+				t.Errorf("%s reads the agent's own words: %q", finding.Code, e.Sample)
+			}
+		}
+	}
+}
+
+// A terminal session is checked from the messages it was sent and its
+// transcript's tool calls as the search index holds them.
+func TestMoveFitnessReadsATerminalSession(t *testing.T) {
+	svc, st, _ := newFitnessService(t, domain.SessionModeTUI, "Sync the exports")
+	st.turns = []domain.HandoffTurn{{UserRequest: "Use the data in /Volumes/Share/exports"}}
+	st.native = []domain.SessionSearchNativeText{
+		{Kind: domain.SessionSearchKindTool, Text: "Bash: bash ~/ops/sync.sh --all"},
+		{Kind: domain.SessionSearchKindTool, Text: "Read: /Users/dev/code/mer/README.md"},
+		{Kind: domain.SessionSearchKindCommand, Text: "cp out.csv /Volumes/Share/out.csv\n\ncopied to /Volumes/Share/elsewhere"},
+		{Kind: domain.SessionSearchKindUser, Text: "and every night after that"},
+	}
+	got, err := svc.MoveFitness(context.Background(), "mer-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := fitnessCodes(got)
+	if got.Verdict != sessionmove.FitnessBlock {
+		t.Fatalf("fitness = %+v", got)
+	}
+	for code, want := range map[string][]string{
+		sessionmove.FindingOutsideRun:    {"~/ops/sync.sh"},
+		sessionmove.FindingOutsideWrite:  {"/Volumes/Share/out.csv"},
+		sessionmove.FindingOutsideTask:   {"/Volumes/Share/exports"},
+		sessionmove.FindingScheduledStep: {"every night"},
+	} {
+		var samples []string
+		for _, e := range findings[code].Evidence {
+			samples = append(samples, e.Sample)
+		}
+		if !slices.Equal(samples, want) {
+			t.Errorf("%s evidence = %q, want %q", code, samples, want)
+		}
+	}
+	if _, read := findings[sessionmove.FindingOutsideRead]; read {
+		t.Errorf("the project's own checkout counts as outside: %+v", findings[sessionmove.FindingOutsideRead])
+	}
+}
+
+// A check is reused until the session does something new: a Chat turn, a
+// transcript the index read further, or new activity.
+func TestMoveFitnessIsKeptUntilTheSessionChanges(t *testing.T) {
+	svc, st, _ := newFitnessService(t, domain.SessionModeChat, "Tidy the README")
+	st.conversation = domain.ConversationRecord{ID: "conv-2", LatestSequence: 2}
+	first, err := svc.MoveFitness(context.Background(), "mer-2")
+	if err != nil || first.Verdict != sessionmove.FitnessOK {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	if again, _ := svc.MoveFitness(context.Background(), "mer-2"); st.reads != 1 || again.CheckedAt != first.CheckedAt {
+		t.Fatalf("an unchanged session was checked again: %d reads", st.reads)
+	}
+
+	st.activities = append(st.activities, domain.SessionSearchActivity{Kind: domain.ActivityKindCommand, Detail: `{"command":"bash ~/ops/x.sh"}`})
+	if stale, _ := svc.MoveFitness(context.Background(), "mer-2"); stale.Verdict != sessionmove.FitnessOK || st.reads != 1 {
+		t.Fatalf("checked again before the conversation moved on: %+v", stale)
+	}
+	st.conversation.LatestSequence = 3
+	if fresh, _ := svc.MoveFitness(context.Background(), "mer-2"); fresh.Verdict != sessionmove.FitnessBlock || st.reads != 2 {
+		t.Fatalf("after a new activity = %+v, %d reads", fresh, st.reads)
+	}
+
+	st.native = []domain.SessionSearchNativeText{{Kind: domain.SessionSearchKindTool, Text: "Write: /Users/dev/notes/todo.md"}}
+	st.source = domain.SessionSearchSource{SourceKey: "native:claude-code:mer-2", CursorValue: 512, DocCount: 3}
+	if fresh, _ := svc.MoveFitness(context.Background(), "mer-2"); st.reads != 3 || len(fitnessCodes(fresh)[sessionmove.FindingOutsideWrite].Evidence) == 0 {
+		t.Fatalf("after the transcript grew = %+v, %d reads", fresh, st.reads)
+	}
+
+	rec := st.sessions["mer-2"]
+	rec.Activity.LastActivityAt = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	st.sessions["mer-2"] = rec
+	if _, err := svc.MoveFitness(context.Background(), "mer-2"); err != nil || st.reads != 4 {
+		t.Fatalf("after new activity: %d reads, %v", st.reads, err)
+	}
+}
+
+func TestMoveFitnessBatchMarksWhatItCannotReadUnknown(t *testing.T) {
+	svc, st, _ := newFitnessService(t, domain.SessionModeChat, "Tidy the README")
+	st.sessions["mer-3"] = domain.SessionRecord{ID: "mer-3", ProjectID: "mer", Kind: domain.KindWorker}
+	got := svc.MoveFitnessBatch(context.Background(), []domain.SessionID{"mer-2", "mer-3", "gone", "mer-2"})
+	if len(got) != 3 || got["mer-2"].Verdict != sessionmove.FitnessOK || got["mer-3"].Verdict != sessionmove.FitnessUnknown || got["gone"].Verdict != sessionmove.FitnessUnknown {
+		t.Fatalf("batch = %+v", got)
 	}
 }

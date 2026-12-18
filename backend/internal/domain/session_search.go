@@ -262,6 +262,15 @@ type SessionSearchMessage struct {
 	CreatedAt time.Time
 }
 
+// SessionSearchNativeText is one document the index holds of a provider
+// transcript: a tool call (its name and one argument), the paths a patch
+// touched, a command with the start of its output, or a message the session
+// was sent.
+type SessionSearchNativeText struct {
+	Kind SessionSearchKind
+	Text string
+}
+
 // SessionSearchActivity is the searchable slice of one non-prose timeline row:
 // a command, a file change, a tool call, a plan, a reasoning summary.
 type SessionSearchActivity struct {

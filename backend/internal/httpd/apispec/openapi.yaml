@@ -18249,6 +18249,46 @@ paths:
         note to move it to AO Cloud
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/move/fitness:
+    get:
+      operationId: getSessionMoveFitness
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveFitness'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Check whether a session can continue in AO Cloud without files, keys
+        or services only this computer has
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/move/preview:
     get:
       operationId: previewSessionMove
@@ -22418,6 +22458,37 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Clean up terminated session workspaces
+      tags:
+      - sessions
+  /api/v1/sessions/move/fitness:
+    post:
+      operationId: checkSessionsMoveFitness
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveFitnessBatchRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveFitnessBatchResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Check several sessions at once; one that cannot be read is unknown
       tags:
       - sessions
   /api/v1/sessions/move/import:
@@ -28090,7 +28161,9 @@ components:
       properties:
         blockedBy:
           description: 'The gate that refuses it: user_switch_off, cloud_unavailable,
-            snoozed, session_cap, remote_host, in_cloud, no_github_remote, no_sessions.'
+            snoozed, session_cap, remote_host, in_cloud, no_github_remote, local_dependency
+            (it needs files, keys or services only this computer has), fitness_unknown
+            (not checked yet), no_sessions.'
           type: string
         sessionId:
           type: string
@@ -34615,6 +34688,122 @@ components:
       - handoffNote
       - changes
       type: object
+    MoveFitness:
+      properties:
+        checkedAt:
+          format: date-time
+          type: string
+        findings:
+          items:
+            $ref: '#/components/schemas/MoveFitnessFinding'
+          type: array
+        touches:
+          description: Distinct places outside the worktree, and local services, the
+            session used.
+          type: integer
+        verdict:
+          description: 'ok: nothing found that needs this computer. warn: something
+            stays here that the session may need. block: it runs, writes or reads
+            files, keys or services only this computer has. unknown: not checked,
+            such as a session with no worktree.'
+          enum:
+          - ok
+          - warn
+          - block
+          - unknown
+          type: string
+      required:
+      - verdict
+      - checkedAt
+      - touches
+      - findings
+      type: object
+    MoveFitnessBatchRequest:
+      properties:
+        sessionIds:
+          items:
+            type: string
+          maxItems: 100
+          minItems: 1
+          type: array
+      required:
+      - sessionIds
+      type: object
+    MoveFitnessBatchResponse:
+      properties:
+        sessions:
+          items:
+            $ref: '#/components/schemas/MoveFitnessSession'
+          type: array
+      required:
+      - sessions
+      type: object
+    MoveFitnessEvidence:
+      properties:
+        sample:
+          description: A path with the home folder written as ~, a variable name,
+            a host or a step. Never a command line or a value.
+          type: string
+        source:
+          enum:
+          - task
+          - message
+          - command
+          - file_change
+          - tool
+          - worktree
+          - project
+          type: string
+      required:
+      - source
+      - sample
+      type: object
+    MoveFitnessFinding:
+      properties:
+        code:
+          enum:
+          - outside_run
+          - outside_write
+          - local_key_file
+          - outside_task
+          - key_env
+          - outside_read
+          - secret_env_file
+          - project_env
+          - project_symlink
+          - local_service
+          - scheduled_step
+          type: string
+        evidence:
+          items:
+            $ref: '#/components/schemas/MoveFitnessEvidence'
+          type: array
+        remedy:
+          type: string
+        severity:
+          enum:
+          - warn
+          - block
+          type: string
+        summary:
+          type: string
+      required:
+      - code
+      - severity
+      - summary
+      - evidence
+      - remedy
+      type: object
+    MoveFitnessSession:
+      properties:
+        fitness:
+          $ref: '#/components/schemas/MoveFitness'
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - fitness
+      type: object
     MoveImportRequest:
       properties:
         handoffNote:
@@ -34719,6 +34908,10 @@ components:
           description: 'The repository''s default branch: the project''s configured
             one, else origin''s. Absent when neither is known.'
           type: string
+        fitness:
+          $ref: '#/components/schemas/MoveFitness'
+          description: What the session needs from this computer, which stays here
+            when it moves.
         transcript:
           $ref: '#/components/schemas/ControllersMoveTranscriptInfo'
         withheld:

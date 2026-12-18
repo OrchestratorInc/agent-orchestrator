@@ -135,6 +135,9 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 		"ao cloud suggest --reason",
 		"the human decides",
 		"Never move sessions to the cloud yourself",
+		"Do not suggest or offload work that needs this computer",
+		"uses keys or credentials stored only on this computer",
+		"`blockedBy: local_dependency`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)

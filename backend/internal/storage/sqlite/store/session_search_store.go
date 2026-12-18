@@ -1333,6 +1333,39 @@ func (s *Store) SessionSearchTouchedPaths(ctx context.Context, conversationID st
 	return paths, nil
 }
 
+// SessionSearchNativeTexts returns what the index holds of a session's
+// provider transcripts that shows what it was asked and did: its tool calls,
+// the paths its patches touched, Codex's commands (each followed by the start
+// of its output) and the messages it was sent, newest first and at most
+// limit. Other tool output is left out.
+func (s *Store) SessionSearchNativeTexts(ctx context.Context, sessionID string, limit int) ([]domain.SessionSearchNativeText, error) {
+	rows, err := s.searchReader().QueryContext(ctx, `
+SELECT d.kind, t.body
+FROM session_search_docs d JOIN session_search_text t ON t.id = d.id
+WHERE d.session_id = ? AND d.source_key LIKE 'native:%'
+  AND (d.kind IN ('tool', 'path', 'user') OR (d.kind = 'command' AND d.source_key LIKE 'native:codex:%'))
+ORDER BY d.seq DESC
+LIMIT ?`, sessionID, limit)
+	if err != nil {
+		return nil, errors.Errorf("read session transcript texts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.SessionSearchNativeText
+	for rows.Next() {
+		var kind string
+		var body []byte
+		if err := rows.Scan(&kind, &body); err != nil {
+			return nil, errors.Errorf("scan session transcript text: %w", err)
+		}
+		text, _, _ := strings.Cut(searchtext.Decode(body), "\n"+domain.SessionSearchExpansionMarker)
+		out = append(out, domain.SessionSearchNativeText{Kind: domain.SessionSearchKind(kind), Text: text})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errors.Errorf("iterate session transcript texts: %w", err)
+	}
+	return out, nil
+}
+
 // pathsFromFileChangeDetail extracts paths without decoding unrelated provider
 // payload: the detail is provider-shaped and only the path list is contractual.
 func pathsFromFileChangeDetail(detail string) []string {

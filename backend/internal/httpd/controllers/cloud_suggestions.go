@@ -77,7 +77,7 @@ type CloudSuggestionConfig struct {
 type CloudSuggestionSessionState struct {
 	SessionID string `json:"sessionId"`
 	WouldShow bool   `json:"wouldShow" description:"A suggestion about this session would show if an agent asked now."`
-	BlockedBy string `json:"blockedBy,omitempty" description:"The gate that refuses it: user_switch_off, cloud_unavailable, snoozed, session_cap, remote_host, in_cloud, no_github_remote, no_sessions."`
+	BlockedBy string `json:"blockedBy,omitempty" description:"The gate that refuses it: user_switch_off, cloud_unavailable, snoozed, session_cap, remote_host, in_cloud, no_github_remote, local_dependency (it needs files, keys or services only this computer has), fitness_unknown (not checked yet), no_sessions."`
 	Showing   string `json:"showing,omitempty" description:"Rule of a suggestion about this session on screen now."`
 }
 

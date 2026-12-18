@@ -324,6 +324,39 @@ func TestSessionSearchTouchedPathsReadsFileChangeActivities(t *testing.T) {
 	}
 }
 
+// A move fitness check reads what a terminal session was asked and did from
+// its transcripts: tool calls and messages, newest first, with no output
+// (Codex's commands keep theirs after a blank line) and no index expansion.
+func TestSessionSearchNativeTextsReadsToolCallsAndMessages(t *testing.T) {
+	s := newTestStore(t)
+	for _, doc := range []domain.SessionSearchDoc{
+		{SourceKey: "native:claude-code:w1", DocKey: "line:1:0", SessionID: "w1", Kind: domain.SessionSearchKindUser, Seq: 10, Body: "Run the backup"},
+		{SourceKey: "native:claude-code:w1", DocKey: "line:2:0", SessionID: "w1", Kind: domain.SessionSearchKindTool, Seq: 20, Body: domain.SessionSearchSplitIdentifiers("Bash: bash ~/ops/runBackup.sh", 8)},
+		{SourceKey: "native:claude-code:w1", DocKey: "line:3:0", SessionID: "w1", Kind: domain.SessionSearchKindCommand, Seq: 30, Body: "backup written to /Volumes/x"},
+		{SourceKey: "native:claude-code:w1", DocKey: "line:4:0", SessionID: "w1", Kind: domain.SessionSearchKindAssistant, Seq: 40, Body: "Done."},
+		{SourceKey: "native:codex:w1", DocKey: "line:5:0", SessionID: "w1", Kind: domain.SessionSearchKindCommand, Seq: 50, Body: "cp a /Volumes/x\n\ncopied"},
+		{SourceKey: "chat:w1", DocKey: "activity:a1", SessionID: "w1", Kind: domain.SessionSearchKindTool, Seq: 60, Body: "Read: /x"},
+		{SourceKey: "native:claude-code:w2", DocKey: "line:1:0", SessionID: "w2", Kind: domain.SessionSearchKindTool, Seq: 70, Body: "Bash: ls"},
+	} {
+		seedSearchDoc(t, s, doc)
+	}
+	got, err := s.SessionSearchNativeTexts(context.Background(), "w1", 10)
+	if err != nil {
+		t.Fatalf("SessionSearchNativeTexts: %v", err)
+	}
+	want := []domain.SessionSearchNativeText{
+		{Kind: domain.SessionSearchKindCommand, Text: "cp a /Volumes/x\n\ncopied"},
+		{Kind: domain.SessionSearchKindTool, Text: "Bash: bash ~/ops/runBackup.sh"},
+		{Kind: domain.SessionSearchKindUser, Text: "Run the backup"},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("texts = %q, want %q", got, want)
+	}
+	if newest, err := s.SessionSearchNativeTexts(context.Background(), "w1", 1); err != nil || len(newest) != 1 || newest[0].Kind != domain.SessionSearchKindCommand {
+		t.Fatalf("limit 1 = %v, %v", newest, err)
+	}
+}
+
 // Rewriting a document whose text did not change must not touch the FTS index.
 // Every pass over a source rewrites all of its documents; without the guard in
 // the text upsert, each one would cost an FTS delete and re-insert.

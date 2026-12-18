@@ -6014,6 +6014,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/move/fitness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check whether a session can continue in AO Cloud without files, keys or services only this computer has */
+        get: operations["getSessionMoveFitness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/move/preview": {
         parameters: {
             query?: never;
@@ -7094,6 +7111,23 @@ export interface paths {
         put?: never;
         /** Clean up terminated session workspaces */
         post: operations["cleanupSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/move/fitness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check several sessions at once; one that cannot be read is unknown */
+        post: operations["checkSessionsMoveFitness"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9419,7 +9453,7 @@ export interface components {
             requests: components["schemas"]["CloudSuggestionRequestView"][];
         };
         CloudSuggestionSessionState: {
-            /** @description The gate that refuses it: user_switch_off, cloud_unavailable, snoozed, session_cap, remote_host, in_cloud, no_github_remote, no_sessions. */
+            /** @description The gate that refuses it: user_switch_off, cloud_unavailable, snoozed, session_cap, remote_host, in_cloud, no_github_remote, local_dependency (it needs files, keys or services only this computer has), fitness_unknown (not checked yet), no_sessions. */
             blockedBy?: string;
             sessionId: string;
             /** @description Rule of a suggestion about this session on screen now. */
@@ -11984,6 +12018,43 @@ export interface components {
             manifest: components["schemas"]["MoveManifest"];
             submodules?: string[];
         };
+        MoveFitness: {
+            /** Format: date-time */
+            checkedAt: string;
+            findings: components["schemas"]["MoveFitnessFinding"][];
+            /** @description Distinct places outside the worktree, and local services, the session used. */
+            touches: number;
+            /**
+             * @description ok: nothing found that needs this computer. warn: something stays here that the session may need. block: it runs, writes or reads files, keys or services only this computer has. unknown: not checked, such as a session with no worktree.
+             * @enum {string}
+             */
+            verdict: "ok" | "warn" | "block" | "unknown";
+        };
+        MoveFitnessBatchRequest: {
+            sessionIds: string[];
+        };
+        MoveFitnessBatchResponse: {
+            sessions: components["schemas"]["MoveFitnessSession"][];
+        };
+        MoveFitnessEvidence: {
+            /** @description A path with the home folder written as ~, a variable name, a host or a step. Never a command line or a value. */
+            sample: string;
+            /** @enum {string} */
+            source: "task" | "message" | "command" | "file_change" | "tool" | "worktree" | "project";
+        };
+        MoveFitnessFinding: {
+            /** @enum {string} */
+            code: "outside_run" | "outside_write" | "local_key_file" | "outside_task" | "key_env" | "outside_read" | "secret_env_file" | "project_env" | "project_symlink" | "local_service" | "scheduled_step";
+            evidence: components["schemas"]["MoveFitnessEvidence"][];
+            remedy: string;
+            /** @enum {string} */
+            severity: "warn" | "block";
+            summary: string;
+        };
+        MoveFitnessSession: {
+            fitness: components["schemas"]["MoveFitness"];
+            sessionId: string;
+        };
         MoveImportRequest: {
             handoffNote?: string;
             manifest: components["schemas"]["MoveManifest"];
@@ -12023,6 +12094,8 @@ export interface components {
             changes: components["schemas"]["MoveChange"][];
             /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
             defaultBranch?: string;
+            /** @description What the session needs from this computer, which stays here when it moves. */
+            fitness?: components["schemas"]["MoveFitness"];
             transcript: components["schemas"]["ControllersMoveTranscriptInfo"];
             /** @description Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud. */
             withheld?: string[];
@@ -37973,6 +38046,56 @@ export interface operations {
             };
         };
     };
+    getSessionMoveFitness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveFitness"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     previewSessionMove: {
         parameters: {
             query?: never;
@@ -42682,6 +42805,48 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    checkSessionsMoveFitness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveFitnessBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveFitnessBatchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
