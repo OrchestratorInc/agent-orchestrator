@@ -9324,11 +9324,13 @@ describe("SessionInspector modular sidebar", () => {
 
   it("hoists browser tabs into the main modular strip and collapses browser chrome into one toolbar row", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
-    const selectTab = vi.fn(async () => undefined);
-    const closeTab = vi.fn(async () => undefined);
-    const openTab = vi.fn(async () => undefined);
-    const muteTab = vi.fn(async () => undefined);
-    const reorderTabs = vi.fn();
+    const selectTab = vi.fn<(tabId: string) => Promise<void>>(async () => undefined);
+    const closeTab = vi.fn<(tabId: string) => Promise<void>>(async () => undefined);
+    const openTab = vi.fn<() => Promise<void>>(async () => undefined);
+    const muteTab = vi.fn<(tabId: string, muted: boolean) => Promise<void>>(async () => undefined);
+    const reorderTabs = vi.fn<(orderedIds: string[]) => void>();
+    let resolveOpenTab!: () => void;
+    const openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
     type BrowserViewProp = NonNullable<ComponentProps<typeof SessionInspector>["browserView"]>;
     type AnnotationQueueProp = NonNullable<ComponentProps<typeof SessionInspector>["browserAnnotationQueue"]>;
     const annotationQueue: AnnotationQueueProp = {
@@ -9411,7 +9413,7 @@ describe("SessionInspector modular sidebar", () => {
         });
       });
       openTab.mockImplementation(async () => {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await openTabGate;
         setBrowserTabs((prev) => [
           ...prev.map((tab) => ({ ...tab, active: false })),
           { id: "t3", title: "Docs", url: "https://docs.example.test", active: true },
@@ -9461,6 +9463,10 @@ describe("SessionInspector modular sidebar", () => {
       "New tab",
     ]);
     expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+    await act(async () => {
+      resolveOpenTab();
+      await openTabGate;
+    });
     expect(await screen.findByRole("tab", { name: "Docs" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual([
       "Summary",

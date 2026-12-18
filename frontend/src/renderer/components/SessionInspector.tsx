@@ -555,7 +555,7 @@ export const SessionInspector = memo(function SessionInspector({
 		? optimisticBrowserTab
 		: null;
 	const createdRealBrowserTab = optimisticForSession
-		? browserView.tabs.find((tab) => !optimisticForSession.prevIds.has(tab.id))
+		? browserView?.tabs.find((tab) => !optimisticForSession.prevIds.has(tab.id))
 		: undefined;
 	const hasOptimisticBrowserTab = optimisticForSession !== null && createdRealBrowserTab === undefined;
 	const liveBrowserTabs = (() => {
