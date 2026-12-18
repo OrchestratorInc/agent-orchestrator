@@ -13,7 +13,7 @@ vi.mock("expo-router", () => ({
 	useRoute: () => ({ key: "chat" }),
 	useNavigation: () => navigation,
 }));
-vi.mock("react-native", () => ({ AppState: {
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: {
 	get currentState() { return fixture.appState; },
 	addEventListener: (_: string, callback: (state: string) => void) => { fixture.listener = callback; return { remove: () => { fixture.listener = undefined; } }; },
 } }));

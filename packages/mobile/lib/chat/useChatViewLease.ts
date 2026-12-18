@@ -1,15 +1,16 @@
 import type { ServerConfig } from "../config";
 import { useEffect, useRef, useState } from "react";
 import { useIsFocused, useNavigation, useRoute } from "expo-router";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { apiRequest } from "../api";
 
 let viewSequence = 0;
 
 type StackRoute = { key: string; name: string; params?: object };
 
-// Routes app/_layout.tsx presents as a sheet, modal or transparent overlay on some platform.
-const OVERLAY_ROUTES = new Set(["conversation-actions", "files/[sessionId]/review", "render", "media", "share", "cloud/new-project"]);
+// Routes app/_layout.tsx presents as a sheet, modal or transparent overlay. A modal
+// and the new-project sheet are full pages on Android.
+const OVERLAY_ROUTES = new Set(["conversation-actions", "files/[sessionId]/review", "share", ...(Platform.OS === "android" ? [] : ["render", "media", "cloud/new-project"])]);
 
 function isOverlay(route: StackRoute): boolean {
 	// cloud/share is a transparent overlay only while it opens a link; otherwise it is a page.
