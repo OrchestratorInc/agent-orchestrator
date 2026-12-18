@@ -602,6 +602,36 @@ export function withEndedTurns(events: CloudCpClientEvent[], ended: Readonly<Rec
 	return [...events, ...open.map((turnId) => ({ sessionId: last.sessionId, sequence: last.sequence, type: "chat.turn_completed", payload: { turnId }, createdAt: last.createdAt }))];
 }
 
+/** A turn the control plane said had ended: the newest sequence the chat held then, and whether its real end or a later start has since been read. */
+export interface EndedTurnMarker {
+	at: number;
+	retired?: boolean;
+}
+
+/** The markers still standing in for a turn's end, by turn. */
+export function activeEndedTurns(markers: Readonly<Record<string, EndedTurnMarker>> | undefined): Record<string, number> {
+	const active: Record<string, number> = {};
+	for (const [turnID, marker] of Object.entries(markers ?? {})) if (!marker.retired) active[turnID] = marker.at;
+	return active;
+}
+
+/**
+ * The markers with every one whose turn's real end or a later start the
+ * events hold retired, or the same object when none changed. A retired marker
+ * keeps its sequence, so an older refusal arriving late cannot revive it.
+ */
+export function retireEndedTurns(events: readonly CloudCpClientEvent[], markers: Readonly<Record<string, EndedTurnMarker>>): Readonly<Record<string, EndedTurnMarker>> {
+	let next = markers;
+	for (const event of events) {
+		const turnID = eventTurnID(event);
+		const marker = turnID ? next[turnID] : undefined;
+		if (!marker || marker.retired || event.sequence <= marker.at) continue;
+		if (!TURN_OUTCOME_EVENTS.has(event.type) && event.type !== "chat.turn_started") continue;
+		next = { ...next, [turnID!]: { ...marker, retired: true } };
+	}
+	return next;
+}
+
 export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: CloudCpClientEvent[]): CloudCpClientEvent[] {
 	const lastSequence = existing.at(-1)?.sequence ?? 0;
 	return [...existing, ...incoming.filter((event) => event.sequence > lastSequence)];
@@ -2628,11 +2658,21 @@ export function CloudSessionChatSurface({
 	// so a record stops mattering once the chat has read that far.
 	const [acceptedThrough, setAcceptedThrough] = useState<Readonly<Record<string, number>>>({});
 	// Turns the control plane answered TURN_FINISHED for, per session, with the newest sequence the chat held then.
-	const [endedTurns, setEndedTurns] = useState<Readonly<Record<string, Readonly<Record<string, number>>>>>({});
+	const [endedTurns, setEndedTurns] = useState<Readonly<Record<string, Readonly<Record<string, EndedTurnMarker>>>>>({});
 	const heldSequence = (sessionId: string) => queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud?.orgId ?? "", sessionId])?.at(-1)?.sequence ?? 0;
 	// Read before the refused request, so a later attempt started while it was on its way still counts as a restart.
 	const markTurnEnded = (sessionId: string, turnId: string, held: number) =>
-		setEndedTurns((current) => ({ ...current, [sessionId]: { ...current[sessionId], [turnId]: Math.max(held, current[sessionId]?.[turnId] ?? 0) } }));
+		setEndedTurns((current) => {
+			const marker = current[sessionId]?.[turnId];
+			if (marker && marker.at >= held) return current;
+			return { ...current, [sessionId]: { ...current[sessionId], [turnId]: { at: held } } };
+		});
+	useEffect(() => {
+		const markers = endedTurns[session.id];
+		if (!markers || !eventsQuery.data) return;
+		const next = retireEndedTurns(eventsQuery.data, markers);
+		if (next !== markers) setEndedTurns((current) => current[session.id] === markers ? { ...current, [session.id]: next } : current);
+	}, [endedTurns, eventsQuery.data, session.id]);
 	const send = useMutation({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
@@ -2878,7 +2918,7 @@ export function CloudSessionChatSurface({
 		!isCloudHarnessConnected(providerConnections.data, session.provider);
 	const snapshot = useMemo(() => {
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
-		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(eventsQuery.data ?? fallbackEvents ?? [], endedTurns[session.id] ?? {}), me, {
+		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(eventsQuery.data ?? fallbackEvents ?? [], activeEndedTurns(endedTurns[session.id])), me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
 		});
 		// A failed Setup is reported by the checklist while the start is failed, as a

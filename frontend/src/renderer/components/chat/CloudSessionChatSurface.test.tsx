@@ -21,7 +21,7 @@ import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMes
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
-import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns } from "./CloudSessionChatSurface";
+import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns } from "./CloudSessionChatSurface";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -3883,6 +3883,19 @@ describe("CloudSessionChatSurface", () => {
 			expect(state([...running, at(4, "chat.turn_aborted")])).toBe("failed");
 			expect(state([...running, at(4, "chat.turn_aborted"), at(5, "chat.turn_started")])).toBe("running");
 			expect(withEndedTurns(running, {})).toBe(running);
+		});
+
+		it("retires a marker once the turn's real end or a later start is read, so a page that starts inside a re-run keeps it running", () => {
+			const at = (sequence: number, type: string) => ({ sessionId: session.id, sequence, type, payload: { turnId: "turn-1" }, createdAt: session.updatedAt });
+			const markers = { "turn-1": { at: 3 } };
+			expect(retireEndedTurns(running, markers)).toBe(markers);
+			const restarted = retireEndedTurns([...running, at(5, "chat.turn_started")], markers);
+			expect(restarted).toEqual({ "turn-1": { at: 3, retired: true } });
+			expect(retireEndedTurns([...running, at(4, "chat.turn_completed")], markers)).toEqual({ "turn-1": { at: 3, retired: true } });
+			// A later read starts inside the re-run: no start on the page, only its output.
+			const insideRerun = [at(6, "chat.assistant_delta")];
+			expect(toSnapshot(session, withEndedTurns(insideRerun, activeEndedTurns(restarted)), undefined, { partial: true }).turns[0]?.state).toBe("running");
+			expect(toSnapshot(session, withEndedTurns(insideRerun, activeEndedTurns(markers)), undefined, { partial: true }).turns[0]?.state).toBe("completed");
 		});
 	});
 
