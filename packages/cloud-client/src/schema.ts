@@ -5570,7 +5570,7 @@ export interface components {
             /** @enum {string} */
             status: "unread" | "read";
             eventId?: string;
-            /** @description Detail by type: a `mentioned` row's is a MentionNotificationMetadata, an `aside_reply` row's an AsideReplyNotificationMetadata. An automation run's notification carries automationId, runId, status (AutomationRunStatus) and errorCode (AutomationRun.errorCode, empty when it completed); other kinds carry their own keys. */
+            /** @description Detail by type: a `mentioned` row's is a MentionNotificationMetadata, an `aside_reply` row's an AsideReplyNotificationMetadata, a `repository_requested` row's a RepositoryRequestNotificationMetadata. An automation run's notification carries automationId, runId, status (AutomationRunStatus) and errorCode (AutomationRun.errorCode, empty when it completed); other kinds carry their own keys. */
             metadata: components["schemas"]["MentionNotificationMetadata"] | components["schemas"]["AsideReplyNotificationMetadata"] | components["schemas"]["RepositoryRequestNotificationMetadata"] | {
                 [key: string]: unknown;
             };
@@ -5580,7 +5580,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
-        } & (unknown & unknown);
+        } & (unknown & unknown & unknown);
         /** @description One change to a notification, as the personal inbox's replay serves it. A session's notifications and their events are deleted with its content at the end of its retention period (getDataRetention); the replay no longer returns them. */
         CloudNotificationEvent: {
             /** Format: int64 */

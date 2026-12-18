@@ -11225,6 +11225,15 @@ components:
             properties:
               metadata:
                 $ref: "#/components/schemas/AsideReplyNotificationMetadata"
+        - if:
+            required: [type]
+            properties:
+              type:
+                const: repository_requested
+          then:
+            properties:
+              metadata:
+                $ref: "#/components/schemas/RepositoryRequestNotificationMetadata"
       properties:
         id:
           type: string
@@ -11289,7 +11298,8 @@ components:
           description: >-
             Detail by type: a `mentioned` row's is a
             MentionNotificationMetadata, an `aside_reply` row's an
-            AsideReplyNotificationMetadata. An automation run's notification
+            AsideReplyNotificationMetadata, a `repository_requested` row's a
+            RepositoryRequestNotificationMetadata. An automation run's notification
             carries automationId, runId, status (AutomationRunStatus) and
             errorCode (AutomationRun.errorCode, empty when it completed);
             other kinds carry their own keys.
