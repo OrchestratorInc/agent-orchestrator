@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, decisionsFirst, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, readyFirst, readyFirstTree, splitGroupOrder, stepSessionNav } from "./sidebar-order";
+import { blockerFrames, buildSidebarSessionOrder, decisionsFirst, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, readyFirst, readyFirstTree, splitGroupOrder, stepSessionNav } from "./sidebar-order";
 import { asksForDecision, getSessionRowIndicator } from "./session-presentation";
 import { sessionUiKey } from "./hosts";
 
@@ -119,6 +119,28 @@ describe("readyFirst", () => {
 		const sessions = [row("a"), ready("r1"), row("b"), ready("r2")];
 		expect(readyFirst(sessions).map((session) => session.id)).toEqual(["r1", "r2", "a", "b"]);
 		expect(readyFirst([row("a"), row("b")]).map((session) => session.id)).toEqual(["a", "b"]);
+	});
+});
+
+describe("blockerFrames", () => {
+	// A blocker and everything waiting on it under it read as one block; a
+	// blocker deeper in the chain says how many it holds too; rows nothing
+	// waits on stay outside any frame.
+	it("frames each top-level blocker with the rows under it, counting what each row holds", () => {
+		const frames = blockerFrames([
+			{ session: row("solo"), depth: 0 },
+			{ session: row("a"), depth: 0 },
+			{ session: row("b"), depth: 1 },
+			{ session: row("c"), depth: 2 },
+			{ session: row("d"), depth: 1 },
+			{ session: row("also-solo"), depth: 0 },
+		]);
+		const ids = (rows: { session: WorkspaceSession; holds: number }[]) => rows.map((r) => `${r.session.id}:${r.holds}`);
+		expect(frames.map((item) => ("frame" in item ? ids(item.frame) : ids([item])[0]))).toEqual([
+			"solo:0",
+			["a:3", "b:1", "c:0", "d:0"],
+			"also-solo:0",
+		]);
 	});
 });
 
