@@ -369,15 +369,10 @@ func TestReplayedIdentifiedDeltasProjectExactlyOnce(t *testing.T) {
 	if len(snapshot.Messages) != 1 || snapshot.Messages[0].Text != "abcdefgh" {
 		t.Fatalf("replayed reply = %+v, want each delta exactly once", snapshot.Messages)
 	}
-	var ids []string
 	for _, event := range archiveOf(t, h.st, h.ctrl.ConversationID(), false) {
 		if event.Method == string(ports.ChatEventMessageDelta) {
-			ids = append(ids, event.EventID)
+			t.Fatalf("settled turn still archives delta %s", event.EventID)
 		}
-	}
-	want := []string{"native-0", "native-1", "native-2", "native-3", "native-4", "native-5", "native-6", "native-7"}
-	if !slices.Equal(ids, want) {
-		t.Fatalf("archived delta ids = %v, want %v", ids, want)
 	}
 }
 

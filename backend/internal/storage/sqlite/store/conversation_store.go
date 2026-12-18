@@ -4137,6 +4137,9 @@ func projectProviderEventTx(
 			return false, nil
 		}
 	}
+	if compacted, err := compactedProviderEvent(ctx, db, conversationID, providerEventID); err != nil || compacted {
+		return false, err
+	}
 	inserted, err := q.InsertConversationProviderEvent(ctx, gen.InsertConversationProviderEventParams{
 		ConversationID:  conversationID,
 		SessionID:       session,
@@ -4151,9 +4154,20 @@ func projectProviderEventTx(
 	if inserted == 0 {
 		return false, nil
 	}
+	var completedID int64
+	if method == string(ports.ChatEventTurnCompleted) {
+		if completedID, err = lastArchivedID(ctx, db); err != nil {
+			return false, err
+		}
+	}
 	txCtx := projectionContext(ctx, q, db)
 	if err := project(txCtx); err != nil {
 		return false, errors.Errorf("project provider event %s: %w", method, err)
+	}
+	if completedID != 0 {
+		if err := compactSettledTurnArchive(ctx, db, conversationID, completedID); err != nil {
+			return false, err
+		}
 	}
 	return true, nil
 }

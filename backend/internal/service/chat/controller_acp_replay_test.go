@@ -250,14 +250,14 @@ func TestACPReplayProjectsExactlyOnceAcrossDaemonRestarts(t *testing.T) {
 			completions++
 		}
 	}
-	if deltas != acpReplayFrames+1 || completions != 1 {
-		t.Fatalf("durable archive has %d deltas and %d completions", deltas, completions)
+	if deltas != 0 || completions != 1 {
+		t.Fatalf("settled archive has %d deltas and %d completions, want its deltas compacted", deltas, completions)
 	}
 	awaitACPReplay(ctx, t, "terminal ACK cleared the host journal", func() bool {
 		info, statErr := os.Stat(journal)
 		return statErr == nil && info.Size() == 0
 	})
-	t.Logf("same host committed exactly %d unique deltas, %d assistant bytes and one completion; terminal ACK cleared journal", deltas, len(expected))
+	t.Logf("same host committed %d assistant bytes exactly once and one completion; terminal ACK cleared journal", len(expected))
 	stopCtx, stopCancel = context.WithTimeout(ctx, 5*time.Second)
 	secondService.StopAll(stopCtx)
 	stopCancel()

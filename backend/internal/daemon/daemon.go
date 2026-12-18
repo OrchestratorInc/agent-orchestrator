@@ -1967,6 +1967,24 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				}
 			}
 		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return
+			}
+			ticker := time.NewTicker(providerArchiveSweepTick)
+			defer ticker.Stop()
+			for {
+				runProviderArchiveSweep(ctx, store, time.Now, providerArchiveBatchPause, log)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
 		go func() {
