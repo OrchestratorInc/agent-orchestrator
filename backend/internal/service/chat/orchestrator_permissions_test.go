@@ -25,12 +25,30 @@ var orchestratorPermissionCaps = ports.ChatCapabilities{
 // the sessions whose provider host was stopped.
 func resumeWithSavedAuto(t *testing.T, kind domain.SessionKind, v2 bool) (*chatsvc.Service, domain.SessionID, ports.ChatResumeConfig, *[]domain.SessionID) {
 	t.Helper()
+	return resumeChildWithSavedAuto(t, kind, "", v2)
+}
+
+// resumeChildWithSavedAuto is resumeWithSavedAuto for a session started by a
+// session of parentKind (none when empty).
+func resumeChildWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind, v2 bool) (*chatsvc.Service, domain.SessionID, ports.ChatResumeConfig, *[]domain.SessionID) {
+	t.Helper()
 	ctx := context.Background()
 	st := openStore(t)
 	now := time.Now()
+	var parentID domain.SessionID
+	if parentKind != "" {
+		parent, err := st.CreateSession(ctx, domain.SessionRecord{
+			ProjectID: testProject, Kind: parentKind, Harness: domain.HarnessClaudeCode,
+			Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parentID = parent.ID
+	}
 	created, err := st.CreateSession(ctx, domain.SessionRecord{
 		ProjectID: testProject, Kind: kind, Harness: domain.HarnessClaudeCode,
-		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now, ParentSessionID: parentID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -262,6 +280,50 @@ func TestOrchestratorModeChangeAbortsWhenItsSessionCannotBeRead(t *testing.T) {
 	}
 	if stored.Settings.ApprovalMode != domain.PermissionModeBypassPermissions {
 		t.Fatalf("saved approval mode = %q, want bypass kept", stored.Settings.ApprovalMode)
+	}
+}
+
+// A V2 orchestrator writes only its artifacts; workers and orchestrators
+// outside V2 keep file edits.
+func TestOnlyV2OrchestratorsLaunchWithoutFileEdits(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind domain.SessionKind
+		v2   bool
+		want bool
+	}{
+		{"v2 orchestrator", domain.KindOrchestrator, true, true},
+		{"v1 orchestrator", domain.KindOrchestrator, false, false},
+		{"v2 worker", domain.KindWorker, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, resumed, _ := resumeWithSavedAuto(t, tc.kind, tc.v2)
+			if resumed.NoFileEdits != tc.want {
+				t.Fatalf("NoFileEdits = %v, want %v", resumed.NoFileEdits, tc.want)
+			}
+		})
+	}
+}
+
+// A subagent works for the session that started it: an orchestrator's
+// subagent writes only its artifacts too, a worker's keeps file edits.
+func TestV2OrchestratorSubagentsLaunchWithoutFileEdits(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		parent domain.SessionKind
+		v2     bool
+		want   bool
+	}{
+		{"v2 orchestrator's subagent", domain.KindOrchestrator, true, true},
+		{"v1 orchestrator's subagent", domain.KindOrchestrator, false, false},
+		{"v2 worker's subagent", domain.KindWorker, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, resumed, _ := resumeChildWithSavedAuto(t, domain.KindSubagent, tc.parent, tc.v2)
+			if resumed.NoFileEdits != tc.want {
+				t.Fatalf("NoFileEdits = %v, want %v", resumed.NoFileEdits, tc.want)
+			}
+		})
 	}
 }
 

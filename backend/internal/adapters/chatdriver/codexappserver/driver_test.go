@@ -1334,10 +1334,10 @@ func TestNoFileEditsKeepsTheReadOnlySandbox(t *testing.T) {
 		mode   ports.PermissionMode
 		policy string
 	}{
-		{ports.PermissionModeBypassPermissions, "on-request"},
-		{ports.PermissionModeAcceptEdits, "on-request"},
-		{ports.PermissionModeAuto, "on-request"},
-		{ports.PermissionModeAsk, "on-request"},
+		{ports.PermissionModeBypassPermissions, "untrusted"},
+		{ports.PermissionModeAcceptEdits, "untrusted"},
+		{ports.PermissionModeAuto, "untrusted"},
+		{ports.PermissionModeAsk, "untrusted"},
 	} {
 		policy, sandbox, _ := launchApprovalSettings(tc.mode, false, true)
 		if policy != tc.policy || sandbox != "read-only" {
@@ -1374,7 +1374,7 @@ func TestNoFileEditsThreadStartsReadOnly(t *testing.T) {
 	if err := json.Unmarshal(start.Params, &startParams); err != nil {
 		t.Fatal(err)
 	}
-	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "on-request" || startParams["approvalsReviewer"] != "user" {
+	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "untrusted" || startParams["approvalsReviewer"] != "user" {
 		t.Fatalf("no-edit thread settings = %#v", startParams)
 	}
 }
@@ -2170,4 +2170,28 @@ func TestFailureOriginStack(t *testing.T) {
 	errorstest.RequireStackless(t, errConversationClosed)
 	errorstest.RequireStackless(t, errCodexUsageLimitExceeded)
 	errorstest.RequireStackless(t, ErrConnClosed)
+}
+
+// An orchestrator's commands reach AO (untrusted approvals): ao and read-only
+// commands run, anything else is declined without asking the user, including
+// network writes the read-only sandbox would let through.
+func TestNoFileEditsDecidesCommandsItself(t *testing.T) {
+	for command, want := range map[string]string{
+		"/bin/zsh -lc 'ao session list'":     "accept",
+		"/bin/zsh -lc 'gh pr view 4'":        "accept",
+		"git status":                         "accept",
+		"/bin/zsh -lc 'gh pr merge 4'":       "decline",
+		"/bin/zsh -lc 'git push origin dev'": "decline",
+		"curl -X POST https://example.com":   "decline",
+		"":                                   "decline",
+	} {
+		conv := &conversation{noFileEdits: true, writableDir: "/nonexistent-ao/artifacts/ao-1", launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		params, _ := json.Marshal(map[string]any{"threadId": "thread-1", "turnId": "turn-1", "itemId": "cmd-1", "command": command})
+		result, err := conv.handleServerRequest(context.Background(), serverRequest{
+			Method: codexproto.MethodItemCommandExecutionRequestApproval, ID: json.RawMessage(`7`), Params: params,
+		})
+		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": want}) || len(conv.pending) != 0 {
+			t.Fatalf("%q: command = %#v, %v, pending = %#v, want %s", command, result, err, conv.pending, want)
+		}
+	}
 }

@@ -37,9 +37,47 @@ func guardedRouter(mode domain.OrchestratorMode, worker bool) http.Handler {
 		_, pattern, _ := strings.Cut(key, " ")
 		r.Post(pattern, echo)
 	}
+	for key := range projectAdminRoutes {
+		method, pattern, _ := strings.Cut(key, " ")
+		r.Method(method, pattern, http.HandlerFunc(echo))
+	}
 	r.Post("/api/v1/reports", echo)
 	r.Get("/api/v1/sessions", echo)
+	r.Get("/api/v1/projects", echo)
 	return r
+}
+
+// In Orchestrator V2 no agent session adds, removes, moves or re-wires
+// projects; the user still can, and V1 agents keep every command.
+func TestWorkerGuardRefusesProjectAdminFromV2Agents(t *testing.T) {
+	calls := []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/projects"},
+		{http.MethodPost, "/api/v1/projects/clone"},
+		{http.MethodPost, "/api/v1/projects/initialize"},
+		{http.MethodDelete, "/api/v1/projects/p1"},
+		{http.MethodPost, "/api/v1/projects/p1/move"},
+		{http.MethodPost, "/api/v1/projects/p1/repos"},
+		{http.MethodPatch, "/api/v1/projects/p1/repos/api"},
+		{http.MethodDelete, "/api/v1/projects/p1/repos/api"},
+	}
+	v2 := guardedRouter(domain.OrchestratorModeV2, false)
+	for _, call := range calls {
+		for _, from := range []string{"ao-1", "ao-2"} {
+			rec := guardedCall(t, v2, call.method, call.path, from, `{}`)
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "PROJECT_ADMIN_USER_ONLY") {
+				t.Fatalf("%s %s from %s = %d %s, want PROJECT_ADMIN_USER_ONLY", call.method, call.path, from, rec.Code, rec.Body.String())
+			}
+		}
+		if rec := guardedCall(t, v2, call.method, call.path, "", `{}`); rec.Code != http.StatusOK {
+			t.Fatalf("%s %s from the user = %d, want 200", call.method, call.path, rec.Code)
+		}
+		if rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV1, false), call.method, call.path, "ao-1", `{}`); rec.Code != http.StatusOK {
+			t.Fatalf("%s %s from a V1 agent = %d, want 200", call.method, call.path, rec.Code)
+		}
+	}
+	if rec := guardedCall(t, v2, http.MethodGet, "/api/v1/projects", "ao-1", ""); rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/projects from an agent = %d, want 200", rec.Code)
+	}
 }
 
 func guardedCall(t *testing.T, h http.Handler, method, path, from, body string) *httptest.ResponseRecorder {

@@ -1,0 +1,117 @@
+package orchestratorshell
+
+import "testing"
+
+func TestAllowed(t *testing.T) {
+	// Outside every temp folder, which is writable too.
+	artifacts := "/nonexistent-ao/artifacts/ao-1"
+	allowed := []string{
+		"ao session list",
+		"ao spawn --prompt \"$(cat <<'EOF'\nfix the bug\nEOF\n)\"",
+		"ao send --session ao-1 --message \"$MSG\"",
+		"ao pr merge 42 --url https://github.com/o/r/pull/42",
+		"cd /repo && git status",
+		"git log --oneline -5",
+		"git -C /repo diff main...HEAD",
+		"git --no-pager show HEAD --stat",
+		"git branch --show-current",
+		"git branch -a",
+		"git branch --list 'feat/*'",
+		"git fetch origin",
+		"git config --get remote.origin.url",
+		"gh pr view 42 --json state,mergeable",
+		"gh pr checks \"$PR\"",
+		"gh issue list --limit 5",
+		"gh api repos/o/r/pulls/42",
+		"gh api -X GET repos/o/r/issues",
+		"ls -la | head -20",
+		"cat file.txt | grep foo | wc -l",
+		"rg -n TODO src",
+		"find . -name '*.go' -type f",
+		"sort -u names.txt",
+		"echo hi > /dev/null 2>&1",
+		"cat <<'EOF' > " + artifacts + "/plan.md\n# Plan\nEOF",
+		"mkdir -p " + artifacts + "/shots",
+		"cp /repo/screen.png " + artifacts + "/screen.png",
+		"ao session list > /tmp/sessions.json",
+		"bash -lc 'git status'",
+		"/bin/zsh -lc 'ao session list && git log --format='\"'\"'%h'\"'\"' -1'",
+		"PR=42; gh pr view $PR",
+		"for s in a b; do ao session get $s; done",
+		"if git diff --quiet; then echo clean; fi",
+		"sleep 30; ao session list",
+	}
+	for _, command := range allowed {
+		if ok, reason := Allowed(command, artifacts); !ok {
+			t.Errorf("Allowed(%q) = false (%s), want true", command, reason)
+		}
+	}
+	refused := []string{
+		"rm -rf /repo",
+		"echo x > /repo/main.go",
+		"echo x >> main.go",
+		"cat a > ~/notes",
+		"sed -i s/a/b/ main.go",
+		"git commit -am wip",
+		"git push origin HEAD",
+		"git checkout main",
+		"git reset --hard",
+		"git branch new-feature",
+		"git branch -D old",
+		"git tag v1",
+		"git stash",
+		"git diff --output=/repo/x",
+		"git diff --ext-diff",
+		"git -c core.pager=evil log",
+		"git show $REF",
+		"gh pr merge 42",
+		"gh pr create --fill",
+		"gh issue comment 1 --body hi",
+		"gh api -X POST repos/o/r/issues",
+		"gh api repos/o/r/issues -f title=x",
+		"gh api --method=DELETE repos/o/r",
+		"find . -delete",
+		"find . -exec rm {} \\;",
+		"sort -o out.txt in.txt",
+		"sort -uo out.txt in.txt",
+		"rg --pre ./script foo",
+		"printf -v PATH x",
+		"python3 -c 'print(1)'",
+		"node script.js",
+		"npm install",
+		"make build",
+		"bash script.sh",
+		"/nonexistent-ao/artifacts/ao-1/bash -c 'ls'",
+		"/bin/zsh -lc 'git push'",
+		"bash -c \"$CMD\"",
+		"eval \"$CMD\"",
+		"source env.sh",
+		"$TOOL --version",
+		"/usr/bin/git status",
+		"./ao session list",
+		"PATH=/tmp ao session list",
+		"HOME=" + artifacts + " git status",
+		"export PATH=/tmp",
+		"GIT_EXTERNAL_DIFF=/tmp/x git diff",
+		"ls() { rm -rf /; }; ls",
+		"echo $(rm -rf /repo)",
+		"cat <(touch /repo/x)",
+		"xargs rm < files.txt",
+		"tee /repo/out.txt",
+		"mkdir /repo/new",
+		"cp a.txt /repo/b.txt",
+		"echo ${PATH:=/tmp}",
+		"curl -X POST https://example.com",
+		"env rm x",
+		"uniq in.txt out.txt",
+		"echo x > \"$OUT\"",
+		"git diff {--output=/repo/x,HEAD}",
+		"cat > " + artifacts + "/../escape.md",
+		"if true; then",
+	}
+	for _, command := range refused {
+		if ok, _ := Allowed(command, artifacts); ok {
+			t.Errorf("Allowed(%q) = true, want false", command)
+		}
+	}
+}
