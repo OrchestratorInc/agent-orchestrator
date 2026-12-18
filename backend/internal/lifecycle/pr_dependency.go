@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -13,9 +14,10 @@ import (
 // prDeps are the PRs one open PR waits on: those still open, and those that
 // merged since.
 type prDeps struct {
-	number int
-	open   []domain.PRDependency
-	merged []domain.PullRequest
+	number  int
+	session domain.SessionID
+	open    []domain.PRDependency
+	merged  []domain.PullRequest
 }
 
 // prDetailsReader is the store capability that reads a PR's body.
@@ -29,14 +31,14 @@ const waitingOnDependency = "waiting"
 
 func dependencyKey(prURL, depURL string) string { return "dependency:" + prURL + ":" + depURL }
 
-// prDependencies reads, per open PR, the PRs it waits on to merge: those its
-// body ("Depends on #N") or its agent's latest report ("waiting on #N") names
-// in the same repository. Only PRs AO tracks count: an untracked number has no
-// state to wait on. A PR it is stacked on is not one: the stack already says
-// it waits on it, and its conflict with the parent's branch is its own to
-// fix. A dependency waiting on another open PR says so; otherwise it says what
-// it waits on itself.
-func (m *Manager) prDependencies(ctx context.Context, all []domain.PullRequest, claims map[domain.SessionID]domain.ReportClaims) (map[string]prDeps, error) {
+// prDependencies reads, per open PR, the PRs and sessions it waits on: the
+// PRs its body names ("Depends on #N") in the same repository, and the PRs and
+// live sessions its session declared (SetBlockers). Only PRs AO tracks count: an
+// untracked number has no state to wait on. A PR it is stacked on is not one:
+// the stack already says it waits on it, and its conflict with the parent's
+// branch is its own to fix. A dependency waiting on another open PR says so;
+// otherwise it says what it waits on itself.
+func (m *Manager) prDependencies(ctx context.Context, all []domain.PullRequest, live map[domain.SessionID]bool) (map[string]prDeps, error) {
 	details, _ := m.store.(prDetailsReader)
 	var errs []error
 	out := map[string]prDeps{}
@@ -60,12 +62,20 @@ func (m *Manager) prDependencies(ctx context.Context, all []domain.PullRequest, 
 				body = d.Description
 			}
 		}
-		deps := prDeps{number: pr.Number}
-		for _, n := range domain.PRDependencies(body, claims[pr.SessionID].Latest.Note, pr.Number) {
-			url := domain.SiblingPRURL(pr.URL, n)
-			if url == "" {
-				continue
+		var urls []string
+		for _, n := range domain.PRDependencies(body, pr.Number) {
+			if url := domain.SiblingPRURL(pr.URL, n); url != "" {
+				urls = append(urls, url)
 			}
+		}
+		declared := m.DeclaredBlockers(pr.SessionID)
+		for _, link := range declared {
+			if link.URL != "" && link.URL != pr.URL && !slices.Contains(urls, link.URL) {
+				urls = append(urls, link.URL)
+			}
+		}
+		deps := prDeps{number: pr.Number, session: pr.SessionID}
+		for _, url := range urls {
 			dep, found, err := m.store.GetPR(ctx, url)
 			switch {
 			case err != nil:
@@ -74,7 +84,12 @@ func (m *Manager) prDependencies(ctx context.Context, all []domain.PullRequest, 
 			case dep.Merged:
 				deps.merged = append(deps.merged, dep)
 			default:
-				deps.open = append(deps.open, domain.PRDependency{Number: n, URL: dep.URL, SessionID: dep.SessionID, Blocker: dependencyBlocker(dep)})
+				deps.open = append(deps.open, domain.PRDependency{Number: dep.Number, URL: dep.URL, SessionID: dep.SessionID, Blocker: dependencyBlocker(dep)})
+			}
+		}
+		for _, link := range declared {
+			if link.URL == "" && live[link.Session] {
+				deps.open = append(deps.open, domain.PRDependency{SessionID: link.Session})
 			}
 		}
 		if len(deps.open)+len(deps.merged) > 0 {
@@ -83,8 +98,8 @@ func (m *Manager) prDependencies(ctx context.Context, all []domain.PullRequest, 
 	}
 	for url, deps := range out {
 		for i, dep := range deps.open {
-			if theirs := out[dep.URL].open; len(theirs) > 0 {
-				deps.open[i].Blocker = fmt.Sprintf("waits on #%d", theirs[0].Number)
+			if theirs := out[dep.URL].open; dep.URL != "" && len(theirs) > 0 {
+				deps.open[i].Blocker = "waits on " + dependencyName(theirs[0])
 			}
 		}
 		out[url] = deps
@@ -93,6 +108,14 @@ func (m *Manager) prDependencies(ctx context.Context, all []domain.PullRequest, 
 		return out, errors.Errorf("sweep pr follow-ups: read pr dependencies: %w", errors.Join(errs...))
 	}
 	return out, nil
+}
+
+// dependencyName is "#N" for a PR, and the session's id for a session.
+func dependencyName(dep domain.PRDependency) string {
+	if dep.Number == 0 {
+		return string(dep.SessionID)
+	}
+	return fmt.Sprintf("#%d", dep.Number)
 }
 
 // stackedOn are the URLs of the open PRs pr is stacked on: the one whose
@@ -192,8 +215,13 @@ func planDependencies(plans map[string]domain.FollowUpPlan, deps map[string]prDe
 		plan.WaitingOn = d.open
 		plans[url] = plan
 		for _, dep := range d.open {
+			// A session it waits on has no PR plan; the board reads that
+			// relation from the declared blockers.
+			if dep.URL == "" {
+				continue
+			}
 			blocked := plans[dep.URL]
-			blocked.Blocks = append(blocked.Blocks, domain.PRRef{Number: d.number, URL: url})
+			blocked.Blocks = append(blocked.Blocks, domain.PRRef{Number: d.number, URL: url, Session: d.session})
 			sort.Slice(blocked.Blocks, func(i, j int) bool { return blocked.Blocks[i].Number < blocked.Blocks[j].Number })
 			plans[dep.URL] = blocked
 		}

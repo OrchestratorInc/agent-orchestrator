@@ -49,9 +49,9 @@ type FollowUpPlan struct {
 	// BaseFailure is set when the PR's CI fails only on checks its base
 	// branch fails too: not the PR's to fix, so AO does not follow it up.
 	BaseFailure BaseFailure
-	// WaitingOn are the unmerged PRs this one waits on to merge (its body's
-	// "Depends on #N", its agent's "waiting on #N"): AO does not follow it up
-	// meanwhile.
+	// WaitingOn are the unmerged PRs, and the live sessions, this one waits
+	// on: its body's "Depends on #N", and the blockers its session declared
+	// (ao session set-blockers). AO does not follow it up meanwhile.
 	WaitingOn []PRDependency
 	// Blocks are the open PRs waiting on this one to merge.
 	Blocks []PRRef
@@ -78,7 +78,12 @@ type BaseFailure struct {
 	BaseHead string
 	Check    string
 	Test     string
-	FixPR    int
+	// URL is the page of the base's failing run of Check, when the provider
+	// gives one.
+	URL   string
+	FixPR int
+	// FixSession is the session that owns FixPR, when one does.
+	FixSession SessionID
 	// Pending marks a failure the base commit the PR was pushed against had,
 	// while the base's current head is still running the check: AO acts by
 	// itself once it finishes. FixPR is then the merged PR that head is.

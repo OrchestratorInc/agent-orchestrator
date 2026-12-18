@@ -2194,6 +2194,20 @@ func newSessionPRMergeabilitySummary(in sessionsvc.PRMergeabilitySummary) Sessio
 	return SessionPRMergeabilitySummary{State: in.State, Reasons: reasons, PRURL: in.PRURL, ConflictFiles: files}
 }
 
+// SetBlockersRequest is the body of PUT /sessions/{sessionId}/blockers: the
+// open PRs (URLs, or "#N" in the repository of the session's own PR) and live
+// sessions the session waits on. Empty lists clear them.
+type SetBlockersRequest struct {
+	PRs      []string `json:"prs" description:"Open PRs the session waits on to merge: URLs, or #N for a PR in the repository of the session's own PR. AO must track each."`
+	Sessions []string `json:"sessions" description:"Live sessions the session waits on, by id."`
+}
+
+// SetBlockersResponse is the body of PUT /sessions/{sessionId}/blockers.
+type SetBlockersResponse struct {
+	SessionID domain.SessionID     `json:"sessionId"`
+	Blockers  []domain.PRBlockLink `json:"blockers" description:"What the session now waits on: each PR with the session that owns it, or a session alone. Each clears itself once its PR merges or closes, or its session ends; the daemon keeps them in memory only, so a restart forgets them."`
+}
+
 // ClaimPRRequest is the body of POST /sessions/{sessionId}/pr/claim.
 type ClaimPRRequest struct {
 	PR            string `json:"pr" minLength:"1"`

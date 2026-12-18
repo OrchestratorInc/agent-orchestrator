@@ -318,6 +318,53 @@ It fails when the worker never filed a question or stuck report.
 
 ---
 
+### ao session set-blockers
+
+Say which open PRs and live sessions a session waits on. Use this instead of
+writing "waiting on #N" in a report note: the note is not read for waits. The
+session's card says "Waiting on #N", the blocking session's card says
+"Blocks <session>", and Orchestrator sends no CI, review or conflict follow-ups
+to the waiting PR meanwhile. When a PR it waits on merges, the session gets a
+notice to rebase.
+
+Each call replaces the whole set. A wait clears itself once its PR merges or
+closes or its session ends. Orchestrator keeps waits in memory only: after it
+restarts, set them again if the session still waits. A PR body's
+"Depends on #N" line still counts as a wait too.
+
+**Syntax:**
+```
+ao session set-blockers [id] [flags]
+```
+
+The session defaults to this one (`AO_SESSION_ID`).
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--pr string` | An open PR it waits on: its URL, or `#N` in the repository of the session's own PR (repeatable) | - |
+| `--session string` | A live session it waits on, by id (repeatable) | - |
+| `--clear` | Clear every wait | - |
+| `--json` | Output as JSON | - |
+| `-p, --project string` | Project id to scope the lookup | - |
+
+Give at least one `--pr` or `--session`, or `--clear`. The MCP tool
+`session_set_blockers` does the same.
+
+```bash
+# This session waits on PR #11855 and on session mer-4
+ao session set-blockers --pr 11855 --session mer-4
+
+# An orchestrator records that worker mer-3 waits on a PR in another repository
+ao session set-blockers mer-3 --pr https://github.com/org/repo/pull/7
+
+# Nothing to wait on any more
+ao session set-blockers --clear
+```
+
+---
+
 ### ao session rename
 
 Rename a worker session. The project orchestrator cannot be renamed, including by itself; the daemon refuses with `ORCHESTRATOR_RENAME_UNSUPPORTED`.

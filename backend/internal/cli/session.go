@@ -301,6 +301,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionKillCommand(ctx))
 	cmd.AddCommand(newSessionInterruptCommand(ctx))
 	cmd.AddCommand(newSessionEscalateCommand(ctx))
+	cmd.AddCommand(newSessionSetBlockersCommand(ctx))
 	cmd.AddCommand(newSessionRestoreCommand(ctx))
 	cmd.AddCommand(newSessionExitAgentCommand(ctx))
 	cmd.AddCommand(newSessionResumeAgentCommand(ctx))
@@ -412,6 +413,86 @@ func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
 			return ctx.interruptSession(cmd.Context(), cmd, id, opts)
 		},
 	}
+	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	ctx.bindJSON(cmd, &opts.json)
+	return cmd
+}
+
+// blockerLink is one blocker as the API returns it.
+type blockerLink struct {
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	Session string `json:"session,omitempty"`
+}
+
+func newSessionSetBlockersCommand(ctx *commandContext) *cobra.Command {
+	var opts sessionOptions
+	var prs, sessions []string
+	var clear bool
+	cmd := &cobra.Command{
+		Use:   "set-blockers [id]",
+		Short: "Say which PRs and sessions a session waits on",
+		Long: "Replace what the session (default: this one) waits on with the given open PRs and live sessions. " +
+			"The board shows them as Waiting on and Blocks, and AO does not follow up its PRs meanwhile. " +
+			"Each clears itself once its PR merges or closes, or its session ends. The daemon keeps them in memory only: " +
+			"after a restart, set them again if the session still waits. Use this instead of writing \"waiting on #N\" in a report.",
+		Example: "  ao session set-blockers --pr 11855\n  ao session set-blockers --pr https://github.com/org/repo/pull/7 --session immybot-12\n  ao session set-blockers --clear",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+			if len(args) == 1 {
+				id = args[0]
+			}
+			id, err := normalizeSessionID(id)
+			if err != nil {
+				return err
+			}
+			if len(prs)+len(sessions) == 0 && !clear {
+				return errors.New("name a blocker with --pr or --session, or pass --clear to clear them")
+			}
+			if clear && len(prs)+len(sessions) > 0 {
+				return errors.New("--clear takes no --pr or --session")
+			}
+			if opts.project != "" {
+				if _, err := ctx.fetchScopedSession(cmd.Context(), id, opts.project); err != nil {
+					return err
+				}
+			}
+			body := struct {
+				PRs      []string `json:"prs"`
+				Sessions []string `json:"sessions"`
+			}{PRs: append([]string{}, prs...), Sessions: append([]string{}, sessions...)}
+			var out struct {
+				SessionID string        `json:"sessionId"`
+				Blockers  []blockerLink `json:"blockers"`
+			}
+			if err := ctx.putJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/blockers", body, &out); err != nil {
+				return err
+			}
+			if opts.json {
+				return writeJSON(cmd.OutOrStdout(), out)
+			}
+			if len(out.Blockers) == 0 {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "session %s waits on nothing\n", id)
+				return err
+			}
+			names := make([]string, len(out.Blockers))
+			for i, b := range out.Blockers {
+				names[i] = b.Session
+				if b.Number > 0 {
+					names[i] = fmt.Sprintf("#%d", b.Number)
+					if b.Session != "" {
+						names[i] += " (" + b.Session + ")"
+					}
+				}
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "session %s waits on %s\n", id, strings.Join(names, ", "))
+			return err
+		},
+	}
+	cmd.Flags().StringArrayVar(&prs, "pr", nil, "An open PR the session waits on to merge: its URL, or #N in the repository of the session's own PR (repeatable)")
+	cmd.Flags().StringArrayVar(&sessions, "session", nil, "A live session the session waits on, by id (repeatable)")
+	cmd.Flags().BoolVar(&clear, "clear", false, "Clear every blocker")
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd

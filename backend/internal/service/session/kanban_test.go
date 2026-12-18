@@ -865,9 +865,13 @@ func TestSessionBlockersReadEveryBlockingRelation(t *testing.T) {
 			Blocks:    []domain.PRRef{{Number: 61, URL: "gh/r/pull/61"}},
 		}},
 	}
-	blockedBy, blocks := sessionBlockers("self", prs)
-	wantBy := []domain.PRBlockLink{{Number: 5, URL: "gh/r/pull/5"}, {Number: 10, URL: "gh/r/pull/10", Session: "parent"}, {Number: 30, URL: "gh/r/pull/30", Session: "dep"}}
-	wantBlocks := []domain.PRBlockLink{{Number: 40, URL: "gh/r/pull/40"}, {Number: 50, URL: "gh/r/pull/50"}}
+	// Declared: a PR the plan already names, a session, and a session that
+	// owns a PR already listed; waiting on it, a session with no PR.
+	declared := []domain.PRBlockLink{{Number: 30, URL: "gh/r/pull/30", Session: "dep"}, {Session: "reviewer"}, {Session: "parent"}}
+	blocking := []domain.PRBlockLink{{Session: "waiter"}}
+	blockedBy, blocks := sessionBlockers("self", prs, declared, blocking)
+	wantBy := []domain.PRBlockLink{{Number: 5, URL: "gh/r/pull/5"}, {Number: 10, URL: "gh/r/pull/10", Session: "parent"}, {Number: 30, URL: "gh/r/pull/30", Session: "dep"}, {Session: "reviewer"}}
+	wantBlocks := []domain.PRBlockLink{{Number: 40, URL: "gh/r/pull/40"}, {Number: 50, URL: "gh/r/pull/50"}, {Session: "waiter"}}
 	if !reflect.DeepEqual(blockedBy, wantBy) || !reflect.DeepEqual(blocks, wantBlocks) {
 		t.Fatalf("blockedBy = %+v, blocks = %+v; want %+v, %+v", blockedBy, blocks, wantBy, wantBlocks)
 	}

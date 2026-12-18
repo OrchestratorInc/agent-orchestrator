@@ -265,6 +265,7 @@ type restCommitCheckRun struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
+	HTMLURL    string `json:"html_url"`
 }
 
 // FetchBranchHistory lists branch's head and its first parents, newest first,
@@ -350,6 +351,7 @@ func branchCheckSet(runs []restCommitCheckRun) ports.SCMBranchCheckSet {
 		set.Checks = append(set.Checks, ports.SCMBranchCheck{
 			Name:   run.Name,
 			RunID:  strconv.FormatInt(run.ID, 10),
+			URL:    run.HTMLURL,
 			Failed: completed && (run.Conclusion == "failure" || run.Conclusion == "timed_out"),
 			Passed: completed && run.Conclusion == "success",
 		})

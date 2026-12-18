@@ -1859,6 +1859,42 @@ func TestDeriveKanbanPresentationSaysWhatAPRBlocks(t *testing.T) {
 	}
 }
 
+// What a session declared it waits on (ao session set-blockers), and the
+// sessions that declared they wait on it, drive the card's text and links,
+// with or without a PR.
+func TestDeriveKanbanPresentationSaysDeclaredBlockers(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.Local)
+	session := sessionAt(contract.ActivityIdle)
+	session.AutoInjectCI, session.AutoInjectReview = true, true
+	session.WaitingOn = []contract.KanbanDependency{{Session: "immybot-459"}}
+	clean := contract.KanbanPRFacts{URL: "pr/11960", CI: contract.CIPassing}
+	got := contract.DeriveKanbanPresentation(session, []contract.KanbanPRFacts{clean}, now, testGrace)
+	if got.NextStep != "Waiting on immybot-459" || !reflect.DeepEqual(got.NextStepLinks, []contract.KanbanLink{{Text: "immybot-459", Session: "immybot-459"}}) {
+		t.Fatalf("presentation = %+v, want it waiting on immybot-459, linked", got)
+	}
+
+	got = contract.DeriveKanbanPresentation(session, nil, now, testGrace)
+	if got.NextStep != "Waiting on immybot-459" {
+		t.Fatalf("no-PR presentation = %+v, want it waiting on immybot-459", got)
+	}
+
+	blocking := sessionAt(contract.ActivityIdle)
+	blocking.AutoInjectCI, blocking.AutoInjectReview = true, true
+	blocking.Blocks = []contract.KanbanPRRef{{Session: "immybot-470"}}
+	approval := contract.KanbanPRFacts{URL: "pr/11855", CI: contract.CIPassing, Mergeability: contract.MergeBlocked}
+	got = contract.DeriveKanbanPresentation(blocking, []contract.KanbanPRFacts{approval}, now, testGrace)
+	if got.NextStep != "Waiting on a human approval · blocks immybot-470" || !reflect.DeepEqual(got.NextStepLinks, []contract.KanbanLink{{Text: "immybot-470", Session: "immybot-470"}}) {
+		t.Fatalf("presentation = %+v, want it to say and link the session it blocks", got)
+	}
+	// A session the sweep already names by its PR is not named twice.
+	approval.Blocks = []contract.KanbanPRRef{{Number: 11970, URL: "pr/11970", Session: "immybot-470"}}
+	got = contract.DeriveKanbanPresentation(blocking, []contract.KanbanPRFacts{approval}, now, testGrace)
+	if got.NextStep != "Waiting on a human approval · blocks #11970" {
+		t.Fatalf("next step = %q, want the blocked session named once, by its PR", got.NextStep)
+	}
+}
+
 // A stopped agent with no live PR is placed by its newest report: done is
 // finished work; anything else waits on a person, and the card says what for.
 func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {

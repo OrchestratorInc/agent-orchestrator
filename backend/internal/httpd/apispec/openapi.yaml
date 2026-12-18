@@ -13243,6 +13243,57 @@ paths:
       summary: Stop one native background task without waking the session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/blockers:
+    put:
+      operationId: setSessionBlockers
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSetBlockersRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSetBlockersResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set the PRs and sessions a session waits on
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/canvas:
     get:
       operationId: getSessionCanvas
@@ -30450,17 +30501,19 @@ components:
         autoReviewEnabled:
           type: boolean
         blockedBy:
-          description: 'The unmerged PRs this session''s open PRs wait on to merge:
-            those they name ("Depends on #N", "waiting on #N"), the PR each is stacked
-            on, and the open PR that fixes a check failing on their base. Each with
-            the session that owns it when known; the session''s own PRs are never
-            listed.'
+          description: 'What this session waits on: the open PRs and live sessions
+            it declared with ao session set-blockers, the PRs its PR bodies name ("Depends
+            on #N"), the PR each of its PRs is stacked on, and the open PR that fixes
+            a check failing on their base. A PR comes with the session that owns it
+            when known; a session-only entry has number 0 and no url. The session''s
+            own PRs are never listed.'
           items:
             $ref: '#/components/schemas/DomainPRBlockLink'
           type: array
         blocks:
-          description: The open PRs waiting on this session's PRs to merge. The session's
-            own PRs are never listed.
+          description: The open PRs and sessions waiting on this session or its PRs.
+            A session-only entry has number 0 and no url. The session's own PRs are
+            never listed.
           items:
             $ref: '#/components/schemas/DomainPRBlockLink'
           type: array
@@ -30767,6 +30820,39 @@ components:
       - unread
       - lastEventAt
       - prs
+      type: object
+    ControllersSetBlockersRequest:
+      properties:
+        prs:
+          description: 'Open PRs the session waits on to merge: URLs, or #N for a
+            PR in the repository of the session''s own PR. AO must track each.'
+          items:
+            type: string
+          type: array
+        sessions:
+          description: Live sessions the session waits on, by id.
+          items:
+            type: string
+          type: array
+      required:
+      - prs
+      - sessions
+      type: object
+    ControllersSetBlockersResponse:
+      properties:
+        blockers:
+          description: 'What the session now waits on: each PR with the session that
+            owns it, or a session alone. Each clears itself once its PR merges or
+            closes, or its session ends; the daemon keeps them in memory only, so
+            a restart forgets them.'
+          items:
+            $ref: '#/components/schemas/DomainPRBlockLink'
+          type: array
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - blockers
       type: object
     ControllersSetKeepAwakeRequest:
       properties:
@@ -37298,17 +37384,19 @@ components:
         autoReviewEnabled:
           type: boolean
         blockedBy:
-          description: 'The unmerged PRs this session''s open PRs wait on to merge:
-            those they name ("Depends on #N", "waiting on #N"), the PR each is stacked
-            on, and the open PR that fixes a check failing on their base. Each with
-            the session that owns it when known; the session''s own PRs are never
-            listed.'
+          description: 'What this session waits on: the open PRs and live sessions
+            it declared with ao session set-blockers, the PRs its PR bodies name ("Depends
+            on #N"), the PR each of its PRs is stacked on, and the open PR that fixes
+            a check failing on their base. A PR comes with the session that owns it
+            when known; a session-only entry has number 0 and no url. The session''s
+            own PRs are never listed.'
           items:
             $ref: '#/components/schemas/DomainPRBlockLink'
           type: array
         blocks:
-          description: The open PRs waiting on this session's PRs to merge. The session's
-            own PRs are never listed.
+          description: The open PRs and sessions waiting on this session or its PRs.
+            A session-only entry has number 0 and no url. The session's own PRs are
+            never listed.
           items:
             $ref: '#/components/schemas/DomainPRBlockLink'
           type: array

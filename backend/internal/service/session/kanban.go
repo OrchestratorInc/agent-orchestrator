@@ -15,30 +15,44 @@ func deriveKanbanPresentation(
 	runs []domain.CurrentHeadReviewRun,
 	interrupted bool,
 	claims domain.ReportClaims,
+	declared, blocking []domain.PRBlockLink,
 	now time.Time,
 	signalCapable bool,
 ) contract.KanbanPresentation {
+	facts := toContractKanbanSessionFacts(rec, interrupted, claims, signalCapable)
+	for _, link := range declared {
+		facts.WaitingOn = append(facts.WaitingOn, contract.KanbanDependency{Number: link.Number, URL: link.URL, Session: string(link.Session)})
+	}
+	for _, link := range blocking {
+		facts.Blocks = append(facts.Blocks, contract.KanbanPRRef{Session: string(link.Session)})
+	}
 	return contract.DeriveKanbanPresentation(
-		toContractKanbanSessionFacts(rec, interrupted, claims, signalCapable),
+		facts,
 		withoutOwner(toContractKanbanPRFacts(prs, runs), string(rec.ID)),
 		now,
 		noSignalGrace,
 	)
 }
 
-// sessionBlockers reads, from the session's open PRs, the PRs they wait on
-// to merge and the PRs waiting on them. A merged or closed PR waits on
-// nothing and blocks nothing. Each PR is listed once, in number order, and
-// the session's own PRs never are: a PR stacked on a sibling of the same
-// session is no relation between sessions.
-func sessionBlockers(self domain.SessionID, prs []domain.PRFacts) (blockedBy, blocks []domain.PRBlockLink) {
+// sessionBlockers reads what the session waits on and what waits on it: from
+// its open PRs, the PRs they wait on to merge and the PRs waiting on them; and
+// the PRs and sessions it declared it waits on (declared), and the sessions
+// that declared they wait on it or its PRs (blocking). A merged or closed PR
+// waits on nothing and blocks nothing. Each PR or session is listed once, PRs
+// in number order before sessions, and the session's own PRs never are: a PR
+// stacked on a sibling of the same session is no relation between sessions.
+func sessionBlockers(self domain.SessionID, prs []domain.PRFacts, declared, blocking []domain.PRBlockLink) (blockedBy, blocks []domain.PRBlockLink) {
 	own := make(map[string]bool, len(prs))
 	for _, pr := range prs {
 		own[pr.URL] = true
 	}
 	add := func(list []domain.PRBlockLink, link domain.PRBlockLink) []domain.PRBlockLink {
-		if link.Number <= 0 || link.URL == "" || own[link.URL] || link.Session == self ||
-			slices.ContainsFunc(list, func(l domain.PRBlockLink) bool { return l.URL == link.URL }) {
+		isPR := link.Number > 0 && link.URL != ""
+		if !isPR && link.Session == "" || own[link.URL] || link.Session == self ||
+			slices.ContainsFunc(list, func(l domain.PRBlockLink) bool {
+				// A session already named by its PR, or a PR named twice.
+				return isPR && l.URL == link.URL || !isPR && l.Session == link.Session
+			}) {
 			return list
 		}
 		return append(list, link)
@@ -63,10 +77,25 @@ func sessionBlockers(self domain.SessionID, prs []domain.PRFacts) (blockedBy, bl
 			blockedBy = add(blockedBy, domain.PRBlockLink{Number: f.FixPR, URL: domain.SiblingPRURL(pr.URL, f.FixPR)})
 		}
 		for _, ref := range pr.FollowUp.Blocks {
-			blocks = add(blocks, domain.PRBlockLink{Number: ref.Number, URL: ref.URL})
+			blocks = add(blocks, domain.PRBlockLink{Number: ref.Number, URL: ref.URL, Session: ref.Session})
 		}
 	}
-	byNumber := func(a, b domain.PRBlockLink) int { return cmp.Compare(a.Number, b.Number) }
+	for _, link := range declared {
+		blockedBy = add(blockedBy, link)
+	}
+	for _, link := range blocking {
+		blocks = add(blocks, link)
+	}
+	// PRs in number order, then sessions by id.
+	sessionOnly := func(l domain.PRBlockLink) int {
+		if l.Number == 0 {
+			return 1
+		}
+		return 0
+	}
+	byNumber := func(a, b domain.PRBlockLink) int {
+		return cmp.Or(cmp.Compare(sessionOnly(a), sessionOnly(b)), cmp.Compare(a.Number, b.Number), cmp.Compare(a.Session, b.Session))
+	}
 	slices.SortStableFunc(blockedBy, byNumber)
 	slices.SortStableFunc(blocks, byNumber)
 	return blockedBy, blocks

@@ -238,6 +238,7 @@ type Service struct {
 	usageLimits       UsageLimitAdvisor
 	manager           commander
 	followUps         followUpPlanner
+	blockers          blockerRegistry
 	terminalTitles    terminalTitleSource
 	remoteHandoffNote func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
 	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
@@ -514,6 +515,39 @@ type followUpPlanner interface {
 // SetFollowUpPlanner wires the follow-up sweep's plans into the board's next
 // step.
 func (s *Service) SetFollowUpPlanner(p followUpPlanner) { s.followUps = p }
+
+// blockerRegistry holds what sessions declared they wait on: open PRs and
+// live sessions, in memory only.
+type blockerRegistry interface {
+	SetBlockers(ctx context.Context, id domain.SessionID, prs, sessions []string) ([]domain.PRBlockLink, error)
+	DeclaredBlockers(id domain.SessionID) []domain.PRBlockLink
+	DeclaredBlocking(id domain.SessionID, prURLs []string) []domain.PRBlockLink
+}
+
+// SetBlockerRegistry wires the declared blockers into the board's Waiting on
+// and Blocks, and into SetBlockers.
+func (s *Service) SetBlockerRegistry(r blockerRegistry) { s.blockers = r }
+
+// ErrBlockersUnavailable marks a daemon without a blocker registry.
+var ErrBlockersUnavailable = errors.New("session blockers are not available")
+
+// SetBlockers replaces the open PRs (URLs, or "#N" in the repository of the
+// session's own PR) and live sessions session id waits on; empty lists clear
+// them. It returns the blockers as stored.
+func (s *Service) SetBlockers(ctx context.Context, id domain.SessionID, prs, sessions []string) ([]domain.PRBlockLink, error) {
+	if s.blockers == nil {
+		return nil, ErrBlockersUnavailable
+	}
+	links, err := s.blockers.SetBlockers(ctx, id, prs, sessions)
+	var invalid domain.InvalidBlockerError
+	if errors.As(err, &invalid) {
+		return nil, apierr.Invalid("BLOCKER_INVALID", invalid.Reason, nil)
+	}
+	if err != nil {
+		return nil, toAPIError(err)
+	}
+	return links, nil
+}
 
 // SetPRMovedNotifier wires the notice sent to a session whose PR was claimed
 // by another session.
@@ -2367,7 +2401,15 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 			}
 		}
 	}
-	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claims, now, s.harnessSignals(rec.Harness))
+	var declared, blocking []domain.PRBlockLink
+	if s.blockers != nil {
+		urls := make([]string, 0, len(prs))
+		for _, pr := range prs {
+			urls = append(urls, pr.URL)
+		}
+		declared, blocking = s.blockers.DeclaredBlockers(rec.ID), s.blockers.DeclaredBlocking(rec.ID, urls)
+	}
+	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claims, declared, blocking, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
@@ -2375,7 +2417,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		readiness = recovery.SessionStatusReadiness(rec)
 	}
 	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
-	blockedBy, blocks := sessionBlockers(rec.ID, prs)
+	blockedBy, blocks := sessionBlockers(rec.ID, prs, declared, blocking)
 	if s.statusObserver != nil {
 		s.statusObserver(rec, status, now)
 	}

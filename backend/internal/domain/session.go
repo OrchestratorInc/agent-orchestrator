@@ -846,14 +846,15 @@ type Session struct {
 	// PRs by number ("#11855") with their URLs, and the sessions that own the
 	// PRs the card waits on, by id, to open in the app.
 	NextStepLinks []NextStepLink `json:"nextStepLinks,omitempty" description:"What nextStep names, so a client can link it: each PR as its \"#N\" text and URL, and each session that owns a PR the card waits on as its id text and session id, to open in the app."`
-	// BlockedBy are the unmerged PRs of other sessions, or of no session, that
-	// this session's open PRs wait on: those they name ("Depends on #N",
-	// "waiting on #N"), the PR each is stacked on, and the open PR that fixes a
-	// check failing on their base. Blocks are the open PRs waiting on this
-	// session's PRs. Each PR appears once and the session's own never do, so a
-	// client draws what blocks what from these, not from NextStep's words.
-	BlockedBy        []PRBlockLink `json:"blockedBy,omitempty" description:"The unmerged PRs this session's open PRs wait on to merge: those they name (\"Depends on #N\", \"waiting on #N\"), the PR each is stacked on, and the open PR that fixes a check failing on their base. Each with the session that owns it when known; the session's own PRs are never listed."`
-	Blocks           []PRBlockLink `json:"blocks,omitempty" description:"The open PRs waiting on this session's PRs to merge. The session's own PRs are never listed."`
+	// BlockedBy is what this session waits on: the open PRs and live sessions
+	// it declared (ao session set-blockers), the PRs its PR bodies name
+	// ("Depends on #N"), the PR each of its PRs is stacked on, and the open PR
+	// that fixes a check failing on their base. Blocks is the open PRs and
+	// sessions waiting on this one. A session-only entry has no number or URL.
+	// Each appears once and the session's own PRs never do, so a client draws
+	// what blocks what from these, not from NextStep's words.
+	BlockedBy        []PRBlockLink `json:"blockedBy,omitempty" description:"What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name (\"Depends on #N\"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed."`
+	Blocks           []PRBlockLink `json:"blocks,omitempty" description:"The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed."`
 	TerminalHandleID string        `json:"terminalHandleId,omitempty"`
 	// TerminalTitle is the title the session's terminal program set, present
 	// only when it should label the session: it is meaningful and no explicit

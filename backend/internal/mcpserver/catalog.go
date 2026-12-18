@@ -772,6 +772,17 @@ var catalog = []catalogTool{
 	destructive(routed("review_cancel", "Cancel code reviews", "Cancels every running review of a worker session's pull request.", true,
 		map[string]any{"sessionId": sessionProp}, nil,
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/reviews/cancel", pick: func(m map[string]any) any { return keep(m, "reviews") }})),
+	routed("session_set_blockers", "Say what a session waits on",
+		"Replaces the open pull requests and live sessions a session waits on, so its card says Waiting on them and theirs say Blocks it, "+
+			"and Orchestrator does not follow up its pull requests meanwhile. Use this instead of writing \"waiting on #N\" in a report. "+
+			"Each clears itself when its pull request merges or closes, or its session ends. Pass empty lists to clear them all. "+
+			"Orchestrator keeps them in memory only: after it restarts, set them again if the session still waits.", true,
+		map[string]any{
+			"sessionId": sessionProp,
+			"prs":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Pull requests it waits on to merge: URLs, or #N in the repository of the session's own pull request."},
+			"sessions":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Ids of live sessions it waits on."},
+		}, nil,
+		routeTool{method: http.MethodPut, path: "sessions/{sessionId}/blockers"}),
 	routed("automation_create", "Create an automation", "Creates a recurring automation that starts a session on a schedule.", true,
 		map[string]any{
 			"projectId":   stringProp("Project id."),

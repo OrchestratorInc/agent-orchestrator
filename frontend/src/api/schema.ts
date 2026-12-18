@@ -4540,6 +4540,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/blockers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the PRs and sessions a session waits on */
+        put: operations["setSessionBlockers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/canvas": {
         parameters: {
             query?: never;
@@ -10428,9 +10445,9 @@ export interface components {
             autoInjectCI: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
-            /** @description The unmerged PRs this session's open PRs wait on to merge: those they name ("Depends on #N", "waiting on #N"), the PR each is stacked on, and the open PR that fixes a check failing on their base. Each with the session that owns it when known; the session's own PRs are never listed. */
+            /** @description What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name ("Depends on #N"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed. */
             blockedBy?: components["schemas"]["DomainPRBlockLink"][];
-            /** @description The open PRs waiting on this session's PRs to merge. The session's own PRs are never listed. */
+            /** @description The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed. */
             blocks?: components["schemas"]["DomainPRBlockLink"][];
             botId?: string;
             branch?: string;
@@ -10520,6 +10537,17 @@ export interface components {
             workspaceCleanupReportOnly?: boolean;
             /** @description Whether the session has a recorded workspace that workspace reads can use. */
             workspacePublished: boolean;
+        };
+        ControllersSetBlockersRequest: {
+            /** @description Open PRs the session waits on to merge: URLs, or #N for a PR in the repository of the session's own PR. AO must track each. */
+            prs: string[];
+            /** @description Live sessions the session waits on, by id. */
+            sessions: string[];
+        };
+        ControllersSetBlockersResponse: {
+            /** @description What the session now waits on: each PR with the session that owns it, or a session alone. Each clears itself once its PR merges or closes, or its session ends; the daemon keeps them in memory only, so a restart forgets them. */
+            blockers: components["schemas"]["DomainPRBlockLink"][];
+            sessionId: string;
         };
         ControllersSetKeepAwakeRequest: {
             enabled: boolean;
@@ -13054,9 +13082,9 @@ export interface components {
             autoInjectCI: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
-            /** @description The unmerged PRs this session's open PRs wait on to merge: those they name ("Depends on #N", "waiting on #N"), the PR each is stacked on, and the open PR that fixes a check failing on their base. Each with the session that owns it when known; the session's own PRs are never listed. */
+            /** @description What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name ("Depends on #N"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed. */
             blockedBy?: components["schemas"]["DomainPRBlockLink"][];
-            /** @description The open PRs waiting on this session's PRs to merge. The session's own PRs are never listed. */
+            /** @description The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed. */
             blocks?: components["schemas"]["DomainPRBlockLink"][];
             botId?: string;
             branchNaming?: boolean;
@@ -32104,6 +32132,69 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setSessionBlockers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersSetBlockersRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSetBlockersResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

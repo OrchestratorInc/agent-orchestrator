@@ -326,6 +326,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Put("/sessions/{sessionId}/blockers", c.setBlockers)
 	r.Get("/sessions/{sessionId}/transfer", c.transferState)
 	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
 	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
@@ -2332,6 +2333,34 @@ func (c *SessionsController) claimPR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, ClaimPRResponse{OK: true, SessionID: sessionID(r), PRs: sessionPRFacts(res.PRs), BranchChanged: res.BranchChanged, TakenOverFrom: nonNilSessionIDs(res.TakenOverFrom)})
+}
+
+// blockerSetter is the SessionService capability behind setBlockers.
+type blockerSetter interface {
+	SetBlockers(ctx context.Context, id domain.SessionID, prs, sessions []string) ([]domain.PRBlockLink, error)
+}
+
+// setBlockers replaces the PRs and sessions a session waits on.
+func (c *SessionsController) setBlockers(w http.ResponseWriter, r *http.Request) {
+	setter, ok := c.Svc.(blockerSetter)
+	if !ok {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/blockers")
+		return
+	}
+	var in SetBlockersRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	blockers, err := setter.SetBlockers(r.Context(), sessionID(r), in.PRs, in.Sessions)
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "SESSION_BLOCKERS_FAILED", "Unable to set the session's blockers")
+		return
+	}
+	if blockers == nil {
+		blockers = []domain.PRBlockLink{}
+	}
+	envelope.WriteJSON(w, http.StatusOK, SetBlockersResponse{SessionID: sessionID(r), Blockers: blockers})
 }
 
 func (c *SessionsController) rename(w http.ResponseWriter, r *http.Request) {

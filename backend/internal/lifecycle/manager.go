@@ -298,6 +298,8 @@ type Manager struct {
 	window time.Duration
 	clock  func() time.Time
 	react  reactionState
+	// declared is what each session said it waits on (SetBlockers).
+	declared declaredBlockers
 	// followUpPlans is SweepPRFollowUps' plan per PR URL from its last pass.
 	followUpPlans struct {
 		sync.Mutex
