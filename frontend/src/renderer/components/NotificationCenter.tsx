@@ -844,7 +844,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		return revamp && element ? registerNotificationBell(element, placement) : undefined;
 	}, [placement, revamp]);
 	// A new popup rings the bell: it swings from its top and settles.
-	const bellIconRef = useRef<SVGSVGElement>(null);
+	const bellIconRef = useRef<HTMLSpanElement>(null);
 	useNotificationBellRing(bellIconRef, revamp);
 	useAppMenuAvailable("toggle-notifications", true);
 	useAppMenuAction("toggle-notifications", () => {
@@ -1085,10 +1085,16 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	}, [allQuery.isFetchNextPageError, allQuery.isFetchingNextPage, fetchNextLocalPage, seekLocal]);
 
 	const label = unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell");
-	const bell = unreadCount > 0 ? (
-		<BellRing className="size-icon-md origin-top fill-current text-foreground" aria-hidden="true" ref={bellIconRef} />
-	) : (
-		<Bell className="size-icon-md origin-top" aria-hidden="true" ref={bellIconRef} />
+	// The ring swings this span, which stays mounted when the icon swaps: the
+	// first arrival rings before the commit that turns Bell into BellRing.
+	const bell = (
+		<span className="inline-grid origin-top place-items-center" data-bell-ring="" ref={bellIconRef}>
+			{unreadCount > 0 ? (
+				<BellRing className="size-icon-md fill-current text-foreground" aria-hidden="true" />
+			) : (
+				<Bell className="size-icon-md" aria-hidden="true" />
+			)}
+		</span>
 	);
 	const badge = unreadCount > 0 ? (
 		<span
