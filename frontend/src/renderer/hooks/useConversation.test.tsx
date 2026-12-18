@@ -1526,17 +1526,17 @@ describe("answering a request", () => {
 		summary: "rm -rf build", createdAt: "2026-08-03T00:00:00Z",
 	};
 
-	function renderPending(activityKind: "approval" | "user_input") {
+	function renderPending(activityKind: "approval" | "user_input", older: object[] = []) {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		const key = conversationQueryKey("ao-1");
-		const page = toSnapshot({ ...WIRE, latestSequence: 4, activities: [{ ...REQUEST, activityKind }] } as unknown as Parameters<typeof toSnapshot>[0]);
+		const page = toSnapshot({ ...WIRE, latestSequence: 4, activities: [...older, { ...REQUEST, activityKind }] } as unknown as Parameters<typeof toSnapshot>[0]);
 		queryClient.setQueryData(key, { pages: [page], pageParams: [undefined] });
 		const reload = vi.spyOn(queryClient, "invalidateQueries").mockImplementation(() => new Promise<void>(() => {}));
 		const { result } = renderHook(() => useConversationCommands("ao-1"), {
 			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
 		});
-		const request = () => queryClient.getQueryData<{ pages: ReturnType<typeof toSnapshot>[] }>(key)?.pages[0].items.find((item) => item.id === "request-1");
-		return { result, reload, request };
+		const request = (id = "request-1") => queryClient.getQueryData<{ pages: ReturnType<typeof toSnapshot>[] }>(key)?.pages[0].items.find((item) => item.id === id);
+		return { result, reload, request, queryClient, key };
 	}
 
 	it("settles an accepted approval before the chat reloads", async () => {
@@ -1548,6 +1548,24 @@ describe("answering a request", () => {
 
 		await waitFor(() => expect(request()).toMatchObject({ status: "resolved", detail: { decision: "allow-once" } }));
 		expect(reload).toHaveBeenCalled();
+	});
+
+	it("settles only the card that was answered when its request id repeats", async () => {
+		const answer = deferred<{ error: undefined }>();
+		postMock.mockReturnValue(answer.promise);
+		const { result, request, queryClient, key } = renderPending("approval", [{ ...REQUEST, id: "stale", sequence: 2, activityKind: "approval" }]);
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+		await waitFor(() => expect(postMock).toHaveBeenCalled());
+		const successor = { ...request()!, id: "successor", sequence: 6 };
+		queryClient.setQueryData<{ pages: ReturnType<typeof toSnapshot>[] }>(key, (current) => current && {
+			...current, pages: [{ ...current.pages[0], items: [...current.pages[0].items, successor] }],
+		});
+		await act(async () => answer.resolve({ error: undefined }));
+
+		await waitFor(() => expect(request()).toMatchObject({ status: "resolved" }));
+		expect(request("stale")).toMatchObject({ status: "pending" });
+		expect(request("successor")).toMatchObject({ status: "pending" });
 	});
 
 	it("settles an accepted question before the chat reloads", async () => {

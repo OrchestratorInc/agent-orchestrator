@@ -963,10 +963,17 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 	});
 }
 
+function pendingActivityId(queryClient: QueryClient, key: QueryKey, requestId: string): string | undefined {
+	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages
+		.flatMap((page) => page.items)
+		.reduce<ConversationItem | undefined>((latest, item) =>
+			item.kind === "activity" && item.status === "pending" && item.requestId === requestId && (!latest || item.sequence > latest.sequence) ? item : latest, undefined)?.id;
+}
+
 function settleAnsweredRequest(
 	queryClient: QueryClient,
 	key: QueryKey,
-	requestId: string,
+	activityId: string | undefined,
 	answer: (activity: ConversationActivity) => Partial<ConversationActivity>,
 ): void {
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
@@ -974,7 +981,7 @@ function settleAnsweredRequest(
 		pages: current.pages.map((page) => ({
 			...page,
 			items: page.items.map((item) =>
-				item.kind === "activity" && item.status === "pending" && item.requestId === requestId
+				item.kind === "activity" && item.status === "pending" && item.id === activityId
 					? { ...item, ...answer(item), status: "resolved" }
 					: item),
 		})),
@@ -1655,6 +1662,8 @@ export function useConversationCommands(
 
 	const resolve = useMutation({
 		mutationFn: async (input: { requestId: string; decisionId: string }) => {
+			const key = conversationQueryKey(sessionId as string, hostId);
+			const answered = pendingActivityId(queryClient, key, input.requestId);
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve",
 				{
@@ -1668,7 +1677,7 @@ export function useConversationCommands(
 				},
 			);
 			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
-			if (!error) settleAnsweredRequest(queryClient, conversationQueryKey(sessionId as string, hostId), input.requestId, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
+			if (!error) settleAnsweredRequest(queryClient, key, answered, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
@@ -1680,6 +1689,8 @@ export function useConversationCommands(
 			action: "accept" | "decline" | "cancel";
 			content?: Record<string, unknown>;
 		}) => {
+			const key = conversationQueryKey(sessionId as string, hostId);
+			const answered = pendingActivityId(queryClient, key, input.requestId);
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve",
 				{
@@ -1693,7 +1704,7 @@ export function useConversationCommands(
 				},
 			);
 			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
-			if (!error) settleAnsweredRequest(queryClient, conversationQueryKey(sessionId as string, hostId), input.requestId, () => ({ inputResponse: { action: input.action, content: input.content } }));
+			if (!error) settleAnsweredRequest(queryClient, key, answered, () => ({ inputResponse: { action: input.action, content: input.content } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
