@@ -146,8 +146,27 @@ export type SessionBranchState = {
 /** The session's current launch still runs a harness release an update has replaced. */
 export type SessionStaleBinary = { version: string; since: string; switchFailedAt?: string };
 
-/** A PR at the other end of a blocking relation: its number and URL, and the session that owns it when known. */
+/**
+ * The other end of a blocking relation: a PR (its number and URL, and the
+ * session that owns it when known), or a session alone (number 0, no URL),
+ * which an agent declared it waits on.
+ */
 export type PRBlockLink = { number: number; url: string; session?: string };
+
+/** A check failing on a session's PR that fails on its base branch's head too: the base's to fix. */
+export type BaseCIFailure = {
+	pr: number;
+	/** host/owner/repo. */
+	repo: string;
+	branch: string;
+	baseHead: string;
+	check: string;
+	/** The base's failing run. */
+	url?: string;
+	fixPr?: number;
+	fixUrl?: string;
+	fixSession?: string;
+};
 
 export type WorkspaceSession = {
 	workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
@@ -232,14 +251,16 @@ export type WorkspaceSession = {
 	/** The PRs {@link nextStep} names by number ("#11855"), each with its URL. */
 	nextStepLinks?: { text: string; url?: string; session?: string }[];
 	/**
-	 * The unmerged PRs this session's open PRs wait on to merge (named
-	 * dependencies, the PR each is stacked on, the open PR fixing a check that
-	 * fails on their base), each with the session that owns it when known.
-	 * Never the session's own PRs.
+	 * What this session waits on: the PRs and sessions it declared, the PRs
+	 * its PR bodies name, the PR each is stacked on, and the open PR fixing a
+	 * check that fails on their base, each PR with the session that owns it
+	 * when known. Never the session's own PRs.
 	 */
 	blockedBy?: PRBlockLink[];
-	/** The open PRs waiting on this session's PRs to merge. */
+	/** The open PRs and sessions waiting on this session or its PRs. */
 	blocks?: PRBlockLink[];
+	/** A check failing on one of its open PRs that fails on the base branch too. */
+	baseFailure?: BaseCIFailure;
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * How far this session's start-up got. A Chat spawn answers as soon as the

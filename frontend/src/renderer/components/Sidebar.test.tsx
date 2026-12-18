@@ -5916,14 +5916,14 @@ describe("Sidebar pins in their home group", () => {
 		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
 	});
 
-	it("lists a project's sessions as a tree, each under the session that started it, from the Projects header", async () => {
+	it("lists a project's sessions as a tree, each under the session it waits on, from the Projects header", async () => {
 		const user = userEvent.setup();
 		renderSidebar({
 			workspaces: [{
 				...workspace,
 				sessions: [
 					{ ...session, id: "proj-1-1", title: "parent task", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
-					{ ...session, id: "proj-1-2", title: "child task", parentSessionId: "proj-1-1", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "child task", blockedBy: [{ number: 0, url: "", session: "proj-1-1" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
 				],
 			}],
 		});
@@ -5954,10 +5954,10 @@ describe("Sidebar pins in their home group", () => {
 				...workspace,
 				sessions: [
 					{ ...session, id: "proj-1-a", title: "plain lead", kanbanColumn: "needs_attention", activity: idle, updatedAt: "2026-06-05T00:00:00Z" },
-					{ ...session, id: "proj-1-a1", title: "plain child", parentSessionId: "proj-1-a", kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-04T00:00:00Z" },
+					{ ...session, id: "proj-1-a1", title: "plain child", blockedBy: [{ number: 0, url: "", session: "proj-1-a" }], kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-04T00:00:00Z" },
 					{ ...session, id: "proj-1-b", title: "lead with a ready child", kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-03T00:00:00Z" },
-					{ ...session, id: "proj-1-b1", title: "busy child", parentSessionId: "proj-1-b", kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-02T00:00:00Z" },
-					{ ...session, id: "proj-1-b2", title: "ready child", parentSessionId: "proj-1-b", kanbanColumn: "ready", activity: idle, updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-b1", title: "busy child", blockedBy: [{ number: 0, url: "", session: "proj-1-b" }], kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-02T00:00:00Z" },
+					{ ...session, id: "proj-1-b2", title: "ready child", blockedBy: [{ number: 0, url: "", session: "proj-1-b" }], kanbanColumn: "ready", activity: idle, updatedAt: "2026-06-01T00:00:00Z" },
 					{ ...session, id: "proj-1-p", title: "pinned task", isPinned: true, pinnedAt: "2026-06-06T00:00:00Z", kanbanColumn: "needs_attention", activity: idle, updatedAt: "2026-05-01T00:00:00Z" },
 				],
 			}],
@@ -6018,7 +6018,7 @@ describe("Sidebar pins in their home group", () => {
 		expect(published?.map((id) => `Open ${titles.get(id)}`)).toEqual(rows);
 	});
 
-	it("shows a tree under the project row, which stands for its live orchestrator, with archived parents dimmed", async () => {
+	it("shows a tree under the project row, which stands for its live orchestrator, with archived blockers dimmed", async () => {
 		act(() => useViewPreferencesStore.getState().setSessionTree(true));
 		renderSidebar({
 			workspaces: [{
@@ -6026,22 +6026,23 @@ describe("Sidebar pins in their home group", () => {
 				sessions: [
 					{ ...session, id: "proj-1-orch", kind: "orchestrator", title: "live orchestrator", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
 					{ ...session, id: "proj-1-old", kind: "orchestrator", title: "old orchestrator", status: "terminated", isTerminated: true, createdAt: "2026-05-01T00:00:00Z", updatedAt: "2026-05-01T00:00:00Z" },
-					{ ...session, id: "proj-1-lead", title: "archived lead", status: "terminated", isTerminated: true, parentSessionId: "proj-1-orch", createdAt: "2026-06-01T01:00:00Z", updatedAt: "2026-06-01T01:00:00Z" },
-					{ ...session, id: "proj-1-2", title: "orchestrator task", parentSessionId: "proj-1-orch", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-04T00:00:00Z" },
-					{ ...session, id: "proj-1-3", title: "older generation task", parentSessionId: "proj-1-old", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
-					{ ...session, id: "proj-1-4", title: "lead's task", parentSessionId: "proj-1-lead", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+					{ ...session, id: "proj-1-lead", title: "archived lead", status: "terminated", isTerminated: true, blockedBy: [{ number: 0, url: "", session: "proj-1-orch" }], createdAt: "2026-06-01T01:00:00Z", updatedAt: "2026-06-01T01:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "orchestrator task", blockedBy: [{ number: 0, url: "", session: "proj-1-orch" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-04T00:00:00Z" },
+					{ ...session, id: "proj-1-3", title: "older generation task", blockedBy: [{ number: 0, url: "", session: "proj-1-old" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
+					{ ...session, id: "proj-1-4", title: "lead's task", blockedBy: [{ number: 0, url: "", session: "proj-1-lead" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
 				],
 			}],
 		});
 		const list = screen.getByTestId("session-list-proj-1");
 		const rowNames = within(list).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
-		// No row for the live orchestrator: its sessions sit directly under the
-		// project. An archived orchestrator is a parent row like any archived session.
+		// No row for the live orchestrator: sessions that wait on nothing sit
+		// directly under the project. An archived session another waits on is a
+		// parent row, an archived orchestrator included.
 		expect(rowNames).toEqual(["Open orchestrator task", "Open old orchestrator", "Open older generation task", "Open archived lead", "Open lead's task"]);
 		expect(screen.getByRole("button", { name: "Open orchestrator task" }).closest("li")).not.toHaveAttribute("data-session-depth");
 		expect(screen.getByRole("button", { name: "Open older generation task" }).closest("li")).toHaveAttribute("data-session-depth");
 		expect(screen.getByRole("button", { name: "Open lead's task" }).closest("li")).toHaveAttribute("data-session-depth");
-		// The archived parent is shown for its live child, with nothing to pin or archive.
+		// The archived blocker is shown for the live session waiting on it, with nothing to pin or archive.
 		const leadRow = screen.getByRole("button", { name: "Open archived lead" }).closest("li")!;
 		expect(within(leadRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
 		// The daemon does not rename an orchestrator, so its archived row offers no rename.

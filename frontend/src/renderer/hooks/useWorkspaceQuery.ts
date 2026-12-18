@@ -191,6 +191,7 @@ export function toWorkspaceSession(
 		nextStepLinks: session.nextStepLinks?.length ? session.nextStepLinks : undefined,
 		blockedBy: session.blockedBy?.length ? session.blockedBy : undefined,
 		blocks: session.blocks?.length ? session.blocks : undefined,
+		baseFailure: session.baseFailure ?? undefined,
 		statusReadiness,
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),

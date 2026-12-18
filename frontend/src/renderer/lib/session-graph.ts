@@ -10,14 +10,15 @@ const startedAt = (session: WorkspaceSession) => {
 };
 const byStart = (a: WorkspaceSession, b: WorkspaceSession) => (startedAt(a) - startedAt(b) || 0) || a.id.localeCompare(b.id);
 
-/** One session holding another up: `from` owns a PR that one of `to`'s PRs waits on to merge. */
+/** One session holding another up: `from` owns a PR that one of `to`'s PRs waits on to merge, or `to` declared it waits on `from`. */
 export type BlockerEdge = { from: string; to: string };
 
 /**
  * Which session holds up which, among `sessions`, from the daemon's
  * `blockedBy` and `blocks`: each PR is matched to the session that owns it,
  * the one the daemon names or else the one listing that PR (a live session
- * before an archived one). Each pair once; never a session to itself.
+ * before an archived one); a link naming only a session is that session.
+ * Each pair once; never a session to itself.
  */
 export function blockerEdges(sessions: WorkspaceSession[]): BlockerEdge[] {
 	const ids = new Set(sessions.map((session) => session.id));
@@ -37,9 +38,10 @@ export function blockerEdges(sessions: WorkspaceSession[]): BlockerEdge[] {
 		seen.add(key);
 		edges.push({ from, to });
 	};
+	const blocked = (link: PRBlockLink) => holderOf.get(link.url)?.id ?? (link.session && ids.has(link.session) ? link.session : undefined);
 	for (const session of sessions) {
 		for (const link of session.blockedBy ?? []) add(owner(link), session.id);
-		for (const link of session.blocks ?? []) add(session.id, holderOf.get(link.url)?.id);
+		for (const link of session.blocks ?? []) add(session.id, blocked(link));
 	}
 	return edges;
 }
@@ -161,6 +163,28 @@ export function blockerGraph(sessions: WorkspaceSession[], context: WorkspaceSes
 }
 
 /**
+ * Each waiting session's primary blocker: of the sessions it waits on, the
+ * one in the deepest layer (the nearest), the first in its layer on a tie.
+ * Links that close a loop are left out, so following primaries never loops.
+ */
+export function primaryBlockers(graph: BlockerGraph): Map<string, string> {
+	const layerOf = new Map<string, number>();
+	const at = new Map<string, number>();
+	for (const layers of graph.groups) {
+		layers.forEach((row, depth) => row.forEach((session) => layerOf.set(session.id, depth)));
+		layers.flat().forEach((session, index) => at.set(session.id, index));
+	}
+	const primary = new Map<string, string>();
+	for (const edge of graph.edges) {
+		if (graph.loops.has(edge) || !at.has(edge.to)) continue;
+		const current = primary.get(edge.to);
+		if (current === undefined || layerOf.get(edge.from)! > layerOf.get(current)! ||
+			(layerOf.get(edge.from) === layerOf.get(current) && at.get(edge.from)! < at.get(current)!)) primary.set(edge.to, edge.from);
+	}
+	return primary;
+}
+
+/**
  * The graph as one list for the Gantt: in each group the sessions that wait
  * on nothing come first, and every other session sits one level under the
  * nearest session it waits on (the one in the deepest layer), with the others
@@ -168,20 +192,14 @@ export function blockerGraph(sessions: WorkspaceSession[], context: WorkspaceSes
  */
 export function blockerRows(graph: BlockerGraph): { session: WorkspaceSession; depth: number; alsoWaitsOn: WorkspaceSession[] }[] {
 	const rows: { session: WorkspaceSession; depth: number; alsoWaitsOn: WorkspaceSession[] }[] = [];
+	const primary = primaryBlockers(graph);
 	for (const layers of graph.groups) {
 		const flat = layers.flat();
 		const at = new Map(flat.map((session, index) => [session.id, index]));
-		const layerOf = new Map(layers.flatMap((row, depth) => row.map((session) => [session.id, depth] as const)));
 		const byId = new Map(flat.map((session) => [session.id, session]));
-		const primary = new Map<string, string>();
 		const blockers = new Map<string, string[]>();
 		for (const edge of graph.edges) {
-			if (!at.has(edge.to)) continue;
-			blockers.set(edge.to, [...(blockers.get(edge.to) ?? []), edge.from]);
-			if (graph.loops.has(edge)) continue;
-			const current = primary.get(edge.to);
-			if (current === undefined || layerOf.get(edge.from)! > layerOf.get(current)! ||
-				(layerOf.get(edge.from) === layerOf.get(current) && at.get(edge.from)! < at.get(current)!)) primary.set(edge.to, edge.from);
+			if (at.has(edge.to)) blockers.set(edge.to, [...(blockers.get(edge.to) ?? []), edge.from]);
 		}
 		const under = new Map<string | undefined, WorkspaceSession[]>();
 		for (const session of flat) under.set(primary.get(session.id), [...(under.get(primary.get(session.id)) ?? []), session]);
@@ -198,35 +216,17 @@ export function blockerRows(graph: BlockerGraph): { session: WorkspaceSession; d
 }
 
 /**
- * The members at which loops of parent links are cut, once per loop at its
- * first member in `items`, so a loop still shows from there. The daemon
- * refuses a loop, but older data may hold one. `size` bounds each walk, so a
- * chain that runs into a loop it is not part of also ends.
- * ponytail: one walk up per item, quadratic in a long chain; fine for a project's sessions.
- */
-function loopCuts<T>(items: Iterable<T>, parentOf: (item: T) => T | undefined, size: number): Set<T> {
-	const cut = new Set<T>();
-	const up = (item: T) => (cut.has(item) ? undefined : parentOf(item));
-	for (const item of items) {
-		for (let parent = up(item), steps = 0; parent !== undefined && steps < size; parent = up(parent), steps++) {
-			if (parent === item) {
-				cut.add(item);
-				break;
-			}
-		}
-	}
-	return cut;
-}
-
-/**
- * `sessions` in tree order with each one's depth: every child right after its
- * parent. A listed session's ancestors that `context` holds but the list does
- * not (an orchestrator, an archived parent) are added so it nests under them.
- * Each tree sits where its first listed member did, and siblings keep the
- * list's order. A session whose parent is unknown is a root.
+ * `sessions` in tree order with each one's depth: every session right after
+ * the session it waits on (its primary blocker, as in the graph and the
+ * Gantt). A listed session's blockers that `context` holds but the list does
+ * not (an archived session whose PR it waits on) are added so it nests under
+ * them. Each tree sits where its first listed member did, and siblings keep
+ * the list's order. A session that waits on nothing is a root.
  */
 export function nestInOrder(sessions: WorkspaceSession[], context: WorkspaceSession[] = []): { session: WorkspaceSession; depth: number }[] {
 	const known = new Map(context.map((session) => [session.id, session]));
+	for (const session of sessions) known.set(session.id, session);
+	const primary = primaryBlockers(blockerGraph(sessions, [...known.values()]));
 	const rank = new Map<string, number>();
 	const included = new Map<string, WorkspaceSession>();
 	sessions.forEach((session, index) => {
@@ -234,14 +234,13 @@ export function nestInOrder(sessions: WorkspaceSession[], context: WorkspaceSess
 		rank.set(session.id, index);
 	});
 	sessions.forEach((session, index) => {
-		// Stops at an ancestor already ranked, which also ends any cycle.
-		for (let parent = known.get(session.parentSessionId ?? ""); parent && !rank.has(parent.id); parent = known.get(parent.parentSessionId ?? "")) {
+		// Stops at a blocker already ranked; primaries never loop.
+		for (let parent = known.get(primary.get(session.id) ?? ""); parent && !rank.has(parent.id); parent = known.get(primary.get(parent.id) ?? "")) {
 			included.set(parent.id, parent);
 			rank.set(parent.id, index);
 		}
 	});
-	const cut = loopCuts(included.values(), (session) => included.get(session.parentSessionId ?? ""), included.size);
-	const parentOf = (session: WorkspaceSession) => (cut.has(session) ? undefined : included.get(session.parentSessionId ?? ""));
+	const parentOf = (session: WorkspaceSession) => included.get(primary.get(session.id) ?? "");
 	// Each tree sits where its first listed member is, even when its root is
 	// listed further down; siblings keep their own order.
 	const place = new Map<string, number>();
