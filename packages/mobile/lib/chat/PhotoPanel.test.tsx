@@ -151,17 +151,17 @@ async function settled() {
 
 const CARD = { x: 16, y: 700, width: 256, height: 162 };
 const PLUS = { x: 21, y: 840, width: 34, height: 34 };
-function cardOrigin(measureButton = vi.fn(async () => PLUS)): PanelOrigin {
-	return { card: CARD, cardCorner: 28, cardColor: "#27272a", measureButton, buttonColor: "#27272a" };
+function cardOrigin(measureButton = vi.fn(async () => PLUS), backToMenu: PanelOrigin["backToMenu"] = vi.fn(async () => null)): PanelOrigin {
+	return { card: CARD, cardCorner: 28, cardColor: "#27272a", measureButton, buttonColor: "#27272a", backToMenu };
 }
 
 describe("PhotoPanel", () => {
-	it("shows the newest photos in a grid of three, with Close and All Photos along its foot", async () => {
+	it("shows the newest photos in a grid of three, with Back and All Photos along its foot", async () => {
 		await openPanel();
 		expect(fixtures.recentPhotos).toHaveBeenCalledWith(null);
 		expect(cells().map((cell) => cell.props.testID)).toEqual(library(6).map((photo) => `photo-panel-photo-${photo.id}`));
 		expect(byTestId("photo-panel-grid").props.numColumns).toBe(3);
-		expect(byTestId("photo-panel-close").props.accessibilityLabel).toBe("Close photos");
+		expect(byTestId("photo-panel-back").props.accessibilityLabel).toBe("Back");
 		expect(byTestId("photo-panel-all").props.accessibilityLabel).toBe("All Photos");
 	});
 
@@ -247,9 +247,43 @@ describe("PhotoPanel", () => {
 		expect(shown()).toBe(false);
 	});
 
-	it("closes without a photo from Close, a tap above it and Back", async () => {
+	it("goes back into the attach menu's card on Back, which opens it there", async () => {
+		const measureButton = vi.fn(async () => PLUS);
+		const reopen = vi.fn();
+		const backToMenu = vi.fn(async () => ({ card: { x: 16, y: 820, width: 256, height: 162 }, corner: 28, color: "#27272a", open: reopen }));
+		act(() => { renderer = create(<AttachPanelHost />); });
+		handPanelOrigin(cardOrigin(measureButton, backToMenu));
+		let chosen!: ReturnType<typeof openPhotoPanel>;
+		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
+		await act(async () => { byTestId("photo-panel-back").props.onPress(); });
+		await settled();
+		await expect(chosen).resolves.toBeNull();
+		expect(backToMenu).toHaveBeenCalledOnce();
+		expect(reopen).toHaveBeenCalledOnce();
+		// It went into the card, not the plus.
+		expect(measureButton).not.toHaveBeenCalled();
+	});
+
+	it("closes into the plus on a tap outside, and on Back with no menu to go back to", async () => {
+		for (const leave of ["photo-panel-outside", "photo-panel-back"]) {
+			const measureButton = vi.fn(async () => PLUS);
+			const backToMenu = vi.fn(async () => null);
+			act(() => { renderer = create(<AttachPanelHost />); });
+			handPanelOrigin(cardOrigin(measureButton, backToMenu));
+			let chosen!: ReturnType<typeof openPhotoPanel>;
+			await act(async () => { chosen = openPhotoPanel({ base64: true }); });
+			await act(async () => { byTestId(leave).props.onPress(); });
+			await settled();
+			await expect(chosen).resolves.toBeNull();
+			expect(measureButton).toHaveBeenCalledOnce();
+			expect(backToMenu).toHaveBeenCalledTimes(leave.endsWith("back") ? 1 : 0);
+			act(() => renderer?.unmount());
+		}
+	});
+
+	it("closes without a photo from Back, a tap above it and Android's back", async () => {
 		for (const close of [
-			() => byTestId("photo-panel-close").props.onPress(),
+			() => byTestId("photo-panel-back").props.onPress(),
 			() => byTestId("photo-panel-outside").props.onPress(),
 			() => fixtures.back.at(-1)!(),
 		]) {

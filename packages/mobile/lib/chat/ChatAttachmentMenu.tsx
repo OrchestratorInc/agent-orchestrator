@@ -13,8 +13,8 @@ import { useReducedMotion } from "../useReducedMotion";
 import { useStableFunctionProps } from "../useStableFunctionProps";
 import { WindowOverlay } from "../WindowOverlay";
 import { attachCardFrame, cardCorner, cardRowHeight, CARD_PADDING, type CardPlatform } from "./attachCardLayout";
-import { CARD_CLOSE_MS, CARD_FROM_SCALE, CARD_OPEN_MS, CARD_SPRING, EMPHASIZED_ACCELERATE, EMPHASIZED_DECELERATE, REDUCED_FADE_MS } from "./attachMotion";
-import { currentAttachPanel, handPanelOrigin, isAskingForPanel, subscribeAttachPanel, type WindowRect } from "./attachPanelStore";
+import { CARD_CLOSE_MS, CARD_FROM_SCALE, CARD_OPEN_MS, CARD_ROWS_BACK_MS, CARD_SPRING, EMPHASIZED_ACCELERATE, EMPHASIZED_DECELERATE, REDUCED_FADE_MS, STANDARD } from "./attachMotion";
+import { currentAttachPanel, handPanelOrigin, isAskingForPanel, subscribeAttachPanel, type MenuReturn, type WindowRect } from "./attachPanelStore";
 import type { ChatAttachmentMenuProps } from "./ChatAttachmentMenu.types";
 import { COMPOSER_DISC } from "./composerStyles";
 import { PHOTO_PANEL_AVAILABLE } from "./photoLibrary";
@@ -29,6 +29,12 @@ const ROWS: readonly { id: Choice; label: string; symbol: AppSymbolName }[] = [
 ];
 
 type Pickers = Pick<ChatAttachmentMenuProps, "onTakePhoto" | "onChoosePhoto" | "onChooseFile">;
+
+const cardRows = (canAttachFile: boolean) => ROWS.filter((row) => row.id !== "file" || canAttachFile);
+const cardPlatform = (): CardPlatform => (Platform.OS === "ios" ? "ios" : "android");
+
+/** Where the card is opened from, and whether a panel is going back into it. */
+type CardOpening = { trigger: WindowRect; returning: boolean };
 
 /** A view's box in the window, or null when it is not laid out. */
 function measureInWindow(ref: RefObject<ViewInstance | null>): Promise<WindowRect | null> {
@@ -51,6 +57,9 @@ function measureInWindow(ref: RefObject<ViewInstance | null>): Promise<WindowRec
  * pickers. Drawn the same on both platforms, it answers touches the way each
  * one's own menus do: a highlight on iOS, a ripple on Android.
  *
+ * A panel's Back returns here: the panel shrinks into the card, drawn where
+ * it now belongs, and the card opens there with its rows fading in.
+ *
  * The card is in the window's overlay, not a page or a modal of its own, so
  * the keyboard stays up while it is open (see ../WindowOverlay).
  */
@@ -58,7 +67,14 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 	const t = useTheme();
 	const target = useRef<ViewInstance>(null);
 	const disc = useRef<ViewInstance>(null);
-	const [openFrom, setOpenFrom] = useState<WindowRect | null>(null);
+	const [openFrom, setOpenFrom] = useState<CardOpening | null>(null);
+	const screen = useWindowDimensions();
+	const insets = useSafeAreaInsets();
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => { mounted.current = false; };
+	}, []);
 	// The card outlives the render that opened it, and the composer's
 	// attachment key can change while it is up: it calls the latest pickers.
 	const pickers = useStableFunctionProps({ onTakePhoto, onChoosePhoto, onChooseFile });
@@ -72,9 +88,27 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 	const measureButton = useCallback(() => measureInWindow(disc), []);
 	const open = () => {
 		void measureInWindow(target).then((rect) => {
-			if (rect) setOpenFrom(rect);
+			if (rect) setOpenFrom({ trigger: rect, returning: false });
 		});
 	};
+	// A panel going back asks where the card would be now: the plus has moved
+	// if the keyboard went down for the panel.
+	const { backToMenu } = useStableFunctionProps({
+		backToMenu: async (): Promise<MenuReturn | null> => {
+			if (disabled || !mounted.current) return null;
+			const rect = await measureInWindow(target);
+			if (!rect || !mounted.current) return null;
+			const frame = attachCardFrame({ trigger: rect, rows: cardRows(canAttachFile).length, screen, topInset: insets.top, platform: cardPlatform() });
+			return {
+				card: { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+				corner: cardCorner(cardPlatform()),
+				color: t.bgElevated,
+				open: () => {
+					if (mounted.current) setOpenFrom({ trigger: rect, returning: true });
+				},
+			};
+		},
+	});
 
 	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled, expanded: openFrom !== null } } as const;
 	// A plus, not a paperclip: the composer is one row of three controls, and the
@@ -98,7 +132,15 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 			</Pressable>
 			{openFrom ? (
 				<WindowOverlay>
-					<AttachCard trigger={openFrom} canAttachFile={canAttachFile} pickers={pickers} measureButton={measureButton} onClosed={() => setOpenFrom(null)} />
+					<AttachCard
+						trigger={openFrom.trigger}
+						returning={openFrom.returning}
+						canAttachFile={canAttachFile}
+						pickers={pickers}
+						measureButton={measureButton}
+						backToMenu={backToMenu}
+						onClosed={() => setOpenFrom(null)}
+					/>
 				</WindowOverlay>
 			) : null}
 		</>
@@ -109,25 +151,29 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
  * The open card, with the page under it still in view. A tap outside it, the
  * Android back button or the screen reader's escape closes it.
  */
-function AttachCard({ trigger, canAttachFile, pickers, measureButton, onClosed }: {
+function AttachCard({ trigger, returning, canAttachFile, pickers, measureButton, backToMenu, onClosed }: {
 	trigger: WindowRect;
+	/** Opened by a panel going back into it: already grown, its rows fading in. */
+	returning: boolean;
 	canAttachFile: boolean;
 	pickers: Pickers;
 	measureButton(): Promise<WindowRect | null>;
+	backToMenu(): Promise<MenuReturn | null>;
 	onClosed(): void;
 }) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	const platform: CardPlatform = Platform.OS === "ios" ? "ios" : "android";
+	const platform = cardPlatform();
 	const screen = useWindowDimensions();
 	const insets = useSafeAreaInsets();
 	const reduceMotion = useReducedMotion();
-	const rows = ROWS.filter((row) => row.id !== "file" || canAttachFile);
+	const rows = cardRows(canAttachFile);
 	const frame = attachCardFrame({ trigger, rows: rows.length, screen, topInset: insets.top, platform });
 	const corner = cardCorner(platform);
 	const fromScale = reduceMotion ? 1 : CARD_FROM_SCALE[platform];
 
-	const shown = useSharedValue(0);
+	const shown = useSharedValue(returning ? 1 : 0);
+	const rowsShown = useSharedValue(returning ? 0 : 1);
 	const leaving = useRef(false);
 	const [handing, setHanding] = useState(false);
 	const panelOpen = useSyncExternalStore(subscribeAttachPanel, () => currentAttachPanel() !== null);
@@ -135,7 +181,9 @@ function AttachCard({ trigger, canAttachFile, pickers, measureButton, onClosed }
 	const firstRow = useRef<ViewInstance>(null);
 
 	useEffect(() => {
-		shown.value = reduceMotion
+		// The panel went back into the card's box and colour: only the rows are new.
+		if (returning) rowsShown.value = withTiming(1, { duration: CARD_ROWS_BACK_MS, easing: STANDARD });
+		else shown.value = reduceMotion
 			? withTiming(1, { duration: REDUCED_FADE_MS })
 			: platform === "ios"
 				? withSpring(1, CARD_SPRING)
@@ -187,6 +235,7 @@ function AttachCard({ trigger, canAttachFile, pickers, measureButton, onClosed }
 				cardColor: t.bgElevated,
 				measureButton,
 				buttonColor: t.bgElevated,
+				backToMenu,
 			});
 			if (choice === "camera") pickers.onTakePhoto();
 			else pickers.onChoosePhoto();
@@ -212,6 +261,8 @@ function AttachCard({ trigger, canAttachFile, pickers, measureButton, onClosed }
 		};
 	});
 
+	const rowsStyle = useAnimatedStyle(() => ({ opacity: rowsShown.value }));
+
 	const dark = scheme === "dark";
 	return (
 		<View style={StyleSheet.absoluteFill}>
@@ -236,9 +287,11 @@ function AttachCard({ trigger, canAttachFile, pickers, measureButton, onClosed }
 				onAccessibilityEscape={close}
 				testID="attach-card"
 			>
-				{rows.map((row, index) => (
-					<AttachRow key={row.id} ref={index === 0 ? firstRow : undefined} label={row.label} symbol={row.symbol} platform={platform} corner={corner} onPress={() => choose(row.id)} />
-				))}
+				<Animated.View style={rowsStyle}>
+					{rows.map((row, index) => (
+						<AttachRow key={row.id} ref={index === 0 ? firstRow : undefined} label={row.label} symbol={row.symbol} platform={platform} corner={corner} onPress={() => choose(row.id)} />
+					))}
+				</Animated.View>
 			</Animated.View>
 		</View>
 	);

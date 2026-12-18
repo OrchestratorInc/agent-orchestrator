@@ -31,7 +31,7 @@ describe("attach panel store", () => {
 	});
 
 	it("gives the attach menu's origin to the next panel only", async () => {
-		const origin: PanelOrigin = { card: { x: 16, y: 600, width: 248, height: 184 }, cardCorner: 28, cardColor: "#27272a", measureButton: async () => null, buttonColor: "#27272a" };
+		const origin: PanelOrigin = { card: { x: 16, y: 600, width: 248, height: 184 }, cardCorner: 28, cardColor: "#27272a", measureButton: async () => null, buttonColor: "#27272a", backToMenu: async () => null };
 		handPanelOrigin(origin);
 		const first = openCameraPanel({ base64: true });
 		expect(currentAttachPanel()?.origin).toBe(origin);
@@ -44,7 +44,7 @@ describe("attach panel store", () => {
 	});
 
 	it("drops a handed origin when the ask ends without a panel", () => {
-		handPanelOrigin({ card: { x: 0, y: 0, width: 1, height: 1 }, cardCorner: 0, cardColor: "", measureButton: async () => null, buttonColor: "" });
+		handPanelOrigin({ card: { x: 0, y: 0, width: 1, height: 1 }, cardCorner: 0, cardColor: "", measureButton: async () => null, buttonColor: "", backToMenu: async () => null });
 		beginPanelAsk();
 		endPanelAsk();
 		void openCameraPanel({ base64: true });
