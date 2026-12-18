@@ -937,9 +937,9 @@ func approvalReviewer(mode ports.PermissionMode) string {
 }
 
 // SandboxAllowsNetwork reports whether this thread's agent can reach the
-// network. Codex's workspace-write sandbox, used for accept-edits and auto, has
-// no network (AO never grants it), while full access and the read-only
-// reviewer sandbox do.
+// network. Auto keeps network in its workspace-write sandbox so a worker can
+// reach AO's loopback daemon, accept-edits does not, and full access and the
+// read-only reviewer sandbox do.
 func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool {
 	if c.disableNetwork {
 		return false
@@ -949,6 +949,9 @@ func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool 
 	}
 	if turnMode == "" {
 		turnMode = c.launchMode
+	}
+	if ports.NormalizePermissionMode(turnMode) == ports.PermissionModeAuto {
+		return true
 	}
 	_, sandbox := approvalSettings(turnMode)
 	return sandbox == "danger-full-access"

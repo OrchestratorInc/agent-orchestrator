@@ -1252,9 +1252,11 @@ func TestSandboxAllowsNetworkFollowsTheCodexSandbox(t *testing.T) {
 	}{
 		{"full access at launch", false, false, ports.PermissionModeDefault, "", true},
 		{"accept edits at launch", false, false, ports.PermissionModeAcceptEdits, "", false},
-		{"auto at launch", false, false, ports.PermissionModeAuto, "", false},
+		{"auto at launch", false, false, ports.PermissionModeAuto, "", true},
 		{"turn narrows full access", false, false, ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, false},
 		{"turn widens accept edits", false, false, ports.PermissionModeAcceptEdits, ports.PermissionModeDefault, true},
+		{"auto turn widens accept edits", false, false, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto, true},
+		{"accept-edits turn narrows auto", false, false, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, false},
 		{"read-only reviewer", true, false, ports.PermissionModeAcceptEdits, "", true},
 		{"read-only background", true, true, ports.PermissionModeAcceptEdits, "", false},
 		{"background cannot widen access", true, true, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, false},
@@ -1283,6 +1285,21 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 		if policy != tc.policy || sandbox != tc.sandbox || reviewer != tc.reviewer {
 			t.Errorf("approval settings(%q, readOnly=%t) = %q/%q/%q, want %q/%q/%q", tc.mode, tc.readOnly, policy, sandbox, reviewer, tc.policy, tc.sandbox, tc.reviewer)
 		}
+	}
+}
+
+// Auto keeps Codex's workspace-write sandbox but must keep network so a worker
+// can reach AO's loopback daemon; accept-edits stays network-free.
+func TestAutoTurnKeepsNetworkForTheDaemon(t *testing.T) {
+	params := map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, false, false, false)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "workspaceWrite", "networkAccess": true}) {
+		t.Fatalf("auto turn sandbox = %#v", params["sandboxPolicy"])
+	}
+	params = map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAcceptEdits}, false, false, false)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "workspaceWrite"}) {
+		t.Fatalf("accept-edits turn sandbox = %#v", params["sandboxPolicy"])
 	}
 }
 
