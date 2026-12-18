@@ -1261,6 +1261,32 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 
+	it("keeps the modal open and interactive when interacting with a portaled artifact comment composer", async () => {
+		renderView(<SessionArtifactsView session={session()} />);
+		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+
+		const dialog = screen.getByRole("dialog", { name: "notes.md" });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		const composerHost = document.createElement("div");
+		composerHost.setAttribute("data-artifact-comment-ui", "");
+		const textarea = document.createElement("textarea");
+		composerHost.append(textarea);
+		document.body.append(composerHost);
+		try {
+			fireEvent.pointerDown(textarea);
+			textarea.focus();
+			expect(textarea).toHaveFocus();
+			expect(dialog).toBeInTheDocument();
+
+			fireEvent.keyDown(textarea, { key: "Escape", bubbles: true });
+			expect(screen.getByRole("dialog", { name: "notes.md" })).toBeInTheDocument();
+		} finally {
+			composerHost.remove();
+		}
+	});
+
 	it("identifies the latest version in both the menu and confirmation when viewing an older revision", async () => {
 		const { client } = renderView(<SessionArtifactsView request={{ key: 1, path: "reports/plan.md" }} session={session()} />);
 		const key = ["session-artifact-versions", "", "sess-1", "reports/plan.md"];

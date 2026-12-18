@@ -354,6 +354,21 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 
 const VIEWER_FRAME_CLASS = "flex h-full min-h-0 flex-1 flex-col outline-none";
 
+function isArtifactCommentUiTarget(target: EventTarget | null): boolean {
+	return target instanceof Element && Boolean(target.closest("[data-artifact-comment-ui]"));
+}
+
+function ArtifactModalOverlay() {
+	return (
+		<div
+			aria-hidden="true"
+			className="dialog-overlay animate-overlay-in motion-reduce:animate-none"
+			data-slot="dialog-overlay"
+			data-state="open"
+		/>
+	);
+}
+
 function ArtifactViewerFrame({
 	children,
 	fullscreen,
@@ -449,18 +464,29 @@ function ArtifactViewerFrame({
 			<div className="h-full min-h-0" ref={slotRef} role="tabpanel">
 				{createPortal(children, frame)}
 			</div>
-			<Dialog open={fullscreen} onOpenChange={(open) => { if (!open) onExitFullscreen(); }}>
+			<Dialog modal={false} open={fullscreen} onOpenChange={(open) => { if (!open) onExitFullscreen(); }}>
 				{fullscreen ? (
 					<DialogContent
 						aria-describedby={undefined}
+						aria-modal="true"
 						onCloseAutoFocus={(event) => {
 							event.preventDefault();
 							frame.focus({ preventScroll: true });
+						}}
+						onEscapeKeyDown={(event) => {
+							if (isArtifactCommentUiTarget(event.target)) event.preventDefault();
+						}}
+						onInteractOutside={(event) => {
+							if (isArtifactCommentUiTarget(event.target)) event.preventDefault();
 						}}
 						onOpenAutoFocus={(event) => {
 							event.preventDefault();
 							frame.focus({ preventScroll: true });
 						}}
+						onPointerDownOutside={(event) => {
+							if (isArtifactCommentUiTarget(event.target)) event.preventDefault();
+						}}
+						overlay={<ArtifactModalOverlay />}
 						showCloseButton={false}
 						size="artifact"
 					>
