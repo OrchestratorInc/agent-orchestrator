@@ -454,6 +454,11 @@ type ConversationProviderEvent struct {
 	ReviewID        sql.NullString
 }
 
+type ConversationProviderEventKey struct {
+	ConversationID  string
+	ProviderEventID string
+}
+
 type ConversationProviderEventSweep struct {
 	ID             int64
 	SweptThroughID int64
