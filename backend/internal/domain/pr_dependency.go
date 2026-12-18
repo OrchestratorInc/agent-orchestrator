@@ -32,10 +32,6 @@ type PRRef struct {
 	Session SessionID
 }
 
-// PRBlockLink is the other end of a blocking relation between sessions: a PR,
-// by number and URL, with the session that owns it when known; or a session
-// alone (no number or URL), declared as a blocker by ao session set-blockers,
-// or one with no PR waiting on this session.
 // BaseCIFailure is a check failing on a PR's base branch's head that the PR
 // fails too: the base's to fix. PRs held by the same failure share Repo,
 // Branch, Check and BaseHead.
@@ -51,6 +47,10 @@ type BaseCIFailure struct {
 	FixSession SessionID `json:"fixSession,omitempty" description:"The session that owns FixPR, when one does."`
 }
 
+// PRBlockLink is the other end of a blocking relation between sessions: a PR,
+// by number and URL, with the session that owns it when known; or a session
+// alone (no number or URL), declared as a blocker by ao session set-blockers,
+// or one with no PR waiting on this session.
 type PRBlockLink struct {
 	Number  int       `json:"number"`
 	URL     string    `json:"url"`
