@@ -18,7 +18,13 @@ type Resolve = (requestId: string, action: InputAction, content?: Record<string,
  * The question a bot's chat draws as a card in the timeline, in place of the
  * dock above the composer: its activity id and how to answer it.
  */
-export const BotQuestion = createContext<{ id: string; harness?: string; onResolve?: Resolve } | undefined>(undefined);
+export const BotQuestion = createContext<{
+	id: string;
+	harness?: string;
+	onResolve?: Resolve;
+	/** A message was sent after the question: it can no longer be answered from the card. */
+	superseded?: boolean;
+} | undefined>(undefined);
 
 type CardQuestion = {
 	name: string;
@@ -75,7 +81,7 @@ const blank = (value: unknown) => value === undefined || value === "" || (Array.
  * Continue. One card goes through the questions in place, with Back to return to
  * the one before; once all are sent they read as answered cards in the history.
  */
-export function BotQuestionCard({ activity, harness, onResolve }: { activity: ConversationActivity; harness?: string; onResolve?: Resolve }) {
+export function BotQuestionCard({ activity, harness, onResolve, superseded = false }: { activity: ConversationActivity; harness?: string; onResolve?: Resolve; superseded?: boolean }) {
 	const { t } = useTranslation();
 	const questions = useMemo(() => cardQuestions(activity, harness) ?? [], [activity, harness]);
 	const requestId = activity.requestId;
@@ -91,6 +97,9 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 	const disabled = sending || !requestId || !onResolve;
 	const question = questions[step];
 	if (!question) return null;
+	// Once a message is sent after it, the question is not answered here any more: the card is as it was left,
+	// every option greyed out and none to pick, with only Back and Next to look through the questions.
+	if (superseded) return <AnsweredQuestions activity={activity} harness={harness} content={values} ending="" open />;
 
 	async function send(action: InputAction, content?: Record<string, unknown>) {
 		if (!requestId || !onResolve) return;
@@ -401,12 +410,14 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
  * still listed and its pick marked. A form that ended unanswered was seen up to
  * its first question, so that card alone says how it ended.
  */
-export function AnsweredQuestions({ activity, harness, content, ending }: {
+export function AnsweredQuestions({ activity, harness, content, ending, open = false }: {
 	activity: ConversationActivity;
 	harness?: string;
 	/** What was sent; absent when the form ended without an answer. */
 	content?: Record<string, unknown>;
 	ending: string;
+	/** An unanswered question, not a finished one: an option with no pick is still listed, greyed out, rather than "Skipped". */
+	open?: boolean;
 }) {
 	const { t } = useTranslation();
 	const [at, setAt] = useState(0);
@@ -422,11 +433,11 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 				prompt={question.prompt}
 				options={question.options}
 				picks={cardPicks(question, content)}
-				ending={content ? "Skipped" : ending}
+				ending={content ? (open ? undefined : "Skipped") : ending}
 				createdAt={activity.createdAt}
 				multi={question.multi}
 				// One card is one message: Copy takes every question in it.
-				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), "Skipped")).join("\n\n") : undefined}
+				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), open ? undefined : "Skipped")).join("\n\n") : undefined}
 				footer={stepping ? (
 					<div className="flex items-center justify-between gap-3 px-1.5 pb-0.5 pt-2">
 						<PagerDots total={shown.length} at={at} />

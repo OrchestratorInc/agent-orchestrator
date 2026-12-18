@@ -143,6 +143,26 @@ describe("BotQuestionCard", () => {
 	});
 });
 
+describe("BotQuestionCard once a message was sent after it", () => {
+	it("lists every option greyed out, takes no pick and offers only Back and Next", () => {
+		const onResolve = vi.fn();
+		const second = { ...repo, description: "And then?" };
+		render(<BotQuestionCard activity={asked({ question_0: repo, question_1: second })} onResolve={onResolve} superseded />);
+		expect(screen.queryByRole("radio")).toBeNull();
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(screen.getByText("alpha")).toBeInTheDocument();
+		expect(screen.getByText("ao-landing")).toBeInTheDocument();
+		expect(screen.queryByText("Skipped")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+		fireEvent.click(screen.getByText("alpha"));
+		expect(onResolve).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Next" }));
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+	});
+});
+
 describe("AnsweredQuestions", () => {
 	const second = { ...repo, description: "And then?" };
 	it("steps through several questions in one card, every option listed and the pick marked", () => {
