@@ -281,9 +281,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	);
 	const dead = notFound || (!shellOnly && known ? isRuntimeGone(known) : false);
 	// Polled so the globe can advertise the optional App preview tab.
-	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly);
+	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly && focused);
 	// Only an agent session can hold a simulator or emulator for the menu to open.
-	const deviceName = useSessionDevice(shellOnly ? null : activeConfig, id)?.device.name;
+	const deviceName = useSessionDevice(shellOnly ? null : activeConfig, id, focused)?.device.name;
 	// The terminal's artifacts, in its "⋯" once the agent has written something.
 	const artifactCount = !shellOnly && known && "artifacts" in known ? deliverableArtifacts(known.artifacts ?? []).length : 0;
 	const openArtifacts = useCallback(() => {
