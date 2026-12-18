@@ -78,20 +78,13 @@ describe("ProjectBotView", () => {
 		expect(refetch).toHaveBeenCalled();
 	});
 
-	it("asks for the orchestrator's look and name on first open, in the bots' pop-up; closing it marks it set up", async () => {
+	it("keeps an existing orchestrator's own look and name on first open and marks it set up, with no pop-up", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: { ...bot, setUp: false } };
 		state.ensure.data = { state: "switching" };
 		show();
-		expect(screen.getByRole("dialog", { name: "Set up your orchestrator" })).toBeInTheDocument();
-		const name = screen.getByRole("textbox", { name: "Name" });
-		expect(name).toHaveValue("Ops");
-		await userEvent.clear(name);
-		await userEvent.type(name, "Release");
-		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		expect(setBot).toHaveBeenLastCalledWith({ name: "Release", color: undefined, setUp: true });
-
-		await userEvent.click(screen.getByRole("button", { name: "Close" }));
-		expect(setBot).toHaveBeenLastCalledWith({ setUp: true });
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(setBot).toHaveBeenCalledTimes(1);
+		expect(setBot).toHaveBeenCalledWith({ setUp: true });
 	});
 
 	it("tells the user to update a host whose daemon predates V2", () => {

@@ -9,6 +9,8 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTERS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, isBotColor, parseBotLook } from "../../lib/bot-palette";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { ORCHESTRATORS_FEATURE } from "../../lib/cloud-offering";
+import { useCloudSession } from "../../lib/cloud-session";
+import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { BotCharacterPicker } from "../bots/BotCharacterPicker";
@@ -20,7 +22,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
 
-type Step = "meet" | "where";
+/** "signIn" stands between picking Cloud and making the orchestrator there, when signed out. */
+type Step = "meet" | "where" | "signIn";
 type Placement = "local" | "cloud";
 
 /** The order the daemon hands default colours out in (domain.ProjectBotDefaultColors), so new orchestrators continue it. */
@@ -126,6 +129,24 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 	const resetCreate = create.reset;
 	useEffect(() => resetCreate(), [step, resetCreate]);
 
+	const session = useCloudSession();
+	const [signInStarted, setSignInStarted] = useState(false);
+	const pickCloud = () => {
+		if (cloudOrchestrators) void submit("cloud");
+		else if (session.status !== "authenticated") setStep("signIn");
+		// Signed in without orchestrators in Cloud: Add Project's cloud step, as before.
+		else requestCreateCloudProject();
+	};
+	// Signed in from the sign-in step: make it in Cloud, or fall back to Add Project's cloud step.
+	useEffect(() => {
+		if (step !== "signIn" || session.status !== "authenticated" || !offering.ready) return;
+		setStep("where");
+		setSignInStarted(false);
+		if (cloudOrchestrators) void submit("cloud");
+		else requestCreateCloudProject();
+		// oxlint-disable-next-line react-hooks/exhaustive-deps -- runs once, when signing in lands
+	}, [step, session.status, offering.ready, cloudOrchestrators]);
+
 	const submit = async (where: Placement) => {
 		const value = shownName.trim();
 		if (!value || createLocal.isPending || createCloud.isPending) return;
@@ -136,7 +157,8 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 			writeBotSetup(projectId, { page: true });
 			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
 		} catch {
-			// Shown under the step's action.
+			// Shown under the step's action, with nothing picked.
+			setPlacement(undefined);
 		}
 	};
 	const error = create.error ? <p role="alert" className="text-sm text-error">{apiErrorMessage(create.error, t("projectBots.create.failed"))}</p> : null;
@@ -179,6 +201,38 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 							</form>
 							{error}
 						</>
+					) : step === "signIn" ? (
+						<>
+							<span className="text-muted-foreground">
+								<PlacementArt kind="cloud" />
+							</span>
+							<p className="max-w-sm text-center text-control text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
+							<div className="flex gap-2">
+								<Button
+									variant="quiet"
+									onClick={() => {
+										setStep("where");
+										setSignInStarted(false);
+									}}
+								>
+									{t("createProject.backToPlacement")}
+								</Button>
+								<Button
+									variant="primary"
+									loading={signInStarted}
+									loadingLabel={t("cloudSuggest.signingInShort")}
+									disabled={session.status === "loading"}
+									onClick={() => {
+										noteSignInSource("onboarding");
+										setSignInStarted(true);
+										session.signIn();
+									}}
+								>
+									{t("shell.signInToAOCloud")}
+								</Button>
+							</div>
+							{signInStarted ? <p className="text-xs text-muted-foreground" aria-live="polite">{t("cloudSuggest.signingIn")}</p> : null}
+						</>
 					) : (
 						<>
 							<h2 className="text-heading font-semibold text-foreground">{t("projectBots.create.placementQuestion")}</h2>
@@ -197,14 +251,7 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 									hint={t("createProject.placementCloudDesc")}
 									checked={placement === "cloud"}
 									disabled={busy}
-									onSelect={() => {
-										if (cloudOrchestrators) {
-											void submit("cloud");
-											return;
-										}
-										// Cloud without orchestrators is still Add Project's cloud step.
-										requestCreateCloudProject();
-									}}
+									onSelect={pickCloud}
 								/>
 							</div>
 							{placement === "cloud" ? (
@@ -213,7 +260,6 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 									{t("projectBots.create.cloudPlacement", { org: offering.org?.displayName ?? "" })}
 								</p>
 							) : null}
-							<Button variant="quiet" disabled={busy} onClick={() => setStep("meet")}>{t("createProject.backToPlacement")}</Button>
 							{error}
 						</>
 					)}

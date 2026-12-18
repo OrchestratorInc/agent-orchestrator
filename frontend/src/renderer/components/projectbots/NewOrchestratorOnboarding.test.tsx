@@ -6,7 +6,7 @@ import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
 import { useUiStore } from "../../stores/ui-store";
 
 const { state, navigate, create, createCloud } = vi.hoisted(() => ({
-	state: { cloud: true, features: [] as string[] },
+	state: { cloud: true, features: [] as string[], session: "authenticated" as string, signIn: vi.fn() },
 	navigate: vi.fn(),
 	create: vi.fn(),
 	createCloud: vi.fn(),
@@ -24,6 +24,7 @@ vi.mock("../../hooks/useProjectBot", () => ({
 vi.mock("../../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({ ready: true, org: { id: "org-1", displayName: "Acme" }, features: state.features }),
 }));
+vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
 vi.mock("../PageTopbar", () => ({ PageTopbar: ({ lead }: { lead: ReactNode }) => <header>{lead}</header> }));
 vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>characters</span> }));
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
@@ -37,6 +38,7 @@ describe("NewOrchestratorOnboarding", () => {
 		resetBotSetupCache();
 		state.cloud = true;
 		state.features = [];
+		state.session = "authenticated";
 	});
 
 	it("meets the orchestrator, asks where its agents work, then makes it and opens it on its repos page", async () => {
@@ -68,11 +70,11 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("radio", { name: "On this computer" })).toHaveAttribute("aria-checked", "false");
 	});
 
-	it("goes back from where its agents work to the look and name, keeping the name", async () => {
+	it("has no way back to the look and name from where its agents work", async () => {
 		render(<NewOrchestratorOnboarding />);
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-		await userEvent.click(screen.getByRole("button", { name: "Back" }));
-		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Orchestrator 3");
+		expect(screen.getByRole("heading", { name: "Where should its agents work?" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 	});
 
 	it("makes a cloud orchestrator where the control plane offers orchestrators", async () => {
@@ -93,6 +95,32 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		expect(useUiStore.getState().createCloudProjectNonce).toBe(before + 1);
 		expect(create).not.toHaveBeenCalled();
+	});
+
+	it("asks a signed-out user to sign in on the page, not in a pop-up, and makes it in Cloud once signed in", async () => {
+		state.session = "unauthenticated";
+		const before = useUiStore.getState().createCloudProjectNonce;
+		createCloud.mockResolvedValue("cloud-orchestrator");
+		const { rerender } = render(<NewOrchestratorOnboarding />);
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		expect(useUiStore.getState().createCloudProjectNonce).toBe(before);
+		await userEvent.click(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" }));
+		expect(state.signIn).toHaveBeenCalled();
+
+		state.session = "authenticated";
+		state.features = ["orchestrators"];
+		rerender(<NewOrchestratorOnboarding />);
+		await vi.waitFor(() => expect(createCloud).toHaveBeenCalledWith(expect.objectContaining({ name: "Orchestrator 3" })));
+	});
+
+	it("goes back from the sign-in step to where its agents work", async () => {
+		state.session = "unauthenticated";
+		render(<NewOrchestratorOnboarding />);
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("heading", { name: "Where should its agents work?" })).toBeInTheDocument();
 	});
 
 	it("creates from the first step when Cloud is off: there is nowhere else to choose", async () => {

@@ -66,6 +66,8 @@ const buttonVariants = cva(
 				sm: "h-control-md px-2.5 text-xs",
 				/** 32px */
 				default: "h-control-form px-3",
+				/** 38px: a page's own full-width actions, such as the New orchestrator onboarding's. */
+				lg: "h-control-xl px-4",
 				"icon-xs": "size-control-sm",
 				"icon-sm": "size-control-md",
 				icon: "size-control-form",
