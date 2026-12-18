@@ -3039,6 +3039,39 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	return c.beginIdleBranchHandoff(ctx, false, "")
 }
 
+// editStopLimit bounds how long an edit waits for the turn it stopped to end.
+const editStopLimit = 15 * time.Second
+
+// beginEditBranchHandoff is BeginIdleBranchHandoff for an edit. The edit replaces
+// what follows the edited message, so a running turn, that message's own or a later
+// one, is stopped first. Queued messages refuse the edit: Stop would cancel them.
+func (c *Controller) beginEditBranchHandoff(ctx context.Context) error {
+	err := c.BeginIdleBranchHandoff(ctx)
+	if !errors.Is(err, ErrTurnRunning) {
+		return err
+	}
+	if _, queueErr := c.store.NextQueuedTurn(ctx, c.conversation.ID); queueErr == nil {
+		return err
+	} else if !errors.Is(queueErr, domain.ErrNoQueuedTurn) {
+		return errors.Errorf("check queue before stopping the running turn: %w", queueErr)
+	}
+	if stopErr := c.InterruptTurn(ctx, ""); stopErr != nil && !errors.Is(stopErr, ErrNoActiveTurn) {
+		return errors.Errorf("stop the running turn: %w", stopErr)
+	}
+	deadline := time.Now().Add(editStopLimit)
+	for {
+		err = c.BeginIdleBranchHandoff(ctx)
+		if !errors.Is(err, ErrTurnRunning) || !time.Now().Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 // BeginIdleProviderSwitchHandoff is BeginIdleBranchHandoff for a switch to another
 // agent, the one move that lets queued messages through. With nothing running, a
 // queued message may only be waiting on the hold a failed turn puts on the queue

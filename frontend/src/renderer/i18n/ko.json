@@ -4461,6 +4461,7 @@
 	"chat.edit.label": "메시지 편집",
 	"chat.edit.stopCurrentTurn": "분기하기 전에 현재 턴을 중지하세요",
 	"chat.edit.branchNote": "새 대화 분기를 시작합니다. 파일은 그대로 유지됩니다.",
+	"chat.edit.stopBranchNote": "현재 턴을 중지하고 새 대화 분기를 시작합니다. 파일은 그대로 유지됩니다.",
 	"chat.edit.preservedContent": "보존된 메시지 내용",
 	"chat.edit.image": "이미지",
 	"chat.image.gallery": "이미지",

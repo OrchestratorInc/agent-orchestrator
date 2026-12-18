@@ -1136,6 +1136,7 @@ function Timeline({
 								onRollback={onRollback ? rowHandlers.onRollback : undefined}
 								onFork={onFork && group.endsTurn !== false && (forkAnyTurn || group.turn?.id === latestForkTurnId) ? rowHandlers.onFork : undefined}
 								editableTurns={edits?.editable}
+								editStopsTurn={edits?.stopsTurn}
 								onEditMessage={onEditMessage ? rowHandlers.startEdit : undefined}
 								editDraft={editDraft}
 								onCancelEdit={rowHandlers.cancelEdit}
@@ -1175,7 +1176,7 @@ function Timeline({
  * useStableGroups) and its handlers stable, so a streamed word re-renders the
  * turn it lands in and leaves every other turn on screen alone.
  */
-const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, startup, room, roomItem, roomSend, onRoomPlaced }: {
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, editStopsTurn, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, startup, room, roomItem, roomSend, onRoomPlaced }: {
 	group: ConversationGroup;
 	sessionId: string;
 	conversationId: string;
@@ -1188,6 +1189,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	onRollback?(turnId: string): Promise<number>;
 	onFork?(turnId: string): Promise<void>;
 	editableTurns?: ReadonlySet<string>;
+	editStopsTurn?: boolean;
 	onEditMessage?(message: ConversationMessage): void;
 	editDraft?: MessageEditDraft;
 	onCancelEdit(): void;
@@ -1247,7 +1249,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		: group.items, lifecycle);
 	// Only the prompt being edited gets an element, so every other row keeps its memo.
 	const editorFor = (item: ConversationItem) => editDraft && item.kind === "message" && item.role === "user" && item.origin === "human" && item.turnId === editDraft.turnId
-		? <InlineMessageEditor key={editDraft.turnId} draft={editDraft} blocked={!editableTurns?.has(editDraft.turnId)} onCancel={onCancelEdit} onEdit={onSubmitEdit} onFocus={onEditFocus} />
+		? <InlineMessageEditor key={editDraft.turnId} draft={editDraft} blocked={!editableTurns?.has(editDraft.turnId)} stopsTurn={editStopsTurn} onCancel={onCancelEdit} onEdit={onSubmitEdit} onFocus={onEditFocus} />
 		: undefined;
 	// `measured`: drawn in the turn itself, not inside the fold (see `roomStyleFor`).
 	const renderRows = (list: ConversationItem[], measured = true) => activityRuns(list).map((row) => row.kind === "activities"

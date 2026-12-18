@@ -939,6 +939,7 @@ func (s *Store) ConversationEditAnchor(
 		ForkAfterSequence:           row.ForkAfterSequence,
 		ReplayFloorSequence:         row.ReplayFloorSequence,
 		HasPriorContext:             row.HasPriorContext,
+		OriginalText:                row.OriginalText,
 		OriginalDeliveryContentJSON: row.OriginalDeliveryContentJson,
 		RetryActiveBranch:           row.RetryActiveBranch.Valid && row.RetryActiveBranch.Bool,
 	}, nil

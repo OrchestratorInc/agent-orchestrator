@@ -466,16 +466,19 @@ export function conversationTimelineRenderPlan(
 
 /**
  * Human prompts the daemon can branch before and resend edited, mirroring the
- * desktop's gate: an idle controller, a settled turn, and either the binding's
- * first prompt, a native fork point, or replayable history. `reconstructed`
- * names prompts whose earlier context would be replayed rather than forked.
+ * desktop's gate: a turn that has started, and either the binding's first
+ * prompt, a native fork point, or replayable history. While a turn runs the
+ * daemon stops it for the edit (`stopsTurn`), but not over queued messages,
+ * which a stop would cancel. `reconstructed` names prompts whose earlier
+ * context would be replayed rather than forked.
  */
-export function editableHumanTurns(snapshot: ConversationSnapshot): { editable: Set<string>; reconstructed: Set<string> } {
+export function editableHumanTurns(snapshot: ConversationSnapshot): { editable: Set<string>; reconstructed: Set<string>; stopsTurn: boolean } {
 	const editable = new Set<string>();
 	const reconstructed = new Set<string>();
-	if (snapshot.controller.state !== "ready") return { editable, reconstructed };
-	const settled = new Set(snapshot.turns
-		.filter((turn) => turn.state === "completed" || turn.state === "interrupted" || turn.state === "failed")
+	const stopsTurn = snapshot.controller.state === "busy" && !snapshot.turns.some((turn) => turn.state === "queued");
+	if (snapshot.controller.state !== "ready" && !stopsTurn) return { editable, reconstructed, stopsTurn };
+	const started = new Set(snapshot.turns
+		.filter((turn) => turn.state === "completed" || turn.state === "interrupted" || turn.state === "failed" || (stopsTurn && turn.state === "running"))
 		.map((turn) => turn.id));
 	const prompts = snapshot.items.filter((item): item is ConversationMessage =>
 		item.kind === "message" && item.role === "user" && item.origin === "human" && Boolean(item.turnId));
@@ -485,14 +488,14 @@ export function editableHumanTurns(snapshot: ConversationSnapshot): { editable: 
 	const canReplay = snapshot.capabilities?.includes("prompt_replay") === true && snapshot.capabilities.includes("embedded_context");
 	for (const item of prompts) {
 		const turnId = item.turnId as string;
-		if (!item.editAvailable || !settled.has(turnId)) continue;
+		if (!item.editAvailable || !started.has(turnId)) continue;
 		const first = !snapshot.hasMoreBefore && turnId === firstTurnId;
 		const nativeFork = canFork && forkAfter > 0 && item.sequence > forkAfter;
 		if (!first && !nativeFork && !canReplay) continue;
 		editable.add(turnId);
 		if (!first && !nativeFork) reconstructed.add(turnId);
 	}
-	return { editable, reconstructed };
+	return { editable, reconstructed, stopsTurn };
 }
 
 /** Whether two editable-turn results name the same turns, so a caller can keep the older identity. */
@@ -502,7 +505,7 @@ export function sameEditableTurns(
 ): boolean {
 	if (!a || !b) return a === b;
 	const same = (x: ReadonlySet<string>, y: ReadonlySet<string>) => x.size === y.size && [...x].every((id) => y.has(id));
-	return same(a.editable, b.editable) && same(a.reconstructed, b.reconstructed);
+	return a.stopsTurn === b.stopsTurn && same(a.editable, b.editable) && same(a.reconstructed, b.reconstructed);
 }
 
 /**

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -250,7 +251,7 @@ func (s *Service) EditMessage(
 			return reject(EditMessageResult{}, errors.Errorf("%w: decode stored prompt content: %w", ErrEditTurnInvalid, err))
 		}
 	}
-	msg.Content = withoutInternalReplayContent(content)
+	msg.Content = withoutRemovedImages(withoutInternalReplayContent(content), anchor.OriginalText, msg.Text)
 	if anchor.RetryActiveBranch {
 		if msg.ClientMessageID != "" {
 			if err := s.store.BeginEditProviderWork(ctx, source.conversation.ID, msg.ClientMessageID, source.generation); err != nil {
@@ -288,7 +289,7 @@ func (s *Service) EditMessage(
 	if needsReplay && !canReplay {
 		return reject(EditMessageResult{}, ErrForkUnsupported)
 	}
-	if err := source.BeginIdleBranchHandoff(ctx); err != nil {
+	if err := source.beginEditBranchHandoff(ctx); err != nil {
 		return reject(EditMessageResult{}, err)
 	}
 	abortSource := true
@@ -647,6 +648,46 @@ func withoutInternalReplayContent(content []ports.ChatContent) []ports.ChatConte
 	for _, item := range content {
 		if item.Internal {
 			continue
+		}
+		filtered = append(filtered, item)
+	}
+	return filtered
+}
+
+var stagedImageReference = regexp.MustCompile(
+	`(?mi)^- (\.ao/attachments/(?:attachment|image)-[a-z0-9][a-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp))$`)
+
+// withoutRemovedImages drops the image blocks whose staged path the edit took out
+// of the prompt. Blocks carry no path, but are recorded in the order the prompt
+// lists them. With fewer blocks than paths that pairing is unknown, so every block
+// goes: the agent can still open the images it keeps from the paths in the text.
+func withoutRemovedImages(content []ports.ChatContent, original, edited string) []ports.ChatContent {
+	references := stagedImageReference.FindAllStringSubmatch(original, -1)
+	removed := make([]bool, 0, len(references))
+	anyRemoved := false
+	for _, match := range references {
+		gone := !strings.Contains(edited, match[1])
+		removed = append(removed, gone)
+		anyRemoved = anyRemoved || gone
+	}
+	if !anyRemoved {
+		return content
+	}
+	images := 0
+	for _, item := range content {
+		if item.Type == "image" {
+			images++
+		}
+	}
+	filtered := make([]ports.ChatContent, 0, len(content))
+	index := 0
+	for _, item := range content {
+		if item.Type == "image" {
+			drop := images < len(removed) || (index < len(removed) && removed[index])
+			index++
+			if drop {
+				continue
+			}
 		}
 		filtered = append(filtered, item)
 	}

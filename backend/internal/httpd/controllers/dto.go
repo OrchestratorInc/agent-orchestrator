@@ -4307,7 +4307,8 @@ type SteerOrSendConversationResponse struct {
 
 // EditConversationMessageRequest changes the readable text of one durable human
 // prompt. Structured content is intentionally absent: the service reuses the
-// server-side blocks recorded with the original message.
+// server-side blocks recorded with the original message, less the images whose
+// attachment path the new text no longer lists.
 type EditConversationMessageRequest struct {
 	Text            string `json:"text"`
 	ClientMessageID string `json:"clientMessageId,omitempty"`

@@ -1,4 +1,5 @@
 import { fileMediaKind } from "../../lib/file-media";
+import type { ConversationContentSummary } from "../../types/conversation";
 
 // These are AO-owned prompt suffixes, not general markdown. Chat and spawn used
 // slightly different wording, and older conversations used "Attached images";
@@ -29,6 +30,13 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
 		body = body.slice(0, match.index);
 	}
 	return { body, attachments };
+}
+
+/** A native image block is the same picture as its staged image; listing both would show it twice. */
+export function contentBesideStagedImages(text: string, content: ConversationContentSummary[]): ConversationContentSummary[] {
+	return stagedAttachmentParts(text).attachments.some((path) => IMAGE_ATTACHMENT_PATH.test(path))
+		? content.filter((item) => item.type !== "image")
+		: content;
 }
 
 /**

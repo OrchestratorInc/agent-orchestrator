@@ -4582,6 +4582,7 @@
 	"chat.edit.label": "Editar mensagem",
 	"chat.edit.stopCurrentTurn": "Pare o turno atual antes de criar uma ramificação",
 	"chat.edit.branchNote": "Inicia uma nova ramificação de conversa. Os arquivos permanecem como estão.",
+	"chat.edit.stopBranchNote": "Para o turno atual e inicia uma nova ramificação de conversa. Os arquivos permanecem como estão.",
 	"chat.edit.preservedContent": "Conteúdo preservado da mensagem",
 	"chat.edit.image": "Imagem",
 	"chat.image.gallery": "Imagens",

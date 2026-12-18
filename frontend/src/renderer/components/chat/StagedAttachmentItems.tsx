@@ -1,13 +1,13 @@
 import { useEffect, useRef, type ComponentProps } from "react";
-import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
+import { useStagedFilesSession } from "./chat-image-source";
 import { ChatImage, ChatImageAttachmentRow } from "./ChatImage";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
+import { ComposerTileRemove } from "./ComposerAttachmentTile";
 import { ATTACHMENT_TILE_CLASS, ATTACHMENT_TILE_PILL_CLASS, attachmentName, attachmentPreviewKind, attachmentTypeLabel, attachmentURL, formatAttachmentSize, IMAGE_ATTACHMENT_PATH } from "./messageAttachments";
 
 /**
@@ -78,7 +78,6 @@ export function StagedAttachmentItems({
 	apiBaseUrl: string | null;
 	ariaLabel: string;
 	className?: string;
-	/** Offered on files only: an edit always resends the original image data. */
 	onRemove?: (path: string) => void;
 }) {
 	if (paths.length === 0) return null;
@@ -125,33 +124,36 @@ function StagedAttachmentItem({
 	const { t } = useTranslation();
 	// A local copy that fails to draw hands the tile to the daemon's copy.
 	const local = useSentAttachmentPreview(path, sessionId);
-	const url = local.url ?? (apiBaseUrl === null ? undefined : attachmentURL(apiBaseUrl, sessionId, path));
+	const filesSession = useStagedFilesSession(sessionId);
+	const url = local.url ?? (apiBaseUrl === null ? undefined : attachmentURL(apiBaseUrl, filesSession, path));
 	const image = imageIndex >= 0;
-	// An image with no preview URL shows as a file chip, but it still can't go.
-	const remove = image ? undefined : onRemove;
 	const previewKind = attachmentPreviewKind(path);
-	return image && url ? (
-		<li className="max-w-full">
-			<ChatImage src={url} alt={t("chat.image.numbered", { index: imageIndex + 1 })} onError={local.onError} />
-		</li>
-	) : (
-		<li title={name} className={cn("group/attachment", ATTACHMENT_TILE_CLASS)}>
+	const showsImage = image && url !== undefined;
+	const imageLabel = t("chat.image.numbered", { index: imageIndex + 1 });
+	const remove = onRemove ? (
+		<ComposerTileRemove label={t("chat.attachment.remove", { name: showsImage ? imageLabel : name })} onRemove={() => onRemove(path)} />
+	) : null;
+	if (showsImage) {
+		return (
+			<li className="relative max-w-full">
+				<ChatImage src={url} alt={imageLabel} onError={local.onError} />
+				{remove}
+			</li>
+		);
+	}
+	const card = (
+		<>
 			<AttachmentFileCard name={name} />
 			{previewKind && url ? <AttachmentFilePreview kind={previewKind} url={url} name={name} onError={local.onError} /> : null}
-			{/* Remove appears in the corner on hover, so the card keeps its size. */}
-			{remove ? (
-				<span className="absolute right-0.5 top-0.5 flex opacity-0 group-focus-within/attachment:opacity-100 group-hover/attachment:opacity-100">
-					<Button
-						type="button"
-						variant="destructive-ghost"
-						size="icon-xs"
-						onClick={() => remove(path)}
-						aria-label={t("chat.attachment.remove", { name })}
-					>
-						<X aria-hidden="true" className="size-icon-xs" />
-					</Button>
-				</span>
-			) : null}
+		</>
+	);
+	// The card clips its contents, so the control sits beside it to overhang the corner.
+	return remove ? (
+		<li title={name} className="relative">
+			<div className={ATTACHMENT_TILE_CLASS}>{card}</div>
+			{remove}
 		</li>
+	) : (
+		<li title={name} className={ATTACHMENT_TILE_CLASS}>{card}</li>
 	);
 }

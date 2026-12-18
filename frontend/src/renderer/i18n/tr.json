@@ -4439,6 +4439,7 @@
 	"chat.edit.label": "İletiyi düzenle",
 	"chat.edit.stopCurrentTurn": "Dallanmadan önce geçerli turu durdurun",
 	"chat.edit.branchNote": "Yeni bir sohbet dalı başlatır. Dosyalar olduğu gibi kalır.",
+	"chat.edit.stopBranchNote": "Geçerli turu durdurur ve yeni bir sohbet dalı başlatır. Dosyalar olduğu gibi kalır.",
 	"chat.edit.preservedContent": "Korunan ileti içeriği",
 	"chat.edit.image": "Görsel",
 	"chat.image.gallery": "Görseller",

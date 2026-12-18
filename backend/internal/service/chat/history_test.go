@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2037,25 +2038,39 @@ func TestEditOfEditedFirstPromptDoesNotReplayExcludedSiblingHistory(t *testing.T
 	}
 }
 
-func TestEditMessageRefusesBusyControllerAndLeavesSourceActive(t *testing.T) {
+func TestEditMessageWithQueuedMessagesLeavesTheRunningTurnAlone(t *testing.T) {
 	h, source, driver := newEditHarness(t, false)
-	turn, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+	ctx := context.Background()
+	earlier := finishEarlierTurn(t, h, "earlier", "provider-turn-1")
+	running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "running", Origin: domain.MessageOriginHuman,
 	})
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	conversation, err := h.st.ConversationForSession(context.Background(), testSession)
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "queued", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+	interrupted := false
+	source.setInterrupt(func(string) { interrupted = true })
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
 	if err != nil {
 		t.Fatalf("ConversationForSession: %v", err)
 	}
-	_, err = h.svc.EditMessage(context.Background(), testSession, turn.ID, ports.ChatUserMessage{Text: "edited"})
-	if !errors.Is(err, chatsvc.ErrTurnRunning) {
-		t.Fatalf("EditMessage busy error = %v, want ErrTurnRunning", err)
+	for _, edited := range []string{earlier, running.ID} {
+		_, err = h.svc.EditMessage(ctx, testSession, edited, ports.ChatUserMessage{Text: "edited"})
+		if !errors.Is(err, chatsvc.ErrTurnRunning) {
+			t.Fatalf("EditMessage busy error = %v, want ErrTurnRunning", err)
+		}
 	}
-	after, err := h.st.ConversationForSession(context.Background(), testSession)
+	after, err := h.st.ConversationForSession(ctx, testSession)
 	if err != nil || after.ActiveBranchID != conversation.ActiveBranchID {
 		t.Fatalf("active branch after busy refusal = %q, want %q, err=%v", after.ActiveBranchID, conversation.ActiveBranchID, err)
+	}
+	if turn, err := h.st.TurnByID(ctx, running.ID); err != nil || turn.State != domain.TurnStateRunning || interrupted {
+		t.Fatalf("refused edit touched the running turn: state=%q interrupted=%v err=%v", turn.State, interrupted, err)
 	}
 	if anchor := source.lastForkAnchor(); anchor != nil {
 		t.Fatalf("busy edit called Fork at %#v", anchor)
@@ -2065,6 +2080,116 @@ func TestEditMessageRefusesBusyControllerAndLeavesSourceActive(t *testing.T) {
 	driver.mu.Unlock()
 	if startCalls != 1 {
 		t.Fatalf("busy edit started replacement provider; starts=%d", startCalls)
+	}
+}
+
+func TestEditMessageStopsTheRunningTurnItReplaces(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		earlier bool
+	}{
+		{name: "the running turn's own message"},
+		{name: "an earlier message", earlier: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h, source, driver := newEditHarness(t, false)
+			ctx := context.Background()
+			finishEarlierTurn(t, h, "first", "provider-turn-1")
+			edited := finishEarlierTurn(t, h, "second", "provider-turn-2")
+			running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: "wrong", Origin: domain.MessageOriginHuman, ClientMessageID: "original",
+			})
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if !test.earlier {
+				edited = running.ID
+			}
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: running.ProviderTurnID})
+			source.setInterrupt(func(turn string) {
+				time.AfterFunc(50*time.Millisecond, func() {
+					h.conv.emit(ports.ChatEvent{
+						Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn, TurnState: domain.TurnStateInterrupted,
+					})
+				})
+			})
+
+			result, err := h.svc.EditMessage(ctx, testSession, edited, ports.ChatUserMessage{
+				Text: "right", ClientMessageID: "edit", Origin: domain.MessageOriginHuman,
+			})
+			if err != nil {
+				t.Fatalf("EditMessage: %v", err)
+			}
+			if turn, err := h.st.TurnByID(ctx, running.ID); err != nil || turn.State != domain.TurnStateInterrupted {
+				t.Fatalf("stopped turn state = %q, err=%v", turn.State, err)
+			}
+			after, err := h.st.ConversationForSession(ctx, testSession)
+			if err != nil || after.ActiveBranchID != result.ActiveBranchID || result.ActiveBranchID == result.SourceBranchID {
+				t.Fatalf("active branch = %q, result = %+v, err=%v", after.ActiveBranchID, result, err)
+			}
+			driver.mu.Lock()
+			replacement := driver.resumed["thread-forked"]
+			driver.mu.Unlock()
+			if sent := replacement.sentMessages(); len(sent) != 1 || sent[0].Text != "right" {
+				t.Fatalf("replacement send = %#v", sent)
+			}
+		})
+	}
+}
+
+func TestEditMessageDropsTheImagesItsTextNoLongerLists(t *testing.T) {
+	const first, second = ".ao/attachments/attachment-1.png", ".ao/attachments/attachment-2.png"
+	prompt := func(paths ...string) string {
+		text := "look"
+		if len(paths) > 0 {
+			text += "\n\nAttached files (read these files in the workspace):"
+		}
+		for _, path := range paths {
+			text += "\n- " + path
+		}
+		return text
+	}
+	image := func(data string) ports.ChatContent {
+		return ports.ChatContent{Type: "image", MIMEType: "image/png", Data: data}
+	}
+	resource := ports.ChatContent{Type: "resource", URI: "file:///notes.md", Text: "notes"}
+	for _, test := range []struct {
+		name    string
+		content []ports.ChatContent
+		edited  string
+		want    []ports.ChatContent
+	}{
+		{"text only", []ports.ChatContent{image("one"), image("two")}, prompt(first, second) + "\n", []ports.ChatContent{image("one"), image("two")}},
+		{"one removed", []ports.ChatContent{image("one"), resource, image("two")}, prompt(second), []ports.ChatContent{resource, image("two")}},
+		{"all removed", []ports.ChatContent{image("one"), image("two"), resource}, prompt(), []ports.ChatContent{resource}},
+		{"unpaired image", []ports.ChatContent{image("unknown"), resource}, prompt(first), []ports.ChatContent{resource}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h, _, driver := newEditHarness(t, false)
+			ctx := context.Background()
+			turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: prompt(first, second), Origin: domain.MessageOriginHuman, Content: test.content,
+			})
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			h.conv.emit(
+				ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID},
+				ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted},
+			)
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+			})
+			if _, err := h.svc.EditMessage(ctx, testSession, turn.ID, ports.ChatUserMessage{
+				Text: test.edited, Origin: domain.MessageOriginHuman,
+			}); err != nil {
+				t.Fatalf("EditMessage: %v", err)
+			}
+			sent := driver.fresh.sentMessages()
+			if len(sent) != 1 || !reflect.DeepEqual(sent[0].Content, test.want) {
+				t.Fatalf("edited content = %#v, want %#v", sent, test.want)
+			}
+		})
 	}
 }
 

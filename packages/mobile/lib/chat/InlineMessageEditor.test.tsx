@@ -89,7 +89,7 @@ it("explains a blocked Send on tap instead of sending, and leaves on Cancel", as
 	await send();
 	expect(onEdit).not.toHaveBeenCalled();
 	const alert = () => renderer!.root.findAll((node) => node.props.accessibilityRole === "alert" && (node.type as unknown) === "Text");
-	expect(alert()[0]?.props.children).toBe("Stop the current turn to edit.");
+	expect(alert()[0]?.props.children).toMatch(/no messages are queued/);
 	// The reason clears once the agent is idle again.
 	act(() => renderer!.update(<InlineMessageEditor draft={value} blocked={false} onCancel={onCancel} onEdit={onEdit} />));
 	expect(alert()).toHaveLength(0);

@@ -367,8 +367,19 @@ describe("editable human prompts", () => {
 		expect(reconstructed.size).toBe(0);
 	});
 
-	it("offers nothing while the agent is working or not ready", () => {
-		for (const state of ["busy", "connecting", "recovering", "hibernated", "stopped"] as const) {
+	it("offers the running turn and those before it, which an edit stops, but not over queued messages", () => {
+		const value = editable();
+		value.controller.state = "busy";
+		value.turns[1] = { ...value.turns[1], state: "running" };
+		const running = editableHumanTurns(value);
+		expect([...running.editable]).toEqual(["t1", "t2"]);
+		expect(running.stopsTurn).toBe(true);
+		value.turns = [...value.turns, { ...value.turns[1], id: "t3", state: "queued" }];
+		expect(editableHumanTurns(value).editable.size).toBe(0);
+	});
+
+	it("offers nothing while the agent is not ready", () => {
+		for (const state of ["connecting", "recovering", "hibernated", "stopped"] as const) {
 			const value = editable();
 			value.controller.state = state;
 			expect(editableHumanTurns(value).editable.size).toBe(0);
