@@ -113,6 +113,7 @@ import { type DaemonLaunchSpec, bundledDaemonIdentityError, bundledDaemonMissing
 import { daemonExitReason } from "./shared/daemon-exit-reason";
 import { waitForFile } from "./main/wait-for-file";
 import { childStdioDrained } from "./main/child-stdio-drained";
+import { createDaemonOutputForwarder, defaultDaemonLogLevel } from "./main/daemon-output-log";
 import { createListenPortScanner, defaultRunFilePath, parseRunFile } from "./shared/daemon-discovery";
 import type { DaemonStatus } from "./shared/daemon-status";
 import { canonicalPathInside, sameCanonicalPath } from "./shared/path-identity";
@@ -2290,28 +2291,27 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	};
 	// In dev mode, inject isolation defaults so the dev daemon never collides with
 	// the installed app. User-set env vars take priority (checked first).
-	const devExtras: Record<string, string> = {};
+	const launchExtras: Record<string, string> = {};
 	if (isDev) {
-		if (!process.env.AO_PORT) devExtras.AO_PORT = String(DEV_DAEMON_PORT);
-		if (!process.env.AO_RUN_FILE) devExtras.AO_RUN_FILE = runFilePath() ?? "";
-		if (!process.env.AO_DATA_DIR) devExtras.AO_DATA_DIR = path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "data");
-		devExtras.AO_ALLOWED_ORIGINS = devDaemonAllowedOrigins(
+		if (!process.env.AO_PORT) launchExtras.AO_PORT = String(DEV_DAEMON_PORT);
+		if (!process.env.AO_RUN_FILE) launchExtras.AO_RUN_FILE = runFilePath() ?? "";
+		if (!process.env.AO_DATA_DIR) launchExtras.AO_DATA_DIR = path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "data");
+		launchExtras.AO_ALLOWED_ORIGINS = devDaemonAllowedOrigins(
 			process.env.AO_ALLOWED_ORIGINS,
 			rendererUrl(),
 		);
-		// Dev keeps a line for every request; packaged daemons log routine reads at trace.
-		// A level set in the app or login-shell environment wins.
-		if (!process.env.AO_LOG_LEVEL && !cachedShellEnv?.AO_LOG_LEVEL) devExtras.AO_LOG_LEVEL = "trace";
 	}
+	const logLevel = defaultDaemonLogLevel({ isPackaged: app.isPackaged, env: process.env, shellEnv: cachedShellEnv });
+	if (logLevel) launchExtras.AO_LOG_LEVEL = logLevel;
 	// Windows keeps its native environment semantics while overlaying values
 	// exported by the selected login-shell probe.
 	if (process.platform === "win32") {
-		return { ...process.env, ...(cachedShellEnv ?? {}), ...devExtras, ...telemetryOverrides(), ...ownerTag };
+		return { ...process.env, ...(cachedShellEnv ?? {}), ...launchExtras, ...telemetryOverrides(), ...ownerTag };
 	}
 	return buildDaemonEnv(
 		process.env,
 		cachedShellEnv,
-		{ ...devExtras, ...telemetryOverrides(), ...ownerTag },
+		{ ...launchExtras, ...telemetryOverrides(), ...ownerTag },
 		configuredLoginShell,
 	);
 }
@@ -3247,19 +3247,24 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		const scanStdout = createListenPortScanner(reportBoundPort);
 		const scanStderr = createListenPortScanner(reportBoundPort);
 
+		const logStdout = createDaemonOutputForwarder((text) => console.log(text));
+		const logStderr = createDaemonOutputForwarder((text) => console.error(text));
+
 		child.stdout?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
 			appendDaemonOutput(text);
-			console.log(text.trimEnd());
+			logStdout.write(text);
 			scanStdout(text);
 		});
+		child.stdout?.once("end", logStdout.flush);
 
 		child.stderr?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
 			appendDaemonOutput(text);
-			console.error(text.trimEnd());
+			logStderr.write(text);
 			scanStderr(text);
 		});
+		child.stderr?.once("end", logStderr.flush);
 	}
 
 	const handshakePath = runFilePath();

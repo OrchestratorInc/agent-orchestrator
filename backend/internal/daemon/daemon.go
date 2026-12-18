@@ -2411,11 +2411,7 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // holds the data-dir lock (see deferredLogFile).
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
-	// The level is debug, as it always was, so support keeps the detail of every
-	// readiness check and observer poll; AO_LOG_LEVEL (trace, debug, info, warn,
-	// error) overrides it. Routine reads from the desktop app's polls log at
-	// trace, below debug: they were most of the lines at rest, and each one is
-	// written here twice and copied again by the desktop app.
+	// Debug by default for `ao start`; the packaged desktop app passes AO_LOG_LEVEL=info.
 	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{
 		Level:       logLevelFromEnv(os.Getenv("AO_LOG_LEVEL")),
 		ReplaceAttr: nameTraceLevel,
