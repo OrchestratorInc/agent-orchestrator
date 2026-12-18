@@ -174,6 +174,7 @@ import { captureRendererException } from "../lib/telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { NotificationCenter } from "./NotificationCenter";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
+import { SidebarHarnessUpdateRail, SidebarHarnessUpdateRow } from "./SidebarHarnessUpdate";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
@@ -1595,6 +1596,8 @@ export const SidebarV2 = memo(function SidebarV2({
 				>
 					<div className={FOOTER_UPDATES_CLASS}>
 						<CloudSuggestionSidebarBanner tabIndex={isCollapsed ? -1 : 0} />
+						{/* Agent updates sit above AO's own: what is running now first. */}
+						<SidebarHarnessUpdateRow enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? -1 : 0} />
 						<SidebarUpdateRow
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}
@@ -1650,6 +1653,7 @@ export const SidebarV2 = memo(function SidebarV2({
 						data-sidebar-rail-footer=""
 						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex min-h-row-md flex-col items-center justify-end gap-1 opacity-0 transition-opacity duration-normal ease-out group-data-[collapsible=icon]:pointer-events-auto group-data-[collapsible=icon]:!bottom-2 group-data-[collapsible=icon]:opacity-100"
 					>
+						<SidebarHarnessUpdateRail enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? 0 : -1} />
 						<SidebarUpdateRail
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}

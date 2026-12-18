@@ -1,0 +1,150 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { harnessUpdateStrip, SidebarHarnessUpdateRail, SidebarHarnessUpdateRow } from "./SidebarHarnessUpdate";
+import type { InstallJob } from "../hooks/useHarnessUpdates";
+import { installJobsQueryKey } from "../hooks/useHarnessUpdates";
+import { appI18n } from "../i18n";
+import { apiClient } from "../lib/api-client";
+import type { AgentId } from "../lib/agent-options";
+import { HARNESS_UPDATE_DONE_MS, useHarnessUpdateActivityStore, type HarnessUpdateOutcome } from "../stores/harness-update-activity-store";
+import { useUiStore } from "../stores/ui-store";
+import { agentReadiness } from "../test/agent-readiness-fixtures";
+import { TooltipProvider } from "./ui/tooltip";
+
+const installed = new Set<AgentId>(["claude-code", "codex"]);
+const job = (target: string, status: InstallJob["status"], extra: Partial<InstallJob> = {}) => ({ target, status, ...extra }) as InstallJob;
+const outcome = (agentId: AgentId, status: HarnessUpdateOutcome["status"], seq: number, extra: Partial<InstallJob> = {}): HarnessUpdateOutcome => ({ agentId, status, seq, job: job(agentId, status, extra) });
+
+describe("harnessUpdateStrip", () => {
+	it("is empty while no agent is updating", () => {
+		expect(harnessUpdateStrip(undefined, {}, installed)).toBeNull();
+		expect(harnessUpdateStrip([job("claude-code", "succeeded"), job("tmux", "installing")], {}, installed)).toBeNull();
+	});
+
+	it("follows the job doing work, not one waiting for idle sessions", () => {
+		const strip = harnessUpdateStrip([
+			job("codex", "waiting_for_idle", { startedAt: "2026-12-18T10:00:00Z" }),
+			job("claude-code", "installing", { startedAt: "2026-12-18T10:01:00Z", progress: { phase: "downloading", percent: 45 } }),
+		], {}, installed);
+		expect(strip).toMatchObject({ kind: "active", agents: ["codex", "claude-code"], current: { target: "claude-code" }, percent: 45, waiting: false, installing: false });
+	});
+
+	it("reads a lone waiting job as waiting, and a first install as installing", () => {
+		expect(harnessUpdateStrip([job("codex", "waiting_for_idle")], {}, installed)).toMatchObject({ kind: "active", waiting: true });
+		expect(harnessUpdateStrip([job("cursor", "running")], {}, installed)).toMatchObject({ kind: "active", installing: true, percent: undefined });
+	});
+
+	it("puts running work ahead of a failure, and a failure ahead of a finished update", () => {
+		const outcomes = { codex: outcome("codex", "failed", 1), "claude-code": outcome("claude-code", "succeeded", 2) };
+		expect(harnessUpdateStrip([job("cursor", "installing")], outcomes, installed)?.kind).toBe("active");
+		expect(harnessUpdateStrip([], outcomes, installed)).toMatchObject({ kind: "failed", outcome: { agentId: "codex" } });
+		expect(harnessUpdateStrip([], { "claude-code": outcomes["claude-code"] }, installed)).toMatchObject({ kind: "done", outcome: { agentId: "claude-code" } });
+	});
+});
+
+describe("sidebar harness update strip", () => {
+	let jobs: InstallJob[];
+	let openGlobalSettings: ReturnType<typeof vi.fn>;
+
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		jobs = [];
+		useHarnessUpdateActivityStore.setState({ running: new Set(), outcomes: {} });
+		openGlobalSettings = vi.fn();
+		useUiStore.setState({ openGlobalSettings } as never);
+		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs } } as never;
+			if (path === "/api/v1/agents/readiness") return { data: { agents: [agentReadiness("claude-code", "Claude Code"), agentReadiness("codex", "Codex")] } } as never;
+			return { data: undefined } as never;
+		});
+	});
+	afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+	function mount(view: "row" | "rail" = "row", enabled = true) {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+		const Strip = view === "row" ? SidebarHarnessUpdateRow : SidebarHarnessUpdateRail;
+		render(<QueryClientProvider client={client}><TooltipProvider><Strip enabled={enabled} tabIndex={0} /></TooltipProvider></QueryClientProvider>);
+		return client;
+	}
+
+	it("renders nothing while no agent is updating, or before the daemon is ready", async () => {
+		jobs = [job("claude-code", "installing")];
+		mount("row", false);
+		await act(async () => { await Promise.resolve(); });
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(apiClient.GET).not.toHaveBeenCalledWith("/api/v1/agents/install-jobs", expect.anything());
+	});
+
+	it("shows the updating agent and its progress, and opens it on the Agents page", async () => {
+		jobs = [job("claude-code", "installing", { progress: { phase: "downloading", percent: 45 } })];
+		mount();
+		const strip = await screen.findByRole("button", { name: "Open Claude Code in Agents settings" });
+		expect(strip).toHaveTextContent("Updating Claude Code");
+		expect(strip).toHaveTextContent("45%");
+		expect(screen.getByRole("progressbar", { name: "Updating Claude Code" })).toHaveAttribute("aria-valuenow", "45");
+		await userEvent.click(strip);
+		expect(openGlobalSettings).toHaveBeenCalledWith("harness", { focusAgentId: "claude-code", harnessView: "local", preserveProject: true });
+	});
+
+	it("counts every updating agent but opens the one doing work", async () => {
+		jobs = [
+			job("codex", "waiting_for_idle", { startedAt: "2026-12-18T10:00:00Z" }),
+			job("claude-code", "running", { startedAt: "2026-12-18T10:01:00Z" }),
+		];
+		mount();
+		const strip = await screen.findByTestId("sidebar-harness-update-active");
+		expect(strip).toHaveTextContent("Updating 2 agents");
+		expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+		await userEvent.click(strip);
+		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "claude-code" }));
+	});
+
+	it("says Waiting while an update waits for idle sessions", async () => {
+		jobs = [job("codex", "waiting_for_idle")];
+		mount();
+		expect(await screen.findByTestId("sidebar-harness-update-active")).toHaveTextContent("Updating CodexWaiting");
+	});
+
+	it("keeps a failure until it is opened, then opens its diagnostics", async () => {
+		jobs = [job("claude-code", "installing", { startedAt: "2026-12-18T10:00:00Z" })];
+		const client = mount();
+		await screen.findByTestId("sidebar-harness-update-active");
+		act(() => client.setQueryData(installJobsQueryKey, [job("claude-code", "failed", { startedAt: "2026-12-18T10:00:00Z", error: "Updater failed" })]));
+		const strip = await screen.findByRole("button", { name: "Claude Code update failed. Open its diagnostics" });
+		expect(strip).toHaveTextContent("Claude Code update failed");
+		expect(strip).toHaveTextContent("Details");
+		await userEvent.click(strip);
+		expect(openGlobalSettings).toHaveBeenCalledWith("harness", {
+			focusAgentId: "claude-code", harnessView: "local", preserveProject: true,
+			showDiagnostics: { jobStartedAt: "2026-12-18T10:00:00Z", error: "Updater failed" },
+		});
+		await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+	});
+
+	it("says a finished update is done, then clears", async () => {
+		jobs = [job("codex", "installing")];
+		const client = mount();
+		await screen.findByTestId("sidebar-harness-update-active");
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		act(() => client.setQueryData(installJobsQueryKey, [job("codex", "succeeded")]));
+		expect(await screen.findByTestId("sidebar-harness-update-done")).toHaveTextContent("Codex updated");
+		act(() => { vi.advanceTimersByTime(HARNESS_UPDATE_DONE_MS); });
+		await waitFor(() => expect(screen.queryByTestId("sidebar-harness-update-done")).toBeNull());
+	});
+
+	it("never reports a job that ended before the app saw it run", async () => {
+		jobs = [job("codex", "failed", { error: "old" })];
+		const client = mount();
+		await waitFor(() => expect(client.getQueryData(installJobsQueryKey)).toBeDefined());
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+
+	it("shows the updating agent in the collapsed rail", async () => {
+		jobs = [job("claude-code", "installing", { progress: { phase: "downloading", percent: 10 } })];
+		mount("rail");
+		await userEvent.click(await screen.findByTestId("sidebar-harness-update-rail-active"));
+		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "claude-code" }));
+	});
+});

@@ -5,10 +5,13 @@ import { useCloudGate } from "../../hooks/useCloudGate";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
+import { useHarnessAutoUpdateStore } from "../../stores/harness-auto-update-store";
 import type { HarnessDiagnosticsRequest } from "../../stores/ui-store";
+import { Switch } from "../ui/switch";
 import { CloudHarnessContent } from "./harness/CloudHarnessContent";
 import { LocalHarnessContent } from "./harness/LocalHarnessContent";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
+import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 export type HarnessView = "local" | "cloud";
@@ -82,7 +85,20 @@ export function HarnessSettingsSection({
 			/> : null}
 		</div>) : null}
 	>
+		{showToolbar && !cloudView && selectedHostId === LOCAL_HOST ? <HarnessAutoUpdateRow /> : null}
 		{showToolbar && !cloudView && selectedHostId !== LOCAL_HOST && !remoteOffline ? <p className="text-xs text-muted-foreground">{t("settings.harness.remoteBrowserAuthNote")}</p> : null}
 		{cloudView ? <CloudHarnessContent focusAgentId={focusAgentId} search={search} onDetailChange={setDetailOpen} /> : remoteOffline ? <p className="text-xs text-error" role="alert">{t("remote.hostOffline")}</p> : <LocalHarnessContent key={selectedHostId} focusAgentId={focusAgentId} hostId={selectedHostId === LOCAL_HOST ? undefined : selectedHostId} search={search} onDetailChange={setDetailOpen} startLogin={startLogin && selectedHostId === (hostId ?? LOCAL_HOST)} showDiagnostics={selectedHostId === (hostId ?? LOCAL_HOST) ? showDiagnostics : undefined} />}
 	</SettingsSection>;
+}
+
+/** This computer's agents only: Cloud versions and remote machines keep their own offers. */
+function HarnessAutoUpdateRow() {
+	const { t } = useTranslation();
+	const enabled = useHarnessAutoUpdateStore((state) => state.enabled);
+	const setEnabled = useHarnessAutoUpdateStore((state) => state.setEnabled);
+	return <div className="settings-grouped-rows mb-3 shrink-0">
+		<SettingsRow label={t("settings.harness.autoUpdate")} description={t("settings.harness.autoUpdateHelp")}>
+			<Switch aria-label={t("settings.harness.autoUpdate")} checked={enabled} onCheckedChange={setEnabled} />
+		</SettingsRow>
+	</div>;
 }
