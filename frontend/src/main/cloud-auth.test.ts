@@ -98,6 +98,7 @@ import {
   resolveCloudAuthRedirect,
   showCloudSignInFailure,
   signOutCloud,
+  signOutDeletedCloudAccount,
   writeAuthStore,
   type StoredSession,
 } from "./cloud-auth";
@@ -1664,7 +1665,7 @@ describe("cloud:signOut for one account", () => {
   it.each([
     ["cannot be read", () => { mocks.storeReadFailures = ["EACCES"]; }],
     ["is hidden by a storage outage", () => { mocks.encryptionAvailable = false; }],
-  ])("does not tell the renderers they are signed out when the store %s after the cleanup", async (_case, hide) => {
+  ])("asks to try again, without telling the renderers they are signed out, when the store %s after the cleanup", async (_case, hide) => {
     const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
     await writeAuthStore(dataDir, {
       session: { accessToken: "token_A", refreshToken: "refresh_A", authProvider: "workos", user: { id: "user_A", email: "a@example.com", displayName: "A" }, storedAt: new Date().toISOString() },
@@ -1676,11 +1677,36 @@ describe("cloud:signOut for one account", () => {
     const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
 
     try {
-      await expect(handler({}, "user_A")).resolves.toBe(false);
+      await expect(handler({}, "user_A")).rejects.toThrow("can't be checked right now");
       expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
     } finally {
       mocks.storeReadFailures = [];
       mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("signing out an account deleted elsewhere", () => {
+  it("signs out only the sign-in whose token the control plane refused, and runs the sign-out cleanup", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    await writeAuthStore(dataDir, {
+      session: { accessToken: "token_A", refreshToken: "refresh_A", authProvider: "workos", user: { id: "user_A", email: "a@example.com", displayName: "A" }, storedAt: new Date().toISOString() },
+      pkce: null,
+    });
+    mocks.notifyRenderers.mockClear();
+    const cleanup = vi.fn(async () => undefined);
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, cleanup);
+    try {
+      await expect(signOutDeletedCloudAccount(dataDir, "token_refreshed")).resolves.toBe(false);
+      await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: { user: { id: "user_A" } } });
+      expect(cleanup).not.toHaveBeenCalled();
+
+      await expect(signOutDeletedCloudAccount(dataDir, "token_A")).resolves.toBe(true);
+      await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: null });
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(mocks.notifyRenderers).toHaveBeenCalledWith(null);
+    } finally {
       await rm(dataDir, { recursive: true, force: true });
     }
   });

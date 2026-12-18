@@ -20,12 +20,16 @@ function deletionError(error: unknown, t: TFunction): string {
 	switch (error.code) {
 		case "confirmation_mismatch":
 			return t("profile.delete.mismatch");
-		case "account_deletion_blocked":
-			return error.message || t("profile.delete.failed");
+		case "account_deletion_blocked": {
+			const orgs = error.details?.organizations;
+			return Array.isArray(orgs)
+				? t("profile.delete.blocked", { names: names(orgs as CloudCpAccountDeletionOrganization[]) })
+				: t("profile.delete.failed");
+		}
 		case "rate_limited":
 			return t("profile.delete.rateLimited");
 		case "account_changed":
-			return error.message;
+			return t("profile.accountChanged");
 	}
 	if (error.status === 404 || error.status === 405 || error.status === 501) return t("profile.delete.unavailable");
 	return t("profile.delete.failed");
@@ -105,10 +109,8 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 		try {
 			await signOutAccount(account);
 			leave();
-		} catch (failure) {
-			const message = (failure instanceof Error ? failure.message : String(failure))
-				.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, "");
-			setError(t("profile.delete.signOutFailed", { message }));
+		} catch {
+			setError(t("profile.delete.signOutFailed"));
 		}
 	};
 

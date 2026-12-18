@@ -112,6 +112,8 @@ const workos = CLIENT_ID ? createWorkOS({ clientId: CLIENT_ID }) : null;
 // Set by installCloudIPC so the loopback callback server can push the new
 // session to the renderer exactly like the deep-link path does.
 let notifyRenderersFn: ((session: CloudAccount | null) => void) | null = null;
+// Set by installCloudIPC: what an explicit sign-out runs before it completes.
+let onSignedOutFn: () => Promise<void> = async () => undefined;
 // At most one loopback callback server is armed at a time.
 let loopbackServer: Server | null = null;
 
@@ -969,6 +971,30 @@ export async function signOutCloud(dataDir: string, account?: string): Promise<b
   });
 }
 
+/**
+ * The control plane answered that the account `token` belongs to is deleted,
+ * as when it was deleted on another device: this app signs out of it, as
+ * Sign out would. A sign-in made since, with another token, is kept.
+ */
+export async function signOutDeletedCloudAccount(dataDir: string, token: string): Promise<boolean> {
+  const store = await readAuthStore(dataDir).catch(() => null);
+  const session = store?.session;
+  if (!session || session.accessToken !== token) return false;
+  const signedOut = await withAuthMutation(dataDir, async () => {
+    const current = await readAuthStore(dataDir);
+    if (current.session?.accessToken !== token) return false;
+    invalidateAuthOperations(dataDir);
+    await removeAuthStore(dataDir);
+    return true;
+  }).catch(() => false);
+  if (!signedOut) return false;
+  await onSignedOutFn().catch(() => undefined);
+  const after = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
+  if (after === null || after.session !== null || isSavedSignInHidden(dataDir)) return false;
+  notifyRenderersFn?.(null);
+  return true;
+}
+
 export function signInFailureReason(error: unknown): CloudSignInFailureReason {
   if (error instanceof AuthStoreUnreadableError) return "store_unreadable";
   const message = error instanceof Error ? error.message.toLowerCase() : "";
@@ -1141,6 +1167,7 @@ export function installCloudIPC(
   onSignedOut: () => Promise<void> = async () => undefined,
 ): void {
   notifyRenderersFn = notifyRenderers;
+  onSignedOutFn = onSignedOut;
   ipcMain.handle("cloud:getSession", () => getCloudSessionCached(getDataDir()));
   ipcMain.handle("cloud:signIn", async () => {
     if (!workos) {
@@ -1178,10 +1205,14 @@ export function installCloudIPC(
     if (!(await signOutCloud(dataDir, account))) return false;
     await onSignedOut().catch(() => undefined);
     // An account signed in during the cleanup stays signed in, in every renderer
-    // too. A store that cannot be read or is hidden may hold one, so it counts.
-    const replaced = await withAuthMutation(dataDir, () => readAuthStore(dataDir))
-      .then((store) => store.session !== null || isSavedSignInHidden(dataDir), () => true);
-    if (replaced) return false;
+    // too. A store that cannot be read or is hidden may hold one, so the caller
+    // is told to try again instead of being told it is signed out.
+    const store = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
+    if (store?.session) return false;
+    if (store === null || isSavedSignInHidden(dataDir)) {
+      if (account === undefined) return false;
+      throw new Error("The saved Orchestrator Cloud sign-in can't be checked right now. Try again in a moment.");
+    }
     notifyRenderers(null);
     return true;
   });

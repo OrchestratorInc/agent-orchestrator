@@ -27,7 +27,19 @@ function megabytes(bytes: number): string {
 export function profileError(error: unknown, t: TFunction): string {
 	if (!(error instanceof CloudCpError) || error.status === 0) return t("profile.offline");
 	if (error.status === 401) return t("profile.signedOut");
-	if (error.status >= 400 && error.status < 500 && error.message) return error.message;
+	const { maxBytes, maxDimension } = error.details ?? {};
+	switch (error.code) {
+		case "avatar_too_large":
+			return t("profile.pictureTooLarge", { size: megabytes(typeof maxBytes === "number" ? maxBytes : 2 << 20) });
+		case "unsupported_avatar_type":
+			return t("profile.pictureType");
+		case "invalid_avatar":
+			return t("profile.pictureInvalid", { size: typeof maxDimension === "number" ? maxDimension : 4096 });
+		case "validation_error":
+			return t("profile.displayNameInvalid");
+		case "account_changed":
+			return t("profile.accountChanged");
+	}
 	return t("profile.saveFailed");
 }
 
@@ -125,6 +137,8 @@ function ProfileAccountSection({
 	const [name, setName] = useState(profile.displayName);
 	// The name last committed, which a rename still waiting in line has not saved yet.
 	const committed = useRef({ name: profile.displayName, custom: profile.displayNameCustom });
+	// The name the control plane last confirmed, which a failed rename goes back to.
+	const saved = useRef(committed.current);
 	const renames = useRef(0);
 	const [busy, setBusy] = useState<"upload" | "remove" | "name" | null>(null);
 	const [notice, setNotice] = useState<Notice | null>(null);
@@ -137,6 +151,7 @@ function ProfileAccountSection({
 		const nameSave = kind === "name" ? ++renames.current : 0;
 		try {
 			const next = await action();
+			if (nameSave !== 0) saved.current = { name: next.displayName, custom: next.displayNameCustom };
 			// Only the latest name save settles the name; a picture change leaves a draft alone.
 			if (nameSave !== 0 && nameSave === renames.current) {
 				committed.current = { name: next.displayName, custom: next.displayNameCustom };
@@ -144,7 +159,10 @@ function ProfileAccountSection({
 			}
 			setNotice({ kind: "saved" });
 		} catch (error) {
-			if (nameSave !== 0 && nameSave === renames.current) committed.current = { name: profile.displayName, custom: profile.displayNameCustom };
+			if (nameSave !== 0 && nameSave === renames.current) {
+				committed.current = saved.current;
+				setName(saved.current.name);
+			}
 			setNotice({ kind: "error", message: profileError(error, t) });
 		} finally {
 			setBusy(null);

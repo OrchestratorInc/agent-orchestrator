@@ -187,6 +187,14 @@ describe("ProfilePage", () => {
 		mocks.deleteAccount.mockRejectedValue(new CloudCpError("x", { status: 503, code: "account_deletion_incomplete" }));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("nothing was deleted");
+
+		mocks.deleteAccount.mockRejectedValue(new CloudCpError("You are the only owner of Shared Co.", {
+			status: 409, code: "account_deletion_blocked",
+			details: { organizations: [{ id: "o3", displayName: "Shared Co", kind: "team", role: "owner", otherMembers: 2 }] },
+		}));
+		await appI18n.changeLanguage("fr");
+		await userEvent.click(within(dialog).getByRole("button", { name: appI18n.t("profile.delete.confirm") }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent(appI18n.t("profile.delete.blocked", { names: "Shared Co" }));
 		expect(mocks.signOut).not.toHaveBeenCalled();
 	});
 
@@ -221,7 +229,7 @@ describe("ProfilePage", () => {
 		answer();
 		mocks.signOut.mockRejectedValueOnce(new Error("Error invoking remote method 'cloud:signOut': Error: The saved sign-in could not be removed."));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
-		expect(await within(dialog).findByRole("alert")).toHaveTextContent("failed: The saved sign-in could not be removed.");
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("this app couldn't sign out of it yet");
 		expect(mocks.navigate).not.toHaveBeenCalled();
 
 		await userEvent.click(within(dialog).getByRole("button", { name: "Sign out" }));
@@ -264,6 +272,27 @@ describe("ProfilePage", () => {
 		await waitFor(() => expect(mocks.rename).toHaveBeenCalledTimes(2));
 		expect(mocks.rename).toHaveBeenLastCalledWith("https://cloud.example.test", "Ada Lovelace", { account: "user-1" });
 		await waitFor(() => expect(screen.getByRole("button", { name: /Display name/ })).toHaveTextContent("Ada Lovelace"));
+	});
+
+	it("goes back to the last saved name when a later rename fails", async () => {
+		renderPage();
+		const input = await screen.findByTestId("profile-picture-input");
+		let finishUpload: (value: CloudCpProfile) => void = () => undefined;
+		mocks.upload.mockReturnValue(new Promise<CloudCpProfile>((resolve) => { finishUpload = resolve; }));
+		await userEvent.upload(input, new File(["png"], "me.png", { type: "image/png" }));
+		mocks.rename
+			.mockResolvedValueOnce({ ...profile, displayName: "Ada", displayNameCustom: true })
+			.mockRejectedValueOnce(new CloudCpError("down", { status: 503, code: "unavailable" }));
+
+		for (const typed of ["Ada", "Grace"]) {
+			await userEvent.click(screen.getByRole("button", { name: /Display name/ }));
+			const name = screen.getByRole("textbox", { name: "Display name" });
+			await userEvent.clear(name);
+			await userEvent.type(name, `${typed}{Enter}`);
+		}
+		finishUpload(profile);
+		await waitFor(() => expect(mocks.rename).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.getByRole("button", { name: /Display name/ })).toHaveTextContent(/^Ada$/));
 	});
 
 	it("sends one change at a time, so a picture's older answer never replaces a newer name", async () => {

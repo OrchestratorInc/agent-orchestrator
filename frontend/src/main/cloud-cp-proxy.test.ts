@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
-const { tokenMock, credentialMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn() }));
-vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock }));
+const { tokenMock, credentialMock, deletedMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn(), deletedMock: vi.fn() }));
+vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock, signOutDeletedCloudAccount: deletedMock }));
 
 import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES } from "./cloud-cp-proxy";
 
@@ -15,6 +15,27 @@ beforeEach(() => {
 	tokenMock.mockResolvedValue("token-1");
 	credentialMock.mockReset();
 	credentialMock.mockResolvedValue({ token: "token-1", userId: "user-1" });
+	deletedMock.mockReset().mockResolvedValue(true);
+});
+
+// An account deleted on another device is signed out here once the control
+// plane says so; any other refusal leaves the sign-in alone.
+describe("cloud control-plane requests for a deleted account", () => {
+	it("signs out the account whose token the control plane refused as deleted", async () => {
+		const answers = [
+			new Response(JSON.stringify({ code: "unauthorized", message: "expired" }), { status: 401 }),
+			new Response("not json", { status: 401 }),
+			new Response(JSON.stringify({ code: "account_deleted", message: "This account is deleted." }), { status: 401 }),
+		];
+		const fetchImpl = vi.fn(async () => answers.shift() as Response);
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const read = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me/profile", method: "GET" };
+		expect((await proxy.request(read)).status).toBe(401);
+		expect((await proxy.request(read)).status).toBe(401);
+		expect(deletedMock).not.toHaveBeenCalled();
+		expect((await proxy.request(read)).status).toBe(401);
+		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
+	});
 });
 
 // Session attachments are bytes both ways, which the text channel cannot carry.

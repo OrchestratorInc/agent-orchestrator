@@ -242,7 +242,10 @@ paths:
         image of at most avatarUpload.maxBytes bytes and
         avatarUpload.maxDimension pixels on each side, sent as the body with
         its Content-Type. The image's own bytes decide its type, not the
-        header. The previous picture is deleted. Unavailable when the
+        header. Its metadata (EXIF, XMP, IPTC, comments and text chunks) is
+        removed before it is stored, keeping only a JPEG's orientation, and
+        avatarUrl is on the control plane's configured public origin, never
+        a host the request names. The previous picture is deleted. Unavailable when the
         deployment stores no pictures (avatarUpload.enabled false).
       requestBody:
         required: true
@@ -410,21 +413,27 @@ paths:
       description: >-
         Deletes the caller's account for good, once confirmation is the
         account's email (getAccountDeletion's confirmation, compared without
-        case). It first cancels the subscription of each organization it
-        deletes; when that fails nothing is deleted
-        (account_deletion_incomplete). Then, at once and together: every
-        session the caller started (a child session an orchestrator started
-        counts as the orchestrator's creator's) is ended and its artifacts and
-        attachments deleted; the organizations only the caller belongs to
-        are disabled; the caller leaves every other organization and team;
-        the caller's personal skills, agent and provider connections, GitHub
-        connection, service keys, push devices, remote hosts, artifact
-        shares and pending invitations are deleted or revoked; and the
-        account is anonymized, so no token of it is accepted again. The rest
-        finishes in the background and is retried until done: the content
-        of those sessions (as at the end of a data retention period), the
+        case). When an organization it deletes has a paid subscription and
+        the deployment has no billing to cancel it, nothing is deleted
+        (account_deletion_incomplete). Otherwise, at once and together:
+        every session the caller started (a child session an orchestrator
+        started counts as the orchestrator's creator's) is ended and its
+        artifacts and attachments deleted; the organizations only the caller
+        belongs to are disabled, their subscriptions marked canceled; the
+        caller leaves every other organization and team, where the
+        automations that run as the caller are disabled and the caller's
+        issue intake, custom models and their keys, and repository
+        capabilities are deleted or revoked; the caller's personal skills,
+        agent and provider connections, service keys, push devices, remote
+        hosts, artifact shares and pending invitations are deleted or
+        revoked; and the account is anonymized, so no token of it is
+        accepted again. The rest finishes in the background and is retried
+        until done: canceling those subscriptions at Stripe, the content of
+        those sessions (as at the end of a data retention period), the
         stored pictures and skills (every object under the account's own
-        prefix), and the account at the sign-in provider. Every deletion is
+        prefix), the caller's GitHub authorization (revoked at GitHub, then
+        the connection deleted), and the account at the sign-in provider.
+        Every deletion is
         written to the audit log of each organization it touches. A caller
         that already deleted their account is signed out (401), so a retry
         after a lost answer does not delete twice. A service key cannot
@@ -473,9 +482,10 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: >-
-            account_deletion_incomplete. A subscription could not be canceled,
-            or the deletion could not be saved; nothing was deleted, and the
-            request can be sent again.
+            account_deletion_incomplete. An organization it would delete has
+            a paid subscription and billing is off here, or the deletion could
+            not be saved; nothing was deleted, and the request can be sent
+            again.
           content:
             application/json:
               schema:
@@ -11914,7 +11924,7 @@ components:
           $ref: "#/components/schemas/OrganizationRole"
         subscriptionCanceled:
           type: boolean
-          description: Only in organizationsDeleted; true when the deletion cancels the organization's paid subscription.
+          description: Only in organizationsDeleted; true when the deletion cancels the organization's paid subscription (at Stripe, once the deletion is done).
         otherMembers:
           type: integer
           minimum: 0
