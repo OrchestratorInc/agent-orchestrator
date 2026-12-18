@@ -9,6 +9,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
@@ -22,8 +24,8 @@ const automationRoutes = "/api/v1/automations"
 type v2OrchestratorGuard struct {
 	routes chi.Routes
 	mode   func(context.Context) domain.OrchestratorMode
-	// orchestrator reports whether a session is an orchestrator.
-	orchestrator func(context.Context, domain.SessionID) bool
+	// orchestrator reports whether a session is an orchestrator; an unknown session is not one.
+	orchestrator func(context.Context, domain.SessionID) (bool, error)
 }
 
 func (g *v2OrchestratorGuard) middleware(next http.Handler) http.Handler {
@@ -38,7 +40,17 @@ func (g *v2OrchestratorGuard) middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if g.mode(r.Context()).WithDefault() != domain.OrchestratorModeV2 || !g.orchestrator(r.Context(), domain.SessionID(id)) {
+		if g.mode(r.Context()).WithDefault() != domain.OrchestratorModeV2 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		orchestrator, err := g.orchestrator(r.Context(), domain.SessionID(id))
+		if err != nil {
+			// Fail closed: a V2 orchestrator must not reach automations because its row could not be read.
+			envelope.WriteError(w, r, err)
+			return
+		}
+		if !orchestrator {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -48,12 +60,21 @@ func (g *v2OrchestratorGuard) middleware(next http.Handler) http.Handler {
 	})
 }
 
-// orchestratorSessionCheck reports whether a session is an orchestrator.
+// orchestratorSessionCheck reports whether a session is an orchestrator from its stored row, so a
+// failure in the read model Get adds (PR facts, artifacts) cannot lift the guard. An unknown session
+// is not an orchestrator; any other read error is returned.
 func orchestratorSessionCheck(sessions interface {
-	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
-}) func(context.Context, domain.SessionID) bool {
-	return func(ctx context.Context, id domain.SessionID) bool {
-		rec, err := sessions.Get(ctx, id)
-		return err == nil && rec.Kind == domain.KindOrchestrator
+	GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
+}) func(context.Context, domain.SessionID) (bool, error) {
+	return func(ctx context.Context, id domain.SessionID) (bool, error) {
+		rec, err := sessions.GetRecord(ctx, id)
+		var apiErr *apierr.Error
+		if errors.As(err, &apiErr) && apiErr.Kind == apierr.KindNotFound {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return rec.Kind == domain.KindOrchestrator, nil
 	}
 }

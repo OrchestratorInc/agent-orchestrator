@@ -448,7 +448,7 @@ func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
 			t.Errorf("orchestrator-v2.md links missing guide %s", link[1])
 		}
 	}
-	for _, want := range []string{"`spawn`", "`send`", "`session`", "`follow-up`", "`wake`", "commands/routine.md", "use\nroutines for anything recurring"} {
+	for _, want := range []string{"`spawn`", "`send`", "`session`", "`follow-up`", "`wake`", "commands/routine.md", "commands/cloud.md", "`add`", "use\nroutines for anything recurring"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("orchestrator-v2.md is missing %q", want)
 		}

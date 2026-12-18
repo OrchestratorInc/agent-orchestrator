@@ -11,6 +11,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 func v2GuardedRouter(mode domain.OrchestratorMode, kinds map[string]domain.SessionKind) http.Handler {
@@ -19,8 +21,8 @@ func v2GuardedRouter(mode domain.OrchestratorMode, kinds map[string]domain.Sessi
 	guard := &v2OrchestratorGuard{
 		routes: r,
 		mode:   func(context.Context) domain.OrchestratorMode { return mode },
-		orchestrator: func(_ context.Context, id domain.SessionID) bool {
-			return kinds[string(id)] == domain.KindOrchestrator
+		orchestrator: func(_ context.Context, id domain.SessionID) (bool, error) {
+			return kinds[string(id)] == domain.KindOrchestrator, nil
 		},
 	}
 	r.Use(guard.middleware)
@@ -104,5 +106,47 @@ func TestV2OrchestratorGuardMessageNamesRoutines(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("refusal body %q lacks %q", body, want)
 		}
+	}
+}
+
+type recordSessions map[domain.SessionID]domain.SessionRecord
+
+func (s recordSessions) GetRecord(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	if id == "broken" {
+		return domain.SessionRecord{}, errors.New("database unavailable")
+	}
+	rec, ok := s[id]
+	if !ok {
+		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return rec, nil
+}
+
+func TestOrchestratorSessionCheckFailsClosed(t *testing.T) {
+	check := orchestratorSessionCheck(recordSessions{
+		"orch-1":   {ID: "orch-1", Kind: domain.KindOrchestrator},
+		"worker-1": {ID: "worker-1", Kind: domain.KindWorker},
+	})
+	ctx := context.Background()
+	for id, want := range map[domain.SessionID]bool{"orch-1": true, "worker-1": false, "gone": false} {
+		if got, err := check(ctx, id); err != nil || got != want {
+			t.Errorf("%s: orchestrator = %v, %v; want %v, nil", id, got, err, want)
+		}
+	}
+	if _, err := check(ctx, "broken"); err == nil {
+		t.Error("a failed lookup was treated as not an orchestrator")
+	}
+
+	r := chi.NewRouter()
+	r.Use(caller.Middleware)
+	guard := &v2OrchestratorGuard{routes: r, mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 }, orchestrator: check}
+	r.Use(guard.middleware)
+	r.Get("/api/v1/automations", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/automations", nil)
+	req.Header.Set(caller.Header, "broken")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Error("an automation request went through when the caller could not be read")
 	}
 }
