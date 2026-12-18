@@ -9,13 +9,19 @@ const fixtures = vi.hoisted(() => ({
 	readLibraryPhoto: vi.fn(),
 	back: [] as (() => boolean)[],
 	pan: {} as Record<string, (event: Record<string, number>, success?: boolean) => void>,
-	scroll: {} as { onScroll?: (event: { contentOffset: { y: number } }) => void },
+	detected: [] as unknown[],
 }));
 vi.mock("react-native", async () => {
-	const { createElement } = await import("react");
+	const { createElement, Fragment } = await import("react");
 	type PressableProps = { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); style?: unknown };
+	type ListProps = { data: unknown[]; renderItem(info: { item: unknown; index: number }): ReactNode; keyExtractor(item: unknown): string };
 	return {
 		ActivityIndicator: "ActivityIndicator",
+		FlatList: ({ data, renderItem, keyExtractor, ...props }: ListProps) => createElement(
+			"FlatList",
+			props,
+			data.map((item, index) => createElement(Fragment, { key: keyExtractor(item) }, renderItem({ item, index }))),
+		),
 		BackHandler: {
 			addEventListener: (_name: string, listener: () => boolean) => {
 				fixtures.back.push(listener);
@@ -37,22 +43,12 @@ vi.mock("react-native-reanimated", async () => {
 		if (done) queueMicrotask(() => done(true));
 		return value;
 	};
-	type ListProps = { data: unknown[]; renderItem(info: { item: unknown; index: number }): ReactNode; keyExtractor(item: unknown): string };
 	return {
 		default: {
 			View: ({ children, ...props }: { children?: ReactNode }) => React.createElement("AnimatedView", props, children),
-			FlatList: ({ data, renderItem, keyExtractor, ...props }: ListProps) => React.createElement(
-				"FlatList",
-				props,
-				data.map((item, index) => React.createElement(React.Fragment, { key: keyExtractor(item) }, renderItem({ item, index }))),
-			),
 		},
 		Easing: { bezier: () => (value: number) => value, out: (easing: unknown) => easing, quad: null },
 		interpolateColor: (value: number, _input: number[], output: string[]) => (value < 1 ? output[0] : output[1]),
-		useAnimatedScrollHandler: (handlers: typeof fixtures.scroll) => {
-			fixtures.scroll = handlers;
-			return handlers.onScroll;
-		},
 		useSharedValue: (value: unknown) => React.useRef({ value }).current,
 		useAnimatedStyle: (style: () => unknown) => style(),
 		withDelay: (_ms: number, value: unknown) => value,
@@ -76,7 +72,10 @@ vi.mock("react-native-gesture-handler", () => {
 	};
 	return {
 		Gesture: { Native: () => chain(), Pinch: () => chain(), Pan: () => chain(fixtures.pan), Simultaneous: (...gestures: unknown[]) => gestures },
-		GestureDetector: ({ children }: { children: ReactNode }) => children,
+		GestureDetector: ({ children, gesture }: { children: ReactNode; gesture: unknown }) => {
+			fixtures.detected.push(gesture);
+			return children;
+		},
 	};
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) }));
@@ -115,7 +114,7 @@ beforeEach(() => {
 	fixtures.select.mockClear();
 	fixtures.back = [];
 	fixtures.pan = {};
-	fixtures.scroll = {};
+	fixtures.detected = [];
 	fixtures.recentPhotos.mockReset().mockImplementation(async (after?: string | null) => (after ? { photos: library(3, 6), next: null } : { photos: library(6), next: "asset-5" }));
 	fixtures.readLibraryPhoto.mockReset().mockResolvedValue(read);
 	const error = console.error;
@@ -137,8 +136,6 @@ function byTestId(id: string): ReactTestInstance {
 const shown = () => renderer!.root.findAll((node) => node.props.testID === "photo-panel" && typeof node.type === "string").length > 0;
 const cells = () => renderer!.root.findAll((node) => typeof node.type === "string" && String(node.props.testID).startsWith("photo-panel-photo-"));
 const panelStyle = () => Object.assign({}, ...[byTestId("photo-panel").props.style].flat(2).filter(Boolean));
-const panelMove = () => Object.assign({}, ...(panelStyle().transform as object[]));
-const rerender = () => act(() => { renderer!.update(<AttachPanelHost />); });
 
 /** Opens the panel as pickAttachmentPhotos does, once the first page is in. */
 async function openPanel(base64 = true) {
@@ -265,32 +262,10 @@ describe("PhotoPanel", () => {
 		expect(fixtures.readLibraryPhoto).not.toHaveBeenCalled();
 	});
 
-	it("is dragged down to close from the top of the grid", async () => {
-		const { chosen } = await openPanel();
-		act(() => fixtures.pan.onStart({}));
-		act(() => fixtures.pan.onUpdate({ translationX: 0, translationY: 140 }));
-		rerender();
-		expect(panelMove()).toMatchObject({ translateY: 140 });
-		act(() => fixtures.pan.onEnd({ translationX: 0, translationY: 140, velocityX: 0, velocityY: 0 }));
-		await settled();
-		await expect(chosen).resolves.toBeNull();
-	});
-
-	it("scrolls a scrolled grid back to its top before the panel follows the finger", async () => {
+	it("is never dragged away, so a swipe down the grid only scrolls it", async () => {
 		await openPanel();
-		act(() => fixtures.scroll.onScroll!({ contentOffset: { y: 300 } }));
-		act(() => fixtures.pan.onStart({}));
-		act(() => fixtures.pan.onUpdate({ translationX: 0, translationY: 200 }));
-		rerender();
-		expect(panelMove()).toMatchObject({ translateY: 0 });
-		// The grid reaches its top: the panel follows from there, without a jump.
-		act(() => fixtures.scroll.onScroll!({ contentOffset: { y: 0 } }));
-		act(() => fixtures.pan.onUpdate({ translationX: 0, translationY: 230 }));
-		rerender();
-		expect(panelMove()).toMatchObject({ translateY: 30 });
-		// A fast flick that began as a scroll doesn't throw the panel away.
-		act(() => fixtures.pan.onEnd({ translationX: 0, translationY: 230, velocityX: 0, velocityY: 3000 }));
-		await settled();
+		expect(fixtures.detected).toEqual([]);
+		expect(byTestId("photo-panel-grid").props.bounces).toBeUndefined();
 		expect(shown()).toBe(true);
 	});
 });
