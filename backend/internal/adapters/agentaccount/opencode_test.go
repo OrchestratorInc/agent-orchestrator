@@ -90,8 +90,11 @@ func TestOpencodeLimitsParsing(t *testing.T) {
 	t.Run("a limited window reports 100 percent and a reached scope", func(t *testing.T) {
 		payload := parse(t, `{"data":{"workspace":{"id":"wrk_1","name":"Default"},"go":{"weekly":{"percent":67,"limited":true,"resetsAt":1797206400000},"rolling":{"percent":5}}}}`)
 		limits := payload.Data.limits(now)
-		if !limits.Incomplete {
-			t.Fatalf("Incomplete = false, want true for a limited window: %+v", limits)
+		if limits.Incomplete {
+			t.Fatalf("Incomplete = true, want false for a fully described limited window: %+v", limits)
+		}
+		if limits.AutoResumeResetsAt == nil || !limits.AutoResumeResetsAt.Equal(time.UnixMilli(1797206400000).UTC()) {
+			t.Fatalf("AutoResumeResetsAt = %v, want the weekly reset", limits.AutoResumeResetsAt)
 		}
 		if len(limits.ReachedScopes) != 1 || limits.ReachedScopes[0] != "" {
 			t.Fatalf("ReachedScopes = %v, want one unnamed scope", limits.ReachedScopes)
@@ -116,6 +119,17 @@ func TestOpencodeLimitsParsing(t *testing.T) {
 		}
 		if limits.Windows[0].ResetsAt != nil {
 			t.Fatalf("ResetsAt = %v, want nil without a resetsAt", limits.Windows[0].ResetsAt)
+		}
+	})
+
+	t.Run("a limited window without a future reset stays incomplete", func(t *testing.T) {
+		payload := parse(t, `{"data":{"go":{"weekly":{"percent":67,"limited":true}}}}`)
+		limits := payload.Data.limits(now)
+		if !limits.Incomplete || limits.AutoResumeResetsAt != nil {
+			t.Fatalf("limits = %+v, want Incomplete with no auto-resume deadline", limits)
+		}
+		if len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 100 {
+			t.Fatalf("windows = %+v, want one exhausted window", limits.Windows)
 		}
 	})
 
