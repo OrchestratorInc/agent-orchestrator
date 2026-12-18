@@ -56,9 +56,10 @@ function boxAt(a: PanelBox, b: PanelBox, k: number): PanelBox {
  * The motion the attach panels (the camera, the recent photos) share, as
  * ChatGPT draws them: a rounded panel over the page it was opened from.
  *
- * Opened from the attach menu it grows out of the menu's card, and closing it
- * (a tap outside, Android's back, the panel's own Close) shrinks it back into
- * the composer's plus. It can also be dragged down, or towards a bottom
+ * Opened from the attach menu it grows out of the menu's card. Going back
+ * (the panel's own Back, Android's back) shrinks it into the card again, which
+ * opens where it now belongs; closing it (a tap outside) shrinks it into the
+ * composer's plus. It can also be dragged down, or towards a bottom
  * corner, to close: it follows the finger, shrinking as it goes, and let go
  * far or fast enough it is thrown off; otherwise it springs back. It never
  * moves up. A photo it hands over flies down into its tile in the composer.
@@ -169,13 +170,46 @@ export function useAttachPanel(request: AttachPanelRequest) {
 
 	const close = useCallback(() => void finish(() => request.resolve(null)), [finish, request]);
 
+	/**
+	 * Back to the attach menu, as Codex goes back: the panel shrinks into the
+	 * menu's card, drawn where the card will be now, and the card opens there,
+	 * its rows fading in. With no menu to go back to it closes into the plus.
+	 */
+	const returnToMenu = useCallback(async () => {
+		if (closing.value) return;
+		closing.value = true;
+		const menu = origin ? await origin.backToMenu().catch(() => null) : null;
+		if (!menu) {
+			closing.value = false;
+			close();
+			return;
+		}
+		const reopen = () => {
+			menu.open();
+			request.resolve(null);
+		};
+		const done = () => scheduleOnRN(reopen);
+		if (reduceMotion) {
+			alpha.value = withTiming(0, { duration: REDUCED_FADE_MS }, done);
+			return;
+		}
+		retarget({ ...menu.card, corner: menu.corner });
+		fromColor.value = onCamera.backdrop;
+		toColor.value = menu.color;
+		tint.value = 0;
+		content.value = withTiming(0, { duration: CONTENT_OUT_MS, easing: STANDARD });
+		tint.value = withDelay(CONTENT_OUT_MS / 2, withTiming(1, { duration: TINT_MS, easing: STANDARD }));
+		morph.value = withTiming(1, { duration: PANEL_CLOSE_MS, easing: STANDARD }, done);
+	}, [alpha, close, closing, content, fromColor, morph, origin, reduceMotion, request, retarget, tint, toColor]);
+
+	// Android's back goes back a step, to the menu, as the panel's own Back does.
 	useEffect(() => {
 		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-			close();
+			void returnToMenu();
 			return true;
 		});
 		return () => subscription.remove();
-	}, [close]);
+	}, [returnToMenu]);
 
 	/**
 	 * Freezes the panel on a photo about to be handed over: the controls fade
@@ -417,6 +451,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		onLayout,
 		finish,
 		close,
+		returnToMenu,
 		hold,
 		letGo,
 		land,

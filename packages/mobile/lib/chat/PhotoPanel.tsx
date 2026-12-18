@@ -20,15 +20,15 @@ const DISC_SIZE = touchTarget;
 /**
  * The app's own recent photos, as ChatGPT draws them: the library's newest
  * photos in a grid of three, filling a rounded panel over the page it was
- * opened from, with Close and All Photos along its foot. One tap attaches a
+ * opened from, with Back and All Photos along its foot. One tap attaches a
  * photo with no review step: it fills the panel and flies down into its tile
  * in the composer, where it can be removed. All Photos closes the panel for
  * the system picker, which can pick several at once.
  *
  * It opens and closes as the camera does (see ./useAttachPanel), but it is
  * not dragged away: a swipe down the grid only scrolls it, so reaching the top
- * of the grid never closes the panel by accident. Close, a tap outside and
- * the back gesture close it. iOS only (see ./pickPhotos).
+ * of the grid never closes the panel by accident. Back returns to the attach
+ * menu and a tap outside closes it. iOS only (see ./pickPhotos).
  */
 export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 	const panel = useAttachPanel(request);
@@ -80,7 +80,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 	};
 
 	return (
-		<View style={StyleSheet.absoluteFill} onLayout={panel.onLayout} accessibilityViewIsModal onAccessibilityEscape={close}>
+		<View style={StyleSheet.absoluteFill} onLayout={panel.onLayout} accessibilityViewIsModal onAccessibilityEscape={() => void panel.returnToMenu()}>
 			{/* The page above stays in view; a tap on it closes the panel, as on a sheet. */}
 			<Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} testID="photo-panel-outside" />
 			<Animated.View style={[styles.panel, panel.panelStyle]} testID="photo-panel">
@@ -117,7 +117,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 						</View>
 					) : null}
 					<Animated.View style={[styles.controls, panel.controlsStyle]} pointerEvents="box-none">
-						<Pressable accessibilityRole="button" accessibilityLabel="Close photos" onPress={close} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="photo-panel-close">
+						<Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => void panel.returnToMenu()} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="photo-panel-back">
 							<ControlGlass radius={DISC_SIZE / 2} />
 							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
 						</Pressable>
