@@ -8,6 +8,9 @@ import { useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../h
 import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderHarness as providerHarness, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type AgentAccountProvider } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { apiErrorCode, apiErrorDetails } from "../../lib/api-client";
+import { formatPlanName } from "../../lib/usage-limits";
+
+export { formatPlanName };
 import { baseUrlForHost } from "../../lib/host-clients";
 import { useShellMaybe } from "../../lib/shell-context";
 import { formatRelativeTime } from "../../lib/usage-format";
@@ -612,13 +615,6 @@ export function LimitMeters({ windows, extra }: { windows: readonly LimitWindow[
 			limit: formatMoney(extra.monthlyLimit, extra.currency, i18n.language),
 		})}</p> : null}
 	</div>;
-}
-
-export function formatPlanName(plan: string | null | undefined): string | null {
-	const value = plan?.trim();
-	if (!value) return null;
-	const known: Record<string, string> = { free: "Free", plus: "Plus", pro: "Pro", max: "Max", team: "Team", business: "Business", enterprise: "Enterprise" };
-	return known[value.toLowerCase()] ?? value;
 }
 
 function formatPercentage(value: number, locale?: string): string {
