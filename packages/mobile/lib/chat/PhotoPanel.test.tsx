@@ -194,7 +194,7 @@ describe("PhotoPanel", () => {
 		act(() => { renderer = create(<AttachPanelHost />); });
 		handPanelOrigin(cardOrigin());
 		act(() => { void openPhotoPanel({ base64: true }); });
-		expect(panelStyle()).toMatchObject({ left: CARD.x, top: CARD.y, width: CARD.width, height: CARD.height, borderRadius: 28, backgroundColor: "#27272a" });
+		expect(panelStyle()).toMatchObject({ left: CARD.x, top: CARD.y, width: CARD.width, height: CARD.height, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderBottomLeftRadius: 28, borderBottomRightRadius: 28, backgroundColor: "#27272a" });
 		await settled();
 	});
 

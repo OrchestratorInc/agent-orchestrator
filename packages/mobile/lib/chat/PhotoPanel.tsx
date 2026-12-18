@@ -6,6 +6,7 @@ import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
 import { fontScaleCap, iconSize, onCamera, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import type { AttachPanelRequest } from "./attachPanelStore";
+import { frameCorners } from "./cameraPanelLayout";
 import { ControlGlass } from "./control-glass";
 import { photoGridCell, photoGridRowLayout, PHOTO_GRID_COLUMNS, PHOTO_GRID_GAP } from "./photoGridLayout";
 import { readLibraryPhoto, recentPhotos } from "./photoLibrary";
@@ -84,13 +85,13 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 			{/* The page above stays in view; a tap on it closes the panel, as on a sheet. */}
 			<Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} testID="photo-panel-outside" />
 			<Animated.View style={[styles.panel, panel.panelStyle]} testID="photo-panel">
-				<Animated.View style={[styles.content, { width: frame.width, height: frame.height, borderRadius: frame.corner }, panel.contentStyle]}>
+				<Animated.View style={[styles.content, { width: frame.width, height: frame.height, ...frameCorners(frame) }, panel.contentStyle]}>
 					<FlatList
 						data={photos ?? []}
 						keyExtractor={(photo: LibraryPhoto) => photo.id}
 						numColumns={PHOTO_GRID_COLUMNS}
 						columnWrapperStyle={styles.row}
-						contentContainerStyle={[styles.grid, { paddingBottom: DISC_SIZE + space.xxl * 2 }]}
+						contentContainerStyle={[styles.grid, { paddingBottom: DISC_SIZE + panel.footGap + space.xxl }]}
 						// Asked by row: the list lays out rows of three.
 						getItemLayout={(_data: ArrayLike<LibraryPhoto> | null | undefined, row: number) => photoGridRowLayout(cell, row)}
 						// Drawn over the keyboard, the grid leaves it up: by default a tap in
@@ -120,7 +121,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 							<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.emptyText}>No photos to show</Text>
 						</View>
 					) : null}
-					<Animated.View style={[styles.controls, panel.controlsStyle]} pointerEvents="box-none">
+					<Animated.View style={[styles.controls, { bottom: panel.footGap }, panel.controlsStyle]} pointerEvents="box-none">
 						<Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => void panel.returnToMenu()} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="photo-panel-back">
 							<ControlGlass radius={DISC_SIZE / 2} />
 							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />

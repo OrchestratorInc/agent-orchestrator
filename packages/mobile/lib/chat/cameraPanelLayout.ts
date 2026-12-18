@@ -1,6 +1,6 @@
 import { radius, space } from "../tokens";
 
-/** The gap between the camera panel and the screen's sides and foot. */
+/** The gap between a floating panel (one capped by height, on an iPad) and the screen's sides and foot. */
 export const PANEL_INSET = space.md;
 /** The most of the screen's height the panel takes, so some of the page stays in view above it. */
 export const PANEL_MAX_HEIGHT_SHARE = 0.7;
@@ -11,19 +11,50 @@ export const PANEL_MAX_HEIGHT_SHARE = 0.7;
  */
 const ROUNDED_SCREEN_CORNER = 44;
 
-export type PanelFrame = { width: number; height: number; corner: number };
+export type PanelFrame = {
+	width: number;
+	height: number;
+	/** The top corners, and every corner of a floating panel. */
+	corner: number;
+	/** The foot's corners: square on a flush panel, which the screen's own corners round. */
+	bottomCorner: number;
+	/** Edge to edge along the screen's foot, so nothing under it shows at its sides or below it. */
+	flush: boolean;
+};
 
 /**
- * The camera panel's size: the screen's width less the insets, at the photo's
- * own 3:4, so the preview shows exactly what the photo will hold. On a short
- * or wide screen (an iPad) it is capped by height and centred.
+ * The camera panel's size: on a phone the screen's whole width at the photo's
+ * own 3:4, so the preview shows exactly what the photo will hold, standing on
+ * the screen's foot. Drawn over the keyboard it covers it all. On a short or
+ * wide screen (an iPad) it is capped by height and floats, centred, inside
+ * the insets.
  */
 export function cameraPanelFrame(screen: { width: number; height: number }, roundedScreen: boolean): PanelFrame {
-	const height = Math.min(((screen.width - PANEL_INSET * 2) * 4) / 3, screen.height * PANEL_MAX_HEIGHT_SHARE);
+	const full = (screen.width * 4) / 3;
+	const cap = screen.height * PANEL_MAX_HEIGHT_SHARE;
+	if (full <= cap) {
+		return { width: screen.width, height: Math.round(full), corner: roundedScreen ? ROUNDED_SCREEN_CORNER : radius.xxl, bottomCorner: 0, flush: true };
+	}
+	const height = Math.min(((screen.width - PANEL_INSET * 2) * 4) / 3, cap);
+	const corner = roundedScreen ? ROUNDED_SCREEN_CORNER : radius.xxl;
+	return { width: Math.round((height * 3) / 4), height: Math.round(height), corner, bottomCorner: corner, flush: false };
+}
+
+/**
+ * How far above the panel's foot its controls sit: clear of the home
+ * indicator or the navigation bar on a flush panel, whose foot is the screen's.
+ */
+export function panelFootGap(frame: PanelFrame, bottomInset: number): number {
+	return frame.flush ? Math.max(space.xxl, bottomInset + space.md) : space.xxl;
+}
+
+/** The frame's corners as a style: its top corners and its foot's. */
+export function frameCorners(frame: Pick<PanelFrame, "corner" | "bottomCorner">) {
 	return {
-		width: Math.round((height * 3) / 4),
-		height: Math.round(height),
-		corner: roundedScreen ? ROUNDED_SCREEN_CORNER : radius.xxl,
+		borderTopLeftRadius: frame.corner,
+		borderTopRightRadius: frame.corner,
+		borderBottomLeftRadius: frame.bottomCorner,
+		borderBottomRightRadius: frame.bottomCorner,
 	};
 }
 
@@ -47,22 +78,27 @@ export function pinchedZoom(platform: "ios" | "android", start: number, scale: n
 const IOS_ZOOM_RANGE = 100;
 const ANDROID_MAX_RATIO = 8;
 
-/** A box on screen with its corner radius: what the panel animates between. */
-export type PanelBox = { x: number; y: number; width: number; height: number; corner: number };
+/**
+ * A box on screen with its corner radius: what the panel animates between.
+ * `bottomCorner`, when given, rounds its foot differently (a flush panel's).
+ */
+export type PanelBox = { x: number; y: number; width: number; height: number; corner: number; bottomCorner?: number };
 
 /**
- * Where the panel rests in the overlay: centred, PANEL_INSET above the foot.
- * Square-cornered screens (Android phones, older iPhones) also clear the home
- * indicator or navigation bar; a rounded screen's corner already holds it.
+ * Where the panel rests in the overlay. A flush panel stands on the screen's
+ * foot. A floating one is centred PANEL_INSET above it; on a square-cornered
+ * screen it also clears the home indicator or navigation bar, which a rounded
+ * screen's corner already holds.
  */
 export function cameraPanelRest(frame: PanelFrame, area: { width: number; height: number }, bottomInset: number): PanelBox {
-	const bottom = PANEL_INSET + (frame.corner === radius.xxl ? bottomInset : 0);
+	const bottom = frame.flush ? 0 : PANEL_INSET + (frame.corner === radius.xxl ? bottomInset : 0);
 	return {
 		x: (area.width - frame.width) / 2,
 		y: area.height - bottom - frame.height,
 		width: frame.width,
 		height: frame.height,
 		corner: frame.corner,
+		bottomCorner: frame.bottomCorner,
 	};
 }
 
