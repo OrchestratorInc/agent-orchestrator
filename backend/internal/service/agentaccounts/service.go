@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -309,9 +310,7 @@ func (s *Service) pollLimits(ctx context.Context) error {
 			if active || reset || !r.hasWindows() || prev.identity != r.identity {
 				return
 			}
-			before, after := *prev.limits, *r.limits
-			before.FetchedAt = after.FetchedAt
-			if reflect.DeepEqual(before, after) {
+			if reflect.DeepEqual(withoutTimes(*prev.limits), withoutTimes(*r.limits)) {
 				s.mu.Lock()
 				r.backgroundInterval = min(2*interval, 30*time.Minute)
 				s.mu.Unlock()
@@ -320,6 +319,16 @@ func (s *Service) pollLimits(ctx context.Context) error {
 	}
 	wg.Wait()
 	return nil
+}
+
+// withoutTimes drops the times that move between reads of an unused account.
+func withoutTimes(l domain.AgentAccountLimits) domain.AgentAccountLimits {
+	l.FetchedAt, l.AutoResumeResetsAt = time.Time{}, nil
+	l.Windows = slices.Clone(l.Windows)
+	for i := range l.Windows {
+		l.Windows[i].ResetsAt = nil
+	}
+	return l
 }
 
 func (r *reading) hasWindows() bool {

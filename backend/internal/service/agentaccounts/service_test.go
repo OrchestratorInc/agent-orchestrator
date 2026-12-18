@@ -2481,6 +2481,13 @@ func TestBackgroundReadsBackOffWhileAnAccountIsIdle(t *testing.T) {
 	if len(reads) != 50 || !slices.Equal(reads[:len(want)], want) {
 		t.Fatalf("idle day: %d reads, starting %v", len(reads), reads[:min(len(reads), len(want))])
 	}
+	if reads := pollForADay(t, nil, func(elapsed time.Duration) domain.AgentAccountLimitWindow {
+		// Providers report one window's reset a few hundred milliseconds apart.
+		reset := time.Date(2026, 12, 25, 0, 0, 0, int(elapsed.Minutes())%7*100_000_000, time.UTC)
+		return domain.AgentAccountLimitWindow{ID: "7d", UsedPercent: 10, ResetsAt: &reset}
+	}); len(reads) != 50 {
+		t.Fatalf("idle day with a moving reset time: %d reads, want 50", len(reads))
+	}
 	if reads := pollForADay(t, map[domain.SessionID]string{"s1": "device-claude"}, idle); len(reads) != 288 {
 		t.Fatalf("day with a running session: %d reads, want 288", len(reads))
 	}
