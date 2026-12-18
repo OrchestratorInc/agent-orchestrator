@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
+	/** The field the keyboard is up for as a panel opens, if any. */
+	field: null as { focus: ReturnType<typeof vi.fn> } | null,
 	platform: { OS: "ios" as "ios" | "android" },
 	insets: { top: 59, bottom: 34, left: 0, right: 0 },
 	dismissKeyboard: vi.fn(),
@@ -25,6 +27,7 @@ vi.mock("react-native", async () => {
 			},
 		},
 		Keyboard: { dismiss: fixtures.dismissKeyboard },
+		TextInput: { State: { currentlyFocusedInput: () => fixtures.field } },
 		Platform: fixtures.platform,
 		Pressable: ({ children, style: _style, ...props }: PressableProps) => createElement("Pressable", props, typeof children === "function" ? children({ pressed: false }) : children),
 		StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: { position: "absolute" } },
@@ -108,6 +111,7 @@ beforeEach(() => {
 	fixtures.tap.mockClear();
 	fixtures.select.mockClear();
 	fixtures.back = [];
+	fixtures.field = null;
 	fixtures.pan = {};
 	fixtures.takePictureAsync.mockReset().mockResolvedValue({ uri: "file:///shot.jpg", width: 3024, height: 4032, base64: "aGVsbG8=" });
 	fixtures.getAvailableLensesAsync.mockReset().mockResolvedValue([
@@ -338,6 +342,19 @@ describe("AttachPanelHost with the camera", () => {
 			await expect(taken).resolves.toBeNull();
 			fixtures.select.mockClear();
 		}
+	});
+
+	it("brings the keyboard back for its field when dragged away", async () => {
+		const focus = vi.fn();
+		fixtures.field = { focus };
+		mountHost();
+		const { taken } = await openPanel();
+		expect(fixtures.dismissKeyboard).toHaveBeenCalled();
+		act(() => fixtures.pan.onUpdate({ translationX: 0, translationY: 140 }));
+		act(() => fixtures.pan.onEnd({ translationX: 0, translationY: 140, velocityX: 0, velocityY: 0 }));
+		await settled();
+		await expect(taken).resolves.toBeNull();
+		expect(focus).toHaveBeenCalledOnce();
 	});
 
 	it("never moves up or across, and stays open when dragged that way", async () => {

@@ -230,6 +230,23 @@ describe("ChatAttachmentMenu", () => {
 		expect(rowLabels()).toEqual(["Camera", "Photos", "Files"]);
 	});
 
+	it("goes back to where the plus was when it opened, for a panel bringing the keyboard back", async () => {
+		pickers.onTakePhoto.mockImplementation(() => beginPanelAsk());
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		const opened = cardStyle();
+		act(() => find("attach-card-camera").props.onPress());
+		act(() => { void openCameraPanel({ base64: true }); });
+		await settled();
+		const origin = currentAttachPanel()!.origin!;
+		// The keyboard went down for the panel: the plus is lower now.
+		fixtures.rects["chat-attachment-menu"] = { ...PLUS_TARGET, y: PLUS_TARGET.y + 300 };
+		fixtures.rects["chat-attachment-disc"] = { ...PLUS_DISC, y: PLUS_DISC.y + 300 };
+		await expect(origin.measureButton(true)).resolves.toEqual(PLUS_DISC);
+		const menuReturn = await origin.backToMenu(true);
+		expect(menuReturn!.card).toEqual({ x: opened.left, y: opened.top, width: opened.width, height: opened.height });
+	});
+
 	it("has nothing to go back to once attachments turn off", async () => {
 		pickers.onTakePhoto.mockImplementation(() => beginPanelAsk());
 		act(() => { renderer = create(menu()); });

@@ -76,7 +76,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 		}
 	};
 	const browse = () => {
-		if (!closing.value) void finish(() => request.browse());
+		if (!closing.value) void finish(() => request.browse(), { keyboard: false });
 	};
 
 	return (
