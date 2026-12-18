@@ -4668,6 +4668,12 @@ html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message {
 	border-radius: 16px;
 }
 
+/* The bubbles' padding is tight (a one-line bubble is 33px tall), so the
+   corners are 12px: any rounder and a line of text reads as a capsule. */
+[data-bubble-turn] :is(.chat-reply-bubble, .cursor-chat-human-message) {
+	border-radius: 12px;
+}
+
 /* The bot's bubbles, within one reply (marked on the bubble) and from one reply
    to the next (a reply that ends on a bubble, then one that starts on one). */
 .chat-reply-bubble[data-bubble-join-above],
