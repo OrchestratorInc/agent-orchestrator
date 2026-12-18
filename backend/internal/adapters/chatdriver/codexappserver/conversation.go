@@ -27,7 +27,7 @@ import (
 
 // eventBuffer bounds the normalized event stream. Deltas are dropped when a
 // consumer falls this far behind; lifecycle events are not.
-const eventBuffer = 4096
+const eventBuffer = 512
 
 // approvalWait bounds how long the provider is left blocked on an unanswered
 // approval. Codex holds its turn until the client replies, so an approval nobody

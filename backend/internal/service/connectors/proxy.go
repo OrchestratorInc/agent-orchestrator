@@ -62,6 +62,8 @@ type SessionConnector struct {
 	Enabled   bool
 	Calls     int
 	LastTool  string
+	// Origin is the scheme and host of a server URL connector.
+	Origin string
 }
 
 type sessionUse struct {
@@ -167,10 +169,19 @@ func (s *Service) SessionConnectors(_ context.Context, sessionID string) ([]Sess
 		rec := s.records[i]
 		out = append(out, SessionConnector{
 			Key: key, Name: rec.Name, Transport: rec.Transport, Auth: rec.Auth, Status: rec.Status, Enabled: rec.Enabled,
-			Calls: use.calls[key], LastTool: use.last[key],
+			Calls: use.calls[key], LastTool: use.last[key], Origin: urlOrigin(rec.URL),
 		})
 	}
 	return out, nil
+}
+
+// urlOrigin leaves out a URL's path and query, which can hold keys.
+func urlOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // ServeProxy passes one request of a session to a connector's server and adds the connector's sign-in.

@@ -6,7 +6,7 @@ import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/componen
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -20,6 +20,7 @@ import { labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { refreshAfterCreate } from "../lib/created-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
@@ -362,7 +363,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
 		}
 		// A Cloud task is already on the board (the launch refreshed the Cloud list).
-		if (!taskRef.current.isCloudProject) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
+		if (!taskRef.current.isCloudProject) await refreshAfterCreate(queryClient, sessionId, target.hostId);
 		// A Cloud standalone agent opens in the project the control plane made for it.
 		const sessionProjectId = target.projectId === CLOUD_STANDALONE_WORKSPACE_ID ? standaloneAgentProjectId(sessionId) : target.projectId;
 		// After the composer settles this send, so its draft never outlives the page.
