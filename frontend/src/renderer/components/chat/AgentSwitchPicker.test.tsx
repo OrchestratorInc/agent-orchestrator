@@ -469,6 +469,44 @@ describe("AgentModelPicker", () => {
 		]);
 	});
 
+	it("keeps the group heading when grouped models follow ungrouped models", async () => {
+		const user = userEvent.setup();
+		open(undefined, false, "kimi", {
+			models: [
+				{ id: "kimi-native", label: "Kimi Native" },
+				{ id: "moonshot/k2", label: "K2", group: "Moonshot" },
+			],
+			modelId: undefined,
+			modelLabel: "Kimi",
+		});
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const menu = screen.getAllByRole("menu")[0];
+		const order = [...menu.querySelectorAll("*")]
+			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && node.textContent === "Moonshot"))
+			.map((node) => node.textContent?.trim());
+		expect(order).toEqual(["Kimi Native", "Moonshot", "K2"]);
+	});
+
+	it("shows group headings from the full browse list even when the initial window holds one group", async () => {
+		const user = userEvent.setup();
+		open(undefined, false, "agy", {
+			models: [
+				...Array.from({ length: 100 }, (_, index) => ({
+					id: `gemini-model-${index}`,
+					label: `Gemini Model ${index}`,
+				})),
+				{ id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+			],
+			modelId: undefined,
+			modelLabel: "AGY",
+			efforts: [{ value: "high", label: "High" }],
+			effort: "high",
+		});
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const menu = screen.getAllByRole("menu")[0];
+		expect(within(menu).getByText("Google")).toBeInTheDocument();
+	});
+
 	it("holds another agent as pending when its logo is picked, keeping the menu open", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open();
