@@ -52,6 +52,8 @@ import {
 	Info,
 	Loader2,
 	MoreVertical,
+	VolumeOff,
+	VolumeOn,
 } from "@/components/app-icons";
 import { InfoRow, InfoRowLabelButton, InfoRowLink } from "./InspectorInfoRow";
 import { InspectorPolicyRow } from "./InspectorPolicyRow";
@@ -117,11 +119,13 @@ import {
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
 import { getAgentActivityView, getSessionTimelinePillView } from "../lib/session-presentation";
-import { BrowserPanelView, type BrowserAnnotationQueueModel } from "./BrowserPanel";
+import { BrowserPanelView, BrowserTabIcon, type BrowserAnnotationQueueModel } from "./BrowserPanel";
+import { browserTabLabel } from "../lib/browser-tab-label";
+import { terminalTabActionClassName } from "./TerminalTabFrame";
 import type { BrowserViewModel } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
-import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { isBrowserInspectorView, mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
 import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
@@ -441,6 +445,10 @@ export const SessionInspector = memo(function SessionInspector({
 	const setView = useCallback((next: InspectorView) => {
 		// Asked for here, a panel docked in the center pane comes back.
 		if (uiSessionId && dockedKey.split("\n").includes(next)) closePRTab(uiSessionId, panelTabId(next));
+		const nextBrowserTabId = browserTabIdFromView(next);
+		if (nextBrowserTabId && nextBrowserTabId !== PENDING_BROWSER_TAB_ID && browserView && browserView.activeTabId !== nextBrowserTabId) {
+			void browserView.selectTab(nextBrowserTabId);
+		}
 		setTabMenuOpen(false);
 		setInternalView(next);
 		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
@@ -448,7 +456,7 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabMenuOpen, uiSessionId]);
+	}, [artifactRequest, browserView, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabMenuOpen, uiSessionId]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
@@ -539,7 +547,47 @@ export const SessionInspector = memo(function SessionInspector({
 	const launcherPRView = launcherPR
 		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
 		: undefined;
-	const resolvedRequestedView: InspectorView = requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
+	const modularBrowserTabs = modularSidebar && browserView !== undefined;
+	const browserTabsRef = useRef<BrowserViewModel["tabs"]>(browserView?.tabs ?? NO_BROWSER_TABS);
+	browserTabsRef.current = browserView?.tabs ?? NO_BROWSER_TABS;
+	const [optimisticBrowserTab, setOptimisticBrowserTab] = useState<{ key: string; prevIds: Set<string> } | null>(null);
+	const optimisticForSession = modularBrowserTabs && optimisticBrowserTab !== null && optimisticBrowserTab.key === uiKey
+		? optimisticBrowserTab
+		: null;
+	const createdRealBrowserTab = optimisticForSession
+		? browserView.tabs.find((tab) => !optimisticForSession.prevIds.has(tab.id))
+		: undefined;
+	const hasOptimisticBrowserTab = optimisticForSession !== null && createdRealBrowserTab === undefined;
+	const liveBrowserTabs = (() => {
+		if (!modularBrowserTabs) return NO_BROWSER_TABS;
+		if (!hasOptimisticBrowserTab) return browserView.tabs;
+		return [...browserView.tabs, { id: PENDING_BROWSER_TAB_ID, title: "", url: "", active: true }];
+	})();
+	const liveBrowserTabById = new Map(liveBrowserTabs.map((tab) => [tab.id, tab]));
+	const realActiveBrowserTabId = browserView?.activeTabId || browserView?.tabs[0]?.id;
+	const activeBrowserTabId = hasOptimisticBrowserTab
+		? PENDING_BROWSER_TAB_ID
+		: (createdRealBrowserTab?.id ?? realActiveBrowserTabId);
+	const [browserFocusUrlRequest, setBrowserFocusUrlRequest] = useState(0);
+	const pendingNewBrowserTabRef = useRef(false);
+	const resolvedRequestedView: InspectorView = (() => {
+		if (requestedView === "pr" && launcherPRView) return launcherPRView;
+		if (modularBrowserTabs) {
+			if (requestedView === "browser") {
+				return activeBrowserTabId ? browserTabView(activeBrowserTabId) : "browser";
+			}
+			const tabId = browserTabIdFromView(requestedView);
+			if (tabId === PENDING_BROWSER_TAB_ID && createdRealBrowserTab) {
+				return browserTabView(createdRealBrowserTab.id);
+			}
+			if (tabId !== undefined && !liveBrowserTabById.has(tabId)) {
+				return activeBrowserTabId ? browserTabView(activeBrowserTabId) : requestedView;
+			}
+			return requestedView;
+		}
+		if (browserTabIdFromView(requestedView) !== undefined) return "browser";
+		return requestedView;
+	})();
 	// A PR asked for from another session can land before its PR list loads:
 	// show Summary through that gap but keep the PR view, so it opens once listed.
 	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;
@@ -577,9 +625,14 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "canvas" || canvasShown)
 			// Background tasks shows once the chat has run one.
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
-	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
-		? sidebarPRFor(target) !== undefined
-		: target !== "pr" && (target !== "pullRequests" || modularSidebar) && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
+	const viewAvailable = (target: InspectorView) => {
+		if (prSidebarUrl(target) !== undefined) return sidebarPRFor(target) !== undefined;
+		const browserTabId = browserTabIdFromView(target);
+		if (browserTabId !== undefined) {
+			return modularBrowserTabs && liveBrowserTabById.has(browserTabId) && availableViewDefs.some((entry) => entry.id === "browser");
+		}
+		return target !== "pr" && (target !== "pullRequests" || modularSidebar) && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
+	};
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
 	const activePR = sidebarPRFor(view);
 	// Canvas on screen has been seen, however it got there. The tab is only
@@ -618,16 +671,107 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(view);
 	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
-	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
-		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)));
+	const rawOpenTabIds = normalizeInspectorOpenTabs(storedTabIds, view);
+	const hasBrowserInStrip = rawOpenTabIds.some((id) => isBrowserInspectorView(id)) || isBrowserInspectorView(view);
+	const openTabIds: InspectorView[] = (() => {
+		if (!modularBrowserTabs || !hasBrowserInStrip || liveBrowserTabs.length === 0) {
+			return rawOpenTabIds.filter((id) => (
+				prSidebarUrl(id) !== undefined
+					? sidebarPRFor(id) !== undefined
+					: browserTabIdFromView(id) !== undefined
+						? false
+						: id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)
+			));
+		}
+		const liveIds = new Set(liveBrowserTabs.map((tab) => browserTabView(tab.id)));
+		const result: InspectorView[] = [];
+		const seen = new Set<InspectorView>();
+		let lastBrowserIndex = -1;
+		const pushUnique = (id: InspectorView) => {
+			if (seen.has(id)) return;
+			seen.add(id);
+			result.push(id);
+			if (browserTabIdFromView(id) !== undefined) lastBrowserIndex = result.length - 1;
+		};
+		for (const id of rawOpenTabIds) {
+			if (id === "browser") {
+				for (const tab of liveBrowserTabs) pushUnique(browserTabView(tab.id));
+				continue;
+			}
+			if (id === browserTabView(PENDING_BROWSER_TAB_ID) && createdRealBrowserTab) {
+				pushUnique(browserTabView(createdRealBrowserTab.id));
+				continue;
+			}
+			if (browserTabIdFromView(id) !== undefined) {
+				if (liveIds.has(id)) pushUnique(id);
+				continue;
+			}
+			if (prSidebarUrl(id) !== undefined) {
+				if (sidebarPRFor(id) !== undefined) pushUnique(id);
+				continue;
+			}
+			if (id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)) {
+				pushUnique(id);
+			}
+		}
+		const missing = liveBrowserTabs.map((tab) => browserTabView(tab.id)).filter((id) => !seen.has(id));
+		if (missing.length > 0) {
+			if (lastBrowserIndex >= 0) result.splice(lastBrowserIndex + 1, 0, ...missing);
+			else result.push(...missing);
+		}
+		return result;
+	})();
 	const openTabSet = new Set(openTabIds);
+	const lastBrowserActiveTabRef = useRef<{ key: string; tabId: string }>({ key: uiKey, tabId: realActiveBrowserTabId ?? "" });
+	useEffect(() => {
+		if (!modularBrowserTabs) {
+			lastBrowserActiveTabRef.current = { key: uiKey, tabId: realActiveBrowserTabId ?? "" };
+			return;
+		}
+		const prev = lastBrowserActiveTabRef.current;
+		const nextTabId = realActiveBrowserTabId ?? "";
+		lastBrowserActiveTabRef.current = { key: uiKey, tabId: nextTabId };
+		if (prev.key !== uiKey) {
+			setOptimisticBrowserTab(null);
+			pendingNewBrowserTabRef.current = false;
+			return;
+		}
+		if (createdRealBrowserTab) {
+			setOptimisticBrowserTab(null);
+			pendingNewBrowserTabRef.current = false;
+			if (requestedView === browserTabView(PENDING_BROWSER_TAB_ID) || requestedView === "browser") {
+				setView(browserTabView(createdRealBrowserTab.id));
+			}
+			return;
+		}
+		if (hasOptimisticBrowserTab) return;
+		if (!nextTabId || nextTabId === prev.tabId) return;
+		if (pendingNewBrowserTabRef.current) {
+			pendingNewBrowserTabRef.current = false;
+			setView(browserTabView(nextTabId));
+			setBrowserFocusUrlRequest((count) => count + 1);
+			return;
+		}
+		if (isBrowserInspectorView(view)) {
+			setView(browserTabView(nextTabId));
+		}
+	}, [createdRealBrowserTab, hasOptimisticBrowserTab, modularBrowserTabs, realActiveBrowserTabId, requestedView, setView, uiKey, view]);
 	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
 	const closedTabsRef = useRef<InspectorView[]>([]);
 	const handleCloseTab = useCallback((target: InspectorView) => {
 		const index = openTabIds.indexOf(target);
 		if (index === -1) return;
+		const closingBrowserTabId = browserTabIdFromView(target);
+		if (closingBrowserTabId === PENDING_BROWSER_TAB_ID) {
+			setOptimisticBrowserTab(null);
+			pendingNewBrowserTabRef.current = false;
+		} else if (closingBrowserTabId && browserView) {
+			void browserView.closeTab(closingBrowserTabId);
+		}
 		const nextTabIds = openTabIds.filter((id) => id !== target);
-		closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
+		if (!closingBrowserTabId) {
+			closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
+		}
 		// Every tab can close, Summary too. Closing the last one closes the
 		// sidebar, which opens on Summary next time.
 		if (nextTabIds.length === 0) {
@@ -635,6 +779,7 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView("summary");
 			if (uiSessionId) {
 				closeInspectorTab(uiSessionId, target);
+				if (closingBrowserTabId) closeInspectorTab(uiSessionId, "browser");
 				// Summary is kept as a tab, so the next panel opened joins it.
 				openInspectorTab(uiSessionId, "summary");
 				useUiStore.getState().setInspectorOpen(uiSessionId, false);
@@ -645,13 +790,22 @@ export const SessionInspector = memo(function SessionInspector({
 		const nextView = target === view
 			? (nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)] ?? "summary")
 			: view;
+		const nextBrowserTabId = target === view ? browserTabIdFromView(nextView) : undefined;
+		if (nextBrowserTabId && nextBrowserTabId !== PENDING_BROWSER_TAB_ID && browserView) {
+			void browserView.selectTab(nextBrowserTabId);
+		}
 		setInternalOpenTabs(nextTabIds);
-		if (uiSessionId) closeInspectorTab(uiSessionId, target);
+		if (uiSessionId) {
+			closeInspectorTab(uiSessionId, target);
+			if (closingBrowserTabId && !nextTabIds.some((id) => isBrowserInspectorView(id))) {
+				closeInspectorTab(uiSessionId, "browser");
+			}
+		}
 		if (target === view) {
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [closeInspectorTab, onViewChange, openInspectorTab, openTabIds, uiSessionId, view]);
+	}, [browserView, closeInspectorTab, onViewChange, openInspectorTab, openTabIds, uiSessionId, view]);
 	// A tab dragged to the center pane closes here the same way a click on its
 	// close button does: the neighbour comes forward, or the sidebar closes.
 	const closeTabRef = useRef(handleCloseTab);
@@ -663,7 +817,15 @@ export const SessionInspector = memo(function SessionInspector({
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
-	}, [reorderInspectorTabs, uiSessionId]);
+		if (modularBrowserTabs && browserView) {
+			const orderedBrowserIds = orderedVisible
+				.map((id) => browserTabIdFromView(id))
+				.filter((id): id is string => id !== undefined && id !== PENDING_BROWSER_TAB_ID);
+			if (orderedBrowserIds.length > 1) {
+				browserView.reorderTabs(orderedBrowserIds);
+			}
+		}
+	}, [browserView, modularBrowserTabs, reorderInspectorTabs, uiSessionId]);
 	// A tab pulled out of the strip follows the pointer as the same ghost a
 	// center tab does, and can land in the center pane.
 	const startSidebarTabDrag = useCallback<InspectorTabDragStart>((event, id, element, settle) => {
@@ -706,10 +868,48 @@ export const SessionInspector = memo(function SessionInspector({
 			statusDotClassName: status.dotClassName,
 		};
 	};
+	const buildBrowserTab = (id: InspectorView, tab: BrowserViewModel["tabs"][number]): InspectorTab => {
+		const label = browserTabLabel(tab.title, tab.url);
+		const muted = tab.muted === true;
+		const showMute = tab.remote === undefined && (muted || tab.audible === true);
+		const muteLabel = muted ? t("browser.unmuteTab") : t("browser.muteTab");
+		return {
+			badge: browserUnseen && tab.id === activeBrowserTabId,
+			closable: true,
+			displayLabel: label.title,
+			icon: <BrowserTabIcon favicon={tab.favicon} />,
+			id,
+			label: label.title,
+			trailingAction: showMute ? (
+				<Pressable
+					aria-label={muteLabel}
+					aria-pressed={muted}
+					className={terminalTabActionClassName}
+					onClick={(event) => {
+						event.stopPropagation();
+						void browserView?.muteTab(tab.id, !muted);
+					}}
+					onDoubleClick={(event) => event.stopPropagation()}
+					type="button"
+				>
+					{muted ? (
+						<VolumeOff aria-hidden="true" className="size-icon-sm" />
+					) : (
+						<VolumeOn aria-hidden="true" className="size-icon-sm" />
+					)}
+				</Pressable>
+			) : undefined,
+		};
+	};
 	const tabs: InspectorTab[] = modularSidebar
 		? openTabIds.flatMap((id) => {
 			const pr = sidebarPRFor(id);
 			if (pr) return [buildPRTab(id, pr)];
+			const browserTabId = browserTabIdFromView(id);
+			if (browserTabId !== undefined) {
+				const browserTab = liveBrowserTabById.get(browserTabId);
+				return browserTab ? [buildBrowserTab(id, browserTab)] : [];
+			}
 			const entry = availableById.get(id as InspectorPanel);
 			return entry ? [buildTab(entry)] : [];
 		})
@@ -729,7 +929,14 @@ export const SessionInspector = memo(function SessionInspector({
 		close: () => handleCloseTab(view),
 		reopen: () => {
 			const id = closedTabsRef.current.pop();
-			if (id) setView(id);
+			if (id) {
+				setView(id);
+				return;
+			}
+			if (modularBrowserTabs && browserView && browserView.closedTabs.length > 0) {
+				pendingNewBrowserTabRef.current = true;
+				void browserView.reopenClosedTab();
+			}
 		},
 	};
 	useEffect(() => {
@@ -801,17 +1008,49 @@ export const SessionInspector = memo(function SessionInspector({
 							: undefined,
 			icon: iconOf(entry),
 			id: entry.id,
-			isOpen: entry.id === "pr" ? launcherPROpen : openTabSet.has(entry.id),
+			isOpen: entry.id === "pr"
+				? launcherPROpen
+				: entry.id === "browser"
+					? openTabIds.some((id) => isBrowserInspectorView(id))
+					: openTabSet.has(entry.id),
 			label: labelOf(entry),
 			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
 		}));
 	// Opens the panel's tab, or goes to it when it is already open.
 	const openLauncherTab = (next: InspectorView) => {
+		if (next === "browser" && modularBrowserTabs && browserView) {
+			setTabMenuOpen(false);
+			const hasOpenBrowserTab = openTabIds.some((id) => isBrowserInspectorView(id));
+			if (hasOpenBrowserTab || browserView.tabs.length === 0) {
+				const prevIds = new Set(browserView.tabs.map((tab) => tab.id));
+				pendingNewBrowserTabRef.current = true;
+				setOptimisticBrowserTab({ key: uiKey, prevIds });
+				setView(browserTabView(PENDING_BROWSER_TAB_ID));
+				void browserView.openTab().then(
+					() => {
+						queueMicrotask(() => {
+							if (browserTabsRef.current.some((tab) => !prevIds.has(tab.id))) return;
+							setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? null : cur));
+							pendingNewBrowserTabRef.current = false;
+							if (uiSessionId) closeInspectorTab(uiSessionId, browserTabView(PENDING_BROWSER_TAB_ID));
+							if (!hasOpenBrowserTab) setView("browser");
+						});
+					},
+					() => {
+						setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? null : cur));
+						pendingNewBrowserTabRef.current = false;
+					},
+				);
+				return;
+			}
+			setView(realActiveBrowserTabId ? browserTabView(realActiveBrowserTabId) : "browser");
+			return;
+		}
 		setView(next === "pr" && launcherPRView ? launcherPRView : next);
 	};
 	const classicHeaderActions = (
 		<>
-			{view === "browser" && !browserPoppedOut ? (
+			{isBrowserInspectorView(view) && !browserPoppedOut ? (
 				<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
 			) : view === "files" && filesView ? (
 				<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
@@ -821,7 +1060,7 @@ export const SessionInspector = memo(function SessionInspector({
 			</div>
 		</>
 	);
-	const toolbar = view === "browser" && !browserPoppedOut ? (
+	const toolbar = isBrowserInspectorView(view) && !browserPoppedOut ? (
 		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
 	) : view === "files" && filesView ? (
 		<>
@@ -899,8 +1138,11 @@ export const SessionInspector = memo(function SessionInspector({
 							browserPoppedOut={browserPoppedOut}
 							browserAnnotationQueue={browserAnnotationQueue}
 							browserView={browserView}
-							isActive={isInspectorVisible && !browserPoppedOut}
+							externalTabs={modularSidebar}
+							focusUrlRequest={browserFocusUrlRequest}
+							isActive={isInspectorVisible && !browserPoppedOut && !(hasOptimisticBrowserTab && browserTabIdFromView(view) === PENDING_BROWSER_TAB_ID)}
 							onTogglePopOut={onToggleBrowserPopOut}
+							pendingNewTab={hasOptimisticBrowserTab && browserTabIdFromView(view) === PENDING_BROWSER_TAB_ID}
 							session={session}
 							topbarHost={browserTopbarHost}
 						/>
@@ -1001,6 +1243,12 @@ export const SessionInspector = memo(function SessionInspector({
 
 const NO_DOCKED_VIEWS: string[] = [];
 const NO_CANVAS_FRAMES: CanvasFrame[] = [];
+const NO_BROWSER_TABS: BrowserViewModel["tabs"] = [];
+const BROWSER_TAB_PREFIX = "browser:";
+const PENDING_BROWSER_TAB_ID = "__pending__";
+const browserTabView = (tabId: string): InspectorView => `${BROWSER_TAB_PREFIX}${tabId}`;
+const browserTabIdFromView = (view: InspectorView | undefined | null): string | undefined =>
+	view?.startsWith(BROWSER_TAB_PREFIX) ? view.slice(BROWSER_TAB_PREFIX.length) : undefined;
 
 function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 	if (!session) return true;
@@ -3739,6 +3987,9 @@ function BrowserView({
 	onTogglePopOut,
 	browserView,
 	topbarHost,
+	externalTabs = false,
+	focusUrlRequest = 0,
+	pendingNewTab = false,
 }: {
 	session: WorkspaceSession;
 	isActive: boolean;
@@ -3747,6 +3998,9 @@ function BrowserView({
 	onTogglePopOut?: (next: boolean) => void;
 	browserView?: BrowserViewModel;
 	topbarHost?: HTMLElement | null;
+	externalTabs?: boolean;
+	focusUrlRequest?: number;
+	pendingNewTab?: boolean;
 }) {
 	// While maximized, the browser is a full-window overlay that covers the rail,
 	// so the inspector's Browser tab has nothing to show (and must not mount a
@@ -3777,7 +4031,10 @@ function BrowserView({
 			active={isActive}
 			annotationQueue={browserAnnotationQueue}
 			browserView={browserView}
+			externalTabs={externalTabs}
+			focusUrlRequest={focusUrlRequest}
 			onTogglePopOut={onTogglePopOut ? togglePopOut : undefined}
+			pendingNewTab={pendingNewTab}
 			poppedOut={false}
 			session={session}
 			topbarHost={topbarHost}

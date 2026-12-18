@@ -5762,6 +5762,19 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	min-width: 0;
 }
 
+.session-inspector__toolbar--browser .browser-panel__unified-toolbar {
+	width: 100%;
+}
+
+.session-inspector__toolbar--browser .browser-panel__address-bar {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.session-inspector__toolbar--browser .browser-panel__url-wrap {
+	max-width: none;
+}
+
 /* In browser mode, center the address field in the space between the tabs and
    the pinned actions. Intrinsic side tracks follow the tab count, so the field
    stays centered in that gap as Files or Artifacts tabs appear. */
