@@ -1,6 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
+import { ApiError } from "../api";
 import { shouldPoll } from "../appStatePoll";
 import { userFacingError } from "../connectionError";
 import type { WorkspaceManifest } from "./api";
@@ -26,6 +27,9 @@ export function rememberManifest(backend: Pick<FilesBackend, "key">, sessionId: 
 /** How often an open Files screen asks whether the agent changed anything. */
 export const WORKSPACE_POLL_MS = 5_000;
 
+/** Polls to wait after 0, 1, 2 and 3 or more 404s in a row (a missing worktree): 5 s, 5 s, 15 s, 30 s. */
+const POLLS_PER_READ = [1, 1, 3, 6];
+
 export type ManifestState = {
 	manifest: WorkspaceManifest | null;
 	loading: boolean;
@@ -50,6 +54,7 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 	// applied must not put older files on screen or in the sheet's cache.
 	const issued = useRef(0);
 	const applied = useRef(0);
+	const missing = useRef(0);
 
 	const load = useCallback(async () => {
 		if (!backend || !enabled) return;
@@ -58,20 +63,27 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 			const next = await backend.manifest(sessionId);
 			if (ticket < applied.current || current.current.backend !== backend || current.current.sessionId !== sessionId) return;
 			applied.current = ticket;
+			missing.current = 0;
 			rememberManifest(backend, sessionId, next);
 			setManifest((previous) => previous && previous.workspaceVersion && previous.workspaceVersion === next.workspaceVersion ? previous : next);
 			setError(undefined);
 		} catch (cause) {
-			if (ticket >= applied.current && current.current.backend === backend && current.current.sessionId === sessionId) setError(userFacingError(cause, "Couldn't load this session's files."));
+			if (ticket < applied.current || current.current.backend !== backend || current.current.sessionId !== sessionId) return;
+			missing.current = cause instanceof ApiError && cause.status === 404 ? missing.current + 1 : 0;
+			setError(userFacingError(cause, "Couldn't load this session's files."));
 		} finally {
 			if (current.current.backend === backend && current.current.sessionId === sessionId) setLoading(false);
 		}
 	}, [backend, enabled, sessionId]);
 
 	useFocusEffect(useCallback(() => {
+		missing.current = 0;
+		let waited = 0;
 		void load();
 		const timer = setInterval(() => {
-			if (shouldPoll(AppState.currentState)) void load();
+			if (!shouldPoll(AppState.currentState) || ++waited < POLLS_PER_READ[Math.min(missing.current, 3)]!) return;
+			waited = 0;
+			void load();
 		}, WORKSPACE_POLL_MS);
 		return () => clearInterval(timer);
 	}, [load]));
