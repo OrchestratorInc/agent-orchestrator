@@ -12,16 +12,13 @@ import (
 // Retention timing.
 const (
 	RetentionInterval = 24 * time.Hour
-	// RetentionCheckInterval is how often Start looks whether a run is due.
-	RetentionCheckInterval = time.Hour
-	RetentionBatch         = 500
+	RetentionBatch    = 500
 	// retentionMaxBatches bounds one run; the next run picks up where it stopped.
 	retentionMaxBatches = 200
 )
 
 // RetentionStore is what report retention reads and deletes.
 type RetentionStore interface {
-	ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
 	ListRetainableReportIDs(ctx context.Context, projectID domain.ProjectID, cutoff time.Time, limit int) ([]string, error)
 	DeleteDeliveredReports(ctx context.Context, ids []string) (int, error)
 	DeleteDeliveredOrchestratorDigestItems(ctx context.Context, projectID domain.ProjectID, cutoff time.Time, limit int) (int, error)
@@ -53,35 +50,10 @@ func NewRetention(store RetentionStore, exclusive func(context.Context, func()) 
 	return &Retention{store: store, exclusive: exclusive, protected: protected, logger: logger, batch: RetentionBatch}
 }
 
-// Start runs Tick now and then every RetentionCheckInterval until ctx ends.
-func (r *Retention) Start(ctx context.Context, now func() time.Time) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(RetentionCheckInterval)
-		defer ticker.Stop()
-		for {
-			if err := r.Tick(ctx, now()); err != nil && ctx.Err() == nil {
-				r.logger.Warn("report retention", "error", err)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	return done
-}
-
-// Tick runs retention when a day has passed since the last successful project listing.
-func (r *Retention) Tick(ctx context.Context, now time.Time) error {
+// HealthTick runs retention when a day has passed since the last run.
+func (r *Retention) HealthTick(ctx context.Context, projects []domain.ProjectRecord, _ []domain.SessionRecord, now time.Time) error {
 	if !r.last.IsZero() && now.Sub(r.last) < RetentionInterval {
 		return nil
-	}
-	projects, err := r.store.ListProjects(ctx)
-	if err != nil {
-		return err
 	}
 	r.last = now
 	return r.Run(ctx, projects, now)
@@ -96,7 +68,7 @@ func (r *Retention) Run(ctx context.Context, projects []domain.ProjectRecord, no
 			errs = append(errs, errors.Errorf("retention of project %s: %w", project.ID, err))
 		}
 		if reports > 0 || digest > 0 {
-			r.logger.Info("report retention", "projectID", project.ID, "reportsDeleted", reports, "digestItemsDeleted", digest,
+			r.logger.Info("orchestrator retention", "projectID", project.ID, "reportsDeleted", reports, "digestItemsDeleted", digest,
 				"reportsDays", project.Config.Retention.ReportsDaysOrDefault())
 		}
 	}

@@ -54,7 +54,7 @@ func TestRetentionDeletesOnlyOldDeliveredReports(t *testing.T) {
 		exclusive++
 		return f.coordinator.Exclusive(ctx, fn)
 	}, nil, nil)
-	if err := r.Tick(f.ctx, f.now); err != nil {
+	if err := r.HealthTick(f.ctx, f.projects(), nil, f.now); err != nil {
 		t.Fatal(err)
 	}
 	if f.exists(old.ID) {
@@ -68,7 +68,7 @@ func TestRetentionDeletesOnlyOldDeliveredReports(t *testing.T) {
 	if exclusive == 0 {
 		t.Fatal("deleted outside the delivery lock")
 	}
-	if err := r.Tick(f.ctx, f.now.Add(time.Hour)); err != nil || exclusive != 1 {
+	if err := r.HealthTick(f.ctx, f.projects(), nil, f.now.Add(time.Hour)); err != nil || exclusive != 1 {
 		t.Fatalf("ran twice in a day: %d, %v", exclusive, err)
 	}
 }
@@ -168,5 +168,21 @@ func TestRetentionKeepsTheLatestReportOfAnOpenSession(t *testing.T) {
 	}
 	if f.exists(older.ID) || f.exists(gone.ID) {
 		t.Fatalf("kept older=%v closed=%v, want both deleted", f.exists(older.ID), f.exists(gone.ID))
+	}
+}
+
+func TestRetentionRunsFromTheHealthLoopInV1(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	old := f.delivered(worker, "old")
+	f.delivered(worker, "latest")
+	f.now = f.now.Add(61 * 24 * time.Hour)
+	h := f.healthLoop(domain.OrchestratorModeV1)
+	h.AddAnyModeTickHook(NewRetention(f.store, f.coordinator.Exclusive, nil, nil))
+	if err := h.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(old.ID) {
+		t.Fatal("a V1 health pass kept a delivered report older than 60 days")
 	}
 }
