@@ -3965,7 +3965,7 @@ function ControllerBand({ notice }: { notice: ControllerNotice }) {
  * the turn that changed. Older pages are prepended explicitly instead of keeping
  * an unbounded history in every snapshot response.
  */
-const CHAT_VIRTUALIZE_THRESHOLD = 20;
+const CHAT_VIRTUALIZE_THRESHOLD = 10;
 /** Resizes closer together than this are one run (a panel animating), sharing one anchor. */
 const RESIZE_RUN_MS = 250;
 /** How long the welcome heading takes to fade out on the first send. */
@@ -5425,18 +5425,26 @@ export function Timeline({
 		// is still up, and its spawn once it has answered and the row is gone. Dropped here,
 		// before they can leave an empty group behind. One that ended without answering loses
 		// its row at the next turn, and both records then stand for it.
-		const spawned = new Set(snapshot.items.flatMap((item) => spawnedBy(item) ?? []));
-		const answered = (workerUpdateIndex ?? indexWorkerUpdates(snapshot.items)).latest;
-		const repeats = (item: ConversationItem) => {
+		const spawned = new Set<string>();
+		for (const item of snapshot.items) {
 			const started = spawnedBy(item);
-			// A bot's chat keeps a card for every worker it started.
-			if (started) return !collapseEmptyTurns && answered.has(started);
-			const ended = terminatedBy(item);
-			return ended !== undefined && spawned.has(ended) && !answered.has(ended) && !endedSpawns.has(ended);
-		};
-		const cleaned = spawned.size === 0 || !placed.some((group) => group.items.some(repeats)) ? placed : placed
-			.map((group) => group.items.some(repeats) ? { ...group, items: group.items.filter((item) => !repeats(item)) } : group)
-			.filter((group) => group.live || group.items.length > 0);
+			if (started) spawned.add(started);
+		}
+		let cleaned = placed;
+		if (spawned.size > 0) {
+			const answered = (workerUpdateIndex ?? indexWorkerUpdates(snapshot.items)).latest;
+			const repeats = (item: ConversationItem) => {
+				const started = spawnedBy(item);
+				if (started) return !collapseEmptyTurns && answered.has(started);
+				const ended = terminatedBy(item);
+				return ended !== undefined && spawned.has(ended) && !answered.has(ended) && !endedSpawns.has(ended);
+			};
+			if (placed.some((group) => group.items.some(repeats))) {
+				cleaned = placed
+					.map((group) => group.items.some(repeats) ? { ...group, items: group.items.filter((item) => !repeats(item)) } : group)
+					.filter((group) => group.live || group.items.length > 0);
+			}
+		}
 		if (!workerUpdates) return cleaned;
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
@@ -5500,6 +5508,7 @@ export function Timeline({
 	const groupCountRef = useRef(groups.length);
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
+	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex(groupHasHumanPrompt), [groups]);
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
@@ -5578,7 +5587,7 @@ export function Timeline({
 				pendingVirtualLayout.current = true;
 			}
 			// The resize this measure leads to is applied synchronously, right after it.
-			spacerTakes(pinnedRef.current && index >= groups.findLastIndex(groupHasHumanPrompt));
+			spacerTakes(pinnedRef.current && index >= lastHumanPromptIndex);
 			// A bubbles chat can have a turn with nothing to draw (a routine's wake that only
 			// started its hidden worker). It takes no room, not the estimate, and gives back
 			// the gap that follows it, so the turns around it sit one gap apart.
@@ -5642,16 +5651,22 @@ export function Timeline({
 		},
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range);
-			// Keep an in-progress inline edit mounted while its row leaves view.
-			const editing = groups.findIndex((group) => turnEditing(group, messageEdit));
-			if (editing >= 0 && !indexes.includes(editing)) indexes.push(editing);
-			if (pinned && !indexes.includes(groups.length - 1)) indexes.push(groups.length - 1);
-			// Keep the source of a quote toolbar holding an unsaved note mounted, so
-			// scrolling away cannot unmount the toolbar and lose the note (#10230).
-			// A source no longer in the list is gone, and its toolbar dismisses.
+			let added = false;
+			const editing = messageEdit ? groups.findIndex((group) => turnEditing(group, messageEdit)) : -1;
+			if (editing >= 0 && !indexes.includes(editing)) {
+				indexes.push(editing);
+				added = true;
+			}
+			if (pinned && groups.length > 0 && !indexes.includes(groups.length - 1)) {
+				indexes.push(groups.length - 1);
+				added = true;
+			}
 			const held = heldSourceId ? groups.findIndex((group) => group.items.some((item) => item.id === heldSourceId)) : -1;
-			if (held >= 0 && !indexes.includes(held)) indexes.push(held);
-			return indexes.sort((a, b) => a - b);
+			if (held >= 0 && !indexes.includes(held)) {
+				indexes.push(held);
+				added = true;
+			}
+			return added ? indexes.sort((a, b) => a - b) : indexes;
 		},
 	});
 	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = virtualized ? undefined : () => false;
