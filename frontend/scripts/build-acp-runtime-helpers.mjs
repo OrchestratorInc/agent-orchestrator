@@ -64,7 +64,7 @@ export function patchClaudePlaceholderTurn(adapterPath) {
 		.replace(idle, `${idle}
                                     if (session.aoPlaceholderTurn && session.aoPlaceholderTurn === asyncTasks.autonomousTurn) await asyncTasks.autonomousTurnEnded("completed");
                                     session.aoPlaceholderTurn = undefined;`)
-		.replace(output, `if (message.type === "assistant" || message.type === "stream_event") session.aoPlaceholderTurn = undefined;
+		.replace(output, `if ((message.type === "assistant" || message.type === "stream_event") && message.parent_tool_use_id === null) session.aoPlaceholderTurn = undefined;
                 ${output}`));
 }
 

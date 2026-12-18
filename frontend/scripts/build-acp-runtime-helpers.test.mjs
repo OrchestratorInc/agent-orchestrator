@@ -798,7 +798,8 @@ describe("patchClaudePlaceholderTurn", () => {
 	const placeholder = { type: "result", num_turns: 0, is_error: false };
 	const reply = { type: "result", num_turns: 1, is_error: false };
 	const idle = { type: "system", state: "idle" };
-	const output = { type: "assistant" };
+	const output = { type: "assistant", parent_tool_use_id: null };
+	const subagentOutput = { type: "assistant", parent_tool_use_id: "agent" };
 
 	function chat(text) {
 		const handle = new Function("noTurnOwnsCycle", `${text}\nreturn handle;`)(() => false);
@@ -835,7 +836,7 @@ describe("patchClaudePlaceholderTurn", () => {
 	it("ends a turn that Claude Code closes without a reply once it goes idle", async () => {
 		const { asyncTasks, ended, send } = chat(patched());
 		asyncTasks.autonomousTurn = "notice";
-		await send(placeholder, idle);
+		await send(placeholder, subagentOutput, idle);
 		expect(ended).toEqual([["notice", "completed"]]);
 	});
 
