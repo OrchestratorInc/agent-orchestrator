@@ -41,8 +41,9 @@ describe("BotQuestionCard", () => {
 		fireEvent.click(screen.getByRole("radio", { name: /ao-landing/ }));
 		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: "landing" });
 		expect(screen.getByRole("radio", { name: /ao-landing/ })).toHaveAttribute("aria-checked", "true");
-		expect(screen.getByRole("radio", { name: /ao-landing/ }).querySelector("[data-picked-mark]")).not.toBeNull();
-		expect(screen.getByRole("radio", { name: /alpha/ }).querySelector("[data-picked-mark]")).toBeNull();
+		// One choice reads by its tint alone: no box and no tick.
+		expect(screen.getByRole("radio", { name: /ao-landing/ }).querySelector("[data-pick-box]")).toBeNull();
+		expect(screen.getByRole("radio", { name: /alpha/ }).querySelector("[data-pick-box]")).toBeNull();
 	});
 
 	it("asks one question at a time and keeps an answered one as a card above", () => {
@@ -97,21 +98,40 @@ describe("BotQuestionCard", () => {
 		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: ["alpha", "landing"] });
 	});
 
+	it("draws a box on every option of a multi-choice question, ticked once picked", () => {
+		const multi = { type: "array", description: "Which repos?", items: { anyOf: repo.oneOf } };
+		render(<BotQuestionCard activity={asked({ question_0: multi }, ["question_0"])} onResolve={vi.fn()} />);
+		const boxes = () => screen.getAllByRole("checkbox").map((row) => row.querySelector("[data-pick-box]"));
+		expect(boxes().every((box) => box !== null)).toBe(true);
+		expect(boxes().map((box) => box?.hasAttribute("data-picked-mark"))).toEqual([false, false]);
+		fireEvent.click(screen.getByRole("checkbox", { name: /alpha/ }));
+		expect(boxes().map((box) => box?.hasAttribute("data-picked-mark"))).toEqual([true, false]);
+	});
+
 	it("ticks a picked (Recommended) option in place, with no row of its own", () => {
 		const recommended = { ...repo, oneOf: [{ const: "alpha", title: "alpha (Recommended)" }, { const: "landing", title: "ao-landing" }] };
 		render(<AnsweredQuestions activity={asked({ question_0: recommended })} content={{ question_0: "alpha" }} ending="Cancelled" />);
 		const rows = [...document.querySelectorAll("[data-history-question] .chat-question-option")];
 		expect(rows.map((row) => [row.firstElementChild?.textContent, row.hasAttribute("data-checked")])).toEqual([["alpha", true], ["ao-landing", false]]);
-		// The pick reads by more than its tint: a tick, and "Picked" for a screen reader.
-		expect(rows.map((row) => Boolean(row.querySelector("[data-picked-mark]")))).toEqual([true, false]);
+		// One choice reads by its tint, and "Picked" for a screen reader: no box or tick.
+		expect(rows.map((row) => Boolean(row.querySelector("[data-pick-box]")))).toEqual([false, false]);
 		expect(rows[0]).toHaveTextContent("Picked");
 	});
 
-	it("cancels from its close button", () => {
+	it("has no close button, and shows where it stands as dots with Back, Skip and the next step on the right", () => {
 		const onResolve = vi.fn();
-		render(<BotQuestionCard activity={asked({ question_0: repo })} onResolve={onResolve} />);
-		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-		expect(onResolve).toHaveBeenCalledWith("req-1", "cancel", undefined);
+		const optional = { ...repo, description: "And then?" };
+		render(<BotQuestionCard activity={asked({ question_0: repo, question_1: optional }, ["question_0"])} onResolve={onResolve} />);
+		expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+		const pager = document.querySelector("[data-question-pager]");
+		expect(pager?.querySelectorAll("span[aria-hidden]")).toHaveLength(2);
+		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		// Back returns to the first question; its answer is kept.
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("group", { name: /Which|repo/i })).toBeInTheDocument();
+		expect(onResolve).not.toHaveBeenCalled();
 	});
 
 	it("leaves a form it cannot draw to the dock", () => {

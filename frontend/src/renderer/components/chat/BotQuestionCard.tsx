@@ -4,7 +4,6 @@ import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
-import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { BubbleCopyMenu } from "./BubbleCopyMenu";
@@ -127,6 +126,14 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 		return next;
 	}
 
+	// Back to the question before: what was answered stays, so it opens with that pick.
+	function back() {
+		setWriting(false);
+		setDraft("");
+		setError(undefined);
+		setStep(Math.max(step - 1, 0));
+	}
+
 	function pick(value: string) {
 		if (disabled) return;
 		if (!question!.multi) {
@@ -150,19 +157,11 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-bot-question="">
 			{questions.slice(0, step).map((done) => (
-				<AnsweredCard key={done.name} prompt={done.prompt} options={done.options} picks={cardPicks(done, values)} createdAt={activity.createdAt} />
+				<AnsweredCard key={done.name} prompt={done.prompt} options={done.options} picks={cardPicks(done, values)} createdAt={activity.createdAt} multi={done.multi} />
 			))}
 			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
 			<div role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card">
-				<div className="flex items-start gap-2 px-1.5 pb-1.5 pt-1">
-					<div className="min-w-0 flex-1">
-						{questions.length > 1 ? (
-							<p className="text-caption tabular-nums text-muted-foreground">{t("bots.question.pager", { current: step + 1, total: questions.length })}</p>
-						) : null}
-						<ChatMarkdown safeOrigin text={question.prompt} className="break-words text-sm leading-body-md text-foreground" />
-					</div>
-					<CloseButton size="icon-xs" aria-label={t("bots.question.cancel")} title={t("bots.question.cancel")} disabled={disabled} onClick={() => void send("cancel")} />
-				</div>
+				<ChatMarkdown safeOrigin text={question.prompt} className="break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
 				{question.options.map((option) => (
 					<OptionRow
 						key={option.value}
@@ -198,17 +197,39 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 						<OptionRow disabled={disabled} label={t("bots.question.somethingElse")} quiet onPick={() => setWriting(true)} />
 					)
 				) : null}
-				{question.required ? null : (
-					<OptionRow disabled={disabled} label={t("bots.question.skip")} quiet onPick={() => answer(withAnswer(undefined, undefined))} />
-				)}
-				{question.multi ? (
-					<div className="flex items-center justify-end gap-1 px-1 pt-0.5">
-						<Button type="button" variant="primary" size="sm" shape="pill" disabled={disabled || blank(values[question.name])} loading={sending} onClick={() => answer(values)}>
-							{t("bots.question.continue")}
-						</Button>
+				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
+				{questions.length > 1 || step > 0 || !question.required || question.multi ? (
+					// Where the question stands on the left; Back, Skip and the next step on the right.
+					<div className="flex items-center justify-between gap-3 px-1.5 pb-0.5 pt-2">
+						<div className="flex items-center gap-1.5" data-question-pager="">
+							{questions.length > 1 ? (
+								<>
+									<span className="sr-only">{t("bots.question.pager", { current: step + 1, total: questions.length })}</span>
+									{questions.map((entry, at) => (
+										<span key={entry.name} aria-hidden="true" className={cn("size-1.5 rounded-full", at === step ? "bg-muted-foreground" : "bg-border-strong")} />
+									))}
+								</>
+							) : null}
+						</div>
+						<div className="flex items-center gap-1.5">
+							{step > 0 ? (
+								<Button type="button" variant="secondary" size="sm" shape="pill" disabled={sending} onClick={back}>
+									{t("bots.question.back")}
+								</Button>
+							) : null}
+							{question.required ? null : (
+								<Button type="button" variant="secondary" size="sm" shape="pill" disabled={disabled} onClick={() => answer(withAnswer(undefined, undefined))}>
+									{t("bots.question.skip")}
+								</Button>
+							)}
+							{question.multi ? (
+								<Button type="button" variant="primary" size="sm" shape="pill" disabled={disabled || blank(values[question.name])} loading={sending} onClick={() => answer(values)}>
+									{t("bots.question.continue")}
+								</Button>
+							) : null}
+						</div>
 					</div>
 				) : null}
-				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
 			</div>
 			</CardRow>
 		</div>
@@ -235,10 +256,27 @@ function OptionRow({ checked, disabled, label, description, quiet, role, onPick 
 			data-question-option=""
 			data-checked={checked ? "" : undefined}
 		>
+			{/* A question that takes several picks shows a box on every row, ticked or not, so it reads as multiple choice before anything is picked. One choice reads by its tint alone (aria-checked says it to a screen reader). */}
+			{role === "checkbox" ? <PickBox checked={Boolean(checked)} /> : null}
 			<OptionText label={label} description={description} tone={quiet ? "quiet" : "normal"} />
-			{/* The pick reads by more than its tint (aria-checked says it to a screen reader). */}
-			{checked ? <Check aria-hidden="true" className="size-icon-sm shrink-0 text-foreground" data-picked-mark="" /> : null}
 		</Pressable>
+	);
+}
+
+/** The box in front of an option of a question that takes several picks: the shared checkbox's look, drawn (a button cannot hold a button). */
+function PickBox({ checked }: { checked: boolean }) {
+	return (
+		<span
+			aria-hidden="true"
+			className={cn(
+				"grid size-4 shrink-0 place-items-center rounded-sm border",
+				checked ? "border-primary bg-primary text-primary-foreground" : "border-border-strong bg-input/90",
+			)}
+			data-pick-box=""
+			data-picked-mark={checked ? "" : undefined}
+		>
+			{checked ? <Check className="size-icon-xs stroke-[2.5]" /> : null}
+		</span>
 	);
 }
 
@@ -308,7 +346,7 @@ function cardPicks(question: CardQuestion, content: Record<string, unknown> | un
  * A question once it is answered or closed: the same card, every option still
  * listed, the pick ticked and the rest dimmed; or, with no pick, how it ended.
  */
-export function AnsweredCard({ prompt, options, picks, ending, createdAt }: { prompt: string; options: CardQuestion["options"]; picks: CardPicks; ending?: string; createdAt?: string }) {
+export function AnsweredCard({ prompt, options, picks, ending, createdAt, multi = false }: { prompt: string; options: CardQuestion["options"]; picks: CardPicks; ending?: string; createdAt?: string; multi?: boolean }) {
 	return (
 		<CardRow copy={questionAsChecklist(prompt, options, picks, ending)} createdAt={createdAt}>
 		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
@@ -317,10 +355,10 @@ export function AnsweredCard({ prompt, options, picks, ending, createdAt }: { pr
 				<>
 					{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
 					{options.map((option) => (
-						<AnsweredRow key={option.value} label={plainOption(option.label)} picked={picks.picked.includes(option.value)} />
+						<AnsweredRow key={option.value} label={plainOption(option.label)} picked={picks.picked.includes(option.value)} ticked={multi} />
 					))}
 					{/* A written answer is not one of the options: it gets a row of its own. */}
-					{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked />)}
+					{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked ticked={multi} />)}
 				</>
 			)}
 		</div>
@@ -328,17 +366,13 @@ export function AnsweredCard({ prompt, options, picks, ending, createdAt }: { pr
 	);
 }
 
-function AnsweredRow({ label, picked }: { label: string; picked: boolean }) {
+function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean; /** Only a question that takes several picks draws a box on every row. */ ticked: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<div className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-history-answer={picked ? "" : undefined} data-checked={picked ? "" : undefined}>
+			{ticked ? <PickBox checked={picked} /> : null}
 			<span className={cn("min-w-0 flex-1 break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
-			{picked ? (
-				<>
-					<Check aria-hidden="true" className="size-icon-sm shrink-0 text-foreground" data-picked-mark="" />
-					<span className="sr-only">{t("bots.question.picked")}</span>
-				</>
-			) : null}
+			{picked ? <span className="sr-only">{t("bots.question.picked")}</span> : null}
 		</div>
 	);
 }
@@ -362,7 +396,7 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 	return (
 		<section aria-label={t("bots.question.history")} className="flex min-w-0 flex-col gap-1">
 			{shown.map((question) => (
-				<AnsweredCard key={question.name} prompt={question.prompt} options={question.options} picks={cardPicks(question, content)} ending={content ? "Skipped" : ending} createdAt={activity.createdAt} />
+				<AnsweredCard key={question.name} prompt={question.prompt} options={question.options} picks={cardPicks(question, content)} ending={content ? "Skipped" : ending} createdAt={activity.createdAt} multi={question.multi} />
 			))}
 		</section>
 	);
