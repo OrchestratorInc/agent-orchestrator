@@ -1125,7 +1125,7 @@ func TestUsageLimitContinueQuotesEarlierProgress(t *testing.T) {
 }
 
 func TestUsageLimitContinueBoundsAndDeduplicatesEvents(t *testing.T) {
-	h := newHarness(t)
+	h := newHarnessForHarness(t, domain.HarnessClaudeCode)
 	failUsageLimitedEvent(t, h, "OLDEST", timedUsageLimit)
 	failUsageLimitedEvent(t, h, strings.Repeat("a", 30*1024), timedUsageLimit)
 	failUsageLimitedEvent(t, h, "OLDER", timedUsageLimit)
@@ -1145,7 +1145,7 @@ func TestUsageLimitContinueBoundsAndDeduplicatesEvents(t *testing.T) {
 }
 
 func TestUsageLimitContinueQuotesALongEventInFull(t *testing.T) {
-	h := newHarness(t)
+	h := newHarnessForHarness(t, domain.HarnessClaudeCode)
 	event := strings.Repeat("a", 20*1024) + "MIDDLE" + strings.Repeat("b", 20*1024)
 	source := failUsageLimitedEvent(t, h, event, timedUsageLimit)
 	if _, err := h.svc.RetryTurn(context.Background(), testSession, source.ID); err != nil {

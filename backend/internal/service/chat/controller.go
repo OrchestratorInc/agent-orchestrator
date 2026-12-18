@@ -1904,11 +1904,11 @@ func (c *Controller) sendLocked(
 		return queuedTurn, nil
 	}
 
-	providerMessage := msg
-	if providerOverride != nil {
-		providerMessage = *providerOverride
+	if providerOverride == nil {
+		fitted := c.fitAgentMessage(ctx, msg)
+		providerOverride = &fitted
 	}
-	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
+	turn, err := c.dispatch(ctx, turnID, *providerOverride, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
 	return turn, err
 }

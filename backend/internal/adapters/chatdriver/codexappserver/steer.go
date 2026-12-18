@@ -115,31 +115,18 @@ func (c *conversation) Steer(
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(turn)}, nil
 }
 
-// steerInput converts the complete provider-neutral message before the request is
-// sent. Codex turn/steer accepts the same image URL input shape as turn/start;
-// other structured blocks have no honest app-server representation here.
+// steerInput sends text only, as SendTurn does: the driver does not advertise
+// images, and Codex keeps user input, base64 images included, through every
+// compaction.
 func steerInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
-	input := make([]codexproto.UserInput, 0, 1+len(msg.Content))
-	if strings.TrimSpace(msg.Text) != "" {
-		text := msg.Text
-		input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeText, Text: &text})
+	if len(msg.Content) > 0 {
+		return nil, errors.Errorf("%w: %s", ports.ErrChatSteerContentUnsupported, msg.Content[0].Type)
 	}
-	for _, item := range msg.Content {
-		switch item.Type {
-		case "image":
-			if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
-				return nil, errors.Errorf("%w: image requires data and image MIME type", ports.ErrChatSteerContentUnsupported)
-			}
-			url := "data:" + item.MIMEType + ";base64," + item.Data
-			input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeImage, URL: &url})
-		default:
-			return nil, errors.Errorf("%w: %s", ports.ErrChatSteerContentUnsupported, item.Type)
-		}
-	}
-	if len(input) == 0 {
+	if strings.TrimSpace(msg.Text) == "" {
 		return nil, errors.New("steer message has no content")
 	}
-	return input, nil
+	text := msg.Text
+	return []codexproto.UserInput{{Type: codexproto.UserInputTypeText, Text: &text}}, nil
 }
 
 // steerErrorData is the structured half of a steer refusal. app-server answers

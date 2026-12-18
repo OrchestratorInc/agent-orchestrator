@@ -737,7 +737,7 @@ func TestDuplicateSteerFallbackReleasesPendingBatch(t *testing.T) {
 }
 
 func TestQueuedBatchDoesNotTruncateProviderInput(t *testing.T) {
-	h := newHarness(t)
+	h := newHarnessForHarness(t, domain.HarnessClaudeCode)
 	ctx := context.Background()
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "active", ClientMessageID: "large-active", Origin: domain.MessageOriginHuman,
@@ -807,7 +807,7 @@ func TestQueuedTypedMessagesJoinTheBatchFirst(t *testing.T) {
 
 func TestQueuedPRFeedbackOverTheLimitGoesToAFile(t *testing.T) {
 	workspace := t.TempDir()
-	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessCodex, workspace)
+	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessClaudeCode, workspace)
 	injectReviews(t, h)
 	ctx := context.Background()
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
@@ -835,11 +835,11 @@ func TestQueuedPRFeedbackOverTheLimitGoesToAFile(t *testing.T) {
 		t.Fatalf("items = %+v", items)
 	}
 	pointer := items[1].Text
-	if !strings.Contains(pointer, "Read .ao/attachments/attachment-pr-updates-") ||
+	if !strings.Contains(pointer, "Read .ao/attachments/attachment-updates-") ||
 		!strings.Contains(pointer, "- New review comment on a.go\n- New review comment on b.go") {
 		t.Fatalf("pointer = %q", pointer)
 	}
-	matches, _ := filepath.Glob(filepath.Join(workspace, ".ao", "attachments", "attachment-pr-updates-*.md"))
+	matches, _ := filepath.Glob(filepath.Join(workspace, ".ao", "attachments", "attachment-updates-*.md"))
 	if len(matches) != 1 {
 		t.Fatalf("overflow files = %v", matches)
 	}
@@ -860,7 +860,7 @@ func TestSingleQueuedPRFeedbackOverTheLimitGoesToAFileWithoutRewritingTranscript
 	}
 	snap := h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 1 })
 	got := h.conv.sentTexts()[0]
-	if !strings.Contains(got, "Read .ao/attachments/attachment-pr-updates-") {
+	if !strings.Contains(got, "Read .ao/attachments/attachment-updates-") {
 		t.Fatalf("provider input = %q, want overflow pointer", got)
 	}
 	var found bool

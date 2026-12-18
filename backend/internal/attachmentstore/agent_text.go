@@ -13,8 +13,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// AgentTextLimit is the most AO-generated text (PR feedback relayed to an
-// agent) sent inline in one message. Longer text goes to a file the agent is
+// AgentTextLimit is the most AO-generated text (PR feedback, reports and other
+// agents' messages relayed to an agent) sent inline in one message. Longer text goes to a file the agent is
 // asked to read.
 const AgentTextLimit = 4000
 
@@ -23,7 +23,7 @@ const AgentTextLimit = 4000
 // the text gets a file of its own.
 func OverflowName(text string) string {
 	sum := sha256.Sum256([]byte(text))
-	return "attachment-pr-updates-" + hex.EncodeToString(sum[:8]) + ".md"
+	return "attachment-updates-" + hex.EncodeToString(sum[:8]) + ".md"
 }
 
 // FitAgentText returns text unchanged when it fits limit (AgentTextLimit less
@@ -62,7 +62,11 @@ func workspaceFileExists(workspacePath, name string) bool {
 // a count of the rest.
 func overflowPointer(file string, items []string, limit int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d updates are too long to send inline. Read %s for the full text:", len(items), file)
+	noun := "updates are"
+	if len(items) == 1 {
+		noun = "update is"
+	}
+	fmt.Fprintf(&b, "%d %s too long to send inline. Read %s for the full text:", len(items), noun, file)
 	for i, item := range items {
 		first, _, _ := strings.Cut(strings.TrimSpace(item), "\n")
 		line := "\n- " + first
