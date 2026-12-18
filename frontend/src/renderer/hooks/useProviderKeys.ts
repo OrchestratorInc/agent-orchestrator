@@ -8,7 +8,7 @@ export type ProviderKeyCheck = components["schemas"]["ProviderKeyCheck"];
 
 export const providerKeysQueryKey = (hostId?: string) => hostId ? ["provider-keys", hostId] as const : ["provider-keys"] as const;
 
-async function fetchProviderKeys(hostId?: string): Promise<ProviderKey[]> {
+export async function fetchProviderKeys(hostId?: string): Promise<ProviderKey[]> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/provider-keys");
 	if (error || !data) throw apiErrorException(error, "Could not load API keys.");
 	return data.keys;
