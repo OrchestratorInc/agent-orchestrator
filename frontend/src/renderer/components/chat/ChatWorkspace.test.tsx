@@ -5448,6 +5448,38 @@ describe("ChatWorkspace timeline", () => {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 	});
 
+	it("keeps a bot's open question mounted while the reader scrolls far up, with the answers given so far", async () => {
+		stubVirtualTimelineGeometry();
+		const snapshot = chatFixtureLongHistory(60);
+		const last = snapshot.turns.at(-1)!;
+		snapshot.turns[snapshot.turns.length - 1] = { ...last, state: "running", completedAt: undefined };
+		const repo = { type: "string", oneOf: [{ const: "api", title: "storefront-api" }, { const: "web", title: "web" }] };
+		const sequence = snapshot.latestSequence + 1;
+		snapshot.items.push({
+			kind: "activity", id: "which-repos", turnId: last.id, sequence, revision: 0,
+			activityKind: "user_input", status: "pending", summary: "Two questions", requestId: "request-1", createdAt: last.requestedAt,
+			detail: { inputMode: "form", message: "Two questions", schema: { type: "object", properties: { question_0: { ...repo, description: "First repo?" }, question_1: { ...repo, description: "Then?" } } } },
+		} as ConversationActivity);
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={{ ...snapshot, latestSequence: sequence }} onResolveInput={vi.fn()} />
+			</BubbleReplies.Provider>,
+		);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		const card = await screen.findByTestId("bot-question-card");
+		const asking = card.closest<HTMLElement>("[data-index]")!.dataset.index;
+		fireEvent.click(within(card).getByRole("radio", { name: /storefront-api/ }));
+		expect(screen.getByText("Then?")).toBeInTheDocument();
+		// Far up, the rows on screen are early turns; the question's turn stays mounted, the one before it does not.
+		log.scrollTop = 5 * 618;
+		fireEvent.scroll(log);
+		await waitFor(() => expect(log.querySelector('[data-index="15"]')).toBeInTheDocument());
+		expect(log.querySelector('[data-index="58"]')).toBeNull();
+		expect(log.querySelector(`[data-index="${asking}"]`)).toBeInTheDocument();
+		expect(screen.getByText("Then?")).toBeInTheDocument();
+		expect(screen.getByTestId("bot-question-answered")).toHaveTextContent("storefront-api");
+	});
+
 	it("opens at the bottom after measuring very tall latest turns", async () => {
 		stubVirtualTimelineGeometry((index) => index >= 98 ? 24000 : 600);
 		const snapshot = chatFixtureLongHistory(100);
@@ -7137,6 +7169,24 @@ describe("ChatWorkspace message actions", () => {
 		);
 		expect(screen.queryByRole("button", { name: "Edit user message" })).not.toBeInTheDocument();
 		expect(screen.getAllByRole("button", { name: "Copy user message" }).length).toBeGreaterThan(0);
+	});
+
+	it("puts an open edit away while the chat shows bubbles, and brings its draft back with the full chat", async () => {
+		const user = userEvent.setup();
+		const promptReplayOnly = { ...idleSnapshot(), capabilities: ["prompt_replay"] };
+		const draw = (bubbles: boolean) => (
+			<BubbleReplies.Provider value={bubbles}>
+				<ChatWorkspace snapshot={promptReplayOnly} onEditMessage={vi.fn(async () => undefined)} />
+			</BubbleReplies.Provider>
+		);
+		const view = render(draw(false));
+		await user.click(screen.getAllByRole("button", { name: "Edit user message" })[0]!);
+		await user.clear(screen.getByRole("textbox", { name: "Edit message" }));
+		await user.type(screen.getByRole("textbox", { name: "Edit message" }), "Half a thought");
+		view.rerender(draw(true));
+		expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
+		view.rerender(draw(false));
+		expect(screen.getByRole("textbox", { name: "Edit message" })).toHaveValue("Half a thought");
 	});
 
 	it("offers reconstructed historical edits only when text replay and embedded context are both negotiated", async () => {

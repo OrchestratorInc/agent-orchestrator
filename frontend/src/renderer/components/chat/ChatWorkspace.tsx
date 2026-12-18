@@ -5554,6 +5554,8 @@ export function Timeline({
 		viewportSize.current = next;
 	}, []);
 	const estimatedTurnHeight = collapseEmptyTurns ? CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT : CHAT_ESTIMATED_TURN_HEIGHT;
+	// A bot's open question holds the answers given so far in its card, so its turn stays mounted.
+	const openQuestionId = useContext(BotQuestion)?.id;
 	const virtualizer = useVirtualizer({
 		// Scroll anchoring may notify during a layout effect; defer the React
 		// update rather than attempting a synchronous flush inside that effect.
@@ -5678,6 +5680,11 @@ export function Timeline({
 			const held = heldSourceId ? groups.findIndex((group) => group.items.some((item) => item.id === heldSourceId)) : -1;
 			if (held >= 0 && !indexes.includes(held)) {
 				indexes.push(held);
+				added = true;
+			}
+			const asking = openQuestionId ? groups.findIndex((group) => group.items.some((item) => item.id === openQuestionId)) : -1;
+			if (asking >= 0 && !indexes.includes(asking)) {
+				indexes.push(asking);
 				added = true;
 			}
 			return added ? indexes.sort((a, b) => a - b) : indexes;
@@ -8251,7 +8258,8 @@ const TimelineItem = memo(function TimelineItem({
 			const editAvailable = Boolean(
 				!bubbleChat && item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
 			);
-			const editing = Boolean(item.turnId && messageEdit?.turnId === item.turnId);
+			// An edit opened before the chat turned to bubbles waits, draft kept, until it turns back.
+			const editing = !bubbleChat && Boolean(item.turnId && messageEdit?.turnId === item.turnId);
 			return (
 				<CommentTarget
 					asideId={item.asideId}
