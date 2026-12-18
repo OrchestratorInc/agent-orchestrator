@@ -406,8 +406,7 @@ type AccountView struct {
 	SameLoginAs     string
 	OrgID           string
 	OrgName         string
-	// Refreshing: ListDisplay returned an old reading and a new one is under way.
-	Refreshing bool
+	Refreshing      bool
 }
 
 type seenOrg struct{ id, name string }

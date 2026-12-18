@@ -238,8 +238,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 	return limits, err
 }
 
-// leanUsageArgs keep a limits read from starting MCP servers, hooks and tools or saving a session.
-// The CLI exits on them when managed-mcp.json is installed, or when it is too old to know one.
+// The CLI exits on leanUsageArgs when managed-mcp.json is installed, or when it is too old to know one.
 var leanUsageArgs = []string{
 	"--mcp-config", `{"mcpServers":{}}`, "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`,
 	"--no-session-persistence", "--tools", "",

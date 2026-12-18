@@ -52,8 +52,7 @@ export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cache
 	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { params: { query: refresh ? { refresh: true } : cached ? { cached: true } : {} } }))?.accounts ?? [];
 }
 
-/** Every account with its limits. The daemon reuses a reading for five minutes; it returns an older one
- * at once, marked refreshing, so ask again soon for the new one. */
+/** Every account with its limits. The daemon reuses a reading for five minutes. */
 export function useAgentAccounts(enabled = true, hostId?: HostId) {
 	return useQuery({
 		queryKey: agentAccountsQueryKeyFor(hostId),

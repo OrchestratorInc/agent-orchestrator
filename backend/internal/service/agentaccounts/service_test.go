@@ -2447,7 +2447,6 @@ func (p *clockedLimits) Limits(context.Context, string) (domain.AgentAccountLimi
 	return domain.AgentAccountLimits{Windows: p.windows()}, nil
 }
 
-// pollForADay runs the background poll each minute for 24 hours and returns when it read the account, as time since the start.
 func pollForADay(t *testing.T, bindings map[domain.SessionID]string, window func(elapsed time.Duration) domain.AgentAccountLimitWindow) []time.Duration {
 	t.Helper()
 	start := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
@@ -2482,7 +2481,6 @@ func TestBackgroundReadsBackOffWhileAnAccountIsIdle(t *testing.T) {
 		t.Fatalf("idle day: %d reads, starting %v", len(reads), reads[:min(len(reads), len(want))])
 	}
 	if reads := pollForADay(t, nil, func(elapsed time.Duration) domain.AgentAccountLimitWindow {
-		// Providers report one window's reset a few hundred milliseconds apart.
 		reset := time.Date(2026, 12, 25, 0, 0, 0, int(elapsed.Minutes())%7*100_000_000, time.UTC)
 		return domain.AgentAccountLimitWindow{ID: "7d", UsedPercent: 10, ResetsAt: &reset}
 	}); len(reads) != 50 {
