@@ -432,22 +432,36 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 		Args:  configIDArg(noun),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
-			current := func() (projectConfig, error) {
-				return ctx.currentProjectConfig(cmd.Context(), id)
-			}
-			config, err := buildProjectConfig(opts, cmd.Flags().Changed, current)
-			if err != nil {
-				return err
-			}
-			req := setConfigRequest{Config: config}
 			var res projectResult
-			if err := ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/config", req, &res); err != nil {
-				return err
+			if opts.clear || opts.configJSON != "" {
+				// --clear and --config-json replace the whole config on purpose,
+				// so they send no base revision.
+				config, err := replacementProjectConfig(opts)
+				if err != nil {
+					return err
+				}
+				if err := ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: config}, &res); err != nil {
+					return err
+				}
+			} else {
+				// Field flags edit the saved config, so they save against the
+				// revision they read and reapply only their fields when another
+				// edit (a routine pause, another set-config) won in between.
+				edit, err := projectConfigFlagEdit(opts, cmd.Flags().Changed)
+				if err != nil {
+					return err
+				}
+				if res, err = ctx.editProjectConfig(cmd.Context(), id, func(cfg *projectConfig) error {
+					edit(cfg)
+					return nil
+				}); err != nil {
+					return err
+				}
 			}
 			if opts.json {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "updated config for %s %s\n", noun, res.Project.ID)
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "updated config for %s %s\n", noun, res.Project.ID)
 			return err
 		},
 	}
@@ -493,97 +507,100 @@ var projectConfigFlags = []string{
 	"done-reports", "silent-workers", "paused", "digest",
 }
 
-// buildProjectConfig turns the set-config flags into the typed config sent to
-// the daemon. --clear empties the config; --config-json supplies the whole
-// object; otherwise each changed field flag overwrites its field in the current
-// config, so fields the CLI has no flag for (effort, ...) survive.
+// replacementProjectConfig returns the whole config --clear or --config-json
+// sends: --clear empties the config and --config-json supplies the whole object.
 // The daemon validates the values.
-func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) bool, current func() (projectConfig, error)) (projectConfig, error) {
+func replacementProjectConfig(opts projectSetConfigOptions) (projectConfig, error) {
 	if opts.clear {
 		return projectConfig{}, nil
 	}
-	if opts.configJSON != "" {
-		var cfg projectConfig
-		if err := json.Unmarshal([]byte(opts.configJSON), &cfg); err != nil {
-			return projectConfig{}, usageError{fmt.Errorf("--config-json is not a valid JSON object: %w", err)}
-		}
-		return cfg, nil
+	var cfg projectConfig
+	if err := json.Unmarshal([]byte(opts.configJSON), &cfg); err != nil {
+		return projectConfig{}, usageError{fmt.Errorf("--config-json is not a valid JSON object: %w", err)}
 	}
+	return cfg, nil
+}
 
+// projectConfigFlagEdit validates the changed set-config field flags and
+// returns the edit that overwrites only those fields, so fields the CLI has no
+// flag for (effort, routines, ...) survive. The edit is pure, so it can be
+// reapplied to a fresh read after a concurrent edit. The daemon validates the values.
+func projectConfigFlagEdit(opts projectSetConfigOptions, changed func(name string) bool) (func(*projectConfig), error) {
 	if !slices.ContainsFunc(projectConfigFlags, changed) {
-		return projectConfig{}, usageError{errors.New("usage: provide at least one config flag, --config-json, or --clear")}
+		return nil, usageError{errors.New("usage: provide at least one config flag, --config-json, or --clear")}
 	}
 	env, err := parseEnvPairs(opts.env)
 	if err != nil {
-		return projectConfig{}, err
+		return nil, err
 	}
-	cfg, err := current()
-	if err != nil {
-		return projectConfig{}, err
-	}
-	setIfChanged := func(name string, field *string, value string) {
-		if changed(name) {
-			*field = value
-		}
-	}
-	setIfChanged("canonical-repo-url", &cfg.CanonicalRepoURL, opts.canonicalRepoURL)
-	setIfChanged("default-branch", &cfg.DefaultBranch, opts.defaultBranch)
-	setIfChanged("session-prefix", &cfg.SessionPrefix, opts.sessionPrefix)
-	setIfChanged("model", &cfg.AgentConfig.Model, opts.model)
-	setIfChanged("permission", &cfg.AgentConfig.Permissions, opts.permission)
-	setIfChanged("worker-agent", &cfg.Worker.Agent, opts.workerAgent)
-	setIfChanged("orchestrator-agent", &cfg.Orchestrator.Agent, opts.orchestratorAgent)
-	setIfChanged("agent-rules", &cfg.AgentRules, opts.agentRules)
-	setIfChanged("agent-rules-file", &cfg.AgentRulesFile, opts.agentRulesFile)
-	setIfChanged("orchestrator-rules", &cfg.OrchestratorRules, opts.orchestratorRules)
-	setIfChanged("orchestrator-rules-file", &cfg.OrchestratorRulesFile, opts.orchestratorRulesFile)
-	setIfChanged("reviewer-rules", &cfg.ReviewerRules, opts.reviewerRules)
-	setIfChanged("reviewer-rules-file", &cfg.ReviewerRulesFile, opts.reviewerRulesFile)
-	setIfChanged("tracker-repo", &cfg.TrackerIntake.Repo, opts.trackerRepo)
-	setIfChanged("tracker-assignee", &cfg.TrackerIntake.Assignee, opts.trackerAssignee)
-	setIfChanged("tracker-label", &cfg.TrackerIntake.Label, opts.trackerLabel)
-	setIfChanged("done-reports", &cfg.DoneReports, opts.doneReports)
-	setIfChanged("silent-workers", &cfg.SilentWorkers, opts.silentWorkers)
+	var paused bool
 	if changed("paused") {
-		paused, err := strconv.ParseBool(strings.TrimSpace(opts.paused))
-		if err != nil {
-			return projectConfig{}, usageError{fmt.Errorf("--paused must be true or false, not %q", opts.paused)}
+		if paused, err = strconv.ParseBool(strings.TrimSpace(opts.paused)); err != nil {
+			return nil, usageError{fmt.Errorf("--paused must be true or false, not %q", opts.paused)}
 		}
-		cfg.Paused = paused
 	}
+	var digestOn bool
 	if changed("digest") {
-		var on bool
 		switch strings.ToLower(strings.TrimSpace(opts.digest)) {
 		case "on", "true":
-			on = true
+			digestOn = true
 		case "off", "false":
 		default:
-			return projectConfig{}, usageError{fmt.Errorf("--digest must be on or off, not %q", opts.digest)}
+			return nil, usageError{fmt.Errorf("--digest must be on or off, not %q", opts.digest)}
 		}
-		if cfg.Digest == nil {
-			cfg.Digest = &digestConfig{}
+	}
+	return func(cfg *projectConfig) {
+		setIfChanged := func(name string, field *string, value string) {
+			if changed(name) {
+				*field = value
+			}
 		}
-		cfg.Digest.Enabled = on
-	}
-	if changed("tracker-intake") {
-		cfg.TrackerIntake.Enabled = opts.trackerIntake
-	}
-	if changed("env") {
-		cfg.Env = env
-	}
-	if changed("symlink") {
-		cfg.Symlinks = opts.symlink
-	}
-	if changed("post-create") {
-		cfg.PostCreate = opts.postCreate
-	}
-	if changed("pre-remove") {
-		cfg.PreRemove = opts.preRemove
-	}
-	if changed("reviewer") {
-		cfg.Reviewers = reviewersForFlags(opts.reviewers)
-	}
-	return cfg, nil
+		setIfChanged("canonical-repo-url", &cfg.CanonicalRepoURL, opts.canonicalRepoURL)
+		setIfChanged("default-branch", &cfg.DefaultBranch, opts.defaultBranch)
+		setIfChanged("session-prefix", &cfg.SessionPrefix, opts.sessionPrefix)
+		setIfChanged("model", &cfg.AgentConfig.Model, opts.model)
+		setIfChanged("permission", &cfg.AgentConfig.Permissions, opts.permission)
+		setIfChanged("worker-agent", &cfg.Worker.Agent, opts.workerAgent)
+		setIfChanged("orchestrator-agent", &cfg.Orchestrator.Agent, opts.orchestratorAgent)
+		setIfChanged("agent-rules", &cfg.AgentRules, opts.agentRules)
+		setIfChanged("agent-rules-file", &cfg.AgentRulesFile, opts.agentRulesFile)
+		setIfChanged("orchestrator-rules", &cfg.OrchestratorRules, opts.orchestratorRules)
+		setIfChanged("orchestrator-rules-file", &cfg.OrchestratorRulesFile, opts.orchestratorRulesFile)
+		setIfChanged("reviewer-rules", &cfg.ReviewerRules, opts.reviewerRules)
+		setIfChanged("reviewer-rules-file", &cfg.ReviewerRulesFile, opts.reviewerRulesFile)
+		setIfChanged("tracker-repo", &cfg.TrackerIntake.Repo, opts.trackerRepo)
+		setIfChanged("tracker-assignee", &cfg.TrackerIntake.Assignee, opts.trackerAssignee)
+		setIfChanged("tracker-label", &cfg.TrackerIntake.Label, opts.trackerLabel)
+		setIfChanged("done-reports", &cfg.DoneReports, opts.doneReports)
+		setIfChanged("silent-workers", &cfg.SilentWorkers, opts.silentWorkers)
+		if changed("paused") {
+			cfg.Paused = paused
+		}
+		if changed("digest") {
+			if cfg.Digest == nil {
+				cfg.Digest = &digestConfig{}
+			}
+			cfg.Digest.Enabled = digestOn
+		}
+		if changed("tracker-intake") {
+			cfg.TrackerIntake.Enabled = opts.trackerIntake
+		}
+		if changed("env") {
+			cfg.Env = env
+		}
+		if changed("symlink") {
+			cfg.Symlinks = opts.symlink
+		}
+		if changed("post-create") {
+			cfg.PostCreate = opts.postCreate
+		}
+		if changed("pre-remove") {
+			cfg.PreRemove = opts.preRemove
+		}
+		if changed("reviewer") {
+			cfg.Reviewers = reviewersForFlags(opts.reviewers)
+		}
+	}, nil
 }
 
 // configEditAttempts bounds how often an edit is reapplied to a fresh read after another edit won.

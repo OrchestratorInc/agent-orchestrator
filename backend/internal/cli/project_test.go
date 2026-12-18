@@ -139,12 +139,26 @@ func TestProjectSetConfig_PreRemoveConfigJSON(t *testing.T) {
 	}
 }
 
-func TestBuildProjectConfigTrackerIntakeFlags(t *testing.T) {
+// applyConfigFlags applies the set-config field-flag edit to the config current returns.
+func applyConfigFlags(opts projectSetConfigOptions, changed func(name string) bool, current func() (projectConfig, error)) (projectConfig, error) {
+	edit, err := projectConfigFlagEdit(opts, changed)
+	if err != nil {
+		return projectConfig{}, err
+	}
+	cfg, err := current()
+	if err != nil {
+		return projectConfig{}, err
+	}
+	edit(&cfg)
+	return cfg, nil
+}
+
+func TestProjectConfigFlagEditTrackerIntakeFlags(t *testing.T) {
 	changed := func(name string) bool {
 		return name == "tracker-intake" || name == "tracker-repo" || name == "tracker-assignee"
 	}
 	current := func() (projectConfig, error) { return projectConfig{}, nil }
-	got, err := buildProjectConfig(projectSetConfigOptions{
+	got, err := applyConfigFlags(projectSetConfigOptions{
 		trackerIntake:   true,
 		trackerRepo:     "acme/demo",
 		trackerAssignee: "alice",
@@ -158,37 +172,37 @@ func TestBuildProjectConfigTrackerIntakeFlags(t *testing.T) {
 	}
 }
 
-func TestBuildProjectConfigPausedKeepsRoutines(t *testing.T) {
+func TestProjectConfigFlagEditPausedKeepsRoutines(t *testing.T) {
 	changed := func(name string) bool { return name == "paused" }
 	current := func() (projectConfig, error) {
 		return projectConfig{Routines: []routineConfig{{ID: "rt_a", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}}, nil
 	}
-	got, err := buildProjectConfig(projectSetConfigOptions{paused: "true"}, changed, current)
+	got, err := applyConfigFlags(projectSetConfigOptions{paused: "true"}, changed, current)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !got.Paused || len(got.Routines) != 1 {
 		t.Fatalf("config = %#v, want paused with its routine kept", got)
 	}
-	if got, err = buildProjectConfig(projectSetConfigOptions{paused: "false"}, changed, current); err != nil || got.Paused {
+	if got, err = applyConfigFlags(projectSetConfigOptions{paused: "false"}, changed, current); err != nil || got.Paused {
 		t.Fatalf("--paused false = %#v, %v", got.Paused, err)
 	}
-	if _, err := buildProjectConfig(projectSetConfigOptions{paused: "soon"}, changed, current); err == nil {
+	if _, err := applyConfigFlags(projectSetConfigOptions{paused: "soon"}, changed, current); err == nil {
 		t.Fatal("--paused soon was accepted")
 	}
 }
 
-func TestBuildProjectConfigDigestOnOff(t *testing.T) {
+func TestProjectConfigFlagEditDigestOnOff(t *testing.T) {
 	changed := func(name string) bool { return name == "digest" }
 	current := func() (projectConfig, error) { return projectConfig{}, nil }
-	got, err := buildProjectConfig(projectSetConfigOptions{digest: "on"}, changed, current)
+	got, err := applyConfigFlags(projectSetConfigOptions{digest: "on"}, changed, current)
 	if err != nil || got.Digest == nil || !got.Digest.Enabled {
 		t.Fatalf("--digest on = %#v, %v", got.Digest, err)
 	}
-	if got, err = buildProjectConfig(projectSetConfigOptions{digest: "off"}, changed, current); err != nil || got.Digest.Enabled {
+	if got, err = applyConfigFlags(projectSetConfigOptions{digest: "off"}, changed, current); err != nil || got.Digest.Enabled {
 		t.Fatalf("--digest off = %#v, %v", got.Digest, err)
 	}
-	if _, err := buildProjectConfig(projectSetConfigOptions{digest: "sometimes"}, changed, current); err == nil {
+	if _, err := applyConfigFlags(projectSetConfigOptions{digest: "sometimes"}, changed, current); err == nil {
 		t.Fatal("--digest sometimes was accepted")
 	}
 }
