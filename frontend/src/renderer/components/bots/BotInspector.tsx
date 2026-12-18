@@ -7,7 +7,7 @@ import { nextArtifactRequestKey } from "../../lib/artifact-requests";
 import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
-import { inspectorIsOpen, type InspectorView, useUiStore } from "../../stores/ui-store";
+import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import type { ArtifactOpenRequest } from "../SessionArtifactsView";
@@ -224,7 +224,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	const browserView = useBrowserView({
 		sessionId: uiKey,
 		origin: hostId ? { hostId, sessionId: home.id, proxyBase: remoteBase ?? "" } : undefined,
-		active: panelOpen && view === "browser",
+		active: panelOpen && isBrowserInspectorView(view),
 		poppedOut: false,
 		previewUnavailable,
 		sessionEnded: !sessionIsActive(home),

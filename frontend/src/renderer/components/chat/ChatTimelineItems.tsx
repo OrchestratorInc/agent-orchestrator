@@ -2896,7 +2896,6 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const hasBody = !bare && (lines.length > 0 || Boolean(href));
 	const inlineLink = bare && href && descriptor?.linkLabelKey ? { href, label: t(descriptor.linkLabelKey) } : undefined;
 	const open = override ?? false;
-	const stepLine = useStepLine();
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">
 			<div className="flex min-w-0 items-center gap-2">
@@ -2904,7 +2903,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 					onClick={() => setOverride(!open)}
 					disabled={!hasBody}
 					aria-expanded={hasBody ? open : undefined}
-					data-step-open={open && hasBody && stepLine ? "" : undefined}
+					data-step-open={open && hasBody ? "" : undefined}
 					aria-label={descriptor?.ariaLabel ?? label}
 					className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default", inlineLink && "w-auto min-w-0")}
 				>
@@ -2942,7 +2941,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<ActivityStepBody text>
+						<ActivityStepBody>
 							<div className="activity-action-lines flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
 								{lines.map((line, index) => <span key={index}>{line}</span>)}
 								{href && descriptor?.linkLabelKey ? (
@@ -2963,17 +2962,8 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
  * A `running` activity with no completion is a real terminal state here, not a
  * spinner that hangs forever — a provider can start a command and supersede it.
  */
-/** True under a thread: an opened step's details hang under its row instead of drawing a line of their own. */
+/** True under a thread or a step's own line: a spawned worker's row then draws no arrow of its own. */
 const InsideActivityRail = createContext(false);
-
-/**
- * Whether a row's opened details draw their own straight line (a step on its own, not
- * one under a thread). The row marks itself `data-step-open` so styles.css can start
- * that line under its icon without a `:has()` over the timeline.
- */
-function useStepLine(): boolean {
-	return !useContext(InsideActivityRail);
-}
 
 /**
  * The thread a row's children hang from: a run's steps, or an edit's files. The line
@@ -2990,22 +2980,14 @@ export function ActivityRail({ children, className }: { children: ReactNode; cla
 	);
 }
 
-/**
- * An opened step's details. Inside a thread nothing is drawn beside them: a box (output,
- * a diff) starts under the step's icon, and plain text lines up with the step's label.
- * A step on its own keeps a straight line under its icon.
- */
-function ActivityStepBody({ children, list = false, text = false, className }: {
+/** The row marks itself `data-step-open` so styles.css starts this line under its icon without `:has()`. */
+function ActivityStepBody({ children, list = false, className }: {
 	children: ReactNode;
 	/** A list of its own (an edit's files): it hangs on a thread of its own. */
 	list?: boolean;
-	/** Plain text rather than a box: it lines up with the step's label. */
-	text?: boolean;
 	className?: string;
 }) {
-	const insideRail = useContext(InsideActivityRail);
 	if (list) return <ActivityRail>{children}</ActivityRail>;
-	if (insideRail) return <div className={cn(text && "activity-step-text", className)}>{children}</div>;
 	return (
 		<InsideActivityRail.Provider value={true}>
 			<div data-activity-rail="" className={cn("activity-step-line", className)}>
@@ -3065,7 +3047,6 @@ function GenericActivityRow({
 	// An edit of several files opens onto them hung on a thread from its row. Folded
 	// repeats keep each call's list in its own body, so they draw the plain step line.
 	const threadedFiles = activity.activityKind === "file_change" && files.length > 1 && repeats.length === 0;
-	const stepLine = useStepLine();
 
 	return (
 		<div
@@ -3087,7 +3068,7 @@ function GenericActivityRow({
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
 				data-thread-parent={open && threadedFiles ? "" : undefined}
-				data-step-open={open && hasBody && stepLine && !threadedFiles ? "" : undefined}
+				data-step-open={open && hasBody && !threadedFiles ? "" : undefined}
 				className={cn(
 					compactSummary
 						? ACTIVITY_SUMMARY_BUTTON_CLASS
@@ -3942,11 +3923,11 @@ function FileChangeRow({ file, cwd, name }: {
 					)}
 				/>
 			</Pressable>
-			{/* The diff starts where the row's text does, under "Edited". */}
+			{/* A file row has no icon for a step line, so its diff hangs on the edit's thread. */}
 			{open ? (
-				<ActivityStepBody className="activity-file-inset">
+				<div className="activity-file-inset">
 					<FileChangePatchCard file={file} hints={{ cwd }} />
-				</ActivityStepBody>
+				</div>
 			) : null}
 		</li>
 	);
@@ -4179,7 +4160,6 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	const progressLine = !step && !serverLabel && detail?.progress ? lastLine(detail.progress) : undefined;
 	const failed = activity.status === "failed" || detail?.success === false || Boolean(detail?.error);
 	const hasBody = mcpToolHasBody(activity);
-	const stepLine = useStepLine();
 
 	return (
 		<div className="min-w-0 max-w-full" data-chat-activity-id={activity.id}>
@@ -4189,7 +4169,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				onClick={toggle}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
-				data-step-open={open && hasBody && stepLine ? "" : undefined}
+				data-step-open={open && hasBody ? "" : undefined}
 				className={cn(
 					ACTIVITY_SUMMARY_BUTTON_CLASS,
 					"activity-row-toggle",
@@ -4363,7 +4343,6 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const failed = view.state === "failed";
 	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
 	const hasMutedLines = Boolean(view.lines?.some((entry) => entry.tone !== "error"));
-	const stepLine = useStepLine();
 
 	return (
 		<div className="min-w-0 max-w-full">
@@ -4371,7 +4350,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				onClick={() => setOpen((prev) => !prev)}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
-				data-step-open={open && hasBody && stepLine ? "" : undefined}
+				data-step-open={open && hasBody ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
 				<Bot aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
@@ -4403,7 +4382,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<ActivityStepBody text>
+						<ActivityStepBody>
 						<div className="flex flex-col gap-1 pb-1">
 							{failed && view.error ? (
 								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">

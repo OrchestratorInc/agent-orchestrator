@@ -7376,7 +7376,7 @@ export function Timeline({
 					)}
 				>
 					{/* Kept while crowded: widening the chat reveals the track without a rerender. */}
-					<div className="absolute inset-0 cursor-grab group-active/scroll:cursor-grabbing">
+					<div className="chat-scroll-track absolute inset-0">
 						{markerTicks}
 				</div>
 

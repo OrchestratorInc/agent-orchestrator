@@ -1036,7 +1036,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
 	});
 
-	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {
+	it("opens a Cloud session's PR in the sidebar's PR view, as a local one", () => {
 		useUiStore.setState({ developerMode: true, modularSidebar: true });
 		const session = makeSession({
 			cloud: { orgId: "org-1" } as WorkspaceSession["cloud"],
@@ -1059,9 +1059,11 @@ describe("SessionQuickDetailsPanel", () => {
 				subagentsAvailable={false}
 			/>,
 		);
+		openExternalMock.mockClear();
 		fireEvent.click(screen.getByTestId("quick-details-pr-row"));
-		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/141");
-		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
+		expect(openExternalMock).not.toHaveBeenCalled();
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).toBe(true);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toContain("pr:https://github.com/org/repo/pull/141");
 	});
 
 	it("right-clicking a ready PR's row offers open, Merge, copy and Close, words only", async () => {
@@ -1271,7 +1273,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(await actionRows({ mergeQueue: { state: "queued", position: 2 } } as Partial<SessionPRSummary>)).toEqual(["Open", "Open on GitHub", "Copy link", "Copy branch name", "Close pull request"]);
 	});
 
-	it("a Cloud PR row's menu has no separate Open, since a click already opens the provider", async () => {
+	it("a Cloud PR row's menu opens its PR view as well as the provider", async () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				onOpenInspectorView={vi.fn()}
@@ -1283,7 +1285,7 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
 		// Without the PR summary there is no branch to copy.
-		expect(menuRows(menu)).toEqual([["Open on GitHub", "G"], ["Copy link", "C"]]);
+		expect(menuRows(menu)).toEqual([["Open", "O"], ["Open on GitHub", "G"], ["Copy link", "C"]]);
 		fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy link" }));
 		expect(writeTextMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/42");
 	});

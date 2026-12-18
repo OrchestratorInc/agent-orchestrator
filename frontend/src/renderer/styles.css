@@ -2639,15 +2639,25 @@ html[data-new-desktop-ui] .chat-tree > :not(:last-child)::after {
 	background: var(--chat-tree-arm-paint);
 }
 
-/* The last child: the spine runs down to its header and turns into its arm. */
+/* The last child's elbow is painted, not bordered: a 1.5px border draws 1px wide. */
 html[data-new-desktop-ui] .chat-tree > :last-child::before {
 	top: calc(-1 * var(--chat-tree-gap));
 	left: calc(var(--chat-tree-x) - var(--chat-tree-indent) - var(--chat-tree-stroke) / 2);
 	width: calc(var(--chat-tree-arm) + var(--chat-tree-stroke) / 2);
 	height: calc(var(--chat-tree-gap) + var(--chat-tree-head) + var(--chat-tree-stroke) / 2);
-	border-left: var(--chat-tree-stroke) solid var(--chat-tree-line);
-	border-bottom: var(--chat-tree-stroke) solid var(--chat-tree-line);
-	border-bottom-left-radius: var(--chat-tree-elbow);
+	background:
+		linear-gradient(var(--chat-tree-line), var(--chat-tree-line))
+			0 0 / var(--chat-tree-stroke) calc(100% - var(--chat-tree-elbow)) no-repeat,
+		radial-gradient(
+			circle at 100% 0,
+			transparent calc(var(--chat-tree-elbow) - var(--chat-tree-stroke) - 0.5px),
+			var(--chat-tree-line) calc(var(--chat-tree-elbow) - var(--chat-tree-stroke)),
+			var(--chat-tree-line) calc(var(--chat-tree-elbow) - 0.5px),
+			transparent var(--chat-tree-elbow)
+		)
+			0 100% / var(--chat-tree-elbow) var(--chat-tree-elbow) no-repeat,
+		linear-gradient(var(--chat-tree-line), var(--chat-tree-line))
+			100% 100% / calc(100% - var(--chat-tree-elbow)) var(--chat-tree-stroke) no-repeat;
 }
 
 html[data-new-desktop-ui] .chat-tree > :last-child::after {
@@ -2669,6 +2679,49 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	--chat-tree-x: 7px;
 	--chat-tree-head: calc(var(--spacing) * 3.5);
 	--chat-tree-gap: 0px;
+}
+
+html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-step-open]) {
+	--step-line: color-mix(in srgb, var(--color-text-muted) 15%, transparent);
+	--step-stroke: 1.5px;
+}
+
+/* Painted as a fill, not a border: a 1.5px border draws 1px wide. */
+html[data-new-desktop-ui] .activity-step-line {
+	position: relative;
+	margin-left: calc(var(--step-icon-x, 7px) - var(--step-stroke) / 2);
+	padding-left: calc(15px + var(--step-stroke) / 2);
+	background: linear-gradient(var(--step-line), var(--step-line)) 0 0 / var(--step-stroke) 100% no-repeat;
+}
+
+html[data-new-desktop-ui] .activity-step-line::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: -12px;
+	width: var(--step-stroke);
+	height: 12px;
+	background: var(--step-line);
+	pointer-events: none;
+}
+
+html[data-new-desktop-ui] .activity-action-lines {
+	padding-inline: 0;
+}
+
+html[data-new-desktop-ui] .activity-row-toggle[data-step-open] {
+	position: relative;
+}
+
+html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
+	content: "";
+	position: absolute;
+	left: calc(var(--step-icon-x, 7px) - var(--step-stroke) / 2);
+	top: calc(50% + 10px);
+	bottom: 0;
+	width: var(--step-stroke);
+	background: var(--step-line);
+	pointer-events: none;
 }
 
 /* The live row's label (current step, retry chip, setup label) fades in once when the
@@ -5174,6 +5227,10 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	pointer-events: none;
 }
 
+.chat-scroll-track {
+	cursor: pointer;
+}
+
 .chat-scroll-marker {
 	position: absolute;
 	right: 3px;
@@ -5883,6 +5940,19 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 .session-inspector__toolbar > .files-panel__topbar-host {
 	width: 100%;
 	min-width: 0;
+}
+
+.session-inspector__toolbar--browser .browser-panel__unified-toolbar {
+	width: 100%;
+}
+
+.session-inspector__toolbar--browser .browser-panel__address-bar {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.session-inspector__toolbar--browser .browser-panel__url-wrap {
+	max-width: none;
 }
 
 /* In browser mode, center the address field in the space between the tabs and

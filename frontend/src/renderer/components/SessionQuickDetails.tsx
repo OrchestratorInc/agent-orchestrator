@@ -349,13 +349,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		</>
 	) : null;
 
-	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
-	// has no PR view there, on its provider.
+	// A session's PR, local or Cloud, opens in its PR view.
 	// ⌘-click (Ctrl-click off macOS) opens it on its provider instead, as a link would.
 	const openPR = (url: string, event?: { metaKey: boolean; ctrlKey: boolean }, browserUrl = url) => {
 		if (!url) return;
 		const inBrowser = Boolean(event && (isMacPlatform() ? event.metaKey : event.ctrlKey));
-		if (!session.cloud && !inBrowser) {
+		if (!inBrowser) {
 			openPRInSession(uiSessionId, url);
 			return;
 		}
@@ -363,12 +362,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	};
 
 	// A PR row's right-click menu, words only, built from what the row already
-	// read so it opens on its final rows. Open goes where a click does; a Cloud
-	// session's click already opens the provider, so its menu leaves Open out.
+	// read so it opens on its final rows. Open goes where a click does.
 	const prLinkEntries = (url: string, summary: SessionPRSummary | undefined): MenuEntry[] => {
 		const browserUrl = summary?.htmlUrl || url;
 		const entries: MenuEntry[] = [];
-		if (!session.cloud) entries.push({ kind: "item", id: "pr-open", label: t("command.open"), onSelect: () => openPR(url), accelerator: "o" });
+		entries.push({ kind: "item", id: "pr-open", label: t("command.open"), onSelect: () => openPR(url), accelerator: "o" });
 		entries.push({
 			kind: "item",
 			id: "pr-open-provider",
