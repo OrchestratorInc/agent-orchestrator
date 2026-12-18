@@ -894,6 +894,9 @@ func (c *conversation) askServerOrigins(sessionID string) {
 		defer cancel()
 		// Only icons depend on it, so a failure is left for the next opening report.
 		if _, err := c.conn.CallExtension(ctx, "_ao/session/mcp_status", map[string]any{"sessionId": sessionID}); err != nil {
+			if c.log != nil {
+				c.log.Debug("failed to query Claude MCP server origins", "err", err)
+			}
 			c.mu.Lock()
 			c.askedServerOrigins = false
 			c.mu.Unlock()
