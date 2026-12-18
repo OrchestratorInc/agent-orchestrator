@@ -4324,6 +4324,8 @@ export function Timeline({
 	const pinnedRef = useRef(!pendingReading.current);
 	const [pinned, setPinned] = useState(!pendingReading.current);
 	const getScroller = useCallback(() => scroller.current, []);
+	// A bubbles chat keeps its newest bubble still while a reply streams above it (useScrollFollow).
+	const followsBubbles = Boolean(useContext(BubbleReplies));
 	const {
 		glideToEnd,
 		followEnd,
@@ -4336,7 +4338,7 @@ export function Timeline({
 		reaim,
 		shift: shiftScroll,
 		endFlight,
-	} = useScrollFollow(getScroller);
+	} = useScrollFollow(getScroller, followsBubbles);
 	// Set when the reader sends or jumps to the latest: the next layout glides there
 	// instead of snapping. Opening a chat never animates, so the first layout snaps.
 	const glideRequested = useRef(false);
@@ -6122,6 +6124,10 @@ export function Timeline({
 	// over the first frames (and may arrive in more than one snapshot), so keep
 	// snapping briefly after the first real layout instead of animating across them.
 	const followOrSnapToEnd = useCallback((node: HTMLElement) => {
+		// A bubbles chat's new row stands at the 200px estimate until it is measured,
+		// later in the same frame. Following that end would scroll past the real one,
+		// and the view would drop back once the row is measured; the measure follows.
+		if (followsBubbles && virtualized && virtualizer.getVirtualItems().some((row) => !virtualizer.itemSizeCache.has(row.key))) return;
 		// Sending shrinks the composer, which resizes the viewport. That must not turn
 		// the send's glide into a jump: keep it on course to the new end.
 		if (viewportResize.current && (glideRequested.current || isFlying())) {
@@ -6151,7 +6157,7 @@ export function Timeline({
 			return;
 		}
 		followEnd();
-	}, [followEnd, markWritten, cancelScrollFollow, isFlying, isGliding, reaim]);
+	}, [followEnd, markWritten, cancelScrollFollow, isFlying, isGliding, reaim, followsBubbles, virtualized, virtualizer]);
 
 	const syncScrollLayout = useCallback(() => {
 		if (scroller.current && notRendered(scroller.current)) {
@@ -6331,6 +6337,14 @@ export function Timeline({
 		if (virtualized && wrapper?.isConnected && Number.isInteger(virtualIndex)) {
 			spacerTakes(settle.following);
 			virtualizer.resizeItem(virtualIndex, Math.round(wrapper.getBoundingClientRect().height));
+			// A row the same commit added (a message that split the turn) still stands at
+			// the estimate; measure it too, or the end below lands past the real one and
+			// the view drops back when the row is measured a frame later.
+			for (const row of Array.from(virtualContent.current?.children ?? []) as HTMLElement[]) {
+				const at = Number(row.dataset.index);
+				if (!Number.isInteger(at) || at === virtualIndex || virtualizer.itemSizeCache.has(virtualItemKey(at))) continue;
+				virtualizer.resizeItem(at, Math.round(row.getBoundingClientRect().height));
+			}
 			const total = virtualizer.getTotalSize();
 			if (virtualContent.current) virtualContent.current.style.height = `${total}px`;
 			renderedVirtualHeight.current = total;
@@ -6398,7 +6412,7 @@ export function Timeline({
 			}
 			row.animate([{ transform: from }, { transform: "none" }], { duration: SETTLE_SLIDE_MS, easing: SETTLE_EASE });
 		});
-	}, [virtualized, virtualizer, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold]);
+	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold]);
 
 	// Rows above the view come and go: an older page loads in, or a reload re-reads the
 	// chat's pages from its new newest row and drops the oldest ones (every send does
