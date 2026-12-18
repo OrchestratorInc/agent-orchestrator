@@ -228,7 +228,9 @@ func (d opencodeUsageData) limits(now time.Time) domain.AgentAccountLimits {
 		case meter.window.Limited:
 			window.UsedPercent = 100
 			out.ReachedScopes = append(out.ReachedScopes, "")
-			out.Incomplete = true
+			if !ok || window.ResetsAt == nil || !window.ResetsAt.After(now) {
+				out.Incomplete = true
+			}
 		case !ok:
 			out.Incomplete = true
 		default:
