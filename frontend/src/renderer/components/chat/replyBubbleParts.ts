@@ -2,7 +2,7 @@
  * A long reply in a bubbles chat (a bot's) reads as several small bubbles, not
  * one tall one. This cuts a reply's markdown into the parts to draw, without
  * changing a character of it: each part is a slice of the reply, and only blank
- * lines fall between two parts.
+ * lines and message breaks fall between two parts.
  *
  * - A table is a part of its own, drawn as its own box.
  * - A code block is a part of its own, drawn as its own box: a short shell block
@@ -10,6 +10,9 @@
  * - A heading, or a line that is only bold ("**Top issues:**"), opens a new part
  *   and keeps what follows it.
  * - A part that has grown long ends at the next plain paragraph.
+ * - A line holding only `---` (any thematic break) on its own is a message
+ *   break: the bot sends separate messages this way (its prompt says so). It
+ *   ends the part and is not drawn.
  *
  * Only top-level blocks are cut: a list keeps its items and what is indented
  * under them, and a code block is never cut inside. A reply whose links are defined
@@ -32,6 +35,8 @@ const SHELL_FENCE = /^ {0,3}(`{3,}|~{3,})\s*(sh|bash|zsh|shell)\s*$/;
 /** More lines than this is a script to read, not commands to run one by one. */
 const MOST_COMMANDS = 4;
 const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:\s/m;
+/** A thematic break alone in its block: a message break, not a line to draw. */
+const MESSAGE_BREAK = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 
 export function replyBubbleParts(markdown: string): ReplyBubblePart[] {
 	const whole: ReplyBubblePart[] = [{ kind: "text", text: markdown, start: 0 }];
@@ -49,6 +54,10 @@ export function replyBubbleParts(markdown: string): ReplyBubblePart[] {
 	for (const { start, end } of topLevelBlocks(markdown)) {
 		const block = markdown.slice(start, end);
 		const lines = block.split("\n");
+		if (MESSAGE_BREAK.test(block)) {
+			close();
+			continue;
+		}
 		if (TOP_FENCE.test(lines[0]!)) {
 			close();
 			parts.push({ kind: commandLines(block).length > 0 ? "command" : "code", text: block, start });
