@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -47,6 +49,9 @@ const (
 	// closed PR whose head SHA is unchanged can otherwise read stale. This caps
 	// how long that inference can persist.
 	DefaultPRMaxAge = 5 * time.Minute
+	// guardConcurrency stays small to keep guard bursts inside GitHub's secondary rate limits.
+	guardConcurrency           = 6
+	defaultGuardRequestTimeout = 10 * time.Second
 	// BatchSize is the maximum number of PRs in one provider batch fetch.
 	BatchSize = 25
 	// DefaultLifecycleTimeout bounds a poll's open-PR lifecycle reactions.
@@ -324,6 +329,7 @@ type Observer struct {
 	trigger chan struct{}
 	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
 	lifecycleTimeout time.Duration
+	guardTimeout     time.Duration
 	// telemetry receives the aggregated poll stats and rate-limit events (see
 	// telemetry.go). Nil reports nothing.
 	telemetry ports.EventSink
@@ -347,6 +353,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		branchStates:             cfg.BranchStates,
 		telemetry:                cfg.Telemetry,
 		lifecycleTimeout:         DefaultLifecycleTimeout,
+		guardTimeout:             defaultGuardRequestTimeout,
 		forcedReviews:            map[string]bool{},
 		pendingLifecycle:         map[string]bool{},
 		refreshInFlight:          map[domain.SessionID]bool{},
@@ -1035,7 +1042,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		return nil
 	}
 
-	repoGuards := o.guardRepos(ctx, sessionRepos)
+	repoGuards := o.guardRepos(ctx, sessionRepos, now)
 	repoRefreshOK := pendingRepoRefreshes(repoGuards)
 	markRepoRefreshFailed := func(repo ports.SCMRepo) {
 		key := prKey(repo, 0)
@@ -1698,25 +1705,95 @@ func repoNames(refs []ports.SCMPRRef) string {
 	return strings.Join(names, ",")
 }
 
-func (o *Observer) guardRepos(ctx context.Context, sessionRepos []sessionRepo) map[string]repoGuardState {
+func (o *Observer) guardRepos(ctx context.Context, sessionRepos []sessionRepo, now time.Time) map[string]repoGuardState {
+	keys := []string{}
 	repos := map[string]ports.SCMRepo{}
 	for _, sr := range sessionRepos {
-		repos[prKey(sr.repo, 0)] = sr.repo
+		key := prKey(sr.repo, 0)
+		if _, ok := repos[key]; !ok {
+			keys = append(keys, key)
+		}
+		repos[key] = sr.repo
 	}
-	out := map[string]repoGuardState{}
-	for key, repo := range repos {
+	jobs := make([]guardJob, len(keys))
+	hadETag := make([]bool, len(keys))
+	for i, key := range keys {
+		repo := repos[key]
 		prev, had := o.Cache.RepoPRListETag[key]
-		started := time.Now()
-		res, err := o.provider.RepoPRListGuard(ctx, repo, prev)
-		o.logProviderRequest("repo_pr_list_guard", repoFullName(repo), started, err)
-		if err != nil {
-			o.logger.Error("scm observer: repo PR-list guard failed", "repo", repoFullName(repo), "err", err)
-			out[key] = repoGuardState{hadETag: had, err: err}
+		hadETag[i] = had
+		jobs[i] = guardJob{
+			stage: "repo_pr_list_guard",
+			repo:  repo,
+			call: func(ctx context.Context) (ports.SCMGuardResult, error) {
+				return o.provider.RepoPRListGuard(ctx, repo, prev)
+			},
+		}
+	}
+	results := o.runGuards(ctx, jobs, now)
+	out := make(map[string]repoGuardState, len(keys))
+	for i, key := range keys {
+		res := results[i]
+		if res.err != nil {
+			if !errors.Is(res.err, errGuardCoolingDown) {
+				o.logger.Error("scm observer: repo PR-list guard failed", "repo", repoFullName(repos[key]), "err", res.err)
+			}
+			out[key] = repoGuardState{hadETag: hadETag[i], err: res.err}
 			continue
 		}
-		out[key] = repoGuardState{result: res, hadETag: had}
+		out[key] = repoGuardState{result: res.result, hadETag: hadETag[i]}
 	}
 	return out
+}
+
+// errGuardCoolingDown fails a guard skipped for cooldown, so nothing it covers is acknowledged.
+var errGuardCoolingDown = errors.New("scm observer: provider in rate-limit cooldown; guard not sent")
+
+type guardJob struct {
+	stage string
+	repo  ports.SCMRepo
+	call  func(ctx context.Context) (ports.SCMGuardResult, error)
+}
+
+type guardOutcome struct {
+	result ports.SCMGuardResult
+	err    error
+}
+
+// runGuards returns outcomes aligned with jobs; a rate-limit answer cools the provider so its queued guards are skipped.
+func (o *Observer) runGuards(ctx context.Context, jobs []guardJob, now time.Time) []guardOutcome {
+	out := make([]guardOutcome, len(jobs))
+	if len(jobs) == 0 {
+		return out
+	}
+	var g errgroup.Group
+	g.SetLimit(guardConcurrency)
+	for i, job := range jobs {
+		g.Go(func() error {
+			out[i] = o.runGuard(ctx, job, now)
+			return nil
+		})
+	}
+	_ = g.Wait()
+	return out
+}
+
+func (o *Observer) runGuard(ctx context.Context, job guardJob, now time.Time) guardOutcome {
+	if err := ctx.Err(); err != nil {
+		return guardOutcome{err: err}
+	}
+	if o.inRateLimitCooldown(now, job.repo.Provider) {
+		return guardOutcome{err: errGuardCoolingDown}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, o.guardTimeout)
+	defer cancel()
+	started := time.Now()
+	res, err := job.call(reqCtx)
+	o.logProviderRequest(job.stage, repoFullName(job.repo), started, err)
+	if cooldown, ok := rateLimitCooldown(now, err); err != nil && ok {
+		o.setRateLimitCooldown(now, job.repo.Provider, cooldown)
+		o.logger.Warn("scm observer: provider rate-limited during guard; entering cooldown", "provider", job.repo.Provider, "stage", job.stage, "cooldown", cooldown, "err", err)
+	}
+	return guardOutcome{result: res, err: err}
 }
 
 func pendingRepoRefreshes(guards map[string]repoGuardState) map[string]bool {
@@ -2080,6 +2157,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		commitETags:   map[string]pendingCacheString{},
 		candidateKeys: map[string]bool{},
 	}
+	checkGuards := o.commitCheckGuards(ctx, subjects, now)
 	for _, s := range subjects {
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
@@ -2107,11 +2185,12 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		if s.known.HeadSHA != "" && !terminal {
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]
-			started := time.Now()
-			res, err := o.provider.CommitChecksGuard(ctx, s.repo, s.known.HeadSHA, prev)
-			o.logProviderRequest("commit_checks_guard", repoFullName(s.repo), started, err)
+			guard := checkGuards[s]
+			res, err := guard.result, guard.err
 			if err != nil {
-				o.logger.Error("scm observer: commit check-runs guard failed", "pr", s.known.URL, "sha", s.known.HeadSHA, "err", err)
+				if !errors.Is(err, errGuardCoolingDown) {
+					o.logger.Error("scm observer: commit check-runs guard failed", "pr", s.known.URL, "sha", s.known.HeadSHA, "err", err)
+				}
 				if markRepoFailed != nil {
 					markRepoFailed(s.repo)
 				}
@@ -2156,6 +2235,32 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 	}
 	return selection
+}
+
+func (o *Observer) commitCheckGuards(ctx context.Context, subjects map[string]*subject, now time.Time) map[*subject]guardOutcome {
+	var guarded []*subject
+	var jobs []guardJob
+	for _, s := range subjects {
+		if !s.hasPR || s.known.Number <= 0 || s.known.HeadSHA == "" || s.known.Merged || s.known.Closed {
+			continue
+		}
+		repo, sha := s.repo, s.known.HeadSHA
+		prev := o.Cache.CommitChecksETag[commitKey(repo, sha)]
+		guarded = append(guarded, s)
+		jobs = append(jobs, guardJob{
+			stage: "commit_checks_guard",
+			repo:  repo,
+			call: func(ctx context.Context) (ports.SCMGuardResult, error) {
+				return o.provider.CommitChecksGuard(ctx, repo, sha, prev)
+			},
+		})
+	}
+	results := o.runGuards(ctx, jobs, now)
+	out := make(map[*subject]guardOutcome, len(guarded))
+	for i, s := range guarded {
+		out[s] = results[i]
+	}
+	return out
 }
 
 func missingLocalState(pr domain.PullRequest) bool {
