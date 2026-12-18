@@ -896,6 +896,8 @@ func TestLoadTerminateOnPRMerge(t *testing.T) {
 
 // The Chrome relay is a draft: off unless the user turns it on.
 func TestLoadCloudChromeRelayToggle(t *testing.T) {
+	// Clear it so the default holds whatever the surrounding shell exports.
+	t.Setenv("AO_CLOUD_CHROME_RELAY", "")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
