@@ -576,6 +576,23 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
 	});
 
+	it("holds no room for a connectors row the chat has not filled on a bot's card", () => {
+		let slot: HTMLDivElement | null = null;
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				botSessions={[{ id: "w1", title: "Fix login", provider: "claude-code" } as never]}
+				connectorsRef={(node) => { slot = node; }}
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [] })}
+				subagentsAvailable={false}
+			/>,
+		);
+		expect(slot).not.toBeNull();
+		expect(slot!.className).not.toContain("h-7");
+	});
+
 	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
