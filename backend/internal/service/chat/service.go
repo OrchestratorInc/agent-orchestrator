@@ -180,6 +180,7 @@ type Service struct {
 	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
 }
 
+// MCPServerOrigins resolves configured remote MCP server origins by server name.
 type MCPServerOrigins func(ctx context.Context, harness domain.AgentHarness, workspace, repoPath string) map[string]string
 
 type mcpOriginsKey struct {
@@ -195,6 +196,7 @@ type mcpOriginsEntry struct {
 
 const mcpOriginsCacheTTL = 30 * time.Second
 
+// SetMCPServerOrigins installs the fallback lookup for missing MCP server origins.
 func (s *Service) SetMCPServerOrigins(lookup MCPServerOrigins) {
 	s.mcpOriginsMu.Lock()
 	s.mcpOrigins = lookup

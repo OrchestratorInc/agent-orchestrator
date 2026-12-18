@@ -141,6 +141,7 @@ func NativeNames(ctx context.Context, harness domain.AgentHarness, workspace str
 	return names
 }
 
+// NativeOrigins returns each configured remote tool server's scheme and host by name.
 func NativeOrigins(ctx context.Context, harness domain.AgentHarness, workspace, repoPath string, env map[string]string) map[string]string {
 	origins := map[string]string{}
 	if ctx.Err() != nil {
