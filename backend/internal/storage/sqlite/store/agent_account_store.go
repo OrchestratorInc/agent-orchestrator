@@ -179,6 +179,7 @@ func (s *Store) BindSessionAgentAccount(ctx context.Context, id domain.SessionID
 	})
 }
 
+// RunningAgentAccounts returns the accounts that sessions with a live agent run on.
 func (s *Store) RunningAgentAccounts(ctx context.Context) (map[string]bool, error) {
 	running := make(map[string]bool)
 	for p, harness := range accountProviderHarnesses() {
