@@ -66,7 +66,7 @@ it("waits for a changed body, then sends it with the original attachments", asyn
 
 it("sends without a removed image, taking its path out of the prose too", async () => {
 	const [kept, gone] = [".ao/attachments/image-a.png", ".ao/attachments/image-b.png"];
-	const value = messageEditDraft({ turnId: "t1", initialText: `Compare ${gone} with this`, attachments: [kept, gone] });
+	const value = messageEditDraft({ turnId: "t1", initialText: `Compare ${gone} with ${gone}.bak`, attachments: [kept, gone] });
 	const onEdit = vi.fn(async () => {});
 	open(value, onEdit);
 	const tray = () => renderer!.root.findByType("EditAttachmentTray" as never).props;
@@ -74,7 +74,7 @@ it("sends without a removed image, taking its path out of the prose too", async 
 	act(() => tray().onRemove(gone));
 	expect(tray().paths).toEqual([kept]);
 	await send();
-	expect(onEdit).toHaveBeenCalledExactlyOnceWith(withAttachmentReferences("Compare with this", [kept]), "Compare with this");
+	expect(onEdit).toHaveBeenCalledExactlyOnceWith(withAttachmentReferences(`Compare with ${gone}.bak`, [kept]), `Compare with ${gone}.bak`);
 });
 
 it("locks an unresolved delivery to its exact payload and offers Retry and Abandon, even while blocked", async () => {

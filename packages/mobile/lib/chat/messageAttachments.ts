@@ -40,7 +40,7 @@ export function withEditedBody(body: string, attachments: string[]): string {
 // Desktop's composer writes an inline image chip as its staged path. Every
 // caller here only displays the body, so those paths read as `[Image N]`,
 // numbered like the image tiles. Mirrors desktop's labelInlineImages.
-const INLINE_IMAGE_PATH = /(?<!\/)\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp)(?![A-Za-z0-9_-])/gi;
+const INLINE_IMAGE_PATH = /(?<!\/)\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp)(?!\.?[A-Za-z0-9_-])/gi;
 
 /** Takes one inline image's path out of the body, with one following space, as desktop does. */
 export function removeInlineImagePath(body: string, path: string): string {
