@@ -78,8 +78,8 @@ Follow this workflow discipline inside `browser_run`:
    current input/textbox values, real `<label>` accessible names,
    `[hint="..."]` cues on nameless/duplicate controls, `[active]`,
    `[error="..."]` on invalid fields, `<canvas>` dimensions, and refs. Link
-   `[url=/...]` strips same-origin hosts — resolve relative paths with
-   `new URL(path, page.url()).href` before calling `openTab()` or `page.goto()`.
+   `[url=/...]` strips same-origin hosts; `openTab("/...")` and
+   `page.goto("/...")` resolve relative paths against the active/target tab.
    When a visible modal dialog is open, `snapshot(page)` automatically scopes to
    it (`# modal: ...`, including open portaled popups) and prunes `inert`
    background subtrees; pass `{ selector: "body" }` to inspect behind it. Prefer

@@ -152,7 +152,7 @@ func TestEmbeddedBrowserGuidanceDocumentsRunWorkflow(t *testing.T) {
 		"never hide it with `catch(() => {})`",
 		"document.body.innerText",
 		`never pass ` + "`{ selector: 'main, [role=\"main\"]' }`" + ` or guessed selectors before confirming`,
-		"new URL(path, page.url()).href",
+		"resolve relative paths against the active/target tab",
 		"selectTab(tab)",
 		"up to 4 images per call",
 		"console.log(s)",

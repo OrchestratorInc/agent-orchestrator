@@ -197,7 +197,7 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			`[hint="..."]`,
 			`aria-haspopup="listbox"`,
 			"tabs.find(...)",
-			"new URL(path, page.url()).href",
+			`openTab("/...") and page.goto("/...") resolve relative paths`,
 			"up to 4 images per call",
 		} {
 			if !strings.Contains(got.Description, want) {
