@@ -31,7 +31,7 @@ export function SessionsGraph({ sessions, context = sessions, openSessionFor, re
 	sessions: WorkspaceSession[];
 	context?: WorkspaceSession[];
 	/** Opens a session a base-failure node names. */
-	openSessionFor?: (sessionId: string) => (() => void) | undefined;
+	openSessionFor?: (sessionId: string, sessionHost?: string) => (() => void) | undefined;
 	renderSessionCard: RenderCard;
 }) {
 	const { t } = useTranslation();
