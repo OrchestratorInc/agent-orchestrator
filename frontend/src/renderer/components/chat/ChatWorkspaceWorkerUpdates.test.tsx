@@ -148,6 +148,11 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("Audit usage");
 	});
 
+	it("shows no state on a bot chat's worker card, only its name", () => {
+		renderOrchestrator([automation("t1", 1, "Check current usage."), spawnRecord(), startedReply], vi.fn(), worker({ status: "working" }), "worker", "completed", undefined, undefined, true);
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent(/^Audit usage$/);
+	});
+
 	it("names a worker the session list does not have from its spawn record", () => {
 		const record = { ...spawnRecord(), detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288", displayName: "Audit usage", harness: "codex", href: "ao://sessions/proj/proj-288" } };
 		renderOrchestrator([automation("t1", 1, "Check current usage."), record, startedReply]);

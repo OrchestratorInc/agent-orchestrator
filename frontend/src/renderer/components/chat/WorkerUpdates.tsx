@@ -991,8 +991,8 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
 
 /**
  * The workers a turn started, in a bubbles chat (a bot's): one card each, under
- * the turn's replies. A card shows the worker's agent, its title and what it is
- * doing now, and opens its session; hovering it opens the card a session link shows.
+ * the turn's replies. A card shows the worker's agent and its title, and opens
+ * its session; hovering it opens the card a session link shows.
  */
 export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
 	return (
@@ -1015,10 +1015,7 @@ function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
 	const body = (
 		<>
 			{provider ? <AgentAvatar decorative provider={provider} className="size-icon-md shrink-0" /> : null}
-			<span className="grid min-w-0 flex-1">
-				<span className="truncate">{name}</span>
-				{session ? <span className="truncate text-xs text-muted-foreground">{waitingState(session).label}</span> : null}
-			</span>
+			<span className="min-w-0 flex-1 truncate">{name}</span>
 			{href ? <ChevronRight aria-hidden="true" className="size-icon-md shrink-0 text-passive" /> : null}
 		</>
 	);
