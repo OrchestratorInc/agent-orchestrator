@@ -113,6 +113,9 @@ func mergeCapacityWindow(kept, update *capacityWireWindow) *capacityWireWindow {
 		merged.UsedPercent = update.UsedPercent
 	}
 	if update.WindowDurationMins != nil {
+		if merged.WindowDurationMins != nil && *merged.WindowDurationMins != *update.WindowDurationMins && update.ResetsAt == nil {
+			merged.ResetsAt = nil // a different window; its reset is unknown
+		}
 		merged.WindowDurationMins = update.WindowDurationMins
 	}
 	if update.ResetsAt != nil {
