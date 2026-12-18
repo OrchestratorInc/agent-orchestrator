@@ -71,15 +71,22 @@ func (c *conversation) RequestPermission(
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}
-	if noFileEdits && pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindEdit {
-		if !editsOnlyInside(params.ToolCall, writableDir) {
-			return refuseFileEdit(params), nil
-		}
-		// An edit of the orchestrator's own artifacts follows the user's mode:
-		// any mode that accepts edits accepts it; otherwise the user is asked.
-		if acceptsEdits(mode) {
-			if allow, ok := allowOnceOption(params); ok {
-				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+	if noFileEdits {
+		switch {
+		case changesFiles(params.ToolCall.Kind):
+			if !editsOnlyInside(params.ToolCall, writableDir) {
+				return refuseFileEdit(params), nil
+			}
+			// An edit of the orchestrator's own artifacts follows the user's mode:
+			// any mode that accepts edits accepts it; otherwise the user is asked.
+			if acceptsEdits(mode) {
+				if allow, ok := allowOnceOption(params); ok {
+					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+				}
+			}
+		case pointerValue(params.ToolCall.Kind) == "":
+			if !editsOnlyInside(params.ToolCall, writableDir) {
+				return refuseFileEdit(params), nil
 			}
 		}
 	}
@@ -193,7 +200,16 @@ func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
 		paths = append(paths, location.Path)
 	}
 	if input, ok := call.RawInput.(map[string]any); ok {
-		for _, key := range []string{"file_path", "filePath", "path", "notebook_path", "notebookPath"} {
+		keys := []string{
+			"file_path", "filePath", "path", "notebook_path", "notebookPath",
+			"old_path", "oldPath", "new_path", "newPath",
+			"source_path", "sourcePath", "destination_path", "destinationPath",
+			"target_path", "targetPath", "source", "destination",
+		}
+		if pointerValue(call.Kind) == acpsdk.ToolKindMove {
+			keys = append(keys, "from", "to", "target")
+		}
+		for _, key := range keys {
 			if path, ok := input[key].(string); ok {
 				paths = append(paths, path)
 			}
