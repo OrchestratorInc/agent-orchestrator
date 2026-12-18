@@ -2017,6 +2017,14 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	reattached.rejectOptionID = "effort"
 	reattached.mu.Unlock()
 	c3 := conv3.(*conversation)
+	// The host's old snapshot lists medium, so the reattach marks it current.
+	c3.mu.Lock()
+	c3.configOptions = append(c3.configOptions, ports.ChatConfigOption{
+		ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "high"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
+	})
+	c3.mu.Unlock()
 	saved := ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "medium"}
 	c3.markSettingsApplied(saved)
 	ref, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "after reattach", Settings: saved})
@@ -2030,6 +2038,9 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	if rejected != "medium" {
 		t.Fatalf("rejected effort after reattach = %q, want medium left out of later turns", rejected)
 	}
+	if current := c3.configOptionCurrent("effort"); current != "high" {
+		t.Fatalf("effort reported after the agent refused medium = %q, want the snapshot's high", current)
+	}
 	// An effort picked after the reattach is still checked, not dropped.
 	c3.markSettingsApplied(saved)
 	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{
@@ -2041,6 +2052,28 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	// restored effort again is a new choice and is checked too.
 	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "medium again", Settings: saved}); err == nil {
 		t.Fatal("choosing the restored effort again after another pick was dropped instead of being checked")
+	}
+	// A reattach whose model the agent rejects fails the turn without blaming
+	// the saved effort, which later turns would then leave out.
+	modelRejected := &fakeAgent{}
+	conv4, err := resume(modelRejected)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv4.Close()
+	modelRejected.mu.Lock()
+	modelRejected.rejectOptionID = "model"
+	modelRejected.mu.Unlock()
+	c4 := conv4.(*conversation)
+	c4.markSettingsApplied(saved)
+	if _, err := conv4.SendTurn(context.Background(), ports.ChatUserMessage{Text: "model rejected", Settings: saved}); err == nil {
+		t.Fatal("first turn after a reattach with a rejected model succeeded")
+	}
+	c4.mu.Lock()
+	rejected = c4.rejectedEffort
+	c4.mu.Unlock()
+	if rejected != "" {
+		t.Fatalf("a rejected model recorded the saved effort %q as rejected", rejected)
 	}
 
 	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {

@@ -1027,11 +1027,18 @@ func (c *conversation) applyRestoredSettings(ctx context.Context, settings ports
 	if err == nil || settings.Effort == "" || !isACPInvalidParams(err) {
 		return err
 	}
+	withoutEffort := settings
+	withoutEffort.Effort = ""
+	if c.applyTurnSettings(ctx, withoutEffort) != nil {
+		// The settings fail without the effort too, so the agent rejected the
+		// model or mode, not the effort.
+		return err
+	}
 	c.mu.Lock()
 	c.log.Warn("acp resume: saved effort rejected; resuming without it", "sessionID", c.sessionID, "effort", settings.Effort, "error", err)
 	c.rejectedEffort = settings.Effort
 	c.mu.Unlock()
-	return c.applyTurnSettings(ctx, settings)
+	return nil
 }
 
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
@@ -1288,11 +1295,14 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 		},
 	})
 	if err != nil {
-		// An optional setting the chosen model lacks is skipped; session/set_model
-		// does not return the new model's options to check in advance.
-		if option.Optional && isACPInvalidParams(err) {
+		if isACPInvalidParams(err) {
+			// The catalog must not claim a restored value the provider refused.
 			c.revertRestored(option.ID)
-			return nil
+			// An optional setting the chosen model lacks is skipped; session/set_model
+			// does not return the new model's options to check in advance.
+			if option.Optional {
+				return nil
+			}
 		}
 		if isACPMethodNotFound(err) {
 			return errors.Errorf("%w: session/set_config_option %q", ErrACPSetterUnsupported, option.ID)
