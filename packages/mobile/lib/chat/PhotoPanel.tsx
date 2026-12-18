@@ -7,7 +7,7 @@ import { haptics } from "../haptics";
 import { fontScaleCap, iconSize, onCamera, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import type { AttachPanelRequest } from "./attachPanelStore";
 import { ControlGlass } from "./control-glass";
-import { photoGridCell, PHOTO_GRID_COLUMNS, PHOTO_GRID_GAP } from "./photoGridLayout";
+import { photoGridCell, photoGridRowLayout, PHOTO_GRID_COLUMNS, PHOTO_GRID_GAP } from "./photoGridLayout";
 import { readLibraryPhoto, recentPhotos } from "./photoLibrary";
 import type { LibraryPhoto } from "./photoLibrary.types";
 import { PanelStill, useAttachPanel } from "./useAttachPanel";
@@ -91,7 +91,8 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 						numColumns={PHOTO_GRID_COLUMNS}
 						columnWrapperStyle={styles.row}
 						contentContainerStyle={[styles.grid, { paddingBottom: DISC_SIZE + space.xxl * 2 }]}
-						getItemLayout={(_data: ArrayLike<LibraryPhoto> | null | undefined, index: number) => ({ length: cell + PHOTO_GRID_GAP, offset: (cell + PHOTO_GRID_GAP) * Math.floor(index / PHOTO_GRID_COLUMNS), index })}
+						// Asked by row: the list lays out rows of three.
+						getItemLayout={(_data: ArrayLike<LibraryPhoto> | null | undefined, row: number) => photoGridRowLayout(cell, row)}
 						renderItem={({ item, index }: { item: LibraryPhoto; index: number }) => (
 							<Pressable
 								accessibilityRole="button"

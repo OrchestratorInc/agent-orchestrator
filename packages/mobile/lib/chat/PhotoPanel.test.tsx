@@ -262,6 +262,14 @@ describe("PhotoPanel", () => {
 		expect(fixtures.readLibraryPhoto).not.toHaveBeenCalled();
 	});
 
+	it("tells the grid where each row of three sits, by row", async () => {
+		await openPanel();
+		const { getItemLayout } = byTestId("photo-panel-grid").props as { getItemLayout(data: unknown, row: number): { length: number; offset: number } };
+		const first = getItemLayout(null, 1).offset;
+		expect(first).toBeGreaterThan(0);
+		expect(getItemLayout(null, 30).offset).toBeCloseTo(first * 30);
+	});
+
 	it("is never dragged away, so a swipe down the grid only scrolls it", async () => {
 		await openPanel();
 		expect(fixtures.detected).toEqual([]);
