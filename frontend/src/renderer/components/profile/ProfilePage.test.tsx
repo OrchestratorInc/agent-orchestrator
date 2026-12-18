@@ -198,12 +198,15 @@ describe("ProfilePage", () => {
 		expect(screen.queryByRole("button", { name: "Delete account" })).toBeNull();
 	});
 
-	it("keeps a failed sign-out after deleting visible, and retries only the sign-out", async () => {
+	it.each([
+		["deleted", () => mocks.deleteAccount.mockResolvedValue({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" })],
+		["already deleted", () => mocks.deleteAccount.mockRejectedValue(new CloudCpError("gone", { status: 410, code: "account_deleted" }))],
+	])("keeps a failed sign-out after the account is %s visible, and retries only the sign-out", async (_outcome, answer) => {
 		renderPage();
 		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
 		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
-		mocks.deleteAccount.mockResolvedValue({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" });
+		answer();
 		mocks.signOut.mockRejectedValueOnce(new Error("The saved sign-in could not be removed."));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("The saved sign-in could not be removed.");
