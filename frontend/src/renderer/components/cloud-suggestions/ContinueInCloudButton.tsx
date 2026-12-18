@@ -44,7 +44,8 @@ export function useContinueInCloud(session: WorkspaceSession): { available: bool
 			return data.project;
 		},
 	});
-	const signingIn = useCloudSuggestionsStore((state) => state.signingIn?.key === `header:${session.id}`);
+	// Only a local session signs in here; a remote session's id may match a local one.
+	const signingIn = useCloudSuggestionsStore((state) => !session.hostId && state.signingIn?.key === `header:${session.id}`);
 	// The session's own banner already offers the same move; one offer at a time.
 	// Banners only offer this computer's sessions.
 	const bannerShown = useCloudSuggestion("session_banner", session.id) !== null && !session.hostId;
