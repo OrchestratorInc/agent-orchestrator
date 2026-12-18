@@ -32,6 +32,8 @@ func (s *Service) RecordOrchestratorMessage(ctx context.Context, id domain.Sessi
 		if err != nil && !errors.Is(err, domain.ErrNoConversationTurn) {
 			return errors.Errorf("orchestrator message turn %s: %w", msg.TurnID, err)
 		}
+		// A named turn that is gone or in another conversation means the chat it ran in was replaced: there is
+		// no turn left to place it on, so it goes to the end of the current chat rather than being lost.
 		if err == nil && turn.ConversationID == conversation.ID {
 			providerTurnID = turn.ProviderTurnID
 		}

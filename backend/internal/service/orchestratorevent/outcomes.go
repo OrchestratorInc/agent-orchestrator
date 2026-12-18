@@ -644,7 +644,8 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 				continue
 			}
 			if err != nil {
-				// Already notified; sending it again on retry would notify the user twice.
+				// Already notified; sending it again on retry would notify the user twice. Known gap, as on main:
+				// the card is not retried, since that needs the notification ID stored on the digest item.
 				o.d.Logger.Warn("orchestrator tell", "wakeKey", item.WakeKey, "error", err)
 			}
 			deliveredIn = "tell:" + cmp.Or(id, item.WakeKey)
