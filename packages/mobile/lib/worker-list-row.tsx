@@ -471,12 +471,18 @@ function WorkerRowContents({
 							<Text style={[styles.title, unread && styles.titleUnread, quiet && styles.titleQuiet, styles.shrink]} numberOfLines={1}>
 								{row.title}
 							</Text>
-							{/* When it last changed, quiet at the line's end, as a mail list dates its rows. */}
-							{trailing !== undefined ? <View style={styles.trailing}>{trailing}</View>
-							: updated ? (
+							{/* When it last changed, quiet at the line's end, as a mail list dates
+							    its rows. The unread dot stays where a picker hides the time or
+							    puts its check there. */}
+							{trailing !== undefined ? (
+								<View style={styles.age}>
+									{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
+									{trailing}
+								</View>
+							) : updated || unread ? (
 								<View testID="worker-age" style={styles.age}>
 									{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
-									<Text testID="worker-updated" style={[styles.updated, unread && styles.updatedUnread]} numberOfLines={1}>{updated}</Text>
+									{updated ? <Text testID="worker-updated" style={[styles.updated, unread && styles.updatedUnread]} numberOfLines={1}>{updated}</Text> : null}
 								</View>
 							) : null}
 						</View>
@@ -630,8 +636,7 @@ const makeStyles = (t: Theme) =>
 		titleEditor: { minHeight: 22, flexDirection: "row", alignItems: "center", gap: space.xs },
 		renameInput: { fontFamily: "DMSans_500Medium", flex: 1, minWidth: 0, minHeight: 22, paddingHorizontal: space.none, paddingVertical: space.none, borderWidth: 0, backgroundColor: "transparent", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15, includeFontPadding: false, textAlignVertical: "center" },
 		titleLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
-		trailing: { flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
-		// The age, and the unread dot before it, at the title line's end.
+		// The age (or a picker's check), and the unread dot before it, at the title line's end.
 		age: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
 		unreadDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: t.textPrimary },
 		updated: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },

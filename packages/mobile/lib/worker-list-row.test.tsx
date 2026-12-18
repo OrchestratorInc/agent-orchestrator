@@ -106,7 +106,7 @@ function TestList({ ref, ...props }: { ref?: React.Ref<unknown>; data: {key: str
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => counters.openPage }));
 vi.mock("./reviewView", async (importOriginal) => ({ ...await importOriginal<typeof import("./reviewView")>(), reviewRouteForPR: (sessionId: string, pr: { number: number }) => ({ pathname: "/review/[sessionId]", params: { sessionId, prNumber: String(pr.number) } }) }));
 
-import { pullRequestLabel, WorkerListRow } from "./worker-list-row";
+import { pullRequestLabel, WorkerListRow, WorkerRowBody } from "./worker-list-row";
 import { prMergeKey, resetPRMerges, trackPRMerge } from "./prMergeTracker";
 import { WorkerBoardList } from "./worker-board-list";
 import { workerContextActions } from "./worker-action-model";
@@ -830,6 +830,28 @@ describe("an unread worker row", () => {
 			expect(title(read)).toMatchObject({ fontWeight: "500", color: "primary" });
 			act(() => read.unmount());
 		}
+	});
+
+	it("keeps its dot where a picker hides the time or puts a check in its place", () => {
+		const unread = { ...session, status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" } as DashboardSession;
+		const read = { ...session, status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" } as DashboardSession;
+		const body = (props: Parameters<typeof WorkerRowBody>[0]) => {
+			let renderer!: ReactTestRenderer;
+			act(() => { renderer = create(<WorkerRowBody {...props} />); });
+			return renderer;
+		};
+		const check = createElement("Check");
+		const rows = [
+			body({ session: unread, showAge: false }),
+			body({ session: unread, trailing: check }),
+			body({ session: read, showAge: false }),
+			body({ session: read, trailing: check }),
+		];
+		expect(rows.map(dots)).toEqual([1, 1, 0, 0]);
+		// The check still takes the time's place.
+		expect(rows[1].root.findAllByType("Check" as never)).toHaveLength(1);
+		expect(rows[1].root.findAllByProps({ testID: "worker-updated" })).toHaveLength(0);
+		act(() => rows.forEach((r) => r.unmount()));
 	});
 
 	it("draws a row as before where the machine keeps no read state", () => {
