@@ -150,7 +150,7 @@ func (c *conversation) appendItemText(cycle *providerCycle, kind itemKind, id, p
 		_, existed = c.messages[id]
 		c.messages[id] += delta
 		if cycle == nil {
-			c.lastMessage = id
+			c.lastMessageChunk = delta
 		}
 	case itemThought:
 		_, existed = c.thoughts[id]

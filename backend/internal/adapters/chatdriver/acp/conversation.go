@@ -275,9 +275,9 @@ type conversation struct {
 	// completed early, which settleOpenItems must not complete again.
 	textStreams map[string]*textStream
 	settledText map[textItem]bool
-	// lastMessage is the turn's latest top-level assistant message, cleared
-	// when a tool call, reasoning, a plan or another item comes after it.
-	lastMessage string
+	// lastMessageChunk is the turn's latest top-level agent_message_chunk delta,
+	// cleared when a superseding top-level tool call, thought, or plan arrives.
+	lastMessageChunk string
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.
 	turnCtx context.Context
@@ -350,8 +350,8 @@ type conversation struct {
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
 	promptErrorFailure func(error, bool) error
-	// finalMessageFailure: see Config.FinalMessageFailure.
-	finalMessageFailure func(string) error
+	// finalChunkFailure: see Config.FinalChunkFailure.
+	finalChunkFailure *FinalChunkFailure
 	// historyUserChunkIsMessage: see Config.HistoryUserChunkIsMessage.
 	historyUserChunkIsMessage bool
 	// historyReconciler: see Config.HistoryReconciler.
@@ -1403,10 +1403,7 @@ func (c *conversation) finishPrompt(
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
 	compactionFailure := c.compactionFailure
 	answered := len(c.messages) > 0 || c.messageSegment > 0 || len(c.tools) > 0
-	finalMessage := ""
-	if c.lastMessage != "" {
-		finalMessage = c.messages[c.lastMessage]
-	}
+	finalChunk := c.lastMessageChunk
 	// "" when the turn started before this controller (a reattached durable
 	// turn): its model is unknown, and the current selection may not be it.
 	turnModel := ""
@@ -1473,8 +1470,8 @@ func (c *conversation) finishPrompt(
 				turnErr = failure
 			}
 		}
-		if c.finalMessageFailure != nil && turnErr == nil && state == domain.TurnStateCompleted && !interruptedLocally {
-			if failure := c.finalMessageFailure(finalMessage); failure != nil {
+		if c.finalChunkFailure != nil && c.finalChunkFailure.Match != nil && turnErr == nil && state == domain.TurnStateCompleted && !interruptedLocally {
+			if failure := c.finalChunkFailure.Match(finalChunk); failure != nil {
 				state = domain.TurnStateFailed
 				turnErr = failure
 			}

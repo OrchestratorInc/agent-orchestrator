@@ -16,13 +16,20 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// A turn that ends normally on a notice the agent streamed as reply text fails
-// when the binding's FinalMessageFailure recognizes its last message, and the
-// hook sees only a top-level message nothing came after.
-func TestFinalMessageFailureReadsTheTurnsLastMessage(t *testing.T) {
+// A turn that ends normally on an inline error chunk fails when the binding's
+// FinalChunkFailure recognizes its final top-level agent_message_chunk, while
+// preserving chunk boundaries and optionally ignoring synthetic status tool calls.
+func TestFinalChunkFailureReadsTheTurnsLastChunk(t *testing.T) {
 	tool := func(id string) acpsdk.SessionUpdate {
 		return acpsdk.StartToolCall(acpsdk.ToolCallId(id), "read file",
 			acpsdk.WithStartKind(acpsdk.ToolKindRead), acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))
+	}
+	watchStart := func(id string) acpsdk.SessionUpdate {
+		return acpsdk.StartToolCall(acpsdk.ToolCallId(id), "Watching: wait for tests",
+			acpsdk.WithStartKind(acpsdk.ToolKindOther))
+	}
+	watchUpdate := func(id string, status acpsdk.ToolCallStatus) acpsdk.SessionUpdate {
+		return acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateStatus(status))
 	}
 	plan := func() acpsdk.SessionUpdate {
 		return acpsdk.UpdatePlan(acpsdk.PlanEntry{Content: "step", Priority: acpsdk.PlanEntryPriorityMedium, Status: acpsdk.PlanEntryStatusPending})
@@ -40,17 +47,22 @@ func TestFinalMessageFailureReadsTheTurnsLastMessage(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		updates []acpsdk.SessionUpdate
-		want    string // the message the hook sees
+		want    string // the chunk Match sees
 		failed  bool
 	}{
 		{
-			name:    "notice appended to the reply",
-			updates: []acpsdk.SessionUpdate{acpsdk.UpdateAgentMessageText("Looking at it."), acpsdk.UpdateAgentMessageText("\n\nNOTICE")},
-			want:    "Looking at it.\n\nNOTICE",
+			name:    "notice chunk appended after reply preserves chunk boundary",
+			updates: []acpsdk.SessionUpdate{acpsdk.UpdateAgentMessageText("Looking at it."), acpsdk.UpdateAgentMessageText("\n\nNOTICE\nsecond line")},
+			want:    "\n\nNOTICE\nsecond line",
 			failed:  true,
 		},
 		{
-			name:    "notice after a tool call",
+			name:    "streamed quote split across chunks does not match notice prefix",
+			updates: []acpsdk.SessionUpdate{acpsdk.UpdateAgentMessageText("The log said:\n\n"), acpsdk.UpdateAgentMessageText("NOTICE")},
+			want:    "NOTICE",
+		},
+		{
+			name:    "notice chunk after a tool call",
 			updates: []acpsdk.SessionUpdate{acpsdk.UpdateAgentMessageText("Reading."), tool("call-1"), acpsdk.UpdateAgentMessageText("\n\nNOTICE")},
 			want:    "\n\nNOTICE",
 			failed:  true,
@@ -61,8 +73,39 @@ func TestFinalMessageFailureReadsTheTurnsLastMessage(t *testing.T) {
 			want:    "All done.",
 		},
 		{
-			name:    "tool call last",
+			name:    "tool call last clears chunk",
 			updates: []acpsdk.SessionUpdate{acpsdk.UpdateAgentMessageText("\n\nNOTICE"), tool("call-1")},
+		},
+		{
+			name: "ignored synthetic watch tool call preserves error chunk",
+			updates: []acpsdk.SessionUpdate{
+				acpsdk.UpdateAgentMessageText("Working."),
+				acpsdk.UpdateAgentMessageText("\n\nNOTICE"),
+				watchStart("watch-1"),
+				watchUpdate("watch-1", acpsdk.ToolCallStatusInProgress),
+				watchUpdate("watch-1", acpsdk.ToolCallStatusCompleted),
+			},
+			want:   "\n\nNOTICE",
+			failed: true,
+		},
+		{
+			name: "ignored synthetic watch tool call followed by recovery reply completes",
+			updates: []acpsdk.SessionUpdate{
+				acpsdk.UpdateAgentMessageText("\n\nNOTICE"),
+				watchStart("watch-1"),
+				watchUpdate("watch-1", acpsdk.ToolCallStatusCompleted),
+				acpsdk.UpdateAgentMessageText("Recovered after shell finished."),
+			},
+			want: "Recovered after shell finished.",
+		},
+		{
+			name: "ignored synthetic watch tool call followed by real tool clears chunk",
+			updates: []acpsdk.SessionUpdate{
+				acpsdk.UpdateAgentMessageText("\n\nNOTICE"),
+				watchStart("watch-1"),
+				watchUpdate("watch-1", acpsdk.ToolCallStatusCompleted),
+				tool("call-2"),
+			},
 		},
 		{
 			name:    "named message then a tool call",
@@ -89,7 +132,7 @@ func TestFinalMessageFailureReadsTheTurnsLastMessage(t *testing.T) {
 			updates: []acpsdk.SessionUpdate{acpsdk.UpdateAgentMessageText("\n\nNOTICE"), acpsdk.UpdateAgentThoughtText("hmm")},
 		},
 		{
-			name:    "nested subagent message after notice does not clear lastMessage",
+			name:    "nested subagent message after notice does not clear lastMessageChunk",
 			updates: []acpsdk.SessionUpdate{tool("call-1"), acpsdk.UpdateAgentMessageText("\n\nNOTICE"), nested("call-1", "child done")},
 			want:    "\n\nNOTICE",
 			failed:  true,
@@ -110,14 +153,19 @@ func TestFinalMessageFailureReadsTheTurnsLastMessage(t *testing.T) {
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
 				Probe:        func(context.Context) error { return nil },
 				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-				FinalMessageFailure: func(message string) error {
-					mu.Lock()
-					seen = append(seen, message)
-					mu.Unlock()
-					if strings.HasSuffix(strings.TrimSpace(message), "NOTICE") {
-						return errors.New("NOTICE")
-					}
-					return nil
+				FinalChunkFailure: &FinalChunkFailure{
+					Match: func(chunk string) error {
+						mu.Lock()
+						seen = append(seen, chunk)
+						mu.Unlock()
+						if strings.HasPrefix(chunk, "\n\nNOTICE") {
+							return errors.New("NOTICE")
+						}
+						return nil
+					},
+					IgnoreToolCall: func(tc acpsdk.SessionUpdateToolCall) bool {
+						return strings.HasPrefix(string(tc.ToolCallId), "watch-") && tc.Kind == acpsdk.ToolKindOther
+					},
 				},
 			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			driver.useTestProcess(fakeSpawn(agent))
@@ -148,9 +196,52 @@ func TestFinalMessageFailureReadsTheTurnsLastMessage(t *testing.T) {
 	}
 }
 
+// Extension plans published through bridge.UpdatePlan clear the tracked chunk
+// just like standard ACP plan updates.
+func TestFinalChunkFailureClearedByExtensionUpdatePlan(t *testing.T) {
+	var seen []string
+	conv := &conversation{
+		sessionID:      "session-1",
+		activeTurn:     "turn-1",
+		messages:       map[string]string{},
+		thoughts:       map[string]string{},
+		nestedMessages: map[string]nestedMessageState{},
+		tools:          map[string]*toolState{},
+		events:         make(chan ports.ChatEvent, 16),
+		log:            slog.New(slog.DiscardHandler),
+		finalChunkFailure: &FinalChunkFailure{
+			Match: func(chunk string) error {
+				seen = append(seen, chunk)
+				if strings.HasPrefix(chunk, "\n\nNOTICE") {
+					return errors.New("NOTICE")
+				}
+				return nil
+			},
+		},
+	}
+	if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+		SessionId: "session-1",
+		Update:    acpsdk.UpdateAgentMessageText("\n\nNOTICE"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	conv.UpdatePlan(&domain.ConversationPlan{Steps: []domain.ConversationPlanStep{{Text: "step", Status: domain.PlanStepPending}}})
+	conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil)
+	done := collectUntil(t, conv.Events(), func(e ports.ChatEvent) bool {
+		return e.Kind == ports.ChatEventTurnCompleted && e.ProviderTurnID == "turn-1"
+	})
+	last := done[len(done)-1]
+	if last.TurnState != domain.TurnStateCompleted || last.Err != nil {
+		t.Fatalf("completion = %v %v, want completed", last.TurnState, last.Err)
+	}
+	if len(seen) != 1 || seen[0] != "" {
+		t.Fatalf("hook saw %q, want [\"\"]", seen)
+	}
+}
+
 // The hook does not run for a turn that already failed or was cancelled, and
 // compaction summary text does not trigger it.
-func TestFinalMessageFailureSkipsTurnsThatDidNotComplete(t *testing.T) {
+func TestFinalChunkFailureSkipsTurnsThatDidNotComplete(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		stop            acpsdk.StopReason
@@ -179,9 +270,11 @@ func TestFinalMessageFailureSkipsTurnsThatDidNotComplete(t *testing.T) {
 				Probe:                 func(context.Context) error { return nil },
 				Launch:                func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 				PromptResponseFailure: tc.responseFailure,
-				FinalMessageFailure: func(string) error {
-					called <- struct{}{}
-					return errors.New("NOTICE")
+				FinalChunkFailure: &FinalChunkFailure{
+					Match: func(string) error {
+						called <- struct{}{}
+						return errors.New("NOTICE")
+					},
 				},
 			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			driver.useTestProcess(fakeSpawn(agent))
@@ -218,12 +311,14 @@ func TestFinalMessageFailureSkipsTurnsThatDidNotComplete(t *testing.T) {
 			tools:            map[string]*toolState{},
 			events:           make(chan ports.ChatEvent, 16),
 			log:              slog.New(slog.DiscardHandler),
-			finalMessageFailure: func(message string) error {
-				seen = append(seen, message)
-				if strings.HasSuffix(strings.TrimSpace(message), "NOTICE") {
-					return errors.New("NOTICE")
-				}
-				return nil
+			finalChunkFailure: &FinalChunkFailure{
+				Match: func(chunk string) error {
+					seen = append(seen, chunk)
+					if strings.HasPrefix(chunk, "\n\nNOTICE") {
+						return errors.New("NOTICE")
+					}
+					return nil
+				},
 			},
 		}
 		if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
@@ -246,9 +341,9 @@ func TestFinalMessageFailureSkipsTurnsThatDidNotComplete(t *testing.T) {
 	})
 }
 
-// Across a SteerPrompt handoff, FinalMessageFailure reads the final post-steer
-// message segment rather than the pre-steer segment.
-func TestFinalMessageFailureAcrossSteerPrompt(t *testing.T) {
+// Across a SteerPrompt handoff, FinalChunkFailure reads the final post-steer
+// chunk rather than the pre-steer chunk.
+func TestFinalChunkFailureAcrossSteerPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		preSteer  string
@@ -290,14 +385,16 @@ func TestFinalMessageFailureAcrossSteerPrompt(t *testing.T) {
 				Probe:        func(context.Context) error { return nil },
 				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 				SteerPrompt:  testSteerPrompt(2 * time.Second),
-				FinalMessageFailure: func(message string) error {
-					seenMu.Lock()
-					seen = append(seen, message)
-					seenMu.Unlock()
-					if strings.HasSuffix(strings.TrimSpace(message), "NOTICE") {
-						return errors.New("NOTICE")
-					}
-					return nil
+				FinalChunkFailure: &FinalChunkFailure{
+					Match: func(chunk string) error {
+						seenMu.Lock()
+						seen = append(seen, chunk)
+						seenMu.Unlock()
+						if strings.HasPrefix(chunk, "\n\nNOTICE") {
+							return errors.New("NOTICE")
+						}
+						return nil
+					},
 				},
 			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			driver.useTestProcess(fakeSpawn(agent.fakeAgent))

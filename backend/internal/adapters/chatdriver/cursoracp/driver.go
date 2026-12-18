@@ -45,7 +45,7 @@ func nativeConfig() nativeacp.Config {
 		// Subagents are announced over ACP; see subagents.go.
 		SpawnedSubagents:     spawnedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
-		FinalMessageFailure:  trailingCursorError,
+		FinalChunkFailure:    cursorFinalChunkFailure(),
 		VersionProbe:         versionProbe,
 		// Cursor has no session/close and ignores stdin closing; it exits on
 		// SIGTERM in about 50ms.
