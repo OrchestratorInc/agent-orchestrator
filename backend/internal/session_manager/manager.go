@@ -1602,7 +1602,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	earlyAgent := false
 	if prep != nil {
 		// Decided while the session is still hidden.
-		earlyAgent = m.takeTaskAgent(ctx, prep, cfg, systemPrompt, asyncChat)
+		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, systemPrompt, asyncChat)
+		if err != nil {
+			m.cleanupArtifactDir(id)
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			m.discardClaimedTaskPreparation(cleanupCtx, prep)
+			cancel()
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrChatController, err)
+		}
 		// A synchronous spawn can be promoted as ready only after the hidden
 		// preparation has finished publishing its worktree. Otherwise its late
 		// publication loses the provisioning-state fence and deletes the worktree.

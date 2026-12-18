@@ -292,11 +292,22 @@ func (m *Manager) cleanupTaskPreparation(ctx context.Context, prep *taskPreparat
 			}
 			m.rollbackSpawnSeedRow(ctx, prep.record.ID)
 		}
-	} else {
-		if _, err := m.store.DeleteTaskPreparation(ctx, prep.record.ID); err != nil {
-			return err
-		}
+	} else if err := m.deleteTaskPreparation(ctx, prep.record.ID); err != nil {
+		return err
 	}
+	return nil
+}
+
+// deleteTaskPreparation deletes a hidden preparation row, then the files an
+// early agent start made for that session id: its prompt, skill copies and
+// artifact directory.
+func (m *Manager) deleteTaskPreparation(ctx context.Context, id domain.SessionID) error {
+	deleted, err := m.store.DeleteTaskPreparation(ctx, id)
+	if err != nil || !deleted {
+		return err
+	}
+	m.cleanupSystemPromptDir(id)
+	m.cleanupArtifactDir(id)
 	return nil
 }
 
@@ -381,8 +392,7 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 	} else if err := m.deletePreparedBranches(ctx, ws, nil); err != nil {
 		return err
 	}
-	_, err = m.store.DeleteTaskPreparation(ctx, rec.ID)
-	return err
+	return m.deleteTaskPreparation(ctx, rec.ID)
 }
 
 func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, project domain.ProjectRecord, rows []domain.SessionWorktreeRecord) error {

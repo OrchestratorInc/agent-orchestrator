@@ -231,22 +231,23 @@ func (m *Manager) clearTaskPreparationChat(ctx context.Context, id domain.Sessio
 // takeTaskAgent reports whether a send can use the claimed preparation's agent,
 // and stops one it cannot use. It runs while the session is still hidden, so
 // the replaced agent leaves nothing in the user's thread. A synchronous spawn
-// (usable false) always starts its own.
-func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, systemPrompt string, usable bool) bool {
+// (usable false) always starts its own. An agent that fails to stop is an
+// error: it would take the send's prompt.
+func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, systemPrompt string, usable bool) (bool, error) {
 	timer := time.AfterFunc(taskAgentSendWait, func() { m.interruptTaskAgentStart(prep) })
 	prep.agentMu.Lock()
 	defer prep.agentMu.Unlock()
 	timer.Stop()
 	if prep.agent == nil {
-		return false
+		return false, nil
 	}
 	want, err := m.earlyAgentFor(ctx, prep.record.ID, cfg, systemPrompt)
 	if err == nil && usable && cfg.Fork == nil &&
 		prep.agent.matches(want) && m.chat.HasLiveChatController(prep.record.ID) {
-		return true
+		return true, nil
 	}
-	if err := errors.Join(err, m.stopTaskAgent(ctx, prep)); err != nil {
-		m.logger.Warn("stop prepared task's unused agent", "sessionID", prep.record.ID, "error", err)
+	if err != nil {
+		m.logger.Warn("compare prepared task's agent with the send", "sessionID", prep.record.ID, "error", err)
 	}
-	return false
+	return false, m.stopTaskAgent(ctx, prep)
 }
