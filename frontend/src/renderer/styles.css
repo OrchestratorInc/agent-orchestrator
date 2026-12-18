@@ -412,6 +412,15 @@ html[data-diagnostics-overlay-open] #root {
 	filter: blur(var(--blur-overlay));
 }
 
+[data-slot="command-dialog-overlay"] {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+html[data-command-dialog-open] #root {
+	filter: blur(var(--blur-overlay));
+}
+
 /* In a translucent window, Chromium's backdrop blur cannot see content drawn
  * over the transparent window base, so text behind would show through sharp.
  * There the surface turns nearly solid instead. */
@@ -2251,12 +2260,12 @@ textarea,
 	mask-image: linear-gradient(100deg, transparent 35%, rgb(0 0 0 / calc(var(--working-shimmer) * 100%)) 50%, transparent 65%);
 	mask-repeat: no-repeat;
 	mask-size: 100% 100%;
-	animation: chat-working-sweep 2.4s ease-in-out infinite;
+	animation: chat-working-sweep 2.4s steps(9) infinite;
 }
 
 .chat-working-sweep > span {
 	display: block;
-	animation: chat-working-sweep-counter 2.4s ease-in-out infinite;
+	animation: chat-working-sweep-counter 2.4s steps(9) infinite;
 }
 
 .chat-working-sweep > span > span {
@@ -2273,13 +2282,27 @@ textarea,
 }
 
 @keyframes chat-working-sweep {
-	from { transform: translateX(6%); }
-	to { transform: translateX(-66%); }
+	0% { transform: translateX(6%); }
+	12.5% { transform: translateX(2.83%); }
+	25% { transform: translateX(-5.23%); }
+	37.5% { transform: translateX(-17.04%); }
+	50% { transform: translateX(-30%); }
+	62.5% { transform: translateX(-42.96%); }
+	75% { transform: translateX(-54.77%); }
+	87.5% { transform: translateX(-62.83%); }
+	100% { transform: translateX(-66%); }
 }
 
 @keyframes chat-working-sweep-counter {
-	from { transform: translateX(-6%); }
-	to { transform: translateX(66%); }
+	0% { transform: translateX(-6%); }
+	12.5% { transform: translateX(-2.83%); }
+	25% { transform: translateX(5.23%); }
+	37.5% { transform: translateX(17.04%); }
+	50% { transform: translateX(30%); }
+	62.5% { transform: translateX(42.96%); }
+	75% { transform: translateX(54.77%); }
+	87.5% { transform: translateX(62.83%); }
+	100% { transform: translateX(66%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2301,12 +2324,12 @@ textarea,
 	user-select: none;
 	mask-image: linear-gradient(100deg, transparent 0, black 20.8%, transparent 41.7%);
 	mask-repeat: no-repeat;
-	animation: sidebar-working-shimmer 2.4s ease-in-out infinite;
+	animation: sidebar-working-shimmer 2.4s steps(9) infinite;
 }
 
 .sidebar-working-shimmer > span {
 	display: block;
-	animation: sidebar-working-shimmer-counter 2.4s ease-in-out infinite;
+	animation: sidebar-working-shimmer-counter 2.4s steps(9) infinite;
 }
 
 .sidebar-working-shimmer > span > span {
@@ -2331,6 +2354,16 @@ textarea,
 	vertical-align: middle;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	.session-spinner {
+		animation: session-spinner-rotate 0.8s steps(8) infinite;
+	}
+}
+
+@keyframes session-spinner-rotate {
+	to { transform: rotate(360deg); }
+}
+
 .session-spinner > span {
 	position: absolute;
 	top: 50%;
@@ -2341,45 +2374,45 @@ textarea,
 	margin-top: -14.5%;
 	border-radius: 9999px;
 	background-color: currentColor;
-	animation: session-spinner-fade 0.8s linear infinite;
 }
 
-.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); animation-delay: -0.8s; }
-.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); animation-delay: -0.7s; }
-.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); animation-delay: -0.6s; }
-.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); animation-delay: -0.5s; }
-.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); animation-delay: -0.4s; }
-.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); animation-delay: -0.3s; }
-.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); animation-delay: -0.2s; }
-.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); animation-delay: -0.1s; }
-
-@keyframes session-spinner-fade {
-	0% { opacity: 1; }
-	85%, 100% { opacity: 0.18; }
-}
+.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); opacity: 1; }
+.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); opacity: 0.18; }
+.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); opacity: 0.28; }
+.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); opacity: 0.4; }
+.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); opacity: 0.52; }
+.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); opacity: 0.64; }
+.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); opacity: 0.76; }
+.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); opacity: 0.88; }
 
 @media (prefers-reduced-motion: reduce) {
-	.session-spinner > span {
+	.session-spinner {
 		animation: none;
 	}
-	.session-spinner > span:nth-child(1) { opacity: 1; }
-	.session-spinner > span:nth-child(2) { opacity: 0.28; }
-	.session-spinner > span:nth-child(3) { opacity: 0.38; }
-	.session-spinner > span:nth-child(4) { opacity: 0.48; }
-	.session-spinner > span:nth-child(5) { opacity: 0.58; }
-	.session-spinner > span:nth-child(6) { opacity: 0.68; }
-	.session-spinner > span:nth-child(7) { opacity: 0.78; }
-	.session-spinner > span:nth-child(8) { opacity: 0.88; }
 }
 
 @keyframes sidebar-working-shimmer {
-	from { transform: translateX(100%); }
-	to { transform: translateX(0); }
+	0% { transform: translateX(100%); }
+	12.5% { transform: translateX(95.6%); }
+	25% { transform: translateX(84.4%); }
+	37.5% { transform: translateX(68%); }
+	50% { transform: translateX(50%); }
+	62.5% { transform: translateX(32%); }
+	75% { transform: translateX(15.6%); }
+	87.5% { transform: translateX(4.4%); }
+	100% { transform: translateX(0); }
 }
 
 @keyframes sidebar-working-shimmer-counter {
-	from { transform: translateX(-100%); }
-	to { transform: translateX(0); }
+	0% { transform: translateX(-100%); }
+	12.5% { transform: translateX(-95.6%); }
+	25% { transform: translateX(-84.4%); }
+	37.5% { transform: translateX(-68%); }
+	50% { transform: translateX(-50%); }
+	62.5% { transform: translateX(-32%); }
+	75% { transform: translateX(-15.6%); }
+	87.5% { transform: translateX(-4.4%); }
+	100% { transform: translateX(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2681,115 +2714,32 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
    every frame matches the delayed version. */
 .chat-lattice-dot[data-trail-step] {
 	opacity: 0.2;
-	animation: chat-lattice-trail-0 1200ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+	animation: chat-lattice-trail-0 1200ms steps(1) infinite;
 }
 
-@keyframes chat-lattice-trail-0 {
-	0% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	12% { opacity: 1; }
-	22% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	40% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-0 { 0% { opacity: 0.2; } 4.1667% { opacity: 0.334; } 8.3333% { opacity: 0.906; } 12.5% { opacity: 1; } 25% { opacity: 0.978; } 29.1667% { opacity: 0.801; } 33.3333% { opacity: 0.361; } 37.5% { opacity: 0.215; } 41.6667% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="0"] { animation-name: chat-lattice-trail-0; }
-@keyframes chat-lattice-trail-1 {
-	0% { opacity: 0.2; }
-	8.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	20.3333% { opacity: 1; }
-	30.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	48.3333% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-1 { 0% { opacity: 0.2; } 12.5% { opacity: 0.334; } 16.6667% { opacity: 0.906; } 20.8333% { opacity: 1; } 33.3333% { opacity: 0.978; } 37.5% { opacity: 0.801; } 41.6667% { opacity: 0.361; } 45.8333% { opacity: 0.215; } 50% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="1"] { animation-name: chat-lattice-trail-1; }
-@keyframes chat-lattice-trail-2 {
-	0% { opacity: 0.2; }
-	16.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	28.6667% { opacity: 1; }
-	38.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	56.6667% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-2 { 0% { opacity: 0.2; } 20.8333% { opacity: 0.334; } 25% { opacity: 0.906; } 29.1667% { opacity: 1; } 41.6667% { opacity: 0.978; } 45.8333% { opacity: 0.801; } 50% { opacity: 0.361; } 54.1667% { opacity: 0.215; } 58.3333% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="2"] { animation-name: chat-lattice-trail-2; }
-@keyframes chat-lattice-trail-3 {
-	0% { opacity: 0.2; }
-	25% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	37% { opacity: 1; }
-	47% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	65% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-3 { 0% { opacity: 0.2; } 29.1667% { opacity: 0.334; } 33.3333% { opacity: 0.906; } 37.5% { opacity: 1; } 50% { opacity: 0.978; } 54.1667% { opacity: 0.801; } 58.3333% { opacity: 0.361; } 62.5% { opacity: 0.215; } 66.6667% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="3"] { animation-name: chat-lattice-trail-3; }
-@keyframes chat-lattice-trail-4 {
-	0% { opacity: 0.2; }
-	33.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	45.3333% { opacity: 1; }
-	55.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	73.3333% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-4 { 0% { opacity: 0.2; } 37.5% { opacity: 0.334; } 41.6667% { opacity: 0.906; } 45.8333% { opacity: 1; } 58.3333% { opacity: 0.978; } 62.5% { opacity: 0.801; } 66.6667% { opacity: 0.361; } 70.8333% { opacity: 0.215; } 75% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="4"] { animation-name: chat-lattice-trail-4; }
-@keyframes chat-lattice-trail-5 {
-	0% { opacity: 0.2; }
-	41.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	53.6667% { opacity: 1; }
-	63.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	81.6667% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-5 { 0% { opacity: 0.2; } 45.8333% { opacity: 0.334; } 50% { opacity: 0.906; } 54.1667% { opacity: 1; } 66.6667% { opacity: 0.978; } 70.8333% { opacity: 0.801; } 75% { opacity: 0.361; } 79.1667% { opacity: 0.215; } 83.3333% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="5"] { animation-name: chat-lattice-trail-5; }
-@keyframes chat-lattice-trail-6 {
-	0% { opacity: 0.2; }
-	50% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	62% { opacity: 1; }
-	72% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	90% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-6 { 0% { opacity: 0.2; } 54.1667% { opacity: 0.334; } 58.3333% { opacity: 0.906; } 62.5% { opacity: 1; } 75% { opacity: 0.978; } 79.1667% { opacity: 0.801; } 83.3333% { opacity: 0.361; } 87.5% { opacity: 0.215; } 91.6667% { opacity: 0.2; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="6"] { animation-name: chat-lattice-trail-6; }
-@keyframes chat-lattice-trail-7 {
-	0% { opacity: 0.2; }
-	58.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	70.3333% { opacity: 1; }
-	80.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	98.3333% { opacity: 0.2; }
-	100% { opacity: 0.2; }
-}
+@keyframes chat-lattice-trail-7 { 0% { opacity: 0.2; } 62.5% { opacity: 0.334; } 66.6667% { opacity: 0.906; } 70.8333% { opacity: 1; } 83.3333% { opacity: 0.978; } 87.5% { opacity: 0.801; } 91.6667% { opacity: 0.361; } 95.8333% { opacity: 0.215; } 100% { opacity: 0.2; } }
 .chat-lattice-dot[data-trail-step="7"] { animation-name: chat-lattice-trail-7; }
-@keyframes chat-lattice-trail-8 {
-	0% { opacity: 0.36056; animation-timing-function: cubic-bezier(0.20246, 0.58756, 0.49507, 1); }
-	6.6667% { opacity: 0.2; }
-	66.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	78.6667% { opacity: 1; }
-	88.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.73533, 0, 0.70516, 0.63475); }
-	100% { opacity: 0.36056; }
-}
+@keyframes chat-lattice-trail-8 { 0% { opacity: 0.361; } 4.1667% { opacity: 0.215; } 8.3333% { opacity: 0.2; } 70.8333% { opacity: 0.334; } 75% { opacity: 0.906; } 79.1667% { opacity: 1; } 91.6667% { opacity: 0.978; } 95.8333% { opacity: 0.801; } 100% { opacity: 0.361; } }
 .chat-lattice-dot[data-trail-step="8"] { animation-name: chat-lattice-trail-8; }
-@keyframes chat-lattice-trail-9 {
-	0% { opacity: 0.97812; animation-timing-function: cubic-bezier(0.51999, 0.16499, 0.29706, 1); }
-	15% { opacity: 0.2; }
-	75% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	87% { opacity: 1; }
-	97% { opacity: 1; animation-timing-function: cubic-bezier(0.3853, 0, 0.71497, 0.35684); }
-	100% { opacity: 0.97812; }
-}
+@keyframes chat-lattice-trail-9 { 0% { opacity: 0.978; } 4.1667% { opacity: 0.801; } 8.3333% { opacity: 0.361; } 12.5% { opacity: 0.215; } 16.6667% { opacity: 0.2; } 79.1667% { opacity: 0.334; } 83.3333% { opacity: 0.906; } 87.5% { opacity: 1; } 100% { opacity: 0.978; } }
 .chat-lattice-dot[data-trail-step="9"] { animation-name: chat-lattice-trail-9; }
-@keyframes chat-lattice-trail-10 {
-	0% { opacity: 1; }
-	5.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	23.3333% { opacity: 0.2; }
-	83.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	95.3333% { opacity: 1; }
-	100% { opacity: 1; }
-}
+@keyframes chat-lattice-trail-10 { 0% { opacity: 1; } 8.3333% { opacity: 0.978; } 12.5% { opacity: 0.801; } 16.6667% { opacity: 0.361; } 20.8333% { opacity: 0.215; } 25% { opacity: 0.2; } 87.5% { opacity: 0.334; } 91.6667% { opacity: 0.906; } 95.8333% { opacity: 1; } 100% { opacity: 1; } }
 .chat-lattice-dot[data-trail-step="10"] { animation-name: chat-lattice-trail-10; }
-@keyframes chat-lattice-trail-11 {
-	0% { opacity: 0.90565; animation-timing-function: cubic-bezier(0.23146, 0.61115, 0.54443, 1); }
-	3.6667% { opacity: 1; }
-	13.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-	31.6667% { opacity: 0.2; }
-	91.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.73555, 0, 0.62629, 0.70013); }
-	100% { opacity: 0.90565; }
-}
+@keyframes chat-lattice-trail-11 { 0% { opacity: 0.906; } 4.1667% { opacity: 1; } 16.6667% { opacity: 0.978; } 20.8333% { opacity: 0.801; } 25% { opacity: 0.361; } 29.1667% { opacity: 0.215; } 33.3333% { opacity: 0.2; } 95.8333% { opacity: 0.334; } 100% { opacity: 0.906; } }
 .chat-lattice-dot[data-trail-step="11"] { animation-name: chat-lattice-trail-11; }
 
 
@@ -3657,6 +3607,10 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 :focus-visible {
 	box-shadow: none !important;
 }
+.pr-tab-scroll:focus-visible {
+	outline: 2px solid var(--color-ring) !important;
+	outline-offset: -2px !important;
+}
 
 /* Expanded-only sidebar chrome waits for the rail width transition to finish
  * before painting, so tap-to-expand does not flash labels inside the narrow
@@ -4398,26 +4352,6 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	background: color-mix(in oklch, var(--composer-bg) 94%, var(--color-logo-accent));
 }
 
-/* The session header arriving in the new chat page's empty strip. */
-@keyframes chat-header-slide-in {
-	from {
-		opacity: 0;
-		transform: translateY(-10px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-.chat-header-slide-in {
-	animation: chat-header-slide-in var(--duration-slow) var(--ease-out) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.chat-header-slide-in { animation: none; }
-}
-
 @keyframes queue-dock-in {
 	from {
 		opacity: 0;
@@ -4648,6 +4582,179 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in srgb, var(--color-border-strong) 85%, transparent);
 }
 
+/* An agent's reply bubble sits a step darker than the user's, so the two sides
+   of a bubble chat read apart. It is mixed from the page it sits on, so it
+   shows in every theme: a fill taken from the theme's popover colour lands on
+   the page colour in some of them. */
+.chat-reply-bubble {
+	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
+}
+
+:root[data-theme="light"] .chat-reply-bubble {
+	background: var(--color-raised);
+}
+
+/* In a chat drawn as bubbles each side's bubble is rounder. The agent's is
+   round at every corner; the user's has one tight corner, top right. */
+.chat-reply-bubble {
+	border-radius: 16px;
+}
+
+[data-bubble-turn] .cursor-chat-human-message,
+[data-orchestrator-v2-intro] .cursor-chat-human-message {
+	border-radius: 16px 4px 16px 16px;
+}
+
+/* A table that stands as its own piece of a reply keeps only the gap between
+   pieces: the margin it has inside running text would double it. */
+[data-bubble-part="table"] .chat-md > :first-child {
+	margin-top: 0;
+}
+
+[data-bubble-part="table"] .chat-md > :last-child {
+	margin-bottom: 0;
+}
+
+/* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
+.chat-agent-card {
+	border-radius: 16px;
+	background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+	transition: background var(--duration-fast) var(--ease-out);
+}
+
+.chat-agent-card:hover {
+	background: color-mix(in srgb, var(--foreground) 11%, var(--background));
+}
+
+.chat-agent-card-tile {
+	background: color-mix(in oklch, var(--color-text-primary) 8%, transparent);
+}
+
+:root[data-theme="light"] .chat-agent-card {
+	background: var(--color-raised);
+}
+
+:root[data-theme="light"] .chat-agent-card:hover {
+	background: color-mix(in oklch, var(--color-raised) 92%, black);
+}
+
+/* Under a message just sent, taking no room: "Delivered" comes in at once and
+   stays until the agent starts on it. */
+.chat-receipt-wait {
+	animation: chat-receipt-wait 120ms ease-out both;
+}
+
+@keyframes chat-receipt-wait {
+	from {
+		opacity: 0;
+		transform: translateY(-3px);
+	}
+}
+
+/* "Read" takes Delivered's place where it stands, holds, then goes. */
+.chat-receipt-read {
+	opacity: 0;
+	animation: chat-receipt-read 1.8s ease-out both;
+}
+
+@keyframes chat-receipt-read {
+	0% {
+		opacity: 0;
+	}
+	7%,
+	80% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+
+/* The typing bubble eases in from the bot's side, as one does in a phone's chat. */
+.bot-typing-enter {
+	transform-origin: 0 100%;
+	animation: chat-bubble-pop 250ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* A bubble arriving in a bubbles chat: it rises a little and grows from its own corner. */
+@keyframes chat-bubble-pop {
+	from {
+		opacity: 0;
+		transform: translateY(10px) scale(0.96);
+	}
+}
+
+/* The user's own message arrives the same way, from its corner on the right. */
+[data-bubble-turn] .chat-human-message-enter {
+	transform-origin: 100% 100%;
+	animation: chat-bubble-pop 320ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* The typing bubble steps away and comes back where it stands, keeping its room. */
+.bot-typing-presence {
+	transform-origin: 0 100%;
+	transition:
+		opacity 180ms var(--ease-out),
+		transform 180ms var(--ease-out);
+}
+
+.bot-typing-presence[data-away] {
+	opacity: 0;
+	transform: scale(0.9);
+	pointer-events: none;
+}
+
+/* The dots a bot shows while it has nothing to say yet: bright, each lifting in turn. */
+.bot-typing-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 9999px;
+	background: var(--foreground);
+	opacity: 0.35;
+	animation: bot-typing-dot-lift 1.2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+.bot-typing-dot:nth-child(2) {
+	animation-delay: 0.15s;
+}
+
+.bot-typing-dot:nth-child(3) {
+	animation-delay: 0.3s;
+}
+
+@keyframes bot-typing-dot-lift {
+	0%,
+	60%,
+	100% {
+		opacity: 0.35;
+		transform: translateY(0);
+	}
+	30% {
+		opacity: 1;
+		transform: translateY(-4px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.chat-receipt-wait,
+	.chat-receipt-read,
+	.bot-typing-enter,
+	.bot-typing-dot {
+		animation: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.bot-typing-presence {
+		transition: none;
+	}
+
+	[data-bubble-turn] .chat-human-message-enter {
+		animation: none;
+	}
+}
+
 /* Editing a sent message keeps its bubble. A hidden copy of the draft shares the
    textarea's grid cell and sizes it, so the box fits its text the way the bubble
    did and grows only as the text does. A long message folds as its bubble does
@@ -4742,7 +4849,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow-anchor: none;
 }
 
-.cursor-chat-origin-message,
 .cursor-chat-activity-panel {
 	background: color-mix(in srgb, var(--color-bg-secondary) 62%, transparent);
 }
@@ -4827,7 +4933,18 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in oklch, var(--color-text-primary) 22%, transparent);
 }
 
-:root[data-theme="light"] .cursor-chat-origin-message,
+/* There the user's bubble takes the theme's own colour, so the two sides read
+   apart. It follows light theme's neutral fill, which is as specific, to win over it. A queued
+   one keeps its dashed outline. */
+/* A message sent while the agent worked is drawn by its own bubble, the last selector. */
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
+:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]),
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
+	background: var(--color-chat-user-bubble);
+	border-color: transparent;
+	color: var(--color-chat-user-bubble-foreground);
+}
+
 :root[data-theme="light"] .cursor-chat-activity-panel {
 	background: color-mix(in srgb, var(--color-bg-tertiary) 66%, transparent);
 	border-color: color-mix(in oklch, var(--color-text-primary) 12%, transparent);
@@ -4883,7 +5000,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	top: 50%;
 	width: 7px;
 	height: 2px;
-	transform: translateY(-50%);
+	margin-top: -1px;
 	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
@@ -4903,7 +5020,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	left: 0;
 	right: 0;
 	height: 8px;
-	transform: translateY(-50%);
+	margin-top: -4px;
 }
 
 .chat-scroll-marker-current {
@@ -7814,6 +7931,35 @@ html[data-window-translucent="true"][data-browser-hole="true"][data-browser-popo
 	mask-composite: exclude;
 }
 
+/* An opaque window needs the chrome painted around a live page. The native
+ * browser rules clear every fill above, and where nothing paints, the
+ * transparent shell keeps its old pixels: moved tabs and text from the previous
+ * layout stayed on screen. This shadow fills everything outside the page's rect,
+ * with the native view's corners (BROWSER_VIEW_BORDER_RADIUS). */
+html[data-native-browser-composition="true"]:not([data-window-translucent="true"]):is([data-browser-native-live], [data-browser-popout-open]) .app-shell-root::before {
+	content: "";
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: -1;
+	width: 0;
+	height: 0;
+	pointer-events: none;
+	box-shadow: 0 0 0 200vmax var(--color-bg-sidebar);
+}
+
+html[data-native-browser-composition="true"]:not([data-window-translucent="true"])[data-browser-hole="true"]:is([data-browser-native-live], [data-browser-popout-open]) .app-shell-root::before {
+	--browser-hole-x: inherit;
+	--browser-hole-y: inherit;
+	--browser-hole-w: inherit;
+	--browser-hole-h: inherit;
+	top: var(--browser-hole-y);
+	left: var(--browser-hole-x);
+	width: var(--browser-hole-w);
+	height: var(--browser-hole-h);
+	border-radius: var(--radius-lg);
+}
+
 /* The first-run onboarding covers the whole window. It is a dialog for
  * assistive tech, but visually it is the window's chrome, so in a translucent
  * window it takes the chrome treatment (clear canvases, the one 70% tint) back
@@ -7906,6 +8052,69 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 .onboarding-preview-stage[data-opaque="true"] .onboarding-preview-panel-backing {
 	background-color: color-mix(in srgb, var(--background) 100%, transparent);
 }
+
+/* Ruto empty-state drawings (components/illustrations): an ink sketch tinted
+ * by the active theme. Every colour is mixed from --primary, --foreground and
+ * the opaque page colour (a translucent window clears --background), so neutral
+ * themes stay grey and coloured themes tint Ruto and his props. */
+.ruto-illustration {
+	--ruto-surface: var(--solid-bg-primary, var(--color-bg-primary));
+	--ruto-tint: color-mix(in srgb, var(--primary) 55%, var(--foreground));
+	--ruto-prop-tint: color-mix(in srgb, var(--primary) 28%, var(--foreground));
+	--ruto-fill: color-mix(in srgb, var(--ruto-tint) 30%, var(--ruto-surface));
+	--ruto-top: color-mix(in srgb, var(--ruto-fill), white 16%);
+	--ruto-side: color-mix(in srgb, var(--ruto-fill), black 28%);
+	--ruto-hi: color-mix(in srgb, var(--ruto-fill), white 32%);
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 64%);
+	--ruto-line: color-mix(in srgb, var(--ruto-tint) 42%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--ruto-prop-tint) 22%, var(--ruto-surface));
+	--ruto-p-top: color-mix(in srgb, var(--ruto-p-front), white 14%);
+	--ruto-p-side: color-mix(in srgb, var(--ruto-p-front), black 28%);
+	--ruto-p-hi: var(--ruto-hi);
+	display: block;
+	flex: none;
+	max-width: 100%;
+	height: auto;
+	overflow: visible;
+	pointer-events: none;
+	user-select: none;
+}
+
+:is(.dark, :root:not([data-theme="light"])) .ruto-illustration {
+	--ruto-fill: color-mix(in srgb, var(--ruto-tint) 38%, var(--ruto-surface));
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 50%);
+	--ruto-line: color-mix(in srgb, var(--ruto-tint) 50%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--ruto-prop-tint) 28%, var(--ruto-surface));
+}
+
+.ruto-illustration :is(.ruto-rf, .ruto-rt, .ruto-rs, .ruto-pf, .ruto-pt, .ruto-ps, .ruto-ph, .ruto-pd) {
+	stroke: var(--ruto-ink);
+	stroke-width: 1.3;
+	stroke-linejoin: round;
+}
+.ruto-illustration .ruto-rf { fill: var(--ruto-fill); }
+.ruto-illustration .ruto-rt { fill: var(--ruto-top); }
+.ruto-illustration .ruto-rs { fill: var(--ruto-side); }
+.ruto-illustration .ruto-pf { fill: var(--ruto-p-front); }
+.ruto-illustration .ruto-pt { fill: var(--ruto-p-top); }
+.ruto-illustration .ruto-ps { fill: var(--ruto-p-side); }
+.ruto-illustration .ruto-ph { fill: var(--ruto-p-hi); }
+.ruto-illustration .ruto-pd { fill: var(--ruto-ink); }
+.ruto-illustration .ruto-ol { fill: none; stroke: var(--ruto-ink); stroke-linejoin: round; stroke-linecap: round; }
+/* Only outlines without their own width: a stylesheet width beats the attribute, and the
+   wide 4.2 outlines under light strokes (wand, clock legs, easel) need theirs. */
+.ruto-illustration .ruto-ol:not([stroke-width]) { stroke-width: 1.3; }
+.ruto-illustration .ruto-ln { fill: none; stroke: var(--ruto-line); stroke-linecap: round; stroke-linejoin: round; }
+.ruto-illustration .ruto-lf { fill: var(--ruto-line); }
+.ruto-illustration .ruto-eye { fill: var(--ruto-ink); }
+.ruto-illustration .ruto-ew1 { fill: var(--ruto-side); }
+.ruto-illustration .ruto-ew2 { fill: var(--ruto-fill); }
+.ruto-illustration .ruto-se { fill: none; stroke: var(--ruto-ink); stroke-linecap: round; stroke-linejoin: round; }
+.ruto-illustration .ruto-glint { fill: var(--ruto-hi); }
+.ruto-illustration .ruto-blush { fill: var(--ruto-top); opacity: 0.7; }
+.ruto-illustration .ruto-sp { fill: var(--ruto-hi); }
+.ruto-illustration .ruto-shadow { opacity: 0.75; }
+.ruto-illustration .ruto-hatch { stroke: var(--ruto-ink); stroke-width: 0.9; }
 
 /* Onboarding illustration style: a black-and-white line drawing. Strokes
  * only: every fill is clear, so the drawing sits on the onboarding page, and
@@ -8095,6 +8304,26 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 }
 .group\/nav-row[aria-haspopup="menu"][aria-expanded="true"] {
 	color: var(--color-foreground);
+}
+
+/* ── Reference drag: a sidebar session lifted toward a chat ──────────────── */
+/* Set by lib/reference-drag.ts. Only the cursor shows the drag; it turns to
+ * copy over a chat that takes it, whose composer lights itself. */
+:root[data-reference-drag],
+:root[data-reference-drag] * {
+	cursor: grabbing !important;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+:root[data-reference-drag="copy"],
+:root[data-reference-drag="copy"] * {
+	cursor: copy !important;
+}
+
+:root[data-reference-drag] iframe,
+:root[data-reference-drag] webview {
+	pointer-events: none;
 }
 
 /* ── Split panes: tab drag ghost, drop preview, divider ──────────────────── */
@@ -9125,8 +9354,6 @@ html[data-new-desktop-ui] [data-slot="sidebar"] .sidebar-icon-action {
 	border-radius: calc(var(--radius-control) - var(--space-1));
 }
 
-/* Translucent window: the shell tint is 5 points more opaque than above
- * (75%, 77% light). */
 html[data-new-desktop-ui]:root[data-window-translucent="true"] {
 	--ao-shell-tint: color-mix(in srgb, var(--sidebar) 75%, transparent);
 	/* The colour the shell tint carries, opaque, for surfaces that have to
@@ -9151,7 +9378,7 @@ html[data-new-desktop-ui]:root[data-window-translucent="true"][data-browser-nati
 }
 
 html[data-new-desktop-ui]:root[data-theme="light"][data-window-translucent="true"] {
-	--ao-shell-tint: color-mix(in srgb, color-mix(in srgb, var(--sidebar), white 75%) 77%, transparent);
+	--ao-shell-tint: color-mix(in srgb, var(--secondary) 96%, transparent);
 }
 
 html[data-new-desktop-ui]:root[data-style-theme][data-window-translucent="true"] {
@@ -9399,8 +9626,8 @@ html[data-new-desktop-ui] .menu-search-input {
 /* The composer's `/` and `@` menu is a listbox in a plain panel rather than a
  * role="menu", so it opts into the overlay family by name: the panel's nested
  * corner and 5% edge, menu-row corners and the menus' 12% highlight. Its rows
- * stay 32px tall. */
-html[data-new-desktop-ui] [data-composer-suggest-menu] {
+ * stay 32px tall. The notifications panel shares the corner and edge. */
+html[data-new-desktop-ui] :is([data-composer-suggest-menu], [data-notifications-panel]) {
 	border-radius: var(--radius-overlay);
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
@@ -9900,6 +10127,11 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"
 	width: min(700px, calc(100vw - 24px));
 }
 
+/* A confirm with a picture of the page beside its words (the Orchestrator V2 pop-up). */
+html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="split"] {
+	width: min(940px, calc(100vw - 24px));
+}
+
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
 	gap: 4px;
 	padding: 18px 20px 0;
@@ -10113,7 +10345,9 @@ html[data-window-hidden="true"] *::after {
 	animation-play-state: paused !important;
 }
 
-[data-working-offscreen] :is(.session-spinner > span, .sidebar-working-shimmer, .sidebar-working-shimmer > span),
+[data-working-offscreen] .session-spinner,
+html[data-window-inactive="true"] .session-spinner,
+[data-working-offscreen] :is(.sidebar-working-shimmer, .sidebar-working-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,
@@ -10121,7 +10355,6 @@ html[data-window-inactive="true"] :is(
 	.chat-working-sweep > span,
 	.sidebar-working-shimmer,
 	.sidebar-working-shimmer > span,
-	.session-spinner > span,
 	.chat-lattice-dot[data-trail-step],
 	.link-favicon-shimmer,
 	.ao-startup-logo,
@@ -10142,4 +10375,99 @@ html[data-window-inactive="true"] .animate-attention-card-pulse::before {
 
 html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	animation-play-state: running, paused !important;
+}
+
+/* The toast deck (ui/toast-stack.tsx). Opening and closing share one
+ * ease-out, so every card fans out at once and settles back together. A card
+ * behind the front one keeps only its edge: its contents fade only once the
+ * deck has closed over it, and come back the moment it opens. */
+.toast-stack {
+	transition: height var(--duration-slow) var(--ease-out), translate var(--duration-moderate) var(--ease-out);
+}
+
+.toast-slot {
+	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+
+.toast-slot[data-hidden] {
+	opacity: 0;
+	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out) var(--duration-moderate);
+}
+
+.toast-body {
+	transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.toast-slot[data-behind] .toast-body {
+	opacity: 0;
+	transition: opacity var(--duration-fast) var(--ease-out) var(--duration-slow);
+}
+
+/* A toast is a transient overlay, so it takes the menus' surface: the popover
+ * fill (lifted in translucent dark, like every floating menu), their faint
+ * edge and their shadow. Corners nest: the card is the overlay radius, and
+ * the tile one padding inside its corner is that radius less the padding.
+ * The action and × are controls and keep the control radius. */
+.toast-card {
+	--toast-pad: 8px;
+	--toast-radius: var(--radius-overlay, var(--radius-lg));
+	padding: var(--toast-pad);
+	border-radius: var(--toast-radius);
+	transition: height var(--duration-slow) var(--ease-out);
+	background-color: var(--popover);
+	color: var(--popover-foreground);
+	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .toast-card {
+	--popover: var(--ao-float-fill);
+}
+
+/* A card that opens something brightens under the pointer, and shows the
+ * focus ring of its title button around the whole card. */
+.toast-card[data-openable]:hover {
+	background-color: color-mix(in oklab, var(--popover), var(--foreground) 4%);
+}
+
+.toast-card[data-openable]:has([data-toast-open]:focus-visible) {
+	outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent);
+	outline-offset: -2px;
+}
+
+/* The tile at the start of a card. The agent's badge sits on its lower right
+ * in the card's colour. */
+.toast-tile {
+	position: relative;
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	border-radius: max(var(--radius-xs), calc(var(--toast-radius) - var(--toast-pad)));
+	background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
+.toast-tile-badge {
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: var(--radius-full);
+	background-color: var(--popover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.toast-stack,
+	.toast-slot,
+	.toast-slot[data-hidden],
+	.toast-body,
+	.toast-slot[data-behind] .toast-body,
+	.toast-card {
+		transition: none;
+	}
 }

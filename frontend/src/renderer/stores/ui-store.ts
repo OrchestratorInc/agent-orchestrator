@@ -1,6 +1,7 @@
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import * as telemetry from "../lib/telemetry";
 import { toastMessageKey } from "../lib/toast-message-key";
+import type { ToastArt } from "../components/ui/toast-art";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
@@ -46,6 +47,11 @@ export type BotChatStyle = "bubbles" | "full";
 export function useBotChatStyle(botId: string): BotChatStyle {
 	// Only this bot's value: a page redraws when its own style changes, not on other UI settings.
 	return useUiStore((state) => state.botChatStyles[botId] ?? "bubbles");
+}
+
+/** Whether the bot's right panel is open: kept per bot, like a session's panel, for as long as the app runs. */
+export function useBotPanelOpen(botId: string): boolean {
+	return useUiStore((state) => state.botPanels[botId] ?? false);
 }
 
 export type GlobalSettingsSection =
@@ -237,14 +243,20 @@ export type GlobalToast = {
 	/** Zero keeps the toast visible until explicitly dismissed. */
 	durationMs?: number;
 	dedupeKey?: string;
-	/** One button on the toast, such as Undo or Open; pressing it dismisses the toast. */
-	action?: { label: string; run: () => void };
+	/** One button on the toast, such as Undo or Open; pressing it dismisses the toast unless `keepOpen`, for work the toast then reports on. */
+	action?: { label: string; run: () => void; keepOpen?: boolean; busy?: boolean };
+	/** Pressing the card itself runs this, then dismisses the toast. */
+	onOpen?: () => void;
+	/** Closing the card with × or a swipe runs this, such as reading the notification it announced. A timeout does not. */
+	onDismiss?: () => void;
+	/** The tile at the toast's start; defaults to the tone's mark. */
+	art?: ToastArt;
 	/** One line until hovered or focused: the body opens on hover or keyboard focus, and the action is the ✕. */
 	compact?: boolean;
 	nonce: number;
 };
 
-export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "compact">;
+export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "onOpen" | "onDismiss" | "art" | "compact">;
 
 export type WorkspaceFileOpenRequest = {
 	sessionId: string;
@@ -359,6 +371,8 @@ export type UiState = {
 	modularSidebar: boolean;
 	/** Developer Mode preview of the redesigned left sidebar. Off by default; see lib/left-sidebar-v2. */
 	leftSidebarV2: boolean;
+	/** Developer Mode preview of the reworked notifications. Off by default; see lib/notifications-revamp. */
+	notificationsRevamp: boolean;
 	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
 	projectInstructions: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
@@ -379,6 +393,8 @@ export type UiState = {
 	chatFollowUpMode: ChatFollowUpMode;
 	/** Each bot's chat style by bot id; a bot not here opens in Bubbles. */
 	botChatStyles: Record<string, BotChatStyle>;
+	/** Each bot's right panel, open or closed. Not saved: like a session's panel, it starts closed on launch. */
+	botPanels: Record<string, boolean>;
 	navigationGestures: boolean;
 	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
 	openOrchestratorOnProjectClick: boolean;
@@ -386,6 +402,7 @@ export type UiState = {
 	projectClickOrchestratorNoticeSeen: boolean;
 	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
 	archiveOnMergeNoticeSeen: boolean;
+	prSettingsHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -487,6 +504,7 @@ export type UiState = {
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
 	setLeftSidebarV2: (enabled: boolean) => void;
+	setNotificationsRevamp: (enabled: boolean) => void;
 	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
@@ -495,10 +513,12 @@ export type UiState = {
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setChatFollowUpMode: (mode: ChatFollowUpMode) => void;
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
+	setBotPanelOpen: (botId: string, open: boolean) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markProjectClickOrchestratorNoticeSeen: () => void;
 	markArchiveOnMergeNoticeSeen: () => void;
+	markPrSettingsHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -517,6 +537,8 @@ export type UiState = {
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection; cloudOrgId?: string; hostId?: string }) => void;
 	closeSettings: () => void;
+	/** Closes Settings entirely, including project settings it was opened over. */
+	leaveSettings: () => void;
 	loginReturn: LoginReturn | null;
 	/** Remember a chat whose agent refused its login while that login is fixed. */
 	startLoginReturn: (intent: Omit<LoginReturn, "loggedInAt" | "settled" | "turnId">) => void;
@@ -624,6 +646,7 @@ const splitPanesStorageKey = "ao.splitPanes";
 const prViewStorageKey = "ao.prView";
 const modularSidebarStorageKey = "ao.modularSidebar";
 export const leftSidebarV2StorageKey = "ao.leftSidebarV2";
+export const notificationsRevampStorageKey = "ao.notificationsRevamp";
 const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
@@ -635,6 +658,7 @@ const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
 export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
 export const archiveOnMergeNoticeSeenStorageKey = "ao.archiveOnMergeNoticeSeen";
+export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -850,6 +874,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) !== "false",
 	leftSidebarV2: getLocalStorage()?.getItem(leftSidebarV2StorageKey) === "true",
+	notificationsRevamp: getLocalStorage()?.getItem(notificationsRevampStorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
@@ -858,10 +883,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 	chatSendKeyMode: initialChatSendKeyMode(),
 	chatFollowUpMode: initialChatFollowUpMode(),
 	botChatStyles: initialBotChatStyles(),
+	botPanels: {},
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
 	archiveOnMergeNoticeSeen: getLocalStorage()?.getItem(archiveOnMergeNoticeSeenStorageKey) === "true",
+	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
@@ -1036,6 +1063,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set({ leftSidebarV2 });
 	},
+	setNotificationsRevamp: (notificationsRevamp) => {
+		try {
+			getLocalStorage()?.setItem(notificationsRevampStorageKey, String(notificationsRevamp));
+		} catch {
+			// The choice still applies for this run.
+		}
+		set({ notificationsRevamp });
+	},
 	setProjectInstructions: (projectInstructions) => {
 		getLocalStorage()?.setItem(projectInstructionsStorageKey, String(projectInstructions));
 		set({ projectInstructions });
@@ -1072,6 +1107,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
 		}
 		set({ archiveOnMergeNoticeSeen: true });
+	},
+	markPrSettingsHintSeen: () => {
+		try {
+			getLocalStorage()?.setItem(prSettingsHintSeenStorageKey, "true");
+		} catch {
+			// Storage full or blocked: still dismiss in memory so settings can open.
+		}
+		set({ prSettingsHintSeen: true });
 	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
@@ -1113,6 +1156,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set({ botChatStyles });
 	},
+	setBotPanelOpen: (botId, open) => {
+		if ((get().botPanels[botId] ?? false) === open) return;
+		set({ botPanels: { ...get().botPanels, [botId]: open } });
+	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
 	openMoveSession: (session) => {
@@ -1147,6 +1194,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	})),
 	openProjectSettings: (projectId, options) => {
 		const hostId = typeof options === "string" ? options : options?.hostId;
+		if (!get().prSettingsHintSeen) get().markPrSettingsHintSeen();
 		set({
 			accountLogin: null,
 			settingsModal: {
@@ -1162,6 +1210,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		accountLogin: null,
 		settingsModal: state.settingsModal?.scope === "global" ? state.settingsModal.returnTo ?? null : null,
 	})),
+	leaveSettings: () => set({ accountLogin: null, settingsModal: null }),
 	loginReturn: null,
 	startLoginReturn: (intent) => set({ loginReturn: intent }),
 	completeLoginReturn: (agentId, hostId, accountId) => set((state) => {
@@ -1657,10 +1706,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const tone = options?.tone ?? (style === "error" || style === "info" || style === "success" ? style : "info");
 			const placement = options?.placement ?? (style === "top-center" || style === "bottom-right" || style === "bottom-center" ? style : "bottom-right");
 			const toast = { title, body, tone, placement, nonce, ...options };
-			const globalToasts = toast.dedupeKey
-				? state.globalToasts.filter((existing) => existing.dedupeKey !== toast.dedupeKey)
-				: state.globalToasts;
-			return { globalToast: toast, globalToasts: [...globalToasts, toast], globalToastSequence: nonce };
+			// With the Notifications revamp, a toast with the key of one still showing
+			// replaces it where it is, so work it reports on updates in place instead
+			// of jumping to the front.
+			const index = toast.dedupeKey && state.developerMode && state.notificationsRevamp
+				? state.globalToasts.findIndex((existing) => existing.dedupeKey === toast.dedupeKey)
+				: -1;
+			const globalToasts = index !== -1
+				? state.globalToasts.map((existing, i) => (i === index ? toast : existing))
+				: toast.dedupeKey
+					? [...state.globalToasts.filter((existing) => existing.dedupeKey !== toast.dedupeKey), toast]
+					: [...state.globalToasts, toast];
+			return { globalToast: toast, globalToasts, globalToastSequence: nonce };
 		});
 		// Every error toast in the app passes through here, so this one line counts them all.
 		// It is named by the catalog key of its title, never by what it says.

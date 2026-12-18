@@ -112,6 +112,11 @@ const RequestedOutputArtifact RequestedOutput = "artifact"
 // the onboarding guide (session_manager/onboarding_prompt.go).
 const RequestedOutputOnboarding RequestedOutput = "onboarding"
 
+// RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
+// routine. It is hidden from the user, reports to the orchestrator, and is
+// removed after its result is delivered. Only the daemon sets it.
+const RequestedOutputRoutine RequestedOutput = "routine"
+
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
 	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding
@@ -184,9 +189,12 @@ type FileIdentity struct {
 
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
+// Bundle is whether the path was a bundle directory, for telemetry; it is not
+// stored.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Path   string
+	File   FileIdentity
+	Bundle bool
 }
 
 // SameFile reports whether f and other name the same file, and both are
@@ -361,6 +369,8 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
+	// EngagedAt is when the session was last restored, or last took a person's steer, queued message, answer, or side-chat question.
+	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
 	LatestAssistantUpdate   string    `json:"latestAssistantUpdate,omitempty"`
@@ -473,6 +483,10 @@ type SessionRecord struct {
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	OwnerID         string    `json:"-"`
 	OwnerName       string    `json:"ownerName,omitempty"`
+	// WorkspaceLayout is the folder shape the session was created with.
+	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
+	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
+	IdentityRevisionTold int64 `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`

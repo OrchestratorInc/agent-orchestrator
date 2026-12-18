@@ -281,8 +281,8 @@ function SavedGitHubTokenRow() {
 		icon={KeyRound}
 		label={t("settings.cloudAgents.savedGitHubToken.title")}
 	>
-		<Button disabled={remove.isPending} onClick={() => remove.mutate()} type="button" variant="destructive-ghost">
-			{remove.isPending ? t("settings.cloudAgents.savedGitHubToken.removing") : t("settings.cloudAgents.savedGitHubToken.remove")}
+		<Button loading={remove.isPending} loadingLabel={t("settings.cloudAgents.savedGitHubToken.removing")} onClick={() => remove.mutate()} type="button" variant="destructive-ghost">
+			{t("settings.cloudAgents.savedGitHubToken.remove")}
 		</Button>
 	</SettingsRow>;
 }

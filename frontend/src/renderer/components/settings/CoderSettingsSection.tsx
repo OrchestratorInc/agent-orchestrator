@@ -265,10 +265,10 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								className="shrink-0"
 								aria-label={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
 								title={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
-								disabled={templatesLoading}
+								loading={templatesLoading}
 								onClick={() => void queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey })}
 							>
-								<RefreshCw className={`size-icon-sm ${templatesLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+								<RefreshCw className="size-icon-sm" aria-hidden="true" />
 							</Button>
 							<Button
 								type="button"
@@ -327,13 +327,14 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					) : null}
 					{saveAllowed ? (
 						<Button
+							loading={busy} loadingLabel={t("settings.coder.saving")}
 							type="button"
 							variant="quiet"
 							size="sm"
 							disabled={!canSave}
 							onClick={() => void save()}
 						>
-							{busy ? t("settings.coder.saving") : t("settings.coder.save")}
+							{t("settings.coder.save")}
 						</Button>
 					) : null}
 				</div>
@@ -342,7 +343,8 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				open={confirmingRemove}
 				title={t("settings.coder.removeTitle")}
 				description={t("settings.coder.removeDescription")}
-				confirmLabel={removing ? t("settings.coder.removing") : t("settings.coder.remove")}
+				busyLabel={t("settings.coder.removing")}
+				confirmLabel={t("settings.coder.remove")}
 				destructive
 				busy={removing}
 				error={removeError}

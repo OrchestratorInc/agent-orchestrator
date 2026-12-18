@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight, Circle, CircleAlert, FileDiff, FileText, Mess
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { prefetchPRReview } from "../hooks/usePRReview";
@@ -19,13 +20,14 @@ import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
-import { blockReasonLabel, PRActionButton, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
+import { blockReasonLabel, PRActionButton, PRMergeOutsideAO, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
 import { AppLink } from "./AppLink";
 import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
 import { Button } from "./ui/button";
 import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 import { PRFiles } from "./PRFiles";
+import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { prStateIcon } from "./PRPills";
 import { PRStackSection, usePRStackSection } from "./PRStack";
 import { ProductExternalLink } from "./ProductExternalLink";
@@ -179,13 +181,35 @@ const SideLoading = () => <Skeleton aria-hidden="true" className="my-1 h-4 w-32 
  * column of a wide tab, and a stacked block under the title of a narrow one
  * (with the inspector open beside it).
  */
-function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { detailsFailed: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession; sidebar?: boolean }) {
+/**
+ * The tab's merge control. A local PR merges from its action button. An AO
+ * Cloud PR follows the inspector card: one GitHub or a maintainer must merge
+ * says so, and the button shows only where the person may write to the PR
+ * (pull-request-actions, not a guest, who asks the owner from the card).
+ */
+function PRTabMergeAction({ access, hostId, pr, session }: { access: { writes: boolean }; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession }) {
+	const canMerge = prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
+	if (session.cloud) {
+		const route = prMergeRoute(pr);
+		if (route === "maintainer" && pr.state === "open") return <div className="max-w-full shrink-0"><PRMergeOutsideAO pr={pr} route="maintainer" /></div>;
+		if (route === "github" && canMerge) return <div className="max-w-full shrink-0"><PRMergeOutsideAO pr={pr} route="github" /></div>;
+		if (!access.writes) return null;
+	}
+	return (
+		<div className="max-w-full shrink-0">
+			<PRActionButton canMerge={canMerge} cloud={session.cloud} hostId={hostId} pr={pr} sessionId={session.id} />
+		</div>
+	);
+}
+
+function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sidebar = false }: { detailsFailed: boolean; detailsUnsupported: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession; sidebar?: boolean }) {
 	const { t } = useTranslation();
-	const stack = usePRStack(pr, hostId, !session.cloud).data;
+	const stackRead = usePRStack(pr, hostId, !session.cloud).data;
+	const stack = session.cloud ? undefined : stackRead;
 	const stackSection = usePRStackSection(pr, session, stack);
 	const loaded = Boolean(pr.detailsObservedAt);
 	// Details that are not coming say so; only a read still on its way is a shape.
-	const detailsStatus = prDetailsStatus(pr, { cloud: Boolean(session.cloud), failed: detailsFailed });
+	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	const notLoaded = (status: PRDetailsStatus | undefined) =>
 		status === "pending" || status === undefined ? <SideLoading /> : <SideEmpty>{t(prDetailsStatusMessage[status])}</SideEmpty>;
 	const reviewers = prReviewers(pr);
@@ -327,6 +351,8 @@ function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boole
 	}, [enabled, errorMessage, headSha, hostId, ignoreWhitespace, number, queryClient, sessionId, sourceBranch, url]);
 }
 
+const consumedFocusRequests = new WeakSet<{ section: PRTabSection; key: number }>();
+
 /**
  * A PR in its own tab, beside the chat: its state (changed from the pill), title
  * and who opened it on top, then its description, its conversation and its
@@ -342,7 +368,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	active?: boolean;
 	hostId?: string;
 	/** Opens a file's diff at a line, for a review thread's "View in diff". */
-	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
+	onViewInDiff?: (target: { line?: number; path: string; threadId?: string; source?: FilesSource }) => void;
 	/** The part the card asked to show; a new key asks again. */
 	request?: { section: PRTabSection; key: number };
 	session: WorkspaceSession;
@@ -357,8 +383,14 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const { t } = useTranslation();
 	const sidebar = variant === "sidebar";
 	useTelemetrySurface("pr_tab", active);
-	const pr = useSessionPR(session, url, hostId);
-	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
+	const listed = useSessionPR(session, url, hostId);
+	// An AO Cloud PR's details come from the control plane, a local one's from the daemon.
+	const access = useCloudPRAccess(session);
+	const detailsUnsupported = access.unsupported;
+	const cloudDetails = useCloudPRDetails(session.cloud && access.details ? listed : undefined, session);
+	const pr = session.cloud ? cloudDetails.pr ?? listed : listed;
+	const localDetailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
+	const detailsFailed = session.cloud ? cloudDetails.failed || access.failed : localDetailsFailed;
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -366,20 +398,39 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const requestKey = request?.key;
 	const requestSection = request?.section;
+	const focusOpenRef = useRef<{ from: Element | null } | null>(null);
 	const lastHandledRequestKeyRef = useRef<typeof requestKey>(undefined);
 	useEffect(() => {
-		if (requestKey === undefined || !requestSection) return;
+		if (!request || !requestSection) return;
 		if (lastHandledRequestKeyRef.current === requestKey) return;
 		lastHandledRequestKeyRef.current = requestKey;
 		setSection(requestSection);
 		if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
-	}, [requestKey, requestSection]);
+		if (!sidebar && !consumedFocusRequests.has(request)) {
+			consumedFocusRequests.add(request);
+			focusOpenRef.current = { from: document.activeElement };
+		}
+	}, [request, requestKey, requestSection, sidebar]);
+	const ready = Boolean(pr);
+	useEffect(() => {
+		if (!focusOpenRef.current || !active || !ready) return;
+		const frame = requestAnimationFrame(() => {
+			const open = focusOpenRef.current;
+			const scroller = scrollerRef.current;
+			if (!open || !scroller) return;
+			focusOpenRef.current = null;
+			const current = document.activeElement;
+			const movedOn = current !== null && current !== document.body && current !== open.from && !current.closest("[inert]");
+			if (movedOn || scroller.contains(current)) return;
+			scroller.focus({ preventScroll: true });
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [active, ready, requestKey]);
 	// The part on screen is what a tab dragged to the other side opens on.
 	const uiKey = sessionUiKey(session.id, hostId);
 	useEffect(() => {
 		notePRTabSection(uiKey, variant, url, section);
 	}, [section, uiKey, url, variant]);
-	const ready = Boolean(pr);
 	// A Cloud session's files are read elsewhere, so its PR has no Files tab.
 	const hasFiles = !session.cloud;
 	const shownSection: PRTabSection = !hasFiles && section === "files" ? "summary" : section;
@@ -451,17 +502,20 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 			</section>
 		);
 	}
+	// A Cloud thread opens on the PR's own diff, which a clean worktree would not show.
+	const prSource: FilesSource = { kind: "snapshot", view: { prNumber: pr.number, sourceUrl: pr.url, expectedTipSha: pr.headSha || undefined }, label: `PR #${pr.number}` };
+	const viewInDiff = session.cloud && onViewInDiff ? (target: { line?: number; path: string; threadId?: string }) => onViewInDiff({ ...target, source: prSource }) : onViewInDiff;
 	const comments = prCommentCount(pr);
 	// The PR's own commits as the provider counts them, once its details are read.
 	const commitCount = prCommitCount(pr);
 
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
-			<div className="h-full overflow-y-auto" ref={scrollerRef}>
-				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
+			<div className={cn("h-full overflow-y-auto", !sidebar && "pr-tab-scroll")} data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
+				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", shownSection === "summary" ? "flex min-h-full flex-col" : null, sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-							<PRStateMenu hostId={hostId} pr={pr} sessionId={session.id} />
+							<PRStateMenu cloud={session.cloud} hostId={hostId} pr={pr} readOnly={!access.writes} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
 							<Button asChild className="ml-auto shrink-0" size="sm" variant="secondary">
 								<ProductExternalLink ariaLabel={t("pr.comments.openOnProvider")} href={prBrowserUrl(pr)}>
@@ -472,10 +526,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
 							<h2 className={cn("m-0 min-w-0 flex-1 font-semibold leading-tight text-foreground [overflow-wrap:anywhere]", sidebar ? "text-heading-sm" : "text-heading")}>{pr.title}</h2>
-							{(pr.state === "open" || pr.state === "draft") && !session.cloud ? (
-								<div className="max-w-full shrink-0">
-									<PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} hostId={hostId} pr={pr} sessionId={session.id} />
-								</div>
+							{pr.state === "open" || pr.state === "draft" ? (
+								<PRTabMergeAction access={access} hostId={hostId} pr={pr} session={session} />
 							) : null}
 						</div>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-control text-muted-foreground">
@@ -497,7 +549,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 					</header>
 					{/* The files take the whole width, as a provider's Files tab does. */}
-					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />}
+					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />}
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
@@ -518,12 +570,12 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							) : null}
 						</TabsList>
 					</div>
-					<div className={cn("min-w-0", filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
-						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody cloud={Boolean(session.cloud)} detailsFailed={detailsFailed} pr={pr} />
+					<div className={cn("min-w-0", shownSection === "summary" ? "flex flex-1 flex-col" : null, filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
+						<TabsContent className="flex min-w-0 flex-1 flex-col data-[state=inactive]:hidden" forceMount value="summary">
+							<PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
-							<PRComments detailsFailed={detailsFailed} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />
+							<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} />
 						</TabsContent>
 						{hasFiles ? (
 							<TabsContent className="flex h-(--pr-files-height) min-h-0 min-w-0 flex-col data-[state=inactive]:hidden" forceMount value="files">

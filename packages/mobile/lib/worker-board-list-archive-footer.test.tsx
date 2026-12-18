@@ -83,7 +83,7 @@ describe("board with only archived workers", () => {
 	it("shows the empty state, with Archive beneath it rather than as the only row", () => {
 		const list = render([session("old-1", "terminated"), session("old-2", "terminated")]);
 		expect(list.props.data).toEqual([]);
-		expect(list.props.ListEmptyComponent).toBeNull();
+		expect(list.props.ListEmptyComponent).toBeUndefined();
 		expect(list.props.ListHeaderComponentStyle).toEqual({ flexGrow: 1 });
 
 		const header = headerTree();
