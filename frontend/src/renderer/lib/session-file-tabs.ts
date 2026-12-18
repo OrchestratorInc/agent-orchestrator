@@ -1,3 +1,5 @@
+import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
+
 export type SessionFileTabState = {
 	openPaths: string[];
 	activePath: string | null;
@@ -27,3 +29,11 @@ export function closeSessionFile(state: SessionFileTabState, path: string): Sess
 }
 
 export const closeAllSessionFiles = (): SessionFileTabState => emptySessionFileTabs();
+
+/** Live paths keep their old identities; read-only revisions, memory files, and local files coexist with them. */
+export function sessionFileTabKey(path: string, source?: FilesSource): string {
+	if (source?.kind === "snapshot") return JSON.stringify(["snapshot", source, path]);
+	if (source?.kind === "memory") return JSON.stringify(["memory", source.rootId ?? "", path]);
+	if (source?.kind === "local") return JSON.stringify(["local", path]);
+	return path;
+}

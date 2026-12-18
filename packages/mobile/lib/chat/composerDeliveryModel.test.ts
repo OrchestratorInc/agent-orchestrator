@@ -1,36 +1,49 @@
 import { describe, expect, it } from "vitest";
 
-import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction } from "./composerDeliveryModel";
+import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent } from "./composerDeliveryModel";
 
 describe("mobile chat delivery", () => {
+	const drafted = { canSteer: true, canSteerQueued: true, hasDraft: true, hasAttachments: false };
+
 	it("queues ordinary sends while a turn is active", () => {
 		expect(composerDeliveryRoute("send", true)).toBe("queue");
-		expect(composerDeliveryPresentation({ active: true, canSteer: true, hasDraft: true, hasAttachments: false, hasQueued: false })).toEqual({
-			placeholder: "Send after this…",
-			showQueueNote: true,
-			showSteerAction: true,
-		});
+		expect(composerDeliveryPresentation({ ...drafted, active: true })).toEqual({ placeholder: "Send after this…", showSteerAction: false });
 	});
 
 	it("steers only an explicit eligible text-only draft", () => {
 		expect(composerDeliveryRoute("steer", true)).toBe("steer");
 		expect(composerDeliveryRoute("steer", false)).toBe("queue");
-		expect(composerDeliveryPresentation({ active: true, canSteer: true, hasDraft: true, hasAttachments: true, hasQueued: false }).showSteerAction).toBe(false);
-		expect(composerDeliveryPresentation({ active: true, canSteer: true, hasDraft: true, hasAttachments: false, hasQueued: true }).showSteerAction).toBe(false);
+		const draftOnly = { ...drafted, active: true, canSteerQueued: false };
+		expect(composerDeliveryPresentation(draftOnly).showSteerAction).toBe(true);
+		expect(composerDeliveryPresentation({ ...draftOnly, hasAttachments: true }).showSteerAction).toBe(false);
+		expect(composerDeliveryPresentation({ ...draftOnly, canSteer: false }).showSteerAction).toBe(false);
 	});
 
-	it("keeps the idle composer free of queue controls", () => {
-		expect(composerDeliveryPresentation({ active: false, canSteer: true, hasDraft: true, hasAttachments: false, hasQueued: false })).toEqual({
-			placeholder: "Message this worker…",
-			showQueueNote: false,
-			showSteerAction: false,
-		});
+	it("asks for a message while idle", () => {
+		expect(composerDeliveryPresentation({ ...drafted, canSteerQueued: false, active: false })).toEqual({ placeholder: "Message this worker…", showSteerAction: false });
 	});
 
-	it("uses the primary composer control to stop only when active and empty", () => {
-		expect(composerPrimaryAction({ active: true, hasDraft: false, hasAttachments: false })).toBe("stop");
-		expect(composerPrimaryAction({ active: true, hasDraft: true, hasAttachments: false })).toBe("send");
-		expect(composerPrimaryAction({ active: true, hasDraft: false, hasAttachments: true })).toBe("send");
-		expect(composerPrimaryAction({ active: false, hasDraft: false, hasAttachments: false })).toBe("send");
+	it("takes an orchestrator's idle placeholder, but still says a send waits during a turn", () => {
+		const orchestrator = { canSteer: false, canSteerQueued: true, hasDraft: false, hasAttachments: false, idlePlaceholder: "Message the orchestrator…" };
+		expect(composerDeliveryPresentation({ ...orchestrator, active: false }).placeholder).toBe("Message the orchestrator…");
+		expect(composerDeliveryPresentation({ ...orchestrator, active: true }).placeholder).toBe("Send after this…");
+	});
+
+	it("uses the primary composer control to stop only when there is a turn to stop and nothing to send", () => {
+		expect(composerPrimaryAction({ stoppable: true, hasDraft: false, hasAttachments: false })).toBe("stop");
+		expect(composerPrimaryAction({ stoppable: true, hasDraft: true, hasAttachments: false })).toBe("send");
+		expect(composerPrimaryAction({ stoppable: true, hasDraft: false, hasAttachments: true })).toBe("send");
+		// Work waits (a Cloud message no worker has taken) but nothing runs: no Stop.
+		expect(composerPrimaryAction({ stoppable: false, hasDraft: false, hasAttachments: false })).toBe("send");
+	});
+
+	it("maps hardware Return to the desktop composer's send and steer keys", () => {
+		const none = { command: false, control: false, option: false };
+		expect(hardwareReturnIntent(none)).toBe("send");
+		expect(hardwareReturnIntent({ ...none, option: true })).toBe("send");
+		expect(hardwareReturnIntent({ ...none, command: true })).toBe("steer");
+		expect(hardwareReturnIntent({ ...none, control: true })).toBe("steer");
+		// Cmd+Return on a draft that cannot steer (attachments, quotes, idle turn) still sends.
+		expect(composerDeliveryRoute(hardwareReturnIntent({ ...none, command: true }), false)).toBe("queue");
 	});
 });

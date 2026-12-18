@@ -1,5 +1,8 @@
+// @vitest-environment node
 import net from "node:net";
+import { Duplex, PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
 import { connectBrowserRuntime, type BrowserRuntimeLinkHandle } from "./browser-runtime-link";
 
@@ -74,7 +77,7 @@ describe("browser runtime link", () => {
 		const handle = connectBrowserRuntime({ host: address.address, port: address.port }, { execute });
 		handles.push(handle);
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
-		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 2 }));
+		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 3 }));
 
 		serverSocket!.write(
 			`${JSON.stringify({ type: "command", requestId: "r1", sessionId: "s1", action: "snapshot", args: {} })}\n`,
@@ -93,6 +96,27 @@ describe("browser runtime link", () => {
 				ok: true,
 				result: { text: "button Save [ref=e1]" },
 			}),
+		);
+	});
+
+	it("runs a command whose empty session ID the daemon left out", async () => {
+		const execute = vi.fn(async () => []);
+		let serverSocket: net.Socket | null = null;
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		});
+		const handle = connectBrowserRuntime(await listen(server), { execute });
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+
+		serverSocket!.write(`${JSON.stringify({ type: "command", requestId: "r1", action: "__computer-use-tools" })}\n`);
+
+		await vi.waitFor(() =>
+			expect(execute).toHaveBeenCalledWith(
+				expect.objectContaining({ requestId: "r1", sessionId: "" }),
+				expect.any(AbortSignal),
+			),
 		);
 	});
 
@@ -144,6 +168,29 @@ describe("browser runtime link", () => {
 		await until(() => !handle.state.connecting, "the failed redial");
 
 		expect(states).toEqual([CONNECTING, CONNECTED, CONNECTING, DISCONNECTED]);
+	});
+
+	it("answers broker pings out of band", async () => {
+		let serverSocket: net.Socket | null = null;
+		let inbound = "";
+		const messages: unknown[] = [];
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+			socket.on("data", (chunk) => {
+				inbound += chunk.toString("utf8");
+				const lines = inbound.split("\n");
+				inbound = lines.pop() ?? "";
+				for (const line of lines) if (line) messages.push(JSON.parse(line));
+			});
+		});
+		const address = await listen(server);
+		const handle = connectBrowserRuntime(address, { execute: async () => ({}) });
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+
+		serverSocket!.write(`${JSON.stringify({ type: "ping" })}\n`);
+		await vi.waitFor(() => expect(messages).toContainEqual({ type: "pong" }));
 	});
 
 	it("returns structured command errors", async () => {
@@ -472,16 +519,114 @@ describe("browser runtime link", () => {
 		expect(logs.filter((line) => line.includes("closed before the daemon answered"))).toHaveLength(1);
 	});
 
+	it("reports an unrecoverable reason so an adopted daemon can be replaced", async () => {
+		useBackoffTimers();
+		const reasons: string[] = [];
+		const address = await listen(
+			net.createServer((socket) => {
+				socket.once("data", () => {
+					socket.end(
+						`${JSON.stringify({
+							type: "hello-rejected",
+							error: { code: "BROWSER_RUNTIME_TOKEN_REJECTED", message: "token mismatch" },
+						})}\n`,
+					);
+				});
+			}),
+		);
+		const handle = connectBrowserRuntime(address, {
+			execute: async () => ({}),
+			token: "stale-token",
+			onHandshakeRejected: (reason) => reasons.push(reason),
+		});
+		handles.push(handle);
+		await until(() => handle.state.rejected, "hello-rejected");
+
+		// browserRuntimeRecoveryDecision retires a daemon only for this reason; a
+		// protocol mismatch keeps the broker's code and waits for an upgrade.
+		expect(reasons).toEqual(["invalid-token"]);
+	});
+
+	it("reports a link the daemon dropped before accepting it, but not an ordinary disconnect", async () => {
+		useBackoffTimers();
+		const silentReasons: string[] = [];
+		// How a daemon predating hello-rejected refuses a stale token: it closes.
+		const silent = await listen(
+			net.createServer((socket) => {
+				socket.once("data", () => socket.destroy());
+			}),
+		);
+		const silentHandle = connectBrowserRuntime(silent, {
+			execute: async () => ({}),
+			onHandshakeRejected: (reason) => silentReasons.push(reason),
+		});
+		handles.push(silentHandle);
+		await until(() => silentReasons.length > 0, "the silent refusal");
+		expect(silentReasons).toEqual([HANDSHAKE_CLOSED_BEFORE_ACCEPT]);
+
+		const acceptedReasons: string[] = [];
+		let serverSocket: net.Socket | null = null;
+		const accepted = await listen(
+			net.createServer((socket) => {
+				serverSocket = socket;
+				ackHello(socket);
+			}),
+		);
+		const acceptedHandle = connectBrowserRuntime(accepted, {
+			execute: async () => ({}),
+			onHandshakeRejected: (reason) => acceptedReasons.push(reason),
+		});
+		handles.push(acceptedHandle);
+		await until(() => acceptedHandle.state.connected, "the accepted handshake");
+		serverSocket!.destroy();
+		await until(() => acceptedHandle.state.connecting, "the redial after the drop");
+
+		// A daemon restart after a working link must not be retired as a refusal.
+		expect(acceptedReasons).toEqual([]);
+	});
+
 	it("does not report a refusal while the daemon is unreachable", async () => {
 		const closed = net.createServer();
 		const address = await listen(closed);
 		servers.splice(servers.indexOf(closed), 1);
 		await new Promise<void>((resolve) => closed.close(() => resolve()));
 		const states: BrowserRuntimeState[] = [];
-		const handle = connectBrowserRuntime(address, { execute: async () => ({}), onStateChange: (state) => states.push(state) });
+		const reasons: string[] = [];
+		const handle = connectBrowserRuntime(address, {
+			execute: async () => ({}),
+			onStateChange: (state) => states.push(state),
+			onHandshakeRejected: (reason) => reasons.push(reason),
+		});
 		handles.push(handle);
 
 		await vi.waitFor(() => expect(states).toEqual([CONNECTING, DISCONNECTED]));
+		expect(handle.state.rejected).toBe(false);
+		expect(reasons).toEqual([]);
+	});
+
+	it("retries a failed redial without reporting a legacy handshake refusal", async () => {
+		let serverSocket: net.Socket | null = null;
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		});
+		const address = await listen(server);
+		const reasons: string[] = [];
+		const logs: string[] = [];
+		const handle = connectBrowserRuntime(address, {
+			execute: async () => ({}),
+			log: (message) => logs.push(message),
+			onHandshakeRejected: (reason) => reasons.push(reason),
+		});
+		handles.push(handle);
+		await until(() => handle.state.connected, "the accepted handshake");
+		const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+		serverSocket!.destroy();
+		await closed;
+		await until(() => logs.some((message) => message.includes("ECONNREFUSED")), "the failed redial");
+		await until(() => !handle.state.connecting, "the failed redial teardown");
+
+		expect(reasons).toEqual([]);
 		expect(handle.state.rejected).toBe(false);
 	});
 
@@ -499,5 +644,36 @@ describe("browser runtime link", () => {
 
 		await vi.waitFor(() => expect(handle.state).toEqual(CONNECTED));
 		await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+	});
+
+	it("dials through a supplied stream, sends rows in the hello, and sends row changes", async () => {
+		const toDaemon = new PassThrough();
+		const fromDaemon = new PassThrough();
+		const lines: unknown[] = [];
+		let inbound = "";
+		toDaemon.on("data", (chunk: Buffer) => {
+			inbound += chunk.toString("utf8");
+			for (let newline = inbound.indexOf("\n"); newline >= 0; newline = inbound.indexOf("\n")) {
+				lines.push(JSON.parse(inbound.slice(0, newline)));
+				inbound = inbound.slice(newline + 1);
+			}
+		});
+		const stream = new Duplex({
+			read() {},
+			write(chunk, _encoding, callback) {
+				toDaemon.write(chunk);
+				callback();
+			},
+		});
+		fromDaemon.on("data", (chunk: Buffer) => stream.push(chunk));
+		const dial = vi.fn(() => stream);
+		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, rows: () => ["browser"] });
+		handles.push(handle);
+		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 3, rows: ["browser"] }));
+		expect(dial).toHaveBeenCalledOnce();
+		fromDaemon.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+		await handle.sendRows(["browser", "screen"]);
+		expect(lines).toContainEqual({ type: "rows", rows: ["browser", "screen"] });
 	});
 });

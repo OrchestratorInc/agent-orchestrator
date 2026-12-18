@@ -3,8 +3,6 @@ package crush
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -46,12 +45,17 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if strings.TrimSpace(cfg.WorkspacePath) == "" {
 		return errors.New("crush.GetAgentHooks: WorkspacePath is required")
 	}
+	if cfg.NativeSessionID != "" && cfg.ImportConfigDir != "" {
+		if err := markCrushImportedProjectInitialized(cfg.WorkspacePath); err != nil {
+			return err
+		}
+	}
 	prompt, err := crushSystemPromptText(cfg.SystemPrompt, cfg.SystemPromptFile)
 	if err != nil {
-		return fmt.Errorf("crush.GetAgentHooks: %w", err)
+		return errors.Errorf("crush.GetAgentHooks: %w", err)
 	}
 	if err := applyCrushModelOverride(cfg.WorkspacePath, cfg.Config.Model); err != nil {
-		return fmt.Errorf("crush.GetAgentHooks: %w", err)
+		return errors.Errorf("crush.GetAgentHooks: %w", err)
 	}
 	if strings.TrimSpace(prompt) == "" {
 		return nil
@@ -61,27 +65,27 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if _, err := os.Stat(promptPath); err == nil {
 		managed, err := isAOManagedCrushSystemPrompt(promptPath)
 		if err != nil {
-			return fmt.Errorf("crush.GetAgentHooks: %w", err)
+			return errors.Errorf("crush.GetAgentHooks: %w", err)
 		}
 		if !managed {
-			return fmt.Errorf("crush.GetAgentHooks: refusing to overwrite non-AO file at %s", promptPath)
+			return errors.Errorf("crush.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", promptPath)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("crush.GetAgentHooks: stat system prompt: %w", err)
+		return errors.Errorf("crush.GetAgentHooks: stat system prompt: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(promptPath), 0o750); err != nil {
-		return fmt.Errorf("crush.GetAgentHooks: create config dir: %w", err)
+		return errors.Errorf("crush.GetAgentHooks: create config dir: %w", err)
 	}
 	content := "<!-- " + crushSystemPromptMarker + " -->\n\n" + strings.TrimRight(prompt, "\n") + "\n"
 	if err := hookutil.AtomicWriteFile(promptPath, []byte(content), 0o600); err != nil {
-		return fmt.Errorf("crush.GetAgentHooks: write system prompt: %w", err)
+		return errors.Errorf("crush.GetAgentHooks: write system prompt: %w", err)
 	}
 	if err := mergeCrushContextPath(crushConfigFile(cfg.WorkspacePath), crushSystemPromptPath); err != nil {
-		return fmt.Errorf("crush.GetAgentHooks: merge config: %w", err)
+		return errors.Errorf("crush.GetAgentHooks: merge config: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(promptPath), crushSystemPromptName); err != nil {
-		return fmt.Errorf("crush.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("crush.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -99,15 +103,15 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	promptPath := crushSystemPromptFile(workspacePath)
 	managed, err := isAOManagedCrushSystemPrompt(promptPath)
 	if err != nil {
-		return fmt.Errorf("crush.UninstallHooks: %w", err)
+		return errors.Errorf("crush.UninstallHooks: %w", err)
 	}
 	if managed {
 		if err := os.Remove(promptPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("crush.UninstallHooks: remove system prompt: %w", err)
+			return errors.Errorf("crush.UninstallHooks: remove system prompt: %w", err)
 		}
 	}
 	if err := removeCrushContextPath(crushConfigFile(workspacePath), crushSystemPromptPath); err != nil {
-		return fmt.Errorf("crush.UninstallHooks: merge config: %w", err)
+		return errors.Errorf("crush.UninstallHooks: merge config: %w", err)
 	}
 	return nil
 }
@@ -157,7 +161,7 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	}
 	managed, err := isAOManagedCrushSystemPrompt(crushSystemPromptFile(workspacePath))
 	if err != nil {
-		return false, fmt.Errorf("crush.AreHooksInstalled: %w", err)
+		return false, errors.Errorf("crush.AreHooksInstalled: %w", err)
 	}
 	return managed, nil
 }
@@ -174,7 +178,7 @@ func crushSystemPromptText(inline, file string) (string, error) {
 	if strings.TrimSpace(file) != "" {
 		data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 		if err != nil {
-			return "", fmt.Errorf("read system prompt file: %w", err)
+			return "", errors.Errorf("read system prompt file: %w", err)
 		}
 		return strings.TrimRight(string(data), "\n"), nil
 	}
@@ -187,7 +191,7 @@ func isAOManagedCrushSystemPrompt(path string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", path, err)
+		return false, errors.Errorf("read %s: %w", path, err)
 	}
 	return strings.Contains(string(data), crushSystemPromptMarker), nil
 }
@@ -283,7 +287,7 @@ func readCrushConfig(path string) (map[string]any, error) {
 	}
 	var cfg map[string]any
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+		return nil, errors.Errorf("parse %s: %w", path, err)
 	}
 	return cfg, nil
 }
@@ -322,4 +326,34 @@ func crushStringSlice(v any) []string {
 		}
 	}
 	return out
+}
+
+func markCrushImportedProjectInitialized(workspace string) error {
+	// v0.99 skips --session loading while project initialization is shown.
+	// This is already an imported conversation, not a new project task.
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Mkdir(".crush", 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	marker := filepath.Join(".crush", "init")
+	if info, err := root.Lstat(marker); err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("crush imported initialization marker is not a regular file")
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		file, err := root.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := file.Close(); err != nil {
+			return err
+		}
+	} else {
+		return err
+	}
+	return nil
 }

@@ -83,6 +83,9 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 			if ha.Harness == "kimi" {
 				cfg.Env = map[string]string{"KIMI_CODE_HOME": filepath.Join(cfg.DataDir, "kimi")}
 			}
+			if ha.Harness == "hermes" {
+				cfg.Env = map[string]string{"HERMES_HOME": t.TempDir()}
+			}
 			ensureAgentBinary(t, string(ha.Harness))
 			if err := ha.Agent.GetAgentHooks(context.Background(), cfg); err != nil {
 				t.Fatalf("GetAgentHooks: %v", err)
@@ -335,6 +338,23 @@ func TestMemcodeAdapterIsSelectable(t *testing.T) {
 		t.Fatal("Memcode is not selectable")
 	}
 	if adapter.Manifest().Name != "memcode" {
+		t.Fatal(adapter.Manifest())
+	}
+	if _, ok := adapter.(ports.Agent); !ok {
+		t.Fatal("missing TUI agent")
+	}
+}
+
+func TestStakpakAdapterIsSelectable(t *testing.T) {
+	reg, err := Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, ok := reg.Get("stakpak")
+	if !ok || !domain.HarnessStakpak.IsKnown() {
+		t.Fatal("Stakpak is not selectable")
+	}
+	if adapter.Manifest().Name != "Stakpak" {
 		t.Fatal(adapter.Manifest())
 	}
 	if _, ok := adapter.(ports.Agent); !ok {

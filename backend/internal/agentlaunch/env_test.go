@@ -3,10 +3,12 @@ package agentlaunch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,10 +26,25 @@ func TestProjectEnvMergeAndRedaction(t *testing.T) {
 	if got := RedactValues("long-secret", project); got != "[REDACTED]" {
 		t.Fatalf("redacted overlapping values = %q", got)
 	}
-	cause := errors.New("failed with long-secret")
+	sentinel := errors.New("agent requires authentication")
+	cause := fmt.Errorf("failed with long-secret: %w", sentinel)
 	redacted := RedactError(cause, project)
-	if redacted.Error() != "failed with [REDACTED]" || errors.Is(redacted, cause) {
+	var reached interface{ Unwrap() error }
+	if redacted.Error() != "failed with [REDACTED]: agent requires authentication" || errors.As(redacted, &reached) {
 		t.Fatalf("redacted error = %v, want hidden value without the original cause", redacted)
+	}
+	if !errors.Is(redacted, sentinel) {
+		t.Fatalf("redacted error = %v lost its sentinel", redacted)
+	}
+}
+
+// Spawn telemetry treats any FailureCause it finds as real, so a redacted
+// error must not grow the method when the original never had one.
+func TestRedactErrorAddsNoFailureCauseWhenOriginalHadNone(t *testing.T) {
+	redacted := RedactError(errors.New("failed with long-secret"), map[string]string{"TOKEN": "long-secret"})
+	var adapter interface{ FailureCause() string }
+	if errors.As(redacted, &adapter) {
+		t.Fatalf("redacted error %v has FailureCause %q, want none", redacted, adapter.FailureCause())
 	}
 }
 
@@ -116,5 +133,84 @@ func TestConfiguredPATHWindowsUsesExactProtectedSpelling(t *testing.T) {
 	}
 	if got := configuredPATH(map[string]string{"Path": "project"}, true); got != "project" {
 		t.Fatalf("case-insensitive configured PATH = %q, want project", got)
+	}
+}
+
+func TestProcessEnvForLaunchBinaryAddsNodeForNPMLauncher(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("npm env-node launcher is Unix-specific")
+	}
+	home := t.TempDir()
+	nodeDir := filepath.Join(home, ".nvm", "versions", "node", "v22.11.0", "bin")
+	if err := os.MkdirAll(nodeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nodeDir, "node"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(home, "npm-global", "bin", "codex")
+	if err := os.MkdirAll(filepath.Dir(launcher), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("#!/usr/bin/env node\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	daemonPATH := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", daemonPATH)
+	t.Setenv("AO_TEST_KEEP", "kept")
+
+	env := ProcessEnvForLaunchBinary(context.Background(), launcher)
+
+	var paths []string
+	kept := false
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
+			paths = append(paths, value)
+		}
+		kept = kept || entry == "AO_TEST_KEEP=kept"
+	}
+	want := strings.Join([]string{filepath.Dir(launcher), nodeDir, daemonPATH}, string(os.PathListSeparator))
+	if len(paths) != 1 || paths[0] != want {
+		t.Fatalf("PATH entries = %q, want exactly %q", paths, want)
+	}
+	if !kept {
+		t.Fatal("process environment was not preserved")
+	}
+}
+
+func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"sh", "-c", "export X=\"$Y\"; exec \"$@\"", ProviderEnvMarker, "/opt/agents/codewhale", "--resume", "id"}, "/opt/agents/codewhale"},
+		{[]string{"sh", "-c", "exec \"$@\"", ProviderEnvMarker, "env", "A=b", "prime-agent"}, "prime-agent"},
+		{[]string{"sh", "-c", "echo not-a-wrapper"}, "sh"},
+	} {
+		if got, ok := launchBinary(tc.argv); !ok || got != tc.want {
+			t.Fatalf("launchBinary(%q) = %q, %v; want %q", tc.argv, got, ok, tc.want)
+		}
+	}
+}
+
+func TestWrapCommandKeepsEnvPrefixInFront(t *testing.T) {
+	wrapper := []string{"ao", "agent-process", "supervise", "--"}
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want []string
+	}{
+		{"plain command", []string{"codex", "--model=x"}, []string{"ao", "agent-process", "supervise", "--", "codex", "--model=x"}},
+		{"env prefix", []string{"env", "A=1", "B={\"k\":\"v w\"}", "opencode", "--prompt=x"}, []string{"env", "A=1", "B={\"k\":\"v w\"}", "ao", "agent-process", "supervise", "--", "opencode", "--prompt=x"}},
+		{"absolute env", []string{"/usr/bin/env", "A=1", "opencode"}, []string{"/usr/bin/env", "A=1", "ao", "agent-process", "supervise", "--", "opencode"}},
+		{"env without command", []string{"env", "A=1"}, []string{"ao", "agent-process", "supervise", "--", "env", "A=1"}},
+		{"empty", nil, []string{"ao", "agent-process", "supervise", "--"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WrapCommand(wrapper, tc.argv); !slices.Equal(got, tc.want) {
+				t.Fatalf("WrapCommand = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

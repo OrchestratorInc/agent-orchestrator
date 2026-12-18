@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,7 +9,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -38,6 +39,7 @@ type WorkspaceTreeEntry struct {
 // WorkspaceTree is the read model for one directory level of a session
 // workspace's file explorer.
 type WorkspaceTree struct {
+	Snapshot  bool
 	SessionID domain.SessionID
 	Path      string
 	Entries   []WorkspaceTreeEntry
@@ -197,7 +199,7 @@ func sortWorkspaceTreeEntries(entries []WorkspaceTreeEntry) {
 func (s *Service) listWorkspaceProjectTree(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, dir string) (WorkspaceTree, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
-		return WorkspaceTree{}, fmt.Errorf("list workspace project rows: %w", err)
+		return WorkspaceTree{}, errors.Errorf("list workspace project rows: %w", err)
 	}
 	if len(rows) == 0 {
 		prs, err := s.workspaceComparePRs(ctx, rec.ID)
@@ -356,7 +358,7 @@ func scratchWorkspaceTreeChildren(root, dir string) ([]WorkspaceTreeEntry, bool,
 		}
 		return nil, false, err
 	}
-	managed := scratchAOManagedNamesIn(targetResolved)
+	managed := hookutil.ManagedNamesIn(targetResolved)
 	entries := make([]WorkspaceTreeEntry, 0, len(dirEntries))
 	truncated := false
 	for _, entry := range dirEntries {
@@ -373,7 +375,7 @@ func scratchWorkspaceTreeChildren(root, dir string) ([]WorkspaceTreeEntry, bool,
 			rel = dir + "/" + name
 		}
 		fullPath := filepath.Join(targetResolved, name)
-		if _, hidden := managed[name]; hidden {
+		if managed.Match(name) {
 			continue
 		}
 		if entry.Type()&os.ModeSymlink != 0 {

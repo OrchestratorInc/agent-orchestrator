@@ -4,8 +4,17 @@ import { access, chmod, lstat, mkdtemp, mkdir, readdir, readFile, rm } from "nod
 import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { shell } from "electron";
+import { app, shell } from "electron";
 import crypto from "node:crypto";
+import {
+	AGY_LOOPBACK_PATH,
+	AGY_OAUTH_CLIENT_ID,
+	AGY_OAUTH_SCOPES,
+	agyLoopbackRedirect,
+	buildAgyAuthorizeUrl,
+} from "../../../packages/shared/cloud/agy-sign-in";
+import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 
 const MAX_AUTH_DOCUMENT_BYTES = 64 << 10;
 
@@ -190,9 +199,16 @@ export interface ProviderAuthCredential {
 	refreshTokenExpiresIn?: number;
 }
 
+// The control plane a flow may call, for a login it completes (agy's).
+export interface ProviderAuthCloud {
+	/** The control plane's API root, ending in /api/cloud/v1. */
+	apiBase: string;
+	token: string;
+}
+
 export interface ProviderAuthFlow {
 	provider: string;
-	authenticate(dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential>;
+	authenticate(dataDir: string, signal?: AbortSignal, cloud?: ProviderAuthCloud): Promise<ProviderAuthCredential>;
 }
 
 const codexAuthFlow: ProviderAuthFlow = {
@@ -322,11 +338,6 @@ const CLAUDE_OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
 const CLAUDE_OAUTH_SCOPE = "user:inference";
 const CLAUDE_OAUTH_TOKEN_TTL_SECONDS = 31_536_000; // one year, matching `setup-token`
 
-const CLAUDE_CALLBACK_HTML = (title: string, body: string): string =>
-	`<!doctype html><meta charset="utf-8"><title>${title}</title>` +
-	`<body style="font:15px -apple-system,system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;color:#111">` +
-	`<h1 style="font-size:1.25rem">${title}</h1><p style="color:#555">${body}</p></body>`;
-
 // Build the Claude OAuth authorize URL for a PKCE loopback login. Kept pure and
 // exported so the parameter set the CLI depends on (client id, loopback redirect,
 // user:inference scope, S256 challenge) is guarded by a unit test.
@@ -389,7 +400,7 @@ const claudeAuthFlow: ProviderAuthFlow = {
 				cleanup();
 				server?.close();
 				res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-				res.end(CLAUDE_CALLBACK_HTML("Sign-in failed", "Return to Agent Orchestrator and try signing in again."));
+				res.end(renderAuthCallbackPage({ provider: "claude-code", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
 				reject(err);
 			};
 
@@ -441,12 +452,7 @@ const claudeAuthFlow: ProviderAuthFlow = {
 						cleanup();
 						server?.close();
 						res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-						res.end(
-							CLAUDE_CALLBACK_HTML(
-								"Signed in to Agent Orchestrator",
-								"You can close this tab and return to Agent Orchestrator.",
-							),
-						);
+						res.end(renderAuthCallbackPage({ provider: "claude-code", ok: true, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
 						resolve({ provider: "claude-code", credentialType: "oauth_token", secret: accessToken });
 					} catch (err) {
 						failCallback(res, err instanceof Error ? err : new Error(String(err)));
@@ -484,11 +490,6 @@ const claudeAuthFlow: ProviderAuthFlow = {
 //   read:org    – read org membership and team membership
 //   repo_hook   – full control of repo webhooks (needed for some cloud features)
 const GITHUB_OAUTH_SCOPES = "repo read:org repo_hook";
-
-const GITHUB_CALLBACK_HTML = (title: string, body: string): string =>
-	`<!doctype html><meta charset="utf-8"><title>${title}</title>` +
-	`<body style="font:15px -apple-system,system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;color:#111">` +
-	`<h1 style="font-size:1.25rem">${title}</h1><p style="color:#555">${body}</p></body>`;
 
 const githubAuthFlow: ProviderAuthFlow = {
 	provider: "github",
@@ -534,7 +535,7 @@ const githubAuthFlow: ProviderAuthFlow = {
 					server?.close();
 					reject(new Error(url.searchParams.get("error_description") || `GitHub sign-in failed: ${errorParam}`));
 					res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-					res.end(GITHUB_CALLBACK_HTML("Sign-in failed", "Return to Agent Orchestrator and try signing in again."));
+					res.end(renderAuthCallbackPage({ provider: "github", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
 					return;
 				}
 
@@ -545,7 +546,7 @@ const githubAuthFlow: ProviderAuthFlow = {
 					server?.close();
 					reject(new Error("GitHub sign-in callback is invalid."));
 					res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-					res.end(GITHUB_CALLBACK_HTML("Sign-in failed", "Return to Agent Orchestrator and try signing in again."));
+					res.end(renderAuthCallbackPage({ provider: "github", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
 					return;
 				}
 
@@ -593,17 +594,14 @@ const githubAuthFlow: ProviderAuthFlow = {
 						cleanup();
 						server?.close();
 						res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-						res.end(GITHUB_CALLBACK_HTML(
-							"Signed in to Agent Orchestrator",
-							`Authenticated as <strong>${login}</strong>. You can close this tab and return to Agent Orchestrator.`,
-						));
+						res.end(renderAuthCallbackPage({ provider: "github", ok: true, login, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
 						resolve({ provider: "github", credentialType: "access_token", secret: accessToken, refreshToken, expiresIn, refreshTokenExpiresIn });
 					} catch (err) {
 						cleanup();
 						server?.close();
 						reject(err instanceof Error ? err : new Error(String(err)));
 						res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-						res.end(GITHUB_CALLBACK_HTML("Sign-in failed", "Return to Agent Orchestrator and try signing in again."));
+						res.end(renderAuthCallbackPage({ provider: "github", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
 					}
 				})();
 			});
@@ -637,6 +635,154 @@ const githubAuthFlow: ProviderAuthFlow = {
 	},
 };
 
+// agy (Google Antigravity CLI) signs in with Google through its own OAuth
+// client. agy has no login command (its sign-in lives in its TUI), so, as for
+// Claude, the desktop runs the PKCE loopback flow itself and does not need agy
+// installed. The flow's protocol is shared with the phone
+// (packages/shared/cloud/agy-sign-in.ts). Google's token exchange also needs
+// the client's secret, which only the control plane holds: the desktop sends
+// it the code, and it answers with the sign-in to save.
+export { AGY_OAUTH_CLIENT_ID, AGY_OAUTH_SCOPES, buildAgyAuthorizeUrl };
+
+const agyAuthFlow: ProviderAuthFlow = {
+	provider: "agy",
+	async authenticate(_dataDir: string, signal?: AbortSignal, cloud?: ProviderAuthCloud): Promise<ProviderAuthCredential> {
+		if (!cloud) throw new AoError("AGY_SIGNIN_NEEDS_CLOUD", "Sign in to Orchestrator Cloud before connecting Antigravity.");
+		const codeVerifier = base64Url(crypto.randomBytes(32));
+		const codeChallenge = base64Url(crypto.createHash("sha256").update(codeVerifier).digest());
+		const state = crypto.randomBytes(32).toString("hex");
+		let server: Server | null = null;
+
+		return new Promise<ProviderAuthCredential>((resolve, reject) => {
+			let redirectUri = "";
+			// finished: the attempt has resolved or rejected, so nothing later
+			// may resolve it or show success. claimed: a callback is being
+			// exchanged; Google's code is single-use, so another callback (a
+			// reload) must not exchange it again or fail this attempt.
+			let finished = false;
+			let claimed = false;
+			// Stops the token exchange and user-info requests when the attempt
+			// ends early: closing the server does not end them.
+			const exchange = new AbortController();
+
+			const timeout = setTimeout(() => {
+				finished = true;
+				exchange.abort();
+				server?.close();
+				cleanup();
+				reject(new AoError("AGY_SIGNIN_TIMED_OUT", "Google sign-in timed out after 5 minutes."));
+			}, 5 * 60 * 1000);
+
+			const cleanup = () => {
+				clearTimeout(timeout);
+				signal?.removeEventListener("abort", onAbort);
+			};
+			const onAbort = () => {
+				finished = true;
+				exchange.abort();
+				server?.close();
+				cleanup();
+				reject(new AoError("AGY_SIGNIN_CANCELLED", "Login was cancelled."));
+			};
+			if (signal?.aborted) return onAbort();
+			signal?.addEventListener("abort", onAbort, { once: true });
+
+			const failCallback = (res: import("node:http").ServerResponse, err: Error) => {
+				cleanup();
+				server?.close();
+				res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+				res.end(renderAuthCallbackPage({ provider: "agy", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
+				if (finished) return;
+				finished = true;
+				reject(err);
+			};
+
+			server = createServer((req, res) => {
+				const url = new URL(req.url ?? "/", "http://127.0.0.1");
+				if (url.pathname !== AGY_LOOPBACK_PATH) {
+					res.writeHead(404, { "Content-Type": "text/plain" });
+					res.end("Not found");
+					return;
+				}
+				if (claimed) {
+					res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" });
+					res.end("This sign-in is already being completed. Return to Orchestrator.");
+					return;
+				}
+				const errorParam = url.searchParams.get("error");
+				if (errorParam) {
+					failCallback(res, new AoError("AGY_SIGNIN_DENIED", url.searchParams.get("error_description") || `Google sign-in failed: ${errorParam}`));
+					return;
+				}
+				const code = url.searchParams.get("code");
+				if (!code || url.searchParams.get("state") !== state) {
+					failCallback(res, new AoError("AGY_SIGNIN_CALLBACK_INVALID", "Google sign-in callback is invalid."));
+					return;
+				}
+				claimed = true;
+				void (async () => {
+					try {
+						// The control plane exchanges the code as agy's OAuth client and
+						// reads the account; the client secret never leaves it.
+						const exchangeRes = await fetch(`${cloud.apiBase}/me/providers/agy/google-sign-in`, {
+							method: "POST",
+							redirect: "error",
+							signal: exchange.signal,
+							headers: { Authorization: `Bearer ${cloud.token}`, "Content-Type": "application/json", Accept: "application/json" },
+							// redirectUri must match the authorize request's byte for byte.
+							body: JSON.stringify({ code, codeVerifier, redirectUri }),
+						});
+						const answer = (await exchangeRes.json().catch(() => ({}))) as { secret?: unknown; message?: unknown };
+						if (!exchangeRes.ok || typeof answer.secret !== "string" || answer.secret === "") {
+							const message = typeof answer.message === "string" && answer.message !== "" ? answer.message : `Orchestrator Cloud could not complete Google sign-in (HTTP ${exchangeRes.status}).`;
+							throw new AoError("AGY_SIGNIN_EXCHANGE_FAILED", message);
+						}
+						const secret = answer.secret;
+						// Cancelled or timed out while the control plane answered: the attempt
+						// already failed, so the page must not say signed in.
+						if (finished) throw new AoError("AGY_SIGNIN_CANCELLED", "Login was cancelled.");
+						finished = true;
+						cleanup();
+						server?.close();
+						res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+						res.end(renderAuthCallbackPage({ provider: "agy", ok: true, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
+						resolve({ provider: "agy", credentialType: "google_oauth", secret });
+					} catch (err) {
+						failCallback(res, err instanceof Error ? err : new AoError("AGY_SIGNIN_FAILED", String(err)));
+					}
+				})();
+			});
+
+			server.listen(0, "127.0.0.1", () => {
+				const addr = server!.address();
+				if (typeof addr === "string" || addr === null) {
+					cleanup();
+					server?.close();
+					reject(new AoError("AGY_SIGNIN_CALLBACK_SERVER_FAILED", "Failed to start local callback server."));
+					return;
+				}
+				redirectUri = agyLoopbackRedirect(addr.port);
+				void shell.openExternal(buildAgyAuthorizeUrl(redirectUri, codeChallenge, state)).catch((err: unknown) => {
+					if (finished) return;
+					finished = true;
+					exchange.abort();
+					cleanup();
+					server?.close();
+					reject(new AoError("AGY_SIGNIN_BROWSER_FAILED", "Could not open the browser for Google sign-in.", { cause: err }));
+				});
+			});
+
+			server.on("error", (err) => {
+				finished = true;
+				exchange.abort();
+				cleanup();
+				server?.close();
+				reject(err);
+			});
+		});
+	},
+};
+
 // opencode has no browser-capture flow: its interactive login writes to a local
 // sqlite db (not a portable file), so its cloud credential is a provider API key
 // entered via the credential dialog (like cursor) -- not a ProviderAuthFlow.
@@ -644,10 +790,16 @@ const flows = new Map<string, ProviderAuthFlow>([
 	[codexAuthFlow.provider, codexAuthFlow],
 	[claudeAuthFlow.provider, claudeAuthFlow],
 	[githubAuthFlow.provider, githubAuthFlow],
+	[agyAuthFlow.provider, agyAuthFlow],
 ]);
+
+// Only availability crosses IPC.
+export function providerAuthAvailable(provider: string): boolean {
+	return flows.has(provider);
+}
 
 export function providerAuthFlow(provider: string): ProviderAuthFlow {
 	const flow = flows.get(provider);
-	if (!flow) throw new Error(`No browser authentication flow is available for ${provider}.`);
+	if (!flow) throw new AoError("PROVIDER_AUTH_FLOW_UNAVAILABLE", `No browser authentication flow is available for ${provider}.`);
 	return flow;
 }

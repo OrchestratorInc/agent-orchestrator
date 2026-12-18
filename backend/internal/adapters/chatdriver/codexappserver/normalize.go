@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -40,6 +42,14 @@ const (
 	itemFileChange       = codexproto.ThreadItemTypeFileChange
 	itemMcpToolCall      = codexproto.ThreadItemTypeMcpToolCall
 	itemWebSearch        = codexproto.ThreadItemTypeWebSearch
+	// itemCollabAgentToolCall is a call to one of Codex's multi-agent tools. Only
+	// spawnAgent becomes an activity: it is the launch a subagent's work hangs from
+	// (see subagents.go). Wait, send-input and close calls stay out of the timeline.
+	itemCollabAgentToolCall = codexproto.ThreadItemTypeCollabAgentToolCall
+	// itemSubAgentActivity is how the v2 multi-agent protocol (the default model on
+	// Codex 0.169) reports a child agent. Only a "started" one becomes an activity:
+	// the launch, like spawnAgent in v1.
+	itemSubAgentActivity = codexproto.ThreadItemTypeSubAgentActivity
 	// itemContextCompaction is how a current app-server reports that it summarized
 	// earlier history to reclaim context. The schema also declares a
 	// `thread/compacted` notification for the same thing and marks it "Deprecated:
@@ -515,6 +525,10 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		if p.FailureReason != nil {
 			server.FailureReason = string(*p.FailureReason)
 		}
+		if p.Status == codexproto.McpServerStartupStateFailed &&
+			(server.FailureReason == string(codexproto.McpServerStartupFailureReasonReauthenticationRequired) || strings.Contains(server.Error, "is not logged in")) {
+			server.Status = mcpNeedsSignIn
+		}
 		return []ports.ChatEvent{{
 			Kind:       ports.ChatEventMCPServers,
 			MCPServers: []ports.ChatMCPServer{server},
@@ -648,7 +662,7 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 	case codexproto.MethodError:
 		var p codexproto.ErrorNotification
 		if err := json.Unmarshal(n.Params, &p); err == nil &&
-			(strings.TrimSpace(p.Error.Message) != "" || p.Error.AdditionalDetails != nil) {
+			(strings.TrimSpace(p.Error.Message) != "" || p.Error.AdditionalDetails != nil || p.Error.CodexErrorInfo != nil) {
 			failure := codexProviderFailure(p.Error)
 			if failure == nil {
 				return nil
@@ -670,7 +684,7 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		}
 		return []ports.ChatEvent{{
 			Kind: ports.ChatEventError,
-			Err:  fmt.Errorf("provider error: %s", truncateForLog(n.Params)),
+			Err:  errors.Errorf("provider error: %s", truncateForLog(n.Params)),
 		}}
 
 	default:
@@ -694,21 +708,40 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 	}
 }
 
-// codexErrorInfo is metadata, not display copy. Only an explicit unauthorized
-// reason invokes the existing authentication path; other errors remain readable.
+// Native reasons distinguish quota exhaustion from throttling and authentication
+// failures even when the provider's display copy does not name the limit.
 func codexProviderFailure(turnErr codexproto.TurnError) error {
 	detail := ""
 	if turnErr.AdditionalDetails != nil {
 		detail = *turnErr.AdditionalDetails
 	}
 	var cause error
-	if turnErr.CodexErrorInfo != nil && string(*turnErr.CodexErrorInfo) == `"unauthorized"` {
-		cause = ports.ErrChatAuthRequired
+	if turnErr.CodexErrorInfo != nil {
+		var reason string
+		_ = json.Unmarshal(*turnErr.CodexErrorInfo, &reason)
+		switch reason {
+		case "unauthorized":
+			cause = ports.ErrChatAuthRequired
+		case "usageLimitExceeded":
+			cause = errCodexUsageLimitExceeded
+		}
 	}
 	if strings.TrimSpace(turnErr.Message) == "" && strings.TrimSpace(detail) == "" && cause == nil {
 		return nil
 	}
-	return ports.NewChatProviderFailure(turnErr.Message, detail, cause)
+	if strings.TrimSpace(turnErr.Message) == "" && strings.TrimSpace(detail) == "" && errors.Is(cause, errCodexUsageLimitExceeded) {
+		return ports.NewChatProviderFailure("Usage limit exceeded", "", cause)
+	}
+	// A model the ChatGPT account cannot use: say what to do now. The
+	// conversation records the refusal for its account.
+	if _, unavailable := codexagent.ParseUnavailableModel(turnErr.Message); unavailable && strings.TrimSpace(detail) == "" {
+		detail = codexagent.UnavailableModelHint
+	}
+	failure := ports.NewChatProviderFailure(turnErr.Message, detail, cause)
+	if errors.Is(cause, errCodexUsageLimitExceeded) && domain.ParseConversationUsageLimit(failure.Error(), nil) == nil {
+		return ports.NewChatProviderFailure("Usage limit exceeded", failure.Error(), cause)
+	}
+	return failure
 }
 
 // turnIDFallback reads a top-level turnId, which some builds send instead of
@@ -974,17 +1007,20 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 	}
 
 	if it.Type == itemContextCompaction {
+		// A compaction in flight is reported running so the timeline can say so
+		// while it works (9 to 15 seconds, longer on a big thread). Its reclaim is
+		// unknown until it settles: the reduced token figure arrives between the
+		// item starting and completing, and the completion rewrites the same row
+		// with it.
+		status := domain.ActivityStatusCompleted
 		if !completed {
-			// A compaction in flight is not yet a fact about the conversation, and the
-			// reclaim is unknown until it settles: the reduced token figure arrives
-			// between the item starting and completing. Emitting on start would put a
-			// row in the timeline that has to be rewritten with the real numbers.
-			return nil
+			status = domain.ActivityStatusRunning
 		}
 		return []ports.ChatEvent{{
 			Kind:           ports.ChatEventCompacted,
 			ProviderTurnID: p.TurnID,
 			ProviderItemID: it.itemID(),
+			ActivityStatus: status,
 		}}
 	}
 
@@ -1041,6 +1077,14 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 		if it.Success != nil && !*it.Success {
 			ev.ActivityStatus = domain.ActivityStatusFailed
 		}
+		if it.Type == itemCollabAgentToolCall && it.Status != nil {
+			switch codexproto.CollabAgentToolCallStatus(*it.Status) {
+			case codexproto.CollabAgentToolCallStatusFailed:
+				ev.ActivityStatus = domain.ActivityStatusFailed
+			case "interrupted":
+				ev.ActivityStatus = domain.ActivityStatusCancelled
+			}
+		}
 	} else {
 		ev.Kind = ports.ChatEventActivityStarted
 		ev.ActivityStatus = domain.ActivityStatusRunning
@@ -1068,6 +1112,16 @@ func activityFor(it threadItem) (domain.ActivityKind, string, bool) {
 		return domain.ActivityKindCommand, "Searched the web", true
 	case itemError:
 		return domain.ActivityKindError, firstNonEmpty(it.Message, "Provider error"), true
+	case itemCollabAgentToolCall:
+		if !isSpawnAgent(it) {
+			return "", "", false
+		}
+		return domain.ActivityKindMCPTool, spawnSummary(deref(it.Prompt)), true
+	case itemSubAgentActivity:
+		if !isSubagentStart(it) {
+			return "", "", false
+		}
+		return domain.ActivityKindMCPTool, agentPathSummary(deref(it.AgentPath)), true
 	default:
 		return "", "", false
 	}
@@ -1144,6 +1198,9 @@ func truncateLabel(value string) string {
 // activityDetail is the provider-neutral payload AO persists for an activity.
 // Provider DTOs are not passed through: only named fields AO renders.
 func activityDetail(it threadItem) []byte {
+	if isSpawnAgent(it) || isSubagentStart(it) {
+		return spawnDetail(it)
+	}
 	detail := map[string]any{}
 	if cmd := deref(it.Command); cmd != "" {
 		detail["command"] = commanddetail.UnwrapShell(cmd)
@@ -1159,9 +1216,15 @@ func activityDetail(it threadItem) []byte {
 		detail["processId"] = *it.ProcessID
 	}
 	if out := deref(it.AggregatedOutput); out != "" {
+		// The whole output in one field: past the cap only its end is kept, and the
+		// cut is marked the way the streamed copy's is.
+		kept, cut := commanddetail.TailChars(out, commanddetail.MaxOutputChars)
+		detail["output"] = kept
+		if cut {
+			detail["outputTruncated"] = true
+		}
 		// Marked partial because the provider's own aggregation was observed to
 		// drop leading output. A reader must not present it as the full record.
-		detail["output"] = out
 		detail["outputMayBePartial"] = true
 		// Named so a reader can tell this from the accumulated delta stream. Only
 		// the aggregate exists for a fast command, where the provider finishes
@@ -1266,16 +1329,11 @@ type fileChangeDetail struct {
 	// PatchTruncated reports that the patch was cut at AO's cap, so a partial diff is
 	// never presented as a whole one.
 	PatchTruncated bool `json:"patchTruncated,omitempty"`
+	// WholeFile reports that Patch is the file's own contents, not a diff: Codex sends
+	// an added or deleted file whole. A client shows it as written, even when its text
+	// looks like a patch (a new `.patch` file).
+	WholeFile bool `json:"wholeFile,omitempty"`
 }
-
-// maxPatchChars caps one file's stored patch.
-//
-// A new file's "patch" is its entire contents, and this payload is re-read by every
-// conversation snapshot poll, so an agent generating a 5000-line file would otherwise
-// put it in a row that is fetched once a second. 16K is well past what a diff card
-// shows; past it the worktree and the turn's aggregate diff are where the full change
-// lives.
-const maxPatchChars = 16 * 1024
 
 // fileChanges converts the provider's per-file patches into AO's diff shape.
 //
@@ -1294,6 +1352,7 @@ func fileChanges(changes []codexproto.FileUpdateChange) []fileChangeDetail {
 			Status: patchStatus(change.Kind.Type),
 			Patch:  change.Diff,
 		}
+		file.WholeFile = file.Status == diffStatusAdded || file.Status == diffStatusDeleted
 		if change.Kind.MovePath != nil && *change.Kind.MovePath != "" {
 			// A move is reported as an update carrying the destination, so the path
 			// AO shows is where the file ended up and OldPath is where it was.
@@ -1304,8 +1363,8 @@ func fileChanges(changes []codexproto.FileUpdateChange) []fileChangeDetail {
 		// Counted from the WHOLE patch, before any truncation: the figures describe
 		// the change, not how much of it AO chose to store.
 		file.Additions, file.Deletions = countPatchLines(change.Diff, file.Status)
-		if len(file.Patch) > maxPatchChars {
-			file.Patch = file.Patch[:maxPatchChars]
+		if len(file.Patch) > commanddetail.MaxPatchChars {
+			file.Patch = commanddetail.Head(file.Patch, commanddetail.MaxPatchChars)
 			file.PatchTruncated = true
 		}
 		files = append(files, file)

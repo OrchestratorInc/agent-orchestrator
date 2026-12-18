@@ -21,6 +21,11 @@ const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf
 
 const NATIVE_COMPOSITION = 'html[data-native-browser-composition="true"]';
 const LIVE_PAGE = '.browser-panel[data-browser-native-page="live"]';
+// Published on <html> by BrowserPanel / SessionBrowserPopOut (useElementFlag)
+// instead of container-level :has() checks, which restyled the whole app on
+// every DOM change.
+const DOCKED_LIVE = "[data-browser-native-live]";
+const POPOUT_OPEN = "[data-browser-popout-open]";
 
 type Rule = { selector: string; body: string };
 
@@ -67,8 +72,18 @@ describe("native-composition transparency cascade", () => {
 		// classes, which macOS never applies — so the shell blanked the live page
 		// on macOS alone. Match it by its platform-independent class instead.
 		expect(
-			clearsBackgroundFor((selector) => selector.includes(".app-shell-root") && selector.includes(LIVE_PAGE)),
+			clearsBackgroundFor((selector) => selector.includes(".app-shell-root") && selector.includes(DOCKED_LIVE)),
 		).toBe(true);
+	});
+
+	it("paints the chrome around the docked and popped-out page", () => {
+		// With every fill above cleared, unpainted pixels of the transparent shell
+		// keep their old content (ghost tabs and chat text after a layout change).
+		const fill = rules().find(
+			(rule) => rule.selector.endsWith(".app-shell-root::before") && /box-shadow:[^;]*var\(--color-bg-sidebar\)/.test(rule.body),
+		);
+		expect(fill?.selector).toContain(DOCKED_LIVE);
+		expect(fill?.selector).toContain(POPOUT_OPEN);
 	});
 
 	it("clears the browser panel's own viewport", () => {
@@ -94,7 +109,7 @@ describe("native-composition transparency cascade", () => {
 		// device-preset dropdown) held the shell raised.
 		expect(
 			clearsBackgroundFor(
-				(selector) => selector.includes(".app-shell-root") && selector.includes(".browser-popout-overlay"),
+				(selector) => selector.includes(".app-shell-root") && selector.includes(POPOUT_OPEN),
 			),
 		).toBe(true);
 	});
@@ -113,10 +128,11 @@ describe("native-composition transparency cascade", () => {
 		expect(clearsBackgroundFor((selector) => selector.includes(".browser-popout-frame"))).toBe(true);
 	});
 
-	it("keeps the expanded browser inset from both window edges", () => {
-		const frameRule = rules().find((rule) => rule.selector === ".browser-popout-frame");
-		expect(frameRule?.body).toMatch(/left:\s*var\(--browser-popout-inline-inset\)/);
-		expect(frameRule?.body).toMatch(/right:\s*var\(--browser-popout-inline-inset\)/);
+	it.each([".browser-popout-frame", ".files-popout-frame"])("spans the expanded %s to both window edges", (selector) => {
+		const frameRules = rules().filter((rule) => rule.selector.split(",").some((part) => part.trim().endsWith(selector)));
+		const insets = frameRules.flatMap((rule) => [...rule.body.matchAll(/(?:^|[;\s])(left|right|inset-inline):\s*([^;]+);/g)]);
+		expect(insets.map((match) => match[1])).toEqual(expect.arrayContaining(["left", "right"]));
+		for (const [, property, value] of insets) expect(`${property}: ${value.trim()}`).toBe(`${property}: 0`);
 	});
 
 	it("masks the reserved macOS titlebar band for the files popout", () => {

@@ -7,16 +7,19 @@ package settings
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -24,21 +27,57 @@ import (
 type Store interface {
 	GetAppSettings(ctx context.Context) (Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode, now time.Time) error
-	SetCloudOffering(ctx context.Context, enabled bool, now time.Time) error
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error
 	SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error
+	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
+	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
+	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
+	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
+	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
+	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
+	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
 }
 
 // Snapshot is the current preference set.
 type Snapshot struct {
-	HarnessDefaults    map[string]domain.HarnessDefault
-	DefaultSessionMode domain.SessionMode
-	// CloudOffering is the user's cloud toggle (Settings, Developer Mode).
-	CloudOffering          bool
+	HarnessDefaults        map[string]domain.HarnessDefault
+	DefaultSessionMode     domain.SessionMode
 	ChatHibernationEnabled bool
 	// VersionRefresh moves idle open sessions to a harness release installed
 	// while they ran (Settings, General). On by default.
 	VersionRefresh bool
+	// ComputerUse gives new chat sessions the computer-use tools and their
+	// standing instruction (Settings, Computer use agents). Off by default.
+	ComputerUse bool
+	// ClaudeInChrome overrides Claude's own Claude in Chrome setting for every
+	// Claude Code launch (Settings, Agents, Claude Code). Empty follows Claude's.
+	ClaudeInChrome domain.ClaudeInChromeMode
+	// CommitAttribution is the Orchestrator attribution beta (Settings,
+	// Advanced, in Developer mode): new sessions credit Orchestrator on their
+	// commits and PRs, unless the project turns a part off. Off by default.
+	CommitAttribution bool
+	// SkillSharing gives every agent the user's skills it does not load itself
+	// (Settings, General). Off by default.
+	SkillSharing bool
+	// Canvas is the design canvas (Settings, General, in Developer mode): new
+	// chat sessions get the canvas tools and the app shows the Canvas tab. Off
+	// by default.
+	Canvas bool
+	// BotsExperience shows the bot UI in the app (Settings, Advanced, in
+	// Developer mode). Off by default. It gates nothing in the daemon: bots,
+	// their API and the CLI work either way, and their data is kept.
+	BotsExperience bool
+	// OrchestratorMode is which interface the app shows over the same
+	// projects. It gates nothing in the daemon.
+	OrchestratorMode domain.OrchestratorMode
+	// SessionRetentionDays is how long an archived session whose worktree is
+	// released is kept before the daemon deletes it (Settings, General). 0, the
+	// default, keeps it.
+	SessionRetentionDays int
+	AccountHandoff       bool
+	// ArchiveOnMerge archives a worker session once all its pull requests
+	// merge (Settings, General). On by default; off keeps sessions open.
+	ArchiveOnMerge bool
 	UpdatedAt      time.Time
 }
 
@@ -51,10 +90,9 @@ type Offering struct {
 	Client string
 	// LocalEnabled reports whether the local offering is available.
 	LocalEnabled bool
-	// CloudForced reports the AO_CLOUD_OFFERING env override: when set the
-	// cloud offering is on regardless of the user's toggle (dev/CI escape
-	// hatch). The normal path is the persisted Settings toggle.
-	CloudForced bool
+	// CloudOffering reports whether the cloud offering is available
+	// (AO_CLOUD_OFFERING, on unless switched off).
+	CloudOffering bool
 	// CloudControlPlaneURL is the cloud control plane base URL; empty when
 	// no control plane is configured.
 	CloudControlPlaneURL string
@@ -68,18 +106,17 @@ func OfferingFromConfig(cfg config.Config) Offering {
 	return Offering{
 		Client:               cfg.Client,
 		LocalEnabled:         cfg.LocalOffering,
-		CloudForced:          cfg.CloudOffering,
+		CloudOffering:        cfg.CloudOffering,
 		CloudControlPlaneURL: cfg.CloudControlPlaneURL,
 		TrackerIntakeEnabled: cfg.TrackerIntake,
 	}
 }
 
-// CloudEnabled resolves the effective cloud gate for one settings snapshot:
-// the user's toggle (or the env override), and a configured control plane.
-// A missing control-plane URL fails closed instead of surfacing broken cloud
-// UI.
-func (o Offering) CloudEnabled(snapshot Snapshot) bool {
-	return (o.CloudForced || snapshot.CloudOffering) && o.CloudControlPlaneURL != ""
+// CloudEnabled resolves the effective cloud gate: on for everyone whenever the
+// offering is available and a control plane is configured. A missing
+// control-plane URL fails closed instead of surfacing broken cloud UI.
+func (o Offering) CloudEnabled() bool {
+	return o.CloudOffering && o.CloudControlPlaneURL != ""
 }
 
 // ChatCapability reports which harnesses can run in chat mode, so the UI can warn
@@ -91,13 +128,50 @@ type ChatCapability interface {
 
 // Service reads and writes preferences.
 type Service struct {
-	store           Store
-	chat            ChatCapability
-	offering        Offering
-	now             func() time.Time
-	chatHibernation atomic.Bool
+	store            Store
+	chat             ChatCapability
+	offering         Offering
+	now              func() time.Time
+	chatHibernation  atomic.Bool
+	harnessDefaultMu sync.Mutex
 	// versionRefresh caches the durable toggle: 0 unread, 1 on, 2 off.
 	versionRefresh atomic.Int32
+	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
+	cuaInstalled atomic.Pointer[func(context.Context) (bool, error)]
+	// claudeInChromeChanged is told after the Claude in Chrome choice is saved.
+	claudeInChromeChanged atomic.Pointer[func()]
+	// archiveOnMergeTurnedOn is told after Archive on merge is saved on.
+	archiveOnMergeTurnedOn atomic.Pointer[func()]
+	// claudeInChrome is the last Claude in Chrome choice read or saved, kept
+	// for a read that fails. A save bumps claudeInChromeGen, so a read that
+	// began before it cannot put the old choice back.
+	claudeInChromeMu  sync.Mutex
+	claudeInChromeGen uint64
+	claudeInChrome    *domain.ClaudeInChromeMode
+	modeChanged       atomic.Pointer[func(context.Context, domain.OrchestratorMode)]
+}
+
+// SetOrchestratorModeChanged supplies what runs after the mode is saved.
+func (s *Service) SetOrchestratorModeChanged(changed func(context.Context, domain.OrchestratorMode)) {
+	s.modeChanged.Store(&changed)
+}
+
+// OrchestratorMode is the saved mode, V1 when it cannot be read.
+func (s *Service) OrchestratorMode(ctx context.Context) domain.OrchestratorMode {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.OrchestratorModeV1
+	}
+	return snapshot.OrchestratorMode.WithDefault()
+}
+
+// errCuaDriverMissing refuses turning computer use on without Cua Driver.
+var errCuaDriverMissing = apierr.Conflict("COMPUTER_USE_NOT_INSTALLED", "Install Cua Driver in Settings > Computer use agents before letting agents use this computer.", nil)
+
+// SetCuaDriverInstalled supplies the check SetComputerUse runs before turning
+// computer use on.
+func (s *Service) SetCuaDriverInstalled(installed func(context.Context) (bool, error)) {
+	s.cuaInstalled.Store(&installed)
 }
 
 // New builds the service.
@@ -115,12 +189,28 @@ func (s *Service) Offering() Offering {
 
 // Get returns the current preferences.
 func (s *Service) Get(ctx context.Context) (Snapshot, error) {
+	gen := s.claudeInChromeReadGen()
 	snapshot, err := s.store.GetAppSettings(ctx)
 	snapshot.ChatHibernationEnabled = s.chatHibernation.Load()
 	if err == nil {
 		s.cacheVersionRefresh(snapshot.VersionRefresh)
+		s.publishClaudeInChrome(gen, snapshot.ClaudeInChrome, false)
 	}
 	return snapshot, err
+}
+
+// AccountHandoffEnabled reports the "Move to another account at a usage limit" setting.
+func (s *Service) AccountHandoffEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.AccountHandoff
+}
+
+// SetAccountHandoff turns the usage-limit account handoff on or off.
+func (s *Service) SetAccountHandoff(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetAccountHandoff(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
 }
 
 func (s *Service) cacheVersionRefresh(enabled bool) {
@@ -158,6 +248,230 @@ func (s *Service) SetVersionRefresh(ctx context.Context, enabled bool) (Snapshot
 	return s.Get(ctx)
 }
 
+// ComputerUseEnabled reports the user's "Let agents use this computer"
+// toggle. It is read once per session spawn, so it goes to the store each
+// time; an unreadable store counts as off.
+func (s *Service) ComputerUseEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.ComputerUse
+}
+
+// SetComputerUse changes whether new chat sessions get the computer-use tools.
+// Turning it on needs Cua Driver installed; turning it off always works.
+func (s *Service) SetComputerUse(ctx context.Context, enabled bool) (Snapshot, error) {
+	if installed := s.cuaInstalled.Load(); enabled && installed != nil {
+		ok, err := (*installed)(ctx)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if !ok {
+			return Snapshot{}, errCuaDriverMissing
+		}
+	}
+	if err := s.store.SetComputerUse(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// CommitAttributionEnabled reports the Orchestrator attribution beta switch.
+// The session manager reads it at spawn; a read failure counts as off.
+func (s *Service) CommitAttributionEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.CommitAttribution
+}
+
+// SetCommitAttribution switches the Orchestrator attribution beta. Sessions
+// already running keep what they started with.
+func (s *Service) SetCommitAttribution(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetCommitAttribution(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// ArchiveOnMergeEnabled reports whether merged worker sessions are archived. It
+// is read at each merge; a read failure counts as off, so nothing is archived
+// on an unreadable setting.
+func (s *Service) ArchiveOnMergeEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.ArchiveOnMerge
+}
+
+// SetArchiveOnMergeObserver supplies what runs after Archive on merge is saved on.
+func (s *Service) SetArchiveOnMergeObserver(turnedOn func()) {
+	s.archiveOnMergeTurnedOn.Store(&turnedOn)
+}
+
+// SetArchiveOnMerge switches archive on merge for open and future worker sessions.
+func (s *Service) SetArchiveOnMerge(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetArchiveOnMerge(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	if turnedOn := s.archiveOnMergeTurnedOn.Load(); enabled && turnedOn != nil && *turnedOn != nil {
+		(*turnedOn)()
+	}
+	return s.Get(ctx)
+}
+
+// SkillSharingEnabled reports whether sessions get the user's skills their agent
+// misses. A read failure counts as off.
+func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.SkillSharing
+}
+
+// SetSkillSharing switches skill sharing. A running chat's / menu and messages
+// follow at once; the folders an agent loaded follow at its next resume.
+func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// CanvasEnabled reports whether new chat sessions get the design canvas. It is
+// read at each spawn; a read failure counts as off.
+func (s *Service) CanvasEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.Canvas
+}
+
+// SetCanvas switches the design canvas. Sessions already running keep the
+// tools they started with.
+func (s *Service) SetCanvas(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetCanvas(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// ClaudeInChromeStore persists the Claude in Chrome choice. It is separate
+// from Store so stores that predate it need not implement it.
+type ClaudeInChromeStore interface {
+	SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChromeMode, now time.Time) error
+}
+
+// ErrInvalidClaudeInChrome marks a mode other than follow, on or off.
+var ErrInvalidClaudeInChrome = errors.New("claude in chrome mode must be follow, on or off")
+
+// ErrClaudeInChromeUnsupported reports a store that cannot save the choice.
+var ErrClaudeInChromeUnsupported = errors.New("claude in chrome setting is not supported by this store")
+
+// ClaudeInChromeMode reports the saved choice. A read that fails keeps the
+// last choice read or saved; with none yet, it follows Claude's own setting,
+// the stored default.
+func (s *Service) ClaudeInChromeMode(ctx context.Context) domain.ClaudeInChromeMode {
+	gen := s.claudeInChromeReadGen()
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		s.claudeInChromeMu.Lock()
+		defer s.claudeInChromeMu.Unlock()
+		if s.claudeInChrome != nil {
+			return *s.claudeInChrome
+		}
+		return domain.ClaudeInChromeFollow
+	}
+	s.publishClaudeInChrome(gen, snapshot.ClaudeInChrome, false)
+	return snapshot.ClaudeInChrome
+}
+
+func (s *Service) claudeInChromeReadGen() uint64 {
+	s.claudeInChromeMu.Lock()
+	defer s.claudeInChromeMu.Unlock()
+	return s.claudeInChromeGen
+}
+
+// publishClaudeInChrome keeps mode as the last choice. A save always wins; a
+// read wins only if no save happened since it began at gen.
+func (s *Service) publishClaudeInChrome(gen uint64, mode domain.ClaudeInChromeMode, saved bool) {
+	s.claudeInChromeMu.Lock()
+	defer s.claudeInChromeMu.Unlock()
+	if saved {
+		s.claudeInChromeGen++
+	} else if gen != s.claudeInChromeGen {
+		return
+	}
+	s.claudeInChrome = &mode
+}
+
+// SetClaudeInChromeObserver supplies what runs after the choice is saved.
+func (s *Service) SetClaudeInChromeObserver(changed func()) {
+	s.claudeInChromeChanged.Store(&changed)
+}
+
+// SetClaudeInChrome saves whether Claude Code launches follow Claude's own
+// Claude in Chrome setting or turn it on or off.
+func (s *Service) SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChromeMode) (Snapshot, error) {
+	if !mode.Valid() {
+		return Snapshot{}, ErrInvalidClaudeInChrome
+	}
+	store, ok := s.store.(ClaudeInChromeStore)
+	if !ok {
+		return Snapshot{}, ErrClaudeInChromeUnsupported
+	}
+	if err := store.SetClaudeInChrome(ctx, mode, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	s.publishClaudeInChrome(0, mode, true)
+	if changed := s.claudeInChromeChanged.Load(); changed != nil && *changed != nil {
+		(*changed)()
+	}
+	return s.Get(ctx)
+}
+
+// BotsExperienceStore persists the Bots Experience switch. It is separate
+// from Store so stores that predate bots need not implement it.
+type BotsExperienceStore interface {
+	SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error
+}
+
+// ErrBotsExperienceUnsupported reports a store that cannot save the switch.
+var ErrBotsExperienceUnsupported = errors.New("bots experience setting is not supported by this store")
+
+// SetBotsExperience switches whether the app shows the bot UI. It gates
+// nothing in the daemon.
+func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot, error) {
+	store, ok := s.store.(BotsExperienceStore)
+	if !ok {
+		return Snapshot{}, ErrBotsExperienceUnsupported
+	}
+	if err := store.SetBotsExperience(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// OrchestratorModeStore persists the Orchestrator mode.
+type OrchestratorModeStore interface {
+	SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error
+}
+
+// ErrOrchestratorModeUnsupported reports a store that cannot save the mode.
+var ErrOrchestratorModeUnsupported = errors.New("orchestrator mode setting is not supported by this store")
+
+// ErrInvalidOrchestratorMode reports a mode other than v1 or v2.
+var ErrInvalidOrchestratorMode = errors.New("orchestrator mode must be v1 or v2")
+
+// SetOrchestratorMode switches which interface the app shows and which prompt
+// orchestrator sessions get.
+func (s *Service) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode) (Snapshot, error) {
+	if !mode.Valid() {
+		return Snapshot{}, ErrInvalidOrchestratorMode
+	}
+	store, ok := s.store.(OrchestratorModeStore)
+	if !ok {
+		return Snapshot{}, ErrOrchestratorModeUnsupported
+	}
+	if err := store.SetOrchestratorMode(ctx, mode, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	if changed := s.modeChanged.Load(); changed != nil && *changed != nil {
+		(*changed)(ctx, mode)
+	}
+	return s.Get(ctx)
+}
+
 // DefaultSessionMode resolves the default for a spawn that named no mode. A read
 // failure falls back to the compatibility default rather than failing the spawn:
 // an unreadable preference should not stop work.
@@ -175,7 +489,7 @@ func (s *Service) DefaultSessionMode(ctx context.Context) domain.SessionMode {
 // is a preference for future sessions, not an implicit migration of the present.
 func (s *Service) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (Snapshot, error) {
 	if !mode.Valid() {
-		return Snapshot{}, fmt.Errorf("%w: %q", ports.ErrChatUnsupported, mode)
+		return Snapshot{}, errors.Errorf("%w: %q", ports.ErrChatUnsupported, mode)
 	}
 	if err := s.store.SetDefaultSessionMode(ctx, mode, s.now()); err != nil {
 		return Snapshot{}, err
@@ -183,10 +497,16 @@ func (s *Service) SetDefaultSessionMode(ctx context.Context, mode domain.Session
 	return s.Get(ctx)
 }
 
-// SetCloudOffering flips the user's cloud toggle. The effect is immediate for
-// new reads; nothing about running sessions changes.
-func (s *Service) SetCloudOffering(ctx context.Context, enabled bool) (Snapshot, error) {
-	if err := s.store.SetCloudOffering(ctx, enabled, s.now()); err != nil {
+// maxSessionRetentionDays bounds the retention setting to ten years.
+const maxSessionRetentionDays = 3650
+
+// SetSessionRetentionDays sets how long archived sessions are kept; 0 keeps
+// them. The daemon's next cleanup pass applies it.
+func (s *Service) SetSessionRetentionDays(ctx context.Context, days int) (Snapshot, error) {
+	if days < 0 || days > maxSessionRetentionDays {
+		return Snapshot{}, apierr.Invalid("SESSION_RETENTION_INVALID", fmt.Sprintf("days must be between 0 and %d", maxSessionRetentionDays), nil)
+	}
+	if err := s.store.SetSessionRetentionDays(ctx, days, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)
@@ -261,18 +581,43 @@ var ErrInvalidHarnessDefault = errors.New("invalid harness default")
 // ErrUnknownHarness marks a preference for a harness AO does not know.
 var ErrUnknownHarness = errors.New("unknown harness")
 
-// SetHarnessDefault replaces the selected harness's picker preference. The
-// store writes only that harness's entry, so concurrent saves for other
-// harnesses are kept.
-func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (Snapshot, error) {
+// DefaultPermissions is the mode harness's new sessions start in when neither
+// the session nor its project sets one; empty when the user chose none.
+func (s *Service) DefaultPermissions(ctx context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return ""
+	}
+	return snapshot.HarnessDefaults[string(harness)].Permissions
+}
+
+// UpdateHarnessDefault changes the selected harness's preferences; nil keeps
+// the saved value. The store writes only that harness's entry, so concurrent
+// saves for other harnesses are kept.
+func (s *Service) UpdateHarnessDefault(ctx context.Context, agent domain.AgentHarness, disabledModels *[]string, permissions *domain.PermissionMode) (Snapshot, error) {
 	if !slices.Contains(domain.AllHarnesses, agent) {
-		return Snapshot{}, fmt.Errorf("%w %q", ErrUnknownHarness, agent)
+		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
-	disabled, ok := normalizeDisabledModels(value.DisabledModels)
-	if !ok {
-		return Snapshot{}, fmt.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+	s.harnessDefaultMu.Lock()
+	defer s.harnessDefaultMu.Unlock()
+	saved, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return Snapshot{}, err
 	}
-	value.DisabledModels = disabled
+	value := saved.HarnessDefaults[string(agent)]
+	if disabledModels != nil {
+		disabled, ok := normalizeDisabledModels(*disabledModels)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+		}
+		value.DisabledModels = disabled
+	}
+	if permissions != nil {
+		if *permissions != "" && (agent != domain.HarnessClaudeCode || !slices.Contains(ports.PermissionModesStrictestFirst, *permissions)) {
+			return Snapshot{}, errors.Errorf("%w: %s does not take default permissions %q", ErrInvalidHarnessDefault, agent, *permissions)
+		}
+		value.Permissions = *permissions
+	}
 	if err := s.store.SetHarnessDefault(ctx, agent, value, s.now()); err != nil {
 		return Snapshot{}, err
 	}

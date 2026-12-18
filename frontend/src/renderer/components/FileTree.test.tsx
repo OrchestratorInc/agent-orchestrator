@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileTree } from "./FileTree";
-import type { TreeNode } from "../hooks/useSessionWorkspaceTree";
+import { buildWorkspaceFileTree, type TreeNode } from "../hooks/useSessionWorkspaceTree";
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 
@@ -212,6 +212,61 @@ describe("FileTree", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("opens every folder of the changed tree when asked, including ones that appear later", async () => {
+		const nested = (paths: string[]): TreeNode[] => buildWorkspaceFileTree(paths.map((path) => ({ path, status: "modified", binary: false })));
+		const tree = (paths: string[]) => (
+			<FileTree changedOnly changedOnlyData={nested(paths)} expandChanged onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="" />
+		);
+		const view = renderWithQuery(tree(["src/app/main.ts"]));
+		const host = await screen.findByTestId("changed-file-tree");
+		await waitFor(() => expect(host.shadowRoot?.querySelector('[data-item-path="src/app/main.ts"]')).not.toBeNull());
+
+		view.rerender(<QueryClientProvider client={new QueryClient()}>{tree(["src/app/main.ts", "lib/util/text.ts"])}</QueryClientProvider>);
+		await waitFor(() => expect(host.shadowRoot?.querySelector('[data-item-path="lib/util/text.ts"]')).not.toBeNull());
+	});
+
+	it("says a filter matched nothing rather than that the folder is empty", async () => {
+		const changedOnlyData: TreeNode[] = [{ name: "notes.txt", path: "notes.txt", type: "file", status: "added" }];
+		renderWithQuery(<FileTree changedOnly changedOnlyData={changedOnlyData} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="zzz" />);
+		expect(await screen.findByText("No changed files match this filter.")).toBeInTheDocument();
+		expect(screen.queryByText("This folder is empty")).not.toBeInTheDocument();
+		expect(document.querySelector("[data-ruto-scene]")).toBeNull();
+	});
+
+	it("draws Ruto over an empty folder, and not over a filter that matched nothing", async () => {
+		getMock.mockImplementation(async (path: string) => path.endsWith("/search") ? { data: { sessionId: "sess-1", query: "zzz", results: [] } } : treeResponse("", []));
+		const onEmptyChange = vi.fn();
+		const view = renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onEmptyChange={onEmptyChange} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="" />);
+		expect(await screen.findByText("This folder is empty")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="emptyFolder"]')).not.toBeNull();
+		// The preview beside the tree drops its own drawing while this one shows.
+		expect(onEmptyChange).toHaveBeenLastCalledWith(true);
+		view.unmount();
+		expect(onEmptyChange).toHaveBeenLastCalledWith(false);
+
+		renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="zzz" />);
+		expect(await screen.findByText("No files match this filter.")).toBeInTheDocument();
+		expect(document.querySelector("[data-ruto-scene]")).toBeNull();
+	});
+
+	it("says a removed worktree is not on disk and offers Retry instead of the daemon's text", async () => {
+		getMock.mockResolvedValue({ error: { code: "SESSION_WORKSPACE_NOT_FOUND", message: "Session workspace not found" } });
+		renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="" />);
+		expect(await screen.findByText("This session's workspace folder isn't on disk.")).toBeInTheDocument();
+		expect(screen.queryByText("Session workspace not found")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+	});
+
+	it("shows stand-in rows, not a line of text, while the tree loads", async () => {
+		getMock.mockImplementation(() => new Promise(() => {}));
+		renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="" />);
+		const status = await screen.findByRole("status");
+		expect(status).toHaveAttribute("aria-busy", "true");
+		expect(status).toHaveTextContent("Loading files...");
+		expect(status.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(8);
+	});
+
 	it("selects a changed file from Pierre's path-first tree", async () => {
 		const changedOnlyData: TreeNode[] = [{ name: "notes.txt", path: "notes.txt", type: "file", status: "modified" }];
 		const onSelectPath = vi.fn();
@@ -291,4 +346,13 @@ describe("FileTree", () => {
 		await userEvent.keyboard("{ArrowDown}");
 		expect(screen.getByTestId("workspace-file-tree")).not.toHaveAttribute("data-pointer-focus");
 	});
+});
+
+
+it("browses a snapshot tree through its source and never accepts a live-tree fallback",async()=>{
+ const source={kind:"snapshot" as const,view:{branch:"feature",expectedTipSha:"a".repeat(40)},label:"feature"};
+ getMock.mockResolvedValue({data:{sessionId:"snapshot-tree",path:"",entries:[],truncated:false}});
+ renderWithQuery(<FileTree sessionId="snapshot-tree" source={source} changedOnly={false} changedOnlyData={[]} filterText="" selectedPath={null} onSelectPath={vi.fn()}/>);
+ expect(await screen.findByText(/does not support snapshot tree browsing/)).toBeInTheDocument();
+ expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/tree",expect.objectContaining({params:expect.objectContaining({query:expect.objectContaining({snapshot:true,branch:"feature",expectedTipSha:"a".repeat(40)})})}));
 });

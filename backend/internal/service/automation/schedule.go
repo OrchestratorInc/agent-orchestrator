@@ -2,10 +2,11 @@
 package automation
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	rrule "github.com/teambition/rrule-go"
 )
@@ -33,18 +34,18 @@ func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) 
 	rruleText := strings.TrimSpace(input.RRule)
 	cronText := strings.TrimSpace(input.Cron)
 	if (rruleText == "") == (cronText == "") {
-		return Schedule{}, fmt.Errorf("exactly one of rrule or cron is required")
+		return Schedule{}, errors.Errorf("exactly one of rrule or cron is required")
 	}
 	zone := strings.TrimSpace(input.Timezone)
 	if zone == "" {
-		return Schedule{}, fmt.Errorf("timezone is required")
+		return Schedule{}, errors.Errorf("timezone is required")
 	}
 	if zone != "UTC" && !strings.Contains(zone, "/") {
-		return Schedule{}, fmt.Errorf("timezone %q must be an IANA location", zone)
+		return Schedule{}, errors.Errorf("timezone %q must be an IANA location", zone)
 	}
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
-		return Schedule{}, fmt.Errorf("load timezone %q: %w", zone, err)
+		return Schedule{}, errors.Errorf("load timezone %q: %w", zone, err)
 	}
 	if cronText != "" {
 		rruleText, err = cronToRRule(cronText)
@@ -59,32 +60,32 @@ func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) 
 		}
 	}
 	if embedded := embeddedTimezone(rruleText); embedded != "" && embedded != zone {
-		return Schedule{}, fmt.Errorf("rrule timezone %q conflicts with schedule timezone %q", embedded, zone)
+		return Schedule{}, errors.Errorf("rrule timezone %q conflicts with schedule timezone %q", embedded, zone)
 	}
 
 	option, err := rrule.StrToROptionInLocation(rruleText, loc)
 	if err != nil {
-		return Schedule{}, fmt.Errorf("parse rrule: %w", err)
+		return Schedule{}, errors.Errorf("parse rrule: %w", err)
 	}
 	if option.Freq == rrule.SECONDLY {
-		return Schedule{}, fmt.Errorf("schedule frequency cannot be faster than one minute")
+		return Schedule{}, errors.Errorf("schedule frequency cannot be faster than one minute")
 	}
 	if option.Count > 0 || !option.Until.IsZero() {
-		return Schedule{}, fmt.Errorf("finite COUNT and UNTIL schedules are not supported")
+		return Schedule{}, errors.Errorf("finite COUNT and UNTIL schedules are not supported")
 	}
 	if option.Dtstart.IsZero() {
 		option.Dtstart = now.In(loc).Truncate(time.Minute).Add(time.Minute)
 	}
 	if len(option.Bysecond) > 1 {
-		return Schedule{}, fmt.Errorf("schedule frequency cannot be faster than one minute")
+		return Schedule{}, errors.Errorf("schedule frequency cannot be faster than one minute")
 	}
 	rule, err := rrule.NewRRule(*option)
 	if err != nil {
-		return Schedule{}, fmt.Errorf("build rrule: %w", err)
+		return Schedule{}, errors.Errorf("build rrule: %w", err)
 	}
 	next := rule.After(now, false)
 	if next.IsZero() {
-		return Schedule{}, fmt.Errorf("schedule has no future occurrence")
+		return Schedule{}, errors.Errorf("schedule has no future occurrence")
 	}
 	previous := next
 	for i := 0; i < 16; i++ {
@@ -93,7 +94,7 @@ func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) 
 			break
 		}
 		if following.Sub(previous) < time.Minute {
-			return Schedule{}, fmt.Errorf("schedule frequency cannot be faster than one minute")
+			return Schedule{}, errors.Errorf("schedule frequency cannot be faster than one minute")
 		}
 		previous = following
 	}
@@ -108,11 +109,11 @@ func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) 
 func rebaseRRule(rruleText, anchorZone string, loc *time.Location, now time.Time) (string, error) {
 	anchorLoc, err := time.LoadLocation(anchorZone)
 	if err != nil {
-		return "", fmt.Errorf("load timezone %q: %w", anchorZone, err)
+		return "", errors.Errorf("load timezone %q: %w", anchorZone, err)
 	}
 	option, err := rrule.StrToROptionInLocation(rruleText, anchorLoc)
 	if err != nil {
-		return "", fmt.Errorf("parse rrule: %w", err)
+		return "", errors.Errorf("parse rrule: %w", err)
 	}
 	anchor := option.Dtstart
 	if anchor.IsZero() {
@@ -156,19 +157,19 @@ func embeddedTimezone(value string) string {
 func NextOccurrence(rruleText, timezone string, after time.Time) (time.Time, error) {
 	loc, err := time.LoadLocation(timezone)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("load timezone %q: %w", timezone, err)
+		return time.Time{}, errors.Errorf("load timezone %q: %w", timezone, err)
 	}
 	option, err := rrule.StrToROptionInLocation(rruleText, loc)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("parse rrule: %w", err)
+		return time.Time{}, errors.Errorf("parse rrule: %w", err)
 	}
 	rule, err := rrule.NewRRule(*option)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("build rrule: %w", err)
+		return time.Time{}, errors.Errorf("build rrule: %w", err)
 	}
 	next := rule.After(after, false)
 	if next.IsZero() {
-		return time.Time{}, fmt.Errorf("schedule has no future occurrence")
+		return time.Time{}, errors.Errorf("schedule has no future occurrence")
 	}
 	return next.UTC(), nil
 }
@@ -179,7 +180,7 @@ func NextOccurrence(rruleText, timezone string, after time.Time) (time.Time, err
 func cronToRRule(value string) (string, error) {
 	fields := strings.Fields(value)
 	if len(fields) != 5 {
-		return "", fmt.Errorf("cron must contain exactly five fields")
+		return "", errors.Errorf("cron must contain exactly five fields")
 	}
 	minute, err := boundedInt(fields[0], 59, "minute")
 	if err != nil {
@@ -190,7 +191,7 @@ func cronToRRule(value string) (string, error) {
 		return "", err
 	}
 	if fields[2] != "*" || fields[3] != "*" {
-		return "", fmt.Errorf("cron day-of-month and month must be *")
+		return "", errors.Errorf("cron day-of-month and month must be *")
 	}
 	parts := []string{"FREQ=DAILY"}
 	if fields[4] != "*" {
@@ -212,7 +213,7 @@ func cronToRRule(value string) (string, error) {
 func boundedInt(value string, maxValue int, label string) (int, error) {
 	n, err := strconv.Atoi(value)
 	if err != nil || n < 0 || n > maxValue {
-		return 0, fmt.Errorf("cron %s must be an integer from 0 to %d", label, maxValue)
+		return 0, errors.Errorf("cron %s must be an integer from 0 to %d", label, maxValue)
 	}
 	return n, nil
 }
@@ -222,7 +223,7 @@ func cronWeekdays(value string) ([]string, error) {
 	for _, token := range strings.Split(value, ",") {
 		bounds := strings.Split(token, "-")
 		if len(bounds) > 2 {
-			return nil, fmt.Errorf("unsupported cron weekday %q", token)
+			return nil, errors.Errorf("unsupported cron weekday %q", token)
 		}
 		start, err := boundedInt(bounds[0], 7, "weekday")
 		if err != nil {
@@ -235,7 +236,7 @@ func cronWeekdays(value string) ([]string, error) {
 				return nil, err
 			}
 			if end < start {
-				return nil, fmt.Errorf("cron weekday range %q must be ascending", token)
+				return nil, errors.Errorf("cron weekday range %q must be ascending", token)
 			}
 		}
 		for day := start; day <= end; day++ {
@@ -251,7 +252,28 @@ func cronWeekdays(value string) ([]string, error) {
 		}
 	}
 	if len(days) == 0 {
-		return nil, fmt.Errorf("cron weekday set is empty")
+		return nil, errors.Errorf("cron weekday set is empty")
 	}
 	return days, nil
+}
+
+// latestOccurrence returns the newest due occurrence, including an exact tick.
+func latestOccurrence(rruleText, timezone string, at time.Time) (time.Time, error) {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		return time.Time{}, err
+	}
+	option, err := rrule.StrToROptionInLocation(rruleText, loc)
+	if err != nil {
+		return time.Time{}, err
+	}
+	rule, err := rrule.NewRRule(*option)
+	if err != nil {
+		return time.Time{}, err
+	}
+	latest := rule.Before(at, true)
+	if latest.IsZero() {
+		return time.Time{}, errors.Errorf("schedule has no due occurrence")
+	}
+	return latest.UTC(), nil
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -51,8 +52,8 @@ func TestGetLaunchCommandMapsPromptModelAndPermissions(t *testing.T) {
 	}{
 		{name: "default", mode: ports.PermissionModeDefault, want: []string{"mimo", "--trust", "--model", "mimo/mimo-v2-pro", "--agent", "ao-sess-1", "--prompt", "-fix this"}},
 		{name: "accept edits", mode: ports.PermissionModeAcceptEdits, want: []string{"mimo", "--trust", "--model", "mimo/mimo-v2-pro", "--agent", "ao-sess-1", "--prompt", "-fix this"}},
-		{name: "auto", mode: ports.PermissionModeAuto, want: []string{"mimo", "--trust", "--dangerously-skip-permissions", "--model", "mimo/mimo-v2-pro", "--agent", "ao-sess-1", "--prompt", "-fix this"}},
-		{name: "bypass", mode: ports.PermissionModeBypassPermissions, want: []string{"mimo", "--trust", "--dangerously-skip-permissions", "--model", "mimo/mimo-v2-pro", "--agent", "ao-sess-1", "--prompt", "-fix this"}},
+		{name: "auto", mode: ports.PermissionModeAuto, want: []string{"mimo", "--trust", "--model", "mimo/mimo-v2-pro", "--agent", "ao-sess-1", "--prompt", "-fix this"}},
+		{name: "bypass", mode: ports.PermissionModeBypassPermissions, want: []string{"mimo", "--trust", "--model", "mimo/mimo-v2-pro", "--agent", "ao-sess-1", "--prompt", "-fix this"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,7 +87,7 @@ func TestGetRestoreCommandUsesExactNativeSessionAndReappliesSettings(t *testing.
 	if !ok {
 		t.Fatal("ok = false, want true")
 	}
-	want := []string{"mimo", "--trust", "--dangerously-skip-permissions", "--model", "anthropic/claude-sonnet-4-6", "--agent", "ao-sess-1", "--session", "ses_abc123", "--prompt", "continue now"}
+	want := []string{"mimo", "--trust", "--model", "anthropic/claude-sonnet-4-6", "--agent", "ao-sess-1", "--session", "ses_abc123", "--prompt", "continue now"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("command\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -116,4 +117,9 @@ func TestPromptDeliveryAndModelConfig(t *testing.T) {
 	if err != nil || len(spec.Fields) != 1 || spec.Fields[0].Key != "model" {
 		t.Fatalf("config spec = (%#v, %v), want model field", spec, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/mimocode")
 }

@@ -14,6 +14,7 @@ import { getInstallId } from "./installId";
 import type { ServerConfig } from "./config";
 import { findHost, type HostMetadata } from "./hosts";
 import { classifyServerFailure, hasServer, type PushRegisterResult, type PushStatus } from "./pushStatus";
+import { withDeadline } from "./request";
 import { flushMachineUnpairs, queueMachineUnpair } from "./pendingUnpair";
 
 export type { PushRegisterResult, PushStatus } from "./pushStatus";
@@ -39,6 +40,8 @@ const registrationKey = (hostId: string) => `${REGISTRATION_KEY}.${hostId}`;
 const PENDING_UNREG_KEY = "ao.pushPendingUnregister";
 // Bound the pending list so a permanently-dead daemon can't grow it forever.
 const MAX_PENDING_UNREG = 10;
+/** How long FCM/APNs and Expo get to hand over this phone's push token. */
+const PUSH_TOKEN_TIMEOUT_MS = 10_000;
 
 // Finish each storage mutation before the next one reads or writes it.
 let mutationTail: Promise<void> = Promise.resolve();
@@ -199,6 +202,29 @@ export async function ensureAndroidChannel(): Promise<void> {
 function easProjectId(): string | undefined {
 	const extra = Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined;
 	return extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+}
+
+/**
+ * The Expo push token for this install, for a registrar other than a daemon
+ * (Orchestrator Cloud). Null when this build or device cannot receive pushes, or when
+ * permission is not granted and `ask` is false.
+ */
+export async function expoPushToken({ ask }: { ask: boolean }): Promise<string | null> {
+	if (!Device.isDevice) return null;
+	await ensureAndroidChannel();
+	const current = await Notifications.getPermissionsAsync();
+	let status = current.status;
+	if (status !== "granted" && ask && current.canAskAgain) status = (await Notifications.requestPermissionsAsync()).status;
+	if (status !== "granted") return null;
+	const projectId = easProjectId();
+	if (!projectId) return null;
+	try {
+		// Not a request of ours, so bounded here: FCM/APNs or Expo's push service
+		// that never answers must not hold up whoever waits on a registration.
+		return (await withDeadline(Notifications.getExpoPushTokenAsync({ projectId }), PUSH_TOKEN_TIMEOUT_MS, "Push token")).data;
+	} catch {
+		return null;
+	}
 }
 
 // Acquire the Expo push token and register it with the daemon. Returns the token

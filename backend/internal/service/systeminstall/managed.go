@@ -3,9 +3,9 @@ package systeminstall
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -78,6 +81,9 @@ func (s *Service) SetBinaryInvalidator(invalidate func(Target)) {
 
 // managedEligible reports whether an update through plan installs side by side.
 func (s *Service) managedEligible(plan Plan) bool {
+	if _, ok := s.officialManagedRecipeFor(plan); ok {
+		return s.managedRoot != "" && !plan.Unsupported
+	}
 	return s.managedRoot != "" && s.installCommands != nil && managedMethods[plan.Method] &&
 		plan.Package != "" && !plan.Unsupported &&
 		// A managed npm copy installs and runs with the npm and Node on PATH,
@@ -90,13 +96,22 @@ func (s *Service) managedTargetDir(target Target) string {
 	return filepath.Join(s.managedRoot, string(target))
 }
 
-// isManagedPath reports whether path is one of AO's managed launchers or
-// installs, which no package manager's ownership check recognises.
+// isManagedPath reports whether the executable lives in AO's managed root.
+// A launcher in bin may instead link to a user's external installation;
+// that installation keeps its own owner, regardless of the launcher's location.
 func (s *Service) isManagedPath(path string) bool {
 	if s.managedRoot == "" || path == "" {
 		return false
 	}
-	rel, err := filepath.Rel(s.managedRoot, path)
+	root, err := fspath.Resolved(s.managedRoot)
+	if err != nil {
+		return false
+	}
+	resolved, err := fspath.Resolved(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, resolved)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
@@ -116,8 +131,26 @@ func (s *Service) readManagedRecord(target Target) (managedRecord, bool) {
 	return record, true
 }
 
+// managedRecordMatchesPlan keeps the Bun entry usable after OMP migrates to
+// AO's standalone release. This alias applies only to managed OMP on platforms
+// where its isolated standalone installer is supported.
+func (s *Service) managedRecordMatchesPlan(record managedRecord, plan Plan) bool {
+	method := plan.ownershipMethod()
+	return record.Method == method || plan.Target == TargetOMP && method == "bun" &&
+		record.Method == "official-installer" && (s.goos == "darwin" || s.goos == "linux")
+}
+
+// managedCLINames fixes the executable a managed install puts in bin/ for
+// targets whose resolved binary has another name. OpenCode v2 resolves its own
+// opencode-v2 launcher but installs bin/opencode, and the Copilot resolver
+// follows the npm loader to its platform binary (copilot-darwin-arm64).
+var managedCLINames = map[Target]string{
+	TargetOpencodeV2: "opencode",
+	TargetCopilot:    "copilot",
+}
+
 // managedCLIName is the executable name sessions launch, taken from the
-// binary AO resolved before the update.
+// binary AO resolved before the update. managedCLINames overrides it.
 func managedCLIName(baseline *installedBaseline) string {
 	if baseline == nil || baseline.path == "" {
 		return ""
@@ -194,35 +227,40 @@ func nextManagedDir(versionsDir string) string {
 	return "v" + strconv.Itoa(highest+1)
 }
 
+const (
+	switchFailed = "Installed, but could not switch to it."
+	// After current moved, new sessions already run the new release.
+	setupFailed  = "Switched to the new version, but could not finish setting it up."
+	recordFailed = "Switched to the new version, but could not record it."
+)
+
 // runManagedInstall installs the update into a new release directory,
 // verifies it, and switches the target's current release to it. Nothing a
 // running session uses is touched; on any failure the new directory is
 // removed and the current release stays as it was.
 func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *installedBaseline, env []string, out io.Writer) error {
-	cli := managedCLIName(baseline)
+	cli := managedCLINames[plan.Target]
+	if cli == "" {
+		cli = managedCLIName(baseline)
+	}
 	if cli == "" {
 		// A reinstall has no baseline; it repairs the copy AO already manages.
 		if record, ok := s.readManagedRecord(plan.Target); ok {
 			cli = record.CLI
 		}
 	}
-	// V1 and V2 share the native executable name but have distinct managed
-	// launchers. A v2 launcher baseline must still install bin/opencode.
-	if plan.Target == TargetOpencodeV2 {
-		cli = "opencode"
-	}
 	if cli == "" {
-		return errors.New("AO could not tell which executable sessions run, so it cannot install a managed copy")
+		return errors.New("cannot install a managed copy: Orchestrator could not tell which executable sessions run")
 	}
 	targetDir := s.managedTargetDir(plan.Target)
 	versionsDir := filepath.Join(targetDir, "versions")
 	if err := os.MkdirAll(versionsDir, 0o750); err != nil {
-		return fmt.Errorf("create managed install directory: %w", err)
+		return installFailed("Could not create the install folder.", errors.Errorf("create managed install directory: %w", err))
 	}
 	name := nextManagedDir(versionsDir)
 	dir := filepath.Join(versionsDir, name)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create release directory: %w", err)
+		return installFailed("Could not create the install folder.", errors.Errorf("create release directory: %w", err))
 	}
 	keep := false
 	defer func() {
@@ -239,21 +277,28 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 			pin = baseline.latest
 		}
 	}
-	argv, extraEnv := managedInstallCommand(plan.Method, pkg, pin, dir)
-	if argv == nil {
-		return fmt.Errorf("%s cannot install a managed copy", installMethodLabel(plan.Method))
-	}
-	_, _ = fmt.Fprintf(out, "Installing %s into %s\n", pkg, dir)
-	if err := s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: append(append([]string(nil), env...), extraEnv...)}, out, out); err != nil {
-		return err
+	binRel := managedBinRel(s.goos, plan.Method, cli)
+	if recipe, ok := s.officialManagedRecipeFor(plan); ok {
+		if err := s.runOfficialManagedInstall(ctx, plan, recipe, pin, dir, env, out); err != nil {
+			return err
+		}
+		binRel = recipe.binRel
+	} else {
+		argv, extraEnv := managedInstallCommand(plan.Method, pkg, pin, dir)
+		if argv == nil {
+			return installFailed(fmt.Sprintf("%s cannot install a side-by-side copy.", installMethodLabel(plan.Method)), nil)
+		}
+		_, _ = fmt.Fprintf(out, "Installing %s into %s\n", pkg, dir)
+		if err := s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: append(append([]string(nil), env...), extraEnv...)}, out, out); err != nil {
+			return installFailed("The install command failed.", err)
+		}
 	}
 
-	binRel := managedBinRel(s.goos, plan.Method, cli)
 	binary := filepath.Join(dir, binRel)
 	if _, err := os.Stat(binary); err != nil {
-		return fmt.Errorf("the install finished but %s is missing", binary)
+		return installFailed(fmt.Sprintf("Installed, but %s was not found.", cli), errors.Errorf("%s is missing", binary))
 	}
-	version, err := s.probeManagedVersion(ctx, plan.Target, binary)
+	version, err := s.probeManagedVersion(ctx, plan.Target, cli, binary)
 	if err != nil {
 		return err
 	}
@@ -262,7 +307,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 		installed, okInstalled := scheme.parse(version)
 		wanted, okWanted := scheme.parse(pin)
 		if comparison, okCompare := scheme.compare(installed, wanted); okInstalled && okWanted && okCompare && comparison < 0 {
-			return fmt.Errorf("the new copy reports %s, not %s", version, pin)
+			return installFailed(fmt.Sprintf("The new %s reports %s, not %s.", cli, version, pin), nil)
 		}
 	}
 	previous := s.currentManagedRelease(targetDir)
@@ -279,7 +324,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 	}
 	if s.releases != nil && !wasUnsettled {
 		if err := writeFileAtomic(marker, []byte(name)); err != nil {
-			return fmt.Errorf("prepare release switch: %w", err)
+			return installFailed(switchFailed, errors.Errorf("prepare release switch: %w", err))
 		}
 	}
 	if err := s.switchManagedCurrent(ctx, targetDir, name); err != nil {
@@ -290,7 +335,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 			// Keep the intent and candidate so startup can repair the junction.
 			keep = true
 		}
-		return err
+		return installFailed(switchFailed, err)
 	}
 	if s.releases != nil {
 		// Still under the harness lock: every launch from here on records this
@@ -298,7 +343,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 		// Recorded even if the update is cancelled now, so current and the
 		// database never disagree because of the cancel.
 		if err := s.releases.SetManagedHarnessRelease(context.WithoutCancel(ctx), domain.AgentHarness(plan.Target), name, time.Now().UTC()); err != nil {
-			recordErr := fmt.Errorf("record the new release: %w", err)
+			recordErr := errors.Errorf("record the new release: %w", err)
 			// Launches would run the new files while recording the old
 			// release, so switch back before anything launches.
 			if rollbackErr := s.restoreManagedCurrent(context.WithoutCancel(ctx), targetDir, previous); rollbackErr != nil {
@@ -306,22 +351,22 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 				// every release is kept until no session that may have
 				// launched meanwhile is left.
 				keep = true
-				return errors.Join(recordErr, fmt.Errorf("restore the previous release: %w", rollbackErr))
+				return installFailed(recordFailed, errors.Join(recordErr, errors.Errorf("restore the previous release: %w", rollbackErr)))
 			}
 			settle()
-			return recordErr
+			return installFailed(switchFailed, recordErr)
 		}
 		settle()
 	}
 	keep = true
 	record := managedRecord{Method: plan.Method, Package: pkg, CLI: cli, Version: version, Dir: name, BinRel: binRel}
 	if err := s.ensureManagedLauncher(plan.Target, record); err != nil {
-		return err
+		return installFailed(setupFailed, err)
 	}
 	if err := writeFileAtomic(filepath.Join(targetDir, "managed.json"), mustJSON(record)); err != nil {
-		return fmt.Errorf("record managed install: %w", err)
+		return installFailed(setupFailed, errors.Errorf("record managed install: %w", err))
 	}
-	_, _ = fmt.Fprintf(out, "AO now runs %s %s from %s\n", cli, version, dir)
+	_, _ = fmt.Fprintf(out, "Orchestrator now runs %s %s from %s\n", cli, version, dir)
 	s.mu.Lock()
 	invalidate := s.invalidateBinary
 	s.mu.Unlock()
@@ -332,16 +377,20 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 }
 
 // probeManagedVersion runs the new copy's --version.
-func (s *Service) probeManagedVersion(ctx context.Context, target Target, binary string) (string, error) {
+func (s *Service) probeManagedVersion(ctx context.Context, target Target, cli, binary string) (string, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, defaultVerifyTimeout)
 	defer cancel()
-	var output strings.Builder
-	if err := s.commands.Run(probeCtx, []string{binary, "--version"}, &output, &output); err != nil {
-		return "", fmt.Errorf("the new copy did not start: %w", err)
+	output := &capturedOutput{max: maxOutputBytes}
+	if err := s.commands.Run(probeCtx, []string{binary, "--version"}, output, output); err != nil {
+		detail := errors.Errorf("the new copy did not start: %w", err)
+		if text := strings.TrimSpace(output.String()); text != "" {
+			detail = errors.Errorf("%w\n%s", detail, text)
+		}
+		return "", installFailed(fmt.Sprintf("The new %s did not start.", cli), detail)
 	}
 	version, ok := versionSchemeFor(target).find(output.String())
 	if !ok {
-		return "", fmt.Errorf("the new copy reported no version: %q", strings.TrimSpace(output.String()))
+		return "", installFailed(fmt.Sprintf("The new %s did not report its version.", cli), errors.Errorf("the new copy reported no version: %q", strings.TrimSpace(output.String())))
 	}
 	return version.display, nil
 }
@@ -349,14 +398,16 @@ func (s *Service) probeManagedVersion(ctx context.Context, target Target, binary
 // unsettledMarker, in a target's directory, says an update is switching
 // current, or switched it but could neither record the switch nor undo it
 // (or the daemon died first), so the releases sessions recorded may not be
-// the ones they run. Cleanup keeps every release of that target until none of
-// its sessions is left.
+// the ones they run. Cleanup keeps every release of that target until current
+// is recorded and none of its sessions is left.
 const unsettledMarker = ".unsettled"
 
 // ReconcileManagedReleases runs at daemon start, before any launch. A switch
 // the daemon died in the middle of left its mark: the release new launches
 // record is set to the one current points at, the files they run. The mark
 // stays, so launches recorded before this keep every release alive.
+// An unrepairable missing current is logged and left for a later recovery,
+// without preventing other harnesses and durable install jobs from recovering.
 func (s *Service) ReconcileManagedReleases(ctx context.Context) error {
 	if s.managedRoot == "" || s.releases == nil {
 		return nil
@@ -368,6 +419,7 @@ func (s *Service) ReconcileManagedReleases(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+targets:
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == "bin" {
 			continue
@@ -389,7 +441,8 @@ func (s *Service) ReconcileManagedReleases(ctx context.Context) error {
 			intended := strings.TrimSpace(string(intent))
 			record, ok := s.readManagedRecord(target)
 			if !ok {
-				return fmt.Errorf("recover %s: missing managed record", target)
+				slog.WarnContext(ctx, "managed harness recovery deferred: missing managed record", "target", target)
+				continue
 			}
 			candidates := []string{intended, record.Dir}
 			for _, candidate := range candidates {
@@ -401,17 +454,24 @@ func (s *Service) ReconcileManagedReleases(ctx context.Context) error {
 					continue
 				}
 				if err := s.switchManagedCurrent(ctx, targetDir, candidate); err != nil {
-					return fmt.Errorf("recover %s junction: %w", target, err)
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					slog.WarnContext(ctx, "managed harness recovery deferred: current could not be restored", "target", target, "err", err)
+					continue targets
 				}
 				current = candidate
 				break
 			}
 			if current == "" {
-				return fmt.Errorf("recover %s: no valid release for missing current", target)
+				slog.WarnContext(ctx, "managed harness recovery deferred: no valid release for missing current", "target", target)
+				continue
 			}
 		}
+		// A readable current can serve launches, so failing to record it must
+		// still stop startup rather than let launches record the wrong release.
 		if err := s.releases.SetManagedHarnessRelease(ctx, domain.AgentHarness(entry.Name()), current, time.Now().UTC()); err != nil {
-			return fmt.Errorf("recover %s release: %w", target, err)
+			return errors.Errorf("recover %s release: %w", target, err)
 		}
 	}
 	return nil
@@ -455,7 +515,7 @@ func (s *Service) switchManagedCurrent(ctx context.Context, targetDir, name stri
 			// pointing through a missing current: put the old junction back.
 			_ = os.Remove(current)
 			if restoreErr := s.commands.Run(context.WithoutCancel(ctx), []string{"cmd", "/c", "mklink", "/J", current, previous}, io.Discard, io.Discard); restoreErr != nil {
-				err = errors.Join(err, fmt.Errorf("restore the previous release: %w", restoreErr))
+				err = errors.Join(err, errors.Errorf("restore the previous release: %w", restoreErr))
 			}
 		}
 		return err
@@ -463,11 +523,11 @@ func (s *Service) switchManagedCurrent(ctx context.Context, targetDir, name stri
 	tmp := filepath.Join(targetDir, ".current-"+name)
 	_ = os.Remove(tmp)
 	if err := os.Symlink(filepath.Join("versions", name), tmp); err != nil {
-		return fmt.Errorf("prepare release switch: %w", err)
+		return errors.Errorf("prepare release switch: %w", err)
 	}
 	if err := os.Rename(tmp, current); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("switch release: %w", err)
+		return errors.Errorf("switch release: %w", err)
 	}
 	return nil
 }
@@ -477,7 +537,7 @@ func (s *Service) switchManagedCurrent(ctx context.Context, targetDir, name stri
 func (s *Service) ensureManagedLauncher(target Target, record managedRecord) error {
 	binDir := s.ManagedBinDir()
 	if err := os.MkdirAll(binDir, 0o750); err != nil {
-		return fmt.Errorf("create launcher directory: %w", err)
+		return errors.Errorf("create launcher directory: %w", err)
 	}
 	launcherCLI := record.CLI
 	if target == TargetOpencodeV2 {
@@ -496,7 +556,7 @@ func (s *Service) ensureManagedLauncher(target Target, record managedRecord) err
 	tmp := launcher + ".tmp"
 	_ = os.Remove(tmp)
 	if err := os.Symlink(want, tmp); err != nil {
-		return fmt.Errorf("create launcher: %w", err)
+		return errors.Errorf("create launcher: %w", err)
 	}
 	return os.Rename(tmp, launcher)
 }
@@ -549,22 +609,32 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 			gate.Unlock()
 			continue
 		}
-		// After a switch that was neither recorded nor undone, the release
-		// rows of launches since then cannot be trusted; wait for those
-		// sessions to end.
+		// current can be ahead of managed.json when an update switched it but
+		// failed before writing the file; it is what launches run, so it is
+		// kept too. Without it, nothing is known to be safe.
+		current, err := os.Readlink(filepath.Join(s.managedTargetDir(target), "current"))
+		if err != nil {
+			gate.Unlock()
+			continue
+		}
+		// After a switch that was neither recorded nor undone, keep recovery
+		// intent and every release until current is durably recorded and no
+		// session with an uncertain release remains.
 		marker := filepath.Join(s.managedTargetDir(target), unsettledMarker)
 		if _, err := os.Stat(marker); err == nil {
 			if len(sessions) > 0 {
 				gate.Unlock()
 				continue
 			}
-			_ = os.Remove(marker)
-		}
-		// current can be ahead of managed.json when an update switched it but
-		// failed before writing the file; it is what launches run, so it is
-		// kept too. Without it, nothing is known to be safe.
-		current, err := os.Readlink(filepath.Join(s.managedTargetDir(target), "current"))
-		if err != nil {
+			if err := s.releases.SetManagedHarnessRelease(ctx, domain.AgentHarness(target), filepath.Base(current), time.Now().UTC()); err != nil {
+				gate.Unlock()
+				continue
+			}
+			if err := os.Remove(marker); err != nil {
+				gate.Unlock()
+				continue
+			}
+		} else if !os.IsNotExist(err) {
 			gate.Unlock()
 			continue
 		}

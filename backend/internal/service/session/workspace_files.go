@@ -3,17 +3,19 @@ package session
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -21,7 +23,9 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -85,8 +89,8 @@ type WorkspaceFiles struct {
 	// Sections splits the same working tree into git-state groups (staged,
 	// unstaged, untracked, committed-since-base), independent of the
 	// base..worktree Files list above. Only populated for single-repo
-	// sessions; workspace-project (multi-repo) and scratch sessions leave it
-	// zero-valued.
+	// sessions; workspace-project (multi-repo) and scratch sessions fill only
+	// Uncommitted.
 	Sections WorkspaceFileSections
 	// Commits are the commits between the compare base and HEAD, newest first.
 	Commits []CommitSummary
@@ -108,14 +112,16 @@ type WorkspaceFiles struct {
 }
 
 // WorkspaceFileSections groups the session worktree's changed files by git
-// state: staged (index vs HEAD), unstaged (worktree vs index), untracked, and
-// committed (HEAD vs the compare base). A partially staged file can appear in
-// both Staged and Unstaged.
+// state: uncommitted (worktree vs HEAD, untracked files included), staged
+// (index vs HEAD), unstaged (worktree vs index), untracked, and committed
+// (HEAD vs the compare base). A partially staged file can appear in both
+// Staged and Unstaged, but only once in Uncommitted.
 type WorkspaceFileSections struct {
-	Staged    []WorkspaceFileSummary
-	Unstaged  []WorkspaceFileSummary
-	Untracked []WorkspaceFileSummary
-	Committed []WorkspaceFileSummary
+	Uncommitted []WorkspaceFileSummary
+	Staged      []WorkspaceFileSummary
+	Unstaged    []WorkspaceFileSummary
+	Untracked   []WorkspaceFileSummary
+	Committed   []WorkspaceFileSummary
 }
 
 // WorkspaceFileSection identifies which of WorkspaceFileSections a
@@ -126,10 +132,11 @@ type WorkspaceFileSection string
 
 // Git-state sections a workspace file row can belong to.
 const (
-	WorkspaceFileSectionStaged    WorkspaceFileSection = "staged"
-	WorkspaceFileSectionUnstaged  WorkspaceFileSection = "unstaged"
-	WorkspaceFileSectionUntracked WorkspaceFileSection = "untracked"
-	WorkspaceFileSectionCommitted WorkspaceFileSection = "committed"
+	WorkspaceFileSectionUncommitted WorkspaceFileSection = "uncommitted"
+	WorkspaceFileSectionStaged      WorkspaceFileSection = "staged"
+	WorkspaceFileSectionUnstaged    WorkspaceFileSection = "unstaged"
+	WorkspaceFileSectionUntracked   WorkspaceFileSection = "untracked"
+	WorkspaceFileSectionCommitted   WorkspaceFileSection = "committed"
 )
 
 // CommitSummary is one commit between the compare base and HEAD.
@@ -174,11 +181,19 @@ type WorkspaceManifest struct {
 // latency-sensitive manifest. It deliberately avoids enumerating every file
 // in the repository.
 type WorkspaceHistory struct {
-	SessionID        domain.SessionID
+	SessionID domain.SessionID
+	// View describes whose history this is: the checked-out worktree, another
+	// local branch, or a pull request that is not checked out.
+	View             WorkspaceViewInfo
 	Commits          []CommitSummary
 	CommitsTruncated bool
-	Ahead            *int
-	Behind           *int
+	// RangeSummary totals the view's whole range (All commits). Only branch and
+	// pull request views fill it; the checked-out view sums its committed
+	// section instead.
+	RangeSummary *WorkspaceSummary
+	// Ahead and Behind are only filled for the checked-out view.
+	Ahead  *int
+	Behind *int
 }
 
 // WorkspaceFileSummary is one file row in the session workspace browser.
@@ -241,7 +256,7 @@ func (s *Service) WorkspaceWatchPaths(ctx context.Context, id domain.SessionID) 
 	seen := map[string]struct{}{filepath.Clean(rec.Metadata.WorkspacePath): {}}
 	rows, err := s.store.ListSessionWorktrees(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list workspace project rows: %w", err)
+		return nil, errors.Errorf("list workspace project rows: %w", err)
 	}
 	for _, row := range rows {
 		workspacePath := strings.TrimSpace(row.WorktreePath)
@@ -297,7 +312,8 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 		if err != nil {
 			return WorkspaceFiles{}, err
 		}
-		return finalizeWorkspaceFiles(WorkspaceFiles{SessionID: id, Files: files, Truncated: truncated}), nil
+		// Every scratch file is uncommitted: there is no Git history to compare.
+		return finalizeWorkspaceFiles(WorkspaceFiles{SessionID: id, Files: files, Sections: WorkspaceFileSections{Uncommitted: slices.Clone(files)}, Truncated: truncated}), nil
 	}
 	if projectKind == domain.ProjectKindWorkspace {
 		result, err := s.listWorkspaceProjectFiles(ctx, rec, project)
@@ -352,41 +368,31 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 }
 
 // GetWorkspaceHistory loads commit and upstream metadata without paying for
-// the legacy all-files inventory used by the full workspace browser.
-func (s *Service) GetWorkspaceHistory(ctx context.Context, id domain.SessionID) (WorkspaceHistory, error) {
-	rec, err := s.sessionWorkspaceRecord(ctx, id)
+// the legacy all-files inventory used by the full workspace browser. The zero
+// view reads the checked-out worktree; a branch or pull request view reads
+// that view's revisions only.
+func (s *Service) GetWorkspaceHistory(ctx context.Context, id domain.SessionID, view WorkspaceView) (WorkspaceHistory, error) {
+	resolved, err := s.resolveWorkspaceView(ctx, id, view)
 	if err != nil {
 		return WorkspaceHistory{}, err
 	}
-	project, projectOK, err := s.sessionProject(ctx, rec)
-	if err != nil {
-		return WorkspaceHistory{}, err
+	if resolved.Kind != WorkspaceViewCheckedOut {
+		return workspaceViewHistory(ctx, id, resolved)
 	}
-	if isStandaloneScratchWorkspace(rec) || (projectOK && project.Kind.WithDefault() == domain.ProjectKindWorkspace) {
-		return WorkspaceHistory{SessionID: id, Commits: []CommitSummary{}}, nil
-	}
-	prs, err := s.workspaceComparePRs(ctx, rec.ID)
-	if err != nil {
-		return WorkspaceHistory{}, err
-	}
-	resolve := func(rctx context.Context) workspaceCompareTarget {
-		return resolveWorkspaceCompare(rctx, rec.Metadata.WorkspacePath, rec.Metadata.DiffBaseSHA, rec.Metadata.DiffBaseRef, defaultBranchForProject(project, projectOK), prs)
-	}
-	compare, _, err := s.resolveWorkspaceChanges(ctx, id, rec.Metadata.WorkspacePath, resolve)
-	if err != nil {
-		return WorkspaceHistory{}, err
+	if resolved.root == "" {
+		return WorkspaceHistory{SessionID: id, View: resolved.WorkspaceViewInfo, Commits: []CommitSummary{}}, nil
 	}
 	var commits workspaceCommits
 	var ahead, behind *int
 	g, gctx := errgroup.WithContext(ctx)
-	if base := strings.TrimSpace(compare.gitBase()); base != "" && base != "HEAD" {
+	if resolved.rangeBefore != "" {
 		g.Go(func() (err error) {
-			commits.list, commits.truncated, err = gitCommitLog(gctx, rec.Metadata.WorkspacePath, base)
+			commits.list, commits.truncated, err = gitCommitLog(gctx, resolved.root, resolved.rangeBefore)
 			return err
 		})
 	}
 	g.Go(func() error {
-		ahead, behind = gitAheadBehind(gctx, rec.Metadata.WorkspacePath)
+		ahead, behind = gitAheadBehind(gctx, resolved.root)
 		return nil
 	})
 	if err := g.Wait(); err != nil {
@@ -395,7 +401,7 @@ func (s *Service) GetWorkspaceHistory(ctx context.Context, id domain.SessionID) 
 	if commits.list == nil {
 		commits.list = []CommitSummary{}
 	}
-	return WorkspaceHistory{SessionID: id, Commits: commits.list, CommitsTruncated: commits.truncated, Ahead: ahead, Behind: behind}, nil
+	return WorkspaceHistory{SessionID: id, View: resolved.WorkspaceViewInfo, Commits: commits.list, CommitsTruncated: commits.truncated, Ahead: ahead, Behind: behind}, nil
 }
 
 func workspaceDegradedCode(err error) string {
@@ -516,7 +522,7 @@ func (s *Service) UpdateWorkspaceFile(ctx context.Context, id domain.SessionID, 
 		return WorkspaceFileDetail{}, apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
 	}
 	if err := os.WriteFile(fileName, []byte(input.Content), info.Mode().Perm()); err != nil {
-		return WorkspaceFileDetail{}, fmt.Errorf("write workspace file: %w", err)
+		return WorkspaceFileDetail{}, errors.Errorf("write workspace file: %w", err)
 	}
 	s.InvalidateWorkspaceCache(id)
 	return s.GetWorkspaceFile(ctx, id, input.Path, "")
@@ -682,7 +688,8 @@ var workspaceImageMediaTypes = map[string]string{
 // workspaceImageMediaType reports the image media type for a path, or "" when
 // the extension is not a previewable image.
 func workspaceImageMediaType(rel string) string {
-	return workspaceImageMediaTypes[strings.ToLower(path.Ext(rel))]
+	// The name keeps its spaces; only the extension lookup ignores them.
+	return workspaceImageMediaTypes[strings.ToLower(strings.TrimSpace(path.Ext(rel)))]
 }
 
 // workspaceImageDetailMediaType reports the media type the diff viewer should
@@ -738,11 +745,14 @@ func gitWorkspaceBlob(ctx context.Context, root, rev, rel string, limit int64) (
 func (s *Service) sessionWorkspaceRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("get %s: %w", id, err)
+		return domain.SessionRecord{}, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
+	// Renewed before the path check: the page polls while the worktree is
+	// still being created, and that wait must not use up its lifetime.
+	s.renewTaskPreparation(rec)
 	if strings.TrimSpace(rec.Metadata.WorkspacePath) == "" {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_WORKSPACE_NOT_FOUND", "Session workspace not found")
 	}
@@ -759,7 +769,7 @@ func (s *Service) sessionProject(ctx context.Context, rec domain.SessionRecord) 
 	}
 	project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {
-		return domain.ProjectRecord{}, false, fmt.Errorf("get project %s: %w", rec.ProjectID, err)
+		return domain.ProjectRecord{}, false, errors.Errorf("get project %s: %w", rec.ProjectID, err)
 	}
 	return project, ok, nil
 }
@@ -790,7 +800,7 @@ func (s *Service) workspaceComparePRs(ctx context.Context, id domain.SessionID) 
 	}
 	prs, err := s.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list PRs for compare base: %w", err)
+		return nil, errors.Errorf("list PRs for compare base: %w", err)
 	}
 	return prs, nil
 }
@@ -980,7 +990,13 @@ func gitCommitExists(ctx context.Context, root, rev string) bool {
 }
 
 func gitMergeBase(ctx context.Context, root, ref string) (string, bool) {
-	out, err := gitWorkspaceOutput(ctx, root, "merge-base", "HEAD", ref)
+	return gitMergeBaseOf(ctx, root, "HEAD", ref)
+}
+
+// gitMergeBaseOf is gitMergeBase for two arbitrary revisions rather than
+// HEAD and one, so a view that is not checked out can find its own base.
+func gitMergeBaseOf(ctx context.Context, root, a, b string) (string, bool) {
+	out, err := gitWorkspaceOutput(ctx, root, "merge-base", a, b)
 	if err != nil {
 		return "", false
 	}
@@ -1021,7 +1037,7 @@ func gitRevision(ctx context.Context, root, rev string) (string, bool) {
 func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (WorkspaceFiles, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
-		return WorkspaceFiles{}, fmt.Errorf("list workspace project rows: %w", err)
+		return WorkspaceFiles{}, errors.Errorf("list workspace project rows: %w", err)
 	}
 	if len(rows) == 0 {
 		prs, err := s.workspaceComparePRs(ctx, rec.ID)
@@ -1036,13 +1052,25 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 			return WorkspaceFiles{}, err
 		}
 		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-		return WorkspaceFiles{SessionID: rec.ID, CompareBaseSHA: compare.BaseSHA, CompareBaseRef: compare.BaseRef, CompareMode: compare.Mode, Files: files, Truncated: truncated}, nil
+		result := WorkspaceFiles{SessionID: rec.ID, CompareBaseSHA: compare.BaseSHA, CompareBaseRef: compare.BaseRef, CompareMode: compare.Mode, Files: files, Truncated: truncated}
+		uncommitted, err := workspaceUncommittedFiles(ctx, rec.Metadata.WorkspacePath, "", nil)
+		if err != nil {
+			if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+				return WorkspaceFiles{}, err
+			}
+			result.Degraded = true
+			result.DegradedCode = workspaceDegradedCode(err)
+			return result, nil
+		}
+		result.Sections.Uncommitted = uncommitted
+		return result, nil
 	}
 
 	prefixes := workspaceProjectPrefixes(rec.Metadata.WorkspacePath, rows)
 	childPrefixes := nonEmptyWorkspacePrefixes(prefixes)
 	defaultBranch := defaultBranchForProject(project, true)
-	var files []WorkspaceFileSummary
+	var files, uncommitted []WorkspaceFileSummary
+	var uncommittedErr error
 	truncated := false
 	compares := make([]workspaceCompareTarget, 0, len(rows))
 	for _, row := range rows {
@@ -1073,23 +1101,39 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 		compares = append(compares, compare)
 		files, truncated = appendWorkspaceFilesWithCap(files, repoFiles, truncated)
 		truncated = truncated || repoTruncated
+		if uncommittedErr == nil {
+			var repoUncommitted []WorkspaceFileSummary
+			repoUncommitted, uncommittedErr = workspaceUncommittedFiles(ctx, row.WorktreePath, prefix, exclude)
+			uncommitted = append(uncommitted, repoUncommitted...)
+		}
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	compare := aggregateWorkspaceCompare(compares)
-	return WorkspaceFiles{
+	result := WorkspaceFiles{
 		SessionID:      rec.ID,
 		CompareBaseSHA: compare.BaseSHA,
 		CompareBaseRef: compare.BaseRef,
 		CompareMode:    compare.Mode,
 		Files:          files,
 		Truncated:      truncated,
-	}, nil
+	}
+	if uncommittedErr != nil {
+		if errors.Is(uncommittedErr, ports.ErrWorkspaceRepoUnavailable) {
+			return WorkspaceFiles{}, uncommittedErr
+		}
+		result.Degraded = true
+		result.DegradedCode = workspaceDegradedCode(uncommittedErr)
+		return result, nil
+	}
+	sort.Slice(uncommitted, func(i, j int) bool { return uncommitted[i].Path < uncommitted[j].Path })
+	result.Sections.Uncommitted = uncommitted
+	return result, nil
 }
 
 func (s *Service) resolveWorkspaceProjectFileTarget(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, rel string, withCompare bool) (workspaceFileTarget, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
-		return workspaceFileTarget{}, fmt.Errorf("list workspace project rows: %w", err)
+		return workspaceFileTarget{}, errors.Errorf("list workspace project rows: %w", err)
 	}
 	if len(rows) == 0 {
 		if !withCompare {
@@ -1239,7 +1283,7 @@ func (s *Service) resolveWorkspaceChanges(
 	}
 	entry, ok := v.(workspaceCacheEntry)
 	if !ok {
-		return workspaceCompareTarget{}, workspaceChangeSet{}, fmt.Errorf("resolveWorkspaceChanges: unexpected singleflight result type %T", v)
+		return workspaceCompareTarget{}, workspaceChangeSet{}, errors.Errorf("resolveWorkspaceChanges: unexpected singleflight result type %T", v)
 	}
 	return entry.compare, entry.changes, nil
 }
@@ -1486,7 +1530,7 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	managedByDir := make(map[string]map[string]struct{})
+	managedByDir := make(map[string]hookutil.ManagedNames)
 	var files []WorkspaceFileSummary
 	truncated := false
 	err = filepath.WalkDir(rootResolved, func(fullPath string, entry fs.DirEntry, walkErr error) error {
@@ -1510,10 +1554,10 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 		dirPath := filepath.Dir(fullPath)
 		managed, ok := managedByDir[dirPath]
 		if !ok {
-			managed = scratchAOManagedNamesIn(dirPath)
+			managed = hookutil.ManagedNamesIn(dirPath)
 			managedByDir[dirPath] = managed
 		}
-		if _, hidden := managed[entry.Name()]; hidden {
+		if managed.Match(entry.Name()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -1536,14 +1580,25 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 			truncated = true
 			return filepath.SkipAll
 		}
-		_, binary, _, err := readWorkspaceTextFile(fullPath, 8192)
+		content, binary, sniffTruncated, err := readWorkspaceTextFile(fullPath, 8192)
 		if err != nil {
 			return err
+		}
+		// Every scratch file is new, so its additions are its line count, the
+		// same figure GetWorkspaceFile reports when the file is opened. The
+		// sniff already holds a small file whole; only larger text is reread.
+		additions := 0
+		if !binary {
+			if sniffTruncated {
+				additions, _ = countUntrackedTextLines(rootResolved, rel)
+			} else {
+				additions = textLineCount(content)
+			}
 		}
 		files = append(files, WorkspaceFileSummary{
 			Path:      rel,
 			Status:    WorkspaceFileAdded,
-			Additions: 0,
+			Additions: additions,
 			Deletions: 0,
 			Size:      info.Size(),
 			Binary:    binary,
@@ -1555,35 +1610,6 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, truncated, nil
-}
-
-// scratchAOManagedNamesIn returns the basenames claimed by an AO-managed
-// .gitignore in dir. Adapter-owned patterns are anchored to that directory and
-// name files only. Missing, malformed, or unreadable markers safely reveal the
-// files instead of failing an otherwise readable workspace-tree request.
-func scratchAOManagedNamesIn(dir string) map[string]struct{} {
-	managed := make(map[string]struct{})
-	marker := filepath.Join(dir, ".gitignore")
-	info, err := os.Lstat(marker)
-	if err != nil || !info.Mode().IsRegular() {
-		return managed
-	}
-	content, binary, _, err := readWorkspaceTextFile(marker, 64*1024)
-	if err != nil || binary || !strings.Contains(content, aoManagedGitignoreSentinel) {
-		return managed
-	}
-	for _, rawLine := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if !strings.HasPrefix(line, "/") || strings.HasPrefix(line, "//") {
-			continue
-		}
-		name := path.Clean(strings.TrimPrefix(line, "/"))
-		if name == "." || name == ".." || strings.Contains(name, "/") {
-			continue
-		}
-		managed[name] = struct{}{}
-	}
-	return managed
 }
 
 func scratchAOManagedCopilotProfile(dir, name, fullPath string) bool {
@@ -1612,7 +1638,7 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 	hasManaged := false
 	hasVisible := false
 	visited := 0
-	managedByDir := make(map[string]map[string]struct{})
+	managedByDir := make(map[string]hookutil.ManagedNames)
 	target := filepath.Join(rootResolved, filepath.FromSlash(rel))
 	err := filepath.WalkDir(target, func(fullPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1639,10 +1665,10 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 		dirPath := filepath.Dir(fullPath)
 		managed, ok := managedByDir[dirPath]
 		if !ok {
-			managed = scratchAOManagedNamesIn(dirPath)
+			managed = hookutil.ManagedNamesIn(dirPath)
 			managedByDir[dirPath] = managed
 		}
-		if _, hidden := managed[entry.Name()]; hidden {
+		if managed.Match(entry.Name()) {
 			hasManaged = true
 			return nil
 		}
@@ -1830,6 +1856,10 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 	)
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() (err error) {
+		if base == "HEAD" {
+			// An unborn HEAD diffs against the empty tree instead of failing.
+			base = headRevOrEmptyTree(gctx, root)
+		}
 		diffStatuses, diffPrevious, counts, err = workspaceDiffStats(gctx, root, base)
 		return err
 	})
@@ -1900,9 +1930,14 @@ type workspaceCommits struct {
 // git subprocesses and run concurrently.
 func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSections, workspaceCommits, *int, *int, error) {
 	var sections WorkspaceFileSections
+	var uncommittedTracked []WorkspaceFileSummary
 	var commits workspaceCommits
 	var ahead, behind *int
 	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		uncommittedTracked, err = workspaceUncommittedTracked(gctx, root)
+		return err
+	})
 	g.Go(func() error {
 		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached")
 		if err != nil {
@@ -1948,7 +1983,122 @@ func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSec
 	if err := g.Wait(); err != nil {
 		return WorkspaceFileSections{}, workspaceCommits{}, nil, nil, err
 	}
+	sections.Uncommitted = mergeUncommittedFiles(uncommittedTracked, sections.Untracked)
 	return sections, commits, ahead, behind, nil
+}
+
+// workspaceUncommittedTracked lists the tracked changes between HEAD and the
+// worktree, staged or not, so a partially staged file is one row. HEAD is
+// tried first so the common case costs one Git process; an unborn HEAD then
+// diffs against the empty tree, which counts a staged new file's later
+// worktree edits too.
+func workspaceUncommittedTracked(ctx context.Context, root string) ([]WorkspaceFileSummary, error) {
+	statuses, previous, counts, err := workspaceDiffStats(ctx, root, "HEAD")
+	if err != nil {
+		head := headRevOrEmptyTree(ctx, root)
+		if head == "HEAD" {
+			return nil, err
+		}
+		statuses, previous, counts, err = workspaceDiffStats(ctx, root, head)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return buildSectionSummaries(root, statuses, counts, previous), nil
+}
+
+// mergeUncommittedFiles combines tracked HEAD..worktree rows with untracked
+// rows into one path-sorted Uncommitted section. Git keeps the two sets
+// disjoint; should a path appear in both, the tracked row wins, as the
+// combined change maps prefer git diff over git status.
+func mergeUncommittedFiles(tracked, untracked []WorkspaceFileSummary) []WorkspaceFileSummary {
+	files := make([]WorkspaceFileSummary, 0, len(tracked)+len(untracked))
+	seen := make(map[string]struct{}, len(tracked))
+	for _, file := range tracked {
+		seen[file.Path] = struct{}{}
+		files = append(files, file)
+	}
+	for _, file := range untracked {
+		if _, ok := seen[file.Path]; !ok {
+			files = append(files, file)
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files
+}
+
+// workspaceUncommittedFiles computes one workspace-project worktree's
+// Uncommitted section, with paths carrying the repository's display prefix.
+// Workspace projects have no other sections, so this runs its own untracked
+// listing instead of sharing workspaceGitSections' one.
+func workspaceUncommittedFiles(ctx context.Context, root, prefix string, excludePrefixes []string) ([]WorkspaceFileSummary, error) {
+	var tracked, untracked []WorkspaceFileSummary
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		tracked, err = workspaceUncommittedTracked(gctx, root)
+		return err
+	})
+	g.Go(func() error {
+		paths, err := gitUntrackedFiles(gctx, root)
+		if err != nil {
+			return err
+		}
+		untracked = buildUntrackedSummaries(root, paths)
+		return nil
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	merged := mergeUncommittedFiles(tracked, untracked)
+	files := make([]WorkspaceFileSummary, 0, len(merged))
+	for _, file := range merged {
+		if workspacePathExcluded(file.Path, excludePrefixes) {
+			continue
+		}
+		file.Path = joinWorkspaceRelative(prefix, file.Path)
+		file.PreviousPath = joinWorkspaceRelative(prefix, file.PreviousPath)
+		files = append(files, file)
+	}
+	return files, nil
+}
+
+// workspaceEmptyTrees caches each repository's empty-tree object name, which
+// depends only on the repository's immutable hash algorithm.
+var workspaceEmptyTrees sync.Map
+
+// workspaceEmptyTree names the empty tree in root's object format (SHA-1 or
+// SHA-256). hash-object without -w computes the name and writes nothing; git
+// resolves the empty tree without it existing in the object store.
+func workspaceEmptyTree(ctx context.Context, root string) (string, bool) {
+	if cached, ok := workspaceEmptyTrees.Load(root); ok {
+		if tree, ok := cached.(string); ok {
+			return tree, true
+		}
+	}
+	out, err := gitWorkspaceOutput(ctx, root, "hash-object", "-t", "tree", os.DevNull)
+	if err != nil {
+		return "", false
+	}
+	tree := strings.TrimSpace(out)
+	if tree == "" {
+		return "", false
+	}
+	workspaceEmptyTrees.Store(root, tree)
+	return tree, true
+}
+
+// headRevOrEmptyTree is the "before" side of the uncommitted scope: HEAD, or
+// the empty tree while HEAD is unborn so every file in the worktree is an
+// addition. It falls back to "HEAD" when neither resolves, which lets the
+// caller's own Git command report the failure.
+func headRevOrEmptyTree(ctx context.Context, root string) string {
+	if _, ok := gitRevision(ctx, root, "HEAD"); ok {
+		return "HEAD"
+	}
+	if tree, ok := workspaceEmptyTree(ctx, root); ok {
+		return tree
+	}
+	return "HEAD"
 }
 
 // buildSectionSummaries turns a diff's name-status/numstat maps into sorted
@@ -2032,24 +2182,32 @@ func gitCommitLog(ctx context.Context, root, base string) ([]CommitSummary, bool
 	return commits, truncated, nil
 }
 
-// gitCommitLogChanges lists up to maxCommits commits in revRange, newest
-// first, with each commit's name-status changes and numstat counts. Both are
-// collected in two Git passes, rather than spawning Git once or twice for every
-// commit, and each pass keeps at most maxBytes of output. A commit either
-// fits whole in both passes or is left out, never listed with part of its
-// files. truncated reports that older commits were left out.
+// gitCommitLogChanges is gitCommitLogChangesArgs for one revision range.
 func gitCommitLogChanges(ctx context.Context, root, revRange string, maxCommits, maxBytes int) ([]CommitSummary, map[string]commitChangeSet, map[string]map[string][2]int, bool, error) {
+	return gitCommitLogChangesArgs(ctx, root, []string{revRange}, maxCommits, maxBytes)
+}
+
+// gitCommitLogChangesArgs lists up to maxCommits commits selected by revArgs
+// (a range, or e.g. --first-parent and a tip), newest first, with each
+// commit's name-status changes and numstat counts. Both are collected in two
+// Git passes, rather than spawning Git once or twice for every commit, and
+// each pass keeps at most maxBytes of output. A commit either fits whole in
+// both passes or is left out, never listed with part of its files. truncated
+// reports that older commits were left out.
+func gitCommitLogChangesArgs(ctx context.Context, root string, revArgs []string, maxCommits, maxBytes int) ([]CommitSummary, map[string]commitChangeSet, map[string]map[string][2]int, bool, error) {
 	// Reading one commit past the cap tells a full list from a truncated one.
 	maxCount := "--max-count=" + strconv.Itoa(maxCommits+1)
+	statusArgs := append([]string{"log", maxCount, "--encoding=UTF-8", "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z"}, revArgs...)
+	numstatArgs := append([]string{"log", maxCount, "--format=%x1e%H", "--numstat", "--find-renames", "-z"}, revArgs...)
 	var statusOutput, numstatOutput string
 	var statusCapped, numstatCapped bool
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() (err error) {
-		statusOutput, statusCapped, err = gitWorkspaceOutputCapped(gctx, root, maxBytes, "log", maxCount, "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z", revRange)
+		statusOutput, statusCapped, err = gitWorkspaceOutputCapped(gctx, root, maxBytes, statusArgs...)
 		return err
 	})
 	g.Go(func() (err error) {
-		numstatOutput, numstatCapped, err = gitWorkspaceOutputCapped(gctx, root, maxBytes, "log", maxCount, "--format=%x1e%H", "--numstat", "--find-renames", "-z", revRange)
+		numstatOutput, numstatCapped, err = gitWorkspaceOutputCapped(gctx, root, maxBytes, numstatArgs...)
 		return err
 	})
 	if err := g.Wait(); err != nil {
@@ -2221,7 +2379,7 @@ func workspaceDiffStats(ctx context.Context, root string, revArgs ...string) (ma
 	for index < len(parts) && strings.HasPrefix(parts[index], ":") {
 		fields := strings.Fields(parts[index])
 		if len(fields) != 5 || index+1 >= len(parts) {
-			return nil, nil, nil, fmt.Errorf("invalid Git raw diff record")
+			return nil, nil, nil, errors.Errorf("invalid Git raw diff record")
 		}
 		code := fields[4]
 		oldPath := filepath.ToSlash(parts[index+1])
@@ -2230,7 +2388,7 @@ func workspaceDiffStats(ctx context.Context, root string, revArgs ...string) (ma
 		status := classifyNameStatus(code)
 		if status == WorkspaceFileRenamed {
 			if index >= len(parts) {
-				return nil, nil, nil, fmt.Errorf("invalid Git rename record")
+				return nil, nil, nil, errors.Errorf("invalid Git rename record")
 			}
 			newPath = filepath.ToSlash(parts[index])
 			index++
@@ -2410,10 +2568,13 @@ func workspaceFileDiff(ctx context.Context, root, base, rel string, status Works
 	}
 	// staged mirrors the `--cached` diff sections.Staged is built from (index
 	// vs HEAD); unstaged mirrors the bare diff sections.Unstaged is built from
-	// (worktree vs index). Anything else falls back to base..worktree, the
-	// combined change shown before per-section diffs existed.
+	// (worktree vs index); uncommitted mirrors sections.Uncommitted (worktree
+	// vs HEAD). Anything else falls back to base..worktree, the combined
+	// change shown before per-section diffs existed.
 	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3"}
 	switch section {
+	case WorkspaceFileSectionUncommitted:
+		args = append(args, headRevOrEmptyTree(ctx, root))
 	case WorkspaceFileSectionStaged:
 		args = append(args, "--cached")
 	case WorkspaceFileSectionUnstaged:
@@ -2507,11 +2668,13 @@ func cleanWorkspaceRelativePath(raw string) (string, error) {
 	if runtime.GOOS == "windows" {
 		normalized = strings.ReplaceAll(raw, "\\", "/")
 	}
+	// Spaces at either end are part of a real name (`notes.txt ` is not
+	// `notes.txt`), so they are only checked, never trimmed.
 	trimmed := strings.TrimSpace(normalized)
 	if trimmed == "" || path.IsAbs(trimmed) || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
 		return "", apierr.Invalid("INVALID_WORKSPACE_PATH", "workspace path must be relative", nil)
 	}
-	clean := path.Clean(trimmed)
+	clean := path.Clean(normalized)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", apierr.Invalid("INVALID_WORKSPACE_PATH", "path escapes session workspace", nil)
 	}
@@ -2600,11 +2763,25 @@ func truncateUTF8(in string, limit int) (string, bool) {
 	return in[:end], true
 }
 
-func gitWorkspaceOutput(ctx context.Context, root string, args ...string) (string, error) {
+// workspaceGitCommand builds the non-interactive, hook-free Git command every
+// workspace read runs, before any output handling.
+func workspaceGitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
 	globalArgs := make([]string, 0, 10+len(args))
 	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "diff.external=", "-c", "core.fsmonitor=false", "-C", root)
 	cmd := aoprocess.CommandContext(ctx, "git", append(globalArgs, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	return cmd
+}
+
+func gitWorkspaceOutput(ctx context.Context, root string, args ...string) (string, error) {
+	return gitWorkspaceOutputEnv(ctx, root, nil, args...)
+}
+
+// gitWorkspaceOutputEnv is gitWorkspaceOutput with extra environment entries,
+// such as a scratch GIT_INDEX_FILE.
+func gitWorkspaceOutputEnv(ctx context.Context, root string, env []string, args ...string) (string, error) {
+	cmd := workspaceGitCommand(ctx, root, args...)
+	cmd.Env = append(cmd.Env, env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -2621,10 +2798,11 @@ func gitWorkspaceOutput(ctx context.Context, root string, args ...string) (strin
 		// on. Detect that single condition so the session read surface maps to
 		// a clean 404 (PROJECT_FOLDER_MISSING) instead of a raw 500.
 		if workspaceRepoUnavailable(root) {
-			return "", fmt.Errorf("git -C %s %s: %w", root, strings.Join(args, " "), ports.ErrWorkspaceRepoUnavailable)
+			return "", errors.Errorf("git -C %s %s: %w", root, strings.Join(args, " "), ports.ErrWorkspaceRepoUnavailable)
 		}
-		return "", classifyWorkspaceGitError(ctx, err, detail)
+		return "", classifyWorkspaceGitError(ctx, root, strings.Join(args, "\x00"), err, detail)
 	}
+	noteWorkspaceGitReadOK(root, strings.Join(args, "\x00"))
 	return string(out), nil
 }
 
@@ -2652,20 +2830,18 @@ func (w *cappedWorkspaceOutput) Write(p []byte) (int, error) {
 // gitWorkspaceOutputCapped drains all output while retaining only a bounded
 // prefix, preventing large diffs from becoming an unbounded in-memory buffer.
 func gitWorkspaceOutputCapped(ctx context.Context, root string, limit int, args ...string) (string, bool, error) {
-	globalArgs := make([]string, 0, 10+len(args))
-	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "diff.external=", "-c", "core.fsmonitor=false", "-C", root)
-	cmd := aoprocess.CommandContext(ctx, "git", append(globalArgs, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	cmd := workspaceGitCommand(ctx, root, args...)
 	stdout := &cappedWorkspaceOutput{limit: limit}
 	stderr := &cappedWorkspaceOutput{limit: 64 * 1024}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
 		if workspaceRepoUnavailable(root) {
-			return "", false, fmt.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
+			return "", false, errors.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
 		}
-		return "", false, classifyWorkspaceGitError(ctx, err, strings.TrimSpace(stderr.buffer.String()))
+		return "", false, classifyWorkspaceGitError(ctx, root, strings.Join(args, "\x00"), err, strings.TrimSpace(stderr.buffer.String()))
 	}
+	noteWorkspaceGitReadOK(root, strings.Join(args, "\x00"))
 	return stdout.buffer.String(), stdout.truncated, nil
 }
 
@@ -2674,7 +2850,7 @@ func gitWorkspaceOutputCapped(ctx context.Context, root string, limit int, args 
 // envelope rendered as an indistinguishable INTERNAL_ERROR. Context deadlines
 // remain discoverable by the envelope's transient mapper, while lock/contention
 // failures are explicitly retryable.
-func classifyWorkspaceGitError(ctx context.Context, err error, detail string) error {
+func classifyWorkspaceGitError(ctx context.Context, root, operation string, err error, detail string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -2693,7 +2869,40 @@ func classifyWorkspaceGitError(ctx context.Context, err error, detail string) er
 	if errors.Is(err, context.DeadlineExceeded) {
 		return context.DeadlineExceeded
 	}
-	return apierr.Internal("WORKSPACE_GIT_READ_FAILED", "Unable to read workspace Git state")
+	failed := apierr.Internal("WORKSPACE_GIT_READ_FAILED", "Unable to read workspace Git state")
+	if repeatedWorkspaceGitFailure(root, operation, err, detail) {
+		return sentryobs.Repeat(failed)
+	}
+	return failed
+}
+
+// workspaceGitFailures holds each workspace root and operation's last reported
+// failure state. The desktop polls these reads, so a repository stuck in one
+// broken state answered every poll with a 500 and one Sentry event
+// (AO-DAEMON-9: 13k events from 14 installs). A root reports once per state
+// change; only a successful read of the same operation re-arms it. Separate
+// operations and workspaces cannot re-arm each other.
+type workspaceGitFailureKey struct{ root, operation string }
+
+var workspaceGitFailures sync.Map
+
+// repeatedWorkspaceGitFailure records root's failure state and reports
+// whether it is the one already reported. The state stays in memory.
+func repeatedWorkspaceGitFailure(root, operation string, err error, detail string) bool {
+	code := -1
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code = exitErr.ExitCode()
+	}
+	firstLine, _, _ := strings.Cut(detail, "\n")
+	state := strconv.Itoa(code) + "|" + firstLine
+	previous, loaded := workspaceGitFailures.Swap(workspaceGitFailureKey{root, operation}, state)
+	return loaded && previous == state
+}
+
+// noteWorkspaceGitReadOK re-arms reporting for root after a read succeeds.
+func noteWorkspaceGitReadOK(root, operation string) {
+	workspaceGitFailures.Delete(workspaceGitFailureKey{root, operation})
 }
 
 // workspaceRepoUnavailable reports whether a worktree root can no longer reach
@@ -2716,10 +2925,28 @@ func workspaceRepoUnavailable(root string) bool {
 			gitdir = filepath.Join(root, gitdir)
 		}
 		info, err := os.Stat(gitdir)
-		return err != nil || !info.IsDir()
+		if err != nil || !info.IsDir() {
+			return os.IsNotExist(err)
+		}
+		// A linked worktree's per-worktree gitdir can survive after the common
+		// repository disappears. Git follows commondir and fails every read.
+		// Resolve it relative to gitdir, including on Windows drive paths.
+		commonFile, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
+		if err != nil {
+			return false
+		}
+		commonDir := strings.TrimSpace(string(commonFile))
+		if commonDir == "" {
+			return false
+		}
+		if !filepath.IsAbs(commonDir) {
+			commonDir = filepath.Join(gitdir, commonDir)
+		}
+		_, err = os.Stat(commonDir)
+		return os.IsNotExist(err)
 	}
 	info, err := os.Stat(gitPath)
-	return err != nil || !info.IsDir()
+	return os.IsNotExist(err) || err == nil && !info.IsDir()
 }
 
 // parseGitDirFile extracts the path from a git worktree `.git` file's

@@ -1,40 +1,66 @@
+/* The desktop app's default dark palette (Orchestrate), copied from
+   frontend/src/styles/tokens.css so the docs read as part of the app. When
+   the app's palette changes, copy the new values here. */
 :root {
-  --background: oklch(0.153 0.006 107.1);
-  --foreground: oklch(0.988 0.003 106.5);
-  --card: oklch(0.228 0.013 107.4);
-  --card-foreground: oklch(0.988 0.003 106.5);
-  --popover: oklch(0.228 0.013 107.4);
-  --popover-foreground: oklch(0.988 0.003 106.5);
-  --primary: oklch(0.93 0.007 106.5);
-  --primary-foreground: oklch(0.228 0.013 107.4);
-  --secondary: oklch(0.286 0.016 107.4);
-  --secondary-foreground: oklch(0.988 0.003 106.5);
-  --muted: oklch(0.286 0.016 107.4);
-  --muted-foreground: oklch(0.737 0.021 106.9);
-  --accent: oklch(0.286 0.016 107.4);
-  --accent-foreground: oklch(0.988 0.003 106.5);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.971 0.013 17.38);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.58 0.031 107.3);
-  --chart-1: oklch(0.88 0.011 106.6);
-  --chart-2: oklch(0.58 0.031 107.3);
-  --chart-3: oklch(0.466 0.025 107.3);
-  --chart-4: oklch(0.394 0.023 107.4);
-  --chart-5: oklch(0.286 0.016 107.4);
-  --sidebar: oklch(0.228 0.013 107.4);
+  color-scheme: dark;
+
+  --background: oklch(0.222 0.002 75);
+  --foreground: oklch(0.970 0.002 85);
+  --card: oklch(0.260 0.002 75);
+  --card-foreground: oklch(0.970 0.002 85);
+  --popover: oklch(0.308 0.002 75);
+  --popover-foreground: oklch(0.970 0.002 85);
+  --primary: oklch(0.905 0.002 85);
+  --primary-foreground: oklch(0.222 0.002 75);
+  --secondary: oklch(0.303 0.002 75);
+  --secondary-foreground: oklch(0.970 0.002 85);
+  --muted: oklch(0.303 0.002 75);
+  --muted-foreground: oklch(0.730 0.003 80);
+  --accent: oklch(0.303 0.002 75);
+  --accent-foreground: oklch(0.970 0.002 85);
+  --destructive: #fb4934;
+  --destructive-foreground: #ffffff;
+  --border: oklch(1 0 0 / 7%);
+  --input: oklch(1 0 0 / 4%);
+  --ring: oklch(0.620 0.002 75);
+  --chart-1: oklch(0.84 0 0);
+  --chart-2: oklch(0.6 0 0);
+  --chart-3: oklch(0.48 0 0);
+  --chart-4: oklch(0.4 0 0);
+  --chart-5: oklch(0.29 0 0);
+  --sidebar: oklch(0.192 0.002 75);
   --sidebar-background: var(--sidebar);
-  --sidebar-foreground: oklch(0.988 0.003 106.5);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.988 0.003 106.5);
-  --sidebar-accent: oklch(0.286 0.016 107.4);
-  --sidebar-accent-foreground: oklch(0.988 0.003 106.5);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.58 0.031 107.3);
-  --brand: #d25611;
-  --brand-light: #e8804a;
-  --brand-dark: #9e400a;
+  --sidebar-foreground: oklch(0.970 0.002 85);
+  --sidebar-primary: oklch(0.905 0.002 85);
+  --sidebar-primary-foreground: oklch(0.222 0.002 75);
+  --sidebar-accent: oklch(0.303 0.002 75);
+  --sidebar-accent-foreground: oklch(0.970 0.002 85);
+  --sidebar-border: var(--border);
+  --sidebar-ring: oklch(0.62 0 0);
+
+  /* Brand blue and its text shade, and the status colors. */
+  --color-brand-logo: #338ad3;
+  --color-brand-logo-text: #66a4de;
+  --color-text-markdown-link: var(--color-brand-logo-text);
+  --color-text-markdown-link-hover: #88b8e5;
+  --color-status-working: #60a5fa;
+  --color-status-in-review: #f59e0b;
+  --color-status-ready: #4ade80;
+
+  /* Interactive overlays. */
+  --color-interactive-hover: color-mix(in oklch, var(--foreground) 4%, transparent);
+  --color-interactive-active: color-mix(in oklch, var(--foreground) 7%, transparent);
+
+  /* Corners and control heights (Interface v2 on macOS). */
+  --radius: 0.625rem;
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-control: 10px;
+  --radius-overlay-row: var(--radius-md);
+  --radius-overlay: calc(var(--radius-overlay-row) + 5px);
+  --radius-dialog: 14px;
+  --size-control-md: 28px;
+  --size-control-form: 32px;
+  --shadow-popover: 0 4px 12px -4px oklch(0 0 0 / 14%);
 }
 
 @theme {
@@ -44,9 +70,6 @@
 }
 
 @theme inline {
-  --color-brand: var(--brand);
-  --color-brand-light: var(--brand-light);
-  --color-brand-dark: var(--brand-dark);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

@@ -2,10 +2,11 @@ package terminal
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -51,20 +52,33 @@ type attachment struct {
 	onOpen func()
 	onData func(data []byte)
 	onExit func()
+	// lockInput takes the terminal's write fence (see Manager.lockInputFence);
+	// nil means unfenced.
+	lockInput func() (unlock func())
+	// onInputReplay observes bytes replayed into the PTY while lockInput is held.
+	onInputReplay func([]byte)
+	// onReplayEnd fires, in order with onData, where the attach replay ends.
+	onReplayEnd func()
 
 	maxReattach int
 	resetGrace  time.Duration
 
-	mu           sync.Mutex
-	pty          ports.Stream
-	cancel       context.CancelFunc
-	rows         uint16 // last size the client asked for; re-applied on every attach
-	cols         uint16
-	closed       bool
-	exited       bool
-	opened       bool
-	inputReady   bool
-	pendingInput []pendingInput
+	mu             sync.Mutex
+	pty            ports.Stream
+	cancel         context.CancelFunc
+	rows           uint16 // last size the client asked for; re-applied on every attach
+	cols           uint16
+	closed         bool
+	exited         bool
+	opened         bool
+	replayBoundary bool // the current Stream reports where its replay ends
+	inputReady     bool
+	pendingInput   []pendingInput
+
+	// inputForgotten (guarded by mu) means ForgetTerminalInput dropped this
+	// terminal's input timestamp after its runtime was destroyed: the view
+	// takes no more input and exits instead of re-attaching.
+	inputForgotten bool
 }
 
 type pendingInput struct {
@@ -106,6 +120,13 @@ func (a *attachment) run(ctx context.Context) {
 	failures := 0
 	for {
 		if a.shouldStop(ctx) {
+			return
+		}
+		// The runtime this view was opened on was destroyed. Re-attaching could
+		// reach a new runtime under the same id with input still refused, so
+		// exit and let the client open a fresh view.
+		if a.isInputForgotten() {
+			a.markExited()
 			return
 		}
 
@@ -191,20 +212,42 @@ func (a *attachment) run(ctx context.Context) {
 	}
 }
 
+// replayBoundaryReader is an optional Stream capability (conpty has it, tmux does not).
+type replayBoundaryReader interface {
+	ReadReplayBoundary(p []byte) (n int, replayEnd bool, err error)
+}
+
 // copyOut pumps PTY output to the sink until the PTY closes or errors.
 func (a *attachment) copyOut(p ports.Stream) error {
 	buf := make([]byte, 32*1024)
+	boundary, hasBoundary := p.(replayBoundaryReader)
 	for {
-		n, err := p.Read(buf)
+		var n int
+		var replayEnd bool
+		var err error
+		if hasBoundary {
+			n, replayEnd, err = boundary.ReadReplayBoundary(buf)
+		} else {
+			n, err = p.Read(buf)
+		}
 		if n > 0 {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
 			a.onData(chunk)
 		}
+		if replayEnd && a.onReplayEnd != nil {
+			a.onReplayEnd()
+		}
 		if err != nil {
 			return err
 		}
 	}
+}
+
+func (a *attachment) reportsReplayBoundary() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.replayBoundary
 }
 
 // backoff sleeps between attach attempts; false means ctx was cancelled.
@@ -228,6 +271,10 @@ func reattachBackoff(failures int) time.Duration {
 	return d
 }
 
+// errInputRefused means writeLeased dropped the bytes without writing or
+// buffering them: the view is closed, exited, or its input was forgotten.
+var errInputRefused = errors.New("terminal: attachment closed")
+
 // writeLeased takes ownership of release and calls it only after the bytes
 // reach the PTY or are conclusively discarded. In particular, input buffered
 // during attach keeps its session-input lease until setPTY flushes it, so an
@@ -240,10 +287,10 @@ func (a *attachment) writeLeased(p []byte, release func()) error {
 	chunk := append([]byte(nil), p...)
 
 	a.mu.Lock()
-	if a.closed || a.exited {
+	if a.closed || a.exited || a.inputForgotten {
 		a.mu.Unlock()
 		releaseInput(release)
-		return errors.New("terminal: attachment closed")
+		return errInputRefused
 	}
 	pty := a.pty
 	if pty == nil || !a.inputReady {
@@ -292,6 +339,7 @@ func (a *attachment) setPTY(p ports.Stream) bool {
 		return false
 	}
 	a.pty = p
+	_, a.replayBoundary = p.(replayBoundaryReader)
 	a.inputReady = false
 	rows, cols := a.rows, a.cols
 	shouldOpen := !a.opened
@@ -309,25 +357,42 @@ func (a *attachment) setPTY(p ports.Stream) bool {
 
 	for {
 		a.mu.Lock()
-		pending := append([]pendingInput(nil), a.pendingInput...)
-		a.pendingInput = nil
-		if len(pending) == 0 {
+		if len(a.pendingInput) == 0 {
 			a.inputReady = true
 			a.mu.Unlock()
 			return true
 		}
 		a.mu.Unlock()
-
-		for i, input := range pending {
-			_, err := p.Write(input.data)
-			releaseInput(input.release)
-			if err != nil {
-				releasePendingInput(pending[i+1:])
-				a.fail("flush pending input: " + err.Error())
-				return false
-			}
+		if err := a.flushPendingInput(p); err != nil {
+			a.fail("flush pending input: " + err.Error())
+			return false
 		}
 	}
+}
+
+// flushPendingInput writes the input buffered while no PTY was ready. It holds
+// the terminal's write fence like a live keystroke, so a held HoldInput keeps
+// buffered input off the pane too (#5711).
+func (a *attachment) flushPendingInput(p ports.Stream) error {
+	if a.lockInput != nil {
+		defer a.lockInput()()
+	}
+	a.mu.Lock()
+	pending := a.pendingInput
+	a.pendingInput = nil
+	a.mu.Unlock()
+	for i, input := range pending {
+		n, err := p.Write(input.data)
+		if n > 0 && a.onInputReplay != nil {
+			a.onInputReplay(input.data)
+		}
+		releaseInput(input.release)
+		if err != nil {
+			releasePendingInput(pending[i+1:])
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *attachment) clearPTY(p ports.Stream) {
@@ -386,6 +451,25 @@ func (a *attachment) isClosed() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.closed
+}
+
+// forgetInput stops the view taking input for a destroyed runtime: input
+// buffered for a pending attach is dropped (its leases released), later writes
+// are refused, and the attach loop exits instead of re-attaching. The caller
+// holds the terminal's write fence, so no write or replay is in flight.
+func (a *attachment) forgetInput() {
+	a.mu.Lock()
+	a.inputForgotten = true
+	pending := a.pendingInput
+	a.pendingInput = nil
+	a.mu.Unlock()
+	releasePendingInput(pending)
+}
+
+func (a *attachment) isInputForgotten() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.inputForgotten
 }
 
 func (a *attachment) shouldStop(ctx context.Context) bool {

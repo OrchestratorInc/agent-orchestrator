@@ -691,4 +691,185 @@ func TestProjectsAPI_SetPermissions(t *testing.T) {
 	}
 	body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/missing/permissions", `{"permissions":"auto"}`)
 	assertErrorCode(t, body, status, http.StatusNotFound, "PROJECT_NOT_FOUND")
+	body, status, _ = doRequest(t, srv, "DELETE", "/api/v1/projects/remember/permissions", "")
+	if status != http.StatusOK || strings.Contains(string(body), `"permissions":"auto"`) {
+		t.Fatalf("forget %d %s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, "DELETE", "/api/v1/projects/missing/permissions", "")
+	assertErrorCode(t, body, status, http.StatusNotFound, "PROJECT_NOT_FOUND")
+}
+
+func TestProjectsAPI_SetInstructions(t *testing.T) {
+	srv := newTestServer(t)
+	repo := gitRepo(t, "instructions")
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/projects", `{"path":`+quote(repo)+`,"projectId":"instructions"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create %d %s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, "PUT", "/api/v1/projects/instructions/config", `{"config":{"env":{"KEEP":"1"},"agentRules":"old worker","orchestratorRules":"old orch"}}`)
+	if status != http.StatusOK {
+		t.Fatalf("seed config %d %s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/instructions/instructions", `{"agentRules":"new worker"}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"agentRules":"new worker"`) || !strings.Contains(string(body), `"orchestratorRules":"old orch"`) || !strings.Contains(string(body), `"KEEP":"1"`) {
+		t.Fatalf("patch worker %d %s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/instructions/instructions", `{"orchestratorRules":""}`)
+	if status != http.StatusOK || strings.Contains(string(body), `"orchestratorRules"`) || !strings.Contains(string(body), `"agentRules":"new worker"`) || !strings.Contains(string(body), `"KEEP":"1"`) {
+		t.Fatalf("clear orch %d %s", status, body)
+	}
+	for _, tc := range []struct{ body, code string }{
+		{`{}`, "INVALID_PROJECT_INSTRUCTIONS"},
+		{`{"agentRules":"ok","extra":true}`, "INVALID_JSON"},
+		{`{`, "INVALID_JSON"},
+	} {
+		body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/instructions/instructions", tc.body)
+		assertErrorCode(t, body, status, http.StatusBadRequest, tc.code)
+	}
+	body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/missing/instructions", `{"agentRules":"x"}`)
+	assertErrorCode(t, body, status, http.StatusNotFound, "PROJECT_NOT_FOUND")
+}
+
+// Projects made or changed by Orchestrator V2 read through the V1 API as the
+// workspaces V1 already shows: a project created with repos, a single-repo
+// project that gained a repo, and a V1 workspace with an added repo.
+func TestProjectsAPI_V2ProjectsReadAsV1Workspaces(t *testing.T) {
+	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
+	for _, kv := range [][2]string{{"GIT_AUTHOR_NAME", "AO Test"}, {"GIT_AUTHOR_EMAIL", "ao@example.com"}, {"GIT_COMMITTER_NAME", "AO Test"}, {"GIT_COMMITTER_EMAIL", "ao@example.com"}} {
+		t.Setenv(kv[0], kv[1])
+	}
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	dataDir := t.TempDir()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+		Projects: projectsvc.NewWithDeps(projectsvc.Deps{Store: store, DataDir: dataDir}),
+	}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	withOrigin := func(name string) string {
+		dir := gitRepo(t, name)
+		if out, err := exec.Command("git", "-C", dir, "remote", "add", "origin", "https://example.com/"+name+".git").CombinedOutput(); err != nil {
+			t.Fatalf("git remote add: %v\n%s", err, out)
+		}
+		return dir
+	}
+	post := func(path, body string, want int) []byte {
+		t.Helper()
+		out, status, _ := doRequest(t, srv, "POST", path, body)
+		if status != want {
+			t.Fatalf("POST %s = %d, want %d; body=%s", path, status, want, out)
+		}
+		return out
+	}
+
+	post("/api/v1/projects", `{"name":"Docs","repos":[{"path":`+quote(withOrigin("docs"))+`},{"path":`+quote(withOrigin("site"))+`}]}`, http.StatusCreated)
+	post("/api/v1/projects", `{"path":`+quote(withOrigin("ao"))+`,"projectId":"ao"}`, http.StatusCreated)
+	post("/api/v1/projects/ao/repos", `{"path":`+quote(withOrigin("landing"))+`}`, http.StatusCreated)
+	parent := filepath.Join(t.TempDir(), "web")
+	api := filepath.Join(parent, "api")
+	if err := os.MkdirAll(api, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-b", "main", api}, {"-C", api, "commit", "--allow-empty", "-m", "initial"}, {"-C", api, "remote", "add", "origin", "https://example.com/api.git"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	post("/api/v1/projects", `{"path":`+quote(parent)+`,"projectId":"web","asWorkspace":true}`, http.StatusCreated)
+	post("/api/v1/projects/web/repos", `{"path":`+quote(withOrigin("ui"))+`}`, http.StatusCreated)
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/projects", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET projects = %d; body=%s", status, body)
+	}
+	var list struct {
+		Projects []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+			Path string `json:"path"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Projects) != 3 {
+		t.Fatalf("projects = %+v, want docs, ao and web", list.Projects)
+	}
+	for _, p := range list.Projects {
+		if p.Kind != "workspace" {
+			t.Fatalf("project %s kind = %q, want workspace", p.ID, p.Kind)
+		}
+	}
+
+	wantRepos := map[string][]string{"docs": {"docs", "site"}, "ao": {"ao", "landing"}, "web": {"api", "ui"}}
+	for id, names := range wantRepos {
+		body, status, _ := doRequest(t, srv, "GET", "/api/v1/projects/"+id, "")
+		if status != http.StatusOK {
+			t.Fatalf("GET project %s = %d; body=%s", id, status, body)
+		}
+		var got struct {
+			Status  string `json:"status"`
+			Project struct {
+				Kind           string `json:"kind"`
+				Path           string `json:"path"`
+				WorkspaceRepos []struct {
+					Name         string `json:"name"`
+					RelativePath string `json:"relativePath"`
+				} `json:"workspaceRepos"`
+			} `json:"project"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "ok" || got.Project.Kind != "workspace" || len(got.Project.WorkspaceRepos) != len(names) {
+			t.Fatalf("project %s = %s", id, body)
+		}
+		for i, name := range names {
+			if repo := got.Project.WorkspaceRepos[i]; repo.Name != name || repo.RelativePath != name {
+				t.Fatalf("project %s repo %d = %+v, want %s at %s", id, i, repo, name, name)
+			}
+		}
+		if id == "web" && got.Project.Path != parent {
+			t.Fatalf("web path = %q, want its own root %q kept", got.Project.Path, parent)
+		}
+		if id != "web" && !strings.HasPrefix(got.Project.Path, filepath.Join(dataDir, "projects")) {
+			t.Fatalf("project %s path = %q, want an owned root under %s", id, got.Project.Path, dataDir)
+		}
+	}
+}
+
+type updateRepoManager struct {
+	projectsvc.Manager
+	calls []projectsvc.UpdateRepoInput
+}
+
+func (m *updateRepoManager) UpdateRepo(_ context.Context, _ domain.ProjectID, _ string, in projectsvc.UpdateRepoInput) (projectsvc.Project, error) {
+	m.calls = append(m.calls, in)
+	return projectsvc.Project{ID: "ao"}, nil
+}
+
+// setup replaces the stored setup, so leaving it out must not clear a saved
+// command; {"setup":{}} stays an explicit reset.
+func TestProjectsAPI_UpdateRepoRequiresSetup(t *testing.T) {
+	mgr := &updateRepoManager{}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Projects: mgr}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	for _, body := range []string{`{}`, `{"setup":null}`} {
+		got, status, _ := doRequest(t, srv, "PATCH", "/api/v1/projects/ao/repos/web", body)
+		assertErrorCode(t, got, status, http.StatusBadRequest, "REPO_SETUP_REQUIRED")
+	}
+	if len(mgr.calls) != 0 {
+		t.Fatalf("UpdateRepo ran %d times for a body without setup", len(mgr.calls))
+	}
+	if _, status, _ := doRequest(t, srv, "PATCH", "/api/v1/projects/ao/repos/web", `{"setup":{}}`); status != http.StatusOK {
+		t.Fatalf("PATCH with empty setup = %d, want 200", status)
+	}
+	if len(mgr.calls) != 1 || !mgr.calls[0].Setup.IsZero() {
+		t.Fatalf("calls = %+v, want one reset", mgr.calls)
+	}
 }

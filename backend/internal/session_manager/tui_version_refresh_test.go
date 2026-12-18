@@ -27,7 +27,7 @@ func (g *viewerGate) TerminalOnScreen(string) bool               { return g.onSc
 
 func TestTerminalRestartWaitsForEveryBlocker(t *testing.T) {
 	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	mgr, _, _ := newChatManager(&recordingLauncher{})
+	mgr, _, _ := newChatManager(t, &recordingLauncher{})
 	mgr.clock = func() time.Time { return now }
 	mgr.agents = singleAgent{agent: claudecode.New()}
 	gate := &viewerGate{}
@@ -81,7 +81,7 @@ func (r *styledScreenRuntime) GetStyledOutput(context.Context, ports.RuntimeHand
 // report, and no new idle report follows. The rendered screen decides then.
 func TestTerminalRestartAfterInputThatChangedNothing(t *testing.T) {
 	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	mgr, _, rt := newChatManager(&recordingLauncher{})
+	mgr, _, rt := newChatManager(t, &recordingLauncher{})
 	mgr.clock = func() time.Time { return now }
 	mgr.agents = singleAgent{agent: transitionSurfaceAgent{}}
 	screen := &styledScreenRuntime{fakeRuntime: rt}
@@ -124,7 +124,7 @@ func TestTerminalRefreshCapabilities(t *testing.T) {
 		domain.HarnessCursor: cursor.New(), domain.HarnessGemini: gemini.New(),
 	} {
 		t.Run(string(harness), func(t *testing.T) {
-			mgr, _, _ := newChatManager(&recordingLauncher{})
+			mgr, _, _ := newChatManager(t, &recordingLauncher{})
 			mgr.agents = singleAgent{agent: agent}
 			mgr.SetTerminalInputGate(&viewerGate{})
 			rec := domain.SessionRecord{Harness: harness, Kind: domain.KindWorker,
@@ -165,7 +165,7 @@ func TestVersionRefreshDoesNotCommitFailedStartup(t *testing.T) {
 	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}, fencedResult: ports.FencedProbeResult{Liveness: ports.FencedDead}}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	mgr, store, _ := newExitedResumeManager(t, rt, agent)
-	mgr.switchTargetStartWait = time.Millisecond
+	mgr.launchStartWait = time.Millisecond
 	rec := store.sessions["mer-1"]
 	rec.StaleBinary = &domain.SessionStaleBinary{Version: "new", Since: time.Now()}
 	store.sessions[rec.ID] = rec
@@ -224,7 +224,7 @@ func TestRefreshStaleTerminalWithoutChatHandoff(t *testing.T) {
 			rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}}
 			agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
 			mgr, st, _ := newExitedResumeManager(t, rt, agent)
-			mgr.switchTargetStartWait = time.Millisecond
+			mgr.launchStartWait = time.Millisecond
 			store := &refreshTestStore{fakeStore: st}
 			mgr.store = store
 			rec := st.sessions["mer-1"]
@@ -334,7 +334,7 @@ func TestFailedTerminalChildStartupCanRetryWithoutOldExitCallback(t *testing.T) 
 	store := &refreshTestStore{fakeStore: st}
 	mgr.store = store
 	mgr.SetTerminalInputGate(&refreshInputGate{})
-	mgr.switchTargetStartWait = time.Millisecond
+	mgr.launchStartWait = time.Millisecond
 	rec := st.sessions["mer-1"]
 	rec.Harness = domain.HarnessPi
 	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now().Add(-time.Hour)}
@@ -396,7 +396,7 @@ func TestTerminalRefreshSupportMatrix(t *testing.T) {
 	for _, harness := range domain.AllHarnesses {
 		supported[string(harness)] = true
 	}
-	for _, name := range []string{"aider", "continue", "deepseek-harness", "memcode", "unreal-agent"} {
+	for _, name := range []string{"aider", "continue", "deepseek-harness", "docker-agent", "minimax-code", "memcode", "unreal-agent", "hermes", "stakpak", "open-interpreter", "tau", "mastra-code"} {
 		supported[name] = false
 	}
 	for _, adapter := range agentregistry.Constructors() {

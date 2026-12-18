@@ -2,7 +2,7 @@
 	"expo": {
 		"name": "Orchestrator",
 		"slug": "ao-mobile",
-		"version": "2.1.0",
+		"version": "2.6.0",
 		"runtimeVersion": {
 			"policy": "fingerprint"
 		},
@@ -37,6 +37,12 @@
 						"NSPrivacyCollectedDataTypeLinked": false,
 						"NSPrivacyCollectedDataTypeTracking": false,
 						"NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]
+					},
+					{
+						"NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
+						"NSPrivacyCollectedDataTypeLinked": true,
+						"NSPrivacyCollectedDataTypeTracking": false,
+						"NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]
 					}
 				]
 			},
@@ -57,7 +63,7 @@
 				"foregroundImage": "./assets/android-icon-foreground.png",
 				"monochromeImage": "./assets/android-icon-monochrome.png"
 			},
-			"predictiveBackGestureEnabled": true,
+			"predictiveBackGestureEnabled": false,
 			"permissions": ["android.permission.CAMERA"],
 			"softwareKeyboardLayoutMode": "resize"
 		},
@@ -67,7 +73,33 @@
 		},
 		"plugins": [
 			"expo-router",
+			"@sentry/react-native/expo",
 			"./plugins/withCircleDashedCheck",
+			"./plugins/withHarnessMenuIcons",
+			"./plugins/withAndroidDialogTheme",
+			"./plugins/withAndroidKeepNewIntent",
+			"./plugins/withAndroidHttp2Ping",
+			"./plugins/withIosSoftScrollEdge",
+			[
+				"./plugins/withShareIntoTask",
+				{
+					"ios": {
+						"enabled": true,
+						"activationRule": {
+							"supportsText": true,
+							"supportsWebUrlWithMaxCount": 1,
+							"supportsImageWithMaxCount": 8,
+							"supportsMovieWithMaxCount": 8,
+							"supportsFileWithMaxCount": 8
+						}
+					},
+					"android": {
+						"enabled": true,
+						"singleShareMimeTypes": ["*/*"],
+						"multipleShareMimeTypes": ["*/*"]
+					}
+				}
+			],
 			[
 				"expo-navigation-bar",
 				{
@@ -78,7 +110,8 @@
 				"expo-build-properties",
 				{
 					"android": {
-						"usesCleartextTraffic": true
+						"usesCleartextTraffic": true,
+						"enableMinifyInReleaseBuilds": false
 					}
 				}
 			],
@@ -106,12 +139,26 @@
 			[
 				"expo-notifications",
 				{
+					"icon": "./assets/notification-icon.png",
 					"color": "#4d8dff"
 				}
 			],
+			"expo-image",
+			"expo-sqlite",
 			"expo-secure-store",
 			"expo-status-bar",
-			"expo-font",
+			[
+				"expo-font",
+				{
+					"fonts": [
+						"./assets/fonts/dm-sans/DMSans_400Regular.ttf",
+						"./assets/fonts/dm-sans/DMSans_500Medium.ttf",
+						"./assets/fonts/dm-sans/DMSans_600SemiBold.ttf",
+						"./assets/fonts/dm-sans/DMSans_700Bold.ttf",
+						"./node_modules/@expo-google-fonts/geist-mono/400Regular/GeistMono_400Regular.ttf"
+					]
+				}
+			],
 			[
 				"expo-splash-screen",
 				{

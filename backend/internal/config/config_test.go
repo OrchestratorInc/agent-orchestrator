@@ -14,7 +14,7 @@ import (
 func TestLoadDefaults(t *testing.T) {
 	// Clear every recognised var so we observe pure defaults regardless of the
 	// surrounding environment.
-	for _, k := range []string{"AO_PORT", "AO_REQUEST_TIMEOUT", "AO_SHUTDOWN_TIMEOUT", "AO_RUN_FILE", "AO_DATA_DIR", "AO_AGENT", "AO_ALLOWED_ORIGINS", "AO_TELEMETRY_EVENTS", "AO_TELEMETRY_METRICS", "AO_TELEMETRY_REMOTE", "AO_TELEMETRY_POSTHOG_KEY", "AO_TELEMETRY_POSTHOG_HOST", "AO_TELEMETRY_DISABLED_EVENTS", "AO_TELEMETRY_APP_VERSION", "AO_HARNESS_UPDATE_CHECKS", "AO_HARNESS_UPDATE_INTERVAL"} {
+	for _, k := range []string{"AO_TELEMETRY_RETENTION", "AO_PORT", "AO_REQUEST_TIMEOUT", "AO_SHUTDOWN_TIMEOUT", "AO_INSTALLER_SHUTDOWN_TIMEOUT", "AO_RUN_FILE", "AO_DATA_DIR", "AO_AGENT", "AO_ALLOWED_ORIGINS", "AO_TELEMETRY_EVENTS", "AO_TELEMETRY_METRICS", "AO_TELEMETRY_REMOTE", "AO_TELEMETRY_POSTHOG_KEY", "AO_TELEMETRY_POSTHOG_HOST", "AO_TELEMETRY_DISABLED_EVENTS", "AO_TELEMETRY_APP_VERSION", "AO_HARNESS_UPDATE_CHECKS", "AO_HARNESS_UPDATE_INTERVAL"} {
 		t.Setenv(k, "")
 	}
 
@@ -33,6 +33,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.ShutdownTimeout != DefaultShutdownTimeout {
 		t.Errorf("ShutdownTimeout = %s, want %s", cfg.ShutdownTimeout, DefaultShutdownTimeout)
+	}
+	if cfg.InstallerShutdownTimeout != 0 {
+		t.Errorf("InstallerShutdownTimeout = %s, want 0", cfg.InstallerShutdownTimeout)
 	}
 	if cfg.RunFilePath == "" {
 		t.Error("RunFilePath is empty, want a resolved default path")
@@ -103,6 +106,7 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("AO_PORT", "4002")
 	t.Setenv("AO_REQUEST_TIMEOUT", "5s")
 	t.Setenv("AO_SHUTDOWN_TIMEOUT", "3s")
+	t.Setenv("AO_INSTALLER_SHUTDOWN_TIMEOUT", "2s")
 	t.Setenv("AO_RUN_FILE", runFilePath)
 	t.Setenv("AO_DATA_DIR", dataDir)
 	t.Setenv("AO_TELEMETRY_EVENTS", "on")
@@ -123,6 +127,9 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if cfg.ShutdownTimeout != 3*time.Second {
 		t.Errorf("ShutdownTimeout = %s, want 3s", cfg.ShutdownTimeout)
+	}
+	if cfg.InstallerShutdownTimeout != 2*time.Second {
+		t.Errorf("InstallerShutdownTimeout = %s, want 2s", cfg.InstallerShutdownTimeout)
 	}
 	if cfg.RunFilePath != runFilePath {
 		t.Errorf("RunFilePath = %q, want %q", cfg.RunFilePath, runFilePath)
@@ -157,6 +164,8 @@ func TestLoadInvalid(t *testing.T) {
 		{"negative request timeout", map[string]string{"AO_REQUEST_TIMEOUT": "-1s"}},
 		{"zero shutdown timeout", map[string]string{"AO_SHUTDOWN_TIMEOUT": "0s"}},
 		{"negative shutdown timeout", map[string]string{"AO_SHUTDOWN_TIMEOUT": "-5s"}},
+		{"bad installer shutdown timeout", map[string]string{"AO_INSTALLER_SHUTDOWN_TIMEOUT": "later"}},
+		{"zero installer shutdown timeout", map[string]string{"AO_INSTALLER_SHUTDOWN_TIMEOUT": "0s"}},
 		{"null origin", map[string]string{"AO_ALLOWED_ORIGINS": "app://renderer,null"}},
 		{"wildcard origin", map[string]string{"AO_ALLOWED_ORIGINS": "*"}},
 		{"bad telemetry events", map[string]string{"AO_TELEMETRY_EVENTS": "maybe"}},
@@ -254,9 +263,24 @@ func TestLoadTelemetryDisabledEventsBlankIsInert(t *testing.T) {
 	}
 }
 
+func TestLoadAppVersionOnlyFromEnvironment(t *testing.T) {
+	t.Setenv("AO_TELEMETRY_APP_VERSION", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Telemetry.AppVersion != "" {
+		t.Fatalf("AppVersion = %q, want empty without supervisor value", cfg.Telemetry.AppVersion)
+	}
+	t.Setenv("AO_TELEMETRY_APP_VERSION", "0.11.2")
+	if cfg, _ = Load(); cfg.Telemetry.AppVersion != "0.11.2" {
+		t.Fatalf("AppVersion = %q, want supervisor value", cfg.Telemetry.AppVersion)
+	}
+}
+
 func TestLoadOfferingDefaults(t *testing.T) {
 	// Clear the offering vars so we observe pure defaults: no client identity,
-	// cloud off, local on.
+	// cloud on, local on.
 	for _, k := range []string{"AO_CLIENT", "AO_CLOUD_OFFERING", "AO_LOCAL_OFFERING", "AO_CLOUD_CONTROL_PLANE_URL"} {
 		t.Setenv(k, "")
 	}
@@ -267,8 +291,8 @@ func TestLoadOfferingDefaults(t *testing.T) {
 	if cfg.Client != "" {
 		t.Errorf("Client = %q, want empty", cfg.Client)
 	}
-	if cfg.CloudOffering {
-		t.Error("CloudOffering = true, want false by default")
+	if !cfg.CloudOffering {
+		t.Error("CloudOffering = false, want true by default")
 	}
 	if !cfg.LocalOffering {
 		t.Error("LocalOffering = false, want true by default")
@@ -280,7 +304,7 @@ func TestLoadOfferingDefaults(t *testing.T) {
 
 func TestLoadOfferingOverrides(t *testing.T) {
 	t.Setenv("AO_CLIENT", "  eleven_x  ")
-	t.Setenv("AO_CLOUD_OFFERING", "true")
+	t.Setenv("AO_CLOUD_OFFERING", "false")
 	t.Setenv("AO_LOCAL_OFFERING", "false")
 	t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", " https://cp.example.com ")
 
@@ -291,8 +315,8 @@ func TestLoadOfferingOverrides(t *testing.T) {
 	if cfg.Client != "eleven_x" {
 		t.Errorf("Client = %q, want trimmed eleven_x", cfg.Client)
 	}
-	if !cfg.CloudOffering {
-		t.Error("CloudOffering = false, want true")
+	if cfg.CloudOffering {
+		t.Error("CloudOffering = true, want explicit false to stick")
 	}
 	if cfg.LocalOffering {
 		t.Error("LocalOffering = true, want explicit false to stick")
@@ -303,17 +327,17 @@ func TestLoadOfferingOverrides(t *testing.T) {
 }
 
 // The offering toggles must accept the numeric spellings the supervisor may
-// hand down: 1 switches cloud on, 0 is the only way local goes off.
+// hand down: 0 is the only way either offering goes off.
 func TestLoadOfferingNumericToggles(t *testing.T) {
-	t.Setenv("AO_CLOUD_OFFERING", "1")
+	t.Setenv("AO_CLOUD_OFFERING", "0")
 	t.Setenv("AO_LOCAL_OFFERING", "0")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if !cfg.CloudOffering {
-		t.Error("CloudOffering = false, want true for AO_CLOUD_OFFERING=1")
+	if cfg.CloudOffering {
+		t.Error("CloudOffering = true, want false for AO_CLOUD_OFFERING=0")
 	}
 	if cfg.LocalOffering {
 		t.Error("LocalOffering = true, want false for AO_LOCAL_OFFERING=0")
@@ -564,6 +588,7 @@ func TestLoadAgentBrowserURL(t *testing.T) {
 // one would never match, and a missing one must stop the daemon with a reason
 // rather than leave the agent tab silently empty.
 func TestLoadAgentBrowserToken(t *testing.T) {
+	t.Setenv("AO_BROWSER_CAPABILITY", "") // a daemon, not a session process
 	t.Setenv("AO_AGENT_BROWSER_URL", "http://127.0.0.1:8080")
 	t.Setenv("AO_AGENT_BROWSER_TOKEN", " rb-secret\n")
 	if cfg, err := Load(); err != nil || cfg.AgentBrowserToken != "rb-secret" {
@@ -574,6 +599,54 @@ func TestLoadAgentBrowserToken(t *testing.T) {
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AO_AGENT_BROWSER_TOKEN") {
 			t.Errorf("token %q: got %v, want an error naming AO_AGENT_BROWSER_TOKEN", token, err)
 		}
+	}
+}
+
+// A session process gets the service URL without its token; its config must
+// load (the CLI talks to its daemon) and must not claim the agent browser.
+func TestLoadAgentBrowserInSessionProcess(t *testing.T) {
+	t.Setenv("AO_AGENT_BROWSER_URL", "http://127.0.0.1:8080")
+	t.Setenv("AO_AGENT_BROWSER_TOKEN", "")
+	t.Setenv("AO_BROWSER_CAPABILITY", "cap")
+	cfg, err := Load()
+	if err != nil || cfg.AgentBrowserURL != "" || cfg.AgentBrowserToken != "" {
+		t.Fatalf("cfg url=%q token=%q err=%v", cfg.AgentBrowserURL, cfg.AgentBrowserToken, err)
+	}
+}
+
+func TestLoadAllowNewerSchemaToggle(t *testing.T) {
+	// Off unless asked for. A blank-but-present value counts as unset because
+	// Load() feeds every ao command.
+	for _, raw := range []string{"", " ", "\t", "off", "false", "0", "no"} {
+		t.Run(fmt.Sprintf("off/%q", raw), func(t *testing.T) {
+			t.Setenv("AO_ALLOW_NEWER_SCHEMA", raw)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.AllowNewerSchema {
+				t.Errorf("AllowNewerSchema = true for %q, want false", raw)
+			}
+		})
+	}
+	for _, raw := range []string{"on", "true", "1", "yes"} {
+		t.Run("on/"+raw, func(t *testing.T) {
+			t.Setenv("AO_ALLOW_NEWER_SCHEMA", raw)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if !cfg.AllowNewerSchema {
+				t.Errorf("AllowNewerSchema = false for %q, want true", raw)
+			}
+		})
+	}
+}
+
+func TestLoadAllowNewerSchemaRejectsGarbage(t *testing.T) {
+	t.Setenv("AO_ALLOW_NEWER_SCHEMA", "maybe")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() = nil error, want error for malformed AO_ALLOW_NEWER_SCHEMA")
 	}
 }
 
@@ -636,14 +709,21 @@ func TestLoadVersionRefreshSettings(t *testing.T) {
 func TestLoadPhaseThreeToggles(t *testing.T) {
 	t.Setenv("AO_TUI_VERSION_REFRESH", "")
 	t.Setenv("AO_WINDOWS_UPDATE_WHEN_IDLE", "")
+	t.Setenv("AO_UPDATE_WHEN_IDLE", "")
 	cfg, err := Load()
-	if err != nil || !cfg.TUIVersionRefresh || !cfg.WindowsUpdateWhenIdle {
-		t.Fatalf("defaults: tui=%t windows=%t err=%v", cfg.TUIVersionRefresh, cfg.WindowsUpdateWhenIdle, err)
+	if err != nil || !cfg.TUIVersionRefresh || !cfg.UpdateWhenIdle {
+		t.Fatalf("defaults: tui=%t idle=%t err=%v", cfg.TUIVersionRefresh, cfg.UpdateWhenIdle, err)
 	}
 	t.Setenv("AO_TUI_VERSION_REFRESH", "off")
+	t.Setenv("AO_UPDATE_WHEN_IDLE", "off")
+	if cfg, err = Load(); err != nil || cfg.TUIVersionRefresh || cfg.UpdateWhenIdle {
+		t.Fatalf("off: tui=%t idle=%t err=%v", cfg.TUIVersionRefresh, cfg.UpdateWhenIdle, err)
+	}
+	// The older Windows-only name still turns it off.
+	t.Setenv("AO_UPDATE_WHEN_IDLE", "")
 	t.Setenv("AO_WINDOWS_UPDATE_WHEN_IDLE", "off")
-	if cfg, err = Load(); err != nil || cfg.TUIVersionRefresh || cfg.WindowsUpdateWhenIdle {
-		t.Fatalf("off: tui=%t windows=%t err=%v", cfg.TUIVersionRefresh, cfg.WindowsUpdateWhenIdle, err)
+	if cfg, err = Load(); err != nil || cfg.UpdateWhenIdle {
+		t.Fatalf("legacy off: idle=%t err=%v", cfg.UpdateWhenIdle, err)
 	}
 }
 
@@ -678,6 +758,7 @@ func TestLoadHarnessUpdateInterval(t *testing.T) {
 }
 
 func TestScrubTelemetryEnvKeepsLoadedConfigAndClearsProcessEnv(t *testing.T) {
+	t.Setenv("AO_TELEMETRY_CI", "0")
 	t.Setenv("AO_TELEMETRY_EVENTS", "on")
 	t.Setenv("AO_TELEMETRY_REMOTE", "posthog")
 	t.Setenv("AO_TELEMETRY_POSTHOG_KEY", "phc_test")
@@ -738,4 +819,77 @@ func isScrubbedTelemetryEntry(entry string) bool {
 		}
 	}
 	return false
+}
+
+func TestLoadTelemetryRetention(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    time.Duration
+		invalid bool
+	}{
+		{"", 0, false}, {"7", 7 * 24 * time.Hour, false}, {"720h", 30 * 24 * time.Hour, false},
+		{"24h", 24 * time.Hour, false}, {"0", 0, true}, {"-1", 0, true},
+		{"23h", 0, true}, {"one day", 0, true}, {"106752", 0, true},
+		{"213504", 0, true}, {"9223372036854775807", 0, true},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Setenv("AO_TELEMETRY_RETENTION", tc.raw)
+			cfg, err := Load()
+			if tc.invalid {
+				if err == nil {
+					t.Fatal("expected invalid retention error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Telemetry.LocalRetention != tc.want {
+				t.Fatalf("retention = %v, want %v", cfg.Telemetry.LocalRetention, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadTerminateOnPRMerge(t *testing.T) {
+	boolPtr := func(b bool) *bool { return &b }
+	for _, tc := range []struct {
+		env   string
+		want  *bool
+		fails bool
+	}{
+		{"", nil, false},
+		{"on", boolPtr(true), false},
+		{"true", boolPtr(true), false},
+		{"1", boolPtr(true), false},
+		{"yes", boolPtr(true), false},
+		{"off", boolPtr(false), false},
+		{"false", boolPtr(false), false},
+		{"0", boolPtr(false), false},
+		{"no", boolPtr(false), false},
+		{"invalid", nil, true},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			t.Setenv("AO_TERMINATE_ON_PR_MERGE", tc.env)
+			cfg, err := Load()
+			if tc.fails {
+				if err == nil {
+					t.Fatalf("Load with AO_TERMINATE_ON_PR_MERGE=%q want error, got nil", tc.env)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load with AO_TERMINATE_ON_PR_MERGE=%q unexpected error: %v", tc.env, err)
+			}
+			if tc.want == nil {
+				if cfg.TerminateOnPRMerge != nil {
+					t.Fatalf("TerminateOnPRMerge = %v, want nil", *cfg.TerminateOnPRMerge)
+				}
+			} else {
+				if cfg.TerminateOnPRMerge == nil || *cfg.TerminateOnPRMerge != *tc.want {
+					t.Fatalf("TerminateOnPRMerge = %v, want %v", cfg.TerminateOnPRMerge, *tc.want)
+				}
+			}
+		})
+	}
 }

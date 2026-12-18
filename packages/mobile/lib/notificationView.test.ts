@@ -178,6 +178,13 @@ describe("notificationAction", () => {
 			.toEqual({ kind: "restore", sessionId: "s1" });
 	});
 
+	// A session whose spawn failed before it had a workspace is refused on every
+	// restore, so its row opens it instead of offering a Restore that cannot work.
+	it("opens rather than restores a terminated session the daemon cannot restore", () => {
+		expect(notificationAction({ type: "needs_input", sessionId: "s1" }, { terminated: true, sessionsReady: true, restorable: false }))
+			.toEqual({ kind: "open", sessionId: "s1" });
+	});
+
 	// ...but a finished PR is still worth reading, so termination does not gate it.
 	it("still opens a terminated session behind a PR outcome", () => {
 		for (const type of ["ready_to_merge", "pr_merged", "pr_closed_unmerged"]) {

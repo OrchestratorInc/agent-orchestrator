@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -372,10 +375,24 @@ timeout = 7
 		`command = "ao hooks kimi session-start"`,
 		`event = "UserPromptSubmit"`,
 		`command = "ao hooks kimi user-prompt-submit"`,
+		`event = "PreToolUse"`,
+		`command = "ao hooks kimi pre-tool-use"`,
+		`event = "PostToolUse"`,
+		`command = "ao hooks kimi post-tool-use"`,
+		`event = "PostToolUseFailure"`,
+		`command = "ao hooks kimi post-tool-use-failure"`,
 		`event = "PermissionRequest"`,
 		`command = "ao hooks kimi permission-request"`,
+		`event = "PermissionResult"`,
+		`command = "ao hooks kimi permission-resolved"`,
 		`event = "Stop"`,
 		`command = "ao hooks kimi stop"`,
+		`event = "StopFailure"`,
+		`command = "ao hooks kimi stop-failure"`,
+		`event = "SubagentStart"`,
+		`command = "ao hooks kimi subagent-start"`,
+		`event = "SubagentStop"`,
+		`command = "ao hooks kimi subagent-stop"`,
 		kimiHooksSentinelEnd,
 	} {
 		if !strings.Contains(text, want) {
@@ -384,6 +401,76 @@ timeout = 7
 	}
 	if _, err := os.Stat(kimiInstructionsPath(workspace)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("instructions path err = %v, want not exist", err)
+	}
+}
+
+// A provider error (an invalid API key, a rate limit) ends a Kimi turn through
+// StopFailure, never Stop. A managed block written before AO installed it must
+// gain it on the next rewrite, or those sessions keep reading "working".
+func TestGetAgentHooksAddsStopFailureToLegacyManagedBlock(t *testing.T) {
+	workspace := t.TempDir()
+	kimiHome := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, t.TempDir())
+	configPath := filepath.Join(kimiHome, "config.toml")
+	legacy := `default_model = "kimi-code/kimi-for-coding"
+
+` + kimiHooksSentinelStart + `
+
+[[hooks]]
+event = "SessionStart"
+matcher = "startup"
+command = "ao hooks kimi session-start"
+timeout = 5
+
+[[hooks]]
+event = "UserPromptSubmit"
+command = "ao hooks kimi user-prompt-submit"
+timeout = 5
+
+[[hooks]]
+event = "PermissionRequest"
+command = "ao hooks kimi permission-request"
+timeout = 5
+
+[[hooks]]
+event = "Stop"
+command = "ao hooks kimi stop"
+timeout = 5
+
+` + kimiHooksSentinelEnd + `
+
+[[hooks]]
+event = "Notification"
+command = "notify-send done"
+`
+	if err := os.WriteFile(configPath, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
+		WorkspacePath: workspace,
+		Env:           map[string]string{kimiCodeHomeEnv: kimiHome},
+	}); err != nil {
+		t.Fatalf("GetAgentHooks err = %v", err)
+	}
+
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	text := string(data)
+	for want, count := range map[string]int{
+		kimiHooksSentinelStart:                        1,
+		`event = "Stop"`:                              1,
+		`command = "ao hooks kimi stop"`:              1,
+		`event = "StopFailure"`:                       1,
+		`command = "ao hooks kimi stop-failure"`:      1,
+		`default_model = "kimi-code/kimi-for-coding"`: 1,
+		`command = "notify-send done"`:                1,
+	} {
+		if got := strings.Count(text, want); got != count {
+			t.Fatalf("count of %q = %d, want %d:\n%s", want, got, count, text)
+		}
 	}
 }
 
@@ -524,7 +611,10 @@ func TestGetAgentHooksSeedsCredentialReferencedByOAuthConfig(t *testing.T) {
 			if string(gotCredentials) != string(scopedCredentials) {
 				t.Fatalf("AO scoped credentials = %s, want %s", gotCredentials, scopedCredentials)
 			}
-			if _, err := os.Stat(filepath.Join(aoHome, "credentials", "kimi-code.json")); !errors.Is(err, os.ErrNotExist) {
+			if tc.writeDefaultSource {
+				// A user signed in to Kimi shares their whole store with AO's Kimi.
+				assertKimiCredentialsShared(t, userHome, aoHome)
+			} else if _, err := os.Stat(filepath.Join(aoHome, "credentials", "kimi-code.json")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("unreferenced default AO credential stat err = %v, want not exist", err)
 			}
 		})
@@ -557,7 +647,9 @@ func TestGetAgentHooksReseedsHookOnlyAOManagedConfigFromOAuthUserKimiHome(t *tes
 		t.Fatalf("GetAgentHooks err = %v", err)
 	}
 
-	assertKimiOAuthProfileSeeded(t, userHome, aoHome, userCredentials, aoCredentials)
+	// AO's stale copy gives way to the user's own login.
+	assertKimiOAuthProfileSeeded(t, userHome, aoHome, userCredentials, userCredentials)
+	assertKimiCredentialsShared(t, userHome, aoHome)
 }
 
 func writeKimiOAuthProfile(t *testing.T, home string, credentials []byte) {
@@ -661,7 +753,9 @@ func TestGetAgentHooksSeedsAOManagedCredentialsFromUserKimiHome(t *testing.T) {
 	}
 }
 
-func TestGetAgentHooksPreservesExistingAOManagedCredentials(t *testing.T) {
+// Kimi renews its 15-minute tokens with a rotating refresh token, so a copy
+// seeded once went stale and could not sign in. AO's Kimi shares the user's.
+func TestGetAgentHooksSharesTheUsersKimiLoginInPlaceOfAStaleCopy(t *testing.T) {
 	workspace := t.TempDir()
 	userHome := t.TempDir()
 	aoHome := t.TempDir()
@@ -690,8 +784,61 @@ func TestGetAgentHooksPreservesExistingAOManagedCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read AO credentials: %v", err)
 	}
-	if want := `{"access_token":"ao-token"}`; string(got) != want {
+	if want := `{"access_token":"user-token"}`; string(got) != want {
 		t.Fatalf("AO credentials = %s, want %s", got, want)
+	}
+	assertKimiCredentialsShared(t, userHome, aoHome)
+	// A token Kimi renews in AO's home is the user's too.
+	if err := os.WriteFile(targetPath, []byte(`{"access_token":"renewed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if mine, _ := os.ReadFile(filepath.Join(userHome, "credentials", "kimi-code.json")); string(mine) != `{"access_token":"renewed"}` {
+		t.Fatalf("user credentials = %s, want the renewed token", mine)
+	}
+}
+
+// Where no link can be made, the copy follows a newer login.
+func TestSeedKimiCredentialReplacesAnOlderCopy(t *testing.T) {
+	dir := t.TempDir()
+	source, target := filepath.Join(dir, "user.json"), filepath.Join(dir, "ao", "kimi-code.json")
+	for path, data := range map[string]string{source: `{"access_token":"new"}`, target: `{"access_token":"old"}`} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	older := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(target, older, older); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedKimiCredential(source, target); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != `{"access_token":"new"}` {
+		t.Fatalf("copy = %s, want the newer login", got)
+	}
+	// A copy newer than the login, as one Kimi renewed itself, is kept.
+	if err := os.WriteFile(target, []byte(`{"access_token":"renewed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(source, older, older); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedKimiCredential(source, target); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != `{"access_token":"renewed"}` {
+		t.Fatalf("copy = %s, want the renewed one kept", got)
+	}
+}
+
+func assertKimiCredentialsShared(t *testing.T, userHome, aoHome string) {
+	t.Helper()
+	link, err := os.Readlink(filepath.Join(aoHome, "credentials"))
+	if err != nil || !sameKimiConfigPath(link, filepath.Join(userHome, "credentials")) {
+		t.Fatalf("AO credentials link = %q, %v; want the user's credentials", link, err)
 	}
 }
 
@@ -770,6 +917,66 @@ func TestGetAgentHooksRewritesManagedKimiConfigBlock(t *testing.T) {
 	}
 }
 
+// Deployed installs carry the pre-tool-use era managed block with only the
+// four lifecycle hooks; the next GetAgentHooks must rewrite it in place to the
+// current block instead of leaving those sessions on idle mid-turn.
+func TestGetAgentHooksRewritesLegacyFourHookManagedBlock(t *testing.T) {
+	workspace := t.TempDir()
+	kimiHome := t.TempDir()
+	configPath := filepath.Join(kimiHome, "config.toml")
+	legacy := kimiHooksSentinelStart + "\n\n" +
+		kimiHookEntry("SessionStart", "startup", "ao hooks kimi session-start") +
+		kimiHookEntry("UserPromptSubmit", "", "ao hooks kimi user-prompt-submit") +
+		kimiHookEntry("PermissionRequest", "", "ao hooks kimi permission-request") +
+		kimiHookEntry("Stop", "", "ao hooks kimi stop") +
+		kimiHooksSentinelEnd + "\n"
+	existing := "before = true\n\n" + legacy + "\nafter = true\n"
+	if err := os.WriteFile(configPath, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	plugin := &Plugin{}
+	cfg := ports.WorkspaceHookConfig{
+		WorkspacePath: workspace,
+		Env:           map[string]string{"KIMI_CODE_HOME": kimiHome},
+	}
+	if err := plugin.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatalf("GetAgentHooks err = %v", err)
+	}
+	if err := plugin.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatalf("second GetAgentHooks err = %v", err)
+	}
+
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		"before = true",
+		"after = true",
+		`event = "PreToolUse"`,
+		`command = "ao hooks kimi pre-tool-use"`,
+		`event = "PostToolUse"`,
+		`command = "ao hooks kimi post-tool-use"`,
+		`event = "PostToolUseFailure"`,
+		`command = "ao hooks kimi post-tool-use-failure"`,
+		`event = "PermissionResult"`,
+		`command = "ao hooks kimi permission-resolved"`,
+		`command = "ao hooks kimi stop"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("config missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, kimiHooksSentinelStart) != 1 {
+		t.Fatalf("managed block duplicated:\n%s", text)
+	}
+	if got := strings.Count(text, `command = "ao hooks kimi session-start"`); got != 1 {
+		t.Fatalf("legacy entry count = %d, want 1:\n%s", got, text)
+	}
+}
+
 func TestAugmentRuntimeEnvUsesAODataDir(t *testing.T) {
 	env := map[string]string{kimiCodeHomeEnv: "/outside-ao"}
 	dataDir := filepath.Join(t.TempDir(), "ao")
@@ -788,7 +995,7 @@ func TestGetAgentHooksRequiresAOManagedKimiHome(t *testing.T) {
 		WorkspacePath: t.TempDir(),
 	})
 
-	if err == nil || !strings.Contains(err.Error(), "AO-managed Kimi Code home is unavailable") {
+	if err == nil || !strings.Contains(err.Error(), "Orchestrator-managed Kimi Code home is unavailable") {
 		t.Fatalf("GetAgentHooks err = %v, want AO-managed Kimi home requirement", err)
 	}
 }
@@ -959,5 +1166,170 @@ func TestContextCancellation(t *testing.T) {
 	}
 	if _, err := ResolveKimiBinary(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ResolveKimiBinary err = %v, want context.Canceled", err)
+	}
+}
+
+// Kimi Code reads <project>/.kimi-code/AGENTS.md, not the older .kimi/ one, so
+// AO's instructions and a switch's handoff note go to both.
+func TestPrepareACPInstructionsWritesWhereKimiCodeReads(t *testing.T) {
+	workspace := t.TempDir()
+	if err := PrepareACPInstructions(context.Background(), workspace, "AO standing instructions"); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{".kimi-code", ".kimi"} {
+		data, err := os.ReadFile(filepath.Join(workspace, dir, "AGENTS.md"))
+		if err != nil || !strings.Contains(string(data), "AO standing instructions") {
+			t.Fatalf("%s/AGENTS.md = %q, %v; want AO's instructions", dir, data, err)
+		}
+		if _, err := os.Stat(filepath.Join(workspace, dir, ".gitignore")); err != nil {
+			t.Fatalf("%s is not gitignored: %v", dir, err)
+		}
+	}
+}
+
+func TestPrepareACPInstructionsDoesNotWriteThroughALinkedFolder(t *testing.T) {
+	workspace, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(workspace, ".kimi-code")); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareACPInstructions(context.Background(), workspace, "AO standing instructions"); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("wrote %d files outside the workspace through the link", len(entries))
+	}
+	if !CodeInstructionsOwnedByProject(context.Background(), workspace) {
+		t.Fatal("a linked .kimi-code was not left to the project, so the chat would drop AO's instructions")
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/kimi")
+}
+
+const kimiInlineHooksUserConfig = `api_key = "user-key"
+default_model = "kimi-code/kimi-for-coding"
+hooks = [
+  { event = "Stop", command = "echo user-stop", timeout = 3 },
+]
+
+[loop_control]
+max_steps = 7
+`
+
+func assertKimiInlineHooksMerged(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		APIKey      string `toml:"api_key"`
+		LoopControl struct {
+			MaxSteps int `toml:"max_steps"`
+		} `toml:"loop_control"`
+		Hooks []struct {
+			Event   string `toml:"event"`
+			Command string `toml:"command"`
+		} `toml:"hooks"`
+	}
+	if err := toml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("managed config is invalid TOML: %v\n%s", err, data)
+	}
+	if cfg.APIKey != "user-key" || cfg.LoopControl.MaxSteps != 7 {
+		t.Fatalf("user config lost: %+v", cfg)
+	}
+	user, ao := 0, 0
+	for _, h := range cfg.Hooks {
+		switch h.Command {
+		case "echo user-stop":
+			user++
+		case "ao hooks kimi session-start":
+			ao++
+		}
+	}
+	if user != 1 || ao != 1 {
+		t.Fatalf("user hooks = %d, AO session-start hooks = %d:\n%s", user, ao, data)
+	}
+}
+
+func TestGetAgentHooksMergesIntoSourceProfileWithInlineHooks(t *testing.T) {
+	userHome, aoHome := t.TempDir(), t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	src := filepath.Join(userHome, "config.toml")
+	if err := os.WriteFile(src, []byte(kimiInlineHooksUserConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}}
+	for range 2 {
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), cfg); err != nil {
+			t.Fatalf("GetAgentHooks err = %v", err)
+		}
+		assertKimiInlineHooksMerged(t, filepath.Join(aoHome, "config.toml"))
+	}
+	if got, _ := os.ReadFile(src); string(got) != kimiInlineHooksUserConfig {
+		t.Fatalf("source config mutated:\n%s", got)
+	}
+}
+
+func TestGetAgentHooksNormalizesManagedFileWithInlineHooksAndAppendedBlock(t *testing.T) {
+	aoHome := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, t.TempDir())
+	existing := kimiInlineHooksUserConfig + "\n" + kimiHooksConfigBlock()
+	path := filepath.Join(aoHome, "config.toml")
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}}
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatalf("GetAgentHooks err = %v", err)
+	}
+	assertKimiInlineHooksMerged(t, path)
+}
+
+func TestGetAgentHooksRejectsUnparseableManagedConfigWithoutWriting(t *testing.T) {
+	aoHome := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, t.TempDir())
+	path := filepath.Join(aoHome, "config.toml")
+	bad := "api_key = \"k\"\nhooks = [\n"
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}})
+	if err == nil || !strings.Contains(err.Error(), "not valid TOML") {
+		t.Fatalf("err = %v, want actionable invalid TOML error", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != bad {
+		t.Fatalf("config was modified:\n%s", got)
+	}
+}
+
+func TestGetAgentHooksMergesIntoProfileWithEmptyHooksList(t *testing.T) {
+	userHome, aoHome := t.TempDir(), t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	profile := "api_key = \"user-key\"\nhooks = []\n\n[loop_control]\nmax_steps = 7\n"
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}}
+	for range 2 {
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), cfg); err != nil {
+			t.Fatalf("GetAgentHooks err = %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsed struct {
+			APIKey string           `toml:"api_key"`
+			Hooks  []map[string]any `toml:"hooks"`
+		}
+		if err := toml.Unmarshal(data, &parsed); err != nil {
+			t.Fatalf("managed config is invalid TOML: %v\n%s", err, data)
+		}
+		if parsed.APIKey != "user-key" || len(parsed.Hooks) != 11 || !strings.Contains(string(data), "max_steps = 7") {
+			t.Fatalf("unexpected merge (hooks=%d):\n%s", len(parsed.Hooks), data)
+		}
 	}
 }

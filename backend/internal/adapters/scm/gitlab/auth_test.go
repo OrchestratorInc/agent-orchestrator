@@ -5,6 +5,9 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestParseGLabTokenLine(t *testing.T) {
@@ -610,4 +613,15 @@ func TestGLabTokenSourceDoesNotMemoizeACancelledLookup(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("glab called %d times, want the cancelled lookup not to be memoized", calls)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Provider{}).CommitChecksGuard(context.Background(), ports.SCMRepo{}, "", "")
+	for _, sentinel := range []error{ErrNotFound, ErrAuthFailed, ErrRateLimited, ErrNoToken, ErrPaginationURLRejected, ErrHostNotAllowed} {
+		errorstest.RequireStackless(t, sentinel)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("not-found sentinel lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/scm/gitlab")
 }

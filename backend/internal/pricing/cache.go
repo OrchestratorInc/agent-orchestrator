@@ -3,11 +3,18 @@ package pricing
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+const (
+	// ManifestMaxBytes bounds a cached manifest read.
+	ManifestMaxBytes int64 = 1 << 20
+	// ProviderMaxBytes bounds a cached provider blob read.
+	ProviderMaxBytes int64 = 8 << 20
 )
 
 // ErrNoCachedCatalog indicates that no last-known-good manifest is installed.
@@ -38,11 +45,11 @@ func (c *Cache) Load(ctx context.Context) (*Catalog, error) {
 		return nil, ErrNoCachedCatalog
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read cached pricing manifest: %w", err)
+		return nil, errors.Errorf("read cached pricing manifest: %w", err)
 	}
 	var manifest catalogManifest
 	if err := decodeStrictJSON(manifestBytes, &manifest); err != nil {
-		return nil, fmt.Errorf("decode cached pricing manifest: %w", err)
+		return nil, errors.Errorf("decode cached pricing manifest: %w", err)
 	}
 	if err := validateRuntimeManifest(manifest); err != nil {
 		return nil, err
@@ -54,7 +61,7 @@ func (c *Cache) Load(ctx context.Context) (*Catalog, error) {
 		}
 		contents, err := readBoundedFile(filepath.Join(c.root, filepath.FromSlash(ref.Path)), ProviderMaxBytes)
 		if err != nil {
-			return nil, fmt.Errorf("read cached provider %q: %w", ref.ProviderID, err)
+			return nil, errors.Errorf("read cached provider %q: %w", ref.ProviderID, err)
 		}
 		providers[ref.Path] = contents
 	}
@@ -71,7 +78,7 @@ func (c *Cache) Install(ctx context.Context, catalog *Catalog) error {
 		return errors.New("pricing catalog is nil")
 	}
 	if _, err := decodeCatalog(catalog.manifestBytes, catalog.providerBytes); err != nil {
-		return fmt.Errorf("validate pricing cache candidate: %w", err)
+		return errors.Errorf("validate pricing cache candidate: %w", err)
 	}
 	if err := ensurePrivateDir(c.root); err != nil {
 		return err
@@ -86,7 +93,7 @@ func (c *Cache) Install(ctx context.Context, catalog *Catalog) error {
 		}
 		providerPath := filepath.Join(c.root, filepath.FromSlash(ref.Path))
 		if err := installImmutableFile(providerPath, catalog.providerBytes[ref.Path], c.rename); err != nil {
-			return fmt.Errorf("install provider %q: %w", ref.ProviderID, err)
+			return errors.Errorf("install provider %q: %w", ref.ProviderID, err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -94,17 +101,17 @@ func (c *Cache) Install(ctx context.Context, catalog *Catalog) error {
 	}
 	manifestPath := filepath.Join(c.root, "manifest.json")
 	if err := atomicReplaceFile(manifestPath, catalog.manifestBytes, c.rename); err != nil {
-		return fmt.Errorf("replace pricing manifest: %w", err)
+		return errors.Errorf("replace pricing manifest: %w", err)
 	}
 	return nil
 }
 
 func ensurePrivateDir(directory string) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return fmt.Errorf("create private pricing directory: %w", err)
+		return errors.Errorf("create private pricing directory: %w", err)
 	}
 	if err := os.Chmod(directory, 0o700); err != nil { //nolint:gosec // Private directories require owner traversal.
-		return fmt.Errorf("protect pricing directory: %w", err)
+		return errors.Errorf("protect pricing directory: %w", err)
 	}
 	return nil
 }
@@ -178,7 +185,7 @@ func readBoundedFile(path string, limit int64) (contents []byte, err error) {
 		return nil, err
 	}
 	if int64(len(contents)) > limit {
-		return nil, fmt.Errorf("file exceeds %d-byte limit", limit)
+		return nil, errors.Errorf("file exceeds %d-byte limit", limit)
 	}
 	return contents, nil
 }

@@ -169,26 +169,6 @@ func (q *Queries) DeleteResolvedDismissedNotifications(ctx context.Context) (int
 	return result.RowsAffected()
 }
 
-const deleteStaleDismissedNeedsInputNotifications = `-- name: DeleteStaleDismissedNeedsInputNotifications :execrows
-DELETE FROM notifications
-WHERE type = 'needs_input'
-  AND resolved_at IS NULL
-  AND dismissed_at IS NOT NULL
-  AND session_id IN (
-    SELECT id FROM sessions
-    WHERE is_terminated = TRUE
-       OR activity_state NOT IN ('waiting_input', 'blocked')
-  )
-`
-
-func (q *Queries) DeleteStaleDismissedNeedsInputNotifications(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteStaleDismissedNeedsInputNotifications)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const dismissNotification = `-- name: DismissNotification :execrows
 UPDATE notifications
 SET dismissed_at = CURRENT_TIMESTAMP,
@@ -206,7 +186,7 @@ func (q *Queries) DismissNotification(ctx context.Context, id string) (int64, er
 }
 
 const getNotificationBySourceKey = `-- name: GetNotificationBySourceKey :one
-SELECT id, session_id, project_id, pr_url, type, title, body, status, created_at, resolved_at, dismissed_at, source_key FROM notifications WHERE source_key = ? LIMIT 1
+SELECT id, session_id, project_id, pr_url, type, title, body, status, created_at, resolved_at, dismissed_at, source_key FROM notifications WHERE source_key = ? AND source_key <> '' LIMIT 1
 `
 
 func (q *Queries) GetNotificationBySourceKey(ctx context.Context, sourceKey string) (Notification, error) {
@@ -292,6 +272,45 @@ func (q *Queries) GetOpenNotificationByDedupe(ctx context.Context, arg GetOpenNo
 		&i.SourceKey,
 	)
 	return i, err
+}
+
+const listAnsweredNeedsInputSessions = `-- name: ListAnsweredNeedsInputSessions :many
+WITH RECURSIVE waiting(id) AS (
+    SELECT id FROM sessions
+    WHERE is_terminated = FALSE AND activity_state IN ('waiting_input', 'blocked')
+    UNION
+    SELECT child.parent_session_id FROM sessions child
+    JOIN waiting ON waiting.id = child.id
+    WHERE child.kind = 'subagent' AND child.parent_session_id IS NOT NULL
+)
+SELECT DISTINCT n.session_id FROM notifications n
+WHERE n.type = 'needs_input' AND n.resolved_at IS NULL
+  AND n.session_id NOT IN (SELECT id FROM waiting)
+`
+
+// Sessions with an open needs-input notification that nothing waits on. A chat's
+// notification also stands for its subagents.
+func (q *Queries) ListAnsweredNeedsInputSessions(ctx context.Context) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, listAnsweredNeedsInputSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var session_id domain.SessionID
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listNotificationsPage = `-- name: ListNotificationsPage :many
@@ -474,7 +493,8 @@ type ListUnresolvedNotificationsPageParams struct {
 }
 
 // Unresolved is the still-actionable set: the underlying issue has not gone
-// away yet. Terminal facts (pr_merged, pr_closed_unmerged) describe something
+// away yet (an agent waiting on input, a PR waiting on a merge). Terminal facts
+// (pr_merged, pr_closed_unmerged) describe something
 // that already happened, so they are unseen-only and never listed here.
 func (q *Queries) ListUnresolvedNotificationsPage(ctx context.Context, arg ListUnresolvedNotificationsPageParams) ([]Notification, error) {
 	rows, err := q.db.QueryContext(ctx, listUnresolvedNotificationsPage, arg.BeforeID, arg.BeforeCreatedAt, arg.PageLimit)
@@ -558,7 +578,8 @@ func (q *Queries) MarkNotificationRead(ctx context.Context, id string) (Notifica
 
 const resolvePRNotificationsByType = `-- name: ResolvePRNotificationsByType :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE pr_url = ?2
   AND type = ?3
   AND resolved_at IS NULL
@@ -610,7 +631,8 @@ func (q *Queries) ResolvePRNotificationsByType(ctx context.Context, arg ResolveP
 
 const resolveSessionNotificationsByType = `-- name: ResolveSessionNotificationsByType :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE session_id = ?2
   AND type = ?3
   AND resolved_at IS NULL
@@ -626,59 +648,6 @@ type ResolveSessionNotificationsByTypeParams struct {
 
 func (q *Queries) ResolveSessionNotificationsByType(ctx context.Context, arg ResolveSessionNotificationsByTypeParams) ([]Notification, error) {
 	rows, err := q.db.QueryContext(ctx, resolveSessionNotificationsByType, arg.ResolvedAt, arg.SessionID, arg.Type)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Notification{}
-	for rows.Next() {
-		var i Notification
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.ProjectID,
-			&i.PRURL,
-			&i.Type,
-			&i.Title,
-			&i.Body,
-			&i.Status,
-			&i.CreatedAt,
-			&i.ResolvedAt,
-			&i.DismissedAt,
-			&i.SourceKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const resolveStaleNeedsInputNotifications = `-- name: ResolveStaleNeedsInputNotifications :many
-UPDATE notifications
-SET resolved_at = ?1
-WHERE type = 'needs_input'
-  AND resolved_at IS NULL
-  AND dismissed_at IS NULL
-  AND session_id IN (
-    SELECT id FROM sessions
-    WHERE is_terminated = TRUE
-       OR activity_state NOT IN ('waiting_input', 'blocked')
-  )
-RETURNING id, session_id, project_id, pr_url, type, title, body, status, created_at, resolved_at, dismissed_at, source_key
-`
-
-// Restart reconciliation: a resolution transition observed while the daemon was
-// down never reaches lifecycle, so open rows are re-checked against the durable
-// session/PR facts on startup.
-func (q *Queries) ResolveStaleNeedsInputNotifications(ctx context.Context, resolvedAt sql.NullTime) ([]Notification, error) {
-	rows, err := q.db.QueryContext(ctx, resolveStaleNeedsInputNotifications, resolvedAt)
 	if err != nil {
 		return nil, err
 	}
