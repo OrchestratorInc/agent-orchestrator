@@ -279,7 +279,7 @@ func (s *Service) pollLimits(ctx context.Context) error {
 	}
 	running, err := s.store.RunningAgentAccounts(ctx)
 	if err != nil {
-		return err
+		s.log.WarnContext(ctx, "list running accounts; reading limits as if all were idle", "error", err)
 	}
 	now := s.now()
 	var wg sync.WaitGroup
