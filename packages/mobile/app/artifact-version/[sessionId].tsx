@@ -16,6 +16,7 @@ import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
 import { userFacingError } from "../../lib/connectionError";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches } from "../../lib/hostRoute";
+import { sourceKey, useVerifiedFor } from "../../lib/heldBackend";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
@@ -85,6 +86,8 @@ function ArtifactVersionContent() {
 	useEffect(() => {
 		if (!backend || !hostMatches || !valid) return;
 		const controller = new AbortController();
+		// For media the list is the version: a retry starts from no error.
+		if (mediaKind) setLoadError(undefined);
 		artifactVersionHistory(backend, sessionId, path, controller.signal)
 			.then((result) => { if (!controller.signal.aborted) setHistory(result); })
 			.catch((cause) => { if (!controller.signal.aborted && mediaKind) setLoadError(userFacingError(cause, "Couldn't load this version.")); });
@@ -101,7 +104,8 @@ function ArtifactVersionContent() {
 		return () => controller.abort();
 	}, [attempt, backend, hostMatches, mediaKind, path, sessionId, shown, valid]);
 
-	const current = from === "share" ? shareCurrent : history?.versions[0]?.version;
+	// Share's current stands until this screen's own read finds a newer version, which it no longer is.
+	const current = from === "share" ? (history && history.versions[0]?.version !== shareCurrent ? undefined : shareCurrent) : history?.versions[0]?.version;
 	const restore = useCallback(async () => {
 		if (!backend) return;
 		setRestoring(true);
@@ -157,7 +161,6 @@ function ArtifactVersionContent() {
 	const visibleText = text ? shownText(text.content) : undefined;
 	// Only the path is known here; the daemon calls .html and .htm files pages.
 	const page = text && /\.html?$/i.test(path) && !text.truncated;
-	const mediaSource = mediaKind ? backend.savedVersionSource?.(sessionId, path, summary.version) : undefined;
 	return (
 		<View style={[styles.screen, { paddingTop: glassInset }]}>
 			<View style={styles.banner}>
@@ -168,13 +171,7 @@ function ArtifactVersionContent() {
 				<View style={styles.truncated}><Text style={styles.truncatedText}>Showing the start of this version. Restoring it writes the whole file.</Text></View>
 			) : null}
 			{mediaKind ? (
-				!mediaSource ? (
-					<View style={styles.center}><EmptyState icon="history" title="This version can't be shown here" message="Its path isn't one the phone can request." /></View>
-				) : mediaKind === "image" ? (
-					<ExpoImage key={summary.version} source={mediaSource} contentFit="contain" style={styles.screen} accessibilityLabel={banner} />
-				) : (
-					<ArtifactMedia key={summary.version} source={mediaSource} kind={mediaKind} active name={path.split("/").pop() || path} label={artifactFormatLabel({ path, size: summary.size })} renew={backend.renew} />
-				)
+				<VersionMedia key={summary.version} backend={backend} sessionId={sessionId} path={path} version={summary} kind={mediaKind} label={banner} />
 			) : page && text ? (
 				<VersionPage backend={backend} sessionId={sessionId} path={path} version={text} />
 			) : visibleText ? (
@@ -196,6 +193,25 @@ function ArtifactVersionContent() {
 			</View>
 		</View>
 	);
+}
+
+/**
+ * A saved media version, played from its bytes. Its source carries the
+ * machine's credential, so a version flipped to while the app reconnects
+ * waits for the machine to answer as itself before it loads (see heldBackend).
+ */
+function VersionMedia({ backend, sessionId, path, version, kind, label }: { backend: ArtifactsBackend; sessionId: string; path: string; version: ArtifactVersionSummary; kind: "video" | "audio" | "image"; label: string }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const [failed, setFailed] = useState(false);
+	const [attempt, setAttempt] = useState(0);
+	const source = backend.savedVersionSource?.(sessionId, path, version.version);
+	const ready = useVerifiedFor(backend, sourceKey(source));
+	if (!source) return <View style={styles.center}><EmptyState icon="history" title="This version can't be shown here" message="Its path isn't one the phone can request." /></View>;
+	if (!ready) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (failed) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load this version" message="The picture didn't load." action={<Button title="Try again" icon="refresh-cw" onPress={() => { setFailed(false); setAttempt((n) => n + 1); }} />} /></View>;
+	if (kind === "image") return <ExpoImage key={attempt} source={source} contentFit="contain" style={styles.screen} accessibilityLabel={label} onError={() => setFailed(true)} />;
+	return <ArtifactMedia source={source} kind={kind} active name={path.split("/").pop() || path} label={artifactFormatLabel({ path, size: version.size })} renew={backend.renew} />;
 }
 
 /**
