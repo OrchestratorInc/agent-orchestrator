@@ -10,13 +10,14 @@ import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQue
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
+import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useAttachmentLeases, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
-import { apiErrorMessage } from "../lib/api-client";
+import { apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
+import { briefWithDraftFiles, DRAFT_FILES_ID } from "../lib/draft-files";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
-import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
-import { labelForHost } from "../lib/host-clients";
+import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText, type ChatDraftAttachment } from "../lib/chat-drafts";
+import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -37,7 +38,7 @@ import { mergeChatSkills, useAgentSkillsQuery } from "../hooks/useAgentSkillsQue
 import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { ChatWorkspace } from "./chat/ChatWorkspace";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
-import { spawnAttachmentPaths, stagedAttachmentParts, withSpawnAttachmentReferences } from "./chat/messageAttachments";
+import { spawnAttachmentPaths, stagedAttachmentParts, withAttachmentReferences, withSpawnAttachmentReferences } from "./chat/messageAttachments";
 import { decodeSentAttachment, rememberSentAttachments, type SentAttachmentSource } from "../lib/sent-attachment-previews";
 import { markQuickDetailsEntry } from "../lib/quick-details-entry";
 import { handOffComposerDraft, type ComposerHandoff } from "../lib/chat-context-bus";
@@ -61,6 +62,7 @@ import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { TryCloudNudge } from "./nudges/Nudges";
 
@@ -123,8 +125,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
 	const draftScope = useMemo(() => newChatDraftScope(hostId), [hostId]);
 	// Drafts are kept per computer, so the typed brief follows the switch and
-	// joins any brief already waiting there. Staged attachments live on the
-	// computer that staged them and stay behind.
+	// joins any brief already waiting there. Attached files are stored by the
+	// computer they were attached on and wait there.
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const switchHost = (nextHost: string | undefined, nextProject: string) => {
 		if (composerRef.current?.hasUnsavedText?.()) {
@@ -176,9 +178,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	}, []);
 	// Bumped when a saved launch is resolved, so the page re-reads it.
 	const [, setLaunchRevision] = useState(0);
-	// "@" files and attachments go through the prepared worktree's session, which
-	// becomes the task's session on send. Until it is ready, and in Scratchpad, which
-	// has none, attachments stay in the composer and are uploaded with the task.
+	// "@" files come from the prepared worktree's session, which becomes the task's
+	// session on send.
 	const preparedId = task.preparedSessionId || undefined;
 	const workspaceFiles = useQuery({
 		queryKey: ["new-chat-files", hostKey, preparedId ?? ""],
@@ -206,7 +207,25 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	useEffect(() => {
 		if (preparedId && lastReadAt) notePreparationUsed(preparedId, lastReadAt);
 	}, [lastReadAt, notePreparationUsed, preparedId]);
-	const stagePrepared = useStageAttachments(preparedId, hostId);
+	// Attached files belong to the draft, not to a worktree: worktrees prepared for
+	// it come and go, and its project can change. A computer on an older version has
+	// nowhere to keep them, so there they stay in the composer until the task is sent.
+	const remoteKeepsDraftFiles = useQuery({
+		queryKey: ["draft-files-supported", hostKey],
+		enabled: Boolean(hostId),
+		retry: false,
+		staleTime: Infinity,
+		queryFn: async () => {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/attachments/leases", {
+				params: { path: { sessionId: DRAFT_FILES_ID } }, body: {},
+			});
+			if (error) throw error;
+			return true;
+		},
+	});
+	const keepsDraftFiles = !hostId || remoteKeepsDraftFiles.data === true;
+	const stageDraftFiles = useStageAttachments(DRAFT_FILES_ID, hostId);
+	const updateDraftFiles = useAttachmentLeases(DRAFT_FILES_ID, hostId);
 	// A Cloud task carries files when its control plane takes them: they ride
 	// the first message of its Chat session, in a project or of its own
 	// (createCloudTask), up to the size one upload may be.
@@ -221,13 +240,17 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			? t("newTask.cloudAttachmentsUnsupported", { defaultValue: "File attachments are not supported for cloud tasks yet." })
 			: t("newTask.cloudProjectNoFiles", { defaultValue: "Files can't start a task in this Cloud project yet. Remove them to continue." })
 		: undefined;
-	const workspaceReady = Boolean(preparedId && workspaceFiles.data);
-	// Files staged into one project's worktree do not exist in another's.
-	const attachmentsProject = useRef(projectId);
-	if (attachmentsProject.current !== projectId) {
-		attachmentsProject.current = projectId;
-		writeChatAttachments(draftScope, []);
-	}
+	// A Cloud task runs away from this computer, so it takes the files' bytes instead
+	// of their paths here.
+	const needsFileBytes = (text: string) => task.isCloudProject && stagedAttachmentParts(text).attachments.length > 0;
+	const withFileBytes = async (text: string, attachments: FileAttachmentPayload[] | undefined) => {
+		try {
+			const brief = await briefWithDraftFiles(text, remoteBase ?? getApiBaseUrl());
+			return { text: brief.text, attachments: [...brief.files, ...(attachments ?? [])] };
+		} catch {
+			throw new AoError("ATTACHMENT_UNREADABLE", t("chat.draft.readAttachmentFailed"));
+		}
+	};
 	// "/" skills come from this computer's agent; a Cloud task's agent runs in its sandbox without them.
 	// The host reads the agent's skill folders, so a first chat with an agent lists
 	// them too; the list a session of this agent last reported comes first.
@@ -416,10 +439,10 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			bytes: attachment.file?.size ?? Math.floor((attachment.data.length * 3) / 4),
 			file: attachment.file ?? (attachment.data ? decodeSentAttachment(attachment.data, attachment.mimeType) : undefined),
 		}));
-		// The page's message tiles belong to its draft chat; its inline images to the prepared worktree's session.
+		// The page's message tiles belong to its draft chat; its inline images to the draft's files.
 		if (previews.length > 0) {
 			rememberSentAttachments(previews, draftId);
-			if (preparedId) rememberSentAttachments(previews, preparedId);
+			rememberSentAttachments(previews, DRAFT_FILES_ID);
 		}
 		return {
 			text: withSpawnAttachmentReferences(text, paths),
@@ -440,6 +463,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			projectId: targetRef.current.projectId,
 			report: Boolean(report),
 			hadFiles: Boolean(attachments?.length),
+			draftFiles: readChatSessionDraft(draftScope).composer.delivery?.draft?.attachments ?? [],
 			retry: false,
 			inFlight: false,
 			resetRequested: false,
@@ -468,7 +492,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		live.retry = Boolean(saved);
-		const opening = openingAttachments(text, attachments);
+		const sent = needsFileBytes(text) ? await withFileBytes(text, attachments) : { text, attachments };
+		const opening = openingAttachments(sent.text, sent.attachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
 		setEcho(brief);
 		setRefusedRetry(undefined);
@@ -499,7 +524,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
-			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			const launching = launch.launch(settings.ultracode ? withUltracode(sent.text) : sent.text, { clientRequestId: clientMessageId, replay, attachments: sent.attachments });
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
@@ -510,7 +535,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		} catch (error) {
 			if (live.detached) {
 				clearPendingLaunch(hostKey, clientMessageId);
-				reportBackgroundStartFailure(t, live, hostId, live.followUp ? `${text}\n\n${live.followUp.text}` : text, error);
+				const body = live.draftFiles.length > 0 ? stagedAttachmentParts(text).body : text;
+				reportBackgroundStartFailure(t, live, hostId, live.followUp ? `${body}\n\n${live.followUp.text}` : body, error);
 				return;
 			}
 			setEcho(undefined);
@@ -547,15 +573,14 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 
 	// The fallback starts what the composer holds now; a brief the user cleared stays cleared.
 	const sendFallback = async () => {
-		const text = readChatSessionDraft(draftScope).composer.text.trim();
+		const { composer } = readChatSessionDraft(draftScope);
+		const typed = composer.text.trim();
 		// A second click before the page re-renders must not start it twice.
-		if (!text || fallbackInFlight.current || attachmentsPreparing) return;
+		if (!typed || fallbackInFlight.current || attachmentsPreparing) return;
 		fallbackInFlight.current = true;
 		const target = { ...targetRef.current };
 		fallbackRequest.current ??= crypto.randomUUID();
 		const clientMessageId = fallbackRequest.current;
-		const opening = openingAttachments(text, heldAttachments);
-		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
 		const fallback = task.fallbackAction;
 		// The bar shows what the fallback actually sends.
 		const settings = fallback === "bypass-permissions"
@@ -563,10 +588,14 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			: barSettings;
 		setFallbackFailed(false);
 		setFallbackStarting(true);
-		setEcho(brief);
 		setLaunched(settings);
 		try {
-			const sessionId = await task.launchFallback(settings.ultracode ? withUltracode(text) : text, clientMessageId, heldAttachments);
+			const text = withAttachmentReferences(typed, composer.attachments.map((attachment) => attachment.path));
+			const sent = needsFileBytes(text) ? await withFileBytes(text, heldAttachments) : { text, attachments: heldAttachments };
+			const opening = openingAttachments(sent.text, sent.attachments);
+			const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
+			setEcho(brief);
+			const sessionId = await task.launchFallback(settings.ultracode ? withUltracode(sent.text) : sent.text, clientMessageId, sent.attachments);
 			opening.showInSession(sessionId);
 			fallbackRequest.current = undefined;
 			writeChatComposerText(draftScope, "");
@@ -693,14 +722,13 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			<BareTopbarDragStrip />
 			<ChatWorkspace
 				// A different project is a different worktree: the composer reloads its
-				// draft (text kept, staged files dropped above). So does a draft written
-				// from outside this page.
+				// draft, text and files. So does a draft written from outside this page.
 				key={`${projectId}:${draftRevision}`}
 				snapshot={snapshot}
 				onSessionLinkOpen={openSessionLink}
 				uiSessionId={draftId}
 				assetBaseUrl={remoteBase}
-				assetSessionId={preparedId ?? ""}
+				assetSessionId={DRAFT_FILES_ID}
 				remoteHostId={hostId}
 				// The pending launch below tracks its own unanswered send.
 				parkUnsentSends={false}
@@ -723,7 +751,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				cloudAttachments={cloudFiles}
 				attachmentsRefusal={pendingLaunch ? undefined : attachmentsRefusal}
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
-				onStageAttachments={workspaceReady ? stagePrepared : undefined}
+				onStageAttachments={keepsDraftFiles && (!task.isCloudProject || cloudFiles) ? stageDraftFiles : undefined}
+				onUpdateAttachmentLeases={keepsDraftFiles ? updateDraftFiles : undefined}
 				filePaths={workspaceFiles.data?.paths}
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				filePathsLoading={workspaceFiles.isLoading}
@@ -863,7 +892,10 @@ type LiveSend = {
 	name: string;
 	projectId: string;
 	report: boolean;
+	/** It carried files only the composer held, which a restored brief cannot bring back. */
 	hadFiles: boolean;
+	/** The stored files it named, which a restored brief does. */
+	draftFiles: ChatDraftAttachment[];
 	retry: boolean;
 	inFlight: boolean;
 	resetRequested: boolean;
@@ -893,6 +925,7 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 			reportBackgroundStartFailure(t, live, hostId, text, error, true);
 			return;
 		}
+		writeChatAttachments(scope, live.draftFiles);
 		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
 		useUiStore.getState().requestNewTask(live.projectId, hostId, { report: live.report });
 	};
