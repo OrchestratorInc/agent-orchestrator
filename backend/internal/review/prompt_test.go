@@ -130,7 +130,7 @@ func TestOpenCodeV2PromptListsPermittedShellCommands(t *testing.T) {
 
 func TestSingleLineSubmitExamples(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerAgy, domain.ReviewerKiro} {
-		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
+		post, record, _ := reviewSubmitExamplesFor(LaunchSpec{Harness: harness, WorkerID: "worker-1"}, "darwin")
 		wantPost := "gh api"
 		switch harness {
 		case domain.ReviewerOpenCodeV2:
@@ -209,6 +209,7 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 				"Use only ao review post-github for step 1, never gh api directly",
 				"the run is not active, skip that task without posting or recording",
 				"check review run before posting",
+				"temporarily unavailable, proceed to step 2 without --review-id",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("%s review prompt missing %q", harness, want)
@@ -218,5 +219,21 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 				t.Fatalf("%s review prompt bypasses the run check", harness)
 			}
 		})
+	}
+}
+
+func TestAgyWindowsSubmitExamplesUseEscapedJSON(t *testing.T) {
+	post, record, rules := reviewSubmitExamplesFor(LaunchSpec{Harness: domain.ReviewerAgy, WorkerID: "worker-1"}, "windows")
+	if post != "'<review JSON>' | ao review post-github --session worker-1" {
+		t.Fatalf("post = %q", post)
+	}
+	wantRecord := "'<review Markdown as one JSON string>' | ao review submit --session worker-1 --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body-json -"
+	if record != wantRecord {
+		t.Fatalf("record = %q, want %q", record, wantRecord)
+	}
+	for _, r := range agyWindowsDeniedBodyChars {
+		if want := fmt.Sprintf("%c as \\"+"u%04x", r, r); !strings.Contains(rules, want) {
+			t.Errorf("windows rules missing %q:\n%s", want, rules)
+		}
 	}
 }

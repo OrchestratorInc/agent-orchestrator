@@ -2096,3 +2096,46 @@ func TestLauncherDeferredOpenCodeReviewerRechecksAfterEmptyGateExpires(t *testin
 		t.Fatalf("ready reviewer: err=%v sends=%d raw=%d, want one send and rendered-only evidence", err, len(rt.sentMsgs), rt.outputReads)
 	}
 }
+
+type fakeVersionedReviewer struct {
+	*fakeReviewer
+	policyVersion string
+}
+
+func (f *fakeVersionedReviewer) ReviewPolicyVersion() string { return f.policyVersion }
+
+func TestLauncherPolicyVersionPersistsAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	reviewer := &fakeVersionedReviewer{fakeReviewer: &fakeReviewer{}, policyVersion: "agy-settings-v1"}
+	rt := &fakeRuntime{alive: true}
+	l := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir, WithExecutable(func() (string, error) { return "/bin/ao", nil })).(*agentLauncher)
+
+	// Pre-upgrade live pane has no recorded policy stamp.
+	if l.PolicyCurrent(domain.ReviewerAgy, "review-mer-1", "launch-old") {
+		t.Fatal("expected missing stamp to report outdated policy")
+	}
+
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerAgy
+	spec.LaunchID = "launch-new"
+	launch, err := l.Spawn(ctx, spec)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+
+	// Simulate a daemon restart with a fresh launcher sharing dataDir.
+	restarted := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir).(*agentLauncher)
+	if !restarted.PolicyCurrent(domain.ReviewerAgy, launch.HandleID, "launch-new") {
+		t.Fatal("expected stamped launch to remain current across restart")
+	}
+	if restarted.PolicyCurrent(domain.ReviewerAgy, launch.HandleID, "launch-old") {
+		t.Fatal("expected mismatched launch ID to report outdated policy")
+	}
+
+	// Policy version bump invalidates panes launched under the older version.
+	reviewer.policyVersion = "agy-settings-v2"
+	if restarted.PolicyCurrent(domain.ReviewerAgy, launch.HandleID, "launch-new") {
+		t.Fatal("expected older policy version stamp to report outdated policy")
+	}
+}

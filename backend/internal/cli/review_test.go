@@ -51,6 +51,7 @@ func setReviewEnv(t *testing.T) testConfig {
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")
 	t.Setenv("AO_REVIEW_SESSION_ID", "")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "")
 	return cfg
 }
 
@@ -1082,5 +1083,113 @@ func TestAgyReviewPostGitHubEnforcesRunCheckByHarnessEnv(t *testing.T) {
 	}
 	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
 		t.Fatalf("blocked Agy review reached GitHub: %v", statErr)
+	}
+}
+
+func TestReviewSubmitRejectsMismatchedReviewerWorker(t *testing.T) {
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+
+	var submits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/reviews/submit") {
+			submits.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"review":{"id":"run-1","verdict":"approved"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	for _, tc := range []struct {
+		name  string
+		stdin string
+		args  []string
+	}{
+		{
+			name: "positional overrides matching --session",
+			args: []string{"review", "submit", "--session", "mer-1", "other-worker", "--run", "run-1", "--verdict", "approved"},
+		},
+		{
+			name: "repeated --session overrides first value",
+			args: []string{"review", "submit", "--session", "mer-1", "--session", "other-worker", "--run", "run-1", "--verdict", "approved"},
+		},
+		{
+			name: "mismatched --session",
+			args: []string{"review", "submit", "--session", "other-worker", "--run", "run-1", "--verdict", "approved"},
+		},
+		{
+			name:  "batch --reviews with positional override",
+			stdin: `[{"runId":"run-1","verdict":"approved"}]`,
+			args:  []string{"review", "submit", "--session", "mer-1", "other-worker", "--reviews", "-"},
+		},
+		{
+			name:  "batch --reviews with repeated --session",
+			stdin: `[{"runId":"run-1","verdict":"approved"}]`,
+			args:  []string{"review", "submit", "--session", "mer-1", "--session", "other-worker", "--reviews", "-"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := aliveDeps()
+			if tc.stdin != "" {
+				deps.In = strings.NewReader(tc.stdin)
+			}
+			_, _, err := executeCLI(t, deps, tc.args...)
+			if err == nil || !strings.Contains(err.Error(), "target worker does not match the reviewer worker") {
+				t.Fatalf("err = %v, want worker mismatch error", err)
+			}
+		})
+	}
+	if submits.Load() != 0 {
+		t.Fatalf("mismatched submit reached daemon %d time(s)", submits.Load())
+	}
+
+	// Matching worker succeeds when AO_REVIEW_WORKER_SESSION_ID is set.
+	if _, errOut, err := executeCLI(t, aliveDeps(),
+		"review", "submit", "--session", "mer-1", "--run", "run-1", "--verdict", "approved"); err != nil {
+		t.Fatalf("matching worker submit failed: %v\nstderr=%s", err, errOut)
+	}
+	if submits.Load() != 1 {
+		t.Fatalf("submits = %d, want 1", submits.Load())
+	}
+}
+
+func TestReviewPostGitHubRetriesTransientDaemonUnavailable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_REVIEW_HARNESS", "agy")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho 99\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	const active = `{"runs":[{"id":"run-1","sessionId":"mer-1","status":"running","prUrl":"https://github.com/o/r/pull/1","targetSha":"sha1"}]}`
+	srv, capture := reviewServer(t, http.StatusOK, active)
+	// Start with no run-file (daemon restarting), then restore it on the first retry sleep.
+	var sleeps int
+	deps := aliveDeps()
+	deps.Sleep = func(time.Duration) {
+		sleeps++
+		if sleeps == 1 {
+			writeRunFileFor(t, cfg, srv)
+		}
+	}
+	deps.In = strings.NewReader(`{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"sha1","body":"summary"}}`)
+	out, errOut, err := executeCLI(t, deps, "review", "post-github", "--session", "mer-1")
+	if err != nil {
+		t.Fatalf("post-github failed after transient outage: %v\nstderr=%s", err, errOut)
+	}
+	if out != "99\n" {
+		t.Fatalf("out = %q, want 99\\n", out)
+	}
+	if sleeps != 1 {
+		t.Fatalf("sleeps = %d, want 1 retry", sleeps)
+	}
+	if capture.method != http.MethodGet || capture.path != "/api/v1/sessions/mer-1/reviews" {
+		t.Fatalf("run lookup = %s %s", capture.method, capture.path)
 	}
 }

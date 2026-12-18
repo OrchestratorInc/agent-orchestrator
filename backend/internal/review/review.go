@@ -628,7 +628,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			worker.Metadata.WorkspacePath = checkout
 		}
 	}
-	replaceSurface := hasConfigOverride || replaceWorkspaceSurface
+	staleLaunchPolicy := hasReview && selectedMode != domain.ReviewerInterfaceChat && reviewRow.ReviewerHandleID != "" &&
+		!e.launcherPolicyCurrent(harness, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
+	replaceSurface := hasConfigOverride || replaceWorkspaceSurface || staleLaunchPolicy
 	now := e.clock()
 	reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, "", domain.ActivityActive, now)
 	if err != nil {
@@ -1183,6 +1185,18 @@ func reviewerPaneReusable(reviewRow domain.Review, hadRunningReviewer bool) bool
 		return true
 	}
 	return hadRunningReviewer
+}
+
+type launchPolicyChecker interface {
+	PolicyCurrent(harness domain.ReviewerHarness, handleID, launchID string) bool
+}
+
+func (e *Engine) launcherPolicyCurrent(harness domain.ReviewerHarness, handleID, launchID string) bool {
+	checker, ok := e.launcher.(launchPolicyChecker)
+	if !ok {
+		return true
+	}
+	return checker.PolicyCurrent(harness, handleID, launchID)
 }
 
 func reviewRunsCancellingForHarness(runs []domain.ReviewRun, harness domain.ReviewerHarness) bool {

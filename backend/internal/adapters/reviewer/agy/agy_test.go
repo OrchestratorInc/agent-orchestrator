@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -684,16 +686,20 @@ func TestReviewCommandPassesScopedSubmissionPermissions(t *testing.T) {
 	if err := json.Unmarshal([]byte(spec.Argv[idx+1]), &cfg); err != nil {
 		t.Fatalf("decode --settings JSON %q: %v", spec.Argv[idx+1], err)
 	}
-	if len(cfg.Permissions.Allow) != 3 {
-		t.Fatalf("allow rules = %#v, want 3 scoped submission rules", cfg.Permissions.Allow)
+	wantAllowCount := 3
+	if runtime.GOOS == "windows" {
+		wantAllowCount = 2
+	}
+	if len(cfg.Permissions.Allow) != wantAllowCount {
+		t.Fatalf("allow rules = %#v, want %d scoped submission rules", cfg.Permissions.Allow, wantAllowCount)
 	}
 	joinedAllow := strings.Join(cfg.Permissions.Allow, "\n")
-	for _, forbidden := range []string{"gh api", "command(*)", "write_file"} {
+	for _, forbidden := range []string{"gh api", "command(*)", "write_file", "( .*)?"} {
 		if strings.Contains(joinedAllow, forbidden) {
 			t.Fatalf("allow rules must not contain %q: %#v", forbidden, cfg.Permissions.Allow)
 		}
 	}
-	for _, want := range []string{"printf", "ao review post-github --session ", "ao review submit --session "} {
+	for _, want := range []string{"ao review post-github --session ", "ao review submit --session "} {
 		if !strings.Contains(joinedAllow, want) {
 			t.Fatalf("allow rules missing %q: %#v", want, cfg.Permissions.Allow)
 		}
@@ -713,6 +719,19 @@ func TestReviewerSettingsForPlatform(t *testing.T) {
 			t.Fatalf("decode settings %q: %v", raw, err)
 		}
 		return got
+	}
+	compileCommandRegex := func(t *testing.T, rule string) *regexp.Regexp {
+		t.Helper()
+		const prefix = "command(regex:"
+		if !strings.HasPrefix(rule, prefix) || !strings.HasSuffix(rule, ")") {
+			t.Fatalf("rule %q is not a command(regex:...) rule", rule)
+		}
+		pattern := strings.TrimSuffix(strings.TrimPrefix(rule, prefix), ")")
+		re, err := regexp.Compile("^(?:" + pattern + ")$")
+		if err != nil {
+			t.Fatalf("compile regex rule %q: %v", rule, err)
+		}
+		return re
 	}
 
 	// POSIX: prefix rules pinned to the worker session.
@@ -740,29 +759,90 @@ func TestReviewerSettingsForPlatform(t *testing.T) {
 		t.Fatalf("posix deny = %#v, want %#v", posix.Permissions.Deny, wantPosixDeny)
 	}
 
-	// Windows: full-line regex rules with regex metacharacters in the worker ID escaped.
+	// Windows: full-line regex rules constraining the entire submission pipeline
+	// with no unrestricted suffix or standalone printf grant.
 	winRaw, err := reviewerSettingsJSONFor("acme.dev-2", "windows")
 	if err != nil {
 		t.Fatalf("reviewerSettingsJSONFor(windows): %v", err)
 	}
 	win := decode(t, winRaw)
-	wantWinAllow := []string{
-		`command(regex:printf( .*)?)`,
-		`command(regex:ao review post-github --session acme\.dev-2( .*)?)`,
-		`command(regex:ao review submit --session acme\.dev-2( .*)?)`,
+	if len(win.Permissions.Allow) != 2 {
+		t.Fatalf("windows allow = %#v, want 2 full-line submission regex rules", win.Permissions.Allow)
 	}
-	if !slices.Equal(win.Permissions.Allow, wantWinAllow) {
-		t.Fatalf("windows allow = %#v, want %#v", win.Permissions.Allow, wantWinAllow)
+	winAllowREs := []*regexp.Regexp{
+		compileCommandRegex(t, win.Permissions.Allow[0]),
+		compileCommandRegex(t, win.Permissions.Allow[1]),
 	}
-	wantWinDeny := []string{
-		"write_file(*)",
-		"mcp(*)",
-		`command(regex:git push( .*)?)`,
-		`command(regex:git commit( .*)?)`,
-		`command(regex:gh pr merge( .*)?)`,
+	matchesAny := func(res []*regexp.Regexp, cmd string) bool {
+		for _, re := range res {
+			if re.MatchString(cmd) {
+				return true
+			}
+		}
+		return false
 	}
-	if !slices.Equal(win.Permissions.Deny, wantWinDeny) {
-		t.Fatalf("windows deny = %#v, want %#v", win.Permissions.Deny, wantWinDeny)
+	for _, allowed := range []string{
+		`printf '%s' '{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"abc123","body":"LGTM"}}' | ao review post-github --session acme.dev-2`,
+		`'{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"abc123","body":"LGTM"}}' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '"Looks good\u003b no issues."' | ao review submit --session acme.dev-2 --run run-1 --verdict approved --review-id 42 --body-json -`,
+		`'"Looks good."' | ao review submit --session acme.dev-2 --run run-1 --verdict changes_requested --body-json -`,
+	} {
+		if !matchesAny(winAllowREs, allowed) {
+			t.Errorf("windows allow rules rejected valid submission command:\n%s", allowed)
+		}
+	}
+	for _, blocked := range []string{
+		`printf ok`,
+		`printf ok; git push`,
+		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2 & git push`,
+		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2; calc`,
+		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2 > out.txt`,
+		`printf '%s' '{"a":"$(whoami)"}' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '{"a":"%COMSPEC%"}' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '{"a":"b;c"}' | ao review post-github --session acme.dev-2`,
+		`printf '%s' '{"a":"b"}' | ao review post-github --session acmeXdev-2`,
+		`printf '%s' '"ok"' | ao review submit --session acme.dev-2 other-worker --run run-1 --verdict approved --body-json -`,
+		`printf '%s' '"ok"' | ao review submit --session acme.dev-2 --session other-worker --run run-1 --verdict approved --body-json -`,
+		`printf '%s' '"ok"' | ao review submit --session acme.dev-2 --run run-1 --verdict approved --body-json - & git push`,
+		`printf '%s' '"ok"' | ao review submit --session acme.dev-2 --run run-1 --verdict approved --body C:\secret.txt`,
+		"printf '%s' '\"line1\nline2\"' | ao review submit --session acme.dev-2 --run run-1 --verdict approved --body-json -",
+	} {
+		if matchesAny(winAllowREs, blocked) {
+			t.Errorf("windows allow rules must reject unsafe command:\n%s", blocked)
+		}
+	}
+
+	if !slices.Contains(win.Permissions.Deny, "write_file(*)") || !slices.Contains(win.Permissions.Deny, "mcp(*)") {
+		t.Fatalf("windows deny missing write_file/mcp: %#v", win.Permissions.Deny)
+	}
+	var winDenyCmdREs []*regexp.Regexp
+	for _, rule := range win.Permissions.Deny {
+		if strings.HasPrefix(rule, "command(") {
+			winDenyCmdREs = append(winDenyCmdREs, compileCommandRegex(t, rule))
+		}
+	}
+	if len(winDenyCmdREs) != 3 {
+		t.Fatalf("windows command deny rules = %#v, want 3", win.Permissions.Deny)
+	}
+	for _, denied := range []string{
+		"git push",
+		"git push origin main",
+		"git.exe -C C:\\repo push --force",
+		"echo ok; git commit -m x",
+		"echo ok & gh.exe pr merge 1",
+	} {
+		if !matchesAny(winDenyCmdREs, denied) {
+			t.Errorf("windows deny rules missed mutating command: %q", denied)
+		}
+	}
+	for _, benign := range []string{
+		"git status",
+		"git diff -- push.go",
+		"git log --grep push",
+	} {
+		if matchesAny(winDenyCmdREs, benign) {
+			t.Errorf("windows deny rules false-positived on read-only command: %q", benign)
+		}
 	}
 
 	// Missing or invalid worker session IDs fail closed: no submission allows, all denies kept.

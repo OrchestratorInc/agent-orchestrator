@@ -511,6 +511,13 @@ type fakeLauncher struct {
 	// killOnDestroy makes Destroy confirm the kill, as a real process-group
 	// kill does.
 	killOnDestroy bool
+	// policyStale makes PolicyCurrent return false so tests can simulate a live
+	// pane launched before a required launch-time policy change.
+	policyStale bool
+}
+
+func (f *fakeLauncher) PolicyCurrent(domain.ReviewerHarness, string, string) bool {
+	return !f.policyStale
 }
 
 func (f *fakeLauncher) ReportsActivity(domain.ReviewerHarness) bool { return f.reportsActivity }
@@ -2704,6 +2711,65 @@ func TestTriggerRespawnsLivePaneWithoutReviewerAgentSession(t *testing.T) {
 	}
 	if !launcher.spawned || launcher.notified {
 		t.Fatalf("expected spawn when live pane has no native reviewer session id: %+v", launcher)
+	}
+}
+
+func TestTriggerReplacesLivePaneWithOutdatedLaunchPolicy(t *testing.T) {
+	store := &fakeStore{
+		review: &domain.Review{
+			ID:               "rev-1",
+			SessionID:        "mer-1",
+			Harness:          domain.ReviewerAgy,
+			ReviewerHandleID: "review-mer-1",
+			ReviewerLaunchID: "launch-old",
+		},
+		runs: []domain.ReviewRun{{
+			ID:        "run-old",
+			ReviewID:  "rev-1",
+			SessionID: "mer-1",
+			Harness:   domain.ReviewerAgy,
+			LaunchID:  "launch-old",
+			PRURL:     "https://github.com/o/r/pull/1",
+			TargetSHA: "sha0",
+			Status:    domain.ReviewRunRunning,
+		}},
+	}
+	launcher := &fakeLauncher{alive: true, handle: "review-mer-1", policyStale: true}
+	projects := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerAgy}}}}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), projects, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	if !launcher.spawned || launcher.notified {
+		t.Fatalf("stale-policy pane must be replaced via Spawn, not Notify: %+v", launcher)
+	}
+}
+
+func TestReadoptRejectsLivePaneWithOutdatedLaunchPolicy(t *testing.T) {
+	review := domain.Review{
+		ID:               "rev-1",
+		SessionID:        "mer-1",
+		Harness:          domain.ReviewerAgy,
+		ReviewerHandleID: "review-mer-1",
+		ReviewerLaunchID: "launch-old",
+	}
+	run := domain.ReviewRun{
+		ID:        "run-old",
+		ReviewID:  "rev-1",
+		SessionID: "mer-1",
+		Harness:   domain.ReviewerAgy,
+		LaunchID:  "launch-old",
+		Status:    domain.ReviewRunRunning,
+	}
+	launcher := &fakeLauncher{alive: true, handle: "review-mer-1", policyStale: true}
+	eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if eng.readoptable(context.Background(), run, review, map[string]reviewerProbe{}) {
+		t.Fatal("stale-policy pane must not be readopted across daemon restart")
+	}
+	launcher.policyStale = false
+	if !eng.readoptable(context.Background(), run, review, map[string]reviewerProbe{}) {
+		t.Fatal("current-policy pane should remain readoptable across daemon restart")
 	}
 }
 
