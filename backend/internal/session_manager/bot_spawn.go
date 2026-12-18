@@ -364,7 +364,8 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 	if err := validateSpawnModel(cfg.Harness, resolved.Model); err != nil {
 		return ports.AgentConfig{}, errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
 	}
-	if strings.TrimSpace(resolved.Effort) != "" && !botHarnessTakesEffort(cfg.Harness) {
+	inheritedOpenCodeEffort := !cfg.EffortOverride && (cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
+	if strings.TrimSpace(resolved.Effort) != "" && (!botHarnessTakesEffort(cfg.Harness) || inheritedOpenCodeEffort) {
 		if cfg.EffortOverride {
 			return ports.AgentConfig{}, errors.Errorf("%w for harness %q", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
