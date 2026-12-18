@@ -15,8 +15,11 @@ export function useSessionDevice(config: ServerConfig | null | undefined, sessio
 	const key = config && sessionId ? `${config.hostId ?? `${config.host}:${config.httpPort}`}\n${sessionId}` : "";
 	const [lease, setLease] = useState<SessionDeviceLease | null>(() => (key ? rememberedLease<SessionDeviceLease>(key) : null));
 	const foreground = useForeground();
+	// Only another session reloads the remembered lease; pausing keeps the current one.
 	useEffect(() => {
 		setLease(key ? rememberedLease<SessionDeviceLease>(key) : null);
+	}, [key]);
+	useEffect(() => {
 		if (!config || !key || !foreground || !enabled) return;
 		const controller = new AbortController();
 		const stop = startSessionDevicePoll(
