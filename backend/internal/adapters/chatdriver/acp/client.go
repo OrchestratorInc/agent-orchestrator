@@ -71,6 +71,7 @@ func (c *conversation) RequestPermission(
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}
+	skipAutoAllow := false
 	if noFileEdits {
 		switch {
 		case changesFiles(params.ToolCall.Kind):
@@ -85,12 +86,13 @@ func (c *conversation) RequestPermission(
 				}
 			}
 		case pointerValue(params.ToolCall.Kind) == "":
-			if !editsOnlyInside(params.ToolCall, writableDir) {
+			if editsOutside(params.ToolCall, writableDir) {
 				return refuseFileEdit(params), nil
 			}
+			skipAutoAllow = true
 		}
 	}
-	if policy != nil {
+	if !skipAutoAllow && policy != nil {
 		if selected, handled := policy(mode, params); handled {
 			if selected == CancelPermission {
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
@@ -106,7 +108,7 @@ func (c *conversation) RequestPermission(
 				"provider permission policy selected unoffered option %q", selected)
 		}
 	}
-	if noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+	if !skipAutoAllow && noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
 		// The provider runs ask-first for a session that may not edit files (see
 		// askingPermission); AO keeps the user's bypass for everything but edits.
 		if allow, ok := allowOnceOption(params); ok {
@@ -191,10 +193,7 @@ func acceptsEdits(mode ports.PermissionMode) bool {
 	return false
 }
 
-// editsOnlyInside reports an edit whose every target is inside dir. The targets
-// are the call's locations and the paths in its input; an edit naming none is
-// not inside.
-func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
+func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 	var paths []string
 	for _, location := range call.Locations {
 		paths = append(paths, location.Path)
@@ -215,6 +214,14 @@ func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
 			}
 		}
 	}
+	return paths
+}
+
+// editsOnlyInside reports an edit whose every target is inside dir. The targets
+// are the call's locations and the paths in its input; an edit naming none is
+// not inside.
+func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
+	paths := editTargetPaths(call)
 	if len(paths) == 0 {
 		return false
 	}
@@ -224,6 +231,15 @@ func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
 		}
 	}
 	return true
+}
+
+func editsOutside(call acpsdk.ToolCallUpdate, dir string) bool {
+	for _, path := range editTargetPaths(call) {
+		if !sessionartifacts.Contains(dir, path) {
+			return true
+		}
+	}
+	return false
 }
 
 func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {

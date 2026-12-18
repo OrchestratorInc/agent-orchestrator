@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -388,7 +389,6 @@ func TestACPNoFileEditsEnforcesStoredEditKindWhenOmitted(t *testing.T) {
 
 func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "artifacts", "ao-1")
-	inside := filepath.Join(dir, "report.html")
 	outside := filepath.Join(t.TempDir(), "repo", "main.go")
 	options := []acpsdk.PermissionOption{
 		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
@@ -404,16 +404,6 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 			name: "unstored workspace edit without kind refused",
 			req:  acpsdk.ToolCallUpdate{ToolCallId: "raced-edit", RawInput: map[string]any{"file_path": outside}},
 			want: "reject-once",
-		},
-		{
-			name: "unstored call without kind or paths refused",
-			req:  acpsdk.ToolCallUpdate{ToolCallId: "raced-unknown"},
-			want: "reject-once",
-		},
-		{
-			name: "unstored artifact target without kind allowed in bypass",
-			req:  acpsdk.ToolCallUpdate{ToolCallId: "raced-artifact", RawInput: map[string]any{"file_path": inside}},
-			want: "allow-once",
 		},
 		{
 			name: "explicit execute still allowed in bypass",
@@ -434,6 +424,73 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 			})
 			if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
 				t.Fatalf("response = %#v, %v, want %s", response, err, tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		req  acpsdk.ToolCallUpdate
+	}{
+		{
+			name: "shell command without kind parks for approval instead of refusing",
+			req: acpsdk.ToolCallUpdate{
+				ToolCallId: "unkinded-shell",
+				Title:      acpsdk.Ptr("Run git status"),
+				RawInput:   map[string]any{"command": "git status"},
+			},
+		},
+		{
+			name: "opaque call without kind or paths parks for approval instead of bypassing",
+			req:  acpsdk.ToolCallUpdate{ToolCallId: "raced-unknown"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := newPermissionTestConversation()
+			conv.noFileEdits = true
+			conv.writableDir = dir
+			conv.permissionMode = ports.PermissionModeBypassPermissions
+			conv.permissionFor = StandardPermissionPolicy(ports.PermissionModeBypassPermissions)
+
+			done := make(chan acpsdk.RequestPermissionResponse, 1)
+			errCh := make(chan error, 1)
+			go func() {
+				resp, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+					ToolCall: tc.req,
+					Options:  options,
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				done <- resp
+			}()
+
+			select {
+			case ev := <-conv.events:
+				if ev.Kind != ports.ChatEventApprovalRequested {
+					t.Fatalf("event = %v, want ChatEventApprovalRequested", ev.Kind)
+				}
+				if err := conv.ResolveRequest(context.Background(), ev.RequestID, ports.ChatDecision{ID: "allow-once"}); err != nil {
+					t.Fatalf("ResolveRequest: %v", err)
+				}
+			case resp := <-done:
+				t.Fatalf("resolved without prompting: %#v", resp)
+			case err := <-errCh:
+				t.Fatalf("RequestPermission: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for ChatEventApprovalRequested")
+			}
+
+			select {
+			case resp := <-done:
+				if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow-once" {
+					t.Fatalf("response = %#v, want allow-once", resp)
+				}
+			case err := <-errCh:
+				t.Fatalf("RequestPermission: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for RequestPermission response")
 			}
 		})
 	}
