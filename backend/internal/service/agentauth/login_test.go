@@ -462,6 +462,7 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "setup_token", nil, true},
 		{"cline", "browser", []string{"auth", "cline"}, false},
 		{"kiro", "browser", []string{"login", "--license", "free"}, false},
+		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
 		{"cursor", "browser", []string{"login"}, false},
 		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
