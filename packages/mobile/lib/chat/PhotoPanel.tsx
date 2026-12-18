@@ -61,7 +61,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 	};
 
 	const choose = async (photo: LibraryPhoto) => {
-		if (!hold(photo.uri)) return;
+		if (!hold(photo.uri, photo)) return;
 		haptics.tap();
 		const working = setTimeout(() => setReading(true), READING_SHOWN_AFTER_MS);
 		try {
@@ -138,13 +138,14 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 						</Pressable>
 					</Animated.View>
 				</Animated.View>
-				<PanelStill panel={panel} />
+			</Animated.View>
+			<PanelStill panel={panel}>
 				{reading ? (
 					<View style={styles.reading} pointerEvents="none">
 						<ActivityIndicator color={onCamera.controlMark} accessibilityLabel="Reading photo" />
 					</View>
 				) : null}
-			</Animated.View>
+			</PanelStill>
 		</View>
 	);
 }

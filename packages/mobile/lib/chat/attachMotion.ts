@@ -38,12 +38,13 @@ export const PANEL_THROW_MS = 220;
 export const REDUCED_FADE_MS = 150;
 
 /**
- * A photo just taken flying into its tile in the composer: on iOS a spring
- * that stops as it arrives rather than overshooting the tile; on Android
- * Material's standard curve over a medium duration.
+ * A photo flying into its tile in the composer, on both platforms: it sets off
+ * gently, then eases all the way in, slowing to a stop on the tile. (A spring
+ * clamped short of overshooting stops dead while still moving fast.)
  */
-export const PHOTO_LAND_SPRING = { damping: 26, stiffness: 260, mass: 1, overshootClamping: true } as const;
-export const PHOTO_LAND_MS = 400;
+export const PHOTO_LAND_MS = 420;
+/** How long a photo may wait to be drawn before it flies anyway. */
+export const PHOTO_DRAWN_WAIT_MS = 500;
 /** The still fading in over the live camera as the shutter fires. */
 export const PHOTO_FREEZE_MS = 90;
 /** The panel fading off the tile once the photo is in place, showing the tile under it. */

@@ -184,8 +184,8 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 						</MenuView>
 					</Animated.View>
 				</Animated.View>
-				<PanelStill panel={panel} />
 			</Animated.View>
+			<PanelStill panel={panel} />
 		</View>
 	);
 }
