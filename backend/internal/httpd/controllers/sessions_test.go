@@ -3029,6 +3029,16 @@ func TestSessionsAPI_PreviewFileServesPreparedSessionAttachmentsOnly(t *testing.
 		t.Fatalf("prepared attachment body = %q, want %q", body, want)
 	}
 
+	// A file attached to an unsent task has no session at all.
+	if err := store.PutCanonical(context.Background(), attachmentstore.DraftFilesID, "attachment-2.png", want); err != nil {
+		t.Fatal(err)
+	}
+	draftBody, draftStatus, _ := doRequest(t, srv, http.MethodGet,
+		"/api/v1/sessions/draft-files/preview/files/.ao/attachments/attachment-2.png", "")
+	if draftStatus != http.StatusOK || !bytes.Equal(draftBody, want) {
+		t.Fatalf("draft file preview = %d, %q", draftStatus, draftBody)
+	}
+
 	otherBody, otherStatus, _ := doRequest(t, srv, http.MethodGet,
 		"/api/v1/sessions/ao-prep/preview/files/secret.txt", "")
 	if otherStatus != http.StatusNotFound || !bytes.Contains(otherBody, []byte(`"code":"SESSION_NOT_FOUND"`)) {

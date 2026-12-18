@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"regexp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -46,6 +47,10 @@ func (m *Manager) stageAttachments(
 		return nil, nil
 	}
 
+	if id == attachmentstore.DraftFilesID {
+		return m.stageDraftFiles(ctx, attachments)
+	}
+
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return nil, errors.Errorf("get %s: %w", id, err)
@@ -70,32 +75,14 @@ func (m *Manager) stageAttachments(
 
 	refs := make([]string, 0, len(attachments))
 	for i, a := range attachments {
-		ext := a.Ext
-		if ext == "" {
-			ext = ".bin"
-		}
-		var name string
-		for attempt := 0; attempt < 8; attempt++ {
-			suffix, err := m.attachmentSuffix()
-			if err != nil {
-				return nil, errors.Errorf("name attachment %d: %w", i+1, err)
-			}
-			name = "attachment-" + suffix + ext
+		name, err := m.putNamedAttachment(a, func(name string) error {
 			if rec.Metadata.WorkspacePath == "" {
-				err = m.attachments.PutCanonicalSource(ctx, id, name, attachmentSource(a))
-			} else {
-				err = m.attachments.PutSource(ctx, id, rec.Metadata.WorkspacePath, name, attachmentSource(a))
+				return m.attachments.PutCanonicalSource(ctx, id, name, attachmentSource(a))
 			}
-			if err == nil {
-				break
-			}
-			if !errors.Is(err, attachmentstore.ErrExists) {
-				return nil, errors.Errorf("write attachment %d: %w", i+1, err)
-			}
-			name = ""
-		}
-		if name == "" {
-			return nil, errors.Errorf("write attachment %d: could not allocate a unique name", i+1)
+			return m.attachments.PutSource(ctx, id, rec.Metadata.WorkspacePath, name, attachmentSource(a))
+		})
+		if err != nil {
+			return nil, errors.Errorf("write attachment %d: %w", i+1, err)
 		}
 		if draft {
 			if leases, ok := m.chatAttachmentLeases(); ok {
@@ -128,6 +115,92 @@ func (m *Manager) stageAttachments(
 		}
 	}
 	return refs, nil
+}
+
+// putNamedAttachment stores one attachment under a fresh random name.
+func (m *Manager) putNamedAttachment(a ports.SpawnAttachment, put func(name string) error) (string, error) {
+	ext := a.Ext
+	if ext == "" {
+		ext = ".bin"
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		suffix, err := m.attachmentSuffix()
+		if err != nil {
+			return "", err
+		}
+		name := "attachment-" + suffix + ext
+		if err := put(name); err == nil {
+			return name, nil
+		} else if !errors.Is(err, attachmentstore.ErrExists) {
+			return "", err
+		}
+	}
+	return "", errors.New("could not allocate a unique name")
+}
+
+// stageDraftFiles stores files attached to a task that has not been sent. They
+// belong to the brief, not to a worktree: one prepared for it can expire or be
+// replaced, and the project can change, while the brief is still open.
+func (m *Manager) stageDraftFiles(ctx context.Context, attachments []ports.SpawnAttachment) ([]string, error) {
+	m.attachments.SweepDraftFiles(ctx, m.clock())
+	refs := make([]string, 0, len(attachments))
+	for i, a := range attachments {
+		name, err := m.putNamedAttachment(a, func(name string) error {
+			return m.attachments.PutCanonicalSource(ctx, attachmentstore.DraftFilesID, name, attachmentSource(a))
+		})
+		if err != nil {
+			return nil, errors.Errorf("write attachment %d: %w", i+1, err)
+		}
+		refs = append(refs, attachmentsDir+"/"+name)
+	}
+	return refs, nil
+}
+
+// updateDraftFiles is UpdateAttachmentLeases for files attached to a task that
+// has not been sent: a removed one is deleted, and the ones an open brief still
+// holds start their wait again. Sessions started from a brief have their own copies.
+func (m *Manager) updateDraftFiles(ctx context.Context, release, renew []string) ([]string, error) {
+	if m.attachments == nil {
+		return []string{}, nil
+	}
+	releaseNames, _ := attachmentNames(release)
+	for _, name := range releaseNames {
+		if err := m.attachments.Remove(ctx, attachmentstore.DraftFilesID, "", name); err != nil {
+			return nil, errors.Errorf("remove draft file %s: %w", name, err)
+		}
+	}
+	missing := []string{}
+	renewNames, renewPaths := attachmentNames(renew)
+	for i, name := range renewNames {
+		kept, err := m.attachments.RenewDraftFile(ctx, name, m.clock())
+		if err != nil {
+			return nil, errors.Errorf("renew draft file %s: %w", name, err)
+		}
+		if !kept {
+			missing = append(missing, renewPaths[i])
+		}
+	}
+	return missing, nil
+}
+
+// draftFilePath finds the files a brief names by the random names staging gives.
+// Their extension can come from a MIME type, such as ".vnd.ms-excel".
+var draftFilePath = regexp.MustCompile(`\.ao/attachments/attachment-[0-9a-f]{32}\.[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*`)
+
+// takeDraftFiles gives a new session its own copy of every draft file its brief
+// names, and reports whether there were any. They reach the worktree with the
+// session's other attachments (restoreAttachments).
+func (m *Manager) takeDraftFiles(ctx context.Context, id domain.SessionID, brief string) (bool, error) {
+	names, _ := attachmentNames(draftFilePath.FindAllString(brief, -1))
+	took := false
+	for _, name := range names {
+		ok, err := m.attachments.TakeDraftFile(ctx, id, name)
+		if err != nil {
+			return took, errors.Errorf("take draft file %s: %w", name, err)
+		}
+		took = took || ok
+	}
+	return took, nil
 }
 
 // attachmentSource is where an attachment's bytes come from: inline data, or
