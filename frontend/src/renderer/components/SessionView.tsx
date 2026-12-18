@@ -184,7 +184,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
-import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
+import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type FilesSource, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { isAbsoluteFileReference, matchWorkspaceFilePath, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
 import { isKnownTextFilePath, isUnpreviewableBinaryPath } from "../../shared/local-file";
 import { fileMediaKind } from "../lib/file-media";
@@ -3159,9 +3159,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [hostId, prepareFilesInspector, queryClient, resetFilesSelection, sessionId, t, uiSessionId]);
 
 	const handleOpenReviewFile = useCallback(
-		(target: { line?: number; path: string }) => {
+		(target: { line?: number; path: string; source?: FilesSource }) => {
 			// A Cloud session's files are not in this machine's workspace manifest.
-			if (session?.cloud) openCenterFile(target.path, { line: target.line, mode: "diff" });
+			if (session?.cloud) openCenterFile(target.path, { line: target.line, mode: "diff", source: target.source });
 			else void revealResolvedWorkspaceFile(target.path, { line: target.line, mode: "diff" });
 		},
 		[openCenterFile, revealResolvedWorkspaceFile, session?.cloud],
@@ -3173,7 +3173,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const threadRequestTargets = useRef(new Map<number, { line?: number; path: string }>());
 	const setFilesSelection = useUiStore((state) => state.setFilesSelection);
 	const handleViewThreadInDiff = useLatestCallback(
-		(target: { line?: number; path: string; threadId?: string }) => {
+		(target: { line?: number; path: string; threadId?: string; source?: FilesSource }) => {
 			const { threadId } = target;
 			if (!threadId) {
 				handleOpenReviewFile(target);
