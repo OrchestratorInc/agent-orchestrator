@@ -1327,8 +1327,8 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.mu.Lock()
 		c.appliedMode = modeID
 		c.mu.Unlock()
-		if modeID != "" {
-			c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: modeID})
+		if modeID != "" && c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: modeID}) && !c.historyReplayActive() {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
 		}
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can

@@ -192,7 +192,7 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 // a catalog for. Only the selected option moves; anything the change should have
 // rebuilt stays as it was until the agent says otherwise, which is the most this
 // can honestly claim from a response that carried no catalog.
-func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConfigOptionValue) {
+func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConfigOptionValue) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.restoredFrom, id)
@@ -202,15 +202,24 @@ func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConf
 		}
 		switch c.configOptions[i].Type {
 		case ports.ChatConfigOptionSelect:
+			if c.configOptions[i].Current.Select == value.Select && c.configOptions[i].Current.Boolean == nil {
+				return false
+			}
 			c.configOptions[i].Current = ports.ChatConfigOptionValue{Select: value.Select}
+			return true
 		case ports.ChatConfigOptionBoolean:
 			if value.Boolean != nil {
 				accepted := *value.Boolean
+				if c.configOptions[i].Current.Boolean != nil && *c.configOptions[i].Current.Boolean == accepted && c.configOptions[i].Current.Select == "" {
+					return false
+				}
 				c.configOptions[i].Current = ports.ChatConfigOptionValue{Boolean: &accepted}
+				return true
 			}
 		}
-		return
+		return false
 	}
+	return false
 }
 
 // configOptionOffers reports whether the live provider-owned catalog offers a

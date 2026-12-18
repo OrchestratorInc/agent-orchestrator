@@ -2320,7 +2320,7 @@ func (c *Controller) dispatch(
 		baselineDone = make(chan struct{})
 		go func() {
 			defer close(baselineDone)
-			c.captureArtifactBaseline(ctx, true)
+			c.captureArtifactBaseline(context.WithoutCancel(ctx), true)
 		}()
 	} else {
 		c.captureArtifactBaseline(ctx, true)

@@ -914,6 +914,7 @@ type host struct {
 	cond             *sync.Cond
 	client           net.Conn
 	clientGeneration uint64
+	detachedSince    time.Time
 	detached         [][]byte
 	detachedBytes    int
 	pendingRequests  map[string]*pendingRequest
@@ -1099,6 +1100,7 @@ func (h *host) detach(conn net.Conn) {
 	h.mu.Lock()
 	if h.client == conn {
 		h.client = nil
+		h.detachedSince = time.Now()
 		h.bufferPendingRequestsLocked()
 	}
 	h.mu.Unlock()
@@ -1110,7 +1112,11 @@ func (h *host) detach(conn net.Conn) {
 func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	detachedSince := time.Now()
+	h.mu.Lock()
+	if h.detachedSince.IsZero() {
+		h.detachedSince = time.Now()
+	}
+	h.mu.Unlock()
 	for {
 		select {
 		case <-ctx.Done():
@@ -1119,9 +1125,6 @@ func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, int
 		}
 		h.mu.Lock()
 		attached := h.client != nil
-		if attached {
-			detachedSince = time.Now()
-		}
 		h.mu.Unlock()
 		if attached {
 			continue
@@ -1129,9 +1132,7 @@ func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, int
 		d, err := readDescriptor(dataDir, sessionID)
 		lost := errors.Is(err, os.ErrNotExist) || err == nil && d.Token != h.token
 		h.mu.Lock()
-		if h.client != nil {
-			detachedSince = time.Now()
-		} else if lost || time.Since(detachedSince) >= detachedLimit {
+		if h.client == nil && (lost || time.Since(h.detachedSince) >= detachedLimit) {
 			h.shutdownOnce.Do(func() { close(h.shutdown) })
 		}
 		h.mu.Unlock()

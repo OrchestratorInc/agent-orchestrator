@@ -68,7 +68,7 @@ const settingsReadTimeoutMs = 10_000;
 // once the daemon is ready.
 const settingsRefetchInterval = (query: Query<Settings>) => {
 	if (query.state.status === "error" || query.state.data === undefined) return 15_000;
-	return getEventsConnectionState() === "connected" ? 60_000 : 15_000;
+	return query.queryKey.length > 1 || getEventsConnectionState() !== "connected" ? 15_000 : 60_000;
 };
 
 export function settingsQueryOptions(hostId?: string) {
