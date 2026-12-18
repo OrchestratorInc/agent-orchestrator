@@ -496,13 +496,13 @@ func (c *SettingsController) setHarnessDefault(w http.ResponseWriter, r *http.Re
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.DisabledModels == nil && req.DefaultModel == nil && req.DefaultEffort == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "name at least one of disabledModels, defaultModel, or defaultEffort", nil)
+	if req.DisabledModels == nil && req.Permissions == nil && req.DefaultModel == nil && req.DefaultEffort == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "name at least one of disabledModels, permissions, defaultModel, or defaultEffort; use an empty disabledModels list to offer every model", nil)
 		return
 	}
 	agent := domain.AgentHarness(chi.URLParam(r, "agent"))
 	snapshot, err := c.Svc.SetHarnessDefault(r.Context(), agent, settingssvc.HarnessDefaultPatch{
-		DisabledModels: req.DisabledModels, DefaultModel: req.DefaultModel, DefaultEffort: req.DefaultEffort,
+		DisabledModels: req.DisabledModels, Permissions: req.Permissions, DefaultModel: req.DefaultModel, DefaultEffort: req.DefaultEffort,
 	})
 	if errors.Is(err, settingssvc.ErrUnknownHarness) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "HARNESS_NOT_FOUND", err.Error(), nil)

@@ -132,14 +132,14 @@ type ChatCapability interface {
 
 // Service reads and writes preferences.
 type Service struct {
-	// harnessMu makes a harness preference patch one read-modify-write, so two
-	// patches to the same harness cannot each restore what the other changed.
-	harnessMu       sync.Mutex
 	store           Store
 	chat            ChatCapability
 	offering        Offering
 	now             func() time.Time
 	chatHibernation atomic.Bool
+	// harnessDefaultMu makes a harness preference patch one read-modify-write,
+	// so two patches to the same harness cannot each restore what the other changed.
+	harnessDefaultMu sync.Mutex
 	// versionRefresh caches the durable toggle: 0 unread, 1 on, 2 off.
 	versionRefresh atomic.Int32
 	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
@@ -587,10 +587,21 @@ var ErrInvalidHarnessDefault = errors.New("invalid harness default")
 // ErrUnknownHarness marks a preference for a harness AO does not know.
 var ErrUnknownHarness = errors.New("unknown harness")
 
+// DefaultPermissions is the mode harness's new sessions start in when neither
+// the session nor its project sets one; empty when the user chose none.
+func (s *Service) DefaultPermissions(ctx context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return ""
+	}
+	return snapshot.HarnessDefaults[string(harness)].Permissions
+}
+
 // HarnessDefaultPatch changes one harness's preference. A nil field keeps
 // what is saved; an empty value clears it.
 type HarnessDefaultPatch struct {
 	DisabledModels *[]string
+	Permissions    *domain.PermissionMode
 	DefaultModel   *string
 	DefaultEffort  *string
 }
@@ -602,19 +613,25 @@ func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarne
 	if !slices.Contains(domain.AllHarnesses, agent) {
 		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
-	s.harnessMu.Lock()
-	defer s.harnessMu.Unlock()
-	current, err := s.store.GetAppSettings(ctx)
+	s.harnessDefaultMu.Lock()
+	defer s.harnessDefaultMu.Unlock()
+	saved, err := s.store.GetAppSettings(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	value := current.HarnessDefaults[string(agent)]
+	value := saved.HarnessDefaults[string(agent)]
 	if patch.DisabledModels != nil {
 		disabled, ok := normalizeDisabledModels(*patch.DisabledModels)
 		if !ok {
 			return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
 		}
 		value.DisabledModels = disabled
+	}
+	if patch.Permissions != nil {
+		if *patch.Permissions != "" && (agent != domain.HarnessClaudeCode || !slices.Contains(ports.PermissionModesStrictestFirst, *patch.Permissions)) {
+			return Snapshot{}, errors.Errorf("%w: %s does not take default permissions %q", ErrInvalidHarnessDefault, agent, *patch.Permissions)
+		}
+		value.Permissions = *patch.Permissions
 	}
 	if patch.DefaultModel != nil {
 		model, ok := normalizeChoice(*patch.DefaultModel, 256)

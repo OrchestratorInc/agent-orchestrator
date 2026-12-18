@@ -20,6 +20,7 @@ import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
 import { panelTabId } from "../lib/dock-panels";
+import { aoBridge } from "../lib/bridge";
 import { openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -1070,7 +1071,8 @@ describe("SessionInspector PR section", () => {
   // A Cloud session's PRs come from the control plane, which sends no details:
   // its tab shows that PR, and says the details aren't there instead of a
   // loading shape that never resolves.
-  it("shows a Cloud session's PR from the control plane, with no details shown as loading for good", async () => {
+  // The details and their gating are covered with a signed-in control plane in PRTabPane.cloud.test.tsx.
+  it("shows a Cloud session's PR from the control plane, never reading details from the local daemon", async () => {
     const cloudPR = prSummary(7, "open", { title: "Cloud-side title" });
     const cloudSession = session([pr(7, "open", { url: cloudPR.url })], { cloud: { orgId: "cloud-org-1" } });
     renderWithQuery(
@@ -1088,10 +1090,6 @@ describe("SessionInspector PR section", () => {
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     // The control plane's summary, not the session's bare PR facts.
     expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
-    const side = within(pane.getByTestId("pr-tab-side"));
-    expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
-    expect(side.getAllByText("Not available for this pull request yet.")).toHaveLength(2);
-    expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
     // A Cloud session's files are read elsewhere, so its PR has no Files tab.
     expect(pane.queryByRole("tab", { name: /^Files/ })).not.toBeInTheDocument();
     // The local daemon has no details to read for a Cloud PR.
@@ -1535,22 +1533,28 @@ describe("SessionInspector PR section", () => {
   it.each([
     { who: "its owner", shared: false },
     { who: "a guest", shared: true },
-  ])("keeps a Cloud PR's title plain for $who: AO has no description to show there yet", ({ shared }) => {
+  ])("opens a Cloud PR's tab from its title for $who, as a local one", async ({ shared }) => {
+    function OpenTabs() {
+      const tabs = usePRTabs(sessionUiKey("sess-1"));
+      return <output data-testid="pr-tabs">{tabs.active ?? ""}</output>;
+    }
     renderWithQuery(
-      <SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1", ...(shared ? { shared: true } : {}) } })} />,
+      <><SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1", ...(shared ? { shared: true } : {}) } })} /><OpenTabs /></>,
       undefined,
       (client) => {
         client.setQueryData(settingsQueryKey, {
           defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
           cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
-        });
-        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [prSummary(7, "open")], linkedPrs: [] });
+        }, { updatedAt: Date.now() + 60_000 });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [prSummary(7, "open")], linkedPrs: [] }, { updatedAt: Date.now() + 60_000 });
       },
     );
-    const card = within(screen.getByTestId("pr-card"));
-    expect(card.getByText("PR 7")).toBeInTheDocument();
-    expect(card.queryByRole("button", { name: /^PR #7/ })).not.toBeInTheDocument();
-    expect(card.getByRole("link", { name: "Open PR #7" })).toBeInTheDocument();
+    const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
+    fireEvent.click(within(screen.getByTestId("pr-card")).getByTitle("PR 7"), { metaKey: true, ctrlKey: true });
+    expect(openExternal).toHaveBeenLastCalledWith(prSummary(7, "open").htmlUrl);
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent("");
+    await userEvent.click(within(screen.getByTestId("pr-card")).getByTitle("PR 7"));
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent(prSummary(7, "open").url);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -9292,7 +9296,6 @@ describe("SessionInspector modular sidebar", () => {
   it.each([
     ["the modular sidebar is off", { developerMode: true, modularSidebar: false }, session([pr(12, "open")])],
     ["the session has no PR", { developerMode: true, modularSidebar: true }, session([])],
-    ["the session is a Cloud one", { developerMode: true, modularSidebar: true }, session([pr(12, "open")], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })],
   ])("has no PR tab when %s", async (_label, flags, target) => {
     useUiStore.setState(flags);
     const onViewChange = vi.fn();
@@ -9300,5 +9303,22 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
     // With no PR listed yet, the view waits for the PR list before falling back.
     await waitFor(() => expect(onViewChange).toHaveBeenLastCalledWith("summary"));
+  });
+
+  it("shows a Cloud session's PR in the sidebar's PR tab, read from its control plane", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(
+      <SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1" } as WorkspaceSession["cloud"] })} view="pr" />,
+      undefined,
+      (client) => {
+        client.setQueryData(settingsQueryKey, {
+          defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+          cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+        });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [prSummary(7, "open")], linkedPrs: [] });
+      },
+    );
+    expect(await screen.findByTestId("pr-tab-pane")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Pull request #7,/ })).toHaveAttribute("aria-selected", "true");
   });
 });

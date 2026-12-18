@@ -46,6 +46,43 @@ func harnessDefault(t *testing.T, svc *Service, agent domain.AgentHarness) domai
 	return snapshot.HarnessDefaults[string(agent)]
 }
 
+func ptr[T any](value T) *T { return &value }
+
+func TestHarnessDefaultPermissionsAndModelsKeepEachOther(t *testing.T) {
+	ctx := context.Background()
+	store := &harnessSettingsStore{defaults: make(map[string]domain.HarnessDefault)}
+	svc := New(store, nil, Offering{}, nil)
+	if got := svc.DefaultPermissions(ctx, domain.HarnessClaudeCode); got != "" {
+		t.Fatalf("unset permissions = %q", got)
+	}
+	if _, err := svc.SetHarnessDefault(ctx, domain.HarnessClaudeCode, HarnessDefaultPatch{Permissions: ptr(domain.PermissionModeBypassPermissions)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetHarnessDefault(ctx, domain.HarnessClaudeCode, HarnessDefaultPatch{DisabledModels: ptr([]string{"haiku"})}); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.HarnessDefault{DisabledModels: []string{"haiku"}, Permissions: domain.PermissionModeBypassPermissions}
+	if got := harnessDefault(t, svc, domain.HarnessClaudeCode); !reflect.DeepEqual(got, want) {
+		t.Fatalf("saved = %+v, want %+v", got, want)
+	}
+	if got := svc.DefaultPermissions(ctx, domain.HarnessClaudeCode); got != domain.PermissionModeBypassPermissions {
+		t.Fatalf("permissions = %q", got)
+	}
+	if _, err := svc.SetHarnessDefault(ctx, domain.HarnessClaudeCode, HarnessDefaultPatch{Permissions: ptr(domain.PermissionMode(""))}); err != nil {
+		t.Fatal(err)
+	}
+	if got := harnessDefault(t, svc, domain.HarnessClaudeCode); !reflect.DeepEqual(got, domain.HarnessDefault{DisabledModels: []string{"haiku"}}) {
+		t.Fatalf("after clearing permissions = %+v", got)
+	}
+	for agent, mode := range map[domain.AgentHarness]domain.PermissionMode{
+		domain.HarnessClaudeCode: "yolo", domain.HarnessCodex: domain.PermissionModeAuto,
+	} {
+		if _, err := svc.SetHarnessDefault(ctx, agent, HarnessDefaultPatch{Permissions: &mode}); !errors.Is(err, ErrInvalidHarnessDefault) {
+			t.Fatalf("%s %q: %v", agent, mode, err)
+		}
+	}
+}
+
 func TestHarnessDefaultsValidateAndSurviveServiceRestart(t *testing.T) {
 	ctx := context.Background()
 	store := &harnessSettingsStore{defaults: make(map[string]domain.HarnessDefault)}

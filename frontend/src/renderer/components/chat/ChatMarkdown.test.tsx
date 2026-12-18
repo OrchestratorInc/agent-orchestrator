@@ -229,6 +229,22 @@ describe("ChatMarkdown", () => {
 		expect(scroller?.className).toContain("overflow-x-auto");
 	});
 
+	it("renders <br> in a table cell as a line break, not literal text", () => {
+		const { container } = render(
+			<ChatMarkdown text={"| notes |\n| --- |\n| first<br>second<BR/>third<br />fourth |"} />,
+		);
+		const cell = screen.getByRole("cell");
+		expect(cell.querySelectorAll("br")).toHaveLength(3);
+		expect(cell.textContent).not.toMatch(/<br/i);
+		expect(container.textContent).toContain("fourth");
+	});
+
+	it("still escapes other raw HTML", () => {
+		const { container } = render(<ChatMarkdown text={"a <b>bold</b> <img src=x onerror=alert(1)> z"} />);
+		expect(container.querySelector("b")).toBeNull();
+		expect(container.querySelector("img")).toBeNull();
+	});
+
 	it("compacts emoji status markers inside markdown tables", () => {
 		render(<ChatMarkdown text={"| status |\n| --- |\n| 🟡 idle |\n| ✅ merged |"} />);
 		const idle = screen.getByRole("cell", { name: "🟡 idle" });
@@ -338,6 +354,15 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("src/lib/supabase/").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
 		expect(screen.getByText("public/catalog").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
 		expect(screen.getByText("process.env").closest("[data-named-path]")).toBeNull();
+	});
+
+	it("keeps find offsets after a <br> in a table cell, and leaves a block <br> literal", () => {
+		const text = "| Notes |\n| --- |\n| first<br>second<BR />needle |\n\n<br>";
+		const { container } = render(<ChatMarkdown text={text} />);
+		const rendered = renderedFindBlocks(container);
+		expect(rendered.map((block) => block.text)).toEqual(findBlocks(text, true));
+		const [hit] = findTextOccurrences(findBlocks(text, true)[1], "needle");
+		expect(findRange(rendered[1].nodes, hit.start, hit.end)?.toString()).toBe("needle");
 	});
 
 	it("reveals filename matches in clickable inline code using the same offsets as search", () => {

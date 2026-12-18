@@ -31,6 +31,9 @@ func (s *harnessDefaultSettingsService) SetHarnessDefault(_ context.Context, age
 	if patch.DisabledModels != nil {
 		value.DisabledModels = *patch.DisabledModels
 	}
+	if patch.Permissions != nil {
+		value.Permissions = *patch.Permissions
+	}
 	if patch.DefaultModel != nil {
 		value.DefaultModel = *patch.DefaultModel
 	}
@@ -41,7 +44,7 @@ func (s *harnessDefaultSettingsService) SetHarnessDefault(_ context.Context, age
 	return settingssvc.Snapshot{HarnessDefaults: s.defaults}, nil
 }
 
-func TestSettingsHarnessDefaultPatchRequiresAField(t *testing.T) {
+func TestSettingsHarnessDefaultPatchRequiresAPreference(t *testing.T) {
 	svc := &harnessDefaultSettingsService{defaults: map[string]domain.HarnessDefault{}}
 	c := &SettingsController{Svc: svc}
 	patch := func(agent, body string) int {
@@ -62,15 +65,18 @@ func TestSettingsHarnessDefaultPatchRequiresAField(t *testing.T) {
 	if code := patch("codex", `{"disabledModels":["gpt-5","gpt-5-mini"]}`); code != http.StatusOK {
 		t.Fatalf("disabled models status=%d", code)
 	}
-	want := domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}}
+	if code := patch("codex", `{"permissions":"bypass-permissions"}`); code != http.StatusOK {
+		t.Fatalf("permissions status=%d", code)
+	}
+	want := domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}, Permissions: domain.PermissionModeBypassPermissions}
 	if got := svc.defaults["codex"]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("after disabled models = %+v", got)
+		t.Fatalf("after both = %+v", got)
 	}
 	if code := patch("codex", `{"defaultModel":"gpt-5","defaultEffort":"high"}`); code != http.StatusOK {
 		t.Fatalf("default model status=%d", code)
 	}
-	want = domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}, DefaultModel: "gpt-5", DefaultEffort: "high"}
+	want = domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}, Permissions: domain.PermissionModeBypassPermissions, DefaultModel: "gpt-5", DefaultEffort: "high"}
 	if got := svc.defaults["codex"]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("a default model patch must keep disabled models: %+v", got)
+		t.Fatalf("a default model patch must keep disabled models and permissions: %+v", got)
 	}
 }

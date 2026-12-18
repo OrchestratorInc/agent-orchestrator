@@ -98,8 +98,6 @@ type Service struct {
 	resumeAgent        func(context.Context, domain.SessionID) error
 	coldSwitchLaunch   ColdSwitchLauncher
 	hibernationEnabled func() bool
-	// orchestratorsCannotEdit reports Orchestrator V2, whose orchestrators get no file-edit tools.
-	orchestratorsCannotEdit func(context.Context) bool
 	// versionRefresh reports whether open sessions move to a newly installed
 	// harness release, and how long they must be quiet first.
 	versionRefresh func() (time.Duration, bool)
@@ -176,6 +174,92 @@ type Service struct {
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
 	botHomeSync        BotHomeSync
+	mcpOrigins         MCPServerOrigins
+	mcpOriginsMu       sync.Mutex
+	mcpOriginsGen      uint64
+	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
+}
+
+// MCPServerOrigins resolves configured remote MCP server origins by server name.
+type MCPServerOrigins func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string
+
+type mcpOriginsKey struct {
+	sessionID domain.SessionID
+	harness   domain.AgentHarness
+	workspace string
+	repoPath  string
+}
+
+type mcpOriginsEntry struct {
+	origins   map[string]string
+	expiresAt time.Time
+}
+
+const mcpOriginsCacheTTL = 30 * time.Second
+
+// SetMCPServerOrigins installs the fallback lookup for missing MCP server origins.
+func (s *Service) SetMCPServerOrigins(lookup MCPServerOrigins) {
+	s.mcpOriginsMu.Lock()
+	s.mcpOrigins = lookup
+	s.mcpOriginsGen++
+	s.mcpOriginsCache = nil
+	s.mcpOriginsMu.Unlock()
+}
+
+func (s *Service) fillMCPServerOrigins(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string, servers []domain.ConversationMCPServer) []domain.ConversationMCPServer {
+	if len(servers) == 0 {
+		return servers
+	}
+	missing := false
+	for _, server := range servers {
+		if server.Origin == "" {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return servers
+	}
+	s.mcpOriginsMu.Lock()
+	lookup := s.mcpOrigins
+	gen := s.mcpOriginsGen
+	key := mcpOriginsKey{sessionID: sessionID, harness: harness, workspace: workspace, repoPath: repoPath}
+	var origins map[string]string
+	cached := false
+	if lookup != nil {
+		if entry, ok := s.mcpOriginsCache[key]; ok && time.Now().Before(entry.expiresAt) {
+			origins = entry.origins
+			cached = true
+		}
+	}
+	s.mcpOriginsMu.Unlock()
+	if lookup == nil {
+		return servers
+	}
+	if !cached {
+		origins = lookup(ctx, sessionID, harness, workspace, repoPath)
+		if ctx.Err() == nil {
+			s.mcpOriginsMu.Lock()
+			if s.mcpOriginsGen == gen {
+				if s.mcpOriginsCache == nil || len(s.mcpOriginsCache) >= 64 {
+					s.mcpOriginsCache = make(map[mcpOriginsKey]mcpOriginsEntry)
+				}
+				s.mcpOriginsCache[key] = mcpOriginsEntry{origins: origins, expiresAt: time.Now().Add(mcpOriginsCacheTTL)}
+			}
+			s.mcpOriginsMu.Unlock()
+		}
+	}
+	if len(origins) == 0 {
+		return servers
+	}
+	out := make([]domain.ConversationMCPServer, len(servers))
+	copy(out, servers)
+	for i := range out {
+		if out[i].Origin == "" {
+			out[i].Origin = origins[out[i].Name]
+		}
+	}
+	return out
 }
 
 // OrchestratorUserMessage hears a message the user is sending an orchestrator. The note it returns travels
@@ -326,9 +410,6 @@ type Options struct {
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
 	VersionRefresh func() (time.Duration, bool)
-	// OrchestratorsCannotEdit reports whether orchestrator sessions launch
-	// without file-edit tools (Orchestrator V2). Nil keeps every tool.
-	OrchestratorsCannotEdit func(context.Context) bool
 }
 
 // New builds a Chat service.
@@ -346,44 +427,43 @@ func New(opts Options) *Service {
 		media, _ = opts.Renders.(MediaFiles)
 	}
 	svc := &Service{
-		store:                   opts.Store,
-		reader:                  opts.Reader,
-		pageReader:              opts.PageReader,
-		sessions:                opts.Sessions,
-		drivers:                 opts.Drivers,
-		activity:                opts.Activity,
-		log:                     log,
-		newID:                   opts.NewID,
-		now:                     now,
-		onAccountChanged:        opts.OnAccountChanged,
-		recheckAccount:          opts.RecheckAccount,
-		prChanged:               opts.PRChanged,
-		prCreated:               opts.PRCreated,
-		turnsDispatched:         opts.TurnsDispatched,
-		onCodexCapacityChanged:  opts.OnCodexCapacityChanged,
-		onModelChanged:          opts.OnModelChanged,
-		onEffortChanged:         opts.OnEffortChanged,
-		stopProviderHost:        opts.StopProviderHost,
-		renders:                 opts.Renders,
-		media:                   media,
-		dataDir:                 opts.DataDir,
-		skillSharing:            opts.SkillSharingEnabled,
-		reconcileOutput:         opts.ReconcileOutputType,
-		hibernationEnabled:      opts.HibernationEnabled,
-		orchestratorsCannotEdit: opts.OrchestratorsCannotEdit,
-		versionRefresh:          opts.VersionRefresh,
-		controllers:             make(map[domain.SessionID]*Controller),
-		handoffInterrupted:      make(map[domain.SessionID]string),
-		ownerControllers:        make(map[domain.ConversationOwner]*Controller),
-		startConfigs:            make(map[domain.ConversationOwner]StartConfig),
-		awakeInterrupted:        make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
-		gates:                   make(map[domain.ConversationOwner]controllerGate),
-		probeLocks:              make(map[domain.AgentHarness]*sync.Mutex),
-		probed:                  make(map[domain.AgentHarness]ports.ChatCapabilities),
-		waking:                  make(map[domain.SessionID]int),
-		wakeRuns:                make(map[domain.SessionID]*wakeRun),
-		backgroundWakes:         make(map[domain.SessionID]bool),
-		promptSuggestionSlots:   make(chan struct{}, 2),
+		store:                  opts.Store,
+		reader:                 opts.Reader,
+		pageReader:             opts.PageReader,
+		sessions:               opts.Sessions,
+		drivers:                opts.Drivers,
+		activity:               opts.Activity,
+		log:                    log,
+		newID:                  opts.NewID,
+		now:                    now,
+		onAccountChanged:       opts.OnAccountChanged,
+		recheckAccount:         opts.RecheckAccount,
+		prChanged:              opts.PRChanged,
+		prCreated:              opts.PRCreated,
+		turnsDispatched:        opts.TurnsDispatched,
+		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
+		onModelChanged:         opts.OnModelChanged,
+		onEffortChanged:        opts.OnEffortChanged,
+		stopProviderHost:       opts.StopProviderHost,
+		renders:                opts.Renders,
+		media:                  media,
+		dataDir:                opts.DataDir,
+		skillSharing:           opts.SkillSharingEnabled,
+		reconcileOutput:        opts.ReconcileOutputType,
+		hibernationEnabled:     opts.HibernationEnabled,
+		versionRefresh:         opts.VersionRefresh,
+		controllers:            make(map[domain.SessionID]*Controller),
+		handoffInterrupted:     make(map[domain.SessionID]string),
+		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
+		startConfigs:           make(map[domain.ConversationOwner]StartConfig),
+		awakeInterrupted:       make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
+		gates:                  make(map[domain.ConversationOwner]controllerGate),
+		probeLocks:             make(map[domain.AgentHarness]*sync.Mutex),
+		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
+		waking:                 make(map[domain.SessionID]int),
+		wakeRuns:               make(map[domain.SessionID]*wakeRun),
+		backgroundWakes:        make(map[domain.SessionID]bool),
+		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
 	return svc
@@ -660,11 +740,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	owner := conversationOwner(cfg)
 	if owner.Kind == domain.ConversationOwnerReview {
 		cfg.ReadOnly = true
-	}
-	if cfg.Kind == domain.KindOrchestrator && owner.Kind != domain.ConversationOwnerReview &&
-		s.orchestratorsCannotEdit != nil && s.orchestratorsCannotEdit(ctx) {
-		// An Orchestrator V2 orchestrator coordinates workers; the work and its edits are theirs.
-		cfg.NoFileEdits = true
 	}
 	if target := cfg.AwakeReconnectTarget; target != nil {
 		s.mu.Lock()
@@ -2657,6 +2732,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 
 	return Snapshot{
 		Conversation:                     rows.Conversation,
@@ -2778,6 +2854,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 	return Snapshot{
 		Conversation:                     rows.Conversation,
 		ActiveBranch:                     rows.ActiveBranch,

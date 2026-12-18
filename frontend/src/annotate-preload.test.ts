@@ -794,7 +794,7 @@ describe("annotation composer dictation", () => {
 		const mic = root.querySelector<HTMLButtonElement>('[data-action="dictate"]')!;
 
 		mic.click();
-		expect(electronMocks.invoke).toHaveBeenCalledWith("dictation:start", expect.any(Number));
+		expect(electronMocks.invoke).toHaveBeenCalledWith("dictation:start", expect.any(Number), { onDeviceOnly: true });
 		expect(mic.getAttribute("aria-pressed")).toBe("true");
 		emitDictation({ type: "listening" });
 		expect(mic.querySelectorAll(".dictation-bar")).toHaveLength(11);

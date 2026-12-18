@@ -20,6 +20,10 @@ func (savedDefaultsFake) DefaultSessionMode(context.Context) domain.SessionMode 
 	return domain.SessionModeTUI
 }
 
+func (savedDefaultsFake) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	return ""
+}
+
 func (f savedDefaultsFake) HarnessDefault(_ context.Context, agent domain.AgentHarness) domain.HarnessDefault {
 	return f.harness[agent]
 }
