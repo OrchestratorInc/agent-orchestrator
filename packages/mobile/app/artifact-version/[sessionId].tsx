@@ -139,13 +139,15 @@ function ArtifactVersionContent() {
 			/>
 		</View>
 	) : null;
-	if (!summary && loadError) {
-		const failed = <EmptyState icon="alert-triangle" title="Couldn't load this version" message={loadError} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} />;
+	// An older machine serves the live file under a media version's label: nothing to show.
+	if (mediaKind && history && (!history.media || !backend?.savedVersionSource)) return <View style={styles.center}><EmptyState icon="history" title="This version can't be shown here" message="Update Orchestrator on that machine to see earlier versions of media files." /></View>;
+	// A media version is read from the list, which may no longer keep it.
+	const failure = loadError ?? (mediaKind && history && !summary ? "This version is no longer kept on this machine." : undefined);
+	if (!summary && failure) {
+		const failed = <EmptyState icon="alert-triangle" title="Couldn't load this version" message={failure} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} />;
 		// The switcher stays, so another version is one tap away.
 		return compare ? <View style={[styles.screen, { paddingTop: glassInset }]}>{compare}<View style={styles.center}>{failed}</View></View> : <View style={styles.center}>{failed}</View>;
 	}
-	// An older machine serves the live file under a media version's label: nothing to show.
-	if (mediaKind && history && (!history.media || !backend?.savedVersionSource)) return <View style={styles.center}><EmptyState icon="history" title="This version can't be shown here" message="Update Orchestrator on that machine to see earlier versions of media files." /></View>;
 	if (!summary || !backend) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
 
 	const banner = summary.version === current ? `Viewing the current file, saved ${formatVersionTime(summary.createdAt, now)}` : `Viewing the version from ${formatVersionTime(summary.createdAt, now) || `version ${summary.version}`}`;
