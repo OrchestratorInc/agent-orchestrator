@@ -22,9 +22,11 @@ func (c *EndpointChanges) Notify() {
 }
 
 // Subscribe returns a channel that receives a value after each change, and a
-// function that ends the subscription.
+// function that ends the subscription. The first value is there at once, for a
+// change the subscriber may have missed before it subscribed.
 func (c *EndpointChanges) Subscribe() (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
+	ch <- struct{}{}
 	c.mu.Lock()
 	if c.subs == nil {
 		c.subs = make(map[chan struct{}]struct{})

@@ -73,6 +73,7 @@ import { MOBILE_EVENTS } from "./telemetry/events";
 import { mobileTelemetry, trackFeature } from "./telemetry/runtime";
 import { useConversationEventTransport } from "./chat/conversationEvents";
 import { onEndpointsChanged, pushesEndpointChanges } from "./endpointPush";
+import { mergeEndpoints } from "./mergeEndpoints";
 import { commitHostSwitch, hostRouteMatches, promotableHostConfig } from "./hostRoute";
 import { emptyHostSnapshot, useOtherHosts, type HostSnapshot } from "./otherHosts";
 import { sameArchiveSummary, type ArchiveSummary } from "./archive/archiveSummary";
@@ -1207,8 +1208,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// so leaving the network keeps working without scanning again. A failed ask
 	// stops it: the request carries the password, so repeated refusals would
 	// count toward the machine's lockout, and off its network nothing answers.
-	// A machine whose event stream reports address changes is not asked on a
-	// timer: it is asked once each time it reports one.
+	// A machine whose event stream reports address changes skips these asks.
 	useEffect(() => {
 		if (!config || !isConfigured(config) || !appActive) return;
 		let stopped = false;
@@ -1218,17 +1218,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			stopped = true;
 			clearInterval(id);
 		};
-		const ask = async (pushed: boolean) => {
-			if (stopped) return;
-			if (!pushed && pushesEndpointChanges(machineIdentity(config))) {
-				clearInterval(id);
-				return;
-			}
+		const tick = async () => {
+			if (stopped || pushesEndpointChanges(machineIdentity(config))) return;
 			const host = await activeHost().catch(() => null);
 			if (stopped) return;
 			// The active machine can change before this config does; its
 			// addresses must not be saved into another machine.
-			if (!host || (config.hostId && host.id !== config.hostId) || knowsRemoteAddress(host.endpoints) || (!pushed && Date.now() - started > LEARN_REMOTE_FOR_MS)) {
+			if (!host || (config.hostId && host.id !== config.hostId) || knowsRemoteAddress(host.endpoints) || Date.now() - started > LEARN_REMOTE_FOR_MS) {
 				stop();
 				return;
 			}
@@ -1247,9 +1243,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			if (hosts) setPairedHosts((previous) => sameHostConnections(previous, hosts) ? previous : hosts);
 		};
 		// The first ask waits one interval: connecting just read the addresses.
-		id = setInterval(() => void ask(false), LEARN_REMOTE_EVERY_MS);
-		const unsubscribe = onEndpointsChanged(machineIdentity(config), () => void ask(true));
-		return () => { stop(); unsubscribe(); };
+		id = setInterval(() => void tick(), LEARN_REMOTE_EVERY_MS);
+		return stop;
+	}, [config, appActive]);
+
+	// Each time the machine reports an address change, read its addresses the
+	// way a connect does: whatever the phone already knows, and for every change.
+	useEffect(() => {
+		if (!config || !isConfigured(config) || !appActive) return;
+		let disposed = false;
+		const refresh = async () => {
+			const host = await activeHost().catch(() => null);
+			if (disposed || !host || (config.hostId && host.id !== config.hostId)) return;
+			const fresh = await fetchAdvertisedEndpoints(config).catch(() => null);
+			if (disposed || !fresh) return;
+			await updateHostEndpoints(host.id, mergeEndpoints(host.endpoints, fresh)).catch(() => {});
+			const hosts = await loadHosts().catch(() => null);
+			if (!disposed && hosts) setPairedHosts((previous) => sameHostConnections(previous, hosts) ? previous : hosts);
+		};
+		const unsubscribe = onEndpointsChanged(machineIdentity(config), () => void refresh());
+		return () => {
+			disposed = true;
+			unsubscribe();
+		};
 	}, [config, appActive]);
 
 	// fetchAll returns false when it hit an auth failure (missing/wrong password

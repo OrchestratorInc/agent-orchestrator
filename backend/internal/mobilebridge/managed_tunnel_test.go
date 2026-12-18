@@ -213,6 +213,9 @@ func TestManagedTunnelReportsEndpointChanges(t *testing.T) {
 	})
 	m.Start(3011)
 	settleFor(t, func() bool { return m.Endpoint() != nil })
+	// onChange runs just after the runtime unlocks, so wait for it too.
+	settleFor(t, func() bool { return changes.Load() == 1 })
+	time.Sleep(50 * time.Millisecond)
 	if got := changes.Load(); got != 1 {
 		t.Fatalf("changes after the tunnel settled = %d, want 1", got)
 	}
@@ -220,4 +223,24 @@ func TestManagedTunnelReportsEndpointChanges(t *testing.T) {
 	if got := changes.Load(); got != 2 {
 		t.Fatalf("changes after Stop = %d, want 2", got)
 	}
+}
+
+// A stream that subscribes after a change still hears of it once.
+func TestEndpointChangesWakeANewSubscriberOnce(t *testing.T) {
+	var c EndpointChanges
+	ch, stop := c.Subscribe()
+	defer stop()
+	c.Notify()
+	c.Notify()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-ch:
+		default:
+			if i == 0 {
+				t.Fatal("no wake for a new subscriber")
+			}
+			return
+		}
+	}
+	t.Fatal("notifications before a read did not collapse into one")
 }

@@ -70,6 +70,8 @@ export function useConversationEventTransport(cfg: ServerConfig | null): void {
 				} catch {
 					if (stopped || controller.signal.aborted) return;
 				}
+				// Until the next stream says otherwise, nothing reports address changes.
+				setPushesEndpointChanges(hostId, false);
 				await wait(delay);
 				delay = Math.min(RECONNECT_MAX_MS, delay * 2);
 			}
@@ -79,6 +81,7 @@ export function useConversationEventTransport(cfg: ServerConfig | null): void {
 			stopped = true;
 			controller?.abort();
 			cursorPersister.flush();
+			setPushesEndpointChanges(hostId, false);
 		};
 	}, [cfg]);
 }
