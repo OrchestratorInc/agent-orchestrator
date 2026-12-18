@@ -3,6 +3,7 @@ import { noteRequestAnswered } from "../answeredRequests";
 import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
 import { CloudAuthError, CloudError, isPlanRefusal } from "./errors";
+import { FREE_HOUR_USED_CODE, FREE_HOUR_USED_MESSAGE } from "./plan";
 import type {
 	CloudArtifact,
 	CloudArtifactAccess,
@@ -186,6 +187,9 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
 	} catch {
 		// Not JSON: keep the status message.
 	}
+	// Cloud's words for a used free hour ask to start a trial, which the phone
+	// may not do (see plan.ts): it says the same thing without the ask.
+	if (code === FREE_HOUR_USED_CODE) message = FREE_HOUR_USED_MESSAGE;
 	if (response.status === 401) return new CloudAuthError(message, { status: 401, code, requestId });
 	return new CloudError(message, { status: response.status, code, requestId, details, resetsAt, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }

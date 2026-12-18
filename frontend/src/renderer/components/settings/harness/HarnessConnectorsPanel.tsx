@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Loader2, LogOut, MoreHorizontal, Plus, Trash2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
-import { agentMcpApi, agentMcpServersQueryKey, useAgentMcpServers, type AgentMcpServer } from "../../../hooks/useAgentMcpServers";
+import { agentMcpApi, agentMcpServersQueryKey, MCP_SERVER_SOURCES, useAgentMcpServers, type AgentMcpServer } from "../../../hooks/useAgentMcpServers";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { aoBridge } from "../../../lib/bridge";
 import { ConfirmDialog } from "../../ConfirmDialog";
@@ -18,12 +18,6 @@ import { ConnectorSignInDialog } from "../ConnectorSignInDialog";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStateText, type HarnessTone } from "./harness-ui";
 
 const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
-
-const SOURCES = [
-	{ source: "user", title: "settings.harness.mcp.yours" },
-	{ source: "plugin", title: "settings.harness.mcp.plugins" },
-	{ source: "claude.ai", title: "settings.harness.mcp.claudeAi" },
-] as const;
 
 const STATES: Record<string, { key: "settings.connectors.status.connected" | "settings.connectors.status.needsSignIn" | "chat.connectors.failed" | "settings.connectors.status.unchecked" | "settings.connectors.status.off"; tone: HarnessTone }> = {
 	connected: { key: "settings.connectors.status.connected", tone: "ok" },
@@ -140,7 +134,7 @@ export function HarnessConnectorsPanel({ agentId, hostId }: { agentId: AgentId; 
 
 	return (
 		<div className="flex min-w-0 flex-col gap-5 pb-4">
-			{SOURCES.map(({ source, title }) => {
+			{MCP_SERVER_SOURCES.map(({ source, title }) => {
 				const group = servers.data.filter((server) => server.source === source);
 				if (source !== "user" && group.length === 0) return null;
 				return (

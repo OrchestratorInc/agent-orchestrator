@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
@@ -12,6 +12,7 @@ import { ComposerGlass } from "./composer-glass";
 import { COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
 import { withEditedBody } from "./messageAttachments";
 import { clientMessageId } from "./useConversation";
+import { useSettledField } from "./useSettledField";
 
 /**
  * One in-progress edit. The timeline holds it above the virtualized list, so the
@@ -69,6 +70,8 @@ export function InlineMessageEditor({
 	// Send is filled with the accent, so its ripple is drawn in the fill's ink, over it.
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent", foreground: true });
 	const [text, setText] = useState(draft.text);
+	const field = useRef<TextInputInstance>(null);
+	const { settle, blurred } = useSettledField(field);
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
 	const pending = draft.pending;
@@ -85,13 +88,17 @@ export function InlineMessageEditor({
 		if (!blocked) setError((current) => current === BLOCKED_COPY ? undefined : current);
 	}, [blocked]);
 
-	const send = async () => {
+	const press = () => {
 		if (isBlocked && !sendInert) {
 			haptics.error();
 			setError(BLOCKED_COPY);
 			return;
 		}
-		if (sendDisabled) return;
+		if (!sendDisabled) settle(() => { void send(); });
+	};
+	const send = async () => {
+		const text = draft.text;
+		if (sending || isBlocked || (!pending && (!text.trim() || text.trimEnd() === draft.initialText.trimEnd()))) return;
 		// The outcome answers with its own haptic, so the press itself stays quiet.
 		setSending(true);
 		setError(undefined);
@@ -112,10 +119,12 @@ export function InlineMessageEditor({
 		{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 		<View style={styles.composerRow}>
 			<TextInput
+				ref={field}
 				accessibilityLabel="Edit message"
 				value={shown}
 				onChangeText={(value) => { draft.text = value; setText(value); }}
 				onFocus={onFocus}
+				onBlur={blurred}
 				editable={!sending && !pending}
 				multiline
 				autoFocus
@@ -139,7 +148,7 @@ export function InlineMessageEditor({
 				accessibilityLabel={pending ? "Retry edit safely" : "Send edited message"}
 				accessibilityState={{ disabled: sendDisabled, busy: sending }}
 				disabled={sendInert}
-				onPress={() => void send()}
+				onPress={press}
 				android_ripple={sendFeedback.android_ripple}
 				style={({ pressed }) => [styles.send, pressed && sendFeedback.pressed, sendDisabled && !sending && { opacity: stateOpacity.disabled }]}
 			>{sending ? <Spinner size={iconSize.md} color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.md} color={t.onAccent} />}</Pressable>
