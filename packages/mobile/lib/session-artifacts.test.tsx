@@ -12,6 +12,7 @@ const fixtures = vi.hoisted(() => ({
 	// The board poll's last failure: none after an app switch.
 	error: null as string | null,
 	errorStatus: null as number | null,
+	refreshHost: vi.fn(async (_hostId: string) => {}),
 }));
 
 vi.mock("react-native", async () => {
@@ -43,6 +44,7 @@ vi.mock("./store", () => ({
 	HostScope: ({ children }: { children: React.ReactNode }) => children,
 	useApp: () => ({
 		currentHostId: "host-1",
+		refreshHost: fixtures.refreshHost,
 		// What an app switch leaves behind: never read as offline (see machineState).
 		connection: "closed",
 		unreachable: fixtures.unreachable,
@@ -102,6 +104,9 @@ describe("session artifacts while the connection is away", () => {
 		fixtures.unreachable = true;
 		await openArtifacts();
 		expect(titles()).toEqual(["Machine offline"]);
+		// Retry asks that machine again rather than waiting for the next reconnect.
+		await act(async () => nodes("EmptyState")[0].props.action.props.onPress());
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
 		act(() => { screen.unmount(); });
 		fixtures.unreachable = false;
 		fixtures.paired = false;

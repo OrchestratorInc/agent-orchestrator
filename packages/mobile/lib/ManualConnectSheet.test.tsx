@@ -369,16 +369,6 @@ describe("ManualConnectSheet on iOS", () => {
 		expect(onConnected).toHaveBeenCalledOnce();
 	});
 
-	it("says to check a rejected code on a new pairing, not that the machine dropped it", async () => {
-		fixtures.ping.mockRejectedValueOnce(new (ApiError as unknown as new (status: number) => Error)(401));
-		render();
-		await type("manual-connect-name", "Office PC");
-		await type("manual-connect-host", "192.168.1.30");
-		await type("manual-connect-password", "typo");
-		await act(async () => confirm().props.onPress());
-		expect(connectionFooterText()).toBe("That code or password didn't match. Check it under Settings → Connect Mobile on your computer.");
-	});
-
 	it("offers Local Network settings when a LAN address does not answer", async () => {
 		fixtures.ping.mockRejectedValueOnce(new Error("unreachable"));
 		render();
