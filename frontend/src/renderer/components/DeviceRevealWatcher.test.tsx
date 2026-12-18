@@ -134,4 +134,35 @@ describe("DeviceRevealWatcher", () => {
 		await act(async () => {});
 		expect(onReveal).not.toHaveBeenCalled();
 	});
+
+	it("reveals a device opened after returning to a session whose fresh answer ties the cached one", async () => {
+		freezeClock();
+		const leases: Record<string, unknown> = { "ao-a": null, "ao-b": null };
+		getMock.mockImplementation(async (path: string, init?: { params?: { path?: { sessionId?: string } } }) =>
+			path === "/api/v1/devices"
+				? { data: { enabled: true, state: "ready", platforms: [], devices: [], leases: [] } }
+				: { data: { lease: leases[init?.params?.path?.sessionId ?? ""] ?? null } },
+		);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onReveal = vi.fn();
+		const watcher = (sessionId: string) => (
+			<QueryClientProvider client={client}>
+				<DeviceRevealWatcher enabled onReveal={onReveal} sessionId={sessionId} terminated={false} uiSessionId={sessionId} />
+			</QueryClientProvider>
+		);
+		const answers = (sessionId: string) => client.getQueryState(["session-device", sessionId])?.dataUpdateCount ?? 0;
+		const view = render(watcher("ao-a"));
+		await waitFor(() => expect(answers("ao-a")).toBe(1));
+		view.rerender(watcher("ao-b"));
+		await waitFor(() => expect(answers("ao-b")).toBe(1));
+
+		// Back on A: its fresh "no device" answer lands in the cached one's millisecond.
+		view.rerender(watcher("ao-a"));
+		await waitFor(() => expect(answers("ao-a")).toBe(2));
+		await act(async () => {});
+		leases["ao-a"] = lease;
+		await act(() => client.invalidateQueries({ queryKey: ["session-device", "ao-a"] }));
+
+		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
+	});
 });
