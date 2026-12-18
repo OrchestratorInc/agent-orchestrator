@@ -41,6 +41,8 @@ export function BotMascot({ color, character, baton = true, size = "md", classNa
 		H: `color-mix(in oklch, ${base} 65%, white)`,
 		D: `color-mix(in oklch, ${base} 68%, black)`,
 	};
+	const runs = botPixelRuns(who, baton);
+	const lid = Math.min(...runs.filter((pixel) => pixel.fill === "E").map((pixel) => pixel.y));
 	return (
 		<svg
 			viewBox="0 1 20 17"
@@ -53,17 +55,25 @@ export function BotMascot({ color, character, baton = true, size = "md", classNa
 			data-bot-character={who}
 			focusable="false"
 		>
-			{botPixelRuns(who, baton).map((pixel) => (
-				<rect
-					key={`${pixel.x}-${pixel.y}`}
-					x={pixel.x}
-					y={pixel.y}
-					width={pixel.width + 0.02}
-					height={1.02}
-					style={{ fill: fills[pixel.fill] }}
-					data-part={pixel.fill === "B" ? "body" : undefined}
-				/>
-			))}
+			{/* One group, so a working face (styles.css, .bot-working-face) hops by whole
+			    art pixels; the top row of the eyes is the lid it blinks with, over the
+			    body's colour, so a closed eye shows the face and not a hole. */}
+			<g data-part="figure">
+				{runs.filter((pixel) => pixel.fill === "E" && pixel.y === lid).map((pixel) => (
+					<rect key={`lid-${pixel.x}`} x={pixel.x} y={pixel.y} width={pixel.width + 0.02} height={1.02} style={{ fill: base }} />
+				))}
+				{runs.map((pixel) => (
+					<rect
+						key={`${pixel.x}-${pixel.y}`}
+						x={pixel.x}
+						y={pixel.y}
+						width={pixel.width + 0.02}
+						height={1.02}
+						style={{ fill: fills[pixel.fill] }}
+						data-part={pixel.fill === "B" ? "body" : pixel.fill === "E" && pixel.y === lid ? "lid" : undefined}
+					/>
+				))}
+			</g>
 		</svg>
 	);
 }
