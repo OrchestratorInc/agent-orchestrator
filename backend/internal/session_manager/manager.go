@@ -1263,9 +1263,17 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
 		if sameProject {
+			// A V2 orchestrator runs with permissions bypassed; the workers it
+			// starts run in Auto unless the project says otherwise, rather than
+			// taking its mode. Unreal Agent runs only bypassed, so it keeps the
+			// orchestrator's ceiling.
+			v2Worker := isOrchestrator && cfg.Kind == domain.KindWorker && resolvedHarness != domain.HarnessUnreal &&
+				m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 			// Compared by what each mode allows: Codex's default is full access.
 			ceiling := domain.PortablePermissionMode(resolvedHarness, projectPermission)
-			if ceiling == "" && isOrchestrator {
+			if ceiling == "" && v2Worker {
+				ceiling = ports.PermissionModeAuto
+			} else if ceiling == "" && isOrchestrator {
 				ceiling = domain.PortablePermissionMode(parentHarness, parentPermission)
 				if ceiling == "" {
 					ceiling = ports.PermissionModeAuto
@@ -1275,7 +1283,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if requested == "" && resolvedHarness == domain.HarnessUnreal {
 				requested = ports.PermissionModeBypassPermissions
 			}
-			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
+			if isOrchestrator && !v2Worker && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
 				cfg.AgentConfig.Permissions = parentPermission
 				if requested == "" {
 					requested = parentPermission
