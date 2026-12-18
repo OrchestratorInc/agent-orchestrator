@@ -28,6 +28,7 @@ on:
       - "frontend/scripts/build-host-bundle.mjs"
       - "frontend/scripts/build-tmux.mjs"
       - "frontend/scripts/go-version.mjs"
+      - "frontend/scripts/prepare-package.mjs"
       - "frontend/scripts/tmux-version.mjs"
       - "scripts/install.sh"
       - "scripts/install.test.sh"
@@ -79,6 +80,14 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      - name: Cache bundled tmux
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/bundled-tmux/*/tmux
+            .cache/bundled-tmux/*/complete.json
+            .cache/bundled-tmux/*/licenses
+          key: bundled-tmux-v1-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('frontend/scripts/build-tmux.mjs', 'frontend/scripts/tmux-version.mjs') }}
       - name: Verify WorkOS build configuration
         if: inputs.version != ''
         run: |
@@ -100,9 +109,7 @@ jobs:
       # No frontend `npm ci`: these scripts need only Node built-ins.
       - name: Build host package
         run: |
-          npm run build:daemon
-          npm run build:tmux
-          npm run build:acp-runtime
+          node ./scripts/prepare-package.mjs --host
           npm run build:host
       - name: Smoke-test host package
         env:
