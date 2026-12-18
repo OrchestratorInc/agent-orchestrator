@@ -2388,6 +2388,7 @@ func (c *Controller) dispatch(
 		if c.dispatchingTurnID == turnID {
 			c.dispatchingTurnID = ""
 		}
+		c.artifactBaseline = nil
 		c.mu.Unlock()
 		if hasDeferredStart {
 			deferred.DiscardDeferredTurn(ref.ProviderTurnID)
@@ -2411,12 +2412,13 @@ func (c *Controller) dispatch(
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
 		waitBaseline()
-		c.waitSnapshot(ctx)
+		c.waitSnapshot(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
 			c.mu.Lock()
 			c.pendingTurnID = ""
+			c.artifactBaseline = nil
 			c.mu.Unlock()
 			if settleErr := c.store.SettleTurnByID(
 				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {

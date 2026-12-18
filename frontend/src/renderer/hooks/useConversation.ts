@@ -497,10 +497,14 @@ function touchConversationLru(queryClient: QueryClient, sessionId: string, hostI
 		} else {
 			const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
 			if (data && data.pages.length > 1) {
+				const wasInvalidated = query.state.isInvalidated;
 				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(entryQueryKey, {
 					pages: [data.pages[0]!],
 					pageParams: [data.pageParams[0]],
 				});
+				if (wasInvalidated) {
+					void queryClient.invalidateQueries({ queryKey: entryQueryKey, exact: true, refetchType: "none" });
+				}
 			}
 		}
 	}
