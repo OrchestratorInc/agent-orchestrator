@@ -2,7 +2,7 @@
 name: Desktop build artifacts
 
 # Dispatchable unsigned desktop build for an external release conductor.
-# Builds the Electron app for all four platforms at a pinned ref with a
+# Builds the Electron app for every supported desktop target at a pinned ref with a
 # caller-supplied version, plus the headless host packages that
 # scripts/install.sh installs (linux-arm64-host.yml for Linux arm64,
 # host-packages.yml for macOS arm64/x64 and Linux x64), uploads each as a
@@ -78,6 +78,11 @@ jobs:
           - os: windows-latest
             platform: win32-x64
             artifact: win
+          # Native ARM64 build. agent-browser is bundled as its x64 executable
+          # under Windows ARM64 emulation (see prepare-agent-browser.mjs).
+          - os: windows-11-arm
+            platform: win32-arm64
+            artifact: win-arm64
           # Linux tmux links glibc dynamically (#4616). Build on the oldest
           # supported glibc baseline so the bundle also runs on Ubuntu 22.04.
           - os: ubuntu-22.04
@@ -242,10 +247,10 @@ jobs:
               src="$(find out/make/zip/darwin -name '*.zip' | head -n1)"
               name="agent-orchestrator-$PLATFORM.zip"
               ;;
-            win32-x64)
-              # NSIS (electron-builder) output: out/make/<productName> Setup <version>.exe
+            win32-*)
+              # NSIS (electron-builder) output: out/make/<productName> Setup <version>[-arm64].exe
               src="$(find out/make -maxdepth 1 -name '*Setup*.exe' | head -n1)"
-              name="agent-orchestrator-win32-x64.exe"
+              name="agent-orchestrator-$PLATFORM.exe"
               ;;
             linux-x64)
               # AppImage (electron-builder) output: out/make/<productName>-<version>.AppImage
@@ -292,7 +297,7 @@ jobs:
           set -euo pipefail
           case "$PLATFORM" in
             darwin-*) ext=zip ;;
-            win32-x64) ext=exe ;;
+            win32-*) ext=exe ;;
             linux-x64) ext=AppImage ;;
           esac
           artifact="dist-artifact/agent-orchestrator-$PLATFORM.$ext"
@@ -303,11 +308,16 @@ jobs:
               ditto -x -k "$artifact" "$work"
               root="$work"
               ;;
-            win32-x64)
-              # electron-builder's NSIS installer embeds the app as app-64.7z.
+            win32-*)
+              # electron-builder's NSIS installer embeds the app as app-64.7z
+              # for x64 and app-arm64.7z for ARM64.
               7z x -y "-o$work/installer" "$artifact" > /dev/null
-              inner="$(find "$work/installer" -name 'app-64.7z' | head -n1)"
-              if [ -z "$inner" ]; then echo "no app-64.7z inside the NSIS installer" >&2; exit 1; fi
+              case "$PLATFORM" in
+                win32-arm64) innerName=app-arm64.7z ;;
+                *) innerName=app-64.7z ;;
+              esac
+              inner="$(find "$work/installer" -name "$innerName" | head -n1)"
+              if [ -z "$inner" ]; then echo "no $innerName inside the NSIS installer" >&2; exit 1; fi
               7z x -y "-o$work/app" "$inner" > /dev/null
               root="$work/app"
               ;;
@@ -455,7 +465,7 @@ jobs:
           if-no-files-found: error
 
   # One artifact holding every packaging receipt. A release candidate needs all
-  # four; any other version uploads whatever receipts exist without failing.
+  # five; any other version uploads whatever receipts exist without failing.
   receipts:
     needs: [receipt-policy, build]
     runs-on: ubuntu-latest
@@ -470,7 +480,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for platform in darwin-arm64 darwin-x64 win32-x64 linux-x64; do
+          for platform in darwin-arm64 darwin-x64 win32-x64 win32-arm64 linux-x64; do
             file="receipts/receipt-$platform.json"
             if [ ! -f "$file" ]; then echo "::error::missing packaging receipt for $platform"; exit 1; fi
             jq -e '.schema == "ao.desktop.packaging-receipt" and .schema_version == 1 and .stage == "build-output"' "$file" > /dev/null

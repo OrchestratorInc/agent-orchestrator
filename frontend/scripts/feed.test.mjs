@@ -34,6 +34,22 @@ describe("selectInstallers", () => {
 		expect(s.macArm64).toEqual(["Agent.Orchestrator-darwin-arm64-0.10.4.zip"]);
 		expect(s.macX64).toEqual(["Agent.Orchestrator-darwin-x64-0.10.4.zip"]);
 	});
+
+	it("orders Windows installers x64 first and keeps arm64 selectable", () => {
+		const s = selectInstallers(
+			[
+				"Agent.Orchestrator.Setup.0.10.4-arm64.exe",
+				"Agent.Orchestrator.Setup.0.10.4.exe",
+			],
+			V,
+		);
+		expect(s.win).toEqual([
+			"Agent.Orchestrator.Setup.0.10.4.exe",
+			"Agent.Orchestrator.Setup.0.10.4-arm64.exe",
+		]);
+		// The updater's only ARM64 discriminator is the file-name substring.
+		expect(s.win.find((f) => f.includes("arm64"))).toBe("Agent.Orchestrator.Setup.0.10.4-arm64.exe");
+	});
 });
 
 describe("feedFilename", () => {
@@ -112,6 +128,22 @@ describe("buildYml", () => {
 		expect(lines[2]).toBe("  - url: Agent.Orchestrator-darwin-arm64-0.10.4.zip");
 		expect(lines[5]).toBe("  - url: Agent.Orchestrator-darwin-x64-0.10.4.zip");
 		expect(yml).toContain("path: Agent.Orchestrator-darwin-arm64-0.10.4.zip");
+	});
+
+	it("lists both Windows arches with x64 first and points top-level at x64", () => {
+		const yml = buildYml(
+			"0.10.4",
+			[
+				{ url: "Agent.Orchestrator.Setup.0.10.4.exe", sha512: "X64==", size: 10 },
+				{ url: "Agent.Orchestrator.Setup.0.10.4-arm64.exe", sha512: "ARM==", size: 20 },
+			],
+			"2026-06-27T12:00:00.000Z",
+		);
+		expect(yml.indexOf("url: Agent.Orchestrator.Setup.0.10.4.exe")).toBeLessThan(
+			yml.indexOf("url: Agent.Orchestrator.Setup.0.10.4-arm64.exe"),
+		);
+		// Legacy clients read only the top-level path, so it must stay x64.
+		expect(yml).toContain("path: Agent.Orchestrator.Setup.0.10.4.exe");
 	});
 
 	it("omits important key when flag is false (byte-identical to old output)", () => {
