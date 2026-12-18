@@ -1656,9 +1656,11 @@ function ChatWorkspaceContent({
 	// Typing instead of choosing is not an answer to a bot's open question: the question
 	// is cancelled, so the agent stops waiting on it and reads the message.
 	const cancelOpenQuestion = useStableCallback(async () => {
-		if (!questionInChat || !onResolveInput) return;
+		// The daemon knows the question by its request id, not the activity's own id.
+		const requestId = questionInChat?.requestId;
+		if (!requestId || !onResolveInput) return;
 		try {
-			await onResolveInput(questionInChat.id, "cancel");
+			await onResolveInput(requestId, "cancel");
 		} catch {
 			// The message still goes; a question that could not be cancelled stays as it was.
 		}

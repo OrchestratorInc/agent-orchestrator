@@ -2111,6 +2111,30 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("bot-question-card")).toBeNull();
 	});
 
+	it("cancels a bubbles chat's open question by its request id when the reader types a message instead", async () => {
+		const turnId = "asking";
+		const at = "2026-08-11T10:01:00Z";
+		const turn = { id: turnId, state: "running" as const, requestedAt: at, startedAt: at };
+		const question = {
+			kind: "activity" as const, id: "which-repo", turnId, sequence: 1, revision: 0,
+			activityKind: "user_input" as const, status: "pending" as const, summary: "Which repo?", requestId: "request-1", createdAt: at,
+			detail: { inputMode: "form" as const, message: "Which repo?", schema: { type: "object" as const, properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "api", title: "api" }, { const: "web", title: "web" }] } } } },
+		};
+		const onResolveInput = vi.fn().mockResolvedValue(undefined);
+		const onSteer = vi.fn().mockResolvedValue({ status: "accepted" });
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 1, turns: [turn], items: [question] }} onSend={vi.fn()} onSteer={onSteer} onResolveInput={onResolveInput} />
+			</BubbleReplies.Provider>,
+		);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither, use the docs repo");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		// The daemon knows the question by its request id; the activity's own id is refused.
+		expect(onResolveInput).toHaveBeenCalledWith("request-1", "cancel");
+		expect(onResolveInput).not.toHaveBeenCalledWith("which-repo", expect.anything());
+	});
+
 	it("keeps a question's answers so far when the chat switches between bubbles and the full chat", () => {
 		const turnId = "asking";
 		const at = "2026-08-11T10:01:00Z";
