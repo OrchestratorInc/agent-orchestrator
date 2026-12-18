@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { hostRouteMatches, machineState } from "../../../lib/hostRoute";
 import { MachineRejectedState } from "../../../lib/MachineRejectedState";
 import { Spinner } from "../../../lib/Spinner";
-import { HostScope, useApp } from "../../../lib/store";
+import { HostScope, useAppSelector } from "../../../lib/store";
 import type { Theme } from "../../../lib/theme";
 import { useThemedStyles } from "../../../lib/ThemeProvider";
 import { ToastHost } from "../../../lib/Toast";
@@ -47,8 +47,9 @@ function SessionFolderContent() {
 	const dir = String(dirParam ?? "").replace(/\/+$/, "");
 	const router = useRouter();
 	const navigation = useNavigation();
-	const app = useApp();
-	const { currentHostId, loading: appLoading } = app;
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const appLoading = useAppSelector((state) => state.loading);
+	const appMachine = useAppSelector(machineState);
 	const { backend, cloud, signedOut, unreachable } = useFilesBackend();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const styles = useThemedStyles(makeStyles);
@@ -75,7 +76,7 @@ function SessionFolderContent() {
 	if (!backend && (appLoading || cloud)) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Connecting" /></View>;
 	// Not for a connection an app switch closed: that one reconnects. A machine
 	// that refused this phone says so rather than spinning (see machineState).
-	const machine = !backend ? machineState(app) : "ok";
+	const machine = !backend ? appMachine : "ok";
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
 	if (machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="Files load once the app reconnects." /></View>;
 
