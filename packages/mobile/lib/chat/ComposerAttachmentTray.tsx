@@ -12,7 +12,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, iconSize, onImage, radius, space, touchTarget, type } from "../tokens";
 
 /** One attachment waiting to be sent: a picture when there is one to show, else its name. */
-export type ComposerTrayItem = { key: string; name: string; previewUri?: string; pending?: boolean };
+export type ComposerTrayItem = { key: string; name: string; previewUri?: string; previewHeaders?: Record<string, string>; pending?: boolean };
 
 export const TRAY_TILE_SIZE = touchTarget + iconSize.xxl;
 // The pill's corner is its inset plus the tile's, so the two curves run
@@ -34,7 +34,7 @@ const REMOVE_INSET = Math.max(space.xs, removeSlop);
  * else as a tile of the same height that names it, each with a remove disc in
  * its corner. Shared by the session, reviewer and new-task composers.
  */
-export function ComposerAttachmentTray({ items: sources, onRemove }: { items: readonly ComposerTrayItem[]; onRemove(key: string): void }) {
+export function ComposerAttachmentTray({ items: sources, onRemove }: { items: readonly ComposerTrayItem[]; onRemove?(key: string): void }) {
 	const items = usePreviewItems(sources);
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -56,7 +56,7 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 		<View collapsable={false} style={styles.tray}>
 			<ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
 				{items.map((item) => {
-					const remove = (
+					const remove = onRemove ? (
 						<Pressable
 							hitSlop={removeSlop}
 							accessibilityRole="button"
@@ -67,7 +67,7 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 						>
 							<AppSymbol name="close" size={iconSize.xs} color={onImage.mark} weight="bold" />
 						</Pressable>
-					);
+					) : null;
 					const preview = item.previewUri;
 					const progress = item.pending ? <ActivityIndicator pointerEvents="none" accessibilityLabel={`Preparing ${item.name}`} size="small" color={preview ? onImage.mark : t.textSecondary} style={preview ? styles.progress : styles.fileProgress} /> : null;
 					return preview ? (
@@ -79,7 +79,7 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 								onPress={() => setViewingKey(item.key)}
 								style={({ pressed }) => [styles.thumbOpen, pressed && buttonFeedback.pressed]}
 							>
-								<Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="none" enforceEarlyResizing recyclingKey={item.key} style={styles.thumbImage} />
+								<Image accessibilityIgnoresInvertColors source={{ uri: preview, headers: item.previewHeaders }} contentFit="cover" cachePolicy="none" enforceEarlyResizing recyclingKey={item.key} style={styles.thumbImage} />
 							</Pressable>
 							{progress}
 							{remove}
@@ -94,7 +94,7 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 				})}
 			</ScrollView>
 		</View>
-		{viewing?.previewUri ? <ImageViewer visible name={viewing.name} source={{ uri: viewing.previewUri }} onClose={() => setViewingKey(undefined)} /> : null}
+		{viewing?.previewUri ? <ImageViewer visible name={viewing.name} source={{ uri: viewing.previewUri, headers: viewing.previewHeaders ?? {} }} onClose={() => setViewingKey(undefined)} /> : null}
 	</>;
 }
 
