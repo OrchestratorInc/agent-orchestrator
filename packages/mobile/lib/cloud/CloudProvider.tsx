@@ -162,6 +162,10 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	// after its removal.
 	const pushRegistrations = useRef(new Set<{ done: Promise<unknown>; sent: boolean }>());
 	const signingOut = useRef(false);
+	// Counts sign-outs. A registration started before one stays cancelled even
+	// when a sign-in during that sign-out clears `signingOut`: its PUT must not
+	// land after the DELETE.
+	const signOuts = useRef(0);
 	// Projects the phone put in the list itself, by the order they went in: a
 	// read that started before one can't know it, so it keeps those; a read that
 	// started after one answers for it, deletion included.
@@ -211,7 +215,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const registration: { done: Promise<unknown>; sent: boolean } = { done: Promise.resolve(), sent: false };
 		const registrations = pushRegistrations.current;
 		registrations.add(registration);
-		registration.done = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { registration.sent = true; } })
+		const startedAt = signOuts.current;
+		registration.done = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current || signOuts.current !== startedAt, sending: () => { registration.sent = true; } })
 			.catch(() => {})
 			.finally(() => registrations.delete(registration));
 	}, [client]);
@@ -560,6 +565,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	// whether or not one was resolved.
 	const signOut = useCallback(async ({ keepPush = false }: { keepPush?: boolean } = {}) => {
 		signingOut.current = true;
+		signOuts.current++;
 		// A registration still waiting for its token is stopped by `cancelled`,
 		// so that wait is bounded. Every one already sent is waited for (its PUT
 		// is bounded by the client's timeout): the DELETE must not overtake it.

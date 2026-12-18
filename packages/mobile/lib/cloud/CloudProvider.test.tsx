@@ -396,6 +396,26 @@ describe("CloudProvider", () => {
 		}
 	});
 
+	// A sign-in landing while sign-out waits clears `signingOut`; a registration
+	// started before the sign-out must still see itself cancelled.
+	it("keeps a registration from before sign-out cancelled when a sign-in lands meanwhile", async () => {
+		let cancelled: (() => boolean) | undefined;
+		fixtures.register.mockImplementationOnce((_client: unknown, options: { cancelled: () => boolean }) => {
+			cancelled = options.cancelled;
+			return new Promise(() => {});
+		});
+		vi.useFakeTimers();
+		try {
+			await mount();
+			expect(cancelled?.()).toBe(false);
+			void latest!.signOut();
+			await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await vi.advanceTimersByTimeAsync(0); });
+			expect(cancelled?.()).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();
