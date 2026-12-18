@@ -295,6 +295,9 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"HOST_IDENTITY_UNVERIFIED",
 	"CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE",
 	"SHELL_TERMINAL_NOT_FOUND",
+	// The agent has not asked to move its session: the developer-mode move
+	// card polls for an ask every few seconds while a session works.
+	"NO_MOVE_REQUEST",
 	// A page or pull request its host would not return to a link hover. The
 	// daemon keeps these 502s out of its own Sentry too.
 	"LINK_PREVIEW_FETCH_FAILED",

@@ -470,7 +470,7 @@ describe("api error telemetry", () => {
 	it("drops expected Codex and closed-shell outcomes and still reports GitHub auth and other 401 and 404 responses", async () => {
 		const fetchMock = vi.spyOn(globalThis, "fetch");
 		setApiBaseUrl("http://127.0.0.1:3037");
-		for (const code of ["CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE", "SHELL_TERMINAL_NOT_FOUND", "UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"]) {
+		for (const code of ["CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE", "SHELL_TERMINAL_NOT_FOUND", "NO_MOVE_REQUEST", "UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"]) {
 			fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code, message: "expected" }), {
 				status: code === "CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE" ? 503 : ["UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"].includes(code) ? 502 : 404,
 				headers: { "Content-Type": "application/json" },
