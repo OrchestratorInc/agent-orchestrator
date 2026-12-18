@@ -16,14 +16,14 @@ routines for anything recurring.
 | `follow-up` | Be woken at a time, when a worker reports, or when the user hasn't answered | Whenever you need to come back to something | [commands/follow-up.md](commands/follow-up.md) |
 | `wake` | End a wake with one outcome: silent, digest, tell or act | At the end of every turn Orchestrator woke you for | [commands/wake.md](commands/wake.md) |
 | `orchestrator` | Your settings and rules, pause/unpause, and routines (`ao orchestrator routine add\|list\|remove\|pause\|resume`) | Changing rules on the user's request; adding a recurring check the user asks for | [commands/orchestrator.md](commands/orchestrator.md), [commands/routine.md](commands/routine.md) |
-| `artifact` | Register a finished deliverable of your own (`add`), list a worker's registered files (`ls`), and make a share link (`share`) | Registering a file you made; checking a worker's file before linking it; a link only when the user asks or your rules require one | [commands/artifact.md](commands/artifact.md) |
+| `artifact` | Register a finished deliverable of your own (`add`), list a worker's files (`ls --json`; only those with `"registered": true` are deliverables), and make a share link (`share`) | Registering a file you made; checking a worker's file before linking it; a link only when the user asks or your rules require one | [commands/artifact.md](commands/artifact.md) |
 | `cloud` | Check this computer's strain (`advise`) and ask the app to suggest Orchestrator Cloud (`suggest`) | Before starting several workers or one long task, as your instructions describe | [commands/cloud.md](commands/cloud.md) |
 | `pr` | Merge a worker's PR | Only when the user explicitly asks and your rules allow it | `ao pr merge --help` |
 | `render`, `media` | Show a page, photo or video inline in chat | Answering with a chart, table, mockup or screenshot | [commands/render.md](commands/render.md), [commands/media.md](commands/media.md) |
 
 ## Conventions
 
-- Every command accepts `--json`: one JSON value on stdout, and a failure prints
+- Commands accept `--json` (except raw output such as `ao artifact get ... -o -`): one JSON value on stdout, and a failure prints
   `{"error": {...}}` with a `hint` on stderr. Follow the hint before retrying.
 - `--orchestrator <id>` is your ID; take session IDs from
   `ao session ls --orchestrator <id>`, never display names.

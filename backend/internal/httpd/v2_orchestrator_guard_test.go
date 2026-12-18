@@ -157,18 +157,25 @@ func TestV2OrchestratorGuardFailsClosedWhenTheModeCannotBeRead(t *testing.T) {
 	guard := &v2OrchestratorGuard{
 		routes:       r,
 		mode:         func(context.Context) (domain.OrchestratorMode, error) { return "", errors.New("settings unavailable") },
-		orchestrator: func(context.Context, domain.SessionID) (bool, error) { return true, nil },
+		orchestrator: func(_ context.Context, id domain.SessionID) (bool, error) { return id == "orch-1", nil },
 	}
 	r.Use(guard.middleware)
 	r.Get("/api/v1/automations", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	r.Get("/api/v1/sessions", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	for path, want := range map[string]bool{"/api/v1/automations": false, "/api/v1/sessions": true} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set(caller.Header, "orch-1")
+	for _, tc := range []struct {
+		caller, path string
+		want         bool
+	}{
+		{"orch-1", "/api/v1/automations", false},
+		{"orch-1", "/api/v1/sessions", true},
+		{"worker-1", "/api/v1/automations", true}, // a confirmed non-orchestrator keeps automations
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set(caller.Header, tc.caller)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
-		if (rec.Code == http.StatusOK) != want {
-			t.Errorf("%s with an unreadable mode = %d, want allowed %v", path, rec.Code, want)
+		if (rec.Code == http.StatusOK) != tc.want {
+			t.Errorf("%s %s with an unreadable mode = %d, want allowed %v", tc.caller, tc.path, rec.Code, tc.want)
 		}
 	}
 }

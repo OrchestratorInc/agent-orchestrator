@@ -41,16 +41,8 @@ func (g *v2OrchestratorGuard) middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		mode, err := g.mode(r.Context())
-		if err != nil {
-			// Fail closed: the saved mode may be V2.
-			envelope.WriteError(w, r, err)
-			return
-		}
-		if mode.WithDefault() != domain.OrchestratorModeV2 {
-			next.ServeHTTP(w, r)
-			return
-		}
+		// The caller's kind comes first, so a confirmed non-orchestrator keeps automations even
+		// when the mode cannot be read.
 		orchestrator, err := g.orchestrator(r.Context(), domain.SessionID(id))
 		if err != nil {
 			// Fail closed: a V2 orchestrator must not reach automations because its row could not be read.
@@ -58,6 +50,16 @@ func (g *v2OrchestratorGuard) middleware(next http.Handler) http.Handler {
 			return
 		}
 		if !orchestrator {
+			next.ServeHTTP(w, r)
+			return
+		}
+		mode, err := g.mode(r.Context())
+		if err != nil {
+			// Fail closed: the saved mode may be V2.
+			envelope.WriteError(w, r, err)
+			return
+		}
+		if mode.WithDefault() != domain.OrchestratorModeV2 {
 			next.ServeHTTP(w, r)
 			return
 		}
