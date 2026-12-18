@@ -961,6 +961,11 @@ func (c *conversation) markRestored(id, value string) {
 		return
 	}
 	c.applyAcceptedConfigOption(id, ports.ChatConfigOptionValue{Select: value})
+	if id == "mode" {
+		c.mu.Lock()
+		c.appliedMode = value
+		c.mu.Unlock()
+	}
 	c.mu.Lock()
 	if c.restoredFrom == nil {
 		c.restoredFrom = make(map[string]string)
@@ -978,6 +983,11 @@ func (c *conversation) revertRestored(id string) {
 	c.mu.Unlock()
 	if ok {
 		c.applyAcceptedConfigOption(id, ports.ChatConfigOptionValue{Select: previous})
+		if id == "mode" {
+			c.mu.Lock()
+			c.appliedMode = previous
+			c.mu.Unlock()
+		}
 	}
 }
 
@@ -1623,6 +1633,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.compactingTurnID = id
 	c.compactionBefore = before
+	c.appliedMode = ""
 	c.compactionSummary = ""
 	c.compactionFailure = ""
 	c.compactionSkipped = false

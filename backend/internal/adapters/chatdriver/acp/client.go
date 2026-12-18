@@ -1277,6 +1277,14 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			// task wakes it: tracked by its cycle, its row turn-less like the rest.
 			c.trackCompactionStatus(cycle.id, update.SessionInfoUpdate.Meta, emit)
 		}
+	case update.CurrentModeUpdate != nil:
+		modeID := string(update.CurrentModeUpdate.CurrentModeId)
+		c.mu.Lock()
+		c.appliedMode = modeID
+		c.mu.Unlock()
+		if modeID != "" {
+			c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: modeID})
+		}
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
