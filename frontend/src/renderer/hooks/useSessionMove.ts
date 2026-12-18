@@ -75,9 +75,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
-	// The daemon words a refused-credentials error for the machine it runs on
-	// ("this computer's Git credentials"). On a remote host that machine is the
-	// host, so the text names it: the preview's refusal and a failed push alike.
+	// A remote host's refusals and silence name the host, not "this computer".
 	const hostLabel = sourceHost === LOCAL_HOST ? undefined : labelForHost(sourceHost) ?? sourceHost;
 	const sourceErrorText = (code: string | undefined, message: string): string =>
 		code === MOVE_ORIGIN_AUTH && hostLabel ? t("move.originAuthOnHost", { host: hostLabel }) : message;
@@ -284,7 +282,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					moveId,
 					target: { ...target, projectId },
 					...(projectId || !newProject ? {} : { createProject: newProject }),
-					...(sourceHost !== LOCAL_HOST ? { sourceLabel: labelForHost(sourceHost) } : {}),
+					...(hostLabel ? { sourceLabel: hostLabel } : {}),
 				},
 				{
 					source: clientForSessionHost(sourceHost),
@@ -295,6 +293,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					},
 					cloudRequest,
 					sourceErrorText,
+					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
 					onCreate: ({ request, key, pushed }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
 							moveId, orgId: target.orgId, request, key, pushed, projectId: createdProject.current, accountId: userId,

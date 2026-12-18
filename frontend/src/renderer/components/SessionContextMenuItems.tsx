@@ -80,9 +80,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const forkable = Boolean(session && !session.cloud);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
-	// Whether Cloud is on is this computer's setting, for its own sessions and a
-	// remote host's alike. A remote session only reads it from the cache the
-	// shell keeps polled, so its view never calls this computer's daemon.
+	// A remote session reads this computer's Cloud setting from cache, never fetching it.
 	const { cloudEnabled } = useCloudGate(Boolean(session && !session.hostId));
 	// Only the person who started a Cloud session may move it, and only once
 	// its organization's Cloud can push a session's branch.
