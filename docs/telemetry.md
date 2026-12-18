@@ -1765,6 +1765,7 @@ screenshot. There is no session replay.
 | `mobile.launches.timed` | Once per app start: when a paired machine's live data or Orchestrator Cloud's first list shows, when 60 seconds pass without it, or when the app goes to the background first | `launch_kind`, `outcome`, `landing_surface`, `clock_origin`, `to_js_start_ms`, `to_visible_ms`, `to_usable_ms` |
 | `mobile.resumes.timed` | Once per return to the app with a paired machine selected: when its connection is checked and usable again, when that check ends without a usable route, or when the app goes to the background first | `outcome`, `route`, `endpoint_kind`, `duration_ms`, `away_seconds`, `had_previous_route` |
 | `mobile.connection_waits.finished` | A chat action (a message, a steer, or another conversation action) had to wait for the machine's connection to be checked again, when that wait ends. Not sent for an action that went out at once | `action`, `outcome`, `waited_ms` |
+| `mobile.messages.sent` | A message the person sent into a session from the phone, once it went through or failed. One per message, from a chat composer (a message, a steer into a running turn, an edited message, a Retry of a failed one, a Cloud chat) or the terminal's composer | `mode`, `outcome` |
 
 - `surface` is one of the app's screens or sheets: `board`, `projects`,
   `project`, `compose`, `spawn`, `prs`, `notifications`, `session` (the session
@@ -1903,6 +1904,20 @@ Properties on `mobile.connection_waits.finished`:
   dropped afterwards, for example when another machine was selected while it
   waited, or fail on its way out; those are not part of this event.
   `waited_ms` is how long it waited.
+
+Properties on `mobile.messages.sent`:
+
+- `mode` is the composer it was sent from: `chat` or `tui` (the terminal's,
+  whether the message went to the agent or was typed into the terminal).
+- `outcome` is `succeeded` (the machine or Orchestrator Cloud has it, or the
+  terminal took it) or `failed` (not sent: no connection, refused, or the chat
+  was left before it went). A failed message that is retried counts again, so
+  count delivered messages with `outcome = succeeded`.
+
+The text is never sent. The event has its own name so the phone's per-name cap
+(5 a minute, 200 a UTC day) never drops a `mobile.app.feature_used` for it; a
+phone over the cap is under-counted. Review comments sent from Reviews and
+answers to an agent's approval or question are not messages here.
 
 Counting happens in memory and is saved in the app's storage when it goes to
 the background, and at most once a minute while screens change. The phone's

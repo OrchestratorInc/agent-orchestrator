@@ -92,6 +92,7 @@ import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { trackMessageSent } from "../telemetry/messagesSent";
 import { isAbortError } from "../request";
 
 /** A Terminal UI session shows its agent's terminal or its conversation; the sandbox shell is its own page. */
@@ -508,7 +509,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
 		: null, [client, orgId, sessionId]);
 	const { send: sendMessage, steer: steerTurn } = conversation;
-	const send = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
+	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
@@ -526,6 +527,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	// Each message from the composer counts once, delivered or not (messagesSent.ts).
+	const send = useCallback(
+		(...args: Parameters<typeof sendUntracked>) => trackMessageSent("chat", () => sendUntracked(...args)),
+		[sendUntracked],
+	);
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
@@ -548,13 +554,16 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		}
 	}, [deleteQueued]);
 	const steer = useCallback(async (text: string) => {
-		// A picked agent takes the next message, so it starts the switch as a send does.
+		// A picked agent takes the next message, so it starts the switch as a send does
+		// (and is counted there).
 		if (pendingSwitch) return send(text);
 		// A steer with no turn left to join is sent as a message: the new agent's, after a switch.
 		const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
-		await steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
-		leaseRef.current.sent();
-		return `${Date.now()}`;
+		return trackMessageSent("chat", async () => {
+			await steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
+			leaseRef.current.sent();
+			return `${Date.now()}`;
+		});
 	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
 
 	// The worker's Plan mode (Claude Code), as a switch among the composer's settings.

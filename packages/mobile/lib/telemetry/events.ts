@@ -49,6 +49,10 @@ export const MOBILE_EVENTS = {
 	// feature". Screen-view tracking was dropped by product decision: feature
 	// events answer the usage question without a second per-navigation stream.
 	featureUsed: "mobile.app.feature_used",
+	// One message the person sent into a session from a chat or terminal
+	// composer, and whether it went through (messagesSent.ts). Its own name, so
+	// the client's per-name cap never drops a spawn or kill for it.
+	messageSent: "mobile.messages.sent",
 
 	// The phone stopped being signed in to its Orchestrator account: the person
 	// signed out, or WorkOS ended the session (an expired session, which the app
@@ -129,6 +133,11 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		action: { oneOf: ["send", "steer", "other"] },
 		outcome: { oneOf: ["connected", "unreachable", "backgrounded", "failed"] },
 		waited_ms: COUNT,
+	},
+	// Which composer and whether it went through: never the message itself.
+	[MOBILE_EVENTS.messageSent]: {
+		mode: { oneOf: ["chat", "tui"] },
+		outcome: { oneOf: ["succeeded", "failed"] },
 	},
 	[MOBILE_EVENTS.onboardingStarted]: {},
 	[MOBILE_EVENTS.onboardingCompleted]: {},

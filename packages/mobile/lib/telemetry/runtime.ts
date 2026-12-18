@@ -28,6 +28,7 @@ import { launchKind, launchProperties, LAUNCH_TIMEOUT_MS, type LaunchOutcome, ty
 import { createUiUsageTracker, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
 import { setUiUsageTracker } from "./uiUsageRegistry";
 import { setConnectionWaitSink } from "./connectionWaits";
+import { setMessageSentSink } from "./messagesSent";
 
 // The one file that touches the SDK and the native runtime. Everything else in
 // telemetry/ is pure and unit-tested; this wires the real PostHog client and is
@@ -165,6 +166,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 	});
 	setUiUsageTracker(uiUsageTracker);
 	setConnectionWaitSink((event, properties) => live.capture(event, properties));
+	setMessageSentSink((event, properties) => live.capture(event, properties));
 	launchTimer = setTimeout(() => void sendLaunch("timeout"), LAUNCH_TIMEOUT_MS);
 	return telemetry;
 }
