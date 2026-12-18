@@ -48,7 +48,13 @@ function shrinkToText(el: HTMLElement) {
 	if (right === 0) return;
 	// A pixel to spare so the text never re-wraps at the width it was measured at.
 	const width = Math.ceil(right - box.left + edge) + 1;
-	if (width < box.width - 1) el.style.width = `${width}px`;
+	if (width >= box.width - 1) return;
+	el.style.width = `${width}px`;
+	// Balanced wrapping can break the text differently at the narrower width. A line
+	// more would change the bubble's height, and the resize that follows would undo
+	// this and redo it, so the bubble (and the chat under it) jumps a line up and
+	// down while text arrives. Then it keeps the width its text took on its own.
+	if (el.getBoundingClientRect().height > box.height + 0.5) el.style.width = "";
 }
 
 /**

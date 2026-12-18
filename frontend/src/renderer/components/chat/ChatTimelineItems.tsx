@@ -2285,7 +2285,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
 							<div
 								data-bubble-part={part.kind}
-								ref={part.kind === "text" ? tightBubbleRef : undefined}
+								// Text still arriving keeps its own width; it fits its lines once it is all there.
+								ref={part.kind === "text" && !(renderingStreaming && index === bubbleParts.length - 1) ? tightBubbleRef : undefined}
 								data-bubble-join-above={inBubble(index) && inBubble(index - 1) ? "" : undefined}
 								data-bubble-join-below={inBubble(index) && inBubble(index + 1) ? "" : undefined}
 								// A table sits in a bubble like any text, so it reads as something the bot said.

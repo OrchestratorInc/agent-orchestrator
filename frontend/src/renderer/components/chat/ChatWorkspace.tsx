@@ -1848,9 +1848,6 @@ function ChatWorkspaceContent({
 					...current.filter((echo) => echo.clientMessageId !== id),
 					{ clientMessageId: id, text, createdAt: new Date().toISOString(), ...target },
 				]);
-				// Bring the reader to it as it is laid out, as a send does. Asked once the agent had
-				// taken it, the view had already followed the new row in one step.
-				setComposerSends((count) => count + 1);
 			}
 			const dropEcho = () => setSteerEchoes((current) => current.filter((echo) => echo.clientMessageId !== id));
 			try {
@@ -1864,6 +1861,8 @@ function ChatWorkspaceContent({
 					const acceptedAfterSequence = latestSequence() ?? 0;
 					setSteerEchoes((current) => current.map((echo) =>
 						echo.clientMessageId === id && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
+					// The turn took the steer: bring the reader to it.
+					if (target) setComposerSends((count) => count + 1);
 				}
 				return outcome;
 			} catch (error) {
@@ -7119,7 +7118,11 @@ export function Timeline({
 						</div>
 					) : null}
 					{showTimelineStart ? <div ref={timelineStartBox} className="min-w-0">{timelineStart}</div> : null}
-					<div ref={virtualContent} className={virtualized ? "relative w-full" : paddedRows ? "flex min-w-0 flex-col" : "contents"}
+					{/* A bubbles chat's list ends where its measured rows do. A row still growing (a
+					    reply streaming as a message splits its turn) can draw past that for a frame
+					    before it is measured again; counted, that overshoot is where the view would
+					    stick to, and it would drop back once the row is measured. */}
+					<div ref={virtualContent} className={virtualized ? cn("relative w-full", paddedRows && "chat-virtual-rows-clip") : paddedRows ? "flex min-w-0 flex-col" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
 						const renderTurn = (turn: TimelineGroup) => {
