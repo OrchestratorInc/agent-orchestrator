@@ -5860,6 +5860,8 @@
 	"usage.limits.openSettings": "Abrir ajustes de agentes",
 	"usage.limits.refreshFailed": "No se pudieron actualizar los límites",
 	"usage.limits.cursorUnavailable": "Cursor no comparte los límites del plan con otras aplicaciones. Consúltalos en <dashboard>cursor.com/dashboard</dashboard> o con /usage en la CLI de Cursor.",
+	"usage.quick.title": "Uso rápido",
+	"usage.quick.open": "Abrir Uso",
 	"usage.cloudLimits.title": "Cuentas de Cloud",
 	"usage.cloudLimits.stale": "Puede estar desactualizado",
 	"usage.cloudLimits.noReading": "Aún no hay lectura. Aparecerá tras la próxima sesión en la nube de esta cuenta.",
