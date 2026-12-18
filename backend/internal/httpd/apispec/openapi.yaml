@@ -24693,6 +24693,8 @@ components:
           items:
             type: string
           type: array
+        customEndpoint:
+          type: boolean
         customModelEntry:
           enum:
           - none
