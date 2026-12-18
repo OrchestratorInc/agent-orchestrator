@@ -1172,6 +1172,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 		try {
 			do {
 				missed = false;
+				const answers = acceptedAnswers.get(hash);
 				// Marking an already stale query stale again records nothing, so take the
 				// mark off while reading for an event during the read to be seen.
 				const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
@@ -1228,6 +1229,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 						if (afterFallback?.conversationId !== now.conversationId || afterFallback?.activeBranchId !== now.activeBranchId) continue;
 					}
 				}
+				if (acceptedAnswers.get(hash) !== answers) continue;
 				applyLiveConversationPage(queryClient, key, latest);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.

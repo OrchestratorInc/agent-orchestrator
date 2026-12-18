@@ -24,6 +24,8 @@ import {
 	conversationConfigOptionsQueryKey,
 	conversationQueryKey,
 	conversationSkillsQueryKey,
+	isLocalConversationRefreshing,
+	refreshLocalConversationOnce,
 	refreshLocalConversationTail,
 	useConversation,
 	ProviderSwitchFailed,
@@ -1566,6 +1568,21 @@ describe("answering a request", () => {
 		await waitFor(() => expect(request()).toMatchObject({ status: "resolved" }));
 		expect(request("stale")).toMatchObject({ status: "pending" });
 		expect(request("successor")).toMatchObject({ status: "pending" });
+	});
+
+	it("drops the read of a reopened chat that started before the answer was accepted", async () => {
+		postMock.mockResolvedValue({ error: undefined });
+		const { result, request, queryClient } = renderPending("approval");
+		const read = deferred<{ data: unknown; error: undefined }>();
+		getMock.mockReturnValueOnce(read.promise);
+		refreshLocalConversationOnce(queryClient, "ao-1");
+
+		act(() => result.current.resolve("acp:1", "allow-once"));
+		await waitFor(() => expect(request()).toMatchObject({ status: "resolved" }));
+		await act(async () => read.resolve({ data: { ...WIRE, latestSequence: 4, activities: [{ ...REQUEST, activityKind: "approval" }] }, error: undefined }));
+
+		await waitFor(() => expect(isLocalConversationRefreshing(queryClient, "ao-1")).toBe(false));
+		expect(request()).toMatchObject({ status: "resolved" });
 	});
 
 	it("settles an accepted question before the chat reloads", async () => {
