@@ -4658,7 +4658,8 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
    edge to the text's ink: about 12px at the sides, 11.5px above the tallest
    letters and 9px below the lowest. A table bubble keeps its own padding. */
 html [data-bubble-turn] .chat-reply-bubble.chat-bubble:not([data-bubble-part="table"]),
-html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message {
+html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message,
+html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	padding: 5.5px 11px 5px;
 }
 
@@ -4709,7 +4710,7 @@ html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message {
 
 /* The lines of a bubble break evenly, so the longest one is not far past the
    rest and the bubble (shrunk to it, chatBubble.ts) sits close round its text. */
-[data-bubble-turn] :is(.chat-reply-bubble, .cursor-chat-human-message):not([data-bubble-part="table"]) {
+[data-bubble-turn] :is(.chat-reply-bubble, .cursor-chat-human-message, [data-chat-focus-bubble]):not([data-bubble-part="table"]) {
 	text-wrap: balance;
 }
 
@@ -4717,7 +4718,9 @@ html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message {
    text. The palette's colours share one lightness, so the same 18% darkening
    gives every one of them the same contrast against white (about 5:1). A queued
    message keeps its dashed outline. */
-:root:root [data-bot-bubbles] .cursor-chat-human-message.cursor-chat-human-message:not([data-queued]) {
+:root:root [data-bot-bubbles] .cursor-chat-human-message.cursor-chat-human-message:not([data-queued]),
+/* A message sent while the bot worked is drawn by its own bubble. */
+:root:root [data-bot-bubbles] [data-chat-focus-bubble].bg-raised {
 	background: color-mix(in oklch, var(--bot-bubble) 82%, black);
 	color: #fff;
 	box-shadow: none;
