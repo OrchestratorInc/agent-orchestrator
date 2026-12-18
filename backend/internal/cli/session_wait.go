@@ -219,6 +219,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			case "turn_failed":
 				return exitError{code: 1, err: fmt.Errorf("the agent's turn in %s failed: %s", id, readableTurnError(res.Session.LastTurnError))}
 			case "terminated":
+				if moved := res.Session.MovedTo; moved != nil {
+					return fmt.Errorf("%s moved to Orchestrator Cloud as session %s, where waiting cannot follow it; `ao send --session %s` still reaches it", id, moved.SessionID, id)
+				}
 				return fmt.Errorf("%s was terminated", id)
 			case "failed":
 				return fmt.Errorf("%s failed to start", id)

@@ -126,6 +126,8 @@ type APIDeps struct {
 	Panes controllers.PaneService
 	// CloudSuggestions relays cloud suggestions between agents and the desktop app.
 	CloudSuggestions controllers.CloudSuggestionService
+	// CloudRelay holds messages to sessions that moved to AO Cloud for the desktop app.
+	CloudRelay controllers.CloudRelayOutbox
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
@@ -247,6 +249,7 @@ type API struct {
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	cloudSuggest  *controllers.CloudSuggestionsController
+	cloudRelay    *controllers.CloudRelayController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
@@ -341,6 +344,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		cloudRelay:    &controllers.CloudRelayController{Outbox: deps.CloudRelay, Sessions: cloudRelayUpdater(deps.Sessions)},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
@@ -571,6 +575,7 @@ func (a *API) Register(root chi.Router) {
 			a.devices.Register(r)
 			a.panes.Register(r)
 			a.cloudSuggest.Register(r)
+			a.cloudRelay.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)
@@ -699,6 +704,11 @@ func orchestratorModeMarker(sessions any) controllers.OrchestratorModeMarker {
 func userMessageRecorder(sessions any) controllers.UserMessageRecorder {
 	recorder, _ := sessions.(controllers.UserMessageRecorder)
 	return recorder
+}
+
+func cloudRelayUpdater(sessions any) controllers.CloudRelayUpdater {
+	updater, _ := sessions.(controllers.CloudRelayUpdater)
+	return updater
 }
 
 func transferRoute(req *http.Request) bool {

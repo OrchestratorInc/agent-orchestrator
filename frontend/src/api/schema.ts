@@ -2254,6 +2254,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/desktop/cloud-relay/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand the desktop app the messages waiting for sessions that moved to Orchestrator Cloud, holding them for a minute */
+        post: operations["claimCloudRelayMessages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-relay/messages/{messageId}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record whether the desktop app posted a relayed message to its Orchestrator Cloud session */
+        post: operations["resolveCloudRelayMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-relay/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tell the orchestrators of a moved session what its Orchestrator Cloud copy did */
+        post: operations["relayCloudSessionUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/desktop/cloud-suggestions/requests": {
         parameters: {
             query?: never;
@@ -9370,6 +9421,45 @@ export interface components {
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
         };
+        CloudRelayClaimResponse: {
+            messages: components["schemas"]["CloudRelayView"][];
+        };
+        CloudRelayOutcomeRequest: {
+            /**
+             * @description delivered and refused leave the outbox; failed offers the message again at the next claim, a few times.
+             * @enum {string}
+             */
+            outcome: "delivered" | "failed" | "refused";
+        };
+        CloudRelayUpdateRequest: {
+            /** @description The Orchestrator Cloud session it moved to; must match the move. */
+            cloudSessionId: string;
+            /** @description The error, for errored; shortened before it is shown. */
+            detail?: string;
+            /** @description Names the change, so the same change reported twice is told once. */
+            key?: string;
+            /** @enum {string} */
+            kind: "turn_ended" | "needs_input" | "errored" | "pr_opened";
+            /** @description The pull request, for pr_opened. */
+            prUrl?: string;
+            /** @description The session on this computer that moved. */
+            sessionId: string;
+        };
+        CloudRelayUpdateResponse: {
+            told: number;
+        };
+        CloudRelayView: {
+            attempts: number;
+            /** @description The Orchestrator Cloud session it continues as. */
+            cloudSessionId: string;
+            id: string;
+            orgId: string;
+            /** Format: date-time */
+            queuedAt: string;
+            /** @description The session on this computer the message was sent to. */
+            sessionId: string;
+            text: string;
+        };
         CloudSuggestionConfig: {
             batteryLowPct: number;
             /** @description Cloud suggestions are on for the organization. */
@@ -12991,6 +13081,8 @@ export interface components {
         };
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
+            /** @description When the session moved to Orchestrator Cloud, queue the message for the Orchestrator app to post to its Cloud session (202) instead of refusing with SESSION_MOVED. Still SESSION_MOVED when the app is not open and signed in, or with an attachment. */
+            cloudRelay?: boolean;
             message: string;
             senderName?: string;
             senderSessionId?: string;
@@ -12999,6 +13091,8 @@ export interface components {
         SendSessionMessageResponse: {
             message: string;
             ok: boolean;
+            /** @description Set when the message was queued for the Orchestrator app to relay to the session's Orchestrator Cloud copy. */
+            relay?: components["schemas"]["CloudRelayView"];
             sessionId: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
@@ -23843,6 +23937,157 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    claimCloudRelayMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudRelayClaimResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resolveCloudRelayMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudRelayOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudRelayView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    relayCloudSessionUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudRelayUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudRelayUpdateResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41015,6 +41260,15 @@ export interface operations {
         responses: {
             /** @description OK */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendSessionMessageResponse"];
+                };
+            };
+            /** @description Accepted */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

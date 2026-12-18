@@ -85,6 +85,7 @@ import (
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudrelay"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudsuggest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
@@ -794,6 +795,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// previous daemon left in progress.
 	lcStack.runtimeReaper.BindReviewers(reviewSvc.ReviewerObserver())
 	sessionSvc.SetMoveNoter(chatSvc)
+	cloudRelay := cloudrelay.NewOutbox()
+	sessionSvc.SetCloudRelay(cloudRelay)
 	if usage != nil {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
@@ -1719,6 +1722,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
+		CloudRelay:               cloudRelay,
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,

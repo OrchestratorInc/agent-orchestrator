@@ -41,6 +41,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudrelay"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -76,6 +77,7 @@ type fakeSessionService struct {
 	delegationInput            sessionsvc.DelegateTaskInput
 	delegationErr              error
 	sendErr                    error
+	relayed                    []string
 	preparedProject            domain.ProjectID
 	canceledPreparation        string
 	cleanupProjects            []domain.ProjectID
@@ -519,6 +521,11 @@ func (f *fakeSessionService) SendWithOptions(_ context.Context, _ domain.Session
 	f.sentAttachment = attachment
 	f.sentDeliveryOptions = options
 	return f.sendErr
+}
+
+func (f *fakeSessionService) RelayToCloud(_ context.Context, id domain.SessionID, text string) (cloudrelay.Message, error) {
+	f.relayed = append(f.relayed, text)
+	return cloudrelay.Message{ID: "m1", SessionID: string(id), OrgID: "org-1", CloudSessionID: "cloud-9", Text: text, QueuedAt: time.Unix(100, 0)}, nil
 }
 
 func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error) {
@@ -5247,6 +5254,30 @@ func TestSessionsAPI_ListOrchestratorsOnly(t *testing.T) {
 	}
 	if _, ok := got["ao-1"]; ok {
 		t.Fatalf("worker session leaked into orchestrator list: %#v", got)
+	}
+}
+
+// A send to a worker that moved to Orchestrator Cloud is refused with where it
+// continues; asked to relay, the message is queued for the app instead.
+func TestSessionsAPI_SendRelaysToAMovedSessionsCloudCopy(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.sendErr = sessionsvc.MovedAPIError(domain.SessionMove{MoveID: "m-1", OrgID: "org-1", SessionID: "cloud-9"})
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"go"}`)
+	assertErrorCode(t, body, status, http.StatusConflict, "SESSION_MOVED")
+	var refused struct {
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(body, &refused); err != nil || refused.Details["orgId"] != "org-1" || refused.Details["sessionId"] != "cloud-9" || len(svc.relayed) != 0 {
+		t.Fatalf("body = %s, relayed %v; want the Cloud session named and nothing relayed", body, svc.relayed)
+	}
+
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"go","cloudRelay":true}`)
+	var queued controllers.SendSessionMessageResponse
+	if err := json.Unmarshal(body, &queued); err != nil || status != http.StatusAccepted || queued.Relay == nil ||
+		queued.Relay.CloudSessionID != "cloud-9" || queued.Relay.OrgID != "org-1" || !slices.Equal(svc.relayed, []string{"go"}) {
+		t.Fatalf("status = %d, body = %s, relayed %v; want 202 with the queued relay", status, body, svc.relayed)
 	}
 }
 

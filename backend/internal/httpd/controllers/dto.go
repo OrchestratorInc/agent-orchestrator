@@ -1723,6 +1723,7 @@ type SendSessionMessageRequest struct {
 	// snapshot) delivered alongside the message. The daemon writes it into the
 	// session worktree and appends a path reference to the message.
 	Attachment *AttachmentInput `json:"attachment,omitempty"`
+	CloudRelay bool             `json:"cloudRelay,omitempty" description:"When the session moved to Orchestrator Cloud, queue the message for the Orchestrator app to post to its Cloud session (202) instead of refusing with SESSION_MOVED. Still SESSION_MOVED when the app is not open and signed in, or with an attachment."`
 }
 
 // SendSessionMessageResponse is the body of POST /api/v1/sessions/{sessionId}/send.
@@ -1731,6 +1732,18 @@ type SendSessionMessageResponse struct {
 	SessionID domain.SessionID `json:"sessionId"`
 	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
+	Relay     *CloudRelayView  `json:"relay,omitempty" description:"Set when the message was queued for the Orchestrator app to relay to the session's Orchestrator Cloud copy."`
+}
+
+// CloudRelayView is a message queued for the Cloud session a session moved to.
+type CloudRelayView struct {
+	ID             string `json:"id"`
+	SessionID      string `json:"sessionId" description:"The session on this computer the message was sent to."`
+	OrgID          string `json:"orgId"`
+	CloudSessionID string `json:"cloudSessionId" description:"The Orchestrator Cloud session it continues as."`
+	Text           string `json:"text"`
+	QueuedAt       string `json:"queuedAt" format:"date-time"`
+	Attempts       int    `json:"attempts"`
 }
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.

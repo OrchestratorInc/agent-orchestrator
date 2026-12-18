@@ -328,6 +328,8 @@ type Service struct {
 	githubRepos ports.GitHubRepositoryResolver
 	// moveNotes renders the handoff note of a session moved to AO Cloud.
 	moveNotes MoveNoter
+	// cloudRelay holds messages for moved sessions until the app relays them.
+	cloudRelay CloudRelay
 	// statusObserver sees every derived display status (session state
 	// telemetry). Nil disables it.
 	statusObserver func(domain.SessionRecord, domain.SessionStatus, time.Time)
@@ -2366,6 +2368,14 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}, nil
 }
 
+// MovedAPIError refuses a session that moved to AO Cloud, naming the
+// Cloud session it continues as so a caller can reach it there.
+func MovedAPIError(move domain.SessionMove) error {
+	return apierr.Conflict("SESSION_MOVED",
+		fmt.Sprintf("This session moved to Orchestrator Cloud as session %s and continues there.", move.SessionID),
+		map[string]any{"orgId": move.OrgID, "sessionId": move.SessionID})
+}
+
 // toAPIError maps the session engine's sentinel errors to their REST API
 // equivalents; an unrecognized error passes through and surfaces as a 500.
 func toAPIError(err error) error {
@@ -2401,9 +2411,12 @@ func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
+	var moved *domain.SessionMovedError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &moved):
+		return MovedAPIError(moved.Move)
 	case errors.Is(err, sessionmanager.ErrNotFound):
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	case errors.Is(err, ErrPRNotOpen):

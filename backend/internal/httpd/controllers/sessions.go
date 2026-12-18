@@ -41,6 +41,7 @@ import (
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudrelay"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
@@ -163,6 +164,12 @@ type SessionService interface {
 
 type sessionMessageOptionsSender interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
+}
+
+// cloudRelaySender queues a message to a session that moved to AO Cloud for
+// the desktop app to relay.
+type cloudRelaySender interface {
+	RelayToCloud(ctx context.Context, id domain.SessionID, text string) (cloudrelay.Message, error)
 }
 
 // ActivityRecorder applies an agent activity-state signal to a session. It is
@@ -2753,6 +2760,12 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
+	if in.CloudRelay && attachment == nil && apiErrorCode(err) == "SESSION_MOVED" {
+		if relayer, ok := c.Svc.(cloudRelaySender); ok {
+			c.relayToCloud(w, r, relayer, message)
+			return
+		}
+	}
 	if errors.Is(err, chatsvc.ErrControllerHandoff) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_INTERFACE_TRANSITION",
 			"the session is switching agents or interfaces; send again after the handoff completes", nil)
@@ -2777,6 +2790,25 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+func (c *SessionsController) relayToCloud(w http.ResponseWriter, r *http.Request, relayer cloudRelaySender, message string) {
+	msg, err := relayer.RelayToCloud(r.Context(), sessionID(r), message)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	relay := cloudRelayView(msg)
+	envelope.WriteJSON(w, http.StatusAccepted, SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, Relay: &relay})
+}
+
+// apiErrorCode is the code of an API error, or "".
+func apiErrorCode(err error) string {
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Code
+	}
+	return ""
 }
 
 func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request) {

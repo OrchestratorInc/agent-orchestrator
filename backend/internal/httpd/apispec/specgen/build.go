@@ -243,6 +243,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCloudAdviceResponse":                       "CloudAdviceResponse",
 	"ControllersCloudSuggestionRequestsResponse":           "CloudSuggestionRequestsResponse",
 	"ControllersCloudSuggestionOutcomeRequest":             "CloudSuggestionOutcomeRequest",
+	"ControllersCloudRelayView":                            "CloudRelayView",
+	"ControllersCloudRelayClaimResponse":                   "CloudRelayClaimResponse",
+	"ControllersCloudRelayOutcomeRequest":                  "CloudRelayOutcomeRequest",
+	"ControllersCloudRelayUpdateRequest":                   "CloudRelayUpdateRequest",
+	"ControllersCloudRelayUpdateResponse":                  "CloudRelayUpdateResponse",
 	"ControllersUpdateSessionInterfaceRequest":             "UpdateSessionInterfaceRequest",
 	"ControllersUpdateChatHibernationRequest":              "UpdateChatHibernationRequest",
 	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
@@ -1160,6 +1165,7 @@ func operations() []operation {
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, cloudSuggestionOperations()...)
+	ops = append(ops, cloudRelayOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, botOperations()...)
 	ops = append(ops, botFolderOperations()...)
@@ -1846,6 +1852,47 @@ func cloudSuggestionOperations() []operation {
 				{http.StatusOK, controllers.CloudSuggestionRequestView{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// cloudRelayOperations serve the desktop app's side of the relay to sessions
+// that moved to Orchestrator Cloud. They sit under /api/v1/desktop, which the
+// mobile LAN listener never serves.
+func cloudRelayOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-relay/claim", id: "claimCloudRelayMessages", tag: "sessions",
+			summary: "Hand the desktop app the messages waiting for sessions that moved to Orchestrator Cloud, holding them for a minute",
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudRelayClaimResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-relay/messages/{messageId}/outcome", id: "resolveCloudRelayMessage", tag: "sessions",
+			summary:    "Record whether the desktop app posted a relayed message to its Orchestrator Cloud session",
+			pathParams: []any{controllers.CloudRelayMessageIDParam{}},
+			reqBody:    controllers.CloudRelayOutcomeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudRelayView{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-relay/updates", id: "relayCloudSessionUpdate", tag: "sessions",
+			summary: "Tell the orchestrators of a moved session what its Orchestrator Cloud copy did",
+			reqBody: controllers.CloudRelayUpdateRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudRelayUpdateResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -6228,6 +6275,9 @@ func sessionOperations() []operation {
 			reqBody:    controllers.SendSessionMessageRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SendSessionMessageResponse{}},
+				// Accepted: the session moved to Orchestrator Cloud and the message
+				// is queued for the desktop app to relay (cloudRelay).
+				{http.StatusAccepted, controllers.SendSessionMessageResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				// Conflict: the session is terminated, or paused on a permission

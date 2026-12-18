@@ -57,6 +57,17 @@ Every message starts with a note that tells the receiving agent who sent it:
 `[from <session>]` from an Orchestrator session, `[via <agent>]` from another
 agent, and `[via ao send]` otherwise.
 
+## A worker that moved to Orchestrator Cloud
+
+A worker the user moved to Orchestrator Cloud keeps its id here.
+`ao session ls` lists it as `in cloud: <cloud session id>`, and
+`ao send --session <id>` still reaches it: the Orchestrator app, signed in to
+Orchestrator Cloud, posts the message to its Cloud session. When the app is not
+open and signed in, the command fails with `SESSION_MOVED` and nothing is sent.
+`--wait` cannot follow it there. The project's orchestrator is told when it
+finishes a turn, asks a question, fails or opens a pull request. It cannot use
+this computer's files outside its repository, keys or local services.
+
 ## Steering and recovery
 
 `--steer` uses one atomic daemon operation. If the session has an active Chat
