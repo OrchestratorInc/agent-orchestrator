@@ -62,8 +62,14 @@ func (u *usageLimitTracker) observe(n notification, rootThread string, now time.
 			u.limits, u.resetAt = capacityWireBucket{}, time.Time{}
 			return
 		}
-		if wire.LimitID != nil && *wire.LimitID != "codex" {
-			u.ambiguous = true
+		if wire.LimitID != nil {
+			if *wire.LimitID != "codex" {
+				u.ambiguous = true
+				return
+			}
+		} else if u.limits.LimitID == nil {
+			// An update without an identity cannot seed the snapshot: only a
+			// confirmed Codex baseline lets a sparse follow-up omit the id.
 			return
 		}
 		if u.ambiguous {

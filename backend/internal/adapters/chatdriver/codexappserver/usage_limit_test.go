@@ -120,6 +120,7 @@ func TestCodexUsageLimitSparseUpdatesMergeWithinTurn(t *testing.T) {
 		{"another saturated window waits for its reset", []string{complete, `{"secondary":{"usedPercent":100,"resetsAt":1785664920}}`}, secondReset},
 		{"a recovered window stops counting as saturated", []string{complete, `{"primary":{"usedPercent":20}}`}, 0},
 		{"a sparse update without an earlier snapshot stays unknown", []string{`{"primary":{"usedPercent":100,"resetsAt":1785664860}}`}, 0},
+		{"an unidentified update cannot seed the snapshot", []string{`{"primary":{"usedPercent":100,"resetsAt":1785664860},"secondary":null}`, `{"limitId":"codex","secondary":{"usedPercent":10}}`}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var tracker usageLimitTracker
