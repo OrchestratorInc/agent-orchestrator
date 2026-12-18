@@ -1282,7 +1282,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		cfg.ProviderConversationID = ""
 	}
 	if !liveReconnect && isOpenCodeHarness(cfg.Harness) && conversation.Settings.OpenCodeMode != "" &&
-		!(permissionsFixed && overridesFixedPermissions(conversation.Settings.OpenCodeMode, fixedPermissions)) {
+		(!permissionsFixed || !overridesFixedPermissions(conversation.Settings.OpenCodeMode, fixedPermissions)) {
 		if err := restoreOpenCodeMode(ctx, conv, conversation.Settings.OpenCodeMode); err != nil {
 			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
 			return nil, err
