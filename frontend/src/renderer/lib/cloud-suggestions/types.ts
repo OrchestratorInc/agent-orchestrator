@@ -19,6 +19,15 @@ export type CloudSuggestionSurface =
 
 export const CLOUD_SUGGESTION_SURFACES: readonly CloudSuggestionSurface[] = ["orchestrator_chat", "session_list", "session_banner", "lid_setting"];
 
+/** Whether a session can continue in Orchestrator Cloud without this computer, as the daemon checks it. */
+export type FitnessVerdict = "ok" | "warn" | "block" | "unknown";
+
+export interface SessionFitness {
+	verdict: FitnessVerdict;
+	/** Places outside its worktree, and local services, the session used. */
+	touches: number;
+}
+
 /** What a local session looks like to the engine: durable facts only. */
 export interface SessionFact {
 	id: string;
@@ -36,6 +45,8 @@ export interface SessionFact {
 	moving: boolean;
 	/** Owned by another computer's daemon (a remote host). */
 	remoteHost: boolean;
+	/** Checked for local workers only; undefined until checked, which counts as unknown. */
+	fitness?: SessionFitness;
 }
 
 export interface ProjectFact {
@@ -182,7 +193,7 @@ export interface CloudSuggestion {
 	/**
 	 * Set for agent_requested: when the agent asked and how many workers it
 	 * named. A request leaves the daemon's pending list once shown, so an open
-	 * card keeps following the workers it is about from these.
+	 * card is rebuilt from these, with the workers it showed with.
 	 */
 	requestedAt?: number;
 	requestedWorkers?: number;

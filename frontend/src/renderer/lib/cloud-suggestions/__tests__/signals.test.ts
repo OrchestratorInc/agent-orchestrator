@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../../../types/workspace";
 import type { CloudCpOffering } from "../../cloud-cp/types";
-import type { EntitlementSignal } from "../types";
+import type { EntitlementSignal, SessionFitness } from "../types";
+import { createFitnessReader, FITNESS_RETRY_MS, FITNESS_TTL_MS } from "../fitness";
 import { emptyHistory } from "../history";
 import { cloudAccountSignal } from "../signals/cloud-account";
 import { configSignal } from "../signals/config";
@@ -91,6 +92,19 @@ describe("signal providers", () => {
 		expect(facts[2]).toMatchObject({ running: false, moving: true });
 		expect(facts[3]).toMatchObject({ remoteHost: true });
 		expect(read(sessionsSignal, env())).toBeUndefined();
+	});
+
+	it("sessions: each local worker with the daemon's check of what it needs from this computer, read in one batch", async () => {
+		const workspaces = [
+			{ id: "p1", name: "api", path: "/x", sessions: [ws({ id: "o1", kind: "orchestrator" }), ws({ id: "w1" }), ws({ id: "w2", activity: { state: "active" } as WorkspaceSession["activity"] }), ws({ id: "w3", movedTo: { orgId: "o", sessionId: "s" } })] },
+		] as WorkspaceSummary[];
+		const readFitness = vi.fn(async () => new Map<string, SessionFitness>([["w1", { verdict: "block", touches: 2 }]]));
+		const facts = (await read(sessionsSignal, env({ workspaces, readFitness }))) as ReturnType<typeof sessionFact>[];
+		// Only workers that can move are checked; a turn starting or ending reads the check again.
+		expect(readFitness).toHaveBeenCalledWith([{ id: "w1", stamp: "idle" }, { id: "w2", stamp: "turn" }], NOW);
+		expect(facts.find((fact) => fact.id === "w1")?.fitness).toEqual({ verdict: "block", touches: 2 });
+		expect(facts.find((fact) => fact.id === "w2")?.fitness).toBeUndefined();
+		expect(facts.find((fact) => fact.id === "o1")?.fitness).toBeUndefined();
 	});
 
 	it("session facts: moved and cloud sessions are in cloud, a blocked turn is still a turn", () => {
@@ -203,5 +217,39 @@ describe("readSignals", () => {
 	it("reads a provider added to the list without other wiring", async () => {
 		const custom: SignalProvider<"thermal"> = { id: "thermal", source: "renderer", freshnessMs: 0, read: () => "critical" };
 		expect(await readSignals(env(), { now: NOW, cache: new Map(), providers: [custom] })).toEqual({ thermal: "critical" });
+	});
+});
+
+describe("fitness reader", () => {
+	const fit = (ids: readonly string[]) => new Map(ids.map((id): [string, SessionFitness] => [id, { verdict: "ok", touches: 0 }]));
+	const idle = (...ids: string[]) => ids.map((id) => ({ id, stamp: "idle" }));
+
+	it("reads, in one request, only the workers with no current check", async () => {
+		const fetchFitness = vi.fn(async (ids: readonly string[]) => fit(ids));
+		const reader = createFitnessReader(fetchFitness);
+		await reader(idle("w1", "w2"), NOW);
+		expect(fetchFitness).toHaveBeenCalledExactlyOnceWith(["w1", "w2"]);
+		await reader(idle("w1", "w2"), NOW + FITNESS_TTL_MS - 1);
+		expect(fetchFitness).toHaveBeenCalledTimes(1);
+		// w2's turn started and w3 is new: just those two.
+		const out = await reader([...idle("w1"), { id: "w2", stamp: "turn" }, ...idle("w3")], NOW + MIN);
+		expect(fetchFitness).toHaveBeenLastCalledWith(["w2", "w3"]);
+		expect([...out.keys()]).toEqual(["w1", "w2", "w3"]);
+		// A check older than its time is read again.
+		await reader(idle("w1"), NOW + FITNESS_TTL_MS);
+		expect(fetchFitness).toHaveBeenLastCalledWith(["w1"]);
+	});
+
+	it("leaves a worker it could not read unchecked, and tries again a minute later", async () => {
+		const fetchFitness = vi.fn(async (_ids: readonly string[]): Promise<Map<string, SessionFitness>> => {
+			throw new Error("daemon unavailable");
+		});
+		const reader = createFitnessReader(fetchFitness);
+		expect((await reader(idle("w1"), NOW)).size).toBe(0);
+		await reader(idle("w1"), NOW + 10_000);
+		expect(fetchFitness).toHaveBeenCalledTimes(1);
+		fetchFitness.mockImplementation(async (ids) => fit(ids));
+		expect((await reader(idle("w1"), NOW + FITNESS_RETRY_MS)).get("w1")).toEqual({ verdict: "ok", touches: 0 });
+		expect(fetchFitness).toHaveBeenCalledTimes(2);
 	});
 });

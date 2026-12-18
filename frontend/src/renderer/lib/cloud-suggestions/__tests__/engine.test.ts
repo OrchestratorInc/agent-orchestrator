@@ -15,6 +15,36 @@ const strained = signals({
 });
 
 describe("evaluateSuggestions", () => {
+	// A worker that runs scripts from a project in the home folder, reads a key
+	// stored there and writes backups outside its repository: the daemon checks
+	// it "block", and no rule may offer it, whichever fires.
+	it("offers no worker that needs this computer, whatever rule fires", () => {
+		const needy = (id: string, startedAt: number) => session({ id, startedAt, fitness: { verdict: "block", touches: 3 } });
+		const recent = ["w2", "w3", "w4", "w5", "w6"].map((id, i) => needy(id, NOW - (i + 1) * MIN));
+		const all = [orchestrator, needy("w1", NOW - 120 * MIN), ...recent];
+		const { visible, decisions } = evaluateSuggestions({
+			now: NOW,
+			signals: signals({
+				sessions: all,
+				runningLocalSessions: 6,
+				memory: { usedPct: 95 },
+				power: { onBattery: true, batteryPct: 10, charging: false },
+				lidClosedKeepAwake: true,
+				workerBursts: [{ orchestratorId: "o1", projectId: "p1", workerIds: recent.map((w) => w.id) }],
+				agentRequests: [{ id: "r1", sessionId: "o1", reason: "Five heavy builds", workers: 5, requestedAt: NOW - MIN }],
+			}),
+		});
+		expect(visible).toEqual([]);
+		for (const ruleId of ["agent_requested", "plan_workers_strain", "long_task_low_battery", "parallel_sessions", "lid_closed"]) {
+			const blocked = decisions.filter((decision) => decision.ruleId === ruleId);
+			expect(blocked.length, ruleId).toBeGreaterThan(0);
+			expect(blocked.map((decision) => decision.blockedBy), ruleId).toEqual(blocked.map(() => "local_dependency"));
+		}
+		// The same workers, checked fit, are offered.
+		const fit = all.map((s) => ({ ...s, fitness: { verdict: "ok" as const, touches: 0 } }));
+		expect(evaluateSuggestions({ now: NOW, signals: signals({ sessions: fit, runningLocalSessions: 6, memory: { usedPct: 40 } }) }).visible.map((s) => s.ruleId)).toEqual(["parallel_sessions"]);
+	});
+
 	it("shows the orchestrator's card and lets it claim its workers from the session-list banner", () => {
 		const { visible, decisions } = evaluateSuggestions({ now: NOW, signals: strained });
 		expect(visible.map((s) => s.ruleId)).toEqual(["plan_workers_strain"]);
@@ -56,9 +86,11 @@ describe("evaluateSuggestions", () => {
 		const calm = { ...strained, memory: { usedPct: 30 }, history };
 		const { visible } = evaluateSuggestions({ now: NOW, signals: calm });
 		expect(visible.find((s) => s.ruleId === "plan_workers_strain")).toMatchObject({ targetSessionIds: ["w1", "w2"] });
-		// The banner may still offer the other running workers, never the card's own.
+		// The banner never offers the card's own workers. It picks the newest
+		// first, which the card holds, so here it waits for the card's answer.
 		const banner = visible.find((s) => s.ruleId === "parallel_sessions");
-		expect(banner?.targetSessionIds.some((id) => id === "w1" || id === "w2")).toBe(false);
+		expect(banner?.targetSessionIds ?? []).not.toContain("w1");
+		expect(banner?.targetSessionIds ?? []).not.toContain("w2");
 	});
 
 	it("drops an open card past its TTL, or once its sessions moved", () => {

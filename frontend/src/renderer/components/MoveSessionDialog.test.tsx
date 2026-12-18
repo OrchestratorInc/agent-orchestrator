@@ -132,6 +132,34 @@ beforeEach(() => {
 	useUiStore.setState({ moveSessionTarget: null });
 });
 
+const findings = [
+	{ code: "outside_run", severity: "block", summary: "Runs scripts outside the repository.", remedy: "Commit them.", evidence: [{ source: "command", sample: "~/ops/backup/run.sh" }] },
+	{ code: "key_env", severity: "warn", summary: "Uses keys.", remedy: "Add them.", evidence: [{ source: "task", sample: "BACKUP_API_KEY" }] },
+];
+
+it("lists what stays on this computer, and moves a session that needs it only on Move anyway", async () => {
+	daemon.preview = { data: { branch: "feat/x", changes: [], fitness: { verdict: "block", checkedAt: "2026-12-18T09:00:00Z", touches: 2, findings } } };
+	renderDialog();
+	const user = userEvent.setup();
+	const list = await screen.findByRole("region", { name: "Stays on this computer" });
+	expect(list).toHaveTextContent("Runs ~/ops/backup/run.sh, outside the repository");
+	expect(list).toHaveTextContent("Commit the scripts to the repository, or keep this session here.");
+	expect(list).toHaveTextContent("Uses keys from this computer's environment: BACKUP_API_KEY");
+	expect(list).toHaveTextContent("Add these names to the Cloud project's environment.");
+	const submit = screen.getByRole("button", { name: "Move to cloud" });
+	expect(submit).toBeDisabled();
+	await user.click(screen.getByRole("checkbox", { name: /^Move anyway/ }));
+	expect(submit).toBeEnabled();
+});
+
+it("lists what a session leaves here without holding back its move when nothing would break", async () => {
+	daemon.preview = { data: { branch: "feat/x", changes: [], fitness: { verdict: "warn", checkedAt: "2026-12-18T09:00:00Z", touches: 1, findings: [findings[1]] } } };
+	renderDialog();
+	expect(await screen.findByRole("region", { name: "Stays on this computer" })).toHaveTextContent("BACKUP_API_KEY");
+	expect(screen.queryByTestId("move-anyway")).toBeNull();
+	expect(screen.getByRole("button", { name: "Move to cloud" })).toBeEnabled();
+});
+
 it("shows what moves, then opens the Cloud session and closes on success", async () => {
 	daemon.posts = moveReplies;
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });

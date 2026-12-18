@@ -1,4 +1,5 @@
 import { CLOUD_PROJECT_KIND, isOrchestratorSession, sessionAgentExited, sessionIsActive, type WorkspaceSession } from "../../../types/workspace";
+import { movableLocalSessions } from "../sessions";
 import type { SessionFact } from "../types";
 import { defineSignal } from "./environment";
 
@@ -25,12 +26,17 @@ export function sessionFact(session: WorkspaceSession, projectId: string, moving
 	};
 }
 
-/** The local daemon's sessions (cloud projects are left out: they already run in the cloud). */
+/**
+ * The local daemon's sessions (cloud projects are left out: they already run
+ * in the cloud), each local worker with the daemon's check of whether it can
+ * run in the cloud. A check is read again when the worker's turn starts or
+ * ends.
+ */
 export const sessionsSignal = defineSignal({
 	id: "sessions",
 	source: "daemon",
 	freshnessMs: 0,
-	read(env) {
+	read(env, { now }) {
 		if (!env.workspaces) return undefined;
 		const facts: SessionFact[] = [];
 		for (const workspace of env.workspaces) {
@@ -39,6 +45,9 @@ export const sessionsSignal = defineSignal({
 				facts.push(sessionFact({ ...session, hostId: session.hostId ?? workspace.hostId }, workspace.id, env.movingSessionIds));
 			}
 		}
-		return facts;
+		const workers = movableLocalSessions(facts);
+		if (!env.readFitness || workers.length === 0) return facts;
+		return env.readFitness(workers.map((worker) => ({ id: worker.id, stamp: worker.turnInProgress ? "turn" : "idle" })), now)
+			.then((fitness) => facts.map((fact) => (fitness.has(fact.id) ? { ...fact, fitness: fitness.get(fact.id) } : fact)));
 	},
 });

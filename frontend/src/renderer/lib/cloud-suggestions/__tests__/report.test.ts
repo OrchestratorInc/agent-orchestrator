@@ -46,6 +46,21 @@ describe("state report for ao cloud advise", () => {
 		]);
 	});
 
+	it("reports workers that need this computer, and those not checked yet, to advise", () => {
+		const sessions = [
+			session({ id: "w1", fitness: { verdict: "block", touches: 2 } }),
+			session({ id: "w2", fitness: undefined }),
+			session({ id: "w3" }),
+			session({ id: "o1", kind: "orchestrator", fitness: undefined }),
+		];
+		expect(sessionVerdicts(signals({ sessions }), config(), NOW, [])).toEqual([
+			{ sessionId: "w1", wouldShow: false, blockedBy: "local_dependency" },
+			{ sessionId: "w2", wouldShow: false, blockedBy: "fitness_unknown" },
+			{ sessionId: "w3", wouldShow: true },
+			{ sessionId: "o1", wouldShow: true },
+		]);
+	});
+
 	it("reports the switch being off", () => {
 		const verdicts = sessionVerdicts(signals({ userEnabled: false, sessions: [session({ id: "o1", kind: "orchestrator" })] }), config(), NOW, []);
 		expect(verdicts).toEqual([{ sessionId: "o1", wouldShow: false, blockedBy: "user_switch_off" }]);

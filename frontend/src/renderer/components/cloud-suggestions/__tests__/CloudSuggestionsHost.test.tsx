@@ -15,6 +15,8 @@ const env = vi.hoisted(() => {
 		/** A control plane that predates offering.cloudSuggestions. */
 		legacyOffering: false,
 		requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
+		/** The daemon's fitness verdict per worker; ok when not named. */
+		fitness: {} as Record<string, "ok" | "warn" | "block" | "unknown">,
 		subscribe: (listener: () => void) => {
 			listeners.add(listener);
 			return () => { listeners.delete(listener); };
@@ -41,7 +43,14 @@ vi.mock("../../../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ dat
 vi.mock("../../../hooks/useStayAwake", () => ({ useStayAwake: () => ({ lidOn: env.lidOn }) }));
 vi.mock("../../../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => true }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({ ...(await importOriginal<object>()), useParams: () => ({ hostId: env.hostId }) }));
-const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(async () => ({})), PUT: vi.fn(async () => ({})) }));
+const api = vi.hoisted(() => ({
+	GET: vi.fn(),
+	// The daemon checks each worker for what it needs from this computer.
+	POST: vi.fn(async (path: string, init?: { body?: { sessionIds?: string[] } }) => (path === "/api/v1/sessions/move/fitness"
+		? { data: { sessions: (init?.body?.sessionIds ?? []).map((sessionId) => ({ sessionId, fitness: { verdict: env.fitness[sessionId] ?? "ok", checkedAt: "", touches: 0, findings: [] } })) } }
+		: {})),
+	PUT: vi.fn(async () => ({})),
+}));
 vi.mock("../../../lib/api-client", async (importOriginal) => ({ ...(await importOriginal<object>()), apiClient: api }));
 const capture = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
@@ -66,7 +75,7 @@ const workers = ["w1", "w2", "w3"].map((id) => workerSession(id, { createdAt: re
 beforeEach(() => {
 	window.localStorage.clear();
 	resetCloudSuggestionsStore();
-	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [] });
+	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [], fitness: {} });
 	systemLoad.read.mockReset();
 	systemLoad.read.mockImplementation(async () => ({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 }));
 	api.GET.mockReset();
@@ -105,6 +114,36 @@ describe("CloudSuggestionsHost", () => {
 		renderWithApp(<CloudSuggestionsHost />, [orchestrator]);
 		await waitFor(() => expect(lastReport()?.sessions).toEqual([{ sessionId: "o1", wouldShow: true }]));
 		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("never suggests workers the daemon finds need this computer, and tells advise why", async () => {
+		env.fitness = { w1: "block", w2: "warn", w3: "block" };
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "w1")).toEqual({ sessionId: "w1", wouldShow: false, blockedBy: "local_dependency" }));
+		expect(api.POST).toHaveBeenCalledWith("/api/v1/sessions/move/fitness", { body: { sessionIds: ["w1", "w2", "w3"] } });
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("moves only the fit workers of a plan", async () => {
+		env.fitness = { w2: "block" };
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers, workerSession("w4", { createdAt: recent })]);
+		await waitFor(() => expect(useCloudSuggestionsStore.getState().visible.map((s) => s.ruleId)).toEqual(["plan_workers_strain"]));
+		expect(useCloudSuggestionsStore.getState().visible[0]).toMatchObject({ targetSessionIds: ["w1", "w3", "w4"], workers: 3 });
+	});
+
+	it("refuses an agent's request for good when every worker it covers needs this computer", async () => {
+		env.fitness = { w1: "block", w2: "block", w3: "block" };
+		env.requests = [{ id: "r3", sessionId: "o1", reason: "3 workers", workers: 3, requestedAt: new Date(now).toISOString() }];
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(api.POST).toHaveBeenCalledWith("/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome", { params: { path: { requestId: "r3" } }, body: { outcome: "blocked", blockedBy: "local_dependency" } }));
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("does not ask the daemon about workers while nothing could show", async () => {
+		useCloudSuggestionsStore.getState().setUserEnabled(false);
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(api.PUT).toHaveBeenCalled());
+		expect(api.POST).not.toHaveBeenCalledWith("/api/v1/sessions/move/fitness", expect.anything());
 	});
 
 	it("reports a project without a GitHub remote", async () => {

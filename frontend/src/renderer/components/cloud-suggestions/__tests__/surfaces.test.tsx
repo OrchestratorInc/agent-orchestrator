@@ -81,6 +81,14 @@ describe("orchestrator chat card", () => {
 		expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Run on this Mac", "Run in cloud"]);
 	});
 
+	it("names the workers it would move and says what stays on this computer", () => {
+		show(planCard);
+		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />, [workerSession("o1", { kind: "orchestrator" }), ...workers.map((id) => workerSession(id))]);
+		const card = screen.getByRole("region", { name: "Cloud suggestion" });
+		expect(within(card).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1, billing: w2, billing: w3 and 3 more");
+		expect(within(card).getByTestId("cloud-suggestion-stays")).toHaveTextContent("Files outside the repo, .env files, local keys and services stay here.");
+	});
+
 	it("counts itself shown once, with coarse telemetry", () => {
 		show(planCard);
 		const { rerender } = renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
@@ -141,6 +149,14 @@ describe("session list banner", () => {
 		expect(within(region).getByText("6 agents running on this Mac")).toBeInTheDocument();
 		expect(within(region).getByText("Move 3 to the cloud so they keep working when you close the lid.")).toBeInTheDocument();
 		expect(within(region).getByRole("button", { name: "Move" })).toBeInTheDocument();
+	});
+
+	it("names the workers it would move", () => {
+		show(banner);
+		renderWithApp(<CloudSuggestionSidebarBanner />, ["w1", "w2", "w3", "w4"].map((id) => workerSession(id)));
+		const region = screen.getByRole("region", { name: "Cloud suggestion" });
+		expect(within(region).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1, billing: w2, billing: w3");
+		expect(within(region).queryByText(/billing: w4/)).not.toBeInTheDocument();
 	});
 
 	it("Not now snoozes", async () => {

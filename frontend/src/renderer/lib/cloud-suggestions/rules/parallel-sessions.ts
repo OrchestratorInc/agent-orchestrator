@@ -1,12 +1,29 @@
-import type { CloudSuggestionRule } from "../types";
+import type { CloudSuggestionRule, SessionFact } from "../types";
 import { movableLocalSessions } from "../sessions";
 
 export const PARALLEL_SESSIONS = "parallel_sessions";
 
+/** The most workers one click on the banner moves. */
+export const PARALLEL_SESSIONS_MAX_MOVE = 3;
+
+const FITNESS_RANK = { ok: 0, warn: 1, unknown: 2, block: 3 } as const;
+
+/**
+ * Workers that can run in the cloud first, and of those the least tied to
+ * this computer: the fewest places outside their worktree, then the newest,
+ * which have built up the least here.
+ */
+export function fitFirst(a: SessionFact, b: SessionFact): number {
+	return FITNESS_RANK[a.fitness?.verdict ?? "unknown"] - FITNESS_RANK[b.fitness?.verdict ?? "unknown"]
+		|| (a.fitness?.touches ?? 0) - (b.fitness?.touches ?? 0)
+		|| (b.startedAt ?? 0) - (a.startedAt ?? 0);
+}
+
 /**
  * parallelSessionsMin or more local sessions run at once: offer, over the
- * session list, to move about half of them (the ones that can move) so they
- * keep working when the lid closes.
+ * session list, to move about half of them, at most PARALLEL_SESSIONS_MAX_MOVE,
+ * so they keep working when the lid closes. The gates then drop any that
+ * needs this computer.
  */
 export const parallelSessionsRule: CloudSuggestionRule = {
 	id: PARALLEL_SESSIONS,
@@ -17,9 +34,8 @@ export const parallelSessionsRule: CloudSuggestionRule = {
 		const running = signals.runningLocalSessions ?? 0;
 		if (running < config.parallelSessionsMin) return null;
 		// Workers only: an orchestrator stays with its project on this Mac.
-		// Longest-running first, since they are the likeliest to outlast the lid.
-		const movable = movableLocalSessions(signals.sessions ?? []).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
-		const count = Math.min(movable.length, Math.ceil(running / 2));
+		const movable = movableLocalSessions(signals.sessions ?? []).sort(fitFirst);
+		const count = Math.min(movable.length, Math.ceil(running / 2), PARALLEL_SESSIONS_MAX_MOVE);
 		if (count === 0) return null;
 		return {
 			ruleId: PARALLEL_SESSIONS,

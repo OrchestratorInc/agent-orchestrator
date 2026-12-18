@@ -22,6 +22,19 @@ export interface SuggestionCopy {
 	snooze: string;
 }
 
+/** How many sessions a suggestion names before "and N more". */
+export const NAMED_TARGETS = 3;
+
+/** "Moves: Fix login, Billing export and 2 more": the sessions a suggestion moves, by name. Empty without names. */
+export function targetsLine(names: readonly string[], t: TFunction): string {
+	const named = names.map((name) => name.trim()).filter(Boolean);
+	if (named.length === 0) return "";
+	const list = named.slice(0, NAMED_TARGETS).join(t("cloudSuggest.targets.separator"));
+	return named.length > NAMED_TARGETS
+		? t("cloudSuggest.targets.listMore", { names: list, extra: named.length - NAMED_TARGETS })
+		: t("cloudSuggest.targets.list", { names: list });
+}
+
 function planName(name: string): string {
 	return name ? name.charAt(0).toUpperCase() + name.slice(1) : name;
 }

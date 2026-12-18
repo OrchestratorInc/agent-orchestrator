@@ -16,6 +16,7 @@ import { cloudSuggestionsConfigFor } from "../../lib/cloud-suggestions/config";
 import { agentRequestsQueryKey, fetchAgentRequests, reportRequestOutcome, reportState } from "../../lib/cloud-suggestions/daemon";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { evaluateSuggestions } from "../../lib/cloud-suggestions/engine";
+import { createFitnessReader, type FitnessReader } from "../../lib/cloud-suggestions/fitness";
 import { instanceKey, type GateId } from "../../lib/cloud-suggestions/gates";
 import { historyScope, USER_ENABLED_KEY, historyStorageKey, loadUserEnabled } from "../../lib/cloud-suggestions/history";
 import { openMoveFlow } from "../../lib/cloud-suggestions/hooks";
@@ -53,9 +54,11 @@ const SIGN_IN_ABANDONED_AFTER_FOCUS_MS = 8_000;
  * outranked) keep the request until it shows or expires. Cloud being
  * unavailable, a remote host in view and an unknown GitHub remote can each be
  * passing (settings, the offering or a project's details still loading, a page
- * left open), so they wait: a request that never clears them expires.
+ * left open), so they wait: a request that never clears them expires. So do
+ * workers not checked yet (fitness_unknown); workers that need this computer
+ * (local_dependency) are refused.
  */
-const FINAL_GATES = new Set<GateId | string>(["user_switch_off", "snoozed", "session_cap", "in_cloud"]);
+const FINAL_GATES = new Set<GateId | string>(["user_switch_off", "snoozed", "session_cap", "in_cloud", "local_dependency"]);
 
 type BatteryManagerLike = { level: number; charging: boolean };
 
@@ -199,8 +202,12 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	// suggestion could be about: the reading then only feeds advise, which
 	// answers blocked or not applicable without it.
 	const readsLoad = !idle && anyLocalRunning && cloudSuggestionsConfigFor(offering.org?.offering, signedIn).enabled;
+	// What each worker needs from this computer, read by the cycle below in one
+	// batch when something could show; unread, no worker passes the gate.
+	const fitness = useRef<FitnessReader>(undefined);
+	fitness.current ??= createFitnessReader();
 	const env: SignalEnvironment = {
-		...(readsLoad ? { readSystemLoad, readBattery } : {}),
+		...(readsLoad ? { readSystemLoad, readBattery, readFitness: fitness.current } : {}),
 		workspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey),
 		projectRepos,
 		movingSessionIds,

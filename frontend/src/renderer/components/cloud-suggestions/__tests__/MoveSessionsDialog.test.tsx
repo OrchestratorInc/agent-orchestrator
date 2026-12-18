@@ -1,8 +1,9 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveError, type MoveResult } from "../../../lib/move-session";
+import type { MoveFitness } from "../../MoveStaysHere";
 import type { WorkspaceSession } from "../../../types/workspace";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true));
@@ -10,7 +11,7 @@ vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importO
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
 // Each session's move is scripted: what its checks find and how its move ends.
-type Script = { unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
+type Script = { unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean; fitness?: MoveFitness };
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
 // The Cloud project each start was told to move into ("" for none: it creates one when Cloud has none).
@@ -29,6 +30,7 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 			target: script.unavailable ? undefined : { orgId: "org", projectId: "cp", harness: "claude-code" },
 			changes: Array.from({ length: script.changes ?? 0 }, (_, i) => ({ path: `f${i}`, status: "modified", untracked: script.untracked })),
 			withheld: Array.from({ length: script.withheld ?? 0 }, (_, i) => `.env${i}`),
+			fitness: script.fitness,
 			branch: `branch-${session.id}`,
 			repo: "github.com/acme/api",
 			project: script.newProject ? undefined : { id: "cp" },
@@ -259,5 +261,59 @@ describe("what counts as the whole batch", () => {
 		expect(useUiStore.getState().globalToast?.title).toBeTruthy();
 		const accepted = capture.mock.calls.find(([event]) => event === "ao.renderer.cloud_suggestion_accepted");
 		expect(accepted?.[1]).toMatchObject({ result: "moved" });
+	});
+});
+
+describe("what stays on this computer", () => {
+	const needsThisComputer: MoveFitness = {
+		verdict: "block",
+		checkedAt: "2026-12-18T09:00:00Z",
+		touches: 3,
+		findings: [
+			{ code: "outside_run", severity: "block", summary: "Runs scripts outside the repository.", remedy: "Commit them.", evidence: [{ source: "command", sample: "~/ops/backup/run.sh" }] },
+			{ code: "local_key_file", severity: "block", summary: "Reads a key.", remedy: "Add it.", evidence: [{ source: "command", sample: "~/ops/backup/.api_key" }] },
+		],
+	};
+
+	it("says what each session leaves here and starts with only the ones that can run without it", async () => {
+		scripts.set("w1", { outcome: "moved", fitness: needsThisComputer });
+		scripts.set("w2", { outcome: "moved", fitness: { verdict: "ok", checkedAt: "2026-12-18T09:00:00Z", touches: 0, findings: [] } });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		const row = screen.getByText("billing: w1").closest("li") as HTMLElement;
+		expect(within(row).getByText("Runs ~/ops/backup/run.sh, outside the repository")).toBeInTheDocument();
+		expect(within(row).getByText("Reads a key kept on this computer: ~/ops/backup/.api_key")).toBeInTheDocument();
+		expect(screen.getByRole("checkbox", { name: "Move billing: w1" })).not.toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Move billing: w2" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Move billing: w3" })).toBeChecked();
+		expect(screen.getByRole("heading", { name: "Move 2 sessions to cloud" })).toBeInTheDocument();
+		expect(screen.getByText("Each worktree here is then removed, ignored files included.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
+		expect(started).toEqual(["w2", "w3"]);
+	});
+
+	it("moves a session that needs this computer only on an explicit Move anyway", async () => {
+		scripts.set("w1", { outcome: "moved", fitness: needsThisComputer });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("checkbox", { name: "Move billing: w1" }));
+		const submit = screen.getByRole("button", { name: "Move to cloud" });
+		expect(submit).toBeDisabled();
+		await userEvent.click(screen.getByRole("checkbox", { name: /^Move anyway/ }));
+		expect(submit).toBeEnabled();
+		await userEvent.click(submit);
+		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
+		expect(started).toEqual(["w1", "w2", "w3"]);
+	});
+
+	it("leaves a session out that the person clears", async () => {
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("checkbox", { name: "Move billing: w2" }));
+		expect(screen.queryByTestId("move-anyway")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
+		expect(started).toEqual(["w1", "w3"]);
 	});
 });

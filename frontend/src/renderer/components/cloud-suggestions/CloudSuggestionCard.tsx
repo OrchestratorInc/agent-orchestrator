@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Loader2 } from "@/components/app-icons";
 import { useCloudSuggestion, useMarkShown, useSuggestionActions } from "../../lib/cloud-suggestions/hooks";
 import { Button } from "../ui/button";
-import { useSuggestionCopy } from "./useSuggestionCopy";
+import { useSuggestionCopy, useSuggestionTargets } from "./useSuggestionCopy";
 import type { CloudSuggestion } from "../../lib/cloud-suggestions/types";
 
 /**
@@ -20,6 +20,7 @@ function SuggestionCard({ suggestion }: { suggestion: CloudSuggestion }) {
 	const { t } = useTranslation();
 	useMarkShown(suggestion, "orchestrator_chat");
 	const copy = useSuggestionCopy(suggestion);
+	const targets = useSuggestionTargets(suggestion);
 	const { accept, dismiss, signingIn } = useSuggestionActions(suggestion, "orchestrator_chat");
 	return (
 		<section
@@ -30,6 +31,14 @@ function SuggestionCard({ suggestion }: { suggestion: CloudSuggestion }) {
 		>
 			<p className="text-sm font-medium leading-[1.4] text-foreground">{copy.title}</p>
 			<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{copy.reason}</p>
+			{targets ? (
+				<p className="mt-1 text-xs leading-snug text-foreground" data-testid="cloud-suggestion-targets">
+					{targets}
+				</p>
+			) : null}
+			<p className="mt-1 text-xs leading-snug text-muted-foreground" data-testid="cloud-suggestion-stays">
+				{t("cloudSuggest.staysHere")}
+			</p>
 			{copy.price ? (
 				<p className="mt-1 text-xs tabular-nums text-muted-foreground" data-testid="cloud-suggestion-price">
 					{copy.price}

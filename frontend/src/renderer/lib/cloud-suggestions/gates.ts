@@ -15,6 +15,8 @@ export type GateId =
 	| "remote_host"
 	| "in_cloud"
 	| "no_github_remote"
+	| "local_dependency"
+	| "fitness_unknown"
 	| "no_sessions";
 
 export interface GateContext {
@@ -150,6 +152,32 @@ export const githubRemoteGate: Gate = {
 };
 
 /**
+ * Only workers the daemon found nothing for that needs this computer: no
+ * files outside their repository run, written or named, no local keys,
+ * services or schedules. Every rule is unsolicited, so a worker with
+ * anything to keep here (warn) is left out as surely as one that would break
+ * (block), and one not checked yet counts as neither: it blocks as
+ * fitness_unknown, which waits for the check rather than refusing for good.
+ * An orchestrator never moves; advise's probe about one passes.
+ */
+export const localDependencyGate: Gate = {
+	id: "local_dependency",
+	check: (s, ctx) => {
+		const sessions = sessionById(ctx);
+		let unknown = false;
+		const targets = s.targetSessionIds.filter((id) => {
+			const session = sessions.get(id);
+			if (session?.kind === "orchestrator") return true;
+			const verdict = session?.fitness?.verdict ?? "unknown";
+			if (verdict === "unknown") unknown = true;
+			return verdict === "ok";
+		});
+		if (targets.length === 0) return block(unknown ? "fitness_unknown" : "local_dependency");
+		return targets.length === s.targetSessionIds.length ? PASS : { pass: true, targets };
+	},
+};
+
+/**
  * Needs a running session to move. Rules offer only running ones, but a card
  * on screen keeps its sessions while it waits for an answer: one that stopped
  * meanwhile is dropped (the move would skip it), and the card with it once
@@ -173,6 +201,7 @@ export const GATES: readonly Gate[] = [
 	remoteHostGate,
 	inCloudGate,
 	githubRemoteGate,
+	localDependencyGate,
 	hasSessionsGate,
 	sessionCapGate,
 	midTurnGate,

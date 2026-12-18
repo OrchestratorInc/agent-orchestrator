@@ -3,7 +3,7 @@ import { Loader2 } from "@/components/app-icons";
 import { useCloudSuggestion, useMarkShown, useSuggestionActions } from "../../lib/cloud-suggestions/hooks";
 import type { CloudSuggestion } from "../../lib/cloud-suggestions/types";
 import { Button } from "../ui/button";
-import { useSuggestionCopy } from "./useSuggestionCopy";
+import { useSuggestionCopy, useSuggestionTargets } from "./useSuggestionCopy";
 
 /**
  * Inside one local session, under its top bar: a long task on a low battery
@@ -25,6 +25,7 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 	const { t } = useTranslation();
 	useMarkShown(suggestion, "session_banner");
 	const copy = useSuggestionCopy(suggestion);
+	const targets = useSuggestionTargets(suggestion);
 	const { accept, dismiss, signingIn } = useSuggestionActions(suggestion, "session_banner");
 	const plan = suggestion.surface === "orchestrator_chat";
 	return (
@@ -40,6 +41,12 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 					<div className="min-w-0 flex-[1_1_16rem]">
 						<p className="text-sm font-medium leading-snug text-foreground">{copy.title}</p>
 						<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{copy.reason}</p>
+						{targets ? (
+							<p className="mt-0.5 text-xs leading-snug text-foreground" data-testid="cloud-suggestion-targets">
+								{targets}
+							</p>
+						) : null}
+						<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{t("cloudSuggest.staysHere")}</p>
 						{copy.price ? (
 							<p className="mt-0.5 text-xs tabular-nums text-muted-foreground" data-testid="cloud-suggestion-price">
 								{copy.price}

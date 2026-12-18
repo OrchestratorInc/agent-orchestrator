@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appI18n } from "../../../i18n";
-import { priceLine, suggestionCopy } from "../copy";
+import { priceLine, suggestionCopy, targetsLine } from "../copy";
 import type { EntitlementSignal } from "../types";
 import { suggestion } from "./fixtures";
 
@@ -97,5 +97,18 @@ describe("suggestionCopy", () => {
 		expect(copy.title).toBe("Or move running agents to the cloud");
 		expect(copy.accept).toBe("Move to cloud");
 		expect(copy.price).toBe("");
+	});
+});
+
+describe("targetsLine", () => {
+	it("names the sessions a suggestion moves, three at most", () => {
+		expect(targetsLine(["Fix login"], t)).toBe("Moves: Fix login");
+		expect(targetsLine(["Fix login", "Billing export", "Docs"], t)).toBe("Moves: Fix login, Billing export, Docs");
+		expect(targetsLine(["Fix login", "Billing export", "Docs", "Nightly backup", "Search"], t)).toBe("Moves: Fix login, Billing export, Docs and 2 more");
+	});
+
+	it("says nothing without names", () => {
+		expect(targetsLine([], t)).toBe("");
+		expect(targetsLine(["", "  "], t)).toBe("");
 	});
 });

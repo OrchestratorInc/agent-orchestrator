@@ -16,7 +16,8 @@ export const AGENT_REQUEST_LOOKBACK_MS = 15 * 60_000;
  * since shortly before the request (the newest `workers` of them when the
  * agent gave a count); for any other session, the session itself. Until such
  * workers exist the request waits, so an agent may ask before or after it
- * starts them.
+ * starts them. Once its card shows, it keeps to the workers it showed with:
+ * a worker the agent starts later, for other work, is never moved by it.
  */
 export const agentRequestedRule: CloudSuggestionRule = {
 	id: AGENT_REQUESTED,
@@ -26,12 +27,14 @@ export const agentRequestedRule: CloudSuggestionRule = {
 	evaluate({ now, signals }) {
 		const sessions = signals.sessions ?? [];
 		const handled = new Set(signals.history?.handledRequests ?? []);
+		const shown = shownTargets(signals.history, now);
 		const suggestions: CloudSuggestion[] = [];
 		for (const request of withOpenRequests(signals.agentRequests ?? [], signals.history, now)) {
 			if (handled.has(request.id)) continue;
 			const subject = sessions.find((session) => session.id === request.sessionId);
 			if (!subject) continue;
-			const targets = requestTargets(subject, sessions, request.requestedAt, request.workers);
+			const frozen = shown.get(request.id);
+			const targets = frozen ? keptTargets(frozen, sessions) : requestTargets(subject, sessions, request.requestedAt, request.workers);
 			if (targets.length === 0) continue;
 			const agentText = sanitizeAgentReason(request.reason);
 			suggestions.push({
@@ -55,7 +58,7 @@ export const agentRequestedRule: CloudSuggestionRule = {
 /**
  * The daemon's pending requests, and those whose card is open: a request
  * leaves the pending list once the app reports it shown, but its card stays
- * until answered and keeps taking in the workers the agent starts after it.
+ * until answered, with the workers it showed with.
  * A card left unanswered past OPEN_SUGGESTION_TTL_MS is not rebuilt, as the
  * engine drops other open cards then; otherwise a per-session cap above one
  * would let it pass again and keep it on screen for good.
@@ -75,6 +78,21 @@ function withOpenRequests(pending: readonly AgentSuggestionRequest[], history: S
 		});
 	}
 	return requests;
+}
+
+/** The workers each open card showed with, by request. */
+function shownTargets(history: SuggestionHistory | undefined, now: number): Map<string, readonly string[]> {
+	const out = new Map<string, readonly string[]>();
+	for (const { suggestion, openedAt } of Object.values(history?.open ?? {})) {
+		if (suggestion.ruleId === AGENT_REQUESTED && suggestion.requestId && now - openedAt <= OPEN_SUGGESTION_TTL_MS) out.set(suggestion.requestId, suggestion.targetSessionIds);
+	}
+	return out;
+}
+
+/** Those of a card's workers that can still move, in the card's order. */
+function keptTargets(ids: readonly string[], sessions: readonly SessionFact[]): SessionFact[] {
+	const movable = new Map(movableLocalSessions(sessions).map((session) => [session.id, session]));
+	return ids.map((id) => movable.get(id)).filter((session): session is SessionFact => session !== undefined);
 }
 
 function requestTargets(subject: SessionFact, sessions: readonly SessionFact[], requestedAt: number, workers: number | undefined): SessionFact[] {
