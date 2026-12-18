@@ -1322,15 +1322,15 @@ func TestThreadConfigGrantsAutoNetwork(t *testing.T) {
 	const key = "sandbox_workspace_write.network_access"
 	for _, tc := range []struct {
 		name string
-		conv conversation
+		conv *conversation
 		want bool
 	}{
-		{"auto", conversation{launchMode: ports.PermissionModeAuto}, true},
-		{"accept edits", conversation{launchMode: ports.PermissionModeAcceptEdits}, false},
-		{"full access", conversation{launchMode: ports.PermissionModeDefault}, false},
-		{"auto read-only", conversation{launchMode: ports.PermissionModeAuto, readOnly: true}, false},
-		{"auto no file edits", conversation{launchMode: ports.PermissionModeAuto, noFileEdits: true}, false},
-		{"auto network disabled", conversation{launchMode: ports.PermissionModeAuto, disableNetwork: true}, false},
+		{"auto", &conversation{launchMode: ports.PermissionModeAuto}, true},
+		{"accept edits", &conversation{launchMode: ports.PermissionModeAcceptEdits}, false},
+		{"full access", &conversation{launchMode: ports.PermissionModeDefault}, false},
+		{"auto read-only", &conversation{launchMode: ports.PermissionModeAuto, readOnly: true}, false},
+		{"auto no file edits", &conversation{launchMode: ports.PermissionModeAuto, noFileEdits: true}, false},
+		{"auto network disabled", &conversation{launchMode: ports.PermissionModeAuto, disableNetwork: true}, false},
 	} {
 		_, got := tc.conv.threadConfig("", nil)[key]
 		if got != tc.want {
