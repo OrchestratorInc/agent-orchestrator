@@ -482,6 +482,25 @@ func TestClearTaskPreparationChatOnlyTouchesAnUnclaimedRow(t *testing.T) {
 	}
 }
 
+func TestDeleteTaskPreparationAfterAnEarlyAgent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	seed := sampleRecord("mer")
+	seed.IsTaskPreparation, seed.Mode = true, domain.SessionModeChat
+	rec, err := s.CreateSession(ctx, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Metadata.AgentSessionID, rec.Metadata.ControllerGeneration = "claude-session-1", "gen-1"
+	if err := s.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := s.DeleteTaskPreparation(ctx, rec.ID); err != nil || !deleted {
+		t.Fatalf("delete preparation = %v, %v", deleted, err)
+	}
+}
+
 func TestSessionPersistsReviewerHarness(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

@@ -389,14 +389,15 @@ func (s *Store) DeleteTaskPreparation(ctx context.Context, id domain.SessionID) 
 		return false, errors.Errorf("begin delete task preparation %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Before the change log cleanup: clearing the chat fires the change trigger.
+	if err := clearTaskPreparationChat(ctx, tx, id); err != nil {
+		return false, errors.Errorf("delete task preparation %s chat: %w", id, err)
+	}
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM change_log
 WHERE session_id = ?
   AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND is_task_preparation = 1)`, id, id); err != nil {
 		return false, errors.Errorf("delete task preparation %s change log: %w", id, err)
-	}
-	if err := clearTaskPreparationChat(ctx, tx, id); err != nil {
-		return false, errors.Errorf("delete task preparation %s chat: %w", id, err)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ? AND is_task_preparation = 1`, id)
 	if err != nil {
