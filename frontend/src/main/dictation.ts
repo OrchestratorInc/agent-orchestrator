@@ -91,16 +91,18 @@ export function registerDictationIpc(
 
 	// Resolves to whether the dictation started, so a refused surface does not
 	// wait for events that never come.
-	ipcMain.handle("dictation:start", (event, run: unknown): boolean => {
+	ipcMain.handle("dictation:start", (event, run: unknown, options?: unknown): boolean => {
 		if (process.platform !== "darwin" || !isAllowedSender(event.sender)) return false;
 		const sender = event.sender;
 		const runId = typeof run === "number" && Number.isSafeInteger(run) ? run : 0;
+		const onDeviceOnly =
+			typeof options === "object" && options !== null && (options as { onDeviceOnly?: unknown }).onDeviceOnly === true;
 		const previous = helper;
 		// Another surface's dictation ends here; tell it, since the helper it was
 		// listening to goes quiet. Within one renderer the new owner ends the old one.
 		if (previous && owner && owner !== sender && !owner.isDestroyed())
 			owner.send("dictation:event", { type: "superseded", run: ownerRun } satisfies DictationMessage);
-		const child = spawn(helperPath, [], { stdio: ["pipe", "pipe", "ignore"] });
+		const child = spawn(helperPath, onDeviceOnly ? ["--on-device-only"] : [], { stdio: ["pipe", "pipe", "ignore"] });
 		helper = child;
 		owner = sender;
 		ownerRun = runId;

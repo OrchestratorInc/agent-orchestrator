@@ -52,10 +52,11 @@ final class Dictation {
 		}
 		request.shouldReportPartialResults = true
 		if #available(macOS 13, *) { request.addsPunctuation = true }
-		guard recognizer.supportsOnDeviceRecognition else {
+		if recognizer.supportsOnDeviceRecognition {
+			request.requiresOnDeviceRecognition = true
+		} else if CommandLine.arguments.contains("--on-device-only") {
 			fail("On-device speech recognition is unavailable for this language. Choose a downloaded model in Settings → Dictation.")
 		}
-		request.requiresOnDeviceRecognition = true
 
 		let input = engine.inputNode
 		let format = input.outputFormat(forBus: 0)

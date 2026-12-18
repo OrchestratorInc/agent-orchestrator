@@ -59,7 +59,7 @@ export const dictationClient = {
 					void aoBridge.dictation.cancel();
 				},
 			};
-			const accepted = await aoBridge.dictation.start(started);
+			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true });
 			if (started !== generation) return;
 			if (!accepted) {
 				active = undefined;
