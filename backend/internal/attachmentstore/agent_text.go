@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -47,7 +48,7 @@ func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspace
 		if err := s.Put(ctx, id, workspacePath, name, []byte(text)); err != nil {
 			return "", err
 		}
-	} else if !workspaceFileHolds(workspacePath, name, text) {
+	} else if !workspaceFileHolds(ctx, workspacePath, name, text) {
 		if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, strings.NewReader(text), true, noLimit); err != nil {
 			return "", errors.Errorf("restore workspace attachment: %w", err)
 		}
@@ -55,11 +56,24 @@ func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspace
 	return overflowPointer(path.Join(WorkspaceDir, name), items, limit), nil
 }
 
-func workspaceFileHolds(workspacePath, name, text string) bool {
+func workspaceFileHolds(ctx context.Context, workspacePath, name, text string) bool {
 	if strings.TrimSpace(workspacePath) == "" {
 		return false
 	}
-	data, err := os.ReadFile(filepath.Join(workspacePath, filepath.FromSlash(WorkspaceDir), name))
+	root, err := os.OpenRoot(filepath.Join(workspacePath, filepath.FromSlash(WorkspaceDir)))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	file, info, err := openRegularFile(ctx, root, name, int64(len(text)))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	if info.Size() != int64(len(text)) {
+		return false
+	}
+	data, err := io.ReadAll(file)
 	return err == nil && string(data) == text
 }
 
