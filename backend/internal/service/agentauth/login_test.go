@@ -496,18 +496,28 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 }
 
 func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
-	svc := New(foundExecutable("codex"), nil)
+	svc := New(foundExecutables([]struct {
+		id, title, executable, guidance, docs, terminalInput string
+		action                                               Action
+		argv                                                 []string
+	}{
+		{id: "codex", executable: "codex"},
+		{id: "command-code", executable: "command-code"},
+	}), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
-	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "browser", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
-		{"aider", "aider_custom_key", ""}, {"aider", "browser", ""}, {"gemini", "browser", ""}, {"gemini", "api_key", "test"},
-		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
-		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},
+	for _, tc := range []struct{ agent, method, secret, wantCode string }{
+		{"unknown", "browser", "", ""}, {"kiro", "device_code", "", ""}, {"cursor", "api_key", "test", ""}, {"continue", "api_key", "test", ""}, {"grok", "device_code", "", ""}, {"command-code", "browser", "", "AGENT_AUTH_METHOD_UNSUPPORTED"}, {"command-code", "api_key", "test", ""}, {"opencode-v2", "browser", "", ""}, {"cline", "api_key", "test", ""}, {"codewhale", "provider_from_client", "test", ""}, {"codex", "--arbitrary", "", ""},
+		{"aider", "aider_custom_key", "", ""}, {"aider", "browser", "", ""}, {"gemini", "browser", "", ""}, {"gemini", "api_key", "test", ""},
+		{"codex", "browser", "secret", ""}, {"codex", "api_key", "", ""}, {"codex", "api_key", "one\ntwo", ""},
+		{"codex", "api_key", strings.Repeat("s", 16*1024+1), ""}, {"claude-code", "api_key", "secret", ""},
 	} {
 		_, err := svc.StartLogin(t.Context(), tc.agent, tc.method, tc.secret)
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindInvalid {
-			t.Fatalf("expected invalid input: %v", err)
+			t.Fatalf("%s/%s: expected invalid input: %v", tc.agent, tc.method, err)
+		}
+		if tc.wantCode != "" && apiErr.Code != tc.wantCode {
+			t.Fatalf("%s/%s: error code = %q, want %q", tc.agent, tc.method, apiErr.Code, tc.wantCode)
 		}
 	}
 }
