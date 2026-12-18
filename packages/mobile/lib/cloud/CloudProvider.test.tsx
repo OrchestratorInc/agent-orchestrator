@@ -35,6 +35,7 @@ vi.mock("../account", () => ({
 }));
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
+vi.mock("../push", () => ({ onPushPermissionGranted: () => () => {} }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
 vi.mock("./cloudBoard", () => ({
 	loadCloudBoard: async () => fixtures.savedBoard,

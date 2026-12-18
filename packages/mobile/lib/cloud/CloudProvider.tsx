@@ -17,6 +17,7 @@ import { resolveOrganization } from "./org";
 import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, unregisterCloudPush } from "./push";
+import { onPushPermissionGranted } from "../push";
 import { loadSharedProjects, type SharedCloudProject, type SharedRead, type SharedSessionAccess } from "./shared";
 import { clearSessionPeople, readSessionPeople, setPeopleViewer } from "./peopleStore";
 import { withDeadline } from "../request";
@@ -205,6 +206,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			presentPlanRefusal(refusal, (params) => router.push({ pathname: "/sheets/cloud-plan", params }));
 		},
 	}), []);
+	const startPushRegistration = useCallback(() => {
+		if (signingOut.current) return;
+		const sending = { sent: false };
+		pushSent.current = sending;
+		pushRegistration.current = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }).catch(() => {});
+	}, [client]);
 
 	const reset = useCallback(() => {
 		generation.current++;
@@ -417,17 +424,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setStatus("ready");
 			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
 			void refreshPeople();
-			if (!signingOut.current) {
-			const sending = { sent: false };
-			pushSent.current = sending;
-			pushRegistration.current = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }).catch(() => {});
-		}
+			startPushRegistration();
 		} catch (cause) {
 			if (own !== generation.current) return;
 			setError(cloudErrorMessage(cause));
 			setStatus("error");
 		}
-	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared]);
+	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, startPushRegistration]);
 	resolveRef.current = resolve;
 
 	// The account's last board, shown while sign-in and the first reads are
@@ -576,6 +579,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
 	const statusRef = useRef(status);
 	statusRef.current = status;
+	// Permission granted after the connect (the notification screen): register now
+	// rather than on the next launch.
+	useEffect(() => onPushPermissionGranted(() => {
+		if (statusRef.current === "ready") startPushRegistration();
+	}), [startPushRegistration]);
 	const refresh = useCallback(async () => {
 		// A workspace in error resolves again: refreshing its lists alone never
 		// brings it back to ready.
