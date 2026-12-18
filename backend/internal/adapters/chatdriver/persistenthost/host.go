@@ -1125,6 +1125,9 @@ func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, int
 		}
 		h.mu.Lock()
 		attached := h.client != nil
+		if attached {
+			h.detachedSince = time.Now()
+		}
 		h.mu.Unlock()
 		if attached {
 			continue
@@ -1132,7 +1135,9 @@ func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, int
 		d, err := readDescriptor(dataDir, sessionID)
 		lost := errors.Is(err, os.ErrNotExist) || err == nil && d.Token != h.token
 		h.mu.Lock()
-		if h.client == nil && (lost || time.Since(h.detachedSince) >= detachedLimit) {
+		if h.client != nil {
+			h.detachedSince = time.Now()
+		} else if lost || time.Since(h.detachedSince) >= detachedLimit {
 			h.shutdownOnce.Do(func() { close(h.shutdown) })
 		}
 		h.mu.Unlock()

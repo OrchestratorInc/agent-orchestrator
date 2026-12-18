@@ -135,9 +135,6 @@ var (
 	cleanSnapshots   = map[cleanSnapshotKey]string{}
 )
 
-// Capture records the workspace's files and points every ref at the snapshot. It
-// refuses with ErrTooLarge, recording nothing, when the untracked files are past
-// the limits above.
 type captureTarget struct {
 	top       string
 	realIndex string
@@ -146,6 +143,9 @@ type captureTarget struct {
 	detached  bool
 }
 
+// Capture records the workspace's files and points every ref at the snapshot. It
+// refuses with ErrTooLarge, recording nothing, when the untracked files are past
+// the limits above.
 func Capture(ctx context.Context, workspace string, refs ...string) error {
 	target, err := resolveCapture(ctx, workspace)
 	if err != nil {
@@ -278,7 +278,7 @@ func resolveCapture(ctx context.Context, workspace string) (captureTarget, error
 	return captureTarget{top: top, head: head}, err
 }
 
-func parseStatusV2(out string) (oid string, dirty bool, hasUntracked bool) {
+func parseStatusV2(out string) (oid string, dirty, hasUntracked bool) {
 	for _, entry := range strings.Split(out, "\x00") {
 		if entry == "" {
 			continue
