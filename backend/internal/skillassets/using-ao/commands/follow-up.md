@@ -85,7 +85,7 @@ Cancel one you no longer need.
 - You need to look again after some time, with nothing to watch for: `in <duration>`.
 - You expect a worker to finish by a time and want to look then either way: `in <duration> --worker <id>`; its done wakes you early.
 - A worker waits on an approval or question the user must answer in its chat: `in <duration> --user --unless question_answered --about <requestId>`, one nudge.
-- You asked the user something in chat that blocks work: `in <duration> --user --unless user_replied "<the question>"`, and cancel it if their reply did not answer.
+- You asked the user something in chat that blocks work: `in <duration> --user --unless user_replied "<the question>"`. Any reply closes it, so if the reply did not answer, set a new one.
 - The user said they will do something later: `in <duration> --user --unless user_replied "<what they said>"`.
 - Don't set a follow-up for something that already wakes you, like needs_input or stuck.
 
