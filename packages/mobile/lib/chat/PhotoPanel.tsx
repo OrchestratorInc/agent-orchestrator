@@ -1,12 +1,12 @@
 import { Image } from "expo-image";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
 import { fontScaleCap, iconSize, onCamera, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import type { AttachPanelRequest } from "./attachPanelStore";
+import { ControlGlass } from "./control-glass";
 import { photoGridCell, PHOTO_GRID_COLUMNS, PHOTO_GRID_GAP } from "./photoGridLayout";
 import { readLibraryPhoto, recentPhotos } from "./photoLibrary";
 import type { LibraryPhoto } from "./photoLibrary.types";
@@ -25,13 +25,13 @@ const DISC_SIZE = touchTarget;
  * in the composer, where it can be removed. All Photos closes the panel for
  * the system picker, which can pick several at once.
  *
- * It opens, closes and is dragged away as the camera is (see
- * ./useAttachPanel): dragged down from the top of the grid, it follows the
- * finger. iOS only (see ./pickPhotos).
+ * It opens and closes as the camera does (see ./useAttachPanel), but it is
+ * not dragged away: a swipe down the grid only scrolls it, so reaching the top
+ * of the grid never closes the panel by accident. Close, a tap outside and
+ * the back gesture close it. iOS only (see ./pickPhotos).
  */
 export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
-	const scrollOffset = useSharedValue(0);
-	const panel = useAttachPanel(request, { scrollOffset });
+	const panel = useAttachPanel(request);
 	const { frame, closing, close, finish, hold, letGo, land } = panel;
 	const [photos, setPhotos] = useState<LibraryPhoto[] | null>(null);
 	const next = useRef<string | null>(null);
@@ -79,51 +79,37 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 		if (!closing.value) void finish(() => request.browse());
 	};
 
-	const onScroll = useAnimatedScrollHandler({
-		onScroll: (event) => {
-			scrollOffset.value = event.contentOffset.y;
-		},
-	});
-	// The grid scrolls as the panel is dragged: from its top, the panel follows.
-	const scroll = Gesture.Native();
-
 	return (
 		<View style={StyleSheet.absoluteFill} onLayout={panel.onLayout} accessibilityViewIsModal onAccessibilityEscape={close}>
 			{/* The page above stays in view; a tap on it closes the panel, as on a sheet. */}
 			<Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} testID="photo-panel-outside" />
 			<Animated.View style={[styles.panel, panel.panelStyle]} testID="photo-panel">
 				<Animated.View style={[styles.content, { width: frame.width, height: frame.height, borderRadius: frame.corner }, panel.contentStyle]}>
-					<GestureDetector gesture={Gesture.Simultaneous(panel.drag, scroll)}>
-						<Animated.FlatList
-							data={photos ?? []}
-							keyExtractor={(photo: LibraryPhoto) => photo.id}
-							numColumns={PHOTO_GRID_COLUMNS}
-							columnWrapperStyle={styles.row}
-							contentContainerStyle={[styles.grid, { paddingBottom: DISC_SIZE + space.xxl * 2 }]}
-							getItemLayout={(_data: ArrayLike<LibraryPhoto> | null | undefined, index: number) => ({ length: cell + PHOTO_GRID_GAP, offset: (cell + PHOTO_GRID_GAP) * Math.floor(index / PHOTO_GRID_COLUMNS), index })}
-							renderItem={({ item, index }: { item: LibraryPhoto; index: number }) => (
-								<Pressable
-									accessibilityRole="button"
-									accessibilityLabel={`Photo ${index + 1}`}
-									onPress={() => void choose(item)}
-									style={({ pressed }) => [{ width: cell, height: cell }, pressed && styles.pressed]}
-									testID={`photo-panel-photo-${item.id}`}
-								>
-									<Image source={{ uri: item.uri }} contentFit="cover" recyclingKey={item.id} transition={0} style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />
-								</Pressable>
-							)}
-							onEndReached={loadMore}
-							onEndReachedThreshold={1}
-							onScroll={onScroll}
-							scrollEventThrottle={16}
-							// Pulled down at its top, the grid stays put and the panel moves.
-							bounces={false}
-							showsVerticalScrollIndicator={false}
-							initialNumToRender={PHOTO_GRID_COLUMNS * 8}
-							windowSize={7}
-							testID="photo-panel-grid"
-						/>
-					</GestureDetector>
+					<FlatList
+						data={photos ?? []}
+						keyExtractor={(photo: LibraryPhoto) => photo.id}
+						numColumns={PHOTO_GRID_COLUMNS}
+						columnWrapperStyle={styles.row}
+						contentContainerStyle={[styles.grid, { paddingBottom: DISC_SIZE + space.xxl * 2 }]}
+						getItemLayout={(_data: ArrayLike<LibraryPhoto> | null | undefined, index: number) => ({ length: cell + PHOTO_GRID_GAP, offset: (cell + PHOTO_GRID_GAP) * Math.floor(index / PHOTO_GRID_COLUMNS), index })}
+						renderItem={({ item, index }: { item: LibraryPhoto; index: number }) => (
+							<Pressable
+								accessibilityRole="button"
+								accessibilityLabel={`Photo ${index + 1}`}
+								onPress={() => void choose(item)}
+								style={({ pressed }) => [{ width: cell, height: cell }, pressed && styles.pressed]}
+								testID={`photo-panel-photo-${item.id}`}
+							>
+								<Image source={{ uri: item.uri }} contentFit="cover" recyclingKey={item.id} transition={0} style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />
+							</Pressable>
+						)}
+						onEndReached={loadMore}
+						onEndReachedThreshold={1}
+						showsVerticalScrollIndicator={false}
+						initialNumToRender={PHOTO_GRID_COLUMNS * 8}
+						windowSize={7}
+						testID="photo-panel-grid"
+					/>
 					{photos?.length === 0 ? (
 						<View style={styles.empty} pointerEvents="none">
 							<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.emptyText}>No photos to show</Text>
@@ -131,9 +117,11 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 					) : null}
 					<Animated.View style={[styles.controls, panel.controlsStyle]} pointerEvents="box-none">
 						<Pressable accessibilityRole="button" accessibilityLabel="Close photos" onPress={close} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="photo-panel-close">
+							<ControlGlass radius={DISC_SIZE / 2} />
 							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
 						</Pressable>
 						<Pressable accessibilityRole="button" accessibilityLabel="All Photos" onPress={browse} hitSlop={space.xs} style={({ pressed }) => [styles.pill, pressed && styles.pressed]} testID="photo-panel-all">
+							<ControlGlass radius={DISC_SIZE / 2} />
 							<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.pillText}>All Photos</Text>
 						</Pressable>
 					</Animated.View>
@@ -181,7 +169,6 @@ const styles = StyleSheet.create({
 		borderRadius: radius.pill,
 		alignItems: "center",
 		justifyContent: "center",
-		backgroundColor: onCamera.control,
 	},
 	pill: {
 		height: DISC_SIZE,
@@ -189,7 +176,6 @@ const styles = StyleSheet.create({
 		borderRadius: radius.pill,
 		alignItems: "center",
 		justifyContent: "center",
-		backgroundColor: onCamera.control,
 	},
 	pillText: { ...type.headline, color: onCamera.controlMark },
 	pressed: { opacity: stateOpacity.pressed },
