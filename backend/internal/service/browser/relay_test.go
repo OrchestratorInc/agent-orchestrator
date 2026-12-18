@@ -234,3 +234,31 @@ func TestEndRelayedUsesTheRetryableTeardown(t *testing.T) {
 		t.Fatalf("forced %v destroyed %v", chrome.forced, chrome.destroyed)
 	}
 }
+
+// ctxForceChrome fails a teardown whose context is already done, as the
+// broker does when it cannot send it.
+type ctxForceChrome struct{ forceChrome }
+
+func (c *ctxForceChrome) ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.forceChrome.ForceDestroySession(ctx, sessionID)
+}
+
+func TestEndRelayedTearsDownEvenWhenTheCallerIsGone(t *testing.T) {
+	chrome := &ctxForceChrome{}
+	svc := relayService(t, chrome)
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = svc.EndRelayed(gone, "abc")
+	// A later end waits for the same teardown, which must have succeeded.
+	if err := svc.EndRelayed(context.Background(), "abc"); err != nil {
+		t.Fatalf("teardown failed with the caller's context: %v", err)
+	}
+	chrome.mu.Lock()
+	defer chrome.mu.Unlock()
+	if !slices.Equal(chrome.forced, []domain.SessionID{"cloud-abc"}) {
+		t.Fatalf("forced %v", chrome.forced)
+	}
+}

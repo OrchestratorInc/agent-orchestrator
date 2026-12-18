@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 )
 
 // RelaySessionPrefix names the local browser session a relayed cloud session
@@ -230,7 +231,15 @@ func (s *Service) EndRelayed(ctx context.Context, cloudSessionID string) error {
 	s.relay.mu.Unlock()
 
 	if idle {
-		s.tearDownRelayed(ctx, sessionID, rs)
+		// The teardown gets its own bounded context, as the last command's
+		// does: the caller's ends only this wait. A cancelled caller must not
+		// fail a teardown that then counts as done.
+		go func() {
+			defer sentryobs.RecoverBackground()
+			teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relayTeardownTimeout)
+			defer cancel()
+			s.tearDownRelayed(teardownCtx, sessionID, rs)
+		}()
 	}
 	select {
 	case <-tornDown:
