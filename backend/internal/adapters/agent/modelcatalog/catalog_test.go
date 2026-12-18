@@ -268,6 +268,58 @@ func TestDiscoverWaitsForShortLivedDescendant(t *testing.T) {
 	}
 }
 
+func TestAgyDiscoveryPassesGeminiDirFlagAndFingerprintsHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture requires a POSIX shell")
+	}
+	dir := t.TempDir()
+	accountA := filepath.Join(dir, "account-a")
+	accountB := filepath.Join(dir, "account-b")
+	binary := filepath.Join(dir, "fake-agy")
+	script := `#!/bin/sh
+if [ "$1" = "--gemini_dir=` + accountA + `" ] && [ "$2" = "models" ]; then
+  printf 'gemini-4-neon-high  Gemini 4 Neon (High)\n'
+  printf 'gemini-4-carbon-high  Gemini 4 Carbon (High)\n'
+  exit 0
+fi
+printf 'gemini-4-hydrogen-high  Gemini 4 Hydrogen (High)\n'
+printf 'gemini-helium-high  Gemini Helium (High)\n'
+exit 0
+`
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	plainCmd := commandSpecs["agy"].command(context.Background(), binary, dir, nil)
+	if !reflect.DeepEqual(plainCmd.Args, []string{binary, "models"}) {
+		t.Fatalf("plain agy args = %q, want [%s models]", plainCmd.Args, binary)
+	}
+	scopedCmd := commandSpecs["agy"].command(context.Background(), binary, dir, map[string]string{"GEMINI_HOME": accountA})
+	if !reflect.DeepEqual(scopedCmd.Args, []string{binary, "--gemini_dir=" + accountA, "models"}) {
+		t.Fatalf("scoped agy args = %q, want [%s --gemini_dir=%s models]", scopedCmd.Args, binary, accountA)
+	}
+
+	catalog, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID:    "agy",
+		Binary:     binary,
+		WorkingDir: dir,
+		Env:        map[string]string{"GEMINI_HOME": accountA, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"},
+	})
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if len(catalog.Models) != 2 || catalog.Models[0].ID != "gemini-4-carbon-high" || catalog.Models[1].ID != "gemini-4-neon-high" {
+		t.Fatalf("models = %#v, want saved-account Carbon and Neon models", catalog.Models)
+	}
+
+	fpDefault := CatalogFingerprint(context.Background(), "agy", binary, dir, nil)
+	fpA := CatalogFingerprint(context.Background(), "agy", binary, dir, map[string]string{"GEMINI_HOME": accountA})
+	fpB := CatalogFingerprint(context.Background(), "agy", binary, dir, map[string]string{"GEMINI_HOME": accountB})
+	if fpA == fpDefault || fpA == fpB || fpB == fpDefault {
+		t.Fatalf("fingerprints must differ per GEMINI_HOME: default=%q a=%q b=%q", fpDefault, fpA, fpB)
+	}
+}
+
 func TestDiscoverExplainsPipeHoldingDescendant(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture requires a POSIX shell")

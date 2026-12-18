@@ -808,40 +808,44 @@ export function AgentModelPicker({
 						<>
 							{matches.length > 0 ? (
 								<div>
-									{matches.map((row, index, listed) => {
-										const model = row.model;
-										if (!model) return null;
-										const active = model.id === source.modelId;
-										// The model listed first sits above the group headings; the rest keep theirs.
-										const previous = listed[index - 1];
-										const heading = model.group && model !== leadRow && (previous?.model === leadRow || model.group !== previous?.model?.group);
-										return (
-											<Fragment key={row.id}>
-												{heading ? (
-													<OptionMenuLabel>{model.group}</OptionMenuLabel>
-												) : null}
-												<OptionMenuItem
-													active={active}
-													radio
-													disabled={!source.onPickModel || !usable(shownHarness) || Boolean(model.unavailableReason)}
-													// A pick closes the menu, as a search match does; a terminal's stays open for its Switch button.
-													onSelect={(event) => {
-														stayOpen(event);
-														if (!active) pickModel(shownHarness, model.id);
-													}}
-													className="text-xs text-foreground"
-												>
-													{model.unavailableReason ? (
-														<span className="min-w-0">
-															<span className="block truncate text-muted-foreground">{model.label}</span>
-															<span className="block whitespace-normal text-caption text-muted-foreground">{model.unavailableReason}</span>
-														</span>
-													) : <span className="min-w-0 truncate">{model.label}</span>}
-													{model.hint ? <span className="ml-2 shrink-0 text-caption text-passive">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
-												</OptionMenuItem>
-											</Fragment>
-										);
-									})}
+									{(() => {
+										const showGroupHeadings = new Set(matches.map((row) => row.model?.group).filter(Boolean)).size > 1;
+										return matches.map((row, index, listed) => {
+											const model = row.model;
+											if (!model) return null;
+											const active = model.id === source.modelId;
+											// The model listed first sits above the group headings; the rest keep theirs
+											// when models come from more than one maker.
+											const previous = listed[index - 1];
+											const heading = showGroupHeadings && model.group && model !== leadRow && (previous?.model === leadRow || model.group !== previous?.model?.group);
+											return (
+												<Fragment key={row.id}>
+													{heading ? (
+														<OptionMenuLabel>{model.group}</OptionMenuLabel>
+													) : null}
+													<OptionMenuItem
+														active={active}
+														radio
+														disabled={!source.onPickModel || !usable(shownHarness) || Boolean(model.unavailableReason)}
+														// A pick closes the menu, as a search match does; a terminal's stays open for its Switch button.
+														onSelect={(event) => {
+															stayOpen(event);
+															if (!active) pickModel(shownHarness, model.id);
+														}}
+														className="text-xs text-foreground"
+													>
+														{model.unavailableReason ? (
+															<span className="min-w-0">
+																<span className="block truncate text-muted-foreground">{model.label}</span>
+																<span className="block whitespace-normal text-caption text-muted-foreground">{model.unavailableReason}</span>
+															</span>
+														) : <span className="min-w-0 truncate">{model.label}</span>}
+														{model.hint ? <span className="ml-2 shrink-0 text-caption text-passive">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
+													</OptionMenuItem>
+												</Fragment>
+											);
+										});
+									})()}
 								</div>
 							) : null}
 							{!settable ? (

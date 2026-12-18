@@ -126,6 +126,47 @@ func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
 	}
 }
 
+func TestModelDiscoveryRequestFollowsSavedDefaultAgyAccount(t *testing.T) {
+	dataDir := t.TempDir()
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("agy", "AGY", nil)}, nil, nil)
+	svc.dataDir = dataDir
+	var home string
+	svc.SetSavedDefaultLaunchEnv(func(_ context.Context, harness domain.AgentHarness) (map[string]string, error) {
+		if harness != domain.HarnessAgy {
+			t.Fatalf("account context requested for %q", harness)
+		}
+		if home == "" {
+			return nil, nil
+		}
+		return map[string]string{
+			"GEMINI_HOME":                      home,
+			"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+		}, nil
+	})
+	for _, folder := range []string{"/accounts/agy-pro", "/accounts/agy-ultra", ""} {
+		home = folder
+		request, err := svc.modelDiscoveryRequest(context.Background(), "agy", "project", "/bin/agy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if request.Env["GEMINI_HOME"] != home {
+			t.Fatalf("GEMINI_HOME = %q, want %q", request.Env["GEMINI_HOME"], home)
+		}
+		if home != "" && request.Env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "1" {
+			t.Fatalf("AGY_CLI_FORCE_FILE_TOKEN_STORAGE = %q, want 1", request.Env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"])
+		}
+	}
+
+	wantErr := errors.New("agy account unavailable")
+	svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) { return nil, wantErr })
+	if _, err := svc.modelDiscoveryRequest(context.Background(), "agy", "", "/bin/agy"); !errors.Is(err, wantErr) {
+		t.Fatalf("account error = %v, want %v", err, wantErr)
+	}
+	if request, err := svc.modelDiscoveryRequest(context.Background(), "agy", "@cred:google_api_key", "/bin/agy"); err != nil || len(request.Env) != 0 {
+		t.Fatalf("cloud discovery inherited a local account: %v", err)
+	}
+}
+
 func TestModelCatalogFingerprintsAndDiscoversWithSavedAccount(t *testing.T) {
 	discoverer := successfulModelDiscoverer()
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, &fakeModelCache{}, discoverer)

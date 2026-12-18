@@ -398,6 +398,32 @@ describe("AgentModelPicker", () => {
 		expect(order).toEqual(["Three", "Alpha", "One", "Two"]);
 	});
 
+	it("omits the group heading when all models belong to a single maker", async () => {
+		const user = userEvent.setup();
+		open(undefined, false, "agy", {
+			models: [
+				{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+				{ id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
+				{ id: "gemini-helium-high", label: "Gemini Helium (High)" },
+				{ id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
+				{ id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)" },
+			],
+			modelId: "gemini-4-neon-high",
+			modelLabel: "Gemini 4 Neon",
+			efforts: [],
+		});
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const menu = screen.getAllByRole("menu")[0];
+		expect(within(menu).queryByText("Google")).not.toBeInTheDocument();
+		expect(within(menu).getAllByRole("menuitemradio").map((row) => row.textContent?.trim())).toEqual([
+			"Gemini 4 Neon",
+			"Gemini 4 Carbon",
+			"Gemini Helium",
+			"Gemini 4 Hydrogen",
+			"Orchestrator (Neon)",
+		]);
+	});
+
 	it("holds another agent as pending when its logo is picked, keeping the menu open", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open();
