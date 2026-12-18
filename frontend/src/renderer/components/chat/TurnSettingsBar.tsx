@@ -87,7 +87,8 @@ const APPROVAL_ORDER: ApprovalMode[] = [
 const AGY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description?: string }> = {
 	...APPROVAL_COPY,
 	default: { label: "Ask for approval" },
-	"bypass-permissions": { label: "Auto-approve" },
+	auto: { label: "Auto-approve", description: "Edits files and runs commands without asking" },
+	"bypass-permissions": { label: "Auto-approve", description: "Edits files and runs commands without asking" },
 };
 
 // Hermes' default mode governs only its file-edit tool; ordinary shell commands
@@ -268,6 +269,10 @@ export function TurnSettingsBar({
 		: harness === "hermes" ? HERMES_APPROVAL_COPY
 		: APPROVAL_COPY;
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? APPROVAL_ORDER.filter((mode) => mode !== "bypass-permissions") : APPROVAL_ORDER;
+	const activeApprovalMode: ApprovalMode =
+		harness === "agy" && settings.approvalMode === "bypass-permissions"
+			? "auto"
+			: settings.approvalMode ?? "default";
 	const approvalLabel = approvalCopy[settings.approvalMode ?? "default"].label;
 	const approvalUnavailable = (mode: ApprovalMode) =>
 		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
@@ -649,7 +654,7 @@ export function TurnSettingsBar({
 								label={approvalLabel}
 													title="Approval policy for the next turn"
 													disabled={optionDisabled}
-								leadIcon={unified ? permissionIcon(permissionLook(harness, settings.approvalMode ?? "default")) : undefined}
+								leadIcon={unified ? permissionIcon(permissionLook(harness, activeApprovalMode)) : undefined}
 								showCaret
 							>
 								{approvalNote ? (
@@ -662,14 +667,14 @@ export function TurnSettingsBar({
 											mode={permissionLook(harness, mode)}
 											title={approvalCopy[mode].label}
 											description={approvalUnavailable(mode) ?? approvalCopy[mode].description}
-											active={mode === (settings.approvalMode ?? "default")}
+											active={mode === activeApprovalMode}
 											disabled={Boolean(approvalUnavailable(mode))}
 											onSelect={() => pickApprovalMode(mode)}
 										/>
 									) : (
 									<OptionMenuItem
 										key={mode}
-										active={mode === (settings.approvalMode ?? "default")}
+										active={mode === activeApprovalMode}
 										radio
 										disabled={Boolean(approvalUnavailable(mode))}
 										onSelect={() => pickApprovalMode(mode)}
@@ -678,7 +683,7 @@ export function TurnSettingsBar({
 										<span
 											className={cn(
 														"text-xs",
-												mode === (settings.approvalMode ?? "default")
+												mode === activeApprovalMode
 													? "text-foreground"
 													: "text-muted-foreground",
 											)}
