@@ -110,7 +110,13 @@ jobs:
       # No frontend `npm ci`: these scripts need only Node built-ins.
       - name: Build host package
         run: |
-          node ./scripts/prepare-package.mjs --host
+          if [ -f ./scripts/prepare-package.mjs ]; then
+            node ./scripts/prepare-package.mjs --host
+          else
+            npm run build:daemon
+            npm run build:tmux
+            npm run build:acp-runtime
+          fi
           npm run build:host
       - name: Verify baked release telemetry
         if: steps.release-telemetry.outputs.enabled == 'true'
