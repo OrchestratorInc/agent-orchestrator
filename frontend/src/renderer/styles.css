@@ -4695,28 +4695,33 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-right-radius: 4px;
 }
 
-/* Bubbles in a row sit 4px apart. The gap is the rows' own padding (with a
+/* Bubbles in a row sit 2px apart. The gap is the rows' own padding (with a
    matching negative margin, so nothing moves), so the pointer passing from one
    bubble to the next never leaves a row and the hover actions do not flicker. */
 [data-bubble-turn] [data-bubble-row],
 [data-bubble-turn] [data-bubble-user] {
-	padding-block: 2px;
-	margin-block: -2px;
+	padding-block: 1px;
+	margin-block: -1px;
 }
 
-/* Everything one side says in a row (bubbles, cards, a question) sits 4px
+/* The pieces of one reply sit as close as its bubbles do. */
+[data-bubble-turn] [data-bubble-parts] {
+	row-gap: 2px;
+}
+
+/* Everything one side says in a row (bubbles, cards, a question) sits 2px
    apart; the gap opens back to 10px where the other side takes over. A user
    message carries 2px of its own padding above, so it takes 2px less. */
 [data-bubble-stack] {
-	row-gap: 4px;
+	row-gap: 2px;
 }
 
 [data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) {
-	margin-top: 6px;
+	margin-top: 8px;
 }
 
 [data-bubble-stack] > :not([data-bubble-user]) + [data-bubble-user] {
-	margin-top: 4px;
+	margin-top: 6px;
 }
 
 /* The lines of a bubble break evenly, so the longest one is not far past the
@@ -4738,20 +4743,20 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-color: transparent;
 }
 
-/* A question card is a big round box, so at the 4px a line of bubbles sits
+/* A question card is a big round box, so at the 2px a line of bubbles sits
    apart it read as stuck to the message next to it. The cards of a turn sit
-   10px apart, and 10px from the bubble above and below (the 4px row gap plus
-   6px of their own). A card straight after the user's message keeps that
+   10px apart, and 10px from the bubble above and below (the 2px row gap plus
+   8px of their own). A card straight after the user's message keeps that
    message's own gap. */
 [data-bubble-stack] > :is(:has(> .chat-question-card), :has(> [data-bubble-row] > .chat-question-card)) {
 	row-gap: 10px;
-	margin-block: 6px;
+	margin-block: 8px;
 }
 
 /* A turn the bot starts on its own (a routine's run, a worker's report) carries
-   on from what it said last: 4px, not the 18px between turns. */
+   on from what it said last: 2px, not the 18px between turns. */
 [data-bubble-turn] + [data-bubble-turn]:not([data-chat-scroll-anchor]) > [data-bubble-stack]:first-child {
-	margin-top: -14px;
+	margin-top: -16px;
 }
 
 /* A table that stands as its own piece of a reply keeps only the gap between
