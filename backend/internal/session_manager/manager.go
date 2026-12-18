@@ -516,9 +516,12 @@ type Manager struct {
 	defaultBranchFetchedAt      map[string]time.Time
 	defaultBranchFreshAt        map[string]time.Time // last successful fetch, per repository and base ref
 	taskPreparationsMu          sync.Mutex
-	taskPreparations            map[domain.TaskPreparationToken]*taskPreparation
-	taskNamingSlots             chan struct{}
-	taskPreparationTTL          time.Duration
+	// taskAgentTail closes when the last queued early-agent change finishes;
+	// each change waits for the one before it. Guarded by taskPreparationsMu.
+	taskAgentTail      chan struct{}
+	taskPreparations   map[domain.TaskPreparationToken]*taskPreparation
+	taskNamingSlots    chan struct{}
+	taskPreparationTTL time.Duration
 	// Snapshot before the listener binds; background cleanup must never reclaim
 	// a preparation opened in this daemon after the listener is live.
 	startupTaskPreparations []domain.SessionRecord
@@ -1498,7 +1501,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.AutomationRunID == nil && cfg.Branch == "" {
 		prep = m.claimTaskPreparation(cfg.TaskPreparation, cfg.ProjectID)
 		if prep != nil {
-			m.settleTaskAgent(prep)
+			if err := m.settleTaskAgent(ctx, prep); err != nil {
+				m.returnTaskPreparation(prep)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+			}
 		}
 	}
 	var rec domain.SessionRecord
@@ -1633,7 +1639,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	earlyAgent := false
 	if prep != nil {
 		// Decided while the session is still hidden.
-		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, project.Config.Env, systemPrompt, asyncChat)
+		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, project, systemPrompt, asyncChat)
 		if err != nil {
 			m.returnTaskPreparation(prep)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrChatController, err)

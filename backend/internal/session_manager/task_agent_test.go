@@ -369,3 +369,79 @@ func TestStartupStopsAnAgentWithNoSavedGeneration(t *testing.T) {
 		t.Fatalf("stopped = %v", launcher.stopped)
 	}
 }
+
+func TestALaterStopDoesNotSkipTheQueuedOne(t *testing.T) {
+	m, st, launcher, first := newTaskAgentManager(t)
+	m.StartTaskAgent(first, asyncChatSpawnConfig(""))
+	second, err := m.PrepareTaskWorkspace(context.Background(), st.projects[string(chatTestProject)])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jobs []func()
+	m.runBackground = func(work func()) { jobs = append(jobs, work) }
+	m.StartTaskAgent(second, asyncChatSpawnConfig("")) // stops first, then starts second
+	m.StopTaskAgent(first)                             // a newer choice for first
+	launcher.beforeStart = func(cfg ChatStart) {
+		if cfg.SessionID == domain.SessionID(second) && launcher.live && len(launcher.stopped) == 0 {
+			t.Errorf("%s started while %s's agent still ran", second, first)
+		}
+	}
+	for _, job := range jobs {
+		job()
+	}
+	if len(launcher.started) != 2 || len(launcher.stopped) == 0 {
+		t.Fatalf("starts %d, stops %d", len(launcher.started), len(launcher.stopped))
+	}
+}
+
+func TestSetupAddedAfterTheEarlyStartRestartsTheAgent(t *testing.T) {
+	m, st, launcher, token := newTaskAgentManager(t)
+	m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+	project := st.projects[string(chatTestProject)]
+	project.Config.Symlinks = []string{".env"}
+	st.projects[string(chatTestProject)] = project
+	send := asyncChatSpawnConfig("do the thing")
+	send.TaskPreparation = token
+	if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.started) != 2 || len(launcher.stopped) != 1 {
+		t.Fatalf("starts %d, stops %d; want the early agent replaced", len(launcher.started), len(launcher.stopped))
+	}
+}
+
+// deafLauncher's start ignores cancellation until released.
+type deafLauncher struct {
+	statefulLauncher
+	entered, release chan struct{}
+}
+
+func (l deafLauncher) StartChat(context.Context, ChatStart) (ChatStarted, error) {
+	close(l.entered)
+	<-l.release
+	return ChatStarted{}, errors.New("released")
+}
+
+func TestSendWaitForAStuckStartEndsWithItsContext(t *testing.T) {
+	m, _, launcher, token := newTaskAgentManager(t)
+	deaf := deafLauncher{statefulLauncher{launcher}, make(chan struct{}), make(chan struct{})}
+	defer close(deaf.release)
+	m.chat = deaf
+	m.runBackground = func(work func()) { go work() }
+	m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+	<-deaf.entered
+	send := asyncChatSpawnConfig("do the thing")
+	send.TaskPreparation = token
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	if _, _, _, err := m.Spawn(ctx, send); err == nil {
+		t.Fatal("send went ahead while the early start was stuck")
+	}
+	if waited := time.Since(began); waited > 3*time.Second {
+		t.Fatalf("send waited %s past its deadline", waited)
+	}
+	if m.claimTaskPreparation(token, chatTestProject) == nil {
+		t.Fatal("the preparation was not kept for a retry")
+	}
+}
