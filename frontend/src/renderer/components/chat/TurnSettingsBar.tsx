@@ -149,6 +149,7 @@ export function TurnSettingsBar({
 	settings,
 	harness,
 	showApprovalMode = true,
+	permissionsFixed = false,
 	approvalModes,
 	approvalModeLimits,
 	reroute,
@@ -178,6 +179,8 @@ export function TurnSettingsBar({
 	harness?: string;
 	/** Cloud permissions are fixed for the session, not a per-turn setting. */
 	showApprovalMode?: boolean;
+	/** The chat always runs in one permission mode (a V2 orchestrator): no permission control at all. */
+	permissionsFixed?: boolean;
 	approvalModes?: ApprovalMode[];
 	/**
 	 * Modes shown disabled, with the reason, because the selected model cannot
@@ -385,7 +388,7 @@ export function TurnSettingsBar({
 	) : null;
 	const unified = Boolean(agentSwitch && harness);
 	// The unified bar keeps the permission picker beside the Plan chip.
-	const showPermissions = unified || !planning;
+	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
 	const planOn = planning || Boolean(settings.planMode);
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;

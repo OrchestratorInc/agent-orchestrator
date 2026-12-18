@@ -1171,6 +1171,8 @@ function ChatWorkspaceContent({
 	const retryableTurns = useMemo(() => retryableFailedTurns(snapshot, retrySourceTurnIds(snapshot)), [snapshot]);
 	// The open artifact's unsent comments, which go along with the next message.
 	const artifactComments = useFocusedArtifactComments(snapshot.sessionId);
+	// A V2 orchestrator always runs with permissions bypassed, so it offers no picker.
+	const permissionsFixed = Boolean(orchestratorV2 && sessionRole === "orchestrator" && !session?.cloud);
 	const chatLogin = useChatLogin({
 		snapshot,
 		retryable: retryableTurns,
@@ -2167,6 +2169,7 @@ function ChatWorkspaceContent({
 					onRememberForAllProjects={onRememberForAllProjects}
 					harness={snapshot.harness}
 					showApprovalMode={showApprovalMode ?? !session?.cloud}
+					permissionsFixed={permissionsFixed}
 					approvalModes={approvalModes}
 					approvalModeLimits={approvalModeLimits}
 					reroute={stableModelReroute}
@@ -2215,6 +2218,7 @@ function ChatWorkspaceContent({
 			appPermissionMode,
 			onRememberForAllProjects,
 			showApprovalMode,
+			permissionsFixed,
 			approvalModes,
 			approvalModeLimits,
 			session?.cloud,
