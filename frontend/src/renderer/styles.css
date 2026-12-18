@@ -4596,12 +4596,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 /* A bot's question in its chat: a card in the reply bubble's fill and line,
-   wider than a bubble so its options read as a list. */
+   wider than a bubble so its options read as a list. One fixed width, so the
+   card stays the same size as it moves from one question to the next. */
 .chat-question-card {
-	/* As wide as its question or longest option, like a bubble. */
-	width: fit-content;
-	min-width: min(78%, 260px);
-	max-width: min(78%, 560px);
+	width: min(78%, 560px);
 	border-radius: var(--radius-chat-bubble);
 	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
 	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
