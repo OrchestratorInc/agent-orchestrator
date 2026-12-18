@@ -53,7 +53,8 @@ JSON, scheduling) with an instant executor: about 0.2 to 0.6 ms per command at
 p50, around 1 ms at p95 under `-race`. The relay's cost is therefore the
 network round trip between AO Cloud and the user's machine (typically 20 to
 150 ms, more across continents), paid once per command. `ao browser batch`
-pays it once for several steps.
+saves CLI invocations, not relay round trips: each step is still its own
+relay request.
 
 Real numbers come from a cloud session once the control plane serves the
 relay:
