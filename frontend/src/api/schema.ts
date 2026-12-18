@@ -6334,6 +6334,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a session read up to a reply, or its last reply unread */
+        post: operations["markSessionRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/renders": {
         parameters: {
             query?: never;
@@ -10442,6 +10459,10 @@ export interface components {
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
             prs: components["schemas"]["SessionPRFacts"][];
+            /** Format: date-time */
+            readAt?: null | string;
+            /** Format: date-time */
+            replyAt?: null | string;
             /** @enum {string} */
             requestedOutput?: "artifact" | "onboarding";
             reviewerConfig?: components["schemas"]["AgentConfig"];
@@ -10459,6 +10480,7 @@ export interface components {
             terminalHandleId?: string;
             terminalTitle?: string;
             terminateOnPrMerge: boolean;
+            unread: boolean;
             /** Format: date-time */
             updatedAt: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
@@ -10589,6 +10611,7 @@ export interface components {
             name: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            unavailableReason?: string;
             value: string;
         };
         ConversationConfigOptionResponse: {
@@ -10696,6 +10719,8 @@ export interface components {
             error?: string;
             failureReason?: string;
             name: string;
+            /** @description Scheme and host of a remote server. */
+            origin?: string;
             status: string;
         };
         ConversationMCPSignInRequest: {
@@ -11173,10 +11198,7 @@ export interface components {
             turnId: string;
         };
         DomainDigestConfig: {
-            doneMaxAge?: string;
             enabled?: boolean;
-            maxAge?: string;
-            maxItems?: number;
         };
         DomainRetentionConfig: {
             reportsDays?: number;
@@ -11237,9 +11259,6 @@ export interface components {
             selection: string;
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
-        };
-        DomainTellConfig: {
-            maxPerHour?: number;
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -11429,6 +11448,8 @@ export interface components {
         };
         HarnessDefault: {
             disabledModels?: string[];
+            /** @enum {string} */
+            permissions?: "default" | "accept-edits" | "auto" | "bypass-permissions";
         };
         HostMoveResponse: {
             move: components["schemas"]["HostMoveStatus"];
@@ -11822,6 +11843,11 @@ export interface components {
              */
             status: "read";
         };
+        MarkSessionReadRequest: {
+            unread?: boolean;
+            /** Format: date-time */
+            upTo?: null | string;
+        };
         MemoryPressureResponse: {
             /** Format: double */
             pressureRaw: number;
@@ -12024,7 +12050,7 @@ export interface components {
             resolvedAt?: null | string;
             sessionId: string;
             /**
-             * @description Seen state. unread means the user has not opened the notification panel since it arrived.
+             * @description Seen state. unread means the user has not seen it yet: opening the notification panel, viewing its session, or AO resolving it reads it.
              * @enum {string}
              */
             status: "unread" | "read";
@@ -12297,7 +12323,6 @@ export interface components {
             sessionPrefix?: string;
             silentWorkers?: string;
             symlinks?: string[];
-            tell?: components["schemas"]["DomainTellConfig"];
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
             worker?: components["schemas"]["RoleOverride"];
@@ -13109,6 +13134,8 @@ export interface components {
             key: string;
             lastTool?: string;
             name: string;
+            /** @description Scheme and host of a server URL connector. */
+            origin?: string;
             /** @enum {string} */
             status: "unchecked" | "connected" | "needs_signin" | "unavailable";
             /** @enum {string} */
@@ -14483,7 +14510,9 @@ export interface components {
             enabled: null | boolean;
         };
         UpdateHarnessDefaultRequest: {
-            disabledModels: null | string[];
+            disabledModels?: null | string[];
+            /** @enum {null|string} */
+            permissions?: "" | "default" | "accept-edits" | "auto" | "bypass-permissions" | null;
         };
         UpdateMemoryFileRequest: {
             content: string;
@@ -14714,7 +14743,7 @@ export interface components {
         WakeDoneResponse: {
             digestItemId?: string;
             /** @enum {string} */
-            downgradedBy?: "none" | "ping_cap" | "quiet_window" | "paused";
+            downgradedBy?: "none" | "quiet_window" | "paused";
             /** @description The tell waits until the user stops writing. */
             held?: boolean;
             notificationId?: string;
@@ -39864,6 +39893,69 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    markSessionRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSessionReadRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

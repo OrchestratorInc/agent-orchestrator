@@ -141,6 +141,34 @@ func TestNotificationStore_ResolutionNotReadReopensDedupe(t *testing.T) {
 	}
 }
 
+func TestNotificationStore_ResolutionReadsTheRow(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	sess, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	rec := domain.NotificationRecord{
+		ID: "ntf_1", SessionID: sess.ID, ProjectID: sess.ProjectID, Type: domain.NotificationNeedsInput,
+		Title: "needs input", Status: domain.NotificationUnread, CreatedAt: now,
+	}
+	if _, inserted, err := s.CreateNotification(ctx, rec); err != nil || !inserted {
+		t.Fatalf("CreateNotification inserted=%v err=%v", inserted, err)
+	}
+	resolved, err := s.ResolveSessionNotifications(ctx, sess.ID, domain.NotificationNeedsInput, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("ResolveSessionNotifications: %v", err)
+	}
+	if len(resolved) != 1 || resolved[0].Status != domain.NotificationRead {
+		t.Fatalf("resolved = %+v, want one read row", resolved)
+	}
+	if unread, err := s.CountUnreadNotifications(ctx); err != nil || unread != 0 {
+		t.Fatalf("CountUnreadNotifications=%d err=%v, want 0 nil", unread, err)
+	}
+}
+
 // The unresolved list is independent of the seen state and excludes terminal
 // facts: a merged PR is worth seeing once, never worth resolving.
 func TestNotificationStore_ListUnresolvedIgnoresSeenAndTerminalTypes(t *testing.T) {

@@ -216,5 +216,11 @@ func (m *Manager) publishResolved(ctx context.Context, resolved []domain.Notific
 			return errors.Errorf("notify publish resolved: %w", err)
 		}
 	}
+	if len(resolved) == 0 {
+		return nil
+	}
+	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		return errors.Errorf("notify publish read changed: %w", err)
+	}
 	return nil
 }

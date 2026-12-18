@@ -413,7 +413,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 							return (
 								<div key={virtual.key} data-index={virtual.index} ref={virtualizer.measureElement} className="absolute inset-x-0" style={{ transform: `translateY(${virtual.start}px)` }}>
 									{entry.kind === "heading" ? (
-										<p className="px-2 pt-2 pb-1 text-caption tracking-wide text-passive">{t(BUCKET_LABEL[entry.bucket])}</p>
+										<p className="px-2 pt-2 pb-1 text-caption text-muted-foreground">{t(BUCKET_LABEL[entry.bucket])}</p>
 									) : (
 										<BrowseRow
 											id={`artifact-browse-${virtual.index}`}

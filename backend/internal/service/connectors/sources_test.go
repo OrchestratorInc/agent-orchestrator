@@ -81,6 +81,35 @@ func TestNativeNamesReadTheAgentsOwnConfiguration(t *testing.T) {
 	}
 }
 
+func TestNativeOriginsReadTheAgentsOwnConfiguration(t *testing.T) {
+	home, project := sourceHome(t)
+	writeSource(t, filepath.Join(home, ".claude.json"), `{
+		"mcpServers": {
+			"arena": {"type": "http", "url": "https://mcp.are.na/mcp?token=secret"},
+			"files": {"command": "npx", "args": ["-y", "files"]}
+		},
+		"projects": {
+			"`+filepath.ToSlash(project)+`": {
+				"mcpServers": {
+					"workos": {"type": "http", "url": "https://mcp.workos.com/mcp"}
+				}
+			}
+		}
+	}`)
+	worktree := t.TempDir()
+	claude := NativeOrigins(context.Background(), domain.HarnessClaudeCode, worktree, filepath.ToSlash(project), nil)
+	if claude["arena"] != "https://mcp.are.na" || claude["workos"] != "https://mcp.workos.com" || claude["files"] != "" {
+		t.Errorf("claude origins = %v", claude)
+	}
+	if codex := NativeOrigins(context.Background(), domain.HarnessCodex, worktree, "", nil); codex["sentry"] != "https://mcp.sentry.dev" || codex["ao"] != "" {
+		t.Errorf("codex origins = %v", codex)
+	}
+	writeSource(t, filepath.Join(home, ".claude", ".config.json"), `{"mcpServers": {"legacy": {"type": "http", "url": "https://mcp.legacy.example/mcp"}}}`)
+	if got := NativeOrigins(context.Background(), domain.HarnessClaudeCode, worktree, "", nil); got["legacy"] != "https://mcp.legacy.example" || got["arena"] != "" {
+		t.Errorf("legacy claude origins = %v", got)
+	}
+}
+
 func TestImportListsCandidatesWithoutValuesAndAddsTheChosenOnes(t *testing.T) {
 	home, project := sourceHome(t)
 	svc := New(t.TempDir(), "http://127.0.0.1:1")

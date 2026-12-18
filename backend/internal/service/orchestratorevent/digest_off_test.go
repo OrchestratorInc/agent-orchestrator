@@ -213,9 +213,8 @@ func TestOrphanedHeldTellWaitsWhileTheUserWrites(t *testing.T) {
 	}
 }
 
-func TestOrphanedRoutineTellsKeepThePingCap(t *testing.T) {
+func TestOrphanedRoutineTellsAreAllSent(t *testing.T) {
 	r := newOutcomeRig(t)
-	r.editConfig(func(c *domain.ProjectConfig) { c.Tell.MaxPerHour = 1 })
 	for _, key := range []string{"one", "two"} {
 		if _, err := r.o.createDigestItem(r.ctx, heldDigestPrefix+key, "proj", "wk_"+key, "Brief "+key+".", "Result "+key+"."); err != nil {
 			t.Fatal(err)
@@ -223,10 +222,10 @@ func TestOrphanedRoutineTellsKeepThePingCap(t *testing.T) {
 	}
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
-	if len(r.notes) != 1 || r.notes[0].Body != "Result one." {
-		t.Fatalf("notes = %+v, want one tell with its result under the cap", r.notes)
+	if len(r.notes) != 2 {
+		t.Fatalf("notes = %+v, want both tells with their results", r.notes)
 	}
-	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Brief two." {
-		t.Fatalf("pending digest = %v, want the second as a line", got)
+	if got := r.pendingDigestTexts(); len(got) != 0 {
+		t.Fatalf("pending digest = %v, want nothing left as a line", got)
 	}
 }

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
@@ -36,14 +38,24 @@ func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspace
 	// The name is the text's digest, so an existing file already holds this
 	// exact text: a batch is rendered once to validate it and again to send it.
 	name := OverflowName(text)
-	if exists, err := s.Exists(ctx, id, name); err != nil {
+	exists, err := s.Exists(ctx, id, name)
+	if err != nil {
 		return "", err
-	} else if !exists {
+	}
+	if !exists || !workspaceFileExists(workspacePath, name) {
 		if err := s.Put(ctx, id, workspacePath, name, []byte(text)); err != nil {
 			return "", err
 		}
 	}
 	return overflowPointer(path.Join(WorkspaceDir, name), items, limit), nil
+}
+
+func workspaceFileExists(workspacePath, name string) bool {
+	if strings.TrimSpace(workspacePath) == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(workspacePath, filepath.FromSlash(WorkspaceDir), name))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // overflowPointer lists each item's first line, stopping before the limit with

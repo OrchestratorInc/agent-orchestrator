@@ -276,11 +276,10 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	refused := false
 	for _, pr := range conflictPRsFirst(prs, due) {
 		for _, n := range conflictsFirst(pr.nudges) {
-			prefix := ""
+			msg := n.msg
 			if n.urgent && due[n.key] && others(n.key) {
-				prefix = conflictFirst
+				msg = conflictFirst + "\n\n" + n.msg
 			}
-			msg := m.fitText(ctx, rec, prefix, n.msg, []string{n.msg})
 			outcome, err := m.sendOnce(parkedCtx, id, pr.url, n.key, n.sig, msg, n.maxAttempts, false, n.fb)
 			if err != nil {
 				m.forget(id, prs, sent, true, conflict)

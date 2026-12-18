@@ -167,7 +167,7 @@ func TestDoneSatisfiesAMatchingTimerEarly(t *testing.T) {
 	}
 }
 
-func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T) {
+func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinAnHour(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.setDoneReports(domain.DoneReportsLog)
 	finisher, busy := r.session(domain.KindWorker), r.session(domain.KindWorker)
@@ -182,7 +182,7 @@ func TestUnwatchedDoneRidesAlongAndReachesTheDigestWithinDoneMaxAge(t *testing.T
 	r.now = r.now.Add(30 * time.Minute)
 	r.settle(r.h)
 	if len(r.delivery.sent) != 0 || len(r.pendingDigestTexts()) != 0 {
-		t.Fatalf("woke or queued before doneMaxAge: %+v %v", r.delivery.sent, r.pendingDigestTexts())
+		t.Fatalf("woke or queued before an hour: %+v %v", r.delivery.sent, r.pendingDigestTexts())
 	}
 	r.now = r.now.Add(31 * time.Minute)
 	r.tick(r.h)
@@ -372,18 +372,16 @@ func TestWakeWithoutOutcomeStillSendsWhatTheOrchestratorWrote(t *testing.T) {
 }
 
 func TestTellGuardrails(t *testing.T) {
-	t.Run("ping cap", func(t *testing.T) {
+	t.Run("no hourly cap", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		for range domain.DefaultTellMaxPerHour {
-			r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "ping"})
+		for i := range 10 {
+			res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "ping"})
+			if res.Outcome != domain.WakeOutcomeTell || res.DowngradedBy != "" && res.DowngradedBy != string(domain.WakeDowngradeNone) {
+				t.Fatalf("tell %d in the same hour = %+v", i+1, res)
+			}
 		}
-		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "one more"})
-		if res.Outcome != domain.WakeOutcomeDigest || res.DowngradedBy != string(domain.WakeDowngradePingCap) || len(r.notes) != domain.DefaultTellMaxPerHour {
-			t.Fatalf("fourth tell = %+v, notes %d", res, len(r.notes))
-		}
-		r.now = r.now.Add(time.Hour + time.Minute)
-		if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "an hour later"}); res.Outcome != domain.WakeOutcomeTell {
-			t.Fatalf("tell after the hour = %+v", res)
+		if len(r.notes) != 10 {
+			t.Fatalf("notes = %d, want every tell sent", len(r.notes))
 		}
 	})
 	t.Run("quiet window", func(t *testing.T) {
@@ -444,7 +442,7 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 	})
 	t.Run("max items", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		queue(r, domain.DefaultDigestMaxItems-1)
+		queue(r, domain.DigestMaxItems-1)
 		r.tick(r.h)
 		if len(r.digests()) != 0 {
 			t.Fatal("delivered before max items")
@@ -459,7 +457,7 @@ func TestDigestDeliveryTriggers(t *testing.T) {
 	t.Run("max age", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		queue(r, 1)
-		r.now = r.now.Add(domain.DefaultDigestMaxAge - time.Minute)
+		r.now = r.now.Add(domain.DigestMaxAge - time.Minute)
 		r.tick(r.h)
 		if len(r.digests()) != 0 {
 			t.Fatal("delivered before max age")
@@ -778,19 +776,18 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 			t.Fatalf("digest = %v, want the tell left as its digest line", texts)
 		}
 	})
-	t.Run("cap reached by earlier releases", func(t *testing.T) {
+	t.Run("every held tell is released", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		r.editConfig(func(c *domain.ProjectConfig) { c.Tell.MaxPerHour = 1 })
 		r.userWrites()
 		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "First is ready.", Reason: "x"})
 		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Second is ready.", Reason: "x"})
 		r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
 		r.tick(r.h)
-		if len(r.notes) != 1 || r.notes[0].Title != "First is ready." {
-			t.Fatalf("notes = %+v, want only the first past the cap", r.notes)
+		if len(r.notes) != 2 || r.notes[0].Title != "First is ready." || r.notes[1].Title != "Second is ready." {
+			t.Fatalf("notes = %+v, want both tells sent", r.notes)
 		}
-		if texts := r.pendingDigestTexts(); len(texts) != 1 || texts[0] != "Second is ready." {
-			t.Fatalf("digest = %v, want the second left to the digest", texts)
+		if texts := r.pendingDigestTexts(); len(texts) != 0 {
+			t.Fatalf("digest = %v, want nothing left to the digest", texts)
 		}
 	})
 }

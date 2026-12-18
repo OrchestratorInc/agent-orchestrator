@@ -138,9 +138,8 @@ type ProjectConfig struct {
 	// Routines wake a V2 orchestrator on a schedule.
 	Routines []OrchestratorRoutine `json:"routines,omitempty"`
 
-	// Digest, Tell and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
+	// Digest and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
 	Digest    DigestConfig    `json:"digest,omitzero"`
-	Tell      TellConfig      `json:"tell,omitzero"`
 	Retention RetentionConfig `json:"retention,omitzero"`
 }
 

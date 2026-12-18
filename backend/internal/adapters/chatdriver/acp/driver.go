@@ -1763,6 +1763,25 @@ func isACPSessionMissing(err error) bool {
 	return strings.EqualFold(strings.TrimSpace(details), acpSessionNotFoundDetail)
 }
 
+// autoModeRefusal is why Claude Code refused session/set_mode "auto", or "" for any other error.
+func autoModeRefusal(err error) string {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return ""
+	}
+	data, _ := requestErr.Data.(map[string]any)
+	details, _ := data["details"].(string)
+	reason, refused := strings.CutPrefix(details, "Cannot set permission mode to auto: ")
+	switch {
+	case !refused || reason == "":
+		return ""
+	case reason == "auto mode disabled by settings":
+		return "Turned off in Claude's settings"
+	default:
+		return strings.ToUpper(reason[:1]) + reason[1:]
+	}
+}
+
 // agentAnsweredError marks a start the agent itself refused with a JSON-RPC
 // error, as opposed to a process that exited or never answered. Spawn
 // telemetry reads FailureCause; the error reads and unwraps like err.

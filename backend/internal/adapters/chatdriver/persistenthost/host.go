@@ -914,6 +914,7 @@ type host struct {
 	cond             *sync.Cond
 	client           net.Conn
 	clientGeneration uint64
+	detachedSince    time.Time
 	detached         [][]byte
 	detachedBytes    int
 	pendingRequests  map[string]*pendingRequest
@@ -1099,6 +1100,7 @@ func (h *host) detach(conn net.Conn) {
 	h.mu.Lock()
 	if h.client == conn {
 		h.client = nil
+		h.detachedSince = time.Now()
 		h.bufferPendingRequestsLocked()
 	}
 	h.mu.Unlock()
@@ -1110,19 +1112,32 @@ func (h *host) detach(conn net.Conn) {
 func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	detachedSince := time.Now()
+	h.mu.Lock()
+	if h.detachedSince.IsZero() {
+		h.detachedSince = time.Now()
+	}
+	h.mu.Unlock()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
+		h.mu.Lock()
+		attached := h.client != nil
+		if attached {
+			h.detachedSince = time.Now()
+		}
+		h.mu.Unlock()
+		if attached {
+			continue
+		}
 		d, err := readDescriptor(dataDir, sessionID)
 		lost := errors.Is(err, os.ErrNotExist) || err == nil && d.Token != h.token
 		h.mu.Lock()
 		if h.client != nil {
-			detachedSince = time.Now()
-		} else if lost || time.Since(detachedSince) >= detachedLimit {
+			h.detachedSince = time.Now()
+		} else if lost || time.Since(h.detachedSince) >= detachedLimit {
 			h.shutdownOnce.Do(func() { close(h.shutdown) })
 		}
 		h.mu.Unlock()
@@ -1152,6 +1167,7 @@ func (h *host) deliverProviderFrameLocked(frame []byte, retainedByACP bool) {
 		if _, writeErr := h.client.Write(frame); writeErr != nil {
 			_ = h.client.Close()
 			h.client = nil
+			h.detachedSince = time.Now()
 			h.bufferPendingRequestsLocked()
 			if _, pending := serverRequestID(frame); !pending && !retainedByACP {
 				h.bufferFrameLocked(frame)

@@ -61,6 +61,10 @@ func (d fixedSessionModeDefaults) DefaultSessionMode(context.Context) domain.Ses
 	return domain.SessionMode(d)
 }
 
+func (fixedSessionModeDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	return ""
+}
+
 // The load-bearing property of the split: exactly one controller starts. A chat
 // spawn must not touch the terminal runtime, and a TUI spawn must not touch the
 // chat launcher. Anything else means two writers on one conversation.

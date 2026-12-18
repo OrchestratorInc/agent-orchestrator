@@ -3,10 +3,12 @@ package chat
 import (
 	"cmp"
 	"context"
+	"os"
 	"sort"
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -22,6 +24,9 @@ type artifactStamp struct {
 func snapshotArtifacts(ctx context.Context, dir string) (map[string]artifactStamp, bool) {
 	if dir == "" {
 		return nil, false
+	}
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return map[string]artifactStamp{}, true
 	}
 	files, err := sessionartifacts.List(ctx, dir)
 	if err != nil {

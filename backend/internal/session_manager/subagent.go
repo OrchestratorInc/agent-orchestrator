@@ -516,7 +516,7 @@ func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecor
 }
 
 // clampToParent keeps a session started from another session no looser than it. Empty leaves the usual default.
-func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harness domain.AgentHarness, project domain.ProjectConfig) (domain.PermissionMode, error) {
+func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harness domain.AgentHarness, project domain.ProjectConfig, appPermissions domain.PermissionMode) (domain.PermissionMode, error) {
 	requested := cfg.AgentConfig.Permissions
 	parent, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
 	if err != nil || !found {
@@ -526,7 +526,9 @@ func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harn
 	if err != nil {
 		return "", err
 	}
-	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind}, project).Permissions
+	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind, AgentConfig: ports.AgentConfig{
+		Permissions: appPermissions,
+	}}, project).Permissions
 	mode, err := clampPermission(harness, requested, usual, m.childPermissionCeiling(settings.ApprovalMode, harness, project), nil)
 	if err != nil || mode == usual {
 		return requested, err
