@@ -97,7 +97,9 @@ export class Executor {
 		if (action === "devtools-open" || action === "devtools-close") {
 			throw new BridgeError("BROWSER_ACTION_UNSUPPORTED_IN_TARGET", "Open Chrome DevTools yourself in Chrome mode (Cmd/Ctrl+Option/Alt+I)");
 		}
-		const approval = await this.deps.consent.ensure(sessionId);
+		// A cancelled command stops waiting for consent at once, so the daemon's
+		// teardown never runs while it could still go on and open a tab.
+		const approval = await this.deps.consent.ensure(sessionId, signal);
 		const session = await this.deps.sessions.ensure(sessionId);
 		const context: Context = { sessionId, session, extras: this.extrasFor(sessionId), approval, policy: await this.policy(), signal };
 		throwIfAborted(signal);

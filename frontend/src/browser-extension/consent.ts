@@ -58,8 +58,28 @@ export class ConsentManager {
 		return isRecord(stored[APPROVALS_KEY]) ? (stored[APPROVALS_KEY] as Record<string, Approval>) : {};
 	}
 
-	/** Resolve once the session is allowed; ask the user if it is not. */
-	async ensure(sessionId: string): Promise<Approval> {
+	/**
+	 * Resolve once the session is allowed; ask the user if it is not. An
+	 * aborted signal stops this caller's wait with BROWSER_COMMAND_CANCELED,
+	 * so a cancelled command never goes on to act once the user answers; the
+	 * prompt stays open for the session's other commands.
+	 */
+	async ensure(sessionId: string, signal?: AbortSignal): Promise<Approval> {
+		if (!signal) return this.ask(sessionId);
+		if (signal.aborted) throw canceled();
+		let onAbort!: () => void;
+		const aborted = new Promise<never>((_, reject) => {
+			onAbort = () => reject(canceled());
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+		try {
+			return await Promise.race([this.ask(sessionId), aborted]);
+		} finally {
+			signal.removeEventListener("abort", onAbort);
+		}
+	}
+
+	private async ask(sessionId: string): Promise<Approval> {
 		const approvals = await this.approvals();
 		const approval = approvals[sessionId] ?? approvals[ALL_SESSIONS];
 		if (approval) return approval;
@@ -153,4 +173,8 @@ export class ConsentManager {
 		const stored = await this.chrome.storage.local.get(DENIALS_KEY);
 		return isRecord(stored[DENIALS_KEY]) ? (stored[DENIALS_KEY] as Record<string, number>) : {};
 	}
+}
+
+function canceled(): BridgeError {
+	return new BridgeError("BROWSER_COMMAND_CANCELED", "Browser command was canceled");
 }

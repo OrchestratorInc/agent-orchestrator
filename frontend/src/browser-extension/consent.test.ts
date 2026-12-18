@@ -133,3 +133,29 @@ describe("ConsentManager", () => {
 async function waitForPrompt(created: string[], count: number): Promise<void> {
 	await vi.waitFor(() => expect(created).toHaveLength(count));
 }
+
+describe("ConsentManager cancellation", () => {
+	it("stops a cancelled command's wait but keeps the prompt for the others", async () => {
+		const fake = fakeChrome();
+		const consent = new ConsentManager(fake.chrome);
+		consent.start();
+		const controller = new AbortController();
+		const cancelled = consent.ensure("s1", controller.signal);
+		const other = consent.ensure("s1");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		controller.abort();
+		await expect(cancelled).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+		expect(fake.created).toHaveLength(1);
+		await fake.send({ type: "ao-consent-decision", sessionId: "s1", allow: true, trusted: false });
+		await expect(other).resolves.toMatchObject({ trusted: false });
+	});
+
+	it("refuses at once when the command was already cancelled", async () => {
+		const fake = fakeChrome();
+		const consent = new ConsentManager(fake.chrome);
+		const controller = new AbortController();
+		controller.abort();
+		await expect(consent.ensure("s1", controller.signal)).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+		expect(fake.created).toHaveLength(0);
+	});
+});
