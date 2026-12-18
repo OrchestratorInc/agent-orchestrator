@@ -40,7 +40,7 @@ import { endpointStillAnswers, fetchAdvertisedEndpoints, rejectedEndpointNeedsRa
 import type { Endpoint } from "./endpoints";
 import { activeHost, loadHosts, sameHostConnections, setActiveHost, updateHostEndpoints, type Host } from "./hosts";
 import { createLaunchConnect } from "./launchConnect";
-import { endLearnRemote, knowsRemoteAddress, learnRemoteAddress, learnRemoteStartedAt, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
+import { knowsRemoteAddress, learnRemoteAddress, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
 import { loadAccount } from "./account";
 import { cancelAccountHostSync, syncAccountHosts } from "./accountHosts";
 import { RE_RACE_COOLDOWN_MS, recoveryDelayMs, shouldReRace } from "./reRace";
@@ -72,6 +72,7 @@ import { ALL_PROJECTS, NO_PROJECTS_KNOWN, STANDALONE_PROJECT, projectsForMachine
 import { MOBILE_EVENTS } from "./telemetry/events";
 import { mobileTelemetry, trackFeature } from "./telemetry/runtime";
 import { useConversationEventTransport } from "./chat/conversationEvents";
+import { onEndpointsChanged, pushesEndpointChanges } from "./endpointPush";
 import { commitHostSwitch, hostRouteMatches, promotableHostConfig } from "./hostRoute";
 import { emptyHostSnapshot, useOtherHosts, type HostSnapshot } from "./otherHosts";
 import { sameArchiveSummary, type ArchiveSummary } from "./archive/archiveSummary";
@@ -1204,26 +1205,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// this network's addresses. While connected, ask the machine every
 	// LEARN_REMOTE_EVERY_MS until the phone knows one that works from anywhere,
 	// so leaving the network keeps working without scanning again. A failed ask
-	// ends it until the code is scanned again: the request carries the password,
-	// so repeated refusals would count toward the machine's lockout.
+	// stops it: the request carries the password, so repeated refusals would
+	// count toward the machine's lockout, and off its network nothing answers.
+	// A machine whose event stream reports address changes is not asked on a
+	// timer: it is asked once each time it reports one.
 	useEffect(() => {
 		if (!config || !isConfigured(config) || !appActive) return;
 		let stopped = false;
 		let id: ReturnType<typeof setInterval> | undefined;
+		const started = Date.now();
 		const stop = () => {
 			stopped = true;
 			clearInterval(id);
 		};
-		const tick = async () => {
-			// Past the 2 minutes it only waits: scanning the machine's code starts
-			// them again, and may leave this connection as it is.
-			const since = learnRemoteStartedAt(machineIdentity(config));
-			if (stopped || Date.now() - since > LEARN_REMOTE_FOR_MS) return;
+		const ask = async (pushed: boolean) => {
+			if (stopped) return;
+			if (!pushed && pushesEndpointChanges(machineIdentity(config))) {
+				clearInterval(id);
+				return;
+			}
 			const host = await activeHost().catch(() => null);
 			if (stopped) return;
 			// The active machine can change before this config does; its
 			// addresses must not be saved into another machine.
-			if (!host || (config.hostId && host.id !== config.hostId) || knowsRemoteAddress(host.endpoints)) {
+			if (!host || (config.hostId && host.id !== config.hostId) || knowsRemoteAddress(host.endpoints) || (!pushed && Date.now() - started > LEARN_REMOTE_FOR_MS)) {
 				stop();
 				return;
 			}
@@ -1233,7 +1238,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				(endpoints) => updateHostEndpoints(host.id, endpoints),
 			).catch(() => null);
 			if (learned === null) {
-				endLearnRemote(machineIdentity(config), since);
+				stop();
 				return;
 			}
 			if (!learned || stopped) return;
@@ -1242,8 +1247,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			if (hosts) setPairedHosts((previous) => sameHostConnections(previous, hosts) ? previous : hosts);
 		};
 		// The first ask waits one interval: connecting just read the addresses.
-		id = setInterval(() => void tick(), LEARN_REMOTE_EVERY_MS);
-		return stop;
+		id = setInterval(() => void ask(false), LEARN_REMOTE_EVERY_MS);
+		const unsubscribe = onEndpointsChanged(machineIdentity(config), () => void ask(true));
+		return () => { stop(); unsubscribe(); };
 	}, [config, appActive]);
 
 	// fetchAll returns false when it hit an auth failure (missing/wrong password

@@ -591,3 +591,42 @@ func TestEventsStreamHeartbeatsWhileIdle(t *testing.T) {
 	}
 	t.Fatalf("idle stream sent no heartbeat frame in 4s (got %q); a buffering proxy has nothing to flush an event through", seen)
 }
+
+func TestEventsStreamSendsEndpointChanges(t *testing.T) {
+	live := &fakeEventSubscriber{}
+	changes := make(chan struct{}, 1)
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+		CDC: &fakeEventSource{live: live}, Events: live,
+		EndpointChanges: func() (<-chan struct{}, func()) { return changes, func() {} },
+	}, ControlDeps{})
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if got := resp.Header.Get("X-AO-Endpoint-Events"); got != "1" {
+		t.Fatalf("X-AO-Endpoint-Events = %q, want 1", got)
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	changes <- struct{}{}
+	var frame []string
+	for scanner.Scan() {
+		if scanner.Text() != "" {
+			frame = append(frame, scanner.Text())
+			continue
+		}
+		if got := strings.Join(frame, "\n"); got == "event: endpoints_changed\ndata: {}" {
+			return
+		}
+		frame = nil
+	}
+	t.Fatalf("missing endpoints_changed: %v", scanner.Err())
+}

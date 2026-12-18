@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pingServer } from "../lib/api";
 import { AppSymbol } from "../lib/AppSymbol";
 import { pickNormalLens } from "../lib/cameraLens";
-import { machineIdentity, saveConfig } from "../lib/config";
+import { saveConfig } from "../lib/config";
 import {
 	classifyConnectionFailure,
 	describeConnectionFailure,
@@ -22,7 +22,6 @@ import { completeOnboarding } from "../lib/onboardingNavigation";
 import { pairThisDevice, releaseThisDevice } from "../lib/deviceTokenRuntime";
 import { pairedNotice, pairFromCode, type MachineNameChoice, type PairedNotice } from "../lib/pairFlow";
 import { registerForPush } from "../lib/push";
-import { restartLearnRemote } from "../lib/learnRemoteAddress";
 import { isLegacyPairingCode, parsePairingCode } from "../lib/pairingCode";
 import { findHost, saveHost, setActiveHost, type Host } from "../lib/hosts";
 import { loadAccount } from "../lib/account";
@@ -301,7 +300,6 @@ export default function PairScreen() {
 		// The rest of the app still runs off ServerConfig, so the winning
 		// endpoint is written there as well as into the host list.
 		await saveConfig(result.config);
-		restartLearnRemote(machineIdentity(result.config));
 		void loadAccount().then(async (account) => {
 			if (account) {
 				await unignoreAccountHost(account.id, result.host.id);

@@ -811,6 +811,23 @@ describe("mobile Chat API boundaries", () => {
 		expect(eventLoopGotATurn).toBe(true);
 	});
 
+	it("reports address changes from the stream even when nothing is subscribed", async () => {
+		vi.mocked(expoFetch).mockResolvedValue(new Response(
+			`event: endpoints_changed\ndata: {}\n\n${replayFrames(1)}`,
+			{ headers: { "X-AO-Endpoint-Events": "1" } },
+		) as unknown as Awaited<ReturnType<typeof expoFetch>>);
+		const sent: boolean[] = [];
+		let changes = 0;
+		const cursor = await chatApi.streamGlobalConversationEvents(cfg, 0, new AbortController().signal, () => {}, undefined, {
+			wantsPayload: () => false,
+			onEndpointEvents: (pushed) => sent.push(pushed),
+			onEndpointsChanged: () => { changes++; },
+		});
+		expect(sent).toEqual([true]);
+		expect(changes).toBe(1);
+		expect(cursor).toBe(1);
+	});
+
 	it("advances the cursor without parsing payloads when nothing is subscribed", async () => {
 		vi.mocked(expoFetch).mockResolvedValue(new Response(
 			replayFrames(3),

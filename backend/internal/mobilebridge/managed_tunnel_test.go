@@ -3,6 +3,7 @@ package mobilebridge
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -193,5 +194,30 @@ func TestManagedTunnelStartDropsAnEarlierNudge(t *testing.T) {
 	m.Nudge()
 	if len(old) != 0 || len(m.nudge) != 1 {
 		t.Fatalf("the old run's channel holds %d, the new run's %d", len(old), len(m.nudge))
+	}
+}
+
+// A phone waiting for the tunnel is woken when it becomes advertisable and
+// when it goes, not on every connector line before then.
+func TestManagedTunnelReportsEndpointChanges(t *testing.T) {
+	var changes atomic.Int32
+	m := NewManagedTunnel(ManagedTunnelDeps{
+		OnEndpointChange: func() { changes.Add(1) },
+		Run: func(ctx context.Context, _ int, rt *TunnelRuntime) {
+			rt.Started()
+			rt.Line(`INF |  https://abc.trycloudflare.com  |`)
+			rt.Line(`INF Registered tunnel connection connIndex=0`)
+			rt.Settled()
+			<-ctx.Done()
+		},
+	})
+	m.Start(3011)
+	settleFor(t, func() bool { return m.Endpoint() != nil })
+	if got := changes.Load(); got != 1 {
+		t.Fatalf("changes after the tunnel settled = %d, want 1", got)
+	}
+	m.Stop()
+	if got := changes.Load(); got != 2 {
+		t.Fatalf("changes after Stop = %d, want 2", got)
 	}
 }
