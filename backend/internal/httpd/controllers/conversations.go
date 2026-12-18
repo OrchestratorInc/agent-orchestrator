@@ -1129,10 +1129,8 @@ func capActivityOutput(detail map[string]any, limit int) {
 	detail["outputBytes"] = len(output)
 }
 
-// trimSettledToolActivity cuts each long text of a finished command to its head,
-// and its summary only when that copies the command: a prose summary is the row's title.
-// Running rows still change, and MCP tool rows stay whole because their collapsed
-// row reads its state from the structured result.
+// trimSettledToolActivity cuts a finished command's copies of itself and its long
+// inputs. The command, output and prose summary stay whole: a collapsed row reads them.
 func trimSettledToolActivity(activity *ConversationActivityResponse, limit int) {
 	if activity.ActivityKind != string(domain.ActivityKindCommand) {
 		return
@@ -1147,7 +1145,11 @@ func trimSettledToolActivity(activity *ConversationActivityResponse, limit int) 
 		cut = true
 	}
 	for key, value := range activity.Detail {
-		activity.Detail[key] = trimLongStrings(value, limit, &cut)
+		switch key {
+		case "command", "rawCommand", "output":
+		default:
+			activity.Detail[key] = trimLongStrings(value, limit, &cut)
+		}
 	}
 	if summaryCopiesCommand {
 		activity.Summary = trimLongString(activity.Summary, limit, &cut)

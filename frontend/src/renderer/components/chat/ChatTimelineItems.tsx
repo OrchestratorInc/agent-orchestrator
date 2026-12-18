@@ -3289,8 +3289,8 @@ function summaryCommand(activity: ConversationActivity): string | undefined {
 }
 
 /**
- * A row as its opened body shows it. A page cuts the long texts of a finished
- * command to their head (detailTruncated); only a row someone opens reads the rest.
+ * A row as its opened body shows it. A page cuts a finished command's long inputs
+ * to their head (detailTruncated); only a row someone opens reads the rest.
  * A failed read keeps the cut row and says so, with a retry.
  */
 function useWholeActivity(row: ConversationActivity): { activity: ConversationActivity; failed: boolean; retry: () => void } {

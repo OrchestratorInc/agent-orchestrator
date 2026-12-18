@@ -32985,7 +32985,7 @@ export interface operations {
                 afterSequence?: null | number;
                 /** @description Keep at most this many bytes of each command output: its head and tail. A cut output carries outputBytes, the full size. Omit for whole outputs. */
                 outputLimit?: null | number;
-                /** @description Keep at most this many bytes of each text in a finished command, its summary and output included. A cut row carries detailTruncated; read it again with a page that holds only that row and no detailLimit, and no outputLimit too for its whole output. Omit for whole rows. */
+                /** @description Keep at most this many bytes of each long text a finished command carries beside its command and output: its inputs, and a summary that copies the command. A repeated rawCommand is left out. A cut row carries detailTruncated; read it again with a page that holds only that row and no detailLimit, and no outputLimit too for its whole output. Omit for whole rows. */
                 detailLimit?: null | number;
                 /** @description With afterSequence: the client already holds every row after afterSequence up to this sequence, settled. When settledDigest matches the daemon's copies of those rows, they are left out and the response echoes settledThrough. */
                 settledThrough?: null | number;

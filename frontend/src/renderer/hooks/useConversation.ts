@@ -462,7 +462,7 @@ const REMOTE_LIVE_PAGE_SIZE = 30;
 const REMOTE_OLDER_PAGE_SIZE = 100;
 // Each tool output in a page is cut to its head and tail; fetchActivity reads a whole one.
 export const OUTPUT_LIMIT = 512;
-// Other long texts of a finished tool call are cut to their head; an opened row reads them whole.
+// A finished command's long inputs and copies of itself are cut to their head; an opened row reads them whole.
 const DETAIL_LIMIT = 256;
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
 const MAX_FULL_CONVERSATIONS = 2;
