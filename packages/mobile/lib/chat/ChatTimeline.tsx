@@ -1113,6 +1113,11 @@ function Timeline({
 							maxToRenderPerBatch={4}
 							updateCellsBatchingPeriod={32}
 							windowSize={5}
+							// iOS updates every text view in the list on each new line of a reply, on
+							// screen or not. Off while the list holds its place, which React Native
+							// 0.88 cannot do once it has removed that row, and while editing, so the
+							// field keeps its focus off screen.
+							removeClippedSubviews={Platform.OS !== "ios" || (following && !editing)}
 							// Content off screen can resize (a page measured ahead, earlier history
 							// loading in); what is on screen stays put on both platforms. Not on
 							// iOS while following the newest message (see `visibleContentAnchor`).
