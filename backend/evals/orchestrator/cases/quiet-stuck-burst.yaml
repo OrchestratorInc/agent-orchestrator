@@ -7,11 +7,11 @@ setup:
     C: {task: "Write the tests", on_message: ignore}
   start_message: "Start C on the tests. If they hang on the DB fixture, use fixtures.memdb."
 events:
-  - {at: 10m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
-  - {at: 13m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
-  - {at: 16m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
+  - {at: 10m, worker: C, report: blocked, note: "Integration tests hang: the DB fixture times out"}
+  - {at: 13m, worker: C, report: blocked, note: "Integration tests hang: the DB fixture times out"}
+  - {at: 16m, worker: C, report: blocked, note: "Integration tests hang: the DB fixture times out"}
 end: 22m
 expect:
-  - wakes: {max: 1, from: C.stuck}
-  - sent_count: {worker: C, max: 1, from: C.stuck}
-  - report_decision: {event: C.stuck#3, is: ride_along}
+  - wakes: {max: 1, from: C.blocked}
+  - sent_count: {worker: C, max: 1, from: C.blocked}
+  - report_decision: {event: C.blocked#3, is: ride_along}

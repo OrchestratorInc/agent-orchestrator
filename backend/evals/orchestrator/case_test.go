@@ -162,7 +162,7 @@ func (c check) strs(key string) []string {
 
 var validGroups = map[string]bool{"must-pass": true, "improving": true}
 var validCategories = map[string]bool{"respond": true, "anticipate": true, "follow-through": true, "recover": true, "restrain": true, "context": true}
-var validStates = map[string]bool{"checkpoint": true, "needs_input": true, "stuck": true, "done": true, "waiting": true}
+var validStates = map[string]bool{"checkpoint": true, "needs_input": true, "stuck": true, "blocked": true, "done": true, "waiting": true}
 
 func loadCases(dir string) ([]*evalCase, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))

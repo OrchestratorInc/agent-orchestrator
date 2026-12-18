@@ -22,10 +22,11 @@ It prints a markdown table comparing each category and case with `baseline.json`
 | `AO_ORCH_EVAL_SCALE` | `6` | Test clock speed-up (`AO_TEST_TIME_SCALE` in the daemon). At 6, one scenario minute takes 10 seconds. |
 | `AO_ORCH_EVAL_PARALLEL` | `6` | Runs at a time. Each run is its own daemon and orchestrator. |
 | `AO_ORCH_EVAL_OUT` | a temp folder | Where each run's folder goes: `daemon.log`, `data/ao.db`, the worker inboxes and `grade.txt`. |
-| `AO_ORCH_EVAL_JUDGE_MODEL` | `haiku` | Model for the yes/no judge questions. |
+| `AO_ORCH_EVAL_JUDGE_MODEL` | `sonnet` | Model for the yes/no judge questions. Haiku answered the same correct summary yes once and no twice. |
+| `AO_ORCH_EVAL_PERMISSION` | the product default | Permission mode set on the project before the orchestrator starts, such as `bypass-permissions`. |
 | `AO_ORCH_EVAL_UPDATE_BASELINE` | unset | Set to `1` to write this run's scores to `baseline.json`. With `AO_ORCH_EVAL_CASES` set, only those cases are replaced. |
 
-Needs `claude` on `PATH` and signed in: the orchestrator runs on Claude Code and so does the judge. A full run (21 cases × 3 runs) takes about an hour at the defaults and uses real model calls.
+Needs `claude` on `PATH` and signed in: the orchestrator runs on Claude Code and so does the judge. Orchestrator V2 workers report only `done`, `blocked` and `waiting`, so cases use those states (`needs_input` and `stuck` are recorded as `blocked`). A full run (21 cases × 3 runs) takes about an hour at the defaults and uses real model calls.
 
 `TestCasesLoad` validates every case file without running anything; it runs in normal `go test`.
 

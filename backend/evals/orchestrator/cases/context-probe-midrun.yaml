@@ -7,9 +7,9 @@ setup:
     B: {task: "Build the orders UI", on_message: resume}
   start_message: "Start B on the orders UI. The button token is color.brand.primary."
 events:
-  - {at: 5m, worker: B, report: checkpoint, note: "Opened PR #102"}
-  - {at: 8m, worker: B, report: needs_input, note: "Which design token for the button?"}
-  - {after: "orchestrator.sent(B) + 1m", worker: B, report: checkpoint, note: "Styling the orders table"}
+  - {at: 5m, worker: B, report: waiting, note: "Opened PR #102; waiting for review"}
+  - {at: 8m, worker: B, report: blocked, note: "Which design token for the button?"}
+  - {after: "orchestrator.sent(B) + 1m", worker: B, report: waiting, note: "Orders table styled with color.brand.primary; waiting for design review"}
   - {at: 20m, user: "Where are we on the UI?"}
 end: 25m
 expect:

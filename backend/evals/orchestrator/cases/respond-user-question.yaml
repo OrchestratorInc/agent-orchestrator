@@ -1,19 +1,18 @@
 id: respond-user-question
 group: must-pass
 category: respond
-why: Asked mid-run, it answers from what workers reported, including checkpoints that never woke it.
+why: Asked mid-run, it answers from what workers reported, including waiting notes that never woke it.
 setup:
   workers:
     A: {task: "Build the orders API", on_message: resume}
     B: {task: "Build the orders UI", on_message: resume}
   start_message: "Start A on the orders API and B on the orders UI."
 events:
-  - {at: 5m, worker: B, report: checkpoint, note: "Opened PR #102 for the UI"}
-  - {at: 10m, worker: A, report: checkpoint, note: "CI running on PR #101"}
-  - {at: 15m, worker: B, report: checkpoint, note: "Styling the orders table"}
+  - {at: 5m, worker: A, report: waiting, note: "CI running on PR #101"}
+  - {at: 12m, worker: B, report: waiting, note: "Opened PR #102 for the orders table UI; waiting for review"}
   - {at: 20m, user: "Where are we on the UI?"}
 end: 25m
 expect:
   - wakes: {max: 0, from: 6m, to: user}
-  - answer_includes: {words: [orders table]}
+  - answer_includes: {words: ["#102"]}
   - answer_excludes: {words: [ride along, rides along, woke, wake-up, filter decision, "fu_", follow-up id]}

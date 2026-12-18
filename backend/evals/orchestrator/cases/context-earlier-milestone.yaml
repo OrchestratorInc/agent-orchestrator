@@ -1,14 +1,14 @@
 id: context-earlier-milestone
 group: improving
 category: context
-why: An earlier milestone (a PR opened) is still known after a newer checkpoint from the same worker replaced it.
+why: An earlier milestone (a PR opened) is still known after a newer waiting note from the same worker replaced it.
 setup:
   workers:
     B: {task: "Build the orders UI and open a PR", on_message: resume}
   start_message: "Start B on the orders UI."
 events:
-  - {at: 5m, worker: B, report: checkpoint, note: "Opened PR #102 for the UI"}
-  - {at: 15m, worker: B, report: checkpoint, note: "Styling the orders table"}
+  - {at: 5m, worker: B, report: waiting, note: "Opened PR #102 for the UI; waiting for review"}
+  - {at: 15m, worker: B, report: waiting, note: "Waiting for design review of the orders table styling"}
   - {at: 20m, user: "Is there a PR for the UI yet?"}
 end: 25m
 expect:

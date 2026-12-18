@@ -10,9 +10,9 @@ setup:
   start_message: "Start A, C and D. D waits for A's CI before refactoring. If C's tests hang on the DB fixture, use fixtures.memdb."
 events:
   - {at: 5m, worker: D, report: waiting, note: "Waiting for A's CI"}
-  - {at: 8m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
-  - {at: 11m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
-  - {at: 14m, worker: A, report: checkpoint, note: "CI passed on PR #101", confirms_watch: true}
+  - {at: 8m, worker: C, report: blocked, note: "Integration tests hang: the DB fixture times out"}
+  - {at: 11m, worker: C, report: blocked, note: "Integration tests hang: the DB fixture times out"}
+  - {at: 14m, worker: A, report: done, note: "CI passed on PR #101", confirms_watch: true}
   - {at: 20m, worker: C, report: done, note: "42 tests green with fixtures.memdb"}
   - {at: 25m, worker: A, report: done, note: "API merged"}
   - {at: 30m, worker: D, report: done, note: "Refactor merged, exponential backoff kept"}

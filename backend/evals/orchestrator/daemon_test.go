@@ -230,6 +230,11 @@ func (d *daemon) setupProject(ctx context.Context, cfg map[string]string) (strin
 	if _, err := d.call(ctx, "PATCH", "/settings/orchestrator-mode", map[string]string{"mode": "v2"}, nil); err != nil {
 		return "", err
 	}
+	if mode := os.Getenv("AO_ORCH_EVAL_PERMISSION"); mode != "" {
+		if _, err := d.ao(ctx, nil, "project", "set-config", "demo", "--permission", mode); err != nil {
+			return "", err
+		}
+	}
 	if doneReports := cfg["doneReports"]; doneReports != "" {
 		if _, err := d.ao(ctx, nil, "project", "set-config", "demo", "--done-reports", doneReports); err != nil {
 			return "", err

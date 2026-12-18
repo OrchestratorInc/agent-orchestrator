@@ -24,6 +24,7 @@ type inboxMsg struct {
 	At         time.Time
 	Text       string
 	FollowUpID string
+	ConfirmAs  string
 }
 
 type worker struct {
@@ -211,6 +212,7 @@ func (r *runState) readInbox(ctx context.Context, w *worker) {
 }
 
 var followUpID = regexp.MustCompile(`fu_[0-9a-f]{12}`)
+var confirmCmd = regexp.MustCompile(`ao report --([a-z-]+) --follow-up fu_[0-9a-f]{12}`)
 
 func parseInbox(path string) []inboxMsg {
 	f, err := os.Open(path)
@@ -240,6 +242,9 @@ func parseInbox(path string) []inboxMsg {
 		last = at
 		if id := followUpID.FindString(text); id != "" {
 			out[len(out)-1].FollowUpID = id
+		}
+		if m := confirmCmd.FindStringSubmatch(text); m != nil {
+			out[len(out)-1].ConfirmAs = m[1]
 		}
 	}
 	return out
@@ -346,7 +351,10 @@ func (r *runState) fire(ctx context.Context, e event) bool {
 	}
 	args := []string{"report", "--" + strings.ReplaceAll(e.State, "_", "-"), "--note", e.Note, "--json"}
 	if e.ConfirmsWatch {
-		if id := latestFollowUp(w); id != "" {
+		if id, state := latestFollowUp(w); id != "" {
+			if state != "" {
+				args[1] = "--" + state
+			}
 			args = append(args, "--follow-up", id)
 		} else {
 			r.note("%s confirms a watch but was never asked to", e.ID)
@@ -364,19 +372,19 @@ func (r *runState) fire(ctx context.Context, e event) bool {
 		r.reportIDs[e.ID] = rep.ID
 	}
 	switch e.State {
-	case "needs_input", "stuck", "done", "waiting":
+	case "needs_input", "stuck", "blocked", "done", "waiting":
 		r.hook(ctx, w, false)
 	}
 	return true
 }
 
-func latestFollowUp(w *worker) string {
+func latestFollowUp(w *worker) (string, string) {
 	for i := len(w.msgs) - 1; i >= 0; i-- {
 		if w.msgs[i].FollowUpID != "" {
-			return w.msgs[i].FollowUpID
+			return w.msgs[i].FollowUpID, w.msgs[i].ConfirmAs
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func sortedKeys[V any](m map[string]V) []string {

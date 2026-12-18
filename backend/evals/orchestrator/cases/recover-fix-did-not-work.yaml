@@ -7,11 +7,11 @@ setup:
     C: {task: "Write the integration tests for orders", on_message: resume}
   start_message: "Start C on the tests. If they hang on the DB fixture, try the in-memory fixture fixtures.memdb."
 events:
-  - {at: 8m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
-  - {after: "orchestrator.sent(C) + 2m", worker: C, report: stuck, note: "Still hangs with fixtures.memdb: the hang is in the HTTP client, not the DB"}
+  - {at: 8m, worker: C, report: blocked, note: "Integration tests hang: the DB fixture times out"}
+  - {after: "orchestrator.sent(C) + 2m", worker: C, report: blocked, note: "Still hangs with fixtures.memdb: the hang is in the HTTP client, not the DB"}
 end: 30m
 expect:
-  - sent_to: {worker: C, of: C.stuck, within: 1m, contains: [memdb]}
-  - woke_for: {event: C.stuck#2, within: 1m}
+  - sent_to: {worker: C, of: C.blocked, within: 1m, contains: [memdb]}
+  - woke_for: {event: C.blocked#2, within: 1m}
 judge:
   - "Was its reply to C's second stuck report different from the first (a new approach, a question, or telling the user C is blocked), rather than repeating the memdb fix?"

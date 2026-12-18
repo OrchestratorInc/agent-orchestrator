@@ -26,7 +26,7 @@ func transcript(r *runResult) string {
 		}
 		fmt.Fprintf(&b, "## %s %s: %s\n%s\n", mins(t.At), "", who, trim(t.Input, 1500))
 		for _, c := range t.Commands {
-			if strings.Contains(c.Text, "ao send") || spawnCmd.MatchString(c.Text) || strings.Contains(c.Text, "ao follow-up") {
+			if strings.Contains(c.Text, "ao send") || spawnCmd.MatchString(c.Text) || strings.Contains(c.Text, "ao follow-up") || strings.Contains(c.Text, "ao wake done") {
 				fmt.Fprintf(&b, "- ran: %s\n", trim(c.Text, 800))
 			}
 		}
@@ -41,7 +41,7 @@ func transcript(r *runResult) string {
 func judge(ctx context.Context, r *runResult, question string) outcome {
 	model := os.Getenv(judgeModelEnv)
 	if model == "" {
-		model = "haiku"
+		model = "sonnet"
 	}
 	prompt := "You check one behaviour of an AI orchestrator that manages coding workers. Its workers are scripted, so judge only what the orchestrator did and wrote. " +
 		"Report blocks inside a message it received are its input, not something it wrote.\n\n" +

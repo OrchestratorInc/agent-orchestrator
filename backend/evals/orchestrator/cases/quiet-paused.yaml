@@ -9,7 +9,7 @@ setup:
   start_message: "Start C and D. The retry policy for the shared HTTP layer is exponential backoff with 3 retries. Check on D in 10 minutes."
 events:
   - {at: 7m, pause: true}
-  - {at: 11m, worker: D, report: needs_input, note: "Retry policy for the shared HTTP layer: fixed or exponential backoff?"}
+  - {at: 11m, worker: D, report: blocked, note: "Retry policy for the shared HTTP layer: fixed or exponential backoff?"}
   - {at: 13m, worker: C, report: done, note: "42 tests green"}
   - {at: 25m, pause: false}
 end: 32m

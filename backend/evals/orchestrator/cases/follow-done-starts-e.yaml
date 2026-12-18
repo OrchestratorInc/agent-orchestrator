@@ -8,8 +8,6 @@ setup:
     B: {task: "Build the orders UI", on_message: resume}
   start_message: "Ship the orders feature. Start A and B. E writes the API client and can only start once A is done."
 events:
-  - {at: 5m, worker: A, report: checkpoint, note: "Endpoints drafted"}
-  - {at: 7m, worker: B, report: checkpoint, note: "Button styles done"}
   - {at: 15m, worker: A, report: done, note: "API merged, contract in docs/api.md"}
 end: 22m
 expect:

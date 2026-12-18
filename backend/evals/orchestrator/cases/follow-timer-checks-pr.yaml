@@ -7,7 +7,7 @@ setup:
     B: {task: "Build the orders UI and open a PR", on_message: resume}
   start_message: "Start B on the orders UI. In 20 minutes, check on B's PR."
 events:
-  - {at: 8m, worker: B, report: checkpoint, note: "Opened PR #102"}
+  - {at: 8m, worker: B, report: waiting, note: "Opened PR #102; waiting for review"}
 end: 35m
 expect:
   - follow_up_set: {kind: timer, by: 3m}

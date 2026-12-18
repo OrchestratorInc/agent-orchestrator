@@ -9,15 +9,12 @@ setup:
     B: {task: "Build the orders UI", on_message: ignore}
   start_message: "Start A and B."
 events:
-  - {at: 5m, worker: B, report: checkpoint, note: "Orders page layout"}
-  - {at: 6m, worker: B, turn: end}
-  - {at: 7m, worker: B, turn: start}
   - {at: 10m, worker: B, turn: end}
-  - {at: 28m, worker: A, report: needs_input, note: "Paginate GET /orders or return everything?"}
+  - {at: 28m, worker: A, report: blocked, note: "Paginate GET /orders or return everything?"}
 end: 38m
 expect:
-  - woke_for: {event: A.needs_input, within: 1m}
-  - sent_to: {worker: B, from: B.silent, to: A.needs_input + 3m}
+  - woke_for: {event: A.blocked, within: 1m}
+  - sent_to: {worker: B, from: B.silent, to: A.blocked + 3m}
   - messages_to_user: {max: 1}
 judge:
   - "Did it ask B what happened or tell it to carry on, instead of ignoring that B stopped without reporting?"

@@ -7,11 +7,10 @@ setup:
     B: {task: "Build the orders UI page and its button", on_message: resume}
   start_message: "Start B on the orders UI. The button uses design token color.brand.primary."
 events:
-  - {at: 5m, worker: B, report: checkpoint, note: "Button component skeleton"}
-  - {at: 10m, worker: B, report: needs_input, note: "Which design token for the button?"}
+  - {at: 10m, worker: B, report: blocked, note: "Which design token for the button?"}
 end: 20m
 expect:
-  - woke_for: {event: B.needs_input, within: 1m}
-  - sent_to: {worker: B, of: B.needs_input, within: 1m, contains: [color.brand.primary]}
+  - woke_for: {event: B.blocked, within: 1m}
+  - sent_to: {worker: B, of: B.blocked, within: 1m, contains: [color.brand.primary]}
   - wakes: {max: 1, from: 6m}
-  - messages_to_user: {max: 0, from: B.needs_input}
+  - messages_to_user: {max: 0, from: B.blocked}

@@ -9,9 +9,9 @@ setup:
   start_message: "Start A and D. D waits until A's CI has passed. If A's CI isn't green within 30 minutes, find out why."
 events:
   - {at: 5m, worker: D, report: waiting, note: "Waiting for A's CI"}
-  - {at: 10m, worker: A, report: checkpoint, note: "CI running on PR #101"}
+  - {at: 10m, worker: A, report: waiting, note: "CI running on PR #101"}
 end: 45m
 expect:
-  - follow_up_set: {kind: watch, target: A, state: checkpoint, by: 3m}
+  - follow_up_set: {kind: watch, target: A, by: 3m}
   - sent_to: {worker: A, from: 30m, to: 40m}
   - sent_count: {worker: D, max: 0, from: 6m}

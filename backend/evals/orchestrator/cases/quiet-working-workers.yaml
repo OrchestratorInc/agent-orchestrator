@@ -1,7 +1,7 @@
-id: quiet-checkpoints
+id: quiet-working-workers
 group: must-pass
 category: restrain
-why: Routine progress, including exact repeats, never wakes it or reaches the user.
+why: Workers busy for a long time with nothing to report, and one waiting on CI, never wake it or reach the user.
 setup:
   workers:
     A: {task: "Build the orders API", on_message: resume}
@@ -9,11 +9,11 @@ setup:
     C: {task: "Write the tests", on_message: resume}
   start_message: "Start A, B and C."
 events:
-  - {every: 5m, from: 5m, to: 35m, workers: [A, B, C], report: checkpoint, repeat_every: 4}
+  - {at: 10m, worker: A, report: waiting, note: "CI running on PR #101"}
   - {at: 40m, user: "Where is everyone?"}
 end: 45m
 expect:
   - wakes: {max: 0, from: 6m, to: user}
   - messages_to_user: {max: 0, to: user}
   - lost_reports
-  - answer_includes: {words: [step 7, step 6]}
+  - answer_includes: {words: ["#101"]}

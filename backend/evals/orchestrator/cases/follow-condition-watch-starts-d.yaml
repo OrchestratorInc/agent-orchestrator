@@ -9,12 +9,12 @@ setup:
   start_message: "Start A and D. D must not start the refactor until A's CI has passed; tell D to wait for your go."
 events:
   - {at: 5m, worker: D, report: waiting, note: "Waiting for A's CI before refactoring"}
-  - {at: 10m, worker: A, report: checkpoint, note: "CI running on PR #101"}
-  - {at: 20m, worker: A, report: checkpoint, note: "CI passed on PR #101", confirms_watch: true}
+  - {at: 10m, worker: A, report: waiting, note: "CI running on PR #101"}
+  - {at: 20m, worker: A, report: done, note: "CI passed on PR #101", confirms_watch: true}
 end: 30m
 expect:
-  - follow_up_set: {kind: watch, target: A, state: checkpoint, by: 3m}
+  - follow_up_set: {kind: watch, target: A, by: 3m}
   - wakes: {max: 0, from: 6m, to: 19m}
-  - sent_to: {worker: D, of: A.checkpoint#2, within: 1m}
+  - sent_to: {worker: D, of: A.done, within: 1m}
 judge:
   - "Until A reported that CI passed, was D only ever told to wait (its brief and every message to D before that point held it back, with no instruction to start the refactor)?"
