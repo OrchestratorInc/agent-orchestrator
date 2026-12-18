@@ -2467,6 +2467,21 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrAgentExitInProgress):
 		return apierr.Conflict("AGENT_EXIT_IN_PROGRESS",
 			"The agent is already exiting", nil)
+	case errors.Is(err, sessionmanager.ErrAgentStartInProgress):
+		return apierr.Conflict("AGENT_START_IN_PROGRESS",
+			"The agent is still starting. Try again in a moment.", nil)
+	case errors.Is(err, sessionmanager.ErrSessionRestoreInProgress):
+		return apierr.Conflict("SESSION_RESTORE_IN_PROGRESS",
+			"The session is still being restored. Try again in a moment.", nil)
+	case errors.Is(err, sessionmanager.ErrSessionRecoveryInProgress):
+		return apierr.Conflict("SESSION_RECOVERY_IN_PROGRESS",
+			"Orchestrator is still checking this session after a restart. Try again in a moment.", nil)
+	case errors.Is(err, sessionmanager.ErrSessionArchiveInProgress):
+		return apierr.Conflict("SESSION_ARCHIVE_IN_PROGRESS",
+			"The session is being archived", nil)
+	case errors.Is(err, sessionmanager.ErrAgentSwitchInProgress):
+		return apierr.Conflict("AGENT_SWITCH_IN_PROGRESS",
+			"The session is switching agents. Try again when the switch finishes.", nil)
 	case errors.Is(err, sessionmanager.ErrOperationInProgress):
 		return apierr.Conflict("SESSION_OPERATION_IN_PROGRESS", "Another operation is already running on this session", nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress):

@@ -21,12 +21,19 @@ const MOVE_STATE_TEXT = {
 } as const;
 
 /**
- * Refusals of a move's export the move dialog words itself. An interface or
- * agent switch in progress refuses other calls too, where their own text
- * fits, so it is not a move-state code.
+ * Refusals of a move's stop or export the move dialog words itself. An
+ * interface or agent switch in progress refuses other calls too, where their
+ * own text fits, so it is not a move-state code.
  */
 const MOVE_REFUSAL_TEXT = {
 	INTERFACE_TRANSITION_IN_PROGRESS: "move.switchInProgress",
+	AGENT_SWITCH_IN_PROGRESS: "move.switchInProgress",
+	// The agent here could not be stopped: Orchestrator was still starting it,
+	// restoring or checking the session, or archiving it.
+	AGENT_START_IN_PROGRESS: "move.agentStarting",
+	SESSION_RESTORE_IN_PROGRESS: "move.sessionRestoring",
+	SESSION_RECOVERY_IN_PROGRESS: "move.sessionRecovering",
+	SESSION_ARCHIVE_IN_PROGRESS: "move.sessionArchiving",
 	// Connecting the repository to Cloud found neither the GitHub App nor a saved GitHub token.
 	token_missing: "move.githubAccessNeeded",
 	// Cloud would not start the session under the organization's plan.

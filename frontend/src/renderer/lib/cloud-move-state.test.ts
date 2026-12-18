@@ -46,4 +46,12 @@ describe("withMoveStateText", () => {
 		expect(moveErrorText("MOVE_TURNS_QUEUED")).toBe(moveStateText("MOVE_TURNS_QUEUED"));
 		expect(moveErrorText("STEER_IN_PROGRESS")).toBeUndefined();
 	});
+
+	it("says why the agent here could not be stopped, by what holds the session", () => {
+		expect(moveErrorText("AGENT_START_IN_PROGRESS")).toBe("The agent here is still starting, so it could not be stopped. Try again in a moment.");
+		expect(moveErrorText("SESSION_RESTORE_IN_PROGRESS")).toBe("This session is still being restored, so its agent could not be stopped. Try again in a moment.");
+		expect(moveErrorText("SESSION_RECOVERY_IN_PROGRESS")).toBe("Orchestrator is still checking this session after a restart, so its agent could not be stopped. Try again in a moment.");
+		expect(moveErrorText("SESSION_ARCHIVE_IN_PROGRESS")).toBe("This session is being archived, so it cannot move.");
+		expect(moveErrorText("AGENT_SWITCH_IN_PROGRESS")).toBe(moveErrorText("INTERFACE_TRANSITION_IN_PROGRESS"));
+	});
 });

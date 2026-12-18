@@ -2876,6 +2876,82 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 	}
 }
 
+// Moving a worker to the cloud first stops its agent. Opening the worker just
+// before wakes it under a resume; the stop must wait for that wake and then
+// stop the agent, not fail with "already exiting".
+func TestExitAgent_WaitsForAnInFlightWake(t *testing.T) {
+	m, st, runtime, _ := newManager()
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID:        "mer-1",
+		ProjectID: "mer",
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessCodex,
+		Activity:  domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{
+			WorkspacePath:   "/ws/mer-1",
+			RuntimeHandleID: "tmux-mer-1",
+			RuntimeLaunchID: "launch-current",
+		},
+	}
+	runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+	if err := m.beginAgentResume(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() {
+		_, err := m.ExitAgent(ctx, "mer-1")
+		exited <- err
+	}()
+	select {
+	case err := <-exited:
+		m.endAgentResume("mer-1")
+		t.Fatalf("ExitAgent returned while the wake held the session: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	m.endAgentResume("mer-1")
+	if err := <-exited; err != nil {
+		t.Fatalf("ExitAgent after the wake finished: %v", err)
+	}
+	if got := st.sessions["mer-1"]; got.Activity.State != domain.ActivityExited || runtime.destroyed != 1 {
+		t.Fatalf("state=%s runtime destroyed=%d, want the agent stopped", got.Activity.State, runtime.destroyed)
+	}
+}
+
+// A stop that cannot take the session says what holds it, so the move's
+// message and its telemetry code tell a wedged wake from an archive, and
+// "already exiting" means another exit.
+func TestExitAgent_NamesWhatHoldsTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		holder agentOperationKind
+		want   error
+	}{
+		{agentOperationResume, ErrAgentStartInProgress},
+		{agentOperationRestore, ErrSessionRestoreInProgress},
+		{agentOperationReconcile, ErrSessionRecoveryInProgress},
+		{agentOperationInterfaceRecovery, ErrSessionRecoveryInProgress},
+		{agentOperationKill, ErrSessionArchiveInProgress},
+		{agentOperationRetire, ErrSessionArchiveInProgress},
+		{agentOperationProviderSwitch, ErrAgentSwitchInProgress},
+		{agentOperationExit, ErrAgentExitInProgress},
+	} {
+		t.Run(string(tc.holder), func(t *testing.T) {
+			m, st, runtime, _ := newManager()
+			m.exitWait = 20 * time.Millisecond
+			st.sessions["mer-1"] = mkLive("mer-1")
+			if err := m.beginAgentOperation(ctx, "mer-1", tc.holder); err != nil {
+				t.Fatal(err)
+			}
+			defer m.endAgentOperation("mer-1", tc.holder)
+			if _, err := m.ExitAgent(ctx, "mer-1"); !errors.Is(err, tc.want) {
+				t.Fatalf("ExitAgent = %v, want %v", err, tc.want)
+			}
+			if runtime.destroyed != 0 || st.sessions["mer-1"].Activity.State != domain.ActivityActive {
+				t.Fatal("a refused stop touched the agent")
+			}
+		})
+	}
+}
+
 func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports.Agent) (*Manager, *fakeStore, *fakeWorkspace) {
 	t.Helper()
 	st := newFakeStore()
