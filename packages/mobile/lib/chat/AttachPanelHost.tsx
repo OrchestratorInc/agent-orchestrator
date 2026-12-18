@@ -1,5 +1,4 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { Keyboard } from "react-native";
 import { WindowOverlay } from "../WindowOverlay";
 import { currentAttachPanel, registerAttachPanelHost, subscribeAttachPanel } from "./attachPanelStore";
 import { CameraPanel } from "./CameraPanel";
@@ -14,10 +13,7 @@ import { PhotoPanel } from "./PhotoPanel";
 export function AttachPanelHost() {
 	const request = useSyncExternalStore(subscribeAttachPanel, currentAttachPanel, currentAttachPanel);
 	useEffect(() => registerAttachPanelHost(), []);
-	// A field left focused would hold the keyboard over the panel.
-	useEffect(() => {
-		if (request) Keyboard.dismiss();
-	}, [request]);
+	// The panel puts the keyboard down as it opens (see ./useAttachPanel).
 	if (!request) return null;
 	return (
 		<WindowOverlay>

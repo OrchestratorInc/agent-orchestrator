@@ -1,6 +1,6 @@
 import { Image } from "expo-image";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { BackHandler, Platform, StyleSheet, useWindowDimensions, type LayoutChangeEvent } from "react-native";
+import { BackHandler, Keyboard, Platform, StyleSheet, TextInput, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import Animated, { Easing, interpolateColor, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -113,6 +113,25 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	const controlsAlpha = useSharedValue(1);
 	useEffect(() => () => { if (landing.current) endPhotoLanding(); }, []);
 
+	// The keyboard would be drawn over the panel, so it goes down as the panel
+	// opens. The field it was up for gets it back when the panel goes without a
+	// photo (Back, a tap outside, a drag away), and the panel goes back to where
+	// the menu and the plus were with it up, so the two arrive together.
+	const keyboardField = useRef<{ focus(): void } | null>(null);
+	useEffect(() => {
+		keyboardField.current = TextInput.State?.currentlyFocusedInput?.() ?? null;
+		Keyboard.dismiss();
+	}, []);
+	const restoreKeyboard = useCallback(() => {
+		const field = keyboardField.current;
+		keyboardField.current = null;
+		try {
+			field?.focus();
+		} catch {
+			// The field went with its page.
+		}
+	}, []);
+
 	useEffect(() => {
 		if (!grows) {
 			alpha.value = withTiming(1, { duration: reduceMotion ? REDUCED_FADE_MS : PANEL_OPEN_MS / 2 });
@@ -145,13 +164,18 @@ export function useAttachPanel(request: AttachPanelRequest) {
 
 	/**
 	 * Closes the panel, shrinking it into the plus (or fading it, with no plus
-	 * to go to or under reduced motion), then settles the request.
+	 * to go to or under reduced motion), then settles the request. The keyboard
+	 * comes back up for its field unless `keyboard` is false: after a photo was
+	 * attached, or for the system picker.
 	 */
-	const finish = useCallback(async (settle: () => void) => {
+	const finish = useCallback(async (settle: () => void, { keyboard: restore = true }: { keyboard?: boolean } = {}) => {
 		if (closing.value) return;
 		closing.value = true;
 		const done = () => scheduleOnRN(settle);
-		const button = origin && !reduceMotion ? await origin.measureButton() : null;
+		if (!restore) keyboardField.current = null;
+		const keyboard = keyboardField.current !== null;
+		const button = origin && !reduceMotion ? await origin.measureButton(keyboard) : null;
+		restoreKeyboard();
 		if (!button) {
 			alpha.value = withTiming(0, { duration: REDUCED_FADE_MS }, done);
 			if (!reduceMotion) scale.value = withTiming(0.92, { duration: REDUCED_FADE_MS });
@@ -166,7 +190,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		morph.value = withTiming(1, { duration: PANEL_CLOSE_MS, easing: STANDARD }, done);
 		// The last of it fades into the plus, which is drawn under it.
 		alpha.value = withDelay(PANEL_CLOSE_MS * 0.7, withTiming(0, { duration: PANEL_CLOSE_MS * 0.3 }));
-	}, [alpha, closing, content, fromColor, morph, origin, reduceMotion, retarget, scale, tint, toColor]);
+	}, [alpha, closing, content, fromColor, morph, origin, reduceMotion, restoreKeyboard, retarget, scale, tint, toColor]);
 
 	const close = useCallback(() => void finish(() => request.resolve(null)), [finish, request]);
 
@@ -178,12 +202,13 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	const returnToMenu = useCallback(async () => {
 		if (closing.value) return;
 		closing.value = true;
-		const menu = origin ? await origin.backToMenu().catch(() => null) : null;
+		const menu = origin ? await origin.backToMenu(keyboardField.current !== null).catch(() => null) : null;
 		if (!menu) {
 			closing.value = false;
 			close();
 			return;
 		}
+		restoreKeyboard();
 		const reopen = () => {
 			menu.open();
 			request.resolve(null);
@@ -200,7 +225,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		content.value = withTiming(0, { duration: CONTENT_OUT_MS, easing: STANDARD });
 		tint.value = withDelay(CONTENT_OUT_MS / 2, withTiming(1, { duration: TINT_MS, easing: STANDARD }));
 		morph.value = withTiming(1, { duration: PANEL_CLOSE_MS, easing: STANDARD }, done);
-	}, [alpha, close, closing, content, fromColor, morph, origin, reduceMotion, request, retarget, tint, toColor]);
+	}, [alpha, close, closing, content, fromColor, morph, origin, reduceMotion, request, restoreKeyboard, retarget, tint, toColor]);
 
 	// Android's back goes back a step, to the menu, as the panel's own Back does.
 	useEffect(() => {
@@ -243,10 +268,10 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	}), [drawn]);
 
 	/** After a hold that came to nothing (the photo couldn't be read): closes, settling as given. */
-	const letGo = useCallback((settle: () => void) => {
+	const letGo = useCallback((settle: () => void, options?: { keyboard?: boolean }) => {
 		held.current = false;
 		closing.value = false;
-		void finish(settle);
+		void finish(settle, options);
 	}, [closing, finish]);
 
 	/**
@@ -260,7 +285,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	const land = useCallback(async (photo: CapturedPhoto) => {
 		if (!held.current && !hold(photo.uri, photo)) return;
 		if (reduceMotion) {
-			letGo(() => request.resolve(photo));
+			letGo(() => request.resolve(photo), { keyboard: false });
 			return;
 		}
 		landing.current = true;
@@ -270,7 +295,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		const giveUp = () => {
 			landing.current = false;
 			endPhotoLanding();
-			letGo(release);
+			letGo(release, { keyboard: false });
 		};
 		try {
 			// A photo just taken can take a moment to decode: it flies once drawn, not as a blank.
@@ -320,6 +345,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	// The panel follows the finger down and across, never above where it rests.
 	const tick = () => haptics.select();
 	const thrown = () => {
+		restoreKeyboard();
 		request.resolve(null);
 	};
 	const springBack = () => {

@@ -36,16 +36,21 @@ export type PanelOrigin = {
 	/** The card's corner radius and fill, so the panel starts as the card. */
 	cardCorner: number;
 	cardColor: string;
-	/** Where the plus is now. It moves when the keyboard goes down. */
-	measureButton(): Promise<WindowRect | null>;
+	/**
+	 * Where the plus is now: it moves when the keyboard goes down. `asOpened`
+	 * asks where it was when the menu opened, for a panel that brings the
+	 * keyboard back up as it closes.
+	 */
+	measureButton(asOpened?: boolean): Promise<WindowRect | null>;
 	/** The plus's fill, so the panel ends as the plus. */
 	buttonColor: string;
 	/**
 	 * Back to the menu: where its card would be drawn now (the plus moves when
-	 * the keyboard goes down), or null when the menu can't open (the composer
-	 * is gone, or attaching turned off).
+	 * the keyboard goes down), or with `asOpened` where it was first drawn, for
+	 * a panel bringing the keyboard back up. Null when the menu can't open (the
+	 * composer is gone, or attaching turned off).
 	 */
-	backToMenu(): Promise<MenuReturn | null>;
+	backToMenu(asOpened?: boolean): Promise<MenuReturn | null>;
 };
 
 /** Which panel a request opens: the camera, or the recent photos grid. */
