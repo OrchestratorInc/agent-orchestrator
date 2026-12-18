@@ -79,7 +79,7 @@ export function ElicitationDock({
 }
 
 /** Copy (and a time) beside a question or answer bubble, shown while its row is hovered or focused. */
-const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
+export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
 
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const bubbles = useContext(BubbleReplies);
@@ -126,7 +126,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 									<div className="size-7 shrink-0">
 										<CopyButton text={question.prompt} label="Copy message as markdown" compact />
 									</div>
-									<MessageTimestamp createdAt={activity.createdAt} />
+									<MessageTimestamp createdAt={activity.createdAt} timeOnly />
 								</div>
 							</div>
 							{answers.length > 0 ? (

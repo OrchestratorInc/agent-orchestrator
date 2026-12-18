@@ -44,7 +44,7 @@ export function StartedAgentsBubble({ sentence, names, createdAt, ...rest }: {
 				<div className="size-7 shrink-0">
 					<CopyButton text={() => words.current?.textContent ?? ""} label="Copy message" compact />
 				</div>
-				{createdAt ? <MessageTimestamp createdAt={createdAt} /> : null}
+				{createdAt ? <MessageTimestamp createdAt={createdAt} timeOnly /> : null}
 			</div>
 		</div>
 	);

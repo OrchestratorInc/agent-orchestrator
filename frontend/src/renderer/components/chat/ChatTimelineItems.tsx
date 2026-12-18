@@ -1643,10 +1643,12 @@ export function humanBubbleClass(queued?: boolean): string {
 	);
 }
 
-export function MessageTimestamp({ createdAt }: { createdAt: string }) {
+/** The time a message was sent. `timeOnly` leaves the day out, for a chat whose day stamps already say it. */
+export function MessageTimestamp({ createdAt, timeOnly }: { createdAt: string; timeOnly?: boolean }) {
+	const text = timeOnly ? formatTime(createdAt) : formatMessageTimestamp(createdAt);
 	return (
-		<span className="shrink-0 px-0.5 text-caption tabular-nums text-passive" aria-label={`Sent ${formatMessageTimestamp(createdAt)}`}>
-			{formatMessageTimestamp(createdAt)}
+		<span className="shrink-0 px-0.5 text-caption tabular-nums text-passive" aria-label={`Sent ${text}`}>
+			{text}
 		</span>
 	);
 }
@@ -1817,7 +1819,7 @@ export function HumanMessage({
 	const timeStamped = useContext(TimeStampedMessages).has(message.id) && !queued;
 	const messageActions = (
 		<>
-			<MessageTimestamp createdAt={message.createdAt} />
+			<MessageTimestamp createdAt={message.createdAt} timeOnly={bubbleChat} />
 			{onEdit && onEditStart && message.turnId ? (
 				<Button
 					type="button"
@@ -2298,7 +2300,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 									<div className="size-7 shrink-0">
 										<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
 									</div>
-									<MessageTimestamp createdAt={message.createdAt} />
+									<MessageTimestamp createdAt={message.createdAt} timeOnly />
 								</div>
 							) : null}
 						</div>

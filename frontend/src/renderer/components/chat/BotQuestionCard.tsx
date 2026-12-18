@@ -1,4 +1,4 @@
-import { createContext, useEffect, useMemo, useState, type FormEvent } from "react";
+import { createContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -7,8 +7,10 @@ import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { MessageTimestamp } from "./ChatTimelineItems";
+import { CopyButton } from "./CopyButton";
 import { keepQuestionDraft, questionDraft } from "./questionDrafts";
-import { answerText, enumOptions, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
+import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
@@ -147,8 +149,9 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-bot-question="">
 			{questions.slice(0, step).map((done) => (
-				<AnsweredCard key={done.name} prompt={done.prompt} options={done.options} picks={cardPicks(done, values)} />
+				<AnsweredCard key={done.name} prompt={done.prompt} options={done.options} picks={cardPicks(done, values)} createdAt={activity.createdAt} />
 			))}
+			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
 			<div role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card">
 				<div className="flex items-start gap-2 px-1.5 pb-1.5 pt-1">
 					<div className="min-w-0 flex-1">
@@ -206,6 +209,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 				) : null}
 				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
 			</div>
+			</CardRow>
 		</div>
 	);
 }
@@ -246,6 +250,40 @@ function OptionText({ label, description, tone }: { label: string; description?:
 	);
 }
 
+/**
+ * A question card with the hover actions a reply's bubble has: Copy, and the
+ * time it was asked, on its right.
+ */
+function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactNode }) {
+	return (
+		<div className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
+			{children}
+			<div className={HISTORY_ACTIONS_CLASS} data-bubble-copy="">
+				<div className="size-7 shrink-0">
+					<CopyButton text={copy} label="Copy message as markdown" compact />
+				</div>
+				{createdAt ? <MessageTimestamp createdAt={createdAt} timeOnly /> : null}
+			</div>
+		</div>
+	);
+}
+
+/**
+ * A question as it copies: the question, then every option as a checklist item,
+ * ticked when picked, with an answer written instead as one more ticked item.
+ */
+function questionAsChecklist(prompt: string, options: CardQuestion["options"], picks: CardPicks, ending?: string): string {
+	const items = [
+		...options.map((option) => `- [${picks.picked.includes(option.value) ? "x" : " "}] ${plainOption(option.label)}`),
+		...picks.written.map((text) => `- [x] ${text}`),
+	];
+	const unanswered = picks.picked.length === 0 && picks.written.length === 0;
+	return [prompt, items.join("\n"), unanswered && ending ? ending : ""].filter(Boolean).join("\n\n");
+}
+
+/** An option's label without the "(Recommended)" that only helped while choosing. */
+const plainOption = (label: string) => label.replace(/\s*\(recommended\)\s*$/i, "");
+
 /** What was answered to one question: the options picked, by value, and any answer written instead. */
 type CardPicks = { picked: readonly string[]; written: readonly string[] };
 
@@ -268,21 +306,23 @@ function cardPicks(question: CardQuestion, content: Record<string, unknown> | un
  * A question once it is answered or closed: the same card, every option still
  * listed, the pick ticked and the rest dimmed; or, with no pick, how it ended.
  */
-export function AnsweredCard({ prompt, options, picks, ending }: { prompt: string; options: CardQuestion["options"]; picks: CardPicks; ending?: string }) {
+export function AnsweredCard({ prompt, options, picks, ending, createdAt }: { prompt: string; options: CardQuestion["options"]; picks: CardPicks; ending?: string; createdAt?: string }) {
 	return (
+		<CardRow copy={questionAsChecklist(prompt, options, picks, ending)} createdAt={createdAt}>
 		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
 			<ChatMarkdown safeOrigin text={prompt} className="break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
 			{picks.picked.length === 0 && picks.written.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
 				<>
 					{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
 					{options.map((option) => (
-						<AnsweredRow key={option.value} label={option.label.replace(/\s*\(recommended\)\s*$/i, "")} picked={picks.picked.includes(option.value)} />
+						<AnsweredRow key={option.value} label={plainOption(option.label)} picked={picks.picked.includes(option.value)} />
 					))}
 					{/* A written answer is not one of the options: it gets a row of its own. */}
 					{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked />)}
 				</>
 			)}
 		</div>
+		</CardRow>
 	);
 }
 
@@ -320,7 +360,7 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 	return (
 		<section aria-label={t("bots.question.history")} className="flex min-w-0 flex-col gap-1">
 			{shown.map((question) => (
-				<AnsweredCard key={question.name} prompt={question.prompt} options={question.options} picks={cardPicks(question, content)} ending={content ? "Skipped" : ending} />
+				<AnsweredCard key={question.name} prompt={question.prompt} options={question.options} picks={cardPicks(question, content)} ending={content ? "Skipped" : ending} createdAt={activity.createdAt} />
 			))}
 		</section>
 	);

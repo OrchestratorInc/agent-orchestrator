@@ -4724,7 +4724,7 @@ html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message {
    10px apart, and 10px from the bubble above and below (the 4px row gap plus
    6px of their own). A card straight after the user's message keeps that
    message's own gap. */
-[data-bubble-stack] > :has(> .chat-question-card) {
+[data-bubble-stack] > :is(:has(> .chat-question-card), :has(> [data-bubble-row] > .chat-question-card)) {
 	row-gap: 10px;
 	margin-block: 6px;
 }
