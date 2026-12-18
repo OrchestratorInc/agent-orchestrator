@@ -112,7 +112,7 @@ vi.mock("./PhotoPanel", () => ({ PhotoPanel: "PhotoPanel" }));
 import { AttachPanelHost } from "./AttachPanelHost";
 import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentAttachPanel, handPanelOrigin, hasAttachPanelHost, isAttachPanelDrawn, openCameraPanel, type PanelOrigin } from "./attachPanelStore";
 import { NORMAL_LENS } from "../cameraLens";
-import { claimPhotoLanding, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding } from "./photoLanding";
+import { claimPhotoLanding, endPhotoLanding, expectPhotoLanding, isExpectingPhoto, landingFollow, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding } from "./photoLanding";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
@@ -208,6 +208,25 @@ describe("AttachPanelHost with the camera", () => {
 		expect(currentAttachPanel()).toBeNull();
 	});
 
+	it("drops a photo still being taken when the keyboard closes the panel, leaving the next photo's landing alone", async () => {
+		fixtures.keyboardVisible = true;
+		let finish!: (shot: unknown) => void;
+		fixtures.takePictureAsync.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+		mountHost();
+		const { taken } = await openPanel();
+		act(() => { void byTestId("camera-panel-shutter").props.onPress(); });
+		act(() => fixtures.keyboardHidden[0]!());
+		await expect(taken).resolves.toBeNull();
+		let nextEnded = false;
+		const next = expectPhotoLanding(1000).then(() => { nextEnded = true; });
+		await act(async () => { finish({ uri: "file:///late.jpg", width: 3024, height: 4032 }); });
+		await settled();
+		expect(nextEnded).toBe(false);
+		expect(isExpectingPhoto()).toBe(true);
+		endPhotoLanding();
+		await next;
+	});
+
 	it("stays when the keyboard goes down under it on Android, where its window is its own", async () => {
 		fixtures.platform.OS = "android";
 		fixtures.keyboardVisible = true;
@@ -251,6 +270,25 @@ describe("AttachPanelHost with the camera", () => {
 		handPanelOrigin(cardOrigin());
 		act(() => { void openCameraPanel({ base64: true }); });
 		expect(panelStyle()).toMatchObject({ left: CARD.x, top: CARD.y, width: CARD.width, height: CARD.height, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderBottomLeftRadius: 28, borderBottomRightRadius: 28, backgroundColor: "#27272a" });
+	});
+
+	it("keeps the photo in place when the tile reports its spot before the photo is drawn", async () => {
+		mountHost();
+		handPanelOrigin(cardOrigin(vi.fn(async () => PLUS)));
+		await openPanel();
+		await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
+		act(() => { claimPhotoLanding("photo-1"); });
+		const follow = landingFollow();
+		expect(follow).not.toBeNull();
+		act(() => {
+			follow!.value = { x: 24, y: 760, width: 80, height: 80, corner: 16 };
+			renderer!.update(<AttachPanelHost />);
+		});
+		const still = Object.assign({}, ...[byTestId("attach-panel-still").props.style].flat(2).filter(Boolean));
+		for (const move of still.transform as Record<string, number>[]) {
+			for (const value of Object.values(move)) expect(Number.isFinite(value)).toBe(true);
+		}
+		endPhotoLanding();
 	});
 
 	it("takes the photo in one tap, hands it to the composer at once, and flies it into its tile there", async () => {
