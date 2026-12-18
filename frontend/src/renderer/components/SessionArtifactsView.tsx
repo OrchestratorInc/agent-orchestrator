@@ -354,6 +354,8 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 
 const VIEWER_FRAME_CLASS = "flex h-full min-h-0 flex-1 flex-col outline-none";
 
+const MODAL_ESCAPE_OWNERS = "[data-artifact-comment-ui], .cm-search, .cm-tooltip-autocomplete";
+
 function isArtifactModalPortalTarget(target: EventTarget | null): boolean {
 	return target instanceof Element && Boolean(target.closest("[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog']"));
 }
@@ -393,7 +395,6 @@ function ArtifactViewerFrame({
 	const slotRef = useRef<HTMLDivElement>(null);
 	const modalSlotRef = useRef<HTMLDivElement | null>(null);
 	const switchedRef = useRef(false);
-	const suppressRadixEscapeRef = useRef(false);
 	const setModalSlot = useCallback((node: HTMLDivElement | null) => {
 		modalSlotRef.current = node;
 		if (node) {
@@ -459,34 +460,13 @@ function ArtifactViewerFrame({
 		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
 		switchedRef.current = true;
 	}, [frame, fullscreen]);
-	useEffect(() => {
-		if (!fullscreen) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented || !frame.contains(event.target as Node)) return;
-			event.preventDefault();
-			onExitFullscreen();
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [frame, fullscreen, onExitFullscreen]);
 	useArtifactFrameEscape(fullscreen, () => frame, onExitFullscreen);
 	return (
 		<>
 			<div className="h-full min-h-0" ref={slotRef} role="tabpanel">
 				{createPortal(children, frame)}
 			</div>
-			<Dialog
-				modal={false}
-				open={fullscreen}
-				onOpenChange={(open) => {
-					if (open) return;
-					if (suppressRadixEscapeRef.current) {
-						suppressRadixEscapeRef.current = false;
-						return;
-					}
-					onExitFullscreen();
-				}}
-			>
+			<Dialog modal={false} open={fullscreen} onOpenChange={(open) => { if (!open) onExitFullscreen(); }}>
 				{fullscreen ? (
 					<DialogContent
 						aria-describedby={undefined}
@@ -495,8 +475,8 @@ function ArtifactViewerFrame({
 							event.preventDefault();
 							frame.focus({ preventScroll: true });
 						}}
-						onEscapeKeyDown={() => {
-							suppressRadixEscapeRef.current = true;
+						onEscapeKeyDown={(event) => {
+							if (event.target instanceof Element && event.target.closest(MODAL_ESCAPE_OWNERS)) event.preventDefault();
 						}}
 						onFocusOutside={(event) => {
 							event.preventDefault();
@@ -761,7 +741,7 @@ function ArtifactPageFeedback({
 	const target = annotation.targets.find((item) => item.surface !== "review" && item.path === path && item.side === "file" && item.line == null && item.quote == null && item.element == null);
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
-			{target && !noFeedback ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
+			{target && !noFeedback ? <div data-artifact-comment-ui=""><FileAnnotationComposer annotation={annotation} target={target} /></div> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
 			{local ? <LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} /> : null}
 			{local ? <LocalArtifactCommentsBar queue={queue} /> : null}
@@ -1317,7 +1297,7 @@ export function SessionArtifactsView({
 						</ArtifactScrollMemoryContext.Provider>
 					)}
 					{showingComments && commentsSlug && commentsKind ? (
-						<div className={cn("absolute inset-0 bg-background", !commentsCover && "invisible")} data-testid="artifact-comments-layer">
+						<div className={cn("absolute inset-0 bg-background", !commentsCover && "invisible")} data-artifact-comment-ui="" data-testid="artifact-comments-layer">
 							<ArtifactCommentsWorkspace
 								kind={commentsKind}
 								mediaKey={mediaPlaybackKey(session.id, selected.path, hostId)}
