@@ -356,6 +356,15 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("process.env").closest("[data-named-path]")).toBeNull();
 	});
 
+	it("keeps find offsets after a <br> in a table cell, and leaves a block <br> literal", () => {
+		const text = "| Notes |\n| --- |\n| first<br>second<BR />needle |\n\n<br>";
+		const { container } = render(<ChatMarkdown text={text} />);
+		const rendered = renderedFindBlocks(container);
+		expect(rendered.map((block) => block.text)).toEqual(findBlocks(text, true));
+		const [hit] = findTextOccurrences(findBlocks(text, true)[1], "needle");
+		expect(findRange(rendered[1].nodes, hit.start, hit.end)?.toString()).toBe("needle");
+	});
+
 	it("reveals filename matches in clickable inline code using the same offsets as search", () => {
 		const text = "Open `backend/service.go:42` but keep `--resume` as code.";
 		const { container } = renderWithLinkHandler(text, vi.fn(), ["backend/service.go"], vi.fn());
