@@ -354,8 +354,8 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 
 const VIEWER_FRAME_CLASS = "flex h-full min-h-0 flex-1 flex-col outline-none";
 
-function isArtifactCommentUiTarget(target: EventTarget | null): boolean {
-	return target instanceof Element && Boolean(target.closest("[data-artifact-comment-ui]"));
+function isArtifactModalPortalTarget(target: EventTarget | null): boolean {
+	return target instanceof Element && Boolean(target.closest("[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog']"));
 }
 
 function ArtifactModalOverlay() {
@@ -474,17 +474,20 @@ function ArtifactViewerFrame({
 							frame.focus({ preventScroll: true });
 						}}
 						onEscapeKeyDown={(event) => {
-							if (isArtifactCommentUiTarget(event.target)) event.preventDefault();
+							if (event.target instanceof Element && event.target.closest("[data-artifact-comment-ui]")) event.preventDefault();
+						}}
+						onFocusOutside={(event) => {
+							event.preventDefault();
 						}}
 						onInteractOutside={(event) => {
-							if (isArtifactCommentUiTarget(event.target)) event.preventDefault();
+							if (isArtifactModalPortalTarget(event.target)) event.preventDefault();
 						}}
 						onOpenAutoFocus={(event) => {
 							event.preventDefault();
 							frame.focus({ preventScroll: true });
 						}}
 						onPointerDownOutside={(event) => {
-							if (isArtifactCommentUiTarget(event.target)) event.preventDefault();
+							if (isArtifactModalPortalTarget(event.target)) event.preventDefault();
 						}}
 						overlay={<ArtifactModalOverlay />}
 						showCloseButton={false}
