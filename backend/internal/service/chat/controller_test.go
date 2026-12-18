@@ -359,11 +359,20 @@ func (f *fakeConversation) sendCallCount() int {
 	return f.sendCalls
 }
 
-func (f *fakeConversation) Interrupt(_ context.Context, id string) error {
-	if f.onInterrupt != nil {
-		f.onInterrupt(id)
+func (f *fakeConversation) Interrupt(_ context.Context, turn string) error {
+	f.mu.Lock()
+	onInterrupt := f.onInterrupt
+	f.mu.Unlock()
+	if onInterrupt != nil {
+		onInterrupt(turn)
 	}
 	return nil
+}
+
+func (f *fakeConversation) setInterrupt(onInterrupt func(turn string)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onInterrupt = onInterrupt
 }
 
 func (f *fakeConversation) ResolveRequest(_ context.Context, id string, d ports.ChatDecision) error {

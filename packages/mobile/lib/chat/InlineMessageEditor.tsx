@@ -38,7 +38,7 @@ export type MessageEditDraft = {
 	pending?: { body: string; payload: string };
 };
 
-const BLOCKED_COPY = "Stop the current turn to edit.";
+const BLOCKED_COPY = "You can send this edit once the agent is ready and no messages are queued.";
 
 export function messageEditDraft(input: Omit<MessageEditDraft, "text" | "deliveryId">): MessageEditDraft {
 	return { ...input, text: input.initialText, deliveryId: clientMessageId() };
@@ -52,13 +52,16 @@ export function messageEditDraft(input: Omit<MessageEditDraft, "text" | "deliver
 export function InlineMessageEditor({
 	draft,
 	blocked,
+	stopsTurn = false,
 	onCancel,
 	onEdit,
 	onFocus,
 }: {
 	draft: MessageEditDraft;
-	/** The agent is no longer idle, so the daemon would refuse to branch. */
+	/** Messages are queued or the agent is not ready, so the daemon would refuse to branch. */
 	blocked: boolean;
+	/** A turn is running, which the daemon stops to make this edit. */
+	stopsTurn?: boolean;
 	onCancel(): void;
 	/** Sends the wire `payload`; `body` is what stays on screen if delivery is uncertain. */
 	onEdit(payload: string, body: string): Promise<void>;
@@ -81,7 +84,7 @@ export function InlineMessageEditor({
 	const unchanged = !pending && text.trimEnd() === draft.initialText.trimEnd();
 	const shown = pending ? pending.body : text;
 	const sendDisabled = sending || isBlocked || !shown.trim() || unchanged;
-	// While the agent works, Send stays tappable so it can say why it will not send.
+	// While blocked, Send stays tappable so it can say why it will not send.
 	const sendInert = sending || !shown.trim() || unchanged;
 
 	useEffect(() => {
@@ -116,7 +119,8 @@ export function InlineMessageEditor({
 	// place you write a message, just moved up to the prompt it replaces.
 	return <View style={styles.editor}>
 		<ComposerGlass radius={COMPOSER_RADIUS} />
-		{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+		{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+			: stopsTurn && !blocked && !pending ? <Text style={styles.note}>Sending stops the current turn.</Text> : null}
 		<View style={styles.composerRow}>
 			<TextInput
 				ref={field}
@@ -167,6 +171,7 @@ const makeStyles = (t: Theme) => {
 		// Clipped so an Android ripple keeps to the round control.
 		stop: { ...composer.stop, overflow: "hidden" },
 		send: { ...composer.send, overflow: "hidden" },
+		note: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.md, paddingTop: space.sm },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.md, paddingTop: space.sm },
 	});
 };
