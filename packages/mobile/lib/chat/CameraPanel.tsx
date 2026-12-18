@@ -11,7 +11,7 @@ import { iconSize, onCamera, press, radius, space, stateOpacity, touchTarget } f
 import { STANDARD } from "./attachMotion";
 import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, type AttachPanelRequest } from "./attachPanelStore";
 import { cameraMenuIcons } from "./cameraMenuIcons";
-import { pinchedZoom } from "./cameraPanelLayout";
+import { pinchedZoom, frameCorners } from "./cameraPanelLayout";
 import { ControlGlass } from "./control-glass";
 import { PanelStill, useAttachPanel } from "./useAttachPanel";
 
@@ -138,7 +138,7 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 			{/* The page above stays in view; a tap on it closes the camera, as on a sheet. */}
 			<Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} testID="camera-panel-outside" />
 			<Animated.View style={[styles.panel, panel.panelStyle]} testID="camera-panel">
-				<Animated.View style={[styles.content, { width: frame.width, height: frame.height, borderRadius: frame.corner }, panel.contentStyle]}>
+				<Animated.View style={[styles.content, { width: frame.width, height: frame.height, ...frameCorners(frame) }, panel.contentStyle]}>
 					<GestureDetector gesture={Gesture.Simultaneous(pinch, panel.drag)}>
 						<View style={StyleSheet.absoluteFill} collapsable={false}>
 							<CameraView
@@ -162,7 +162,7 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 						</View>
 					</GestureDetector>
 					<Animated.View style={[styles.blink, blinkStyle]} pointerEvents="none" />
-					<Animated.View style={[styles.controls, panel.controlsStyle]} pointerEvents="box-none">
+					<Animated.View style={[styles.controls, { bottom: panel.footGap }, panel.controlsStyle]} pointerEvents="box-none">
 						<Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => void panel.returnToMenu()} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="camera-panel-back">
 							<ControlGlass radius={DISC_SIZE / 2} />
 							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
