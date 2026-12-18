@@ -83,7 +83,7 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 
 	useFocusEffect(useCallback(() => {
 		// Reads still on their way from before do not count.
-		applied.current = issued.current;
+		applied.current = issued.current + 1;
 		missing.current = 0;
 		let waited = 0;
 		void load();
