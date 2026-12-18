@@ -3552,9 +3552,8 @@ const SessionRow = memo(function SessionRow({
 					{...preview.contentProps}
 				>
 					<SessionPreviewCardAdapter
-						// A local session's PRs open in the app, as in its quick details; a cloud
-						// session's on the web.
-						onOpenPR={session.cloud ? undefined : (url, section) => {
+						// A session's PRs open in the app, as in its quick details.
+						onOpenPR={(url, section) => {
 							openPR(sessionUiKey(session.id, session.hostId), url, section);
 							preview.hide();
 							onOpen();
