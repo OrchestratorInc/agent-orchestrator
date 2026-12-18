@@ -6,12 +6,13 @@ import (
 	"embed"
 	"encoding/hex"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 //go:embed requirements/*.txt
@@ -50,9 +51,9 @@ func parseLddOutput(out string) (glibcMajor, glibcMinor int, musl bool) {
 	firstLine, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
 	if m := glibcVersionPattern.FindStringSubmatch(firstLine); len(m) == 3 {
 		maj, err1 := strconv.Atoi(m[1])
-		min, err2 := strconv.Atoi(m[2])
+		minor, err2 := strconv.Atoi(m[2])
 		if err1 == nil && err2 == nil {
-			return maj, min, false
+			return maj, minor, false
 		}
 	}
 	return 0, 0, false
@@ -62,11 +63,11 @@ func detectHostEnv() hostEnv {
 	env := hostEnv{goos: runtime.GOOS, goarch: runtime.GOARCH}
 	switch env.goos {
 	case "darwin":
-		if out, err := exec.Command("sysctl", "-n", "kern.osproductversion").Output(); err == nil {
+		if out, err := process.Command("sysctl", "-n", "kern.osproductversion").Output(); err == nil {
 			env.macOSMajor = parseMacOSMajor(string(out))
 		}
 	case "linux":
-		if out, err := exec.Command("ldd", "--version").CombinedOutput(); err == nil || len(out) > 0 {
+		if out, err := process.Command("ldd", "--version").CombinedOutput(); err == nil || len(out) > 0 {
 			env.glibcMajor, env.glibcMinor, env.musl = parseLddOutput(string(out))
 		}
 		if !env.musl && env.glibcMajor == 0 {
