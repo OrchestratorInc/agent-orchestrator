@@ -14,6 +14,7 @@ import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
+import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
@@ -395,7 +396,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// predates the field starts it in the terminal (createCloudSession).
 				const body = {
 					harness: input.agent,
-					displayName: input.brief.trim().slice(0, 100) || input.agent,
+					displayName: clipCodeUnits(input.brief.trim(), 100) || input.agent,
 					prompt: input.brief,
 					...(input.model ? { model: input.model } : {}),
 					...(input.modelConnectionId ? { modelConnectionId: input.modelConnectionId } : {}),
