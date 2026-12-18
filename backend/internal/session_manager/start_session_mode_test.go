@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"testing"
@@ -53,5 +54,22 @@ func TestStartSessionModeMatchesTheSharedCases(t *testing.T) {
 		if string(got) != tc.Want {
 			t.Errorf("startSessionMode(%s, requested %q, no default) = %q, want %q", tc.Kind, tc.Requested, got, tc.Want)
 		}
+	}
+}
+
+func TestV2OrchestratorsAlwaysRunInChat(t *testing.T) {
+	m := &Manager{}
+	mode := domain.OrchestratorModeV2
+	m.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+	ctx := context.Background()
+	if got := m.resolveSessionMode(ctx, domain.KindOrchestrator, domain.SessionModeTUI); got != domain.SessionModeChat {
+		t.Fatalf("V2 orchestrator asking for TUI = %q, want chat", got)
+	}
+	if got := m.resolveSessionMode(ctx, domain.KindWorker, domain.SessionModeTUI); got != domain.SessionModeTUI {
+		t.Fatalf("V2 worker asking for TUI = %q, want its request kept", got)
+	}
+	mode = domain.OrchestratorModeV1
+	if got := m.resolveSessionMode(ctx, domain.KindOrchestrator, domain.SessionModeTUI); got != domain.SessionModeTUI {
+		t.Fatalf("V1 orchestrator asking for TUI = %q, want its request kept", got)
 	}
 }

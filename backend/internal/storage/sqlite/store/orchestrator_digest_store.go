@@ -127,7 +127,8 @@ func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDige
 }
 
 // WakeTurnReply reports whether a turn has ended and, once it has, what it ended by saying: its
-// assistant text after its last tool call, or "" when it ended on a tool call or said nothing.
+// assistant text after its last tool call, or "" when it ended on a tool call, said nothing, or was
+// absorbed into another turn.
 func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (bool, string, error) {
 	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -138,6 +139,12 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (bool, string,
 	}
 	if !turn.State.Terminal() {
 		return false, "", nil
+	}
+	// A wake steered into a running turn ends with no reply of its own: the turn that absorbed it answers
+	// for both, in the chat when it is the user's turn or as its own wake's tell. Reading that reply here
+	// would send it a second time.
+	if turn.PromotedToTurnID.Valid && turn.PromotedToTurnID.String != "" {
+		return true, "", nil
 	}
 	texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
 	if err != nil {

@@ -791,6 +791,28 @@ func TestFailedTellLeavesTheWakeOpenToRetry(t *testing.T) {
 	}
 }
 
+func TestFailedChatWriteRetriesOnlyTheCardOnTheWakesTurn(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportBlocked, "Which region?")
+	r.afterGather()
+	r.replies["turn-1"] = "Worker needs a region."
+	r.recordErr = errors.New("no conversation yet")
+	*r.turnOver = true
+	r.setActivity(r.orchestratorID(), domain.ActivityIdle)
+	_ = r.h.Tick(r.ctx)
+	if len(r.notes) != 1 || len(r.shown) != 0 || len(r.o.open) != 1 {
+		t.Fatalf("notes = %+v chat = %+v open = %+v, want notified and the wake kept for its card", r.notes, r.shown, r.o.open)
+	}
+	r.tick(r.h)
+	if len(r.notes) != 1 {
+		t.Fatalf("notes = %+v, want no second notification on retry", r.notes)
+	}
+	if len(r.shown) != 1 || r.shown[0].NotificationID != "ntf_1" || r.shown[0].TurnID != "turn-1" || len(r.o.open) != 0 {
+		t.Fatalf("chat = %+v open = %+v, want the card written once on the wake's turn", r.shown, r.o.open)
+	}
+}
+
 func TestDigestStaysPendingWhenTheChatWriteFails(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.queueDigest("docs merged")

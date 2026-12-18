@@ -122,6 +122,8 @@ type OrchestratorMessage struct {
 	Items          []string                `json:"items,omitempty"`
 	WakeKey        string                  `json:"wakeKey,omitempty"`
 	NotificationID string                  `json:"notificationId,omitempty"`
+	// TurnID is the orchestrator turn the message came from, so the chat shows it on that turn; empty uses the turn in flight.
+	TurnID string `json:"-"`
 }
 
 // SplitTell keeps the first two sentences, up to MaxTellCharacters, as the tell and returns the rest as detail.

@@ -91,8 +91,10 @@ type openWake struct {
 	Reasons     []string
 	Facts       []string
 	StartedAt   time.Time
-	// TurnID is the orchestrator turn the wake started, read for its reply when the wake ends without an outcome.
+	// TurnID is the orchestrator turn the wake started, read for its final reply when the wake ends.
 	TurnID string
+	// NotificationID is the notification its tell already sent, so a retry after a failed chat write only writes the card.
+	NotificationID string
 	// RoutineResults are the results of routine workers in the wake, shown in full under its tell.
 	RoutineResults []string
 }
@@ -367,6 +369,11 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 	o.mu.Lock()
 	o.open[target] = append(o.open[target], wake)
 	o.mu.Unlock()
+	// A short turn can end before its wake is registered here, when its turn-end call found nothing to end:
+	// the health loop looks again now rather than at its next tick.
+	if wake.TurnID != "" && o.d.Poke != nil {
+		o.d.Poke()
+	}
 }
 
 func factSuffix(note string) string {
@@ -452,14 +459,16 @@ func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) b
 	return !last.IsZero() && now.Sub(last) < domain.TellQuietWindow
 }
 
+// sendTell notifies the user, unless the wake already did, and shows the tell in the chat on the wake's turn.
+// A failed chat write returns the notification's ID with its error, so a retry writes only the card.
 func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) (string, error) {
 	text, detail := domain.SplitTell(message)
 	if len(wake.RoutineResults) > 0 {
 		detail = strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n")
 		detail = strings.TrimSpace(detail)
 	}
-	id := ""
-	if o.d.Notify != nil {
+	id := wake.NotificationID
+	if id == "" && o.d.Notify != nil {
 		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
 			Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID,
 			SourceKey: "orchestrator_message:" + wake.Key, Title: text, Body: detail,
@@ -471,9 +480,9 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 	}
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
-			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, NotificationID: id,
+			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, NotificationID: id, TurnID: wake.TurnID,
 		}); err != nil {
-			o.d.Logger.Warn("orchestrator tell: show in chat", "wakeKey", wake.Key, "error", err)
+			return id, errors.Errorf("show tell in chat: %w", err)
 		}
 	}
 	return id, nil
@@ -630,9 +639,13 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 				wake.RoutineResults = []string{item.Detail}
 			}
 			id, err := o.sendTell(ctx, wake, item.Text)
-			if err != nil {
+			if err != nil && id == "" {
 				errs = append(errs, err)
 				continue
+			}
+			if err != nil {
+				// Already notified; sending it again on retry would notify the user twice.
+				o.d.Logger.Warn("orchestrator tell", "wakeKey", item.WakeKey, "error", err)
 			}
 			deliveredIn = "tell:" + cmp.Or(id, item.WakeKey)
 		}
@@ -898,8 +911,13 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 		if !ended || o.take(w.SessionID, w.Key) == nil {
 			continue
 		}
-		if _, err := o.endWake(ctx, w, reply); err != nil {
-			// Tried again on the next pass rather than lost.
+		if res, err := o.endWake(ctx, w, reply); err != nil {
+			if now.Sub(w.StartedAt) >= WakeAbandonAfter {
+				o.d.Logger.Warn("orchestrator wake: gave up ending it", "wakeKey", w.Key, "error", err)
+				continue
+			}
+			// Tried again on the next pass rather than lost, without notifying the user twice.
+			w.NotificationID = cmp.Or(w.NotificationID, res.NotificationID)
 			o.reopen(&w)
 			errs = append(errs, err)
 		}
@@ -1012,6 +1030,7 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		}
 		id, err := o.sendTell(ctx, h.wake, h.message)
 		if err != nil {
+			h.wake.NotificationID = id
 			keep(h)
 			errs = append(errs, err)
 			continue
