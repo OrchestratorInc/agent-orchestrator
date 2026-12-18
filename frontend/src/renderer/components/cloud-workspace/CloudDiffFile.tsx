@@ -108,14 +108,14 @@ export function CloudDiffFile({
 		[annotationRange, hydration.data, metadata],
 	);
 	const annotationReveal = useFileAnnotationReveal(containerRef, annotationRange, { ready: !annotationRange || !metadata || (hydration.isSuccess && !hydration.isFetching), contentKey: fileDiff });
-	const revealedLine = useRef<number | undefined>(undefined);
+	const revealedRequest = useRef<number | undefined>(undefined);
 	const revealRequestedLine = useLatestCallback(() => {
-		if (!revealLine || revealedLine.current === revealLine.requestKey) return;
+		if (!revealLine || revealedRequest.current === revealLine.requestKey) return;
 		const rows = [...(containerRef.current?.querySelectorAll("diffs-container") ?? [])]
 			.flatMap((host) => (host.shadowRoot ? [...host.shadowRoot.querySelectorAll<HTMLElement>(`[data-line="${revealLine.line}"][data-line-type]`)] : []));
 		const row = rows.find((element) => element.dataset.lineType !== "change-deletion" && !element.closest("[data-deletions]"));
 		if (!row) return;
-		revealedLine.current = revealLine.requestKey;
+		revealedRequest.current = revealLine.requestKey;
 		row.scrollIntoView({ block: "center" });
 	});
 	useEffect(() => revealRequestedLine(), [revealLine?.line, revealLine?.requestKey, revealRequestedLine]);

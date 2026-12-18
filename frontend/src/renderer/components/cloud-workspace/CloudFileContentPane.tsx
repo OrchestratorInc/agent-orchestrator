@@ -9,6 +9,7 @@ import type { FileAnnotationRange } from "../../../shared/chat-file-reference";
 import type { FilesSource, WorkspaceFileDetail } from "../../hooks/useSessionWorkspaceFiles";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { CloudCpClient, CloudCpWorkspaceReviewFileResponse, CloudCpWorkspaceReviewScope, CloudCpWorkspaceReviewView } from "../../lib/cloud-cp";
+import { parseUnifiedDiff } from "../../lib/diff-parser";
 import { workspaceSelectionKey } from "../../lib/files-review-selection";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { cancelFileAnnotations, FileAnnotationComposer, FileAnnotationSendBar, PanelMessage, RetryButton } from "../WorkspaceDiffView";
@@ -84,6 +85,13 @@ export function CloudFileContentPane({
 	const detail = query.data;
 	const hasUnsavedChanges = Boolean(editing && draftBaseline && draft !== draftBaseline.content);
 	useEffect(() => { setMode(initialMode); setEditing(startEditing); setDraft(""); setDraftBaseline(undefined); setIncomingBaseline(undefined); setSaveError(null); draftInitializedRef.current = false; }, [commitSha, initialMode, initialRequestKey, path, scope, startEditing, viewKey]);
+	// A line asked for in the diff that no hunk shows opens in the file view instead, once per request.
+	const lineFallbackRef = useRef<number | undefined>(undefined);
+	useEffect(() => {
+		if (!detail || initialMode !== "diff" || !initialLine || lineFallbackRef.current === initialRequestKey) return;
+		lineFallbackRef.current = initialRequestKey;
+		if (!parseUnifiedDiff(detail.diff).some((row) => row.newNo === initialLine)) setMode("file");
+	}, [detail, initialLine, initialMode, initialRequestKey]);
 	useEffect(() => { if (startEditing && detail && !draftInitializedRef.current) { setDraft(detail.content); setDraftBaseline(detail); draftInitializedRef.current = true; } }, [detail, initialRequestKey, startEditing]);
 	useEffect(() => { onDirtyChange?.(hasUnsavedChanges); }, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
