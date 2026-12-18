@@ -661,7 +661,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if owner.Kind == domain.ConversationOwnerReview {
 		cfg.ReadOnly = true
 	}
-	fixedPermissions, permissionsFixed := s.fixedOrchestratorPermissions(ctx, cfg)
+	fixedPermissions, permissionsFixed, err := s.fixedOrchestratorPermissions(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
 	if permissionsFixed {
 		cfg.Permissions = fixedPermissions
 	}
@@ -1099,10 +1102,22 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// A V2 orchestrator's saved mode from before V2 (or a mode picked then)
 		// gives way to the fixed one, and is saved so every reader agrees.
 		if permissionsFixed && conversation.Settings.ApprovalMode != fixedPermissions {
+			// A provider still running from before was launched in the old mode,
+			// and some agents (Cursor, Grok) refuse to be adopted in another one.
+			// Stop it so this resume launches a fresh one in the fixed mode.
+			if s.stopProviderHost != nil {
+				if err := s.stopProviderHost(ctx, cfg.SessionID); err != nil {
+					return nil, errors.Errorf("stop provider before fixing orchestrator permissions: %w", err)
+				}
+			}
 			cfg.Permissions = fixedPermissions
 			conversation.Settings.ApprovalMode = fixedPermissions
 			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
 				return nil, errors.Errorf("record fixed orchestrator permissions: %w", err)
+			}
+			if cfg.ReconnectOnly {
+				// The provider it would reconnect to is gone; the next start launches one.
+				return nil, ports.ErrChatHostNotRunning
 			}
 		}
 	}
@@ -3556,10 +3571,11 @@ var ErrOrchestratorPermissionsFixed = errors.New("orchestrator approval permissi
 
 // fixedOrchestratorPermissions is the mode a V2 orchestrator chat always runs
 // in: permissions bypassed, so it starts and steers workers without asking.
-// An agent that cannot run bypassed keeps the user's choice.
-func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartConfig) (ports.PermissionMode, bool) {
+// An agent that cannot run bypassed keeps the user's choice. A failed probe of
+// the agent's modes fails the start rather than running in a saved mode.
+func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartConfig) (ports.PermissionMode, bool, error) {
 	if cfg.Kind != domain.KindOrchestrator || conversationOwner(cfg).Kind != domain.ConversationOwnerSession {
-		return "", false
+		return "", false, nil
 	}
 	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
 }
@@ -3574,19 +3590,23 @@ func (s *Service) sessionPermissionsFixed(ctx context.Context, controller *Contr
 	if err != nil || !ok {
 		return false
 	}
-	_, fixed := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
-	return fixed
+	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
+	// An unknown answer keeps the mode: the picker is hidden for this chat.
+	return fixed || err != nil
 }
 
-func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKind, harness domain.AgentHarness) (ports.PermissionMode, bool) {
+func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKind, harness domain.AgentHarness) (ports.PermissionMode, bool, error) {
 	if kind != domain.KindOrchestrator || s.orchestratorsBypass == nil || !s.orchestratorsBypass(ctx) {
-		return "", false
+		return "", false, nil
 	}
 	modes, err := s.PermissionModes(ctx, harness)
-	if err != nil || !slices.Contains(modes, ports.PermissionModeBypassPermissions) {
-		return "", false
+	if err != nil {
+		return "", false, errors.Errorf("permission modes for V2 orchestrator: %w", err)
 	}
-	return ports.PermissionModeBypassPermissions, true
+	if !slices.Contains(modes, ports.PermissionModeBypassPermissions) {
+		return "", false, nil
+	}
+	return ports.PermissionModeBypassPermissions, true, nil
 }
 
 // SetTurnSettingsForOwner records choices without changing another owner's settings.
@@ -3613,7 +3633,11 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed
 	}
 	if owner.Kind == domain.ConversationOwnerSession && settings.ApprovalMode != previous.ApprovalMode && s.sessionPermissionsFixed(ctx, controller) {
-		return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
+		// A request that leaves the mode out changes something else.
+		if settings.ApprovalMode != "" {
+			return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
+		}
+		settings.ApprovalMode = previous.ApprovalMode
 	}
 	settings.OpenCodeMode = previous.OpenCodeMode
 	// A choice the agent cannot take is refused. Only a change is checked, so a

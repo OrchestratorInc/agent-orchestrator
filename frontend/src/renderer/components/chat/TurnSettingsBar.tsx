@@ -647,7 +647,7 @@ export function TurnSettingsBar({
 								leadIcon={unified ? modeChoiceIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)) : undefined}
 								showCaret
 							/>
-						) : showApprovalMode && onChange ? (
+						) : !permissionsFixed && showApprovalMode && onChange ? (
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"

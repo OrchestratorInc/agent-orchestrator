@@ -822,6 +822,21 @@ describe("ACP session config options", () => {
 			/>,
 		);
 		expect(screen.queryByRole("button", { name: "Approval policy for the next turn" })).not.toBeInTheDocument();
+
+		// Plan stays; the permission control does not come back beside it.
+		rerender(
+			<TurnSettingsBar
+				harness="codex"
+				models={[]}
+				settings={{ planMode: true }}
+				onChange={vi.fn()}
+				onRememberPermissions={vi.fn()}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
+				permissionsFixed
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Approval policy for the next turn" })).not.toBeInTheDocument();
+		expect(screen.queryByText("Remember for this project")).not.toBeInTheDocument();
 	});
 
 	it("keeps plan and agent modes out of the permissions menu", async () => {
