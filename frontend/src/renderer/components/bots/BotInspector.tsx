@@ -171,8 +171,6 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					session={home}
 					botSessions={botSessions}
 					botRoutines={botRoutines}
-					onRoutinePaused={routines?.setPaused}
-					routinePausing={routines?.pausing}
 					onOpenSession={openSession}
 					subagentsAvailable={false}
 				/>
