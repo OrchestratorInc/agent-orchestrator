@@ -35078,6 +35078,9 @@ components:
     OrchestratorRoutine:
       properties:
         catchUp:
+          deprecated: true
+          description: Deprecated and ignored. A routine whose scheduled time was
+            missed always runs once when Orchestrator is back.
           type: string
         createdAt:
           format: date-time
@@ -37122,12 +37125,17 @@ components:
     RoutineResponse:
       properties:
         catchUp:
+          deprecated: true
+          description: Deprecated and ignored; always next. A routine whose scheduled
+            time was missed always runs once when Orchestrator is back.
           type: string
         id:
           type: string
         instruction:
           type: string
         lastResult:
+          description: What the last due run did. missed is only on runs recorded
+            by older versions, which skipped a run past its catch-up window.
           enum:
           - woke
           - skipped_unchanged

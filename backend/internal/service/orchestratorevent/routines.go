@@ -21,10 +21,8 @@ type dueRoutine struct {
 	changed     bool
 	// worker is the routine worker this run started.
 	worker domain.SessionID
-	// missed counts the scheduled times this run stands for that will never run.
+	// missed counts the earlier scheduled times this one catch-up run stands for.
 	missed int64
-	// expired is a run past its catch-up window: it is recorded as missed, not run.
-	expired bool
 }
 
 func (h *HealthLoop) routineRuns(ctx context.Context) (map[string]domain.OrchestratorRoutineRun, error) {
@@ -40,6 +38,7 @@ func (h *HealthLoop) routineRuns(ctx context.Context) (map[string]domain.Orchest
 }
 
 // dueRoutines returns a project's routines with a scheduled time since their last run, at most once each however many were missed.
+// A missed run is never dropped for being too late: it runs once when Orchestrator is back, marked late.
 func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectRecord, t *tickState) ([]dueRoutine, error) {
 	projectID := domain.ProjectID(project.ID)
 	var due []dueRoutine
@@ -72,11 +71,6 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 		d := dueRoutine{
 			routine: r, run: run, missed: int64(slots - 1),
 			due: domain.RoutineDue{RoutineID: r.ID, Name: r.Name, Instruction: r.Instruction, DueAt: dueAt.UTC(), ScheduledFor: h.scheduledText(dueAt, t.now)},
-		}
-		if window, fixed := r.CatchUpWindow(); fixed && t.now.Sub(dueAt) > window {
-			d.missed, d.expired = int64(slots), true
-			due = append(due, d)
-			continue
 		}
 		if t.now.Sub(dueAt) > domain.RoutineLateAfter {
 			d.due.LateBecause = domain.RoutineLateNotRunning
@@ -132,12 +126,6 @@ func (h *HealthLoop) scheduledText(at, now time.Time) string {
 	return local.Format("Mon 2 Jan") + ", " + domain.ClockText(local)
 }
 
-// recordMissed records a run past its catch-up window.
-func (h *HealthLoop) recordMissed(ctx context.Context, d dueRoutine, projectID domain.ProjectID, t *tickState) error {
-	h.logger.Info("routine run missed: past its catch-up window", "routine", d.routine.ID, "project", projectID, "scheduledFor", d.due.DueAt, "catchUp", d.routine.CatchUp, "missed", d.missed)
-	return h.recordRoutine(ctx, d, projectID, domain.RoutineRunMissed, t)
-}
-
 // fingerprint sums the project state a routine's onlyIfChanged compares: each worker's latest report and the open follow-ups.
 func (h *HealthLoop) fingerprint(ctx context.Context, projectID domain.ProjectID, t *tickState) (string, error) {
 	var parts []string
@@ -180,9 +168,6 @@ func (h *HealthLoop) recordRoutine(ctx context.Context, d dueRoutine, projectID 
 	case domain.RoutineRunWoke, domain.RoutineRunSkippedUnchanged:
 		run.LastRunAt, run.LastFingerprint = t.now, d.fingerprint
 		run.MissedCount = d.run.MissedCount + d.missed
-	case domain.RoutineRunMissed:
-		run.LastRunAt = t.now
-		run.MissedCount = d.run.MissedCount + d.missed
 	default:
 		run.MissedCount = d.run.MissedCount
 	}
@@ -207,8 +192,6 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 		var wake, workers []dueRoutine
 		for _, d := range due {
 			switch {
-			case d.expired:
-				errs = append(errs, h.recordMissed(ctx, d, projectID, t))
 			case t.paused[projectID]:
 				if d.run.LastResult != domain.RoutineRunHeldPaused {
 					errs = append(errs, h.recordRoutine(ctx, d, projectID, domain.RoutineRunHeldPaused, t))
