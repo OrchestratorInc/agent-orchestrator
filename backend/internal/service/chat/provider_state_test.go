@@ -899,6 +899,43 @@ func TestMCPServerReportsMergeByName(t *testing.T) {
 	}
 }
 
+func TestMCPServerOriginsPreservedAndFilledOnSnapshot(t *testing.T) {
+	h := newHarness(t)
+	h.svc.SetMCPServerOrigins(func(_ context.Context, _ domain.AgentHarness, _, _ string) map[string]string {
+		return map[string]string{
+			"arena":  "https://mcp.are.na",
+			"workos": "https://mcp.workos.com",
+		}
+	})
+
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{
+			{Name: "arena", Status: "starting", Origin: "https://mcp.are.na"},
+			{Name: "workos", Status: "ready"},
+		}},
+		ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{
+			{Name: "arena", Status: "ready"},
+		}},
+	)
+
+	stored := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Conversation.MCPServers) == 2 && s.Conversation.MCPServers[0].Status == "ready"
+	})
+	if stored.Conversation.MCPServers[0].Origin != "https://mcp.are.na" {
+		t.Fatalf("stored origin = %q, want preserved origin", stored.Conversation.MCPServers[0].Origin)
+	}
+
+	snap, err := h.svc.Snapshot(context.Background(), testSession)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snap.Conversation.MCPServers) != 2 ||
+		snap.Conversation.MCPServers[0].Origin != "https://mcp.are.na" ||
+		snap.Conversation.MCPServers[1].Origin != "https://mcp.workos.com" {
+		t.Fatalf("snapshot MCPServers = %+v", snap.Conversation.MCPServers)
+	}
+}
+
 // A driver whose provider cannot reload gets a permanent answer, so a client stops
 // offering the control rather than retrying something that will never work.
 func TestReloadMCPServersUnsupportedIsPermanent(t *testing.T) {

@@ -141,6 +141,68 @@ func NativeNames(ctx context.Context, harness domain.AgentHarness, workspace str
 	return names
 }
 
+func NativeOrigins(ctx context.Context, harness domain.AgentHarness, workspace, repoPath string, env map[string]string) map[string]string {
+	origins := map[string]string{}
+	if ctx.Err() != nil {
+		return origins
+	}
+	add := func(defs map[string]sourceDef) {
+		for name, def := range defs {
+			if origin := urlOrigin(def.URL); origin != "" {
+				origins[name] = origin
+			} else {
+				delete(origins, name)
+			}
+		}
+	}
+	home, _ := os.UserHomeDir()
+	switch harness {
+	case domain.HarnessClaudeCode:
+		dir := home
+		if env["CLAUDE_CONFIG_DIR"] != "" {
+			dir = env["CLAUDE_CONFIG_DIR"]
+		}
+		file := readJSONSource(filepath.Join(dir, ".claude.json"))
+		wsKey := filepath.ToSlash(workspace)
+		repoKey := filepath.ToSlash(repoPath)
+		addProject := func(raw, slash string) {
+			add(decodeDefs(file.Projects[raw].MCPServers))
+			if slash != raw {
+				add(decodeDefs(file.Projects[slash].MCPServers))
+			}
+		}
+		for _, path := range slices.Sorted(maps.Keys(file.Projects)) {
+			if path != workspace && path != wsKey && path != repoPath && path != repoKey {
+				add(decodeDefs(file.Projects[path].MCPServers))
+			}
+		}
+		add(decodeDefs(file.MCPServers))
+		if repoPath != "" && repoPath != workspace {
+			add(decodeDefs(readJSONSource(filepath.Join(repoPath, ".mcp.json")).MCPServers))
+			addProject(repoPath, repoKey)
+		}
+		if workspace != "" {
+			add(decodeDefs(readJSONSource(filepath.Join(workspace, ".mcp.json")).MCPServers))
+			addProject(workspace, wsKey)
+		}
+	case domain.HarnessCodex:
+		dir := filepath.Join(home, ".codex")
+		if env["CODEX_HOME"] != "" {
+			dir = env["CODEX_HOME"]
+		}
+		add(readCodexSource(filepath.Join(dir, "config.toml")))
+	case domain.HarnessCursor:
+		add(decodeDefs(readJSONSource(filepath.Join(home, ".cursor", "mcp.json")).MCPServers))
+		if repoPath != "" && repoPath != workspace {
+			add(decodeDefs(readJSONSource(filepath.Join(repoPath, ".cursor", "mcp.json")).MCPServers))
+		}
+		if workspace != "" {
+			add(decodeDefs(readJSONSource(filepath.Join(workspace, ".cursor", "mcp.json")).MCPServers))
+		}
+	}
+	return origins
+}
+
 // ImportCandidates lists the tool servers found in the configuration of Claude Code, Codex and Cursor.
 func (s *Service) ImportCandidates(ctx context.Context) ([]ImportCandidate, error) {
 	found := s.foundServers(ctx)

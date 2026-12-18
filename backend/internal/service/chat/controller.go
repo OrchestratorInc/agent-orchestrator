@@ -5065,12 +5065,16 @@ func (c *Controller) applyMCPServers(ctx context.Context, updates []ports.ChatMC
 		if _, seen := c.mcpServers[update.Name]; !seen {
 			c.mcpServerOrder = append(c.mcpServerOrder, update.Name)
 		}
+		origin := update.Origin
+		if origin == "" {
+			origin = c.mcpServers[update.Name].Origin
+		}
 		c.mcpServers[update.Name] = domain.ConversationMCPServer{
 			Name:          update.Name,
 			Status:        update.Status,
 			Error:         update.Error,
 			FailureReason: update.FailureReason,
-			Origin:        update.Origin,
+			Origin:        origin,
 		}
 		c.mcpServerRevision++
 		c.mcpServerSeenRevision[update.Name] = c.mcpServerRevision
@@ -5166,12 +5170,16 @@ func (c *Controller) ReloadMCPServers(ctx context.Context) ([]domain.Conversatio
 		if !seen {
 			freshOrder = append(freshOrder, server.Name)
 		}
+		origin := server.Origin
+		if origin == "" {
+			origin = c.mcpServers[server.Name].Origin
+		}
 		fresh[server.Name] = domain.ConversationMCPServer{
 			Name:          server.Name,
 			Status:        server.Status,
 			Error:         server.Error,
 			FailureReason: server.FailureReason,
-			Origin:        server.Origin,
+			Origin:        origin,
 		}
 	}
 	c.mcpServers = fresh
