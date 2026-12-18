@@ -36,3 +36,15 @@ export const PANEL_CLOSE_MS = 300;
 export const PANEL_THROW_MS = 220;
 /** A fade standing in for any of these under reduced motion. */
 export const REDUCED_FADE_MS = 150;
+
+/**
+ * A photo just taken flying into its tile in the composer: on iOS a spring
+ * that stops as it arrives rather than overshooting the tile; on Android
+ * Material's standard curve over a medium duration.
+ */
+export const PHOTO_LAND_SPRING = { damping: 26, stiffness: 260, mass: 1, overshootClamping: true } as const;
+export const PHOTO_LAND_MS = 400;
+/** The still fading in over the live camera as the shutter fires. */
+export const PHOTO_FREEZE_MS = 90;
+/** The panel fading off the tile once the photo is in place, showing the tile under it. */
+export const PHOTO_HANDOFF_MS = 120;

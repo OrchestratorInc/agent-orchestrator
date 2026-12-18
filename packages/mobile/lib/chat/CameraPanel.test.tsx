@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +45,7 @@ vi.mock("react-native-reanimated", async () => {
 		useSharedValue: (value: unknown) => React.useRef({ value }).current,
 		useAnimatedStyle: (style: () => unknown) => style(),
 		withDelay: (_ms: number, value: unknown) => value,
+		withSequence: (...values: unknown[]) => values.at(-1),
 		withSpring: settle,
 		withTiming: settle,
 	};
@@ -76,6 +78,10 @@ vi.mock("expo-camera", async () => {
 		}),
 	};
 });
+vi.mock("expo-image", async () => {
+	const { createElement } = await import("react");
+	return { Image: (props: object) => createElement("Image", props) };
+});
 vi.mock("@expo/ui/community/menu", async () => {
 	const { createElement } = await import("react");
 	return { MenuView: ({ children, ...props }: { children?: ReactNode }) => createElement("MenuView", props, children) };
@@ -91,6 +97,7 @@ vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 import { CameraPanelHost } from "./CameraPanel";
 import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentCameraPanel, handCameraOrigin, hasCameraPanelHost, openCameraPanel, type CameraOrigin } from "./cameraPanelStore";
 import { NORMAL_LENS } from "../cameraLens";
+import { claimPhotoLanding, landingPhotoKey, photoTileShown, reportPhotoLanding } from "./photoLanding";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
@@ -145,6 +152,10 @@ async function settled() {
 
 const panelStyle = () => Object.assign({}, ...[byTestId("camera-panel").props.style].flat(2).filter(Boolean));
 const shown = () => renderer!.root.findAllByType("CameraView" as never).length > 0;
+/** The photo just taken, drawn over the camera, reports it is on screen. */
+const stillDisplayed = () => act(() => { renderer!.root.findByType("Image" as never).props.onDisplay(); });
+const rerender = () => act(() => { renderer!.update(<CameraPanelHost />); });
+const panelMove = () => Object.assign({}, ...(panelStyle().transform as object[]));
 
 const CARD = { x: 16, y: 700, width: 256, height: 162 };
 const PLUS = { x: 21, y: 840, width: 34, height: 34 };
@@ -180,27 +191,51 @@ describe("CameraPanelHost", () => {
 		expect(panelStyle()).toMatchObject({ left: CARD.x, top: CARD.y, width: CARD.width, height: CARD.height, borderRadius: 28, backgroundColor: "#27272a" });
 	});
 
-	it("takes the photo in one tap, with a tap felt, and closes with it", async () => {
+	it("takes the photo in one tap, hands it to the composer at once, and flies it into its tile there", async () => {
 		mountHost();
+		const measureButton = vi.fn(async () => PLUS);
+		handCameraOrigin(cardOrigin(measureButton));
 		const { taken } = await openPanel();
 		await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
 		expect(fixtures.tap).toHaveBeenCalledOnce();
 		expect(fixtures.takePictureAsync).toHaveBeenCalledWith({ quality: 0.82, base64: true, imageType: "jpg", exif: false });
-		await settled();
+		// The panel blinks for the shutter; Android's own would whiten the whole window.
+		expect(camera().props.animateShutter).toBe(false);
+		// The composer has the photo while the panel is still carrying it.
 		await expect(taken).resolves.toEqual({ uri: "file:///shot.jpg", width: 3024, height: 4032, mimeType: "image/jpeg", base64: "aGVsbG8=" });
+		expect(shown()).toBe(true);
+		expect(renderer!.root.findByType("Image" as never).props.source).toEqual({ uri: "file:///shot.jpg" });
+		stillDisplayed();
+		// The composer's tray adds the tile, keeps it hidden, and says where it is.
+		act(() => { claimPhotoLanding("photo-1"); });
+		expect(landingPhotoKey()).toBe("photo-1");
+		photoTileShown("photo-1");
+		await act(async () => { reportPhotoLanding("photo-1", { x: 24, y: 760, width: 80, height: 80, corner: 16 }); });
+		await settled();
+		// Landed: the tile shows and the panel is gone, without a detour into the plus.
+		expect(landingPhotoKey()).toBeNull();
 		expect(shown()).toBe(false);
+		expect(measureButton).not.toHaveBeenCalled();
 	});
 
-	it("shrinks into the plus, found where it is now, before handing over the photo", async () => {
+	it("goes into the plus instead when no tile turns up for the photo", async () => {
 		mountHost();
 		const measureButton = vi.fn(async () => PLUS);
 		handCameraOrigin(cardOrigin(measureButton));
-		let taken!: ReturnType<typeof openCameraPanel>;
-		act(() => { taken = openCameraPanel({ base64: true }); });
-		await act(async () => { await camera().props.onCameraReady(); });
-		await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
+		const { taken } = await openPanel();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
+			stillDisplayed();
+			await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+			expect(measureButton).not.toHaveBeenCalled();
+			await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+		} finally {
+			vi.useRealTimers();
+		}
 		await settled();
 		expect(measureButton).toHaveBeenCalledOnce();
+		expect(shown()).toBe(false);
 		await expect(taken).resolves.toMatchObject({ uri: "file:///shot.jpg" });
 	});
 
@@ -235,9 +270,9 @@ describe("CameraPanelHost", () => {
 		expect(fixtures.takePictureAsync).not.toHaveBeenCalled();
 	});
 
-	it("closes when dragged far enough in any direction, with a tick as it gets there", async () => {
+	it("closes when dragged far enough down or towards a bottom corner, with a tick as it gets there", async () => {
 		mountHost();
-		for (const [x, y] of [[0, 140], [-140, 0], [100, -100]]) {
+		for (const [x, y] of [[0, 140], [-110, 110], [110, 110]]) {
 			const { taken } = await openPanel();
 			act(() => fixtures.pan.onUpdate({ translationX: x / 4, translationY: y / 4 }));
 			expect(fixtures.select).not.toHaveBeenCalled();
@@ -248,6 +283,21 @@ describe("CameraPanelHost", () => {
 			await expect(taken).resolves.toBeNull();
 			fixtures.select.mockClear();
 		}
+	});
+
+	it("never moves up, and stays open when dragged up or across", async () => {
+		mountHost();
+		await openPanel();
+		act(() => fixtures.pan.onUpdate({ translationX: 40, translationY: -300 }));
+		rerender();
+		expect(panelMove()).toMatchObject({ translateX: 40, translateY: 0 });
+		for (const [x, y] of [[0, -300], [300, 0], [-300, -300]]) {
+			act(() => fixtures.pan.onUpdate({ translationX: x, translationY: y }));
+			act(() => fixtures.pan.onEnd({ translationX: x, translationY: y, velocityX: x * 5, velocityY: y * 5 }));
+			await settled();
+			expect(currentCameraPanel()).not.toBeNull();
+		}
+		expect(fixtures.select).not.toHaveBeenCalled();
 	});
 
 	it("closes when flung away, and springs back from a short slow drag", async () => {
@@ -314,5 +364,16 @@ describe("CameraPanelHost", () => {
 		expect(flash()).toBeUndefined();
 		choose("flip");
 		expect(camera().props.facing).toBe("back");
+	});
+});
+
+// The mocks run scheduleOnRN's function in place; the real one rejects a
+// function made inside a worklet, and the app's JS stops with it.
+describe("animation callbacks", () => {
+	it("hand JS work to scheduleOnRN by reference only", () => {
+		for (const file of ["CameraPanel.tsx", "ChatAttachmentMenu.tsx"]) {
+			const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+			expect(source, file).not.toMatch(/scheduleOnRN\(\s*(\(|function|async)/);
+		}
 	});
 });

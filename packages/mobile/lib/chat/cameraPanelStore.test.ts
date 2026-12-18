@@ -72,4 +72,18 @@ describe("camera panel store", () => {
 		request.resolve(photo);
 		await expect(taken).rejects.toThrow("failed");
 	});
+
+	it("hands the photo over while the panel stays up, and closes it later without a second answer", async () => {
+		const listener = vi.fn();
+		const unsubscribe = subscribeCameraPanel(listener);
+		const taken = openCameraPanel({ base64: true });
+		const request = currentCameraPanel()!;
+		request.deliver(photo);
+		await expect(taken).resolves.toEqual(photo);
+		expect(currentCameraPanel()).toBe(request);
+		request.resolve(null);
+		expect(currentCameraPanel()).toBeNull();
+		await expect(taken).resolves.toEqual(photo);
+		unsubscribe();
+	});
 });
