@@ -136,7 +136,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			setRefreshPending(false);
 		}
 	};
-	const refreshing = refreshPending || (isCloud ? (cloudSpend && cloudUsage.isFetching) || (cloudLimitsView && (cloudLimits.isFetching || cloudAccounts.isFetching)) : isLimits ? accounts.isFetching || (!accounts.error && Boolean(accounts.data?.some((account) => account.refreshing))) : report.isFetching);
+	const refreshing = refreshPending || (isCloud ? (cloudSpend && cloudUsage.isFetching) || (cloudLimitsView && (cloudLimits.isFetching || cloudAccounts.isFetching)) : isLimits ? accounts.isFetching : report.isFetching);
 	const loading = <UsageSkeleton view={view === "limits" ? "limits" : "spend"} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
