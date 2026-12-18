@@ -69,8 +69,10 @@ type Loaded = {
 	projectId?: string;
 	/** A Cloud session's file: the committed version on screen. */
 	cloudSha?: string;
+	/** When that version was committed and its size, from the same listing as cloudSha. */
+	cloudFile?: { updatedAt?: string; size?: number };
 	/** A Cloud session's files as listed, where a page's files are found. */
-	cloudListed?: ReadonlyArray<{ path: string; sha256?: string }>;
+	cloudListed?: ReadonlyArray<{ path: string; sha256?: string; updatedAt?: string; size?: number }>;
 };
 
 /** The largest page whose files are looked for, as on the desktop; a larger one is shared alone. */
@@ -147,7 +149,9 @@ function ArtifactShareContent() {
 				if (cloud) {
 					if (orgId) {
 						next.cloudListed = (await client.listSessionArtifacts(orgId, sessionId, signal)).artifacts;
-						next.cloudSha = next.cloudListed.find((file) => file.path === path)?.sha256;
+						const listed = next.cloudListed.find((file) => file.path === path);
+						next.cloudSha = listed?.sha256;
+						if (listed) next.cloudFile = { updatedAt: listed.updatedAt, size: listed.size };
 					}
 				} else if (config) {
 					next.projectId = (await getSession(config, sessionId)).projectId;
@@ -391,8 +395,12 @@ function ArtifactShareContent() {
 	const busy = phase.kind !== "idle";
 	const percent = publishing && publishing.total > 0 ? Math.min(100, Math.round((publishing.sent / publishing.total) * 100)) : 0;
 	const statusValue = link ? (changed ? "Edited since publishing" : "Published") : "Not published";
-	// A snapshot's own edit time and size: the version `changed` compared, which the listing may predate.
-	const version = shareVersionRows(link, { updatedAt: snapshotEditedAt(snapshot?.fingerprint) ?? artifact.updatedAt, size: snapshot?.size ?? artifact.size }, changed);
+	// The edit time and size of the version `changed` compared (a machine's snapshot, or Cloud's
+	// later listing), which the first listing may predate.
+	const version = shareVersionRows(link, {
+		updatedAt: snapshotEditedAt(snapshot?.fingerprint) ?? loaded.cloudFile?.updatedAt ?? artifact.updatedAt,
+		size: snapshot?.size ?? loaded.cloudFile?.size ?? artifact.size,
+	}, changed);
 	// Text files keep versions everywhere; media files only on a machine that says it keeps them.
 	const viewKind = artifactViewKind(artifact);
 	const keepsVersions = canShowArtifactHistory(artifact) || Boolean(history?.media && (viewKind === "video" || viewKind === "audio" || viewKind === "image"));
