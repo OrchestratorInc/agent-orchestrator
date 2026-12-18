@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -47,28 +48,35 @@ func (m *Manager) StopTaskAgent(token domain.TaskPreparationToken) {
 
 func (m *Manager) changeTaskAgent(token domain.TaskPreparationToken, cfg *ports.SpawnConfig) {
 	token = domain.TaskPreparationToken(strings.TrimSpace(string(token)))
-	work := m.recordTaskAgentChoice(token, cfg)
-	if len(work) == 0 {
+	work, previous, done := m.recordTaskAgentChoice(token, cfg)
+	if work == nil {
 		return
 	}
-	// In order: every other preparation's agent stops before this one starts.
+	// Changes run one at a time in the order they were made, and within one,
+	// every other preparation's agent stops before this one starts.
 	m.runInBackground(func() {
+		defer close(done)
+		if previous != nil {
+			<-previous
+		}
 		for _, apply := range work {
-			apply()
+			if err := apply(); err != nil {
+				m.logger.Warn("change prepared task's agent", "error", err)
+				return
+			}
 		}
 	})
 }
 
 // recordTaskAgentChoice returns the stops of other preparations' agents, then
-// token's own change.
-func (m *Manager) recordTaskAgentChoice(token domain.TaskPreparationToken, cfg *ports.SpawnConfig) []func() {
+// token's own change, with the queue position the work must wait for.
+func (m *Manager) recordTaskAgentChoice(token domain.TaskPreparationToken, cfg *ports.SpawnConfig) (work []func() error, previous, done chan struct{}) {
 	m.taskPreparationsMu.Lock()
 	defer m.taskPreparationsMu.Unlock()
 	if m.taskPreparations[token] == nil {
-		return nil
+		return nil, nil, nil
 	}
-	var work []func()
-	var own func()
+	var own func() error
 	for key, prep := range m.taskPreparations {
 		want := cfg
 		if key != token {
@@ -82,55 +90,84 @@ func (m *Manager) recordTaskAgentChoice(token domain.TaskPreparationToken, cfg *
 		if prep.cancelAgentStart != nil {
 			prep.cancelAgentStart()
 		}
-		apply := func() { m.applyTaskAgent(m.backgroundContext, prep, want, choice) }
+		apply := func() error { return m.applyTaskAgent(m.backgroundContext, prep, want, choice) }
 		if key == token {
 			own = apply
 		} else {
 			work = append(work, apply)
 		}
 	}
-	return append(work, own)
+	previous, done = m.taskAgentTail, make(chan struct{})
+	m.taskAgentTail = done
+	return append(work, own), previous, done
 }
 
-func (m *Manager) applyTaskAgent(ctx context.Context, prep *taskPreparation, cfg *ports.SpawnConfig, choice int) {
+// applyTaskAgent makes choice prep's agent. A start that a later choice has
+// replaced is skipped; a stop always runs, because the queue keeps them in order.
+func (m *Manager) applyTaskAgent(ctx context.Context, prep *taskPreparation, cfg *ports.SpawnConfig, choice int) error {
 	if cfg == nil {
 		select {
 		case <-prep.done:
 		default:
-			return // no agent starts before its worktree exists
+			return nil // no agent starts before its worktree exists
 		}
 	}
 	select {
 	case <-prep.done:
 	case <-ctx.Done():
-		return
+		return ctx.Err()
 	}
 	prep.agentMu.Lock()
 	defer prep.agentMu.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m.taskPreparationsMu.Lock()
-	current := m.taskPreparations[domain.TaskPreparationToken(prep.record.ID)] == prep && !prep.cancelled && prep.agentChoice == choice
+	current := m.taskPreparations[domain.TaskPreparationToken(prep.record.ID)] == prep && !prep.cancelled &&
+		(cfg == nil || prep.agentChoice == choice)
 	if current {
 		prep.cancelAgentStart = cancel
 	}
 	m.taskPreparationsMu.Unlock()
 	if !current || prep.err != nil || prep.workspace.Path == "" {
-		return
+		return nil
 	}
-	if err := m.startTaskAgent(ctx, prep, cfg); err != nil && ctx.Err() == nil {
-		m.logger.Warn("start prepared task's agent", "sessionID", prep.record.ID, "error", err)
+	err := m.startTaskAgent(ctx, prep, cfg)
+	if err != nil && ctx.Err() != nil && cfg != nil {
+		return nil // replaced by a later choice
 	}
+	return err
 }
 
 // settleTaskAgent waits for a claimed preparation's agent start to finish,
 // interrupting it after taskAgentSendWait, so the send's own account binding
 // comes after the early start's.
-func (m *Manager) settleTaskAgent(prep *taskPreparation) {
+func (m *Manager) settleTaskAgent(ctx context.Context, prep *taskPreparation) error {
 	timer := time.AfterFunc(taskAgentSendWait, func() { m.interruptTaskAgentStart(prep) })
-	prep.agentMu.Lock()
-	timer.Stop()
+	defer timer.Stop()
+	if err := lockContext(ctx, &prep.agentMu); err != nil {
+		return err
+	}
 	prep.agentMu.Unlock()
+	return nil
+}
+
+// lockContext locks mu unless ctx ends first.
+func lockContext(ctx context.Context, mu *sync.Mutex) error {
+	locked := make(chan struct{})
+	go func() {
+		mu.Lock()
+		close(locked)
+	}()
+	select {
+	case <-locked:
+		return nil
+	case <-ctx.Done():
+		go func() {
+			<-locked
+			mu.Unlock()
+		}()
+		return ctx.Err()
+	}
 }
 
 func (m *Manager) interruptTaskAgentStart(prep *taskPreparation) {
@@ -273,14 +310,17 @@ func (m *Manager) clearTaskPreparationChat(ctx context.Context, id domain.Sessio
 // the replaced agent leaves nothing in the user's thread. A synchronous spawn
 // (usable false) always starts its own. An agent that fails to stop is an
 // error: it would take the send's prompt.
-func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, projectEnv map[string]string, systemPrompt string, usable bool) (bool, error) {
-	prep.agentMu.Lock()
+func (m *Manager) takeTaskAgent(ctx context.Context, prep *taskPreparation, cfg ports.SpawnConfig, project domain.ProjectRecord, systemPrompt string, usable bool) (bool, error) {
+	if err := lockContext(ctx, &prep.agentMu); err != nil {
+		return false, err
+	}
 	defer prep.agentMu.Unlock()
 	if prep.agent == nil {
 		return false, nil
 	}
-	want, err := m.earlyAgentFor(ctx, prep.record.ID, cfg, systemPrompt, projectEnv)
-	if err == nil && usable && cfg.Fork == nil &&
+	want, err := m.earlyAgentFor(ctx, prep.record.ID, cfg, systemPrompt, project.Config.Env)
+	// The project as Send reads it: Setup added since the page opened rules the agent out.
+	if err == nil && usable && cfg.Fork == nil && m.canStartTaskAgentEarly(ctx, project, &cfg) &&
 		prep.agent.matches(want) && m.chat.HasLiveChatController(prep.record.ID) {
 		return true, nil
 	}

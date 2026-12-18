@@ -5028,6 +5028,33 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentStop));
 	});
 
+	it("stops the early agent when the user picks a branch of their own", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+		h.delete.mockResolvedValue({});
+		h.put.mockResolvedValue({});
+		h.ensureTargetedReadiness.mockResolvedValue({ agents: [] });
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "proj-1-7" } };
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "BRANCH_ALREADY_EXISTS", message: "Branch exists" } };
+			return { data: {} };
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await waitFor(() => expect(h.put).toHaveBeenCalled());
+		await act(async () => { await task.launch("Fix it").catch(() => undefined); });
+		const agentStop = ["/api/v1/task-preparations/{token}/agent", { params: { path: { token: "proj-1-7" } } }];
+		expect(h.delete).not.toHaveBeenCalledWith(...agentStop);
+		act(() => { task.errorAction?.input?.onChange("my-branch"); });
+		act(() => { task.errorAction?.onClick(); });
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentStop));
+	});
+
 	it("prepares a listed project's worktree before the project read answers", async () => {
 		h.listedProjects.push("proj-1");
 		h.get.mockImplementation(() => new Promise(() => {}));
