@@ -26,7 +26,10 @@ export function rememberManifest(backend: Pick<FilesBackend, "key">, sessionId: 
 /** How often an open Files screen asks whether the agent changed anything. */
 export const WORKSPACE_POLL_MS = 5_000;
 
-/** Polls to wait after 0, 1, 2 and 3 or more 404s in a row (a missing worktree): 5 s, 5 s, 15 s, 30 s. */
+/**
+ * Polls to wait after 0, 1, 2 and 3 or more 404s in a row (a missing worktree): 5 s, 5 s, 15 s, 30 s.
+ * Only a backend that reports session changes backs off; the change reads the worktree at once.
+ */
 const POLLS_PER_READ = [1, 1, 3, 6];
 
 /** A 404 from the daemon (ApiError) or from Cloud (the CloudError the Cloud backend wraps). */
@@ -101,7 +104,7 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 			}, Math.max(0, lastEventRead + WORKSPACE_POLL_MS - Date.now()));
 		});
 		const timer = setInterval(() => {
-			if (!shouldPoll(AppState.currentState) || ++waited < POLLS_PER_READ[Math.min(missing.current, 3)]!) return;
+			if (!shouldPoll(AppState.currentState) || ++waited < POLLS_PER_READ[backend?.watch ? Math.min(missing.current, 3) : 0]!) return;
 			waited = 0;
 			void load();
 		}, WORKSPACE_POLL_MS);
