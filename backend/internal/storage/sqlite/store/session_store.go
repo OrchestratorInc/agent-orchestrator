@@ -416,7 +416,9 @@ WHERE session_id = ?
 // ClearTaskPreparationChat removes the conversation and provider identity an
 // early agent left on an unclaimed row.
 func (s *Store) ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error {
-	s.writeMu.Lock()
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
