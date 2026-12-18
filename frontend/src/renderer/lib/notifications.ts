@@ -38,6 +38,9 @@ type LiveNotificationEvent =
 	| { kind: "deleted"; notification: NotificationDTO }
 	| { kind: "cleared"; clear: NotificationClear };
 
+/** A notification the daemon took away: every one (`cleared`) or one by id (`deleted`). */
+export type RemovedNotification = { kind: "cleared" } | { kind: "deleted"; id: string };
+
 const latestClearGeneration = new WeakMap<QueryClient, { epoch: string; sequence: number }>();
 const clearedNotificationSnapshots = new WeakMap<QueryClient, NotificationsCache>();
 const notificationReconcilers = new WeakMap<QueryClient, () => Promise<void>>();
@@ -513,6 +516,8 @@ export function createNotificationsTransport(
 	shouldAlert: (notification: NotificationDTO) => boolean = () => true,
 	/** Called once per notification that arrives live, after the OS has been told about it. */
 	onArrived?: (notification: NotificationDTO, watched: boolean) => void,
+	/** Called when the daemon clears every notification or deletes one, from this window or elsewhere. */
+	onRemoved?: (removed: RemovedNotification) => void,
 ) {
 	return {
 		connect() {
@@ -535,7 +540,7 @@ export function createNotificationsTransport(
 						.cancelQueries({ queryKey: ["notifications", "history"] }, { revert: false })
 						.catch(() => undefined)
 						.then(() => {
-							applyNotificationsCleared(queryClient, event.clear);
+							if (applyNotificationsCleared(queryClient, event.clear)) onRemoved?.({ kind: "cleared" });
 						});
 				}
 				if (event.kind === "deleted") {
@@ -544,6 +549,7 @@ export function createNotificationsTransport(
 						.catch(() => undefined)
 						.then(() => {
 							applyNotificationDeleted(queryClient, event.notification);
+							onRemoved?.({ kind: "deleted", id: event.notification.id });
 						});
 				}
 				if (event.kind === "resolved") {

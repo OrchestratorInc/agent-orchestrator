@@ -53,9 +53,10 @@ import {
 	type NotificationsPage,
 	recentNotificationsQueryKey,
 	reconcileNotifications,
+	type RemovedNotification,
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
-import { useUiStore, type GlobalToast as GlobalToastEntry } from "../stores/ui-store";
+import { useUiStore } from "../stores/ui-store";
 import { notificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
@@ -86,7 +87,7 @@ import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notific
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
-import { isNotificationToastKey, notificationToastKey, sessionProvider, showNotificationToast } from "../lib/notification-toast";
+import { dismissNotificationToasts, isNotificationToastKey, notificationToastKey, sessionProvider, showNotificationToast } from "../lib/notification-toast";
 
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
 
@@ -98,13 +99,28 @@ type NotificationCenterProps = {
 };
 
 const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
-const NO_TOASTS: GlobalToastEntry[] = [];
 // Pages of local history the panel loads on its own, per open, to fill a list
 // the preferences leave short; past that, the person asks for more.
 const AUTO_LOCAL_PAGES = 5;
 const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
+
+/** The popup key of a notification from this computer, another computer (`hostId`), or Cloud. */
+function localNotificationToastKey(id: string): string {
+	return notificationToastKey(id);
+}
+function remoteNotificationToastKey(hostId: HostId, id: string): string {
+	return notificationToastKey(`${REMOTE_NOTIFICATION_PREFIX}${notificationKey(hostId, id)}`);
+}
+function cloudNotificationToastKey(id: string): string {
+	return notificationToastKey(`${CLOUD_NOTIFICATION_PREFIX}${id}`);
+}
+function isLocalNotificationToastKey(key: string | undefined): key is string {
+	if (!isNotificationToastKey(key)) return false;
+	const id = key.slice(notificationToastKey("").length);
+	return !id.startsWith(REMOTE_NOTIFICATION_PREFIX) && !id.startsWith(CLOUD_NOTIFICATION_PREFIX);
+}
 
 /** This device's notification settings (Settings > Notifications), not the Cloud mention switches. */
 function useDeliveryPreferences(): NotificationPreferences {
@@ -390,9 +406,20 @@ export function NotificationRuntime() {
 		(notification: NotificationDTO) => shouldAlert(notification.type, "local"),
 		[shouldAlert],
 	);
+	// A popup stays until the person removes it. Clearing or deleting its
+	// notification (here, in another window, or from the CLI) is removing it.
+	const onRemoved = useCallback((removed: RemovedNotification) => {
+		if (removed.kind === "deleted") {
+			dismissNotificationToasts([localNotificationToastKey(removed.id)]);
+			return;
+		}
+		dismissNotificationToasts(useUiStore.getState().globalToasts
+			.map((toast) => toast.dedupeKey)
+			.filter(isLocalNotificationToastKey));
+	}, []);
 	useEffect(
-		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, shouldAlertLocal, onArrived).connect(),
-		[getVisibleAgentSessionId, onArrived, queryClient, shouldAlertLocal],
+		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, shouldAlertLocal, onArrived, onRemoved).connect(),
+		[getVisibleAgentSessionId, onArrived, onRemoved, queryClient, shouldAlertLocal],
 	);
 	useEffect(() => connectRemoteNotificationStreams(queryClient), [queryClient]);
 
@@ -498,38 +525,6 @@ export function NotificationRuntime() {
 			} : undefined);
 		}
 	}, [cloudItems, cloudScope, shouldAlert]);
-
-	// A toast follows its notification: once it is read some other way (its
-	// session opened, the bell opened, the daemon resolved it, another window
-	// read it) or cleared, the card leaves the deck. A row the unread lists
-	// showed as unread and no longer list has been read or cleared too.
-	const toasts = useUiStore((state) => (notificationsRevampEnabled(state) ? state.globalToasts : NO_TOASTS));
-	const toastsSeenUnread = useRef(new Set<string>());
-	useEffect(() => {
-		const unreadByKey = new Map<string, boolean>();
-		for (const row of getCachedNotifications(unreadQuery.data)) unreadByKey.set(notificationToastKey(row.id), row.status === "unread");
-		for (const host of remoteUnread.hosts) {
-			for (const row of host.data?.notifications ?? []) {
-				unreadByKey.set(notificationToastKey(`${REMOTE_NOTIFICATION_PREFIX}${notificationKey(host.hostId, row.id)}`), row.status === "unread");
-			}
-		}
-		for (const row of cloudItems) unreadByKey.set(notificationToastKey(`${CLOUD_NOTIFICATION_PREFIX}${row.id}`), row.status === "unread");
-		const seen = toastsSeenUnread.current;
-		const live = new Set<string>();
-		for (const toast of toasts) {
-			const key = toast.dedupeKey;
-			if (!isNotificationToastKey(key)) continue;
-			live.add(key);
-			const unread = unreadByKey.get(key);
-			if (unread === true) {
-				seen.add(key);
-			} else if (unread === false || seen.has(key)) {
-				seen.delete(key);
-				useUiStore.getState().dismissGlobalToast(toast.nonce);
-			}
-		}
-		for (const key of seen) if (!live.has(key)) seen.delete(key);
-	}, [cloudItems, remoteUnread.hosts, toasts, unreadQuery.data]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
@@ -906,6 +901,8 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		if (clearingAll) return;
 		setActionError(null);
 		setClearingAll(true);
+		// Clear all is the person removing every notification, so their popups go too.
+		dismissNotificationToasts();
 		remoteHistoryGeneration.current += 1;
 		setRemoteOlderPages({});
 		setRemoteLoadingEarlierHost(null);
@@ -941,7 +938,10 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 				})),
 			}));
 		})())
-			.then(() => true, (error: unknown) => {
+			.then(() => {
+				dismissNotificationToasts([hostId === LOCAL_HOST ? localNotificationToastKey(notification.id) : remoteNotificationToastKey(hostId, notification.id)]);
+				return true;
+			}, (error: unknown) => {
 				setActionError(error instanceof Error ? error.message : t("notify.couldNotClearOne"));
 				return false;
 			})
@@ -960,7 +960,10 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		setActionError(null);
 		setClearingNotificationIds((current) => new Set(current).add(clearingId));
 		return clearCloudOne(notification)
-			.then(() => true, (error: unknown) => {
+			.then(() => {
+				dismissNotificationToasts([cloudNotificationToastKey(notification.id)]);
+				return true;
+			}, (error: unknown) => {
 				setActionError(error instanceof Error ? error.message : t("notify.couldNotClearOne"));
 				return false;
 			})

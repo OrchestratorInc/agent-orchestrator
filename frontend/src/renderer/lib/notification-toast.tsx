@@ -17,8 +17,12 @@ export type IncomingNotification = {
 	provider?: AgentProvider;
 };
 
-/** How long a notification stays up; pointing at the deck pauses it. */
-const NOTIFICATION_TOAST_MS = 8_000;
+/**
+ * A notification popup has no timer: it stays until the person removes it
+ * (×, a swipe, pressing it, or clearing or deleting it in the bell). Reading
+ * it some other way leaves it up; the bell's badge and the popup are separate.
+ */
+const NOTIFICATION_TOAST_MS = 0;
 
 /** The toast key of a notification, by the id its inbox gives it (remote and Cloud ids carry their prefix). */
 export function notificationToastKey(id: string): string {
@@ -30,11 +34,28 @@ export function isNotificationToastKey(key: string | undefined): key is string {
 }
 
 /**
+ * Takes notification popups out of the deck because the person removed the
+ * notifications themselves (Clear all, or deleting one): only the given keys,
+ * or every notification popup when `keys` is left out. The popups' `onDismiss`
+ * does not run; the notifications are already gone.
+ */
+export function dismissNotificationToasts(keys?: Iterable<string>) {
+	const wanted = keys ? new Set(keys) : undefined;
+	const { globalToasts, dismissGlobalToast } = useUiStore.getState();
+	for (const toast of globalToasts) {
+		if (!isNotificationToastKey(toast.dedupeKey)) continue;
+		if (wanted && !wanted.has(toast.dedupeKey)) continue;
+		dismissGlobalToast(toast.nonce);
+	}
+}
+
+/**
  * Shows a notification from the bell as a toast the moment it arrives: the
  * daemon's title and body, the session's agent with the sidebar's mark for
  * what happened; pressing the card opens it (without `open` the card only
- * announces). The bell keeps it; the toast only announces it. Closing the card
- * with × or a swipe runs `read`: the person saw it and let it go.
+ * announces). The bell keeps it; the toast only announces it. It stays up
+ * until the person removes it: closing the card with × or a swipe runs `read`,
+ * the person saw it and let it go.
  */
 export function showNotificationToast(
 	notification: IncomingNotification,
