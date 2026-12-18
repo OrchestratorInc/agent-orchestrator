@@ -1131,9 +1131,8 @@ var sessionDeleteDrains = []string{
     SELECT id FROM conversation_provider_events WHERE session_id = ?1 LIMIT ?2
 ) AND EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND is_terminated = 1)`,
 	`DELETE FROM conversation_provider_event_keys WHERE (conversation_id, provider_event_id) IN (
-    SELECT k.conversation_id, k.provider_event_id FROM conversation_provider_event_keys k
-    JOIN conversations c ON c.id = k.conversation_id
-    WHERE c.session_id = ?1 LIMIT ?2
+    SELECT conversation_id, provider_event_id FROM conversation_provider_event_keys
+    WHERE conversation_id IN (` + sessionCascadedConversations + `) LIMIT ?2
 ) AND EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND is_terminated = 1)`,
 	`DELETE FROM conversation_activities WHERE id IN (
     SELECT a.id FROM conversation_activities a
