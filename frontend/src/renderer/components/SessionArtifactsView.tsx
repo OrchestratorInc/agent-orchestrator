@@ -474,7 +474,7 @@ function ArtifactViewerFrame({
 							frame.focus({ preventScroll: true });
 						}}
 						onEscapeKeyDown={(event) => {
-							if (event.target instanceof Element && event.target.closest("[data-artifact-comment-ui]")) event.preventDefault();
+							if (event.defaultPrevented || (event.target instanceof Element && event.target.closest("[data-artifact-comment-ui]"))) event.preventDefault();
 						}}
 						onFocusOutside={(event) => {
 							event.preventDefault();
