@@ -256,9 +256,6 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePre
 	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
-	// Asks origin, without writing to it, whether this machine's Git
-	// credentials can push the branch, so a refusal shows before the move
-	// stops the agent rather than after.
 	if err := sessionmove.CheckPushAccess(ctx, wt, c); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}

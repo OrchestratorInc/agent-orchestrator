@@ -246,7 +246,7 @@ describe("a session on a remote host", () => {
 		renderDialog(remote);
 		const user = userEvent.setup();
 		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
-		expect(await screen.findByText(`${hostAuth} Box A's Orchestrator did not answer, so the outcome is unknown. Check the session before trying again.`)).toBeTruthy();
+		expect(await screen.findByText(`${hostAuth} Box A didn't answer, so the outcome is unknown. Check the session before trying again.`)).toBeTruthy();
 		expect(screen.queryByText("The session continues here, unchanged.")).toBeNull();
 		expect(cloud.createSession).not.toHaveBeenCalled();
 	});
@@ -261,8 +261,32 @@ describe("a session on a remote host", () => {
 		renderDialog(remote);
 		const user = userEvent.setup();
 		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
-		expect(await screen.findByText("Box A's Orchestrator did not answer, so the outcome is unknown. Check the session before trying again.")).toBeTruthy();
+		expect(await screen.findByText("Box A didn't answer, so the outcome is unknown. Check the session before trying again.")).toBeTruthy();
 		expect(screen.queryByText(/This computer's Orchestrator/)).toBeNull();
+	});
+
+	it("names a host that has no label by its id", async () => {
+		daemon.posts = {
+			...moveReplies,
+			[exportPath]: () => {
+				throw new TypeError("fetch failed");
+			},
+		};
+		renderDialog({ ...session, hostId: "box-b" } as WorkspaceSession);
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+		expect(await screen.findByText("box-b didn't answer, so the outcome is unknown. Check the session before trying again.")).toBeTruthy();
+		expect(daemon.postCalls.find((call) => call.path === exportPath)?.body).toMatchObject({ sourceLabel: "box-b" });
+	});
+
+	it("leaves a Cloud refusal's text alone, even with the credentials code", async () => {
+		daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} } };
+		cloud.createSession.mockRejectedValue(new CloudCpError("Cloud could not use its Git credentials.", { status: 409, code: "MOVE_ORIGIN_AUTH" }));
+		renderDialog(remote);
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+		expect(await screen.findByText("Cloud could not use its Git credentials.")).toBeTruthy();
+		expect(screen.queryByText(hostAuth)).toBeNull();
 	});
 
 	it("keeps the daemon's wording for a session on this computer", async () => {

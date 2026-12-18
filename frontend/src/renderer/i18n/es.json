@@ -7194,6 +7194,7 @@
 	"move.noCloudProject": "Orchestrator Cloud no tiene ningún proyecto para este repositorio.",
 	"move.signedOut": "Inicia sesión en Orchestrator Cloud para mover esta sesión.",
 	"move.originAuthOnHost": "Origin rechazó las credenciales de Git de {{host}}. Comprueba que puedes hacer fetch y push del repositorio en {{host}} y vuelve a intentarlo.",
+	"move.hostNoAnswer": "{{host}} no respondió, así que el resultado es desconocido. Revisa la sesión antes de volver a intentarlo.",
 	"move.cloudNeedsUpdate": "Requiere una versión más reciente de Orchestrator Cloud.",
 	"move.cloudAgentUnsupported": "Orchestrator Cloud no ejecuta {{agent}}.",
 	"move.branchInUse": "La sesión de Cloud {{session}} ya está en {{branch}}. Archívala primero.",
