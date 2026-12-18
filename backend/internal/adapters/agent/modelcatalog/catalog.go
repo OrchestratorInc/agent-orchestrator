@@ -892,7 +892,9 @@ func discoverACPOptionCatalog(
 			}
 		}
 	}
-	if selected != "" && len(efforts) > 0 {
+	// Only drivers that send Effort may expose levels: Docker Agent rejects any
+	// effort and Hermes drops it, and the composer auto-sends a fallback level.
+	if (request.AgentID == "opencode" || request.AgentID == "opencode-v2") && selected != "" && len(efforts) > 0 {
 		for index := range models {
 			if models[index].ID == selected {
 				models[index].Efforts = efforts
