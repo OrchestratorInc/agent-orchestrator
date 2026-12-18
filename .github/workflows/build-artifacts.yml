@@ -59,35 +59,50 @@ jobs:
           echo "required=$required" >> "$GITHUB_OUTPUT"
           echo "packaging receipts required: $required ($version)" >> "$GITHUB_STEP_SUMMARY"
 
+  # The matrix is resolved from the requested source ref: the Windows ARM64
+  # target only exists on refs that can build it. Older stable refs are still
+  # rebuilt for repair releases (see the receipt tool checkout below), and
+  # their prepare-agent-browser.mjs has no win32-arm64 target, which would fail
+  # the build job and with it the digests handoff.
+  build-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.resolve.outputs.include }}
+      win32-arm64: ${{ steps.resolve.outputs.win32-arm64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: frontend/scripts
+      - id: resolve
+        shell: bash
+        run: |
+          include='[
+            {"os":"macos-latest","platform":"darwin-arm64","artifact":"mac-arm64"},
+            {"os":"macos-15-intel","platform":"darwin-x64","artifact":"mac-x64"},
+            {"os":"windows-latest","platform":"win32-x64","artifact":"win"},
+            {"os":"ubuntu-22.04","platform":"linux-x64","artifact":"linux"}
+          ]'
+          win32_arm64=false
+          if [ -f frontend/scripts/prepare-agent-browser.mjs ] &&
+             grep -q 'win32-arm64' frontend/scripts/prepare-agent-browser.mjs; then
+            win32_arm64=true
+            include="$(jq -c '. + [{"os":"windows-11-arm","platform":"win32-arm64","artifact":"win-arm64"}]' <<<"$include")"
+          fi
+          echo "win32-arm64=$win32_arm64" >> "$GITHUB_OUTPUT"
+          echo "include=$(jq -c . <<<"$include")" >> "$GITHUB_OUTPUT"
+
   build:
-    needs: receipt-policy
+    needs: [receipt-policy, build-matrix]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # `artifact` is the pinned upload-artifact name the downstream release
-          # conductor consumes; the contained filenames keep the existing stable
-          # alias names so the cask/updater/landing stay compatible. Do not
-          # rename either without updating the conductor.
-          - os: macos-latest
-            platform: darwin-arm64
-            artifact: mac-arm64
-          - os: macos-15-intel
-            platform: darwin-x64
-            artifact: mac-x64
-          - os: windows-latest
-            platform: win32-x64
-            artifact: win
-          # Native ARM64 build. agent-browser is bundled as its x64 executable
-          # under Windows ARM64 emulation (see prepare-agent-browser.mjs).
-          - os: windows-11-arm
-            platform: win32-arm64
-            artifact: win-arm64
-          # Linux tmux links glibc dynamically (#4616). Build on the oldest
-          # supported glibc baseline so the bundle also runs on Ubuntu 22.04.
-          - os: ubuntu-22.04
-            platform: linux-x64
-            artifact: linux
+        # `artifact` is the pinned upload-artifact name the downstream release
+        # conductor consumes; the contained filenames keep the existing stable
+        # alias names so the cask/updater/landing stay compatible. Do not
+        # rename either without updating the conductor. The targets themselves
+        # live in build-matrix above.
+        include: ${{ fromJSON(needs.build-matrix.outputs.include) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -464,10 +479,11 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # One artifact holding every packaging receipt. A release candidate needs all
-  # five; any other version uploads whatever receipts exist without failing.
+  # One artifact holding every packaging receipt. A release candidate needs one
+  # per target the requested ref builds (five on current refs); any other
+  # version uploads whatever receipts exist without failing.
   receipts:
-    needs: [receipt-policy, build]
+    needs: [receipt-policy, build, build-matrix]
     runs-on: ubuntu-latest
     continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
     steps:
@@ -478,9 +494,13 @@ jobs:
           merge-multiple: true
       - name: Check receipts
         shell: bash
+        env:
+          WIN32_ARM64: ${{ needs.build-matrix.outputs.win32-arm64 }}
         run: |
           set -euo pipefail
-          for platform in darwin-arm64 darwin-x64 win32-x64 win32-arm64 linux-x64; do
+          platforms="darwin-arm64 darwin-x64 win32-x64 linux-x64"
+          if [ "$WIN32_ARM64" = "true" ]; then platforms="$platforms win32-arm64"; fi
+          for platform in $platforms; do
             file="receipts/receipt-$platform.json"
             if [ ! -f "$file" ]; then echo "::error::missing packaging receipt for $platform"; exit 1; fi
             jq -e '.schema == "ao.desktop.packaging-receipt" and .schema_version == 1 and .stage == "build-output"' "$file" > /dev/null
