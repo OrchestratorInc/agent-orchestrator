@@ -135,6 +135,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// The harness whose verified sign-in just closed its login panel; its
 	// Account tab announces it and takes focus back.
 	const [signedInAgent, setSignedInAgent] = useState<AgentId | null>(null);
+	// The harness whose override key was removed from AO but could not be
+	// withdrawn from this device's environment.
+	const [keyWithdrawWarning, setKeyWithdrawWarning] = useState<AgentId | null>(null);
 	const refreshEndpoint = useRefreshAfterEndpointChange(hostId);
 	const closeUILogin = (signedIn = false) => {
 		setSignedInAgent(signedIn ? uiLoginAgentRef.current : null);
@@ -638,6 +641,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const authPlan = agentAuthPlans.get(agentId);
 		// Any new login or logout ends the last sign-in's announcement.
 		setSignedInAgent(null);
+		setKeyWithdrawWarning(null);
 		// Any plan with inline methods opens the Account login panel; a plan
 		// without methods falls back to its terminal or documentation flow.
 		if (action === "login" && !terminal && authPlan?.methods?.length) {
@@ -745,7 +749,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return accounts?.find((account) => account.provider === provider && account.device)?.id;
 	}, [hostId, queryClient]);
 
-	const verifyAuthWorkflow = useCallback(async (workflow: AuthTerminalWorkflow, attempts: number, options: { clearedKeyName?: string; withdrawFailed?: boolean } = {}) => {
+	const verifyAuthWorkflow = useCallback(async (workflow: AuthTerminalWorkflow, attempts: number, options: { clearedKeyName?: string } = {}) => {
+		if (!mountedRef.current) return;
 		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined, overrideKey: undefined };
 		setAuthWorkflow(authWorkflowRef.current);
 		const signingIn = workflow.action !== "logout";
@@ -792,7 +797,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				staleTime: 0,
 			}).catch(() => undefined);
 			if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
-			storedKey = keys?.find((key) => key.configured && key.agents.includes(workflow.agentId));
+			// Only a key this harness alone reads is offered for one-click removal:
+			// a shared key is not proven to cause this status, and removing it
+			// would sign other harnesses out too.
+			storedKey = keys?.find((key) => key.configured && key.agents.length === 1 && key.agents[0] === workflow.agentId);
 		}
 		const overrideKey = clearedKeyName && result?.agent?.authStatus === "configured"
 			? { name: clearedKeyName, clearable: false }
@@ -802,11 +810,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			...current,
 			phase: signedOut ? "unauthorized" : "unverified",
 			overrideKey,
-			reason: options.withdrawFailed ? t("settings.apiKeys.removedWithdrawFailed")
-				: !signingIn ? t("settings.harness.logoutUnverified")
-					: signedOut ? t("settings.harness.notLoggedIn")
-						: overrideKey ? t(overrideKey.clearable ? "settings.harness.overrideKeyStored" : "settings.harness.overrideKeyEnv", { name: overrideKey.name })
-							: t("settings.harness.loginUnknown"),
+			reason: !signingIn ? t("settings.harness.logoutUnverified")
+				: signedOut ? t("settings.harness.notLoggedIn")
+					: overrideKey ? t(overrideKey.clearable ? "settings.harness.overrideKeyStored" : "settings.harness.overrideKeyEnv", { name: overrideKey.name })
+						: t("settings.harness.loginUnknown"),
 		} : current);
 	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, refreshCliLogin, shellKey, t]);
 
@@ -817,14 +824,20 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const clearOverrideAndRecheck = useCallback(async (workflow: AuthTerminalWorkflow) => {
 		const key = workflow.overrideKey;
-		if (!key?.clearable || authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+		if (!mountedRef.current || !key?.clearable || authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
 		try {
 			const result = await removeProviderKey(key.name, hostId);
+			if (!mountedRef.current) return;
+			// Shown outside the terminal panel, so it stays even when the recheck
+			// succeeds and closes the panel.
+			if (result.withdrawFailed) setKeyWithdrawWarning(workflow.agentId);
 			await invalidateProviderKeys();
+			if (!mountedRef.current) return;
 			const current = authWorkflowRef.current;
 			if (current?.terminal.handleId !== workflow.terminal.handleId || current.phase !== "unverified") return;
-			await verifyAuthWorkflow(workflow, 1, { clearedKeyName: key.name, withdrawFailed: result.withdrawFailed });
+			await verifyAuthWorkflow(workflow, 1, { clearedKeyName: key.name });
 		} catch (error) {
+			if (!mountedRef.current) return;
 			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 				...current,
 				reason: error instanceof Error ? error.message : t("settings.harness.authFailed"),
@@ -883,6 +896,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return () => {
 			mountedRef.current = false;
 			const workflow = authWorkflowRef.current;
+			// Clearing ownership stops any in-flight recheck from acting after unmount.
+			authWorkflowRef.current = null;
 			if (workflow) void closeAuthTerminal(workflow.terminal.handleId, hostId).catch(() => undefined);
 		};
 	}, [hostId]);
@@ -981,6 +996,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			/> : undefined}
 			authWorkflowActive={Boolean(authWorkflow) || uiLoginAgent !== null}
 			signedIn={signedInAgent === agentId}
+			keyWarning={keyWithdrawWarning === agentId ? t("settings.apiKeys.removedWithdrawFailed") : undefined}
 			copied={copiedAgent === agentId}
 			diagnosticsExpanded={expandedDiagnostics[agentId] === true}
 			onToggleDiagnostics={() => setExpandedDiagnostics((current) => ({ ...current, [agentId]: !current[agentId] }))}
