@@ -13,7 +13,7 @@ import {
 	uploadArtifactSnapshot,
 	type ArtifactSnapshot,
 } from "../../lib/api";
-import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, shareVersionRows, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
+import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, shareVersionRows, snapshotEditedAt, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
 import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare, shareRecordsGeneration } from "../../lib/artifactShareLinks";
 import type { SessionArtifact } from "../../lib/artifacts";
 import { hexDigest } from "../../lib/cloud/attachments";
@@ -354,7 +354,8 @@ function ArtifactShareContent() {
 	const busy = phase.kind !== "idle";
 	const percent = publishing && publishing.total > 0 ? Math.min(100, Math.round((publishing.sent / publishing.total) * 100)) : 0;
 	const statusValue = link ? (changed ? "Edited since publishing" : "Published") : "Not published";
-	const version = shareVersionRows(link, { updatedAt: artifact.updatedAt, size: snapshot?.size ?? artifact.size }, changed);
+	// A snapshot's own edit time and size: the version `changed` compared, which the listing may predate.
+	const version = shareVersionRows(link, { updatedAt: snapshotEditedAt(snapshot?.fingerprint) ?? artifact.updatedAt, size: snapshot?.size ?? artifact.size }, changed);
 	const pageFiles = snapshot?.files.length || snapshot?.skipped.length
 		? [`${snapshot.files.length} included`, snapshot.skipped.length ? `${snapshot.skipped.length} left out` : ""].filter(Boolean).join(", ")
 		: undefined;

@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { ArtifactSnapshot } from "./api";
-import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, shareVersionRows, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
+import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, shareVersionRows, snapshotEditedAt, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
 import { CloudError } from "./cloud/errors";
 import type { CloudArtifactShare } from "./cloud/types";
 
@@ -354,5 +354,18 @@ describe("shareVersionRows", () => {
 	it("leaves out a time it doesn't have", () => {
 		expect(shareVersionRows({ size: 100 }, { size: 100 }, true, now, "en-US")).toEqual({ size: "100 B" });
 		expect(shareVersionRows(undefined, { updatedAt: at(16, 8), size: 100 }, false, now, "en-US")).toEqual({ size: "100 B" });
+	});
+});
+
+describe("snapshotEditedAt", () => {
+	it("reads the edit time of the version the machine copied from its fingerprint (size:mtime ms)", () => {
+		expect(snapshotEditedAt("11744051:1797591480000")).toBe(new Date(1797591480000).toISOString());
+	});
+
+	it("has none for a fingerprint it doesn't know", () => {
+		expect(snapshotEditedAt(undefined)).toBeUndefined();
+		expect(snapshotEditedAt("")).toBeUndefined();
+		expect(snapshotEditedAt("abc")).toBeUndefined();
+		expect(snapshotEditedAt("12:0")).toBeUndefined();
 	});
 });

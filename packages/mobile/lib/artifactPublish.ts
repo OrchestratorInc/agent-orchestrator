@@ -380,3 +380,14 @@ export function shareVersionRows(
 		size: before === size ? size : `${before} → ${size}`,
 	};
 }
+
+/**
+ * When the version a machine's snapshot copied was last edited, from its
+ * fingerprint ("<size>:<modified, Unix ms>"). The listing's time can be older:
+ * the file may be edited between the list and the copy, and the copy is what
+ * the link is compared with.
+ */
+export function snapshotEditedAt(fingerprint: string | undefined): string | undefined {
+	const ms = Number(/^\d+:(\d+)$/.exec(fingerprint ?? "")?.[1]);
+	return ms > 0 ? new Date(ms).toISOString() : undefined;
+}
