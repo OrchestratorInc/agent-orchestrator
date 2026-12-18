@@ -1163,6 +1163,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					err = setMode(mode)
 				}
 				if err != nil {
+					c.mu.Lock()
+					c.appliedMode = ""
+					c.mu.Unlock()
 					if isACPMethodNotFound(err) {
 						return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 					}

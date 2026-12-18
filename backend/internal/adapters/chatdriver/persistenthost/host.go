@@ -47,7 +47,7 @@ const (
 	detachedLimit = 30 * time.Minute
 )
 
-var detachedCheckInterval = 30 * time.Second
+var detachedCheckInterval = 5 * time.Second
 
 // Protocol selects the provider-wire behavior owned by the host.
 type Protocol string

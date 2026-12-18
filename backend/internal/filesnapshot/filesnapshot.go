@@ -152,6 +152,7 @@ func Capture(ctx context.Context, workspace string, refs ...string) error {
 		return err
 	}
 	if !target.detached && target.headTree != "" {
+		indexBefore, indexBeforeErr := os.Stat(target.realIndex)
 		var statusOut, assumeOut string
 		var statusErr, assumeErr error
 		var wg sync.WaitGroup
@@ -166,12 +167,17 @@ func Capture(ctx context.Context, workspace string, refs ...string) error {
 			assumeOut, assumeErr = git(ctx, target.top, nil, nil, "ls-files", "-v", "-z")
 		}()
 		wg.Wait()
+		indexAfter, indexAfterErr := os.Stat(target.realIndex)
+		indexUnchanged := indexBeforeErr == nil && indexAfterErr == nil &&
+			os.SameFile(indexBefore, indexAfter) &&
+			indexBefore.Size() == indexAfter.Size() &&
+			indexBefore.ModTime().Equal(indexAfter.ModTime())
 		var assumeMarked []string
-		if assumeErr == nil {
+		if assumeErr == nil && indexUnchanged {
 			assumeMarked = assumeUnchangedPaths(assumeOut)
 		}
 		statusOID, dirty, hasUntracked := parseStatusV2(statusOut)
-		if statusErr == nil && !dirty && statusOID == target.head && assumeErr == nil && len(assumeMarked) == 0 {
+		if statusErr == nil && !dirty && statusOID == target.head && assumeErr == nil && indexUnchanged && len(assumeMarked) == 0 {
 			if headNow, headErr := git(ctx, target.top, nil, nil, "rev-parse", "--verify", "HEAD"); headErr == nil && headNow == target.head {
 				key := cleanSnapshotKey{top: target.top, head: target.head}
 				cleanSnapshotsMu.Lock()
@@ -200,7 +206,7 @@ func Capture(ctx context.Context, workspace string, refs ...string) error {
 				return err
 			}
 		}
-		current, err := captureWith(ctx, target.top, target.realIndex, nil, assumeMarked, assumeErr == nil)
+		current, err := captureWith(ctx, target.top, target.realIndex, nil, assumeMarked, assumeErr == nil && indexUnchanged)
 		if err != nil {
 			return err
 		}
