@@ -414,7 +414,7 @@ type writerHoldHookStore struct {
 func (s *writerHoldHookStore) closeStore() error {
 	var err error
 	s.closeOnce.Do(func() {
-		err = s.Store.Close()
+		err = s.Close()
 	})
 	return err
 }
@@ -535,10 +535,10 @@ type sqliteTransitionFixture struct {
 }
 
 func newSQLiteTransitionFixture(
+	bgCtx context.Context,
 	t *testing.T,
 	dataDir string,
 	mode domain.SessionMode,
-	bgCtx context.Context,
 ) sqliteTransitionFixture {
 	t.Helper()
 	st, err := sqlitetest.Open(dataDir)
@@ -670,7 +670,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 	t.Run("fail_after_70s_hold", func(t *testing.T) {
 		dataDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeTUI, context.Background())
+			fx := newSQLiteTransitionFixture(context.Background(), t, dataDir, domain.SessionModeTUI)
 			var holdDone <-chan error
 			fx.store.onCreate = func() {
 				holdDone = holdSQLiteWriter(t, fx.store.Store, fx.holderID, time.Now().UTC(), func() {
@@ -703,7 +703,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 	t.Run("completes_after_20s_hold", func(t *testing.T) {
 		dataDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeTUI, context.Background())
+			fx := newSQLiteTransitionFixture(context.Background(), t, dataDir, domain.SessionModeTUI)
 			var holdDone <-chan error
 			fx.store.onCreate = func() {
 				holdDone = holdSQLiteWriter(t, fx.store.Store, fx.holderID, time.Now().UTC(), func() {
@@ -731,7 +731,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 	t.Run("source_fence_fail_after_70s_hold", func(t *testing.T) {
 		dataDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeChat, context.Background())
+			fx := newSQLiteTransitionFixture(context.Background(), t, dataDir, domain.SessionModeChat)
 			var holdDone <-chan error
 			fx.chat.onArm = func() error {
 				holdDone = holdSQLiteWriter(t, fx.store.Store, fx.holderID, time.Now().UTC(), func() {
@@ -764,7 +764,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 	t.Run("rollback_after_70s_hold", func(t *testing.T) {
 		dataDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeTUI, context.Background())
+			fx := newSQLiteTransitionFixture(context.Background(), t, dataDir, domain.SessionModeTUI)
 			var holdDone <-chan error
 			fx.chat.onStart = func() error {
 				holdDone = holdSQLiteWriter(t, fx.store.Store, fx.holderID, time.Now().UTC(), func() {
@@ -801,7 +801,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 	t.Run("completed_after_70s_hold", func(t *testing.T) {
 		dataDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeTUI, context.Background())
+			fx := newSQLiteTransitionFixture(context.Background(), t, dataDir, domain.SessionModeTUI)
 			var holdDone <-chan error
 			var holdOnce sync.Once
 			fx.store.onAdvance = func(next domain.SessionInterfaceTransitionPhase) {
@@ -837,7 +837,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 	t.Run("cancel_after_70s_hold", func(t *testing.T) {
 		dataDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeTUI, context.Background())
+			fx := newSQLiteTransitionFixture(context.Background(), t, dataDir, domain.SessionModeTUI)
 			var holdDone <-chan error
 			fx.store.onCreate = func() {
 				holdDone = holdSQLiteWriter(t, fx.store.Store, fx.holderID, time.Now().UTC(), func() {
@@ -876,7 +876,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 	t.Run("worker_cancel_after_70s_hold", func(t *testing.T) {
 		dataDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeTUI, context.Background())
+			fx := newSQLiteTransitionFixture(context.Background(), t, dataDir, domain.SessionModeTUI)
 			var holdDone <-chan error
 			fx.chat.onPreflight = func() error {
 				holdDone = holdSQLiteWriter(t, fx.store.Store, fx.holderID, time.Now().UTC(), func() {
@@ -907,7 +907,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 	t.Run("account_switch_fail_and_rollback_after_70s_hold", func(t *testing.T) {
 		dataDir := t.TempDir()
 		synctest.Test(t, func(t *testing.T) {
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeTUI, context.Background())
+			fx := newSQLiteTransitionFixture(context.Background(), t, dataDir, domain.SessionModeTUI)
 			var holdDone <-chan error
 			fx.store.onCreate = func() {
 				holdDone = holdSQLiteWriter(t, fx.store.Store, fx.holderID, time.Now().UTC(), func() {
@@ -981,7 +981,7 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			daemonCtx, stopDaemon := context.WithCancel(context.Background())
 			defer stopDaemon()
-			fx := newSQLiteTransitionFixture(t, dataDir, domain.SessionModeTUI, daemonCtx)
+			fx := newSQLiteTransitionFixture(daemonCtx, t, dataDir, domain.SessionModeTUI)
 			sessionID = fx.sessionID
 
 			release := make(chan struct{})
