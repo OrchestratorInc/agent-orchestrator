@@ -682,6 +682,34 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).getByRole("button", { name: "Next models" })).toBeDisabled();
 	});
 
+	it("isolates each model name's direction from its badges and reads the search in its own direction", async () => {
+		mockInstalledOperations("npm");
+		const models = { agentId: "codex", models: [
+			{ id: "rtl-dev", label: "نموذج Dev (2)", isDefault: true, efforts: [] },
+			{ id: "gpt-latin", label: "GPT Latin (2)", efforts: [] },
+			...Array.from({ length: 10 }, (_, index) => ({ id: `model-${index + 1}`, label: `Model ${index + 1}`, efforts: [] })),
+		] };
+		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/agents/{agent}/models"
+			? { data: models } as never : (get as (path: string, options: unknown) => Promise<never>)(path, options));
+		renderSection();
+		const page = await findAgentRow("codex");
+		await userEvent.click(within(page).getByRole("tab", { name: "Models" }));
+		const list = await within(page).findByRole("list", { name: "Available models" });
+		const badge = within(list).getByText("Default");
+		for (const label of ["نموذج Dev (2)", "GPT Latin (2)"]) {
+			const name = within(list).getByText(label);
+			expect(name).toHaveAttribute("dir", "auto");
+			expect(name.textContent).toBe(label);
+			expect(name).not.toContainElement(badge);
+		}
+		const search = within(page).getByRole("searchbox");
+		expect(search).toHaveAttribute("dir", "auto");
+		await userEvent.type(search, "نموذج");
+		expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+		expect(within(list).getByText("نموذج Dev (2)")).toHaveAttribute("dir", "auto");
+	});
+
 	function mockModelSwitches(disabledModels: string[], catalog: { id: string; label: string; isDefault?: boolean; provider?: string }[] = [
 		{ id: "gpt-a", label: "GPT A", isDefault: true },
 		{ id: "gpt-b", label: "GPT B" },

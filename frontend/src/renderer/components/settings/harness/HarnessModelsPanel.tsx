@@ -259,7 +259,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		{defaultError ? <p role="alert" className="text-xs text-error">{defaultError}</p> : null}
 		{providerModels.length > MODELS_PAGE_SIZE ? <label data-field="search" className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
 			<Search aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
-			<input type="search" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
+			<input type="search" dir="auto" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
 				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }}
 				{...modelFilterEscapeProps(modelSearch, () => { setModelSearch(""); setPage(0); })} />
@@ -272,7 +272,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				{visibleModels.map((model) => <li key={model.id} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 gap-4")}>
 					<span className="min-w-0 flex-1">
 						<span className="flex flex-wrap items-center gap-2 text-sm leading-5 text-settings-label">
-							{agentModelDisplayLabel(agentId, model.label)}
+							<span dir="auto">{agentModelDisplayLabel(agentId, model.label)}</span>
 							{model.isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-muted">{t("settings.harness.models.default")}</span> : null}
 						</span>
 						{/* Only facts the harness reports; nothing is shown in place of a missing value. */}
