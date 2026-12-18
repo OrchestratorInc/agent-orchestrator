@@ -416,6 +416,27 @@ describe("CloudProvider", () => {
 		}
 	});
 
+	// Removal failed and the account stays signed in: the registration this
+	// sign-out stopped is replaced, not lost until the next launch.
+	it("registers again when sign-out stopped a registration and then couldn't remove the phone", async () => {
+		fixtures.register.mockImplementationOnce((_client: unknown, options: { cancelled: () => boolean }) => new Promise((resolve) => {
+			const poll = setInterval(() => { if (options.cancelled()) { clearInterval(poll); resolve({ ok: false }); } }, 100);
+		}));
+		fixtures.unregister.mockImplementation(async () => false);
+		vi.useFakeTimers();
+		try {
+			await mount();
+			expect(fixtures.register).toHaveBeenCalledTimes(1);
+			let failed = false;
+			void latest!.signOut().catch(() => { failed = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(failed).toBe(true);
+			expect(fixtures.register).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();
