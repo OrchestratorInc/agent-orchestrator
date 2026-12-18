@@ -2540,6 +2540,7 @@ function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
 	return {
 		status: "not-accepted",
 		reason: steerRefusal(error) ?? apiErrorMessage(error),
+		code,
 	};
 }
 

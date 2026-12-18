@@ -65,8 +65,11 @@ export function BotWorkingBubble({ face, phrase, label, away }: {
 		<div className="bot-typing-enter flex min-w-0 items-center gap-2" role="status" aria-label={text ?? t("bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
 			<span aria-hidden="true" className="flex w-5 shrink-0 justify-center">{face}</span>
 			<div className={cn(REPLY_BUBBLE_CLASS, "select-none text-muted-foreground")}>
-				<div className={cn("overflow-hidden", !size.snap && "transition-[width] duration-200 ease-out motion-reduce:transition-none")} style={{ width: size.width }}>
-					<span ref={words} className="inline-flex items-center gap-2 whitespace-nowrap">
+				{/* Flex, not block: an inline-flex line in a block box keeps room for a
+				    descender under it, which stood the bubble 1.5px taller than a line of
+				    reply, so the turn shifted when the reply took its place. */}
+				<div className={cn("flex overflow-hidden", !size.snap && "transition-[width] duration-200 ease-out motion-reduce:transition-none")} style={{ width: size.width }}>
+					<span ref={words} className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
 						<span aria-hidden="true" data-testid="bot-working-dots" className="inline-flex h-5 items-center gap-1.5 px-0.5">
 							<span className="bot-typing-dot" />
 							<span className="bot-typing-dot" />

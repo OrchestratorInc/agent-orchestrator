@@ -4694,15 +4694,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-right-radius: 4px;
 }
 
-/* See ChatWorkspace: a bubbles chat's virtual list clips what draws below its
-   measured end, so it never stretches the scroll. Sideways and a little below
-   stay visible for shadows and focus rings. */
-.chat-virtual-rows-clip {
-	overflow-x: visible;
-	overflow-y: clip;
-	overflow-clip-margin: 4px;
-}
-
 /* Bubbles in a row sit 2px apart. The gap is the rows' own padding (with a
    matching negative margin, so nothing moves), so the pointer passing from one
    bubble to the next never leaves a row and the hover actions do not flicker. */
@@ -4730,6 +4721,19 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 [data-bubble-stack] > :not([data-bubble-user]) + [data-bubble-user] {
 	margin-top: 6px;
+}
+
+/* The live row under a reply is just one more bot bubble: the same 2px as the
+   rest, not the pull-up it takes to meet the plain chat's 10px gap. With
+   nothing to show (the reply is streaming) it takes no room at all: left in the
+   flow at 0px it still took its gap and margin, so the turn came up 4px short
+   under the reply and grew back when the row left, nudging the view. */
+[data-bubble-stack] > [data-turn-live-row] {
+	margin-top: 0;
+}
+
+[data-bubble-stack] > [data-turn-live-row]:has(> * > .bot-typing-presence[hidden]) {
+	display: none;
 }
 
 /* The lines of a bubble break evenly, so the longest one is not far past the

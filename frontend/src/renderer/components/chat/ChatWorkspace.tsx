@@ -1431,6 +1431,9 @@ function ChatWorkspaceContent({
 	const [steerStartedAt, setSteerStartedAt] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [steerErrors, setSteerErrors] = useState<Readonly<Record<string, string>>>({});
 	const [steerEchoes, setSteerEchoes] = useState<readonly SteerEcho[]>([]);
+	// A steer refused because the turn had just ended goes out as a message instead
+	// (steer below), so its "send it as a message" notice no longer applies.
+	const [steerRefusalSent, setSteerRefusalSent] = useState(false);
 	// Counts the reader's sends from this chat's composer that the main
 	// transcript took (a message, one that queues, a steer), so the transcript
 	// brings them to it wherever they had scrolled. A Cloud chat shows no local
@@ -1833,6 +1836,7 @@ function ChatWorkspaceContent({
 		) => {
 			const id = clientMessageId ?? crypto.randomUUID();
 			const sessionId = steerSessionId();
+			setSteerRefusalSent(false);
 			if (onboardingSession) {
 				if (!recoverOnly) trackIntroChatFollowUp(sessionId, id);
 			} else {
@@ -1856,8 +1860,17 @@ function ChatWorkspaceContent({
 				const outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
 				if (carried) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
 				// A refused steer stays in the composer, so its echo goes.
-				if (outcome?.status === "not-accepted") dropEcho();
-				else {
+				if (outcome?.status === "not-accepted") {
+					dropEcho();
+					// The turn ended between the composer choosing to steer and the steer landing
+					// (a quick reply does). The message was meant for the agent either way: send it
+					// as one, instead of leaving it in the composer with a note.
+					if (outcome.code === "CHAT_NO_ACTIVE_TURN" && !recoverOnly && !attachments?.length && !carried) {
+						setSteerRefusalSent(true);
+						await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions);
+						return { status: "accepted" } as const;
+					}
+				} else {
 					const acceptedAfterSequence = latestSequence() ?? 0;
 					setSteerEchoes((current) => current.map((echo) =>
 						echo.clientMessageId === id && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
@@ -1871,7 +1884,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, latestSequence, onboardingSession, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, latestSequence, onboardingSession, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -3091,7 +3104,7 @@ function ChatWorkspaceContent({
 										canSteer={Boolean(onSteer) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}
-										steerRefusal={steerRefusal}
+										steerRefusal={steerRefusalSent ? undefined : steerRefusal}
 										onCompact={newWorkDisabled || snapshot.controller.state === "hibernated" ? undefined : onCompact}
 										compacting={compacting}
 										compactUnavailable={compactRefusal}
@@ -6106,7 +6119,9 @@ export function Timeline({
 		// scrollTop to the shorter content, and the view jumps up and never comes back.
 		// Wait for the DOM to catch up; the resize that follows re-runs this.
 		if (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize()) return;
-		const nextHeight = (virtualAnchor || anchor)
+		// A bubbles chat adds a message under the last one, as a messaging app does; it
+		// does not lift the newest prompt to the top of the view with room under it.
+		const nextHeight = !followsBubbles && (virtualAnchor || anchor)
 			? promptSpacerHeight({
 					viewportHeight: node.clientHeight,
 					contentHeightWithoutSpacer: node.scrollHeight - pad.offsetHeight,
@@ -6118,7 +6133,7 @@ export function Timeline({
 		if (Math.abs(pad.offsetHeight - nextHeight) > 0.5) {
 			pad.style.height = `${nextHeight}px`;
 		}
-	}, [virtualized, virtualizer, groups]);
+	}, [virtualized, virtualizer, groups, followsBubbles]);
 
 	// Opening a chat lands at the end instantly. Long histories measure their rows
 	// over the first frames (and may arrive in more than one snapshot), so keep
@@ -7132,11 +7147,7 @@ export function Timeline({
 						</div>
 					) : null}
 					{showTimelineStart ? <div ref={timelineStartBox} className="min-w-0">{timelineStart}</div> : null}
-					{/* A bubbles chat's list ends where its measured rows do. A row still growing (a
-					    reply streaming as a message splits its turn) can draw past that for a frame
-					    before it is measured again; counted, that overshoot is where the view would
-					    stick to, and it would drop back once the row is measured. */}
-					<div ref={virtualContent} className={virtualized ? cn("relative w-full", paddedRows && "chat-virtual-rows-clip") : paddedRows ? "flex min-w-0 flex-col" : "contents"}
+					<div ref={virtualContent} className={virtualized ? "relative w-full" : paddedRows ? "flex min-w-0 flex-col" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
 						const renderTurn = (turn: TimelineGroup) => {
