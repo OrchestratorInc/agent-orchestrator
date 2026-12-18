@@ -2392,4 +2392,25 @@ describe("agy acp approval under AO's auto tiers", () => {
 		expect(autoRow).toHaveAttribute("aria-checked", "true");
 		expect(autoRow).toHaveTextContent("Edits files and runs commands without asking");
 	});
+
+	it("shows agy's own tiers when switching a bypass chat to agy, with Auto-approve on", async () => {
+		const user = userEvent.setup();
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[]}
+				settings={{ approvalMode: "bypass-permissions" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", pending: { harness: "agy" }, onPendingChange: vi.fn() }}
+			/>,
+		);
+		const picker = screen.getByRole("button", { name: /^Approval policy for / });
+		expect(picker).toHaveTextContent("Auto-approve");
+		await user.click(picker);
+		expect(screen.queryByRole("menuitemradio", { name: /Bypass permissions/ })).not.toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: /Ask for approval/ })).toBeInTheDocument();
+		const autoRow = screen.getByRole("menuitemradio", { name: /Auto-approve/ });
+		expect(autoRow).toHaveAttribute("aria-checked", "true");
+		expect(autoRow).toHaveTextContent("Edits files and runs commands without asking");
+	});
 });
