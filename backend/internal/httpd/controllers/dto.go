@@ -17,6 +17,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/agentauth"
 	chatsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/chat"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/computeruse"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/dictation"
 	projectsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/session"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/sessionimport"
@@ -5701,6 +5702,15 @@ type SessionImportRequest struct {
 // SessionImportResponse retains an outcome for every selected history.
 type SessionImportResponse struct {
 	Results []sessionimport.Result `json:"results"`
+}
+
+// DictationStatusResponse reports local model readiness.
+type DictationStatusResponse = dictation.Status
+
+// DictationRequest changes a catalog model or cancels its installation.
+type DictationRequest struct {
+	Action string `json:"action" enum:"install,select,delete,cancel"`
+	Model  string `json:"model,omitempty"`
 }
 
 // SessionForkOptionsResponse is the body of GET /sessions/{sessionId}/fork-options.

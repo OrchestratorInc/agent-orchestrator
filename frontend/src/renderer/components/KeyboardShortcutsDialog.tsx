@@ -178,8 +178,7 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	// (Esc, the ✕, Customize, or the shortcut pressed again).
 	useEffect(() => { if (!open) setQuery(""); }, [open]);
 	const overrides = useKeybindingsStore((state) => state.overrides);
-	// Dictation is in preview behind Developer mode.
-	const developerMode = useUiStore((state) => state.developerMode);
+	const dictation = useUiStore((state) => state.developerMode && state.dictation);
 	const chatSendKeyMode = useUiStore((state) => state.chatSendKeyMode);
 	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
 	const splitPanes = useSplitPanesEnabled();
@@ -189,9 +188,9 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 		return buildSections(t, isMac, overrides, (id) =>
 			// The dialog's own chord sits in the footer, so it is not repeated as a row.
 			id !== "keyboard-shortcuts" &&
-			(id !== "dictate" || developerMode) &&
+			(id !== "dictate" || dictation) &&
 			(!isSplitPaneShortcut(id) || splitPanes), chatSendKeyMode, chatFollowUpMode);
-	}, [chatFollowUpMode, chatSendKeyMode, developerMode, isMac, overrides, splitPanes, t]);
+	}, [chatFollowUpMode, chatSendKeyMode, dictation, isMac, overrides, splitPanes, t]);
 
 	const shownSections = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);
