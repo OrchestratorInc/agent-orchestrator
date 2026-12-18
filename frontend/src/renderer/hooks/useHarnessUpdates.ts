@@ -208,7 +208,7 @@ export function useStartHarnessUpdate(hostId?: string) {
 				body: { method: methodId, operation: "update", expectedVersion: fresh.latestVersion },
 			});
 			const inUse = harnessInUseFromError(error);
-			if (inUse) return { inUse };
+			if (inUse) return { inUse, advisory: fresh };
 			if (error || !data) return { error: apiErrorMessage(error, t("settings.harness.updateFailed")), advisory: fresh };
 			queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(hostId), (current) => upsertInstallJob(current, data));
 			return { job: data, advisory: fresh };

@@ -10,7 +10,7 @@ import { appI18n } from "../i18n";
 import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey } from "../hooks/useHarnessUpdates";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
-import { useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
+import { autoAttemptedReleases, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
 import type { AgentId } from "../lib/agent-options";
@@ -63,6 +63,7 @@ describe("startup harness update notice", () => {
 		localStorage.clear();
 		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
+		autoAttemptedReleases.clear();
 		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		const readiness = { agents: [agentReadiness("claude-code", "Claude Code")] };
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
@@ -613,6 +614,7 @@ describe("harness updates while sessions run", () => {
 		localStorage.clear();
 		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
+		autoAttemptedReleases.clear();
 		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		advisories = { "claude-code": claudeAdvisory };
 		installs = [];

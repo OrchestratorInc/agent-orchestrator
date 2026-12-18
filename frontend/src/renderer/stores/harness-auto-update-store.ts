@@ -2,6 +2,9 @@ import { create } from "zustand";
 
 export const harnessAutoUpdateStorageKey = "ao.harnessAutoUpdate";
 
+/** Releases already started this launch, kept outside the notice so a remount never retries one. */
+export const autoAttemptedReleases = new Set<string>();
+
 function storage() {
 	if (typeof window === "undefined" || !window.localStorage) return null;
 	return window.localStorage;

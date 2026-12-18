@@ -14,7 +14,7 @@ import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
-import { useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
+import { autoAttemptedReleases, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
 import { useUiStore } from "../stores/ui-store";
 import { AgentAvatar } from "./AgentAvatar";
@@ -66,8 +66,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const failedOutcomes = useHarnessUpdateActivityStore((state) => state.outcomes);
 	const observeActivity = useHarnessUpdateActivityStore((state) => state.observe);
 	const autoUpdate = useHarnessAutoUpdateStore((state) => state.enabled);
-	// Tried once per launch, so a failed release is never retried in a loop.
-	const autoAttempted = useRef(new Set<string>());
 	const stackId = useId();
 	// The expanded stack scrolls; fade its lower edge while more cards sit below.
 	const stackRef = useRef<HTMLDivElement>(null);
@@ -127,6 +125,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		setErrors((current) => ({ ...current, [agentId]: undefined }));
 		try {
 			const result = await startHarnessUpdate({ agentId, methodId, canStart });
+			if (result.advisory?.latestVersion) autoAttemptedReleases.add(harnessUpdateNoticeKey(agentId, result.advisory.latestVersion));
 			if (result.inUse) {
 				// The notice only updates; a refusal is explained, never a session list.
 				const refusal = result.inUse.starting ? t("settings.harness.inUseStarting", { agent: agentLabel(agentId) })
@@ -134,10 +133,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 				setErrors((current) => ({ ...current, [agentId]: refusal }));
 				return result.inUse;
 			}
-			if (result.advisory) {
-				startedUpdates.current.set(agentId, result.advisory);
-				if (result.advisory.latestVersion) autoAttempted.current.add(harnessUpdateNoticeKey(agentId, result.advisory.latestVersion));
-			}
+			if (result.advisory) startedUpdates.current.set(agentId, result.advisory);
 			if (result.error) setErrors((current) => ({ ...current, [agentId]: result.error }));
 			if (!result.job || isActiveInstallJob(result.job)) return undefined;
 			// A job refused before it ran never reaches the sidebar, so the card explains it.
@@ -194,15 +190,17 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			const advisory = query?.data;
 			if (!installed.has(agentId) || query?.isError || !hasConfirmedHarnessUpdate(advisory) || advisoryInUse(advisory)) return [];
 			const key = harnessUpdateNoticeKey(agentId, advisory!.latestVersion!);
-			if (autoAttempted.current.has(key)) return [];
+			if (autoAttemptedReleases.has(key)) return [];
 			const method = installers.data?.find((plan) => plan.agentId === agentId)?.methods.find((candidate) => candidate.id === maintenanceMethodId(advisory));
 			if (!method?.available || !method.updateAvailable) return [];
 			if (needsHarnessLogin(authPlans.data?.find((plan) => plan.agentId === agentId), readinessById.get(agentId)?.authentication.state)) return [];
 			return [{ agentId, advisory: advisory!, methodId: method.id, key }];
 		})[0];
 		if (!target) return;
-		autoAttempted.current.add(target.key);
-		void startUpdate(target.agentId, target.advisory, target.methodId, () => useHarnessAutoUpdateStore.getState().enabled);
+		autoAttemptedReleases.add(target.key);
+		void startUpdate(target.agentId, target.advisory, target.methodId, () => useHarnessAutoUpdateStore.getState().enabled
+			&& [...startingRef.current].every((agentId) => agentId === target.agentId)
+			&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job)));
 	});
 
 	// Settings and the one-time project-click notice are modals that block
