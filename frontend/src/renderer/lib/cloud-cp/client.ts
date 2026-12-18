@@ -77,9 +77,13 @@ import type { CloudCpCreditLedger,
 	CloudCpNotificationListQuery,
 	CloudCpNotificationListResponse,
 	CloudCpOrgCoderConfigResponse,
+	CloudCpAccountDeletion,
+	CloudCpAccountDeletionPreview,
 	CloudCpDataRetention,
 	CloudCpDataRetentionChange,
 	CloudCpPutDataRetentionRequest,
+	CloudCpProfile,
+	CloudCpUpdateProfileRequest,
 	CloudCpPutDefaultInterfaceRequest,
 	CloudCpOrgMembersResponse,
 	CloudCpBillingInterval,
@@ -579,6 +583,20 @@ export interface CloudCpClient {
 	 * `dryRun` nothing changes; both modes count the sessions the period deletes.
 	 */
 	putDataRetention(body: CloudCpPutDataRetentionRequest, options?: CloudCpRequestOptions): Promise<CloudCpDataRetentionChange>;
+	/** The signed-in person's profile. An older control plane answers 404 or 405. */
+	getProfile(options?: CloudCpRequestOptions): Promise<CloudCpProfile>;
+	/** Set the person's own name, or null to follow the sign-in provider's (422 validation_error). */
+	updateProfile(body: CloudCpUpdateProfileRequest, options?: CloudCpRequestOptions): Promise<CloudCpProfile>;
+	/** Remove the person's picture, the sign-in provider's included. */
+	deleteProfileAvatar(options?: CloudCpRequestOptions): Promise<CloudCpProfile>;
+	/** What deleting the person's account deletes, and the organizations that block it. */
+	getAccountDeletion(options?: CloudCpRequestOptions): Promise<CloudCpAccountDeletionPreview>;
+	/**
+	 * Delete the person's account for good, confirmed with their email: 400
+	 * confirmation_mismatch, 409 account_deletion_blocked, 429 rate_limited,
+	 * 503 account_deletion_incomplete when nothing was deleted.
+	 */
+	deleteAccount(body: { confirmation: string }, options?: CloudCpRequestOptions): Promise<CloudCpAccountDeletion>;
 	/**
 	 * Records the user's current default worker session interface, which the
 	 * workers their orchestrators spawn start in. An older control plane
@@ -1568,6 +1586,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider: "byo", computeConnectionId }, signal: o?.signal, resourceForbidden: true }),
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
 		putDataRetention: (body, o) => requestJson("PUT", "/me/data-retention", { body, signal: o?.signal }),
+		getProfile: (o) => requestJson("GET", "/me/profile", { signal: o?.signal }),
+		updateProfile: (body, o) => requestJson("PATCH", "/me/profile", { body, signal: o?.signal }),
+		deleteProfileAvatar: (o) => requestJson("DELETE", "/me/profile/avatar", { signal: o?.signal }),
+		getAccountDeletion: (o) => requestJson("GET", "/me/deletion", { signal: o?.signal }),
+		deleteAccount: (body, o) => requestJson("POST", "/me/deletion", { body, signal: o?.signal }),
 		putDefaultInterface: (body, o) => requestJson("PUT", "/me/default-interface", { body, signal: o?.signal }),
 		putOrgCoderConfig: (orgId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),

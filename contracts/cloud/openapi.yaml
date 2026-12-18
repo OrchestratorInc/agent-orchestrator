@@ -171,6 +171,315 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/profile:
+    get:
+      operationId: getProfile
+      tags: [Account]
+      description: >-
+        The caller's profile: the name and picture other people see next to
+        what they do in Cloud, the email they sign in with (read-only), and
+        what a picture upload may be. displayName is the name the caller
+        chose, or the sign-in provider's (providerDisplayName) until they
+        choose one. avatarUrl is the picture the caller uploaded, the sign-in
+        provider's while they have uploaded none, or null once they removed
+        their picture or when there is none.
+      responses:
+        "200":
+          description: The caller's profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateProfile
+      tags: [Account]
+      description: >-
+        Changes the caller's display name. null goes back to the sign-in
+        provider's name, and keeps following it. A name is trimmed and must
+        be 1 to 120 characters with no control characters. A service key
+        cannot change a profile (403).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileInput"
+      responses:
+        "200":
+          description: The caller's profile as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: validation_error. displayName is empty, too long or holds control characters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/profile/avatar:
+    put:
+      operationId: putProfileAvatar
+      tags: [Account]
+      description: >-
+        Uploads or replaces the caller's profile picture: a PNG, JPEG or WebP
+        image of at most avatarUpload.maxBytes bytes and
+        avatarUpload.maxDimension pixels on each side, sent as the body with
+        its Content-Type. The image's own bytes decide its type, not the
+        header. The previous picture is deleted. Unavailable when the
+        deployment stores no pictures (avatarUpload.enabled false).
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The caller's profile with the new picture.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: avatar_too_large. The body is over avatarUpload.maxBytes (details.maxBytes).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "415":
+          description: unsupported_avatar_type. The body is not a PNG, JPEG or WebP image (details.contentTypes).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: >-
+            invalid_avatar. The image does not decode, or is larger than
+            avatarUpload.maxDimension pixels on a side (details.maxDimension).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "501":
+          description: avatar_upload_unavailable. The deployment stores no profile pictures.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteProfileAvatar
+      tags: [Account]
+      description: >-
+        Removes the caller's profile picture: an uploaded picture is deleted,
+        and the sign-in provider's is no longer shown, so avatarUrl is null
+        until the caller uploads one again. Removing when there is none
+        changes nothing.
+      responses:
+        "200":
+          description: The caller's profile without a picture.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/avatars/{userId}/{avatarId}:
+    get:
+      operationId: getProfileAvatar
+      tags: [Account]
+      security: []
+      description: >-
+        An uploaded profile picture, by the address a profile's avatarUrl
+        gives. It needs no sign-in so an image element can show it; the
+        address names the picture's content, so it is not guessable and never
+        changes, and it is not found once the picture is replaced or removed,
+        or its account deleted.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: avatarId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: The picture.
+          headers:
+            Cache-Control:
+              description: public, max-age=31536000, immutable
+              schema:
+                type: string
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: not_found. No such picture.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/deletion:
+    get:
+      operationId: getAccountDeletion
+      tags: [Account]
+      description: >-
+        What deleting the caller's account would do, changing nothing: the
+        organizations deleted with it (those only the caller belongs to,
+        their subscription canceled), the ones the caller leaves (the
+        organization keeps its projects and sessions, and the caller's seat
+        is released), how many of the caller's sessions lose their content,
+        and what blocks the deletion. A service key cannot read it (403).
+      responses:
+        "200":
+          description: The deletion's effect.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountDeletionPreview"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: deleteAccount
+      tags: [Account]
+      description: >-
+        Deletes the caller's account for good, once confirmation is the
+        account's email (getAccountDeletion's confirmation, compared without
+        case). It first cancels the subscription of each organization it
+        deletes; when that fails nothing is deleted
+        (account_deletion_incomplete). Then, at once and together: every
+        session the caller started (a child session an orchestrator started
+        counts as the orchestrator's creator's) is ended and its artifacts and
+        attachments deleted; the organizations only the caller belongs to
+        are disabled; the caller leaves every other organization and team;
+        the caller's personal skills, agent and provider connections, GitHub
+        connection, service keys, push devices, remote hosts, artifact
+        shares and pending invitations are deleted or revoked; and the
+        account is anonymized, so no token of it is accepted again. The rest
+        finishes in the background and is retried until done: the content
+        of those sessions (as at the end of a data retention period), the
+        stored pictures and skills (every object under the account's own
+        prefix), and the account at the sign-in provider. Every deletion is
+        written to the audit log of each organization it touches. A caller
+        that already deleted their account is signed out (401), so a retry
+        after a lost answer does not delete twice. A service key cannot
+        delete an account (403). Rate limited per account (429
+        rate_limited, Retry-After).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteAccountInput"
+      responses:
+        "200":
+          description: The account is deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountDeletion"
+        "400":
+          description: confirmation_mismatch. confirmation is not the account's email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: unauthorized. The caller is not signed in, or their account is deleted (account_deleted).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            account_deletion_blocked. The caller is the only owner of an
+            organization other people belong to; details.organizations names
+            them. Make someone else an owner, or remove the other members,
+            first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: rate_limited. Too many deletion attempts; try again after Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: >-
+            account_deletion_incomplete. A subscription could not be canceled,
+            or the deletion could not be saved; nothing was deleted, and the
+            request can be sent again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/skills:
     get:
       operationId: listPersonalSkills
@@ -11434,6 +11743,12 @@ components:
           type: string
         authProvider:
           $ref: "#/components/schemas/AuthProvider"
+        avatarUrl:
+          type: string
+          format: uri
+          description: >-
+            The caller's profile picture (Profile.avatarUrl); absent when there
+            is none, and from a control plane without profiles.
     OrganizationMembership:
       type: object
       additionalProperties: false
@@ -11510,6 +11825,157 @@ components:
             - type: string
               format: date-time
             - type: "null"
+    Profile:
+      type: object
+      additionalProperties: false
+      description: The caller's profile.
+      required: [id, email, displayName, providerDisplayName, displayNameCustom, avatarUrl, avatarSource, avatarUpload]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+          description: The email the caller signs in with. Read-only; it changes at the sign-in provider.
+        displayName:
+          type: string
+          description: The name shown for the caller.
+        providerDisplayName:
+          type: string
+          description: The sign-in provider's name for the caller, which displayName follows until they choose one.
+        displayNameCustom:
+          type: boolean
+          description: True once the caller chose their own display name.
+        avatarUrl:
+          description: >-
+            The picture shown for the caller, an absolute URL: their uploaded
+            picture (getProfileAvatar), or the sign-in provider's; null when
+            they removed their picture or have none.
+          oneOf:
+            - type: string
+              format: uri
+            - type: "null"
+        avatarSource:
+          type: string
+          enum: [uploaded, provider, none]
+          description: Where avatarUrl comes from; none when it is null.
+        avatarUpload:
+          $ref: "#/components/schemas/ProfileAvatarUpload"
+    ProfileAvatarUpload:
+      type: object
+      additionalProperties: false
+      description: What putProfileAvatar takes.
+      required: [enabled, maxBytes, maxDimension, contentTypes]
+      properties:
+        enabled:
+          type: boolean
+          description: False when the deployment stores no pictures (putProfileAvatar answers 501).
+        maxBytes:
+          type: integer
+          minimum: 1
+        maxDimension:
+          type: integer
+          minimum: 1
+          description: The largest width and height, in pixels.
+        contentTypes:
+          type: array
+          items:
+            type: string
+            enum: [image/png, image/jpeg, image/webp]
+    UpdateProfileInput:
+      type: object
+      additionalProperties: false
+      required: [displayName]
+      properties:
+        displayName:
+          description: The new display name, or null for the sign-in provider's.
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+            - type: "null"
+    AccountDeletionOrganization:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, kind, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        kind:
+          type: string
+          enum: [personal, team, enterprise]
+        role:
+          $ref: "#/components/schemas/OrganizationRole"
+        subscriptionCanceled:
+          type: boolean
+          description: Only in organizationsDeleted; true when the deletion cancels the organization's paid subscription.
+        otherMembers:
+          type: integer
+          minimum: 0
+          description: Only in blockers; how many other people belong to the organization.
+    AccountDeletionPreview:
+      type: object
+      additionalProperties: false
+      description: What deleting the caller's account would do.
+      required: [confirmation, organizationsDeleted, organizationsLeft, blockers, sessions, personalSkills]
+      properties:
+        confirmation:
+          type: string
+          description: What deleteAccount's confirmation must be, the account's email.
+        organizationsDeleted:
+          type: array
+          description: Organizations only the caller belongs to, deleted with the account.
+          items:
+            $ref: "#/components/schemas/AccountDeletionOrganization"
+        organizationsLeft:
+          type: array
+          description: Organizations the caller leaves; each keeps its projects and sessions.
+          items:
+            $ref: "#/components/schemas/AccountDeletionOrganization"
+        blockers:
+          type: array
+          description: >-
+            Organizations the caller is the only owner of while other people
+            belong to them; while any is listed, deleteAccount answers 409.
+          items:
+            $ref: "#/components/schemas/AccountDeletionOrganization"
+        sessions:
+          type: integer
+          minimum: 0
+          description: The caller's sessions whose content is deleted.
+        personalSkills:
+          type: integer
+          minimum: 0
+          description: The caller's personal skills, deleted.
+    DeleteAccountInput:
+      type: object
+      additionalProperties: false
+      required: [confirmation]
+      properties:
+        confirmation:
+          type: string
+          description: The account's email, as getAccountDeletion's confirmation gives it.
+    AccountDeletion:
+      type: object
+      additionalProperties: false
+      description: A deleted account.
+      required: [status, deletedAt]
+      properties:
+        status:
+          type: string
+          enum: [deleted, finishing]
+          description: >-
+            deleted when everything is gone; finishing while the session
+            content, stored files or sign-in provider account are still being
+            deleted in the background. Either way the account is gone and
+            signs in no more.
+        deletedAt:
+          type: string
+          format: date-time
     PutDataRetentionInput:
       type: object
       additionalProperties: false
