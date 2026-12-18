@@ -87,6 +87,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
 import { BotReplyPreview, REPLY_PREFIX } from "./BotMessageActions";
+import { DRAFT_FILES_ID } from "../../lib/draft-files";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
@@ -905,7 +906,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// takes them to the agent. Only a local session's own composer offers them.
 	const canvasSessionId = assetSessionId ?? draftSessionId;
 	const canvasEnabled = !remoteHost && !cloud;
-	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, canvasEnabled && !queuedDraftScope && !editingQueuedTurnId);
+	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, canvasEnabled && canvasSessionId !== DRAFT_FILES_ID && !queuedDraftScope && !editingQueuedTurnId);
 	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
 	const pendingCanvasComments = useMemo(() => {
 		const unsent = (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id));

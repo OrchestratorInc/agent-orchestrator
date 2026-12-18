@@ -13,6 +13,7 @@ import { fetchWorkspaceFileRevision } from "../../hooks/useSessionWorkspaceFiles
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { cloudHostId } from "../../lib/hosts";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownAssetPath, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
+import { DRAFT_FILES_ID } from "../../lib/draft-files";
 import { attachmentURL } from "./messageAttachments";
 import type { ArtifactRow } from "../../lib/artifacts";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
@@ -74,6 +75,11 @@ export function useChatWorkspaceVideoSrc(src: string | undefined): string | unde
 /** The session of the open chat, or undefined outside one. */
 export function useChatSessionId(): string | undefined {
 	return useContext(ChatImageSourceContext)?.sessionId;
+}
+
+/** Where a message's staged files are read from: its session, or the draft's files while a new task starts. */
+export function useStagedFilesSession(sessionId: string): string {
+	return useChatSessionId() === DRAFT_FILES_ID ? DRAFT_FILES_ID : sessionId;
 }
 
 /** The open chat's session and the artifact files it lists, or undefined outside one. */
