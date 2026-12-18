@@ -45,7 +45,7 @@ vi.mock("./UpdatesManager", () => ({ UpdatesManager: () => null }));
 vi.mock("./UpdateScreen", () => ({ UpdateScreen: () => null }));
 vi.mock("./UpdateRouteKeeper", () => ({ UpdateRouteKeeper: () => null }));
 vi.mock("./StoreUpdateManager", () => ({ StoreUpdateManager: () => null }));
-vi.mock("./chat/CameraPanel", () => ({ CameraPanelHost: () => null }));
+vi.mock("./chat/AttachPanelHost", () => ({ AttachPanelHost: () => null }));
 
 import RootLayout, { unstable_settings } from "../app/_layout";
 

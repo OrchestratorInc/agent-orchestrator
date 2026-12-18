@@ -1,4 +1,4 @@
-import type { WindowRect } from "./cameraPanelStore";
+import type { WindowRect } from "./attachPanelStore";
 
 /** Where a photo lands: its tile in a composer's tray, and the tile's corner. */
 export type PhotoLandingSpot = WindowRect & { corner: number };

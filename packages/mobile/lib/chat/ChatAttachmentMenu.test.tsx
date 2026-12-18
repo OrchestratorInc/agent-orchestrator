@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type Rect = { x: number; y: number; width: number; height: number };
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "ios" as "ios" | "android" },
+	/** Whether this platform draws its own recent photos (iOS). */
+	photoPanel: false,
 	back: [] as (() => boolean)[],
 	focus: vi.fn(),
 	/** Where each measured view is in the window, by testID. */
@@ -63,13 +65,18 @@ vi.mock("../WindowOverlay", async () => {
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: fixtures.platform.OS === "android" ? { color: "ripple" } : undefined, pressed: undefined }) }));
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
+vi.mock("./photoLibrary", () => ({
+	get PHOTO_PANEL_AVAILABLE() {
+		return fixtures.photoPanel;
+	},
+}));
 vi.mock("../ThemeProvider", () => ({
 	useTheme: () => ({ bgElevated: "#27272a", textPrimary: "#fafafa", textSecondary: "#a1a1aa", borderSubtle: "#3f3f46" }),
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 
 import { CARD_PADDING, cardRowHeight } from "./attachCardLayout";
-import { beginCameraAsk, currentCameraPanel, endCameraAsk, openCameraPanel } from "./cameraPanelStore";
+import { beginPanelAsk, currentAttachPanel, endPanelAsk, openCameraPanel, openPhotoPanel } from "./attachPanelStore";
 import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
 
 const PLUS_TARGET = { x: 10, y: 796, width: 44, height: 44 };
@@ -80,6 +87,7 @@ const pickers = { onTakePhoto: vi.fn(), onChoosePhoto: vi.fn(), onChooseFile: vi
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.platform.OS = "ios";
+	fixtures.photoPanel = false;
 	fixtures.back = [];
 	fixtures.focus.mockClear();
 	fixtures.rects = { "chat-attachment-menu": PLUS_TARGET, "chat-attachment-disc": PLUS_DISC };
@@ -91,8 +99,8 @@ beforeEach(() => {
 	});
 });
 afterEach(() => {
-	act(() => { currentCameraPanel()?.resolve(null); });
-	endCameraAsk();
+	act(() => { currentAttachPanel()?.resolve(null); });
+	endPanelAsk();
 	act(() => renderer?.unmount());
 	renderer = undefined;
 	vi.restoreAllMocks();
@@ -180,7 +188,7 @@ describe("ChatAttachmentMenu", () => {
 	});
 
 	it("waits for the camera after Camera, then gives it its place to grow from", async () => {
-		pickers.onTakePhoto.mockImplementation(() => beginCameraAsk());
+		pickers.onTakePhoto.mockImplementation(() => beginPanelAsk());
 		act(() => { renderer = create(menu()); });
 		await openCard();
 		const style = cardStyle();
@@ -192,18 +200,47 @@ describe("ChatAttachmentMenu", () => {
 		act(() => { void openCameraPanel({ base64: true }); });
 		await settled();
 		expect(card()).toBeUndefined();
-		const origin = currentCameraPanel()!.origin!;
+		const origin = currentAttachPanel()!.origin!;
 		expect(origin.card).toEqual({ x: style.left, y: style.top, width: style.width, height: style.height });
 		expect(origin.cardColor).toBe("#27272a");
 		await expect(origin.measureButton()).resolves.toEqual(PLUS_DISC);
 	});
 
+	it("grows on into the recent photos from Photos where the app draws them", async () => {
+		fixtures.photoPanel = true;
+		pickers.onChoosePhoto.mockImplementation(() => beginPanelAsk());
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		const style = cardStyle();
+		act(() => find("attach-card-photos").props.onPress());
+		expect(pickers.onChoosePhoto).toHaveBeenCalledOnce();
+		await settled();
+		expect(card()).toBeDefined();
+		act(() => { void openPhotoPanel({ base64: true }); });
+		await settled();
+		expect(card()).toBeUndefined();
+		const panel = currentAttachPanel()!;
+		expect(panel.kind).toBe("photos");
+		expect(panel.origin!.card).toEqual({ x: style.left, y: style.top, width: style.width, height: style.height });
+	});
+
+	it("closes as the system picker opens when Photos has no access to the library", async () => {
+		fixtures.photoPanel = true;
+		pickers.onChoosePhoto.mockImplementation(() => beginPanelAsk());
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		act(() => find("attach-card-photos").props.onPress());
+		act(() => endPanelAsk());
+		await settled();
+		expect(card()).toBeUndefined();
+	});
+
 	it("closes when the camera never opens: access refused", async () => {
-		pickers.onTakePhoto.mockImplementation(() => beginCameraAsk());
+		pickers.onTakePhoto.mockImplementation(() => beginPanelAsk());
 		act(() => { renderer = create(menu()); });
 		await openCard();
 		act(() => find("attach-card-camera").props.onPress());
-		act(() => endCameraAsk());
+		act(() => endPanelAsk());
 		await settled();
 		expect(card()).toBeUndefined();
 	});
@@ -215,7 +252,7 @@ describe("ChatAttachmentMenu", () => {
 		await settled();
 		expect(card()).toBeUndefined();
 		act(() => { void openCameraPanel({ base64: true }); });
-		expect(currentCameraPanel()!.origin).toBeNull();
+		expect(currentAttachPanel()!.origin).toBeNull();
 	});
 
 	it("closes when attachments turn off while it is open", async () => {

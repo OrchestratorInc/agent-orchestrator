@@ -13,6 +13,7 @@ import { DictationField } from "../voice/DictationField";
 import { MicKey } from "../voice/MicKey";
 import { useVoiceInput } from "../voice/useVoiceInput";
 import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { pickAttachmentPhotos } from "./pickPhotos";
 import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass } from "./composer-glass";
@@ -92,7 +93,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		try {
 			const assets = source === "camera"
 				? await takeAttachmentPhoto({ base64: true })
-				: await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }).then((result) => result.canceled ? null : result.assets);
+				: await pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
 			if (!assets) return;
 			attachComposerImages(key, assets);
 		} catch (cause) {

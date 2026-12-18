@@ -1,4 +1,4 @@
-import type { WindowRect } from "./cameraPanelStore";
+import type { WindowRect } from "./attachPanelStore";
 import { radius, space } from "../tokens";
 
 export type CardPlatform = "ios" | "android";
