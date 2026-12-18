@@ -28,8 +28,8 @@ export function learnRemoteStartedAt(machine: string): number {
 }
 
 /** A newly scanned code may again be older than the machine's internet address. */
-export function restartLearnRemote(): void {
-	askingSince.clear();
+export function restartLearnRemote(machine: string): void {
+	askingSince.delete(machine);
 }
 
 /** Whether stored endpoints reach their machine from any network. */

@@ -1210,18 +1210,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		if (!config || !isConfigured(config) || !appActive) return;
 		let stopped = false;
 		let id: ReturnType<typeof setInterval> | undefined;
-		const started = learnRemoteStartedAt(machineIdentity(config));
 		const stop = () => {
 			stopped = true;
 			clearInterval(id);
 		};
 		const tick = async () => {
-			if (stopped) return;
+			// Past the 2 minutes it only waits: scanning the machine's code starts
+			// them again, and may leave this connection as it is.
+			if (stopped || Date.now() - learnRemoteStartedAt(machineIdentity(config)) > LEARN_REMOTE_FOR_MS) return;
 			const host = await activeHost().catch(() => null);
 			if (stopped) return;
 			// The active machine can change before this config does; its
 			// addresses must not be saved into another machine.
-			if (!host || (config.hostId && host.id !== config.hostId) || knowsRemoteAddress(host.endpoints) || Date.now() - started > LEARN_REMOTE_FOR_MS) {
+			if (!host || (config.hostId && host.id !== config.hostId) || knowsRemoteAddress(host.endpoints)) {
 				stop();
 				return;
 			}

@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { pingServer } from "../lib/api";
 import { AppSymbol } from "../lib/AppSymbol";
 import { pickNormalLens } from "../lib/cameraLens";
-import { saveConfig } from "../lib/config";
+import { machineIdentity, saveConfig } from "../lib/config";
 import {
 	classifyConnectionFailure,
 	describeConnectionFailure,
@@ -145,7 +145,6 @@ export default function PairScreen() {
 			// Android already reads it through accessibilityLiveRegion.
 			if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility([notice.title, notice.message].filter(Boolean).join(". "));
 		}
-		restartLearnRemote();
 		await Promise.all([
 			clearOnboardingSkipped().then(() => reloadConfig()), // reconnect with the new credentials
 			// Held long enough to read; the reconnect runs meanwhile.
@@ -302,6 +301,7 @@ export default function PairScreen() {
 		// The rest of the app still runs off ServerConfig, so the winning
 		// endpoint is written there as well as into the host list.
 		await saveConfig(result.config);
+		restartLearnRemote(machineIdentity(result.config));
 		void loadAccount().then(async (account) => {
 			if (account) {
 				await unignoreAccountHost(account.id, result.host.id);
