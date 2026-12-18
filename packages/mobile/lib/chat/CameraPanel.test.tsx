@@ -7,15 +7,23 @@ const fixtures = vi.hoisted(() => ({
 	insets: { top: 59, bottom: 34, left: 0, right: 0 },
 	dismissKeyboard: vi.fn(),
 	tap: vi.fn(),
+	select: vi.fn(),
 	takePictureAsync: vi.fn(),
 	getAvailableLensesAsync: vi.fn(),
+	back: [] as (() => boolean)[],
+	pan: {} as Record<string, (event: Record<string, number>, success?: boolean) => void>,
 }));
 vi.mock("react-native", async () => {
 	const { createElement } = await import("react");
 	type PressableProps = { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); style?: unknown };
 	return {
+		BackHandler: {
+			addEventListener: (_name: string, listener: () => boolean) => {
+				fixtures.back.push(listener);
+				return { remove: () => { fixtures.back = fixtures.back.filter((entry) => entry !== listener); } };
+			},
+		},
 		Keyboard: { dismiss: fixtures.dismissKeyboard },
-		Modal: "Modal",
 		Platform: fixtures.platform,
 		Pressable: ({ children, style: _style, ...props }: PressableProps) => createElement("Pressable", props, typeof children === "function" ? children({ pressed: false }) : children),
 		StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: { position: "absolute" } },
@@ -23,14 +31,39 @@ vi.mock("react-native", async () => {
 		useWindowDimensions: () => ({ width: 440, height: 956 }),
 	};
 });
-vi.mock("react-native-gesture-handler", async () => {
-	const { createElement } = await import("react");
-	const chain: Record<string, unknown> = {};
-	for (const name of ["runOnJS", "onStart", "onUpdate", "onEnd"]) chain[name] = () => chain;
+vi.mock("react-native-reanimated", async () => {
+	const React = await import("react");
+	const settle = (value: unknown, _options?: unknown, done?: (finished: boolean) => void) => {
+		if (done) queueMicrotask(() => done(true));
+		return value;
+	};
 	return {
-		Gesture: { Pinch: () => chain },
+		default: { View: ({ children, ...props }: { children?: ReactNode }) => React.createElement("AnimatedView", props, children) },
+		Easing: { bezier: () => (value: number) => value, out: (easing: unknown) => easing, quad: null },
+		interpolateColor: (value: number, _input: number[], output: string[]) => (value < 1 ? output[0] : output[1]),
+		useSharedValue: (value: unknown) => React.useRef({ value }).current,
+		useAnimatedStyle: (style: () => unknown) => style(),
+		withDelay: (_ms: number, value: unknown) => value,
+		withSpring: settle,
+		withTiming: settle,
+	};
+});
+vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
+vi.mock("react-native-gesture-handler", () => {
+	const chain = (record?: Record<string, unknown>): Record<string, unknown> => {
+		const self: Record<string, unknown> = {};
+		for (const name of ["runOnJS", "maxPointers", "minDistance"]) self[name] = () => self;
+		for (const name of ["onStart", "onUpdate", "onEnd", "onFinalize"]) {
+			self[name] = (callback: unknown) => {
+				if (record) record[name] = callback;
+				return self;
+			};
+		}
+		return self;
+	};
+	return {
+		Gesture: { Pinch: () => chain(), Pan: () => chain(fixtures.pan), Simultaneous: (...gestures: unknown[]) => gestures },
 		GestureDetector: ({ children }: { children: ReactNode }) => children,
-		GestureHandlerRootView: ({ children, ...props }: { children?: ReactNode }) => createElement("GestureRoot", props, children),
 	};
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => fixtures.insets }));
@@ -47,12 +80,16 @@ vi.mock("@expo/ui/community/menu", async () => {
 	const { createElement } = await import("react");
 	return { MenuView: ({ children, ...props }: { children?: ReactNode }) => createElement("MenuView", props, children) };
 });
+vi.mock("../WindowOverlay", async () => {
+	const { createElement } = await import("react");
+	return { WindowOverlay: ({ children }: { children?: ReactNode }) => createElement("WindowOverlay", null, children) };
+});
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
-vi.mock("../haptics", () => ({ haptics: { tap: fixtures.tap } }));
+vi.mock("../haptics", () => ({ haptics: { tap: fixtures.tap, select: fixtures.select } }));
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 
 import { CameraPanelHost } from "./CameraPanel";
-import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentCameraPanel, openCameraPanel } from "./cameraPanelStore";
+import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentCameraPanel, handCameraOrigin, hasCameraPanelHost, openCameraPanel, type CameraOrigin } from "./cameraPanelStore";
 import { NORMAL_LENS } from "../cameraLens";
 
 let renderer: ReactTestRenderer | undefined;
@@ -61,6 +98,9 @@ beforeEach(() => {
 	fixtures.platform.OS = "ios";
 	fixtures.dismissKeyboard.mockClear();
 	fixtures.tap.mockClear();
+	fixtures.select.mockClear();
+	fixtures.back = [];
+	fixtures.pan = {};
 	fixtures.takePictureAsync.mockReset().mockResolvedValue({ uri: "file:///shot.jpg", width: 3024, height: 4032, base64: "aGVsbG8=" });
 	fixtures.getAvailableLensesAsync.mockReset().mockResolvedValue([
 		{ deviceType: "AVCaptureDeviceTypeBuiltInTripleCamera", localizedName: "Back Triple Camera" },
@@ -98,29 +138,46 @@ async function openPanel(base64 = true) {
 	return { taken };
 }
 
+/** Lets the close animation finish and the request settle. */
+async function settled() {
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
+const panelStyle = () => Object.assign({}, ...[byTestId("camera-panel").props.style].flat(2).filter(Boolean));
+const shown = () => renderer!.root.findAllByType("CameraView" as never).length > 0;
+
+const CARD = { x: 16, y: 700, width: 256, height: 162 };
+const PLUS = { x: 21, y: 840, width: 34, height: 34 };
+function cardOrigin(measureButton = vi.fn(async () => PLUS)): CameraOrigin {
+	return { card: CARD, cardCorner: 28, cardColor: "#27272a", measureButton, buttonColor: "#27272a" };
+}
+
 describe("CameraPanelHost", () => {
-	it("stays shut until a photo is asked for, then rises from the foot of the screen", async () => {
+	it("stays shut until a photo is asked for, then opens over the page", async () => {
 		mountHost();
-		const modal = renderer!.root.findByType("Modal" as never);
-		expect(modal.props.visible).toBe(false);
-		expect(modal.props.transparent).toBe(true);
-		expect(modal.props.animationType).toBe("slide");
-		expect(renderer!.root.findAllByType("CameraView" as never)).toHaveLength(0);
+		expect(hasCameraPanelHost()).toBe(true);
+		expect(renderer!.root.findAllByType("WindowOverlay" as never)).toHaveLength(0);
 		await openPanel();
-		expect(renderer!.root.findByType("Modal" as never).props.visible).toBe(true);
-		// The keyboard's window would sit over the shutter.
+		expect(renderer!.root.findAllByType("WindowOverlay" as never)).toHaveLength(1);
+		// The keyboard would sit over the shutter.
 		expect(fixtures.dismissKeyboard).toHaveBeenCalled();
 	});
 
 	it("draws the preview at the photo's 3:4 with Close, the shutter and the options along its foot", async () => {
 		mountHost();
 		await openPanel();
-		const panel = byTestId("camera-panel");
-		const frame = Object.assign({}, ...[panel.props.style].flat(2).filter(Boolean));
+		const frame = panelStyle();
 		expect(frame.height / frame.width).toBeCloseTo(4 / 3, 1);
 		expect(byTestId("camera-panel-close").props.accessibilityLabel).toBe("Close camera");
 		expect(byTestId("camera-panel-shutter").props.accessibilityLabel).toBe("Take photo");
 		expect(byTestId("camera-panel-options").props.actions.map((action: { title: string }) => action.title)).toEqual(["Flip Camera", "Flash"]);
+	});
+
+	it("starts as the attach menu's card when it was opened from it", () => {
+		mountHost();
+		handCameraOrigin(cardOrigin());
+		act(() => { void openCameraPanel({ base64: true }); });
+		expect(panelStyle()).toMatchObject({ left: CARD.x, top: CARD.y, width: CARD.width, height: CARD.height, borderRadius: 28, backgroundColor: "#27272a" });
 	});
 
 	it("takes the photo in one tap, with a tap felt, and closes with it", async () => {
@@ -129,8 +186,22 @@ describe("CameraPanelHost", () => {
 		await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
 		expect(fixtures.tap).toHaveBeenCalledOnce();
 		expect(fixtures.takePictureAsync).toHaveBeenCalledWith({ quality: 0.82, base64: true, imageType: "jpg", exif: false });
+		await settled();
 		await expect(taken).resolves.toEqual({ uri: "file:///shot.jpg", width: 3024, height: 4032, mimeType: "image/jpeg", base64: "aGVsbG8=" });
-		expect(renderer!.root.findByType("Modal" as never).props.visible).toBe(false);
+		expect(shown()).toBe(false);
+	});
+
+	it("shrinks into the plus, found where it is now, before handing over the photo", async () => {
+		mountHost();
+		const measureButton = vi.fn(async () => PLUS);
+		handCameraOrigin(cardOrigin(measureButton));
+		let taken!: ReturnType<typeof openCameraPanel>;
+		act(() => { taken = openCameraPanel({ base64: true }); });
+		await act(async () => { await camera().props.onCameraReady(); });
+		await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
+		await settled();
+		expect(measureButton).toHaveBeenCalledOnce();
+		await expect(taken).resolves.toMatchObject({ uri: "file:///shot.jpg" });
 	});
 
 	it("reads no data for a caller that reads the file itself", async () => {
@@ -139,6 +210,7 @@ describe("CameraPanelHost", () => {
 		fixtures.takePictureAsync.mockResolvedValue({ uri: "file:///shot.jpg", width: 3024, height: 4032 });
 		await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
 		expect(fixtures.takePictureAsync).toHaveBeenCalledWith(expect.objectContaining({ base64: false }));
+		await settled();
 		await expect(taken).resolves.toMatchObject({ base64: null });
 	});
 
@@ -153,13 +225,42 @@ describe("CameraPanelHost", () => {
 		for (const close of [
 			() => byTestId("camera-panel-close").props.onPress(),
 			() => byTestId("camera-panel-outside").props.onPress(),
-			() => renderer!.root.findByType("Modal" as never).props.onRequestClose(),
+			() => fixtures.back.at(-1)!(),
 		]) {
 			const { taken } = await openPanel();
-			act(() => close());
+			act(() => { close(); });
+			await settled();
 			await expect(taken).resolves.toBeNull();
 		}
 		expect(fixtures.takePictureAsync).not.toHaveBeenCalled();
+	});
+
+	it("closes when dragged far enough in any direction, with a tick as it gets there", async () => {
+		mountHost();
+		for (const [x, y] of [[0, 140], [-140, 0], [100, -100]]) {
+			const { taken } = await openPanel();
+			act(() => fixtures.pan.onUpdate({ translationX: x / 4, translationY: y / 4 }));
+			expect(fixtures.select).not.toHaveBeenCalled();
+			act(() => fixtures.pan.onUpdate({ translationX: x, translationY: y }));
+			expect(fixtures.select).toHaveBeenCalledOnce();
+			act(() => fixtures.pan.onEnd({ translationX: x, translationY: y, velocityX: 0, velocityY: 0 }));
+			await settled();
+			await expect(taken).resolves.toBeNull();
+			fixtures.select.mockClear();
+		}
+	});
+
+	it("closes when flung away, and springs back from a short slow drag", async () => {
+		mountHost();
+		const { taken } = await openPanel();
+		act(() => fixtures.pan.onUpdate({ translationX: 30, translationY: 10 }));
+		act(() => fixtures.pan.onEnd({ translationX: 30, translationY: 10, velocityX: 100, velocityY: 0 }));
+		await settled();
+		expect(currentCameraPanel()).not.toBeNull();
+		act(() => fixtures.pan.onUpdate({ translationX: 0, translationY: 30 }));
+		act(() => fixtures.pan.onEnd({ translationX: 0, translationY: 30, velocityX: 0, velocityY: 1600 }));
+		await settled();
+		await expect(taken).resolves.toBeNull();
 	});
 
 	it("says the photo couldn't be taken when the camera fails", async () => {
@@ -168,6 +269,7 @@ describe("CameraPanelHost", () => {
 		fixtures.takePictureAsync.mockRejectedValue(new Error("native"));
 		const failed = expect(taken).rejects.toThrow(CAMERA_CAPTURE_FAILED);
 		await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
+		await settled();
 		await failed;
 	});
 
@@ -177,6 +279,7 @@ describe("CameraPanelHost", () => {
 		act(() => { taken = openCameraPanel({ base64: true }); });
 		const failed = expect(taken).rejects.toThrow(CAMERA_UNAVAILABLE);
 		act(() => camera().props.onMountError({ message: "Camera could not be started" }));
+		await settled();
 		await failed;
 	});
 
@@ -184,7 +287,8 @@ describe("CameraPanelHost", () => {
 		mountHost();
 		await openPanel();
 		act(() => camera().props.onMountError({ message: "Camera session was reset" }));
-		expect(renderer!.root.findByType("Modal" as never).props.visible).toBe(true);
+		await settled();
+		expect(shown()).toBe(true);
 	});
 
 	it("opens on the 1x lens on iOS rather than the widest", async () => {

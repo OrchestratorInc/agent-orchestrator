@@ -2,7 +2,7 @@ import { useIsFocused, useNavigation, type NativeStackNavigationProp } from "exp
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import { AppSymbol } from "./AppSymbol";
-import { ChatAttachmentMenu, ComposerMenuAnchor } from "./chat/ChatAttachmentMenu";
+import { ChatAttachmentMenu } from "./chat/ChatAttachmentMenu";
 import { ComposerGlass } from "./chat/composer-glass";
 import { ComposerSuggestionPanel } from "./chat/ComposerSuggestionPanel";
 import { findComposerSuggestion, rankComposerSkills, replaceComposerSuggestion } from "./chat/composerSuggestions";
@@ -178,7 +178,6 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 		{overlayHost ? null : skills.panel}
 		<View style={styles.composer} ref={pill} onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
-			<ComposerMenuAnchor>
 			{attachments}
 			<View style={[styles.composerRow, fieldSize.row, dictating ? styles.dictationInsets : styles.fieldInsets, expandColumn && styles.expandInsets]}>
 				{/* While the mic is open the dictation takes the field's place, as
@@ -234,7 +233,6 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 				</View>
 			</>}
 			<View style={[styles.corner, styles.cornerTrailing]}>{roundButton}</View>
-			</ComposerMenuAnchor>
 		</View>
 		{/* The editor's Start waits on what the round button's does, and on
 		    written text: a task of attachments alone starts from the page. */}

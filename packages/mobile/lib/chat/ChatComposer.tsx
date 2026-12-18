@@ -36,7 +36,7 @@ import {
 	type ComposerSuggestion,
 } from "./composerSuggestions";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
-import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
 import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
@@ -1279,7 +1279,6 @@ function Composer({
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
 				{starting && !stopped ? <ComposerStartingShimmer /> : null}
-				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
 						<Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>
@@ -1359,7 +1358,6 @@ function Composer({
 				</View>
 				{/* The session's PR list floats over the pill, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
-				</ComposerMenuAnchor>
 			</View>}
 			{editor.overlay({ text, sendBlocked, canSendEmpty: quotes.length > 0 || attachments.length > 0 })}
 			{/* The effort slider and the permission picker open over the

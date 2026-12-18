@@ -46,3 +46,67 @@ export function pinchedZoom(platform: "ios" | "android", start: number, scale: n
 
 const IOS_ZOOM_RANGE = 100;
 const ANDROID_MAX_RATIO = 8;
+
+/** A box on screen with its corner radius: what the panel animates between. */
+export type PanelBox = { x: number; y: number; width: number; height: number; corner: number };
+
+/**
+ * Where the panel rests in the overlay: centred, PANEL_INSET above the foot.
+ * Square-cornered screens (Android phones, older iPhones) also clear the home
+ * indicator or navigation bar; a rounded screen's corner already holds it.
+ */
+export function cameraPanelRest(frame: PanelFrame, area: { width: number; height: number }, bottomInset: number): PanelBox {
+	const bottom = PANEL_INSET + (frame.corner === radius.xxl ? bottomInset : 0);
+	return {
+		x: (area.width - frame.width) / 2,
+		y: area.height - bottom - frame.height,
+		width: frame.width,
+		height: frame.height,
+		corner: frame.corner,
+	};
+}
+
+/** How far a drag must carry the panel, or how fast, for letting go to close it. */
+export const DRAG_DISMISS_DISTANCE = 96;
+export const DRAG_DISMISS_VELOCITY = 900;
+/** How far the panel shrinks under the finger at most, as a share of its size. */
+const DRAG_MAX_SHRINK = 0.2;
+/** The drag distance over which it reaches that. */
+const DRAG_SHRINK_SPAN = 640;
+/** The least a thrown panel travels past where it was let go. */
+const THROW_MIN_TRAVEL = 360;
+/** How much of a second's worth of the throw's speed it carries on for. */
+const THROW_CARRY = 0.3;
+
+/**
+ * Whether letting go of a drag closes the panel: dragged far enough in any
+ * direction, or flung fast enough away from where it rests. A quick flick
+ * back towards the middle keeps it open.
+ */
+export function shouldDismissDrag(dx: number, dy: number, vx: number, vy: number): boolean {
+	"worklet";
+	if (Math.hypot(dx, dy) >= DRAG_DISMISS_DISTANCE) return true;
+	const speed = Math.hypot(vx, vy);
+	return speed >= DRAG_DISMISS_VELOCITY && vx * dx + vy * dy >= 0;
+}
+
+/** The panel's scale while dragged: smaller the further it goes, as a held card would. */
+export function dragShrink(dx: number, dy: number): number {
+	"worklet";
+	return 1 - DRAG_MAX_SHRINK * Math.min(1, Math.hypot(dx, dy) / DRAG_SHRINK_SPAN);
+}
+
+/**
+ * Where a panel let go past the threshold ends up: carried on along the
+ * throw, or along the drag when it was let go still, far enough to leave.
+ */
+export function throwTarget(dx: number, dy: number, vx: number, vy: number): { x: number; y: number } {
+	"worklet";
+	const speed = Math.hypot(vx, vy);
+	const moving = speed > DRAG_DISMISS_VELOCITY / 4;
+	const length = moving ? speed : Math.hypot(dx, dy) || 1;
+	const ux = (moving ? vx : dx) / length;
+	const uy = (moving ? vy : dy) / length;
+	const travel = Math.max(THROW_MIN_TRAVEL, speed * THROW_CARRY);
+	return { x: dx + ux * travel, y: dy + uy * travel };
+}

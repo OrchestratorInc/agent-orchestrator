@@ -7,7 +7,7 @@ vi.mock("expo-image-picker", () => ({
 	requestCameraPermissionsAsync: fixtures.requestCameraPermissionsAsync,
 }));
 
-import { currentCameraPanel, subscribeCameraPanel } from "./cameraPanelStore";
+import { currentCameraPanel, isAskingForCamera, registerCameraPanelHost } from "./cameraPanelStore";
 import { CAMERA_CAPTURE_FAILED, CAMERA_DENIED, CAMERA_UNAVAILABLE, takeAttachmentPhoto } from "./takePhoto";
 
 const photo = { uri: "file:///photo.jpg", width: 3024, height: 4032, mimeType: "image/jpeg", base64: "aGVsbG8=" };
@@ -23,7 +23,7 @@ async function openedPanel() {
 
 beforeEach(() => {
 	fixtures.requestCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: true });
-	unsubscribeHost = subscribeCameraPanel(() => {});
+	unsubscribeHost = registerCameraPanelHost();
 });
 afterEach(() => {
 	currentCameraPanel()?.resolve(null);
@@ -39,6 +39,21 @@ describe("takeAttachmentPhoto", () => {
 		panel.resolve(photo);
 		await expect(taken).resolves.toEqual([photo]);
 		expect(currentCameraPanel()).toBeNull();
+	});
+
+	it("is asking for a photo from the first moment until the panel closes", async () => {
+		const taken = takeAttachmentPhoto({ base64: true });
+		// Synchronously: the attach menu checks right after the tap.
+		expect(isAskingForCamera()).toBe(true);
+		(await openedPanel()).resolve(null);
+		await taken;
+		expect(isAskingForCamera()).toBe(false);
+	});
+
+	it("stops asking when access is refused", async () => {
+		fixtures.requestCameraPermissionsAsync.mockResolvedValue({ granted: false });
+		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_DENIED);
+		expect(isAskingForCamera()).toBe(false);
 	});
 
 	it("leaves the photo's data unread when the caller reads the file itself", async () => {
