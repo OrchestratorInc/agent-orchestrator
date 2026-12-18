@@ -87,18 +87,25 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 		missing.current = 0;
 		let waited = 0;
 		void load();
-		// A missing worktree is read again as soon as the machine reports a change to the session.
+		// A missing worktree is read again as soon as the machine reports a change to
+		// the session, at most once per WORKSPACE_POLL_MS through a burst of them.
+		let lastEventRead = 0;
+		let pending: ReturnType<typeof setTimeout> | undefined;
 		const unwatch = backend?.watch?.(sessionId, () => {
-			if (missing.current === 0) return;
-			waited = 0;
-			void load();
+			if (missing.current === 0 || pending) return;
+			pending = setTimeout(() => {
+				pending = undefined;
+				lastEventRead = Date.now();
+				waited = 0;
+				void load();
+			}, Math.max(0, lastEventRead + WORKSPACE_POLL_MS - Date.now()));
 		});
 		const timer = setInterval(() => {
 			if (!shouldPoll(AppState.currentState) || ++waited < POLLS_PER_READ[Math.min(missing.current, 3)]!) return;
 			waited = 0;
 			void load();
 		}, WORKSPACE_POLL_MS);
-		return () => { clearInterval(timer); unwatch?.(); };
+		return () => { clearInterval(timer); clearTimeout(pending); unwatch?.(); };
 	}, [backend, load, sessionId]));
 
 	const refresh = useCallback(async () => {
