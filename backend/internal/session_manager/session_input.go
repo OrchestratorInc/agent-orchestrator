@@ -183,6 +183,14 @@ func (m *Manager) beginExitOperation(ctx context.Context, id domain.SessionID) e
 	})
 }
 
+// beginQuitExitOperation is the stop of an app quit or daemon shutdown. It
+// waits for a hibernation, as every operation does, but refuses anything else
+// at once, so one held session cannot spend the shutdown budget the chat
+// teardown after it still needs.
+func (m *Manager) beginQuitExitOperation(ctx context.Context, id domain.SessionID) error {
+	return m.beginAgentOperation(ctx, id, agentOperationExit)
+}
+
 // admissionWait names the operations an admission waits for instead of
 // refusing, and how long it waits for them in all. Every operation also waits
 // for a hibernation, which ends once its bounded shutdown does.

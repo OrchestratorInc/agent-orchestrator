@@ -2,7 +2,9 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -103,4 +105,32 @@ func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A quit or shutdown stops agents within one budget that the chat teardown
+// after it shares, so a session held by a wake is refused at once rather than
+// waited for the way a user's stop waits.
+func TestStopAgentsForQuitDoesNotWaitForAHeldSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, store, runtime, _ := newManager()
+		store.sessions["mer-1"] = domain.SessionRecord{
+			ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+			Activity: domain.Activity{State: domain.ActivityIdle},
+			Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-current"},
+		}
+		if err := manager.beginAgentResume(context.Background(), "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+		defer manager.endAgentResume("mer-1")
+		started := time.Now()
+		if err := manager.StopAgentsForQuit(context.Background()); !errors.Is(err, ErrAgentStartInProgress) {
+			t.Fatalf("quit = %v, want the wake named as the holder", err)
+		}
+		if waited := time.Since(started); waited != 0 {
+			t.Fatalf("quit waited %v for the wake; want an immediate refusal", waited)
+		}
+		if runtime.destroyed != 0 {
+			t.Fatal("quit stopped an agent its wake still held")
+		}
+	})
 }

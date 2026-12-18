@@ -4265,11 +4265,11 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 // terminal identity, and provider-native conversation remain available for an
 // exact ResumeAgentWithMode call.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	return m.exitAgent(ctx, id, true)
+	return m.exitAgent(ctx, id, true, m.beginExitOperation)
 }
 
-func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool) (domain.SessionRecord, error) {
-	if err := m.beginExitOperation(ctx, id); err != nil {
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool, admit func(context.Context, domain.SessionID) error) (domain.SessionRecord, error) {
+	if err := admit(ctx, id); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, exitRefusal(err))
 	}
 	defer m.endAgentOperation(id, agentOperationExit)
@@ -4505,17 +4505,19 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) error {
 	waitCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
 	for {
 		m.agentOpMu.Lock()
 		operation := m.agentOperations[id]
-		m.agentOpMu.Unlock()
+		var released <-chan struct{}
 		if operation == agentOperationHibernate || operation == agentOperationResume {
+			released = m.agentSlotReleasedLocked(id)
+		}
+		m.agentOpMu.Unlock()
+		if released != nil {
 			select {
 			case <-waitCtx.Done():
 				return waitCtx.Err()
-			case <-ticker.C:
+			case <-released:
 				continue
 			}
 		}

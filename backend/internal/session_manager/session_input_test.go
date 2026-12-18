@@ -397,6 +397,39 @@ func TestExitWaitLosesNoWakeUpToARacingRelease(t *testing.T) {
 	}
 }
 
+// Opening a session that is hibernating or already waking waits for that to
+// end and goes on the moment it does: on fake time, no time passes between
+// the release and the wake's next step.
+func TestWakeHibernatedChatGoesOnTheMomentTheSlotIsReleased(t *testing.T) {
+	for _, holder := range []agentOperationKind{agentOperationHibernate, agentOperationResume} {
+		t.Run(string(holder), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mgr, store, _ := newChatManager(t, &recordingLauncher{live: true})
+				seedChatResumeSession(store, domain.ActivityIdle)
+				if err := mgr.beginAgentOperation(context.Background(), "mer-1", holder); err != nil {
+					t.Fatal(err)
+				}
+				woke := make(chan error, 1)
+				go func() { woke <- mgr.WakeHibernatedChat(context.Background(), "mer-1") }()
+				synctest.Wait()
+				select {
+				case err := <-woke:
+					t.Fatalf("wake returned while %s held the session: %v", holder, err)
+				default:
+				}
+				released := time.Now()
+				mgr.endAgentOperation("mer-1", holder)
+				if err := <-woke; err != nil {
+					t.Fatalf("wake after %s ended: %v", holder, err)
+				}
+				if lag := time.Since(released); lag != 0 {
+					t.Fatalf("wake went on %v after the release, want at once", lag)
+				}
+			})
+		})
+	}
+}
+
 func eventuallySessionInput(t *testing.T, timeout time.Duration, fn func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
