@@ -1,4 +1,4 @@
-import { createContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useEffect, useMemo, useState, type FormEvent, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { keepQuestionDraft, questionDraft } from "./questionDrafts";
@@ -254,10 +255,11 @@ function OptionText({ label, description, tone }: { label: string; description?:
  * A question card with the hover actions a reply's bubble has: Copy, and the
  * time it was asked, on its right.
  */
-function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactNode }) {
+function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactElement }) {
 	return (
 		<div className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
-			{children}
+			{/* Right-click gives the message's own menu (Copy), not the text selection or the annotation box, as on a bubble. */}
+			<BubbleCopyMenu text={copy}>{children}</BubbleCopyMenu>
 			<div className={HISTORY_ACTIONS_CLASS} data-bubble-copy="">
 				<div className="size-7 shrink-0">
 					<CopyButton text={copy} label="Copy message as markdown" compact />
