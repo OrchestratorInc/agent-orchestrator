@@ -144,15 +144,27 @@ func drainRun(queue []domain.QueuedTurn) int {
 	return n
 }
 
+func isOverflowablePRFeedback(clientID string, contentCount int) bool {
+	if contentCount != 0 || !domain.PRFeedbackClientID(clientID) {
+		return false
+	}
+	if key, ok := domain.PRNudgeKeyFromClientID(clientID); ok && strings.HasPrefix(key, "merge-conflict:") {
+		return false
+	}
+	return true
+}
+
 // fitPRFeedback replaces the batch's PR feedback items with one pointer item
 // when their text together exceeds attachmentstore.AgentTextLimit, writing the
-// full text to a file in the session's attachments. A batch without a worktree
-// (a review) or a failed write keeps the items inline: nothing is lost.
+// full text to a file in the session's attachments. Merge-conflict nudges stay
+// inline so their urgent instruction is never hidden behind an overflow summary.
+// A batch without a worktree (a review) or a failed write keeps the items inline:
+// nothing is lost.
 func (c *Controller) fitPRFeedback(ctx context.Context, items []batchInputItem, clientIDs []string) []batchInputItem {
 	var texts []string
 	first := -1
 	for i, item := range items {
-		if i < len(clientIDs) && domain.PRFeedbackClientID(clientIDs[i]) && item.ContentCount == 0 {
+		if i < len(clientIDs) && isOverflowablePRFeedback(clientIDs[i], item.ContentCount) {
 			if first < 0 {
 				first = i
 			}
@@ -170,7 +182,7 @@ func (c *Controller) fitPRFeedback(ctx context.Context, items []batchInputItem, 
 	}
 	fitted := make([]batchInputItem, 0, len(items)-len(texts)+1)
 	for i, item := range items {
-		isFeedback := i < len(clientIDs) && domain.PRFeedbackClientID(clientIDs[i]) && item.ContentCount == 0
+		isFeedback := i < len(clientIDs) && isOverflowablePRFeedback(clientIDs[i], item.ContentCount)
 		switch {
 		case i == first:
 			item.Text, item.Origin = pointer, domain.MessageOriginDaemon
