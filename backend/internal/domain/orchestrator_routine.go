@@ -42,11 +42,6 @@ func (r *OrchestratorRoutine) SetPaused(paused bool, now time.Time) {
 	}
 }
 
-// RoutineCatchUpNext is the only catch-up behaviour left: a missed run happens once when Orchestrator is back.
-//
-// Deprecated: catchUp is ignored; this is the value the API still reports for it.
-const RoutineCatchUpNext = "next"
-
 // RoutineLateAfter is how far past its time a run is said to be late.
 const RoutineLateAfter = 5 * time.Minute
 
