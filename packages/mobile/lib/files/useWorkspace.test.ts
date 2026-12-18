@@ -4,7 +4,6 @@ vi.mock("expo-router", () => ({ useFocusEffect: () => {} }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active" } }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => true }));
 vi.mock("../connectionError", () => ({ userFacingError: () => "" }));
-vi.mock("../api", () => ({ ApiError: class extends Error {} }));
 
 import type { WorkspaceManifest } from "./api";
 import { cachedManifest, rememberManifest } from "./useWorkspace";

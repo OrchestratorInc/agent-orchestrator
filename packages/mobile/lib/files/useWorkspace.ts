@@ -1,7 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { ApiError } from "../api";
 import { shouldPoll } from "../appStatePoll";
 import { userFacingError } from "../connectionError";
 import type { WorkspaceManifest } from "./api";
@@ -29,6 +28,11 @@ export const WORKSPACE_POLL_MS = 5_000;
 
 /** Polls to wait after 0, 1, 2 and 3 or more 404s in a row (a missing worktree): 5 s, 5 s, 15 s, 30 s. */
 const POLLS_PER_READ = [1, 1, 3, 6];
+
+/** A 404 from the daemon (ApiError) or from Cloud (the CloudError the Cloud backend wraps). */
+function notFound(cause: unknown): boolean {
+	return [cause, (cause as { cause?: unknown } | null)?.cause].some((error) => (error as { status?: unknown } | null)?.status === 404);
+}
 
 export type ManifestState = {
 	manifest: WorkspaceManifest | null;
@@ -69,8 +73,8 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 			setError(undefined);
 		} catch (cause) {
 			if (ticket < applied.current || current.current.backend !== backend || current.current.sessionId !== sessionId) return;
-			// A slow read overtaken by a newer one does not count.
-			if (ticket === issued.current) missing.current = cause instanceof ApiError && cause.status === 404 ? missing.current + 1 : 0;
+			applied.current = ticket;
+			missing.current = notFound(cause) ? missing.current + 1 : 0;
 			setError(userFacingError(cause, "Couldn't load this session's files."));
 		} finally {
 			if (current.current.backend === backend && current.current.sessionId === sessionId) setLoading(false);
@@ -78,6 +82,8 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 	}, [backend, enabled, sessionId]);
 
 	useFocusEffect(useCallback(() => {
+		// Reads still on their way from before do not count.
+		applied.current = issued.current;
 		missing.current = 0;
 		let waited = 0;
 		void load();
