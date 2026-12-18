@@ -4040,8 +4040,11 @@ describe("ChatWorkspace timeline", () => {
 		if (!template) throw new Error("fixture has no message");
 		snapshot.items = [{ ...template, id: `link-${origin}`, origin, role, text: "ao://sessions/project/session", streaming: false }];
 		const onSessionLinkOpen = vi.fn();
-		render(<ChatWorkspace snapshot={snapshot} onSessionLinkOpen={onSessionLinkOpen} />);
-		await userEvent.setup().click(screen.getByRole("link"));
+		const { container } = render(<ChatWorkspace snapshot={snapshot} onSessionLinkOpen={onSessionLinkOpen} />);
+		const user = userEvent.setup();
+		const disclosure = container.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		if (disclosure) await user.click(disclosure);
+		await user.click(screen.getByRole("link"));
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
@@ -6251,13 +6254,13 @@ describe("ChatWorkspace timeline", () => {
 		const text = log.textContent ?? "";
 		const question = text.indexOf("Run the backend tests");
 		const answer = text.indexOf("Tests are still running");
-		const relay = text.indexOf("Automation update");
+		const relay = text.indexOf("CI · agent-orchestrator #3431");
 
 		expect(question).toBeGreaterThan(-1);
 		expect(answer).toBeGreaterThan(question);
 		expect(relay).toBeGreaterThan(answer);
 
-		const relayCard = screen.getByText("Automation update").closest(".cursor-chat-origin-message");
+		const relayCard = screen.getByText("CI · agent-orchestrator #3431").closest(".cursor-chat-origin-message");
 		expect(relayCard).not.toBeNull();
 		expect(relayCard).not.toHaveClass("border-l-logo-accent/60");
 	});
@@ -6922,7 +6925,7 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 	it("abstracts a short automation alert until opened", async () => {
 		const user = userEvent.setup();
 		const message = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
-		const { container } = render(<OriginMessage message={{ ...message, text: "Checks failed:\nlint exited 1\ntests exited 2" }} />);
+		const { container } = render(<OriginMessage message={{ ...message, senderLabel: undefined, text: "Checks failed:\nlint exited 1\ntests exited 2" }} />);
 		expect(screen.getByText("Automation update")).toBeInTheDocument();
 		expect(screen.queryByText(/Checks failed:/)).not.toBeInTheDocument();
 
