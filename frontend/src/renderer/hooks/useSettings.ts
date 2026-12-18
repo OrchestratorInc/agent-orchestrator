@@ -15,7 +15,7 @@ import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/te
 import type { SessionMode } from "../types/workspace";
 
 /** `disabledModels` lists the models pickers leave out; empty or unset means every catalog model. */
-export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels">;
+export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions">;
 
 export const settingsQueryKey = ["settings"] as const;
 
@@ -180,14 +180,14 @@ export function useUpdateSessionInterface() {
 	};
 }
 
-/** Saves which models one harness offers without replacing other harnesses' entries. */
+/** Saves one harness's preferences; a field left out keeps its saved value. */
 export function useUpdateHarnessDefault(hostId?: string) {
 	const queryClient = useQueryClient();
 	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
-		mutationFn: async ({ agentId, disabledModels }: { agentId: string; disabledModels: string[] }) => {
+		mutationFn: async ({ agentId, ...body }: { agentId: string } & components["schemas"]["UpdateHarnessDefaultRequest"]) => {
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PATCH("/api/v1/settings/harness-defaults/{agent}", {
-				params: { path: { agent: agentId } }, body: { disabledModels },
+				params: { path: { agent: agentId } }, body,
 			});
 			if (error) throw error;
 			return data;
@@ -197,7 +197,7 @@ export function useUpdateHarnessDefault(hostId?: string) {
 			await queryClient.invalidateQueries({ queryKey: key, exact: true });
 		},
 	});
-	return { update: mutation.mutateAsync, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+	return { update: mutation.mutateAsync, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export function useUpdateVersionRefresh() {

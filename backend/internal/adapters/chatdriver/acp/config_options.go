@@ -26,6 +26,13 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 		return nil, errConversationClosed
 	}
 	options := cloneConfigOptions(c.configOptions)
+	for i := range options {
+		for j := range options[i].Choices {
+			if options[i].ID == "mode" && options[i].Choices[j].Value == "auto" {
+				options[i].Choices[j].UnavailableReason = c.autoModeRefusal
+			}
+		}
+	}
 	if c.fixedAgentMode {
 		for i := range options {
 			if options[i].ID == "mode" {

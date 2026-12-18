@@ -2800,7 +2800,7 @@ function OrchestratorsSection({
 				addable[0]);
 
 	return (
-		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
+		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
 				{/* V2: the + makes a new orchestrator (the sidebar's New orchestrator
 				    flow answers the request); there is no project to pick or make. */}
@@ -2892,31 +2892,37 @@ function OrchestratorsSection({
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarSectionHeader>
-			{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
-			<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
-				{starter ? (
-					<OrchestratorStarterRow
-						detailed={density === "detailed"}
-						onCreate={() => {
-							addOrchestrator(starter.id, projectIds);
-							setOpenOnMount(starter.id);
-						}}
-						project={starter}
-					/>
-				) : null}
-				{listed.map((project) => (
-					<OrchestratorListRow
-						activeSessionId={activeSessionId}
-						avatarUrl={avatars.get(projectAvatarKey(project))}
-						detailed={density === "detailed"}
-						key={project.id}
-						onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
-						onRemove={() => removeOrchestrator(project.id, projectIds)}
-						openOnMount={openOnMount === project.id}
-						project={project}
-					/>
-				))}
-			</div>
+			<SidebarSectionScroller
+				className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
+				testId="sidebar-orchestrators-scroller"
+				wrapperClassName="flex flex-col flex-1"
+			>
+				{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
+				<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
+					{starter ? (
+						<OrchestratorStarterRow
+							detailed={density === "detailed"}
+							onCreate={() => {
+								addOrchestrator(starter.id, projectIds);
+								setOpenOnMount(starter.id);
+							}}
+							project={starter}
+						/>
+					) : null}
+					{listed.map((project) => (
+						<OrchestratorListRow
+							activeSessionId={activeSessionId}
+							avatarUrl={avatars.get(projectAvatarKey(project))}
+							detailed={density === "detailed"}
+							key={project.id}
+							onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
+							onRemove={() => removeOrchestrator(project.id, projectIds)}
+							openOnMount={openOnMount === project.id}
+							project={project}
+						/>
+					))}
+				</div>
+			</SidebarSectionScroller>
 		</div>
 	);
 }
