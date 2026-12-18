@@ -814,6 +814,21 @@ describe("ActivityRow", () => {
 		expect(fetchActivity).toHaveBeenLastCalledWith("s1", undefined, 7, "cmd", 512);
 	});
 
+	it("opens a cut row even when its cut summary was all it had", async () => {
+		const whole = `\`echo ${"a".repeat(300)}\``;
+		const cut = { kind: "activity", id: "echo", sequence: 3, revision: 1, createdAt: "2026-12-18T00:00:00Z", activityKind: "command", status: "completed" } as const;
+		fetchActivity.mockResolvedValueOnce({ ...cut, summary: whole });
+		render(
+			<ChatImageSourceProvider sessionId="s1">
+				<ActivityRow activity={{ ...cut, summary: whole.slice(0, 256), detailTruncated: true }} />
+			</ChatImageSourceProvider>,
+		);
+		const row = screen.getAllByRole("button")[0]!;
+		expect(row).toBeEnabled();
+		fireEvent.click(row);
+		await waitFor(() => expect(fetchActivity).toHaveBeenCalledWith("s1", undefined, 3, "echo", 512));
+	});
+
 	it("does not print a null tool payload as the row's body", () => {
 		render(
 			<ActivityRow activity={{

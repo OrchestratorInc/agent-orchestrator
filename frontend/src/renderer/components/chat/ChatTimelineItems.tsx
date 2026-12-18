@@ -3270,6 +3270,7 @@ function genericActivityHasBody(activity: ConversationActivity): boolean {
 	const hasFileBody =
 		files.length > 1 || (files.length === 1 && Boolean(fileChangePatch(files[0])));
 	return Boolean(
+		activity.detailTruncated ||
 		isSpawnFailure(activity) ||
 		detail?.command ||
 		ranCommand(detail) ||
