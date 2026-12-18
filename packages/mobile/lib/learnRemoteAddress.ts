@@ -32,9 +32,9 @@ export function restartLearnRemote(machine: string): void {
 	askingSince.delete(machine);
 }
 
-/** Ends the 2 minutes early, until the machine's code is scanned again. */
-export function endLearnRemote(machine: string): void {
-	askingSince.set(machine, 0);
+/** Ends the 2 minutes that started at `since` early, until the machine's code is scanned again. */
+export function endLearnRemote(machine: string, since: number): void {
+	if (askingSince.get(machine) === since) askingSince.set(machine, 0);
 }
 
 /** Whether stored endpoints reach their machine from any network. */
