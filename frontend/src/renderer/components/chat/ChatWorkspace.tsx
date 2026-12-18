@@ -1888,7 +1888,7 @@ function ChatWorkspaceContent({
 					// (a quick reply does). The message was meant for the agent either way: send it
 					// as one, instead of leaving it in the composer with a note.
 					// A retry sends again with the same id, which the daemon takes once.
-					if (outcome.code === "CHAT_NO_ACTIVE_TURN" && !attachments?.length && !carried) {
+					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried) {
 						setSteerRefusalSent(true);
 						try {
 							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions);

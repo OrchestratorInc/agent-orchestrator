@@ -572,6 +572,36 @@ function queuedDeleteRefusal(error: unknown): Error | undefined {
 	}
 }
 
+/** The control plane refused a Stop, steer or answer because its turn had already ended. */
+export function cloudTurnEnded(error: unknown): error is CloudCpError {
+	return error instanceof CloudCpError && (error.code === "TURN_FINISHED" || error.code === "turn_finished");
+}
+
+/**
+ * The events with an end for each turn the control plane said had ended
+ * (by the sequence the chat held then), until the turn's own end arrives or
+ * a later attempt starts it again: a Stop or steer that lost the race to the
+ * turn's end must not leave the chat showing it running.
+ */
+export function withEndedTurns(events: CloudCpClientEvent[], ended: Readonly<Record<string, number>>): CloudCpClientEvent[] {
+	const last = events.at(-1);
+	if (!last) return events;
+	const running = new Map<string, boolean>();
+	const restarted = new Set<string>();
+	for (const event of events) {
+		const turnID = eventTurnID(event);
+		if (!turnID || ended[turnID] === undefined) continue;
+		if (TURN_OUTCOME_EVENTS.has(event.type)) running.set(turnID, false);
+		else if (event.type === "chat.turn_started") {
+			running.set(turnID, true);
+			if (event.sequence > ended[turnID]) restarted.add(turnID);
+		} else if (!running.has(turnID)) running.set(turnID, true);
+	}
+	const open = [...running].flatMap(([turnID, live]) => live && !restarted.has(turnID) ? [turnID] : []);
+	if (!open.length) return events;
+	return [...events, ...open.map((turnId) => ({ sessionId: last.sessionId, sequence: last.sequence, type: "chat.turn_completed", payload: { turnId }, createdAt: last.createdAt }))];
+}
+
 export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: CloudCpClientEvent[]): CloudCpClientEvent[] {
 	const lastSequence = existing.at(-1)?.sequence ?? 0;
 	return [...existing, ...incoming.filter((event) => event.sequence > lastSequence)];
@@ -626,7 +656,15 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		const loaded = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId]);
 		return loaded ? loaded.at(-1)?.sequence ?? 0 : "loading" as const;
 	}, [orgId, queryClient, sessionId]);
-	return useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
+	const open = useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
+	// A reopened stream reads the chat again, so a turn that ended while it was down cannot stay running.
+	const openedFor = useRef<string>(undefined);
+	useEffect(() => {
+		if (!open || !orgId) return;
+		if (openedFor.current === streamKey) void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
+		openedFor.current = streamKey;
+	}, [open, orgId, queryClient, sessionId, streamKey]);
+	return open;
 }
 
 const PLAN_REFUSAL_CODE_ALTERNATION = [...PLAN_REFUSAL_CODES].join("|");
@@ -2589,6 +2627,12 @@ export function CloudSessionChatSurface({
 	// cannot hide an earlier one still waiting for its turn. Sequences only grow,
 	// so a record stops mattering once the chat has read that far.
 	const [acceptedThrough, setAcceptedThrough] = useState<Readonly<Record<string, number>>>({});
+	// Turns the control plane answered TURN_FINISHED for, per session, with the newest sequence the chat held then.
+	const [endedTurns, setEndedTurns] = useState<Readonly<Record<string, Readonly<Record<string, number>>>>>({});
+	const markTurnEnded = (sessionId: string, turnId: string) => {
+		const held = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud?.orgId ?? "", sessionId])?.at(-1)?.sequence ?? 0;
+		setEndedTurns((current) => ({ ...current, [sessionId]: { ...current[sessionId], [turnId]: held } }));
+	};
 	const send = useMutation({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
@@ -2834,7 +2878,7 @@ export function CloudSessionChatSurface({
 		!isCloudHarnessConnected(providerConnections.data, session.provider);
 	const snapshot = useMemo(() => {
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
-		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : eventsQuery.data ?? fallbackEvents ?? [], me, {
+		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(eventsQuery.data ?? fallbackEvents ?? [], endedTurns[session.id] ?? {}), me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
 		});
 		// A failed Setup is reported by the checklist while the start is failed, as a
@@ -2844,7 +2888,7 @@ export function CloudSessionChatSurface({
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
-	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	const shownSnapshot = useMemo(
 		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
@@ -2988,7 +3032,13 @@ export function CloudSessionChatSurface({
 	const interrupt = useMutation({
 		mutationFn: async () => {
 			if (!cloud || !workerTurn) return;
-			await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
+			try {
+				await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
+			} catch (error) {
+				// The turn ended before the Stop landed: that answers the Stop.
+				if (!cloudTurnEnded(error)) throw error;
+				markTurnEnded(session.id, workerTurn.id);
+			}
 		},
 		onSettled: () => void invalidate(),
 	});
@@ -3058,6 +3108,11 @@ export function CloudSessionChatSurface({
 					...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
 				}, { idempotencyKey: key });
 			} catch (error) {
+				// Nothing was delivered: the chat sends the text as a new message.
+				if (cloudTurnEnded(error)) {
+					markTurnEnded(session.id, workerTurn.id);
+					return { status: "not-accepted" as const, reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" };
+				}
 				// A refused mention sent nothing: the steer goes back to the draft.
 				const refused = mentionRefusedError(error, Boolean(mentions?.length));
 				if (refused !== error) return { status: "not-accepted" as const, reason: (refused as Error).message };
@@ -3688,6 +3743,9 @@ export function CloudSessionChatSurface({
 				if (!cloud) throw new AoError("CLOUD_CHAT_INPUT_NO_SESSION", "Cloud session context is unavailable.");
 				try {
 					await client.resolveChatInput(cloud.orgId, session.id, requestId, { action, ...(content ? { content } : {}) });
+				} catch (error) {
+					if (cloudTurnEnded(error) || (error instanceof CloudCpError && error.code === "STALE_TURN")) throw new AoError("CLOUD_CHAT_INPUT_TURN_ENDED", appI18n.t("chat.input.turnEnded"));
+					throw error;
 				} finally {
 					void invalidate();
 				}
