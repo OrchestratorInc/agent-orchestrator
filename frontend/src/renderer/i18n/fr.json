@@ -5611,7 +5611,7 @@
 	"profile.delete.itemSkills_other": "Vos {{count}} skills personnels",
 	"profile.delete.itemSecrets": "Vos secrets, comptes connectés, clés d’API et connexions",
 	"profile.delete.itemOrgsDeleted": "Les organisations dont vous êtes le seul membre, avec leurs projets : {{names}}.",
-	"profile.delete.itemSubscriptions": "Leurs abonnements sont résiliés, vous ne serez donc plus facturé.",
+	"profile.delete.itemSubscriptions": "Les abonnements payants de {{names}} sont résiliés, vous ne serez donc plus facturé.",
 	"profile.delete.itemOrgsLeft": "Votre adhésion à {{names}} et votre siège. Leurs projets partagés restent à l’équipe.",
 	"profile.delete.blocked": "Vous êtes le seul propriétaire de {{names}}. Nommez un autre propriétaire ou retirez les autres membres avant de supprimer votre compte.",
 	"profile.delete.confirmLabel": "Saisissez {{email}} pour confirmer",

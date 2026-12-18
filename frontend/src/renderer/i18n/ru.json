@@ -5631,7 +5631,7 @@
 	"profile.delete.itemSkills_other": "{{count}} личного скилла",
 	"profile.delete.itemSecrets": "Ваши секреты, подключённые аккаунты, ключи API и входы",
 	"profile.delete.itemOrgsDeleted": "Организации, в которых состоите только вы, вместе с их проектами: {{names}}.",
-	"profile.delete.itemSubscriptions": "Их подписки будут отменены, и списаний больше не будет.",
+	"profile.delete.itemSubscriptions": "Платные подписки {{names}} будут отменены, и списаний больше не будет.",
 	"profile.delete.itemOrgsLeft": "Ваше участие в {{names}} и ваше место там. Общие проекты остаются у команды.",
 	"profile.delete.blocked": "Вы единственный владелец {{names}}. Назначьте другого владельца или удалите остальных участников, прежде чем удалять аккаунт.",
 	"profile.delete.confirmLabel": "Введите {{email}} для подтверждения",

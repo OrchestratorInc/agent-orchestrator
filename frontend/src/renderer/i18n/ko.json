@@ -5456,7 +5456,7 @@
 	"profile.delete.itemSkills_other": "개인 스킬 {{count}}개",
 	"profile.delete.itemSecrets": "시크릿, 연결된 계정, API 키, 로그인",
 	"profile.delete.itemOrgsDeleted": "나만 속한 조직과 그 프로젝트: {{names}}.",
-	"profile.delete.itemSubscriptions": "해당 구독이 취소되어 더 이상 요금이 청구되지 않습니다.",
+	"profile.delete.itemSubscriptions": "{{names}}의 유료 구독이 취소되어 더 이상 요금이 청구되지 않습니다.",
 	"profile.delete.itemOrgsLeft": "{{names}} 멤버십과 좌석. 공유 프로젝트는 팀에 남습니다.",
 	"profile.delete.blocked": "{{names}}의 유일한 소유자입니다. 계정을 삭제하기 전에 다른 사람을 소유자로 지정하거나 다른 멤버를 제거하세요.",
 	"profile.delete.confirmLabel": "확인하려면 {{email}}을(를) 입력하세요",

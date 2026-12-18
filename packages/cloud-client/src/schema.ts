@@ -81,7 +81,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Uploads or replaces the caller's profile picture: a PNG, JPEG or WebP image of at most avatarUpload.maxBytes bytes and avatarUpload.maxDimension pixels on each side, sent as the body with its Content-Type. The image's own bytes decide its type, not the header. Its metadata (EXIF, XMP, IPTC, comments and text chunks) is removed before it is stored, keeping only a JPEG's orientation, and avatarUrl is on the control plane's configured public origin, never a host the request names. The previous picture is deleted. Unavailable when the deployment stores no pictures (avatarUpload.enabled false). */
+        /** @description Uploads or replaces the caller's profile picture: a PNG, JPEG or WebP image of at most avatarUpload.maxBytes bytes and avatarUpload.maxDimension pixels on each side, sent as the body with its Content-Type. The image's own bytes decide its type, not the header. Only the image data is stored: every metadata block (EXIF, XMP, IPTC, comments, text and vendor chunks) and anything after the image's end is removed, keeping only a JPEG's orientation, its color profile and its color transform. avatarUrl is on the control plane's configured avatar origin, never a host the request names. The previous picture is deleted. Unavailable when the deployment stores no pictures or has no avatar origin configured (avatarUpload.enabled false). */
         put: operations["putProfileAvatar"];
         post?: never;
         /** @description Removes the caller's profile picture: an uploaded picture is deleted, and the sign-in provider's is no longer shown, so avatarUrl is null until the caller uploads one again. Removing when there is none changes nothing. */
@@ -5794,7 +5794,7 @@ export interface components {
         };
         /** @description What putProfileAvatar takes. */
         ProfileAvatarUpload: {
-            /** @description False when the deployment stores no pictures (putProfileAvatar answers 501). */
+            /** @description False when the deployment stores no pictures or has no avatar origin configured (putProfileAvatar answers 501). */
             enabled: boolean;
             maxBytes: number;
             /** @description The largest width and height, in pixels. */

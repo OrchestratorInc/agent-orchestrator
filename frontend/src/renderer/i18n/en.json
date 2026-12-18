@@ -5439,7 +5439,7 @@
 	"profile.delete.itemSkills_other": "Your {{count}} personal skills",
 	"profile.delete.itemSecrets": "Your secrets, connected accounts, API keys and sign-ins",
 	"profile.delete.itemOrgsDeleted": "Organizations only you belong to, with their projects: {{names}}.",
-	"profile.delete.itemSubscriptions": "Their subscriptions are canceled, so you won't be charged again.",
+	"profile.delete.itemSubscriptions": "The paid subscriptions of {{names}} are canceled, so you won't be charged again.",
 	"profile.delete.itemOrgsLeft": "Your membership of {{names}}, and your seat there. Their shared projects stay with the team.",
 	"profile.delete.blocked": "You're the only owner of {{names}}. Make someone else an owner, or remove the other members, before you delete your account.",
 	"profile.delete.confirmLabel": "Type {{email}} to confirm",

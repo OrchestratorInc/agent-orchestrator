@@ -5439,7 +5439,7 @@
 	"profile.delete.itemSkills_other": "{{count}} kişisel skill'in",
 	"profile.delete.itemSecrets": "Gizli bilgilerin, bağlı hesapların, API anahtarların ve oturumların",
 	"profile.delete.itemOrgsDeleted": "Yalnızca senin üyesi olduğun kuruluşlar ve projeleri: {{names}}.",
-	"profile.delete.itemSubscriptions": "Abonelikleri iptal edilir, böylece tekrar ücret alınmaz.",
+	"profile.delete.itemSubscriptions": "{{names}} için ücretli abonelikler iptal edilir, böylece tekrar ücret alınmaz.",
 	"profile.delete.itemOrgsLeft": "{{names}} üyeliğin ve oradaki koltuğun. Paylaşılan projeler ekipte kalır.",
 	"profile.delete.blocked": "{{names}} kuruluşunun tek sahibisin. Hesabını silmeden önce başka birini sahip yap veya diğer üyeleri çıkar.",
 	"profile.delete.confirmLabel": "Onaylamak için {{email}} yaz",

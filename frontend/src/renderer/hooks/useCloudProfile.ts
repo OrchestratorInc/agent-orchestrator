@@ -42,7 +42,13 @@ export function useCloudProfile(enabled = true): CloudProfile {
 		staleTime: 60_000,
 		queryFn: async ({ signal }) => {
 			try {
-				return await client.getProfile({ signal });
+				const profile = await client.getProfile({ signal });
+				// The read goes out with whichever account main holds; another
+				// account's profile is never cached as this one's.
+				if (profile.id !== userId) {
+					throw new CloudCpError("You signed in to another Orchestrator Cloud account since this started.", { status: 409, code: "account_changed" });
+				}
+				return profile;
 			} catch (error) {
 				// A control plane that predates profiles has nothing to show.
 				if (error instanceof CloudCpError && (error.status === 404 || error.status === 405 || error.status === 501)) return null;

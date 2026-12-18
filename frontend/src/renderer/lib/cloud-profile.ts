@@ -3,7 +3,7 @@
 // that account is still the one signed in, else answers 409 account_changed.
 
 import { binaryRequest } from "./cloud-attachments";
-import { CloudCpError, type CloudCpAccountDeletion, type CloudCpProfile } from "./cloud-cp";
+import { CloudCpError, type CloudCpAccountDeletion, type CloudCpAccountDeletionPreview, type CloudCpProfile } from "./cloud-cp";
 
 function errorFrom(body: Uint8Array, status: number, fallback: string): CloudCpError {
 	let envelope: { code?: unknown; message?: unknown; details?: unknown } = {};
@@ -78,6 +78,17 @@ export function removeProfileAvatar(baseUrl: string, options: { account: string 
 		path: "/me/profile/avatar",
 		account: options.account,
 		fallback: "The picture was not removed",
+	});
+}
+
+/** What deleting `account` would do (GET /me/deletion), read only while it is signed in. */
+export function getAccountDeletionPreview(baseUrl: string, options: { account: string; signal?: AbortSignal }): Promise<CloudCpAccountDeletionPreview> {
+	return accountRequest(baseUrl, {
+		method: "GET",
+		path: "/me/deletion",
+		account: options.account,
+		signal: options.signal,
+		fallback: "What deleting the account removes could not be read",
 	});
 }
 

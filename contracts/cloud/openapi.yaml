@@ -242,11 +242,13 @@ paths:
         image of at most avatarUpload.maxBytes bytes and
         avatarUpload.maxDimension pixels on each side, sent as the body with
         its Content-Type. The image's own bytes decide its type, not the
-        header. Its metadata (EXIF, XMP, IPTC, comments and text chunks) is
-        removed before it is stored, keeping only a JPEG's orientation, and
-        avatarUrl is on the control plane's configured public origin, never
-        a host the request names. The previous picture is deleted. Unavailable when the
-        deployment stores no pictures (avatarUpload.enabled false).
+        header. Only the image data is stored: every metadata block (EXIF,
+        XMP, IPTC, comments, text and vendor chunks) and anything after the
+        image's end is removed, keeping only a JPEG's orientation, its color
+        profile and its color transform. avatarUrl is on the control plane's
+        configured avatar origin, never a host the request names. The previous
+        picture is deleted. Unavailable when the deployment stores no pictures
+        or has no avatar origin configured (avatarUpload.enabled false).
       requestBody:
         required: true
         content:
@@ -11881,7 +11883,7 @@ components:
       properties:
         enabled:
           type: boolean
-          description: False when the deployment stores no pictures (putProfileAvatar answers 501).
+          description: False when the deployment stores no pictures or has no avatar origin configured (putProfileAvatar answers 501).
         maxBytes:
           type: integer
           minimum: 1

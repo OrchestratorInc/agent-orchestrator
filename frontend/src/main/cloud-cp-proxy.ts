@@ -568,6 +568,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			}
 			const body = new Uint8Array(await response.arrayBuffer());
 			if (body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) return tooLarge();
+			if (response.status === 401) signOutIfDeleted(token, new TextDecoder().decode(body));
 			return { status: response.status, headers, body };
 		} catch (error) {
 			if (timeout.aborted && !cancelled.signal.aborted) {

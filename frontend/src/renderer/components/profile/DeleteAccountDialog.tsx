@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { CloudCpError, type CloudCpAccountDeletionOrganization, type CloudCpAccountDeletionPreview } from "../../lib/cloud-cp";
-import { deleteCloudAccount } from "../../lib/cloud-profile";
+import { deleteCloudAccount, getAccountDeletionPreview } from "../../lib/cloud-profile";
 import { useCloudSession } from "../../lib/cloud-session";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Input } from "../ui/input";
@@ -40,7 +40,7 @@ function deletionError(error: unknown, t: TFunction): string {
 /** What deleting the account removes, as the control plane counts it. */
 function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }) {
 	const { t } = useTranslation();
-	const canceled = preview.organizationsDeleted.some((org) => org.subscriptionCanceled);
+	const canceled = preview.organizationsDeleted.filter((org) => org.subscriptionCanceled);
 	return (
 		<div className="flex flex-col gap-2 text-control leading-5 text-muted-foreground">
 			<p>{t("profile.delete.removes")}</p>
@@ -52,7 +52,7 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 				{preview.organizationsDeleted.length > 0 ? (
 					<li>
 						{t("profile.delete.itemOrgsDeleted", { names: names(preview.organizationsDeleted) })}
-						{canceled ? ` ${t("profile.delete.itemSubscriptions")}` : null}
+						{canceled.length > 0 ? ` ${t("profile.delete.itemSubscriptions", { names: names(canceled) })}` : null}
 					</li>
 				) : null}
 				{preview.organizationsLeft.length > 0 ? (
@@ -71,12 +71,19 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { ready, baseUrl, userId } = useCloudCp();
 	const { signOutAccount } = useCloudSession();
 	const inputRef = useRef<HTMLInputElement>(null);
-	const [typed, setTyped] = useState("");
+	// What was typed, and the error shown, belong to one account on one
+	// control plane: another signed in meanwhile starts from nothing.
+	const scope = `${baseUrl}|${userId}`;
+	const [draft, setDraft] = useState({ scope, value: "" });
+	const typed = draft.scope === scope ? draft.value : "";
+	const setTyped = (value: string) => setDraft({ scope, value });
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [shownError, setShownError] = useState<{ scope: string; message: string } | null>(null);
+	const error = shownError?.scope === scope ? shownError.message : null;
+	const setError = (message: string | null) => setShownError(message === null ? null : { scope, message });
 	// The account deleted here, until this app is signed out of it; another
 	// account signed in meanwhile does not see it.
 	const [deletedAccount, setDeletedAccount] = useState<string | null>(null);
@@ -87,7 +94,7 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 		enabled: open && ready,
 		retry: false,
 		staleTime: 0,
-		queryFn: ({ signal }) => client.getAccountDeletion({ signal }),
+		queryFn: ({ signal }) => getAccountDeletionPreview(baseUrl, { account: userId, signal }),
 	});
 
 	useEffect(() => {

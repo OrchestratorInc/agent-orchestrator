@@ -5456,7 +5456,7 @@
 	"profile.delete.itemSkills_other": "{{count}} 件の個人スキル",
 	"profile.delete.itemSecrets": "シークレット、接続済みアカウント、API キー、サインイン",
 	"profile.delete.itemOrgsDeleted": "あなただけが所属する組織とそのプロジェクト: {{names}}。",
-	"profile.delete.itemSubscriptions": "それらのサブスクリプションは解約され、今後請求されません。",
+	"profile.delete.itemSubscriptions": "{{names}} の有料サブスクリプションは解約され、今後請求されません。",
 	"profile.delete.itemOrgsLeft": "{{names}} のメンバーシップとシート。共有プロジェクトはチームに残ります。",
 	"profile.delete.blocked": "あなたは {{names}} の唯一のオーナーです。アカウントを削除する前に、他の人をオーナーにするか、他のメンバーを削除してください。",
 	"profile.delete.confirmLabel": "確認のため {{email}} と入力してください",

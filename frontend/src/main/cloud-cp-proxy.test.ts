@@ -36,6 +36,16 @@ describe("cloud control-plane requests for a deleted account", () => {
 		expect((await proxy.request(read)).status).toBe(401);
 		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
 	});
+
+	it("signs it out from a refused profile change on the binary channel too, and still answers the caller", async () => {
+		const refusal = JSON.stringify({ code: "account_deleted", message: "This account is deleted." });
+		const fetchImpl = vi.fn(async () => new Response(refusal, { status: 401 }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const response = await proxy.requestBinary({ ...base, path: "/api/cloud/v1/me/profile", method: "PATCH", account: "user-1", body: new Uint8Array([123, 125]) });
+		expect(response.status).toBe(401);
+		expect(JSON.parse(new TextDecoder().decode(response.body))).toMatchObject({ code: "account_deleted" });
+		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
+	});
 });
 
 // Session attachments are bytes both ways, which the text channel cannot carry.

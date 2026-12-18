@@ -53,6 +53,7 @@ vi.mock("../../lib/cloud-profile", () => ({
 	updateProfileName: mocks.rename,
 	removeProfileAvatar: mocks.remove,
 	deleteCloudAccount: mocks.deleteAccount,
+	getAccountDeletionPreview: (_baseUrl: string, options: { account: string; signal?: AbortSignal }) => mocks.client.getAccountDeletion(options),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("../PageTopbar", () => ({
@@ -148,7 +149,7 @@ describe("ProfilePage", () => {
 		expect(summary).toHaveTextContent("The content of your 12 cloud sessions");
 		expect(summary).toHaveTextContent("Your 3 personal skills");
 		expect(summary).toHaveTextContent("Ada's workspace");
-		expect(summary).toHaveTextContent("Their subscriptions are canceled");
+		expect(summary).toHaveTextContent("The paid subscriptions of Ada's workspace are canceled");
 		expect(summary).toHaveTextContent("Analytical Engines");
 
 		const confirm = within(dialog).getByRole("button", { name: "Delete account" });
@@ -164,6 +165,45 @@ describe("ProfilePage", () => {
 		await waitFor(() => expect(mocks.signOut).toHaveBeenCalledWith("user-1"));
 		expect(mocks.deleteAccount).toHaveBeenCalledWith("https://cloud.example.test", "ADA@example.com", { account: "user-1" });
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" });
+	});
+
+	it("reads what deletion removes for the signed-in account, and names only the paid subscriptions it cancels", async () => {
+		mocks.client.getAccountDeletion.mockResolvedValue({
+			...preview,
+			organizationsDeleted: [
+				{ id: "o1", displayName: "Ada's workspace", kind: "personal", role: "owner", subscriptionCanceled: true },
+				{ id: "o4", displayName: "Side project", kind: "team", role: "owner", subscriptionCanceled: false },
+			],
+		});
+		renderPage();
+		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		const summary = await within(dialog).findByTestId("account-deletion-summary");
+		expect(summary).toHaveTextContent("Ada's workspace, Side project");
+		expect(summary).toHaveTextContent("The paid subscriptions of Ada's workspace are canceled");
+		expect(summary).not.toHaveTextContent("subscriptions of Ada's workspace, Side project");
+		expect(mocks.client.getAccountDeletion).toHaveBeenCalledWith(expect.objectContaining({ account: "user-1" }));
+	});
+
+	it("asks for the email again when another account with the same email signs in", async () => {
+		const { queryClient } = renderPage();
+		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
+		expect(within(dialog).getByRole("button", { name: "Delete account" })).toBeEnabled();
+
+		queryClient.setQueryData(["cloud-profile", "https://cloud.example.test", "user-2"], { ...profile, id: "user-2" });
+		signInAs("user-2");
+		const input = await within(dialog).findByLabelText("Type ada@example.com to confirm");
+		await waitFor(() => expect(input).toHaveValue(""));
+		expect(within(dialog).getByRole("button", { name: "Delete account" })).toBeDisabled();
+	});
+
+	it("never shows another account's profile read meanwhile as this one's", async () => {
+		mocks.client.getProfile.mockResolvedValue({ ...profile, id: "user-2", displayName: "Grace Hopper" });
+		renderPage();
+		expect(await screen.findByText("Couldn't load your profile")).toBeVisible();
+		expect(screen.queryByText("Grace Hopper")).toBeNull();
 	});
 
 	it("refuses while the account is an organization's only owner, and explains a failure", async () => {
