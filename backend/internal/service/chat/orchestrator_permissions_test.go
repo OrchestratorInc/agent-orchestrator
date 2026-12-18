@@ -209,3 +209,58 @@ func TestV2OrchestratorStartFailsWhenItsModesCannotBeRead(t *testing.T) {
 		t.Fatal("Start succeeded although the agent's permission modes could not be read")
 	}
 }
+
+// failingSessions reads sessions from the store until failing is set.
+type failingSessions struct {
+	chatsvc.SessionReader
+	failing *bool
+}
+
+func (f failingSessions) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if *f.failing {
+		return domain.SessionRecord{}, false, errors.New("session store unavailable")
+	}
+	return f.SessionReader.GetSession(ctx, id)
+}
+
+func TestOrchestratorModeChangeAbortsWhenItsSessionCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	now := time.Now()
+	created, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := newFakeConversation()
+	conv.providerConversationID = "claude-thread"
+	failing := false
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Reader: fullSnapshotReader(st), Sessions: failingSessions{SessionReader: st, failing: &failing},
+		Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, caps: orchestratorPermissionCaps}},
+		Log:                          slog.New(slog.DiscardHandler),
+		NewID:                        uuid.NewString,
+		OrchestratorPermissionsFixed: func(context.Context) bool { return true },
+	})
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: created.ID, ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(),
+	}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	failing = true
+	if _, err := svc.SetTurnSettingsForOwner(ctx, domain.SessionConversationOwner(created.ID),
+		domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}); err == nil {
+		t.Fatal("the mode changed although the session could not be read")
+	}
+	stored, err := st.ConversationForSession(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Settings.ApprovalMode != domain.PermissionModeBypassPermissions {
+		t.Fatalf("saved approval mode = %q, want bypass kept", stored.Settings.ApprovalMode)
+	}
+}
