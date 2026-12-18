@@ -55,9 +55,12 @@ describe("dragging the panel away", () => {
 	const far = DRAG_DISMISS_DISTANCE * 1.05;
 	const near = DRAG_DISMISS_DISTANCE * 0.5;
 
-	it("follows the finger down and across but never above where it rests", () => {
+	it("goes straight down or down towards a bottom corner, never up or across", () => {
 		expect(dragOffset(30, 80)).toEqual({ x: 30, y: 80 });
-		expect(dragOffset(-30, -80)).toEqual({ x: -30, y: 0 });
+		expect(dragOffset(-200, 80)).toEqual({ x: -80, y: 80 });
+		expect(dragOffset(200, 80)).toEqual({ x: 80, y: 80 });
+		expect(dragOffset(300, 0)).toEqual({ x: 0, y: 0 });
+		expect(dragOffset(-30, -80)).toEqual({ x: 0, y: 0 });
 	});
 
 	it("closes once dragged far enough down or towards a bottom corner", () => {
@@ -100,5 +103,7 @@ describe("dragging the panel away", () => {
 		expect(still.x).toBeLessThan(-300);
 		const upward = throwTarget(0, 120, 300, -500);
 		expect(upward.y).toBeGreaterThanOrEqual(120);
+		const across = throwTarget(100, 100, 3000, 200);
+		expect(across.x - 100).toBeLessThanOrEqual(across.y - 100);
 	});
 });
