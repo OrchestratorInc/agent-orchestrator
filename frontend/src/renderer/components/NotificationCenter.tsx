@@ -58,7 +58,7 @@ import {
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
 import { notificationsRevampEnabled } from "../lib/notifications-revamp";
-import { registerNotificationBell } from "../lib/notification-bell-anchor";
+import { registerNotificationBell, useNotificationBellRing } from "../lib/notification-bell-anchor";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
 	allowsEveryNotification,
@@ -843,6 +843,9 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		const element = anchorRef.current;
 		return revamp && element ? registerNotificationBell(element, placement) : undefined;
 	}, [placement, revamp]);
+	// A new popup rings the bell: it swings from its top and settles.
+	const bellIconRef = useRef<SVGSVGElement>(null);
+	useNotificationBellRing(bellIconRef, revamp);
 	useAppMenuAvailable("toggle-notifications", true);
 	useAppMenuAction("toggle-notifications", () => {
 		const fullscreenElement = document.fullscreenElement;
@@ -1083,9 +1086,9 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 
 	const label = unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell");
 	const bell = unreadCount > 0 ? (
-		<BellRing className="size-icon-md fill-current text-foreground" aria-hidden="true" />
+		<BellRing className="size-icon-md origin-top fill-current text-foreground" aria-hidden="true" ref={bellIconRef} />
 	) : (
-		<Bell className="size-icon-md" aria-hidden="true" />
+		<Bell className="size-icon-md origin-top" aria-hidden="true" ref={bellIconRef} />
 	);
 	const badge = unreadCount > 0 ? (
 		<span

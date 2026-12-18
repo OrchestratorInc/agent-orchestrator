@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { AgentProvider, WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { ringNotificationBell } from "./notification-bell-anchor";
 import { notificationsRevampEnabled } from "./notifications-revamp";
 
 /** What a toast needs from a bell notification, whichever inbox it came from. */
@@ -65,14 +66,18 @@ export function showNotificationToast(
 ) {
 	if (!notificationsRevampEnabled(useUiStore.getState())) return;
 	const title = notification.hostLabel ? `${notification.hostLabel}: ${notification.title}` : notification.title;
+	const dedupeKey = notificationToastKey(notification.id);
+	// A new popup rings the bell it comes out of; updating one already up does not.
+	const isNew = !useUiStore.getState().globalToasts.some((toast) => toast.dedupeKey === dedupeKey);
 	useUiStore.getState().showGlobalToast(title, notification.body || undefined, {
-		dedupeKey: notificationToastKey(notification.id),
+		dedupeKey,
 		durationMs,
 		tone: notificationTone(notification.type),
 		art: { kind: "tile", marker: notificationMarker(notification.type), provider: notification.provider },
 		onOpen: open,
 		onDismiss: read,
 	});
+	if (isNew) ringNotificationBell();
 }
 
 function notificationTone(type: string): "info" | "success" | "error" {
