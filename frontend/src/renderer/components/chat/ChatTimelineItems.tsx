@@ -2218,6 +2218,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 					{bubbleParts.map((part, index) => {
 						const lines = part.kind === "command" ? commandLines(part.text) : part.kind === "code" ? shortCodeLines(part.text) : [];
 						const cards = lines.length > 0 ? lines : undefined;
+						// Bubbles that meet tighten the corners where they join (styles.css).
+						const inBubble = (at: number) => bubbleParts[at]?.kind === "text" || bubbleParts[at]?.kind === "table";
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
@@ -2232,6 +2234,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
 							<div
 								data-bubble-part={part.kind}
+								data-bubble-join-above={inBubble(index) && inBubble(index - 1) ? "" : undefined}
+								data-bubble-join-below={inBubble(index) && inBubble(index + 1) ? "" : undefined}
 								// A table sits in a bubble like any text, so it reads as something the bot said.
 								className={part.kind === "text" || part.kind === "table" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
 							>

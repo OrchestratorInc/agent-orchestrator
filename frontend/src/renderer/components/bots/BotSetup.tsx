@@ -137,7 +137,7 @@ export function BotSetupRecords({ bot, record, onChange, disabled }: {
 	if (answered.length === 0) return null;
 	return (
 		// In a bubbles chat the answers sit under the bubbles, past the face beside them.
-		<ol aria-label={t("bots.setup.answers")} className={cn("flex flex-col gap-3.5", bubble && "pl-7")}>
+		<ol aria-label={t("bots.setup.answers")} className={cn("flex flex-col", setupGap(bubble), bubble && "pl-7")}>
 			{answered.map((step) => (
 				<SetupRecord key={step} bot={bot} record={record} step={step} disabled={disabled} onChange={onChange ? () => onChange(step) : undefined} />
 			))}
@@ -386,6 +386,16 @@ function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode
 			<span className="min-w-0">{children}</span>
 		</p>
 	);
+}
+
+/** In a bubbles chat the setup is one run of the bot's messages, so its pieces sit 4px apart, as its replies do. */
+function setupGap(bubble: boolean) {
+	return bubble ? "gap-1" : "gap-3.5";
+}
+
+/** The setup's greeting, answers and the rest, one under the other. */
+export function BotSetupStack({ children, ...rest }: { children: ReactNode; "data-bot-setup"?: string }) {
+	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} {...rest}>{children}</div>;
 }
 
 /** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello. */
@@ -689,7 +699,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-3.5" data-bot-setup="">
+		<BotSetupStack data-bot-setup="">
 			<BotSetupGreeting bot={bot} />
 			<BotSetupRecords bot={bot} record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
 			{/* In a bubbles chat the question sits under the bubbles, past the face beside them. */}
@@ -731,7 +741,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 			</div>
 			{cloning.status}
 			{sources ? null : adding.elements}
-		</div>
+		</BotSetupStack>
 	);
 }
 

@@ -4744,7 +4744,10 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	font-weight: 500;
 }
 
-/* In a chat drawn as bubbles every bubble is round at all four corners. */
+/* In a chat drawn as bubbles both sides follow one corner rule: a bubble on its
+   own is round at every corner; bubbles in a row from the same side tighten the
+   corners where they meet to 4px, on that side's edge, so the row reads as one
+   group. Cards (questions, started agents, code) keep their round corners. */
 .chat-reply-bubble {
 	border-radius: 16px;
 }
@@ -4752,6 +4755,27 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 [data-bubble-turn] .cursor-chat-human-message,
 [data-orchestrator-v2-intro] .cursor-chat-human-message {
 	border-radius: 16px;
+}
+
+/* The bot's bubbles, within one reply (marked on the bubble) and from one reply
+   to the next (a reply that ends on a bubble, then one that starts on one). */
+.chat-reply-bubble[data-bubble-join-above],
+[data-bubble-stack] > [data-bubble-ends] + [data-bubble-starts]:not([data-bubble-user]) [data-bubble-row]:first-child > .chat-reply-bubble {
+	border-top-left-radius: 4px;
+}
+
+.chat-reply-bubble[data-bubble-join-below],
+[data-bubble-stack] > [data-bubble-ends]:has(+ [data-bubble-starts]:not([data-bubble-user])) [data-bubble-row]:last-child > .chat-reply-bubble {
+	border-bottom-left-radius: 4px;
+}
+
+/* The user's: a message with no time stamp between it and the one above. */
+[data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] .cursor-chat-human-message {
+	border-top-right-radius: 4px;
+}
+
+[data-bubble-stack] > [data-bubble-user]:has(+ [data-bubble-user][data-bubble-starts]) .cursor-chat-human-message {
+	border-bottom-right-radius: 4px;
 }
 
 /* Bubbles in a row sit 4px apart. The gap is the rows' own padding (with a

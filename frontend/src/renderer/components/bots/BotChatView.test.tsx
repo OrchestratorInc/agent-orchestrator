@@ -1,5 +1,6 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
@@ -99,6 +100,7 @@ vi.mock("./BotSetup", () => ({
 	BotSetupGreeting: () => <p data-testid="greeting" />,
 	BotSetupRecords: () => <ol data-testid="records" />,
 	BotSetupReady: () => <p data-testid="ready" />,
+	BotSetupStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => <span>look</span> }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => <span>tray</span> }));
