@@ -27,7 +27,7 @@
 // hashes every file the config loads, so EAS and the publishing machine disagreed.
 //
 // The react-native-worklets patch changes only JS, so builds with and without it can
-// share a runtime. Remove it from the list if the patch ever touches native code.
+// share a runtime. The check below the comments fails if it ever touches anything else.
 //
 // The rule behind all of these: never let a fingerprint input differ between machines
 // or between the build state and the publish state.
@@ -39,6 +39,15 @@
 // (the `patches` source), and native dependencies are hashed through their
 // autolinked module directories. So skip the whole section. Setting sourceSkips replaces the
 // default (PackageJsonAndroidAndIosScriptsIfNotContainRun), which this covers.
+const fs = require("fs");
+const path = require("path");
+
+const jsOnlyPatch = "patches/react-native-worklets+0.13.0.patch";
+const patched = [...fs.readFileSync(path.join(__dirname, jsOnlyPatch), "utf8").matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
+if (!patched.length || patched.some((file) => !/\.(ts|tsx|js)$/.test(file))) {
+	throw new Error(`${jsOnlyPatch} must change only JS files to stay out of the fingerprint: ${patched.join(", ")}`);
+}
+
 /** @type {import('@expo/fingerprint').Config} */
 module.exports = {
 	ignorePaths: [
@@ -47,7 +56,7 @@ module.exports = {
 		"eas.json",
 		".gitignore",
 		"scripts/check-production-telemetry.cjs",
-		"patches/react-native-worklets+0.13.0.patch",
+		jsOnlyPatch,
 	],
 	sourceSkips: ["PackageJsonScriptsAll"],
 };

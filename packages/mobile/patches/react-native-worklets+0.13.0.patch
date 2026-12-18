@@ -1,33 +1,38 @@
 diff --git a/node_modules/react-native-worklets/src/memory/serializable.native.ts b/node_modules/react-native-worklets/src/memory/serializable.native.ts
-index 78a9875..fc27052 100644
+index 78a9875..fb88efa 100644
 --- a/node_modules/react-native-worklets/src/memory/serializable.native.ts
 +++ b/node_modules/react-native-worklets/src/memory/serializable.native.ts
-@@ -85,6 +85,32 @@ const VALID_ARRAY_VIEWS_NAMES = [
+@@ -85,6 +85,37 @@ const VALID_ARRAY_VIEWS_NAMES = [
  ];
  
  const DETECT_CYCLIC_OBJECT_DEPTH_THRESHOLD = 30;
 +
-+// Clones that hold a non-worklet function, directly or inside. They are cached
-+// weakly: a strong entry keeps the function's component alive after it unmounts
-+// (software-mansion/react-native-reanimated#11145).
++// Clones that hold a JS (non-worklet) function, directly or inside. Unless
++// persisted, they are cached weakly: a strong entry keeps the function's
++// component alive after it unmounts (software-mansion/react-native-reanimated#11145).
 +const holdsRemoteFunction = new WeakSet<object>();
++
++function holdsFunction(children: unknown[]): boolean {
++  return children.some(
++    (child) =>
++      (typeof child === 'object' || typeof child === 'function') &&
++      child !== null &&
++      (holdsRemoteFunction.has(child) ||
++        (child as { __remoteFunction?: unknown }).__remoteFunction === true)
++  );
++}
 +
 +function cacheClone(
 +  value: object,
 +  clone: SerializableRef<unknown>,
-+  children: unknown[]
++  children: unknown[],
++  shouldPersistRemote: boolean
 +): void {
-+  const weak =
-+    !!globalThis.WeakRef &&
-+    children.some(
-+      (child) =>
-+        typeof child === 'object' &&
-+        child !== null &&
-+        holdsRemoteFunction.has(child)
-+    );
-+  if (weak) {
++  const bearing = holdsFunction(children);
++  if (bearing) {
 +    holdsRemoteFunction.add(clone);
 +  }
++  const weak = bearing && !shouldPersistRemote && !!globalThis.WeakRef;
 +  serializableMappingCache.set(value, weak ? new WeakRef(clone) : clone);
 +  serializableMappingCache.set(clone);
 +}
@@ -35,17 +40,17 @@ index 78a9875..fc27052 100644
  // Below variable stores object that we process in createSerializable at the specified depth.
  // We use it to check if later on the function reenters with the same object
  let processedObjectAtThresholdDepth: unknown;
-@@ -403,8 +429,7 @@ function cloneArray<T extends unknown[]>(
+@@ -403,8 +434,7 @@ function cloneArray<T extends unknown[]>(
      clonedElements,
      shouldPersistRemote
    ) as SerializableRef<T>;
 -  serializableMappingCache.set(value, clone);
 -  serializableMappingCache.set(clone);
-+  cacheClone(value, clone, clonedElements);
++  cacheClone(value, clone, clonedElements, shouldPersistRemote);
  
    freezeObjectInDev(value);
    return clone;
-@@ -417,6 +442,7 @@ function cloneNonWorkletFunction<TArgs extends unknown[], TReturn>(
+@@ -417,6 +447,7 @@ function cloneNonWorkletFunction<TArgs extends unknown[], TReturn>(
      fun,
      __DEV__ ? fun.name : undefined
    ) as SerializableRef<(...args: TArgs) => TReturn>;
@@ -53,23 +58,48 @@ index 78a9875..fc27052 100644
  
    if (globalThis.WeakRef) {
      // WeakRef is installed on runtimes only with Hermes microtaskQueue enabled.
-@@ -488,8 +514,7 @@ function cloneWorklet<TValue extends WorkletFunction>(
+@@ -488,8 +519,12 @@ function cloneWorklet<TValue extends WorkletFunction>(
        // retain all worklets
        true
      ) as SerializableRef<TValue>;
 -    serializableMappingCache.set(value, clone);
 -    serializableMappingCache.set(clone);
-+    cacheClone(value, clone, Object.values(clonedProps));
++    cacheClone(
++      value,
++      clone,
++      Object.values(clonedProps),
++      shouldPersistRemote
++    );
  
      freezeObjectInDev(value);
      return clone;
-@@ -533,8 +558,7 @@ function clonePlainJSObject<TValue extends object>(
+@@ -533,8 +568,7 @@ function clonePlainJSObject<TValue extends object>(
      shouldPersistRemote,
      value
    ) as SerializableRef<TValue>;
 -  serializableMappingCache.set(value, clone);
 -  serializableMappingCache.set(clone);
-+  cacheClone(value, clone, Object.values(clonedProps));
++  cacheClone(value, clone, Object.values(clonedProps), shouldPersistRemote);
+ 
+   freezeObjectInDev(value);
+   return clone;
+@@ -563,8 +597,7 @@ function cloneMap(
+     }
+   }
+   const clone = WorkletsModule.createSerializableMap(clonedKeys, clonedValues);
+-  serializableMappingCache.set(value, clone);
+-  serializableMappingCache.set(clone);
++  cacheClone(value, clone, [...clonedKeys, ...clonedValues], false);
+ 
+   freezeObjectInDev(value);
+   return clone;
+@@ -586,8 +619,7 @@ function cloneSet(value: Set<unknown>): SerializableRef<Set<unknown>> {
+     }
+   }
+   const clone = WorkletsModule.createSerializableSet(clonedElements);
+-  serializableMappingCache.set(value, clone);
+-  serializableMappingCache.set(clone);
++  cacheClone(value, clone, clonedElements, false);
  
    freezeObjectInDev(value);
    return clone;
