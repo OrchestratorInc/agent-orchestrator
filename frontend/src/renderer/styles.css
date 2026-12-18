@@ -4602,7 +4602,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	width: fit-content;
 	min-width: min(78%, 260px);
 	max-width: min(78%, 560px);
-	border-radius: 16px;
+	border-radius: var(--radius-chat-bubble);
 	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
 	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
 }
@@ -4648,12 +4648,11 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 }
 
 /* In a chat drawn as bubbles both sides follow one corner rule: a bubble on its
-   own is round at every corner; bubbles in a row from the same side tighten the
-   corners where they meet to 4px, on that side's edge, so the row reads as one
-   group. Cards (questions, started agents, code) keep their round corners. */
-.chat-reply-bubble {
-	border-radius: 16px;
-}
+   own has --radius-chat-bubble at every corner (the class on it, chatBubble.ts);
+   bubbles in a row from the same side tighten the corners where they meet to
+   4px, on that side's edge, so the row reads as one group. Cards (questions,
+   started agents, setup) take the same radius, and what sits in them (their
+   rows) takes it less the card's padding. */
 
 /* In a bubble chat both sides share one spacing, measured from the bubble's
    edge to the text's ink: about 12px at the sides, 11.5px above the tallest
@@ -4661,17 +4660,6 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 html [data-bubble-turn] .chat-reply-bubble.chat-bubble:not([data-bubble-part="table"]),
 html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message {
 	padding: 5.5px 11px 5px;
-}
-
-[data-bubble-turn] .cursor-chat-human-message,
-[data-orchestrator-v2-intro] .cursor-chat-human-message {
-	border-radius: 16px;
-}
-
-/* The bubbles' padding is tight (a one-line bubble is 33px tall), so the
-   corners are 12px: any rounder and a line of text reads as a capsule. */
-[data-bubble-turn] :is(.chat-reply-bubble, .cursor-chat-human-message) {
-	border-radius: 12px;
 }
 
 /* The bot's bubbles, within one reply (marked on the bubble) and from one reply
@@ -4796,7 +4784,7 @@ html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message {
 
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
 .chat-agent-card {
-	border-radius: 16px;
+	border-radius: var(--radius-chat-bubble);
 	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
 	transition: background var(--duration-fast) var(--ease-out);
 }

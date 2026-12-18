@@ -37,7 +37,7 @@ import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folde
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 /** A question, open or answered, as a card in the bot's message. */
-const CARD_CLASS = "w-full max-w-[35rem] rounded-2xl bg-card px-1.5 pb-1.5 ring-1 ring-border";
+const CARD_CLASS = "w-full max-w-[35rem] rounded-(--radius-chat-bubble) bg-card px-1.5 pb-1.5 ring-1 ring-border";
 
 /** A choice's letter, filled in the bot's colour once picked. */
 function LetterBadge({ letter, color, picked, children }: { letter?: string; color: string; picked?: boolean; children?: ReactNode }) {
@@ -182,7 +182,7 @@ function ChoiceBody({ letter, choice, color }: { letter: string; choice: Choice;
 
 const choiceClass = (active: boolean) =>
 	cn(
-		"flex min-h-10 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-lg px-2.5 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
+		"flex min-h-10 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-md px-2.5 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
 		// A picked row keeps no fill of its own: only its letter fills.
 		"aria-pressed:before:opacity-0 aria-pressed:hover:before:opacity-100 aria-pressed:before:bg-interactive-hover",
 		active && "bg-accent/50",
