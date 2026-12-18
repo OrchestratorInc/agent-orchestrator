@@ -2251,7 +2251,7 @@ func TestListDisplayRefreshesStaleAccounts(t *testing.T) {
 	select {
 	case got := <-done:
 		t.Logf("stale display returned in %s while provider remained blocked", time.Since(start))
-		if got.err != nil || len(got.views) != 1 || got.views[0].Account.Email != "display1@example.com" || got.views[0].Limits.Windows[0].UsedPercent != 1 {
+		if got.err != nil || len(got.views) != 1 || got.views[0].Account.Email != "display1@example.com" || got.views[0].Limits.Windows[0].UsedPercent != 1 || !got.views[0].Refreshing {
 			t.Fatalf("cached display = %+v, %v", got.views, got.err)
 		}
 	case <-time.After(250 * time.Millisecond):
@@ -2292,7 +2292,7 @@ func TestListDisplayRefreshesStaleAccounts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if views[0].Account.Email == "display2@example.com" && views[0].Limits.Windows[0].UsedPercent == 2 && len(history.all()) == 2 {
+		if views[0].Account.Email == "display2@example.com" && views[0].Limits.Windows[0].UsedPercent == 2 && len(history.all()) == 2 && !views[0].Refreshing {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -2436,4 +2436,78 @@ func TestListDisplayRetriesCanceledSessionLimits(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+type clockedLimits struct {
+	*fakeClaude
+	windows func() []domain.AgentAccountLimitWindow
+}
+
+func (p *clockedLimits) Limits(context.Context, string) (domain.AgentAccountLimits, error) {
+	return domain.AgentAccountLimits{Windows: p.windows()}, nil
+}
+
+// pollForADay runs the background poll each minute for 24 hours and returns when it read the account, as time since the start.
+func pollForADay(t *testing.T, bindings map[domain.SessionID]string, window func(elapsed time.Duration) domain.AgentAccountLimitWindow) []time.Duration {
+	t.Helper()
+	start := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	now := start
+	p := &clockedLimits{fakeClaude: &fakeClaude{signedInAs: map[string]string{"": "a@example.com"}}}
+	p.windows = func() []domain.AgentAccountLimitWindow {
+		return []domain.AgentAccountLimitWindow{window(now.Sub(start))}
+	}
+	svc := New(&memStore{bindings: bindings}, []ports.AgentAccountProviderCLI{p}, t.TempDir(), nil, nil)
+	svc.now = func() time.Time { return now }
+	history := &fakeLimitLog{}
+	svc.SetLimitLog(history)
+	for ; now.Before(start.Add(24 * time.Hour)); now = now.Add(time.Minute) {
+		if err := svc.pollLimits(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var reads []time.Duration
+	for _, r := range history.all() {
+		reads = append(reads, r.ReadAt.Sub(start))
+	}
+	return reads
+}
+
+func TestBackgroundReadsBackOffWhileAnAccountIsIdle(t *testing.T) {
+	idle := func(time.Duration) domain.AgentAccountLimitWindow {
+		return domain.AgentAccountLimitWindow{ID: "7d", UsedPercent: 10}
+	}
+	reads := pollForADay(t, nil, idle)
+	want := []time.Duration{0, 5 * time.Minute, 15 * time.Minute, 35 * time.Minute, 65 * time.Minute, 95 * time.Minute}
+	if len(reads) != 50 || !slices.Equal(reads[:len(want)], want) {
+		t.Fatalf("idle day: %d reads, starting %v", len(reads), reads[:min(len(reads), len(want))])
+	}
+	if reads := pollForADay(t, map[domain.SessionID]string{"s1": "device-claude"}, idle); len(reads) != 288 {
+		t.Fatalf("day with a running session: %d reads, want 288", len(reads))
+	}
+	if reads := pollForADay(t, nil, func(elapsed time.Duration) domain.AgentAccountLimitWindow {
+		return domain.AgentAccountLimitWindow{ID: "7d", UsedPercent: elapsed.Minutes() / 100}
+	}); len(reads) != 288 {
+		t.Fatalf("day with usage elsewhere: %d reads, want 288", len(reads))
+	}
+}
+
+// The history calls a window final only when its last reading is within six minutes of its reset.
+func TestBackgroundReadsCoverEachWindowReset(t *testing.T) {
+	const length = 5 * time.Hour
+	reads := pollForADay(t, nil, func(elapsed time.Duration) domain.AgentAccountLimitWindow {
+		reset := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC).Add((elapsed/length + 1) * length)
+		return domain.AgentAccountLimitWindow{ID: "5h", UsedPercent: 10, ResetsAt: &reset}
+	})
+	for reset := length; reset < 24*time.Hour; reset += length {
+		near := func(from, to time.Duration) bool {
+			return slices.ContainsFunc(reads, func(at time.Duration) bool { return at >= reset+from && at <= reset+to })
+		}
+		if !near(-6*time.Minute, -time.Nanosecond) || !near(0, time.Minute) {
+			t.Fatalf("reset at %s: no reading just before and just after it in %v", reset, reads)
+		}
+	}
+	if len(reads) > 80 {
+		t.Fatalf("%d reads in an idle day with five-hour windows", len(reads))
+	}
+	t.Logf("%d reads", len(reads))
 }

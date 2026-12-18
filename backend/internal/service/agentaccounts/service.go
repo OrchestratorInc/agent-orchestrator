@@ -301,7 +301,7 @@ func (s *Service) pollLimits(ctx context.Context) error {
 		}
 		interval := max(freshFor, prev.backgroundInterval)
 		s.mu.Unlock()
-		if !reset && now.Sub(prev.at) < interval {
+		if !reset && !prev.endsUnread(now) && now.Sub(prev.at) < interval {
 			continue
 		}
 		wg.Go(func() {
@@ -329,6 +329,16 @@ func (r *reading) hasWindows() bool {
 func (r *reading) resetBy(now time.Time) bool {
 	for _, w := range r.limits.Windows {
 		if w.ResetsAt != nil && w.ResetsAt.After(r.at) && !w.ResetsAt.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// endsUnread reports a window in its last minutes with no recent reading, so the history keeps its final use.
+func (r *reading) endsUnread(now time.Time) bool {
+	for _, w := range r.limits.Windows {
+		if w.ResetsAt != nil && w.ResetsAt.After(now) && w.ResetsAt.Sub(now) <= freshFor && w.ResetsAt.Sub(r.at) > freshFor {
 			return true
 		}
 	}
@@ -387,6 +397,8 @@ type AccountView struct {
 	SameLoginAs     string
 	OrgID           string
 	OrgName         string
+	// Refreshing: ListDisplay returned an old reading and a new one is under way.
+	Refreshing bool
 }
 
 type seenOrg struct{ id, name string }
@@ -446,6 +458,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 		s.mu.Lock()
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
+		refreshing := display && s.backgroundWaiters[account.ID]
 		s.mu.Unlock()
 		provider := s.providers[account.Provider]
 		// The computer's own login of a provider many computers lack (agy) is
@@ -453,7 +466,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
 			continue
 		}
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
