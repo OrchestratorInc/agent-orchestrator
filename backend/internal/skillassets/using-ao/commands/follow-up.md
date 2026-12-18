@@ -60,12 +60,16 @@ characters.
 - `watch --user --state <event>`: wakes you when the event happens, such as
   `user_returned` to raise something once the user is back.
 - `--about` names the notification, question or digest item it follows up on.
-  Without `--about`, any message from the user counts as `question_answered`.
-  With it, only the user answering that question does: a pending approval or
-  question in a session's chat, named by its `requestId` from `pending_list`.
+  Without `--about`, any message the user sends you counts as
+  `question_answered`; messages in a worker's chat do not.
+  With it, only resolving that request counts: the pending approval or
+  question named by its `requestId` from `pending_list`, answered in its chat
+  or by your own `pending_respond`. Your own answer closes it too, so a
+  satisfied follow-up does not always mean the user answered.
   A chat message never answers a particular question, so several nudges about
   different questions stay open when the user writes about something else.
-  When the user answers one in chat, cancel its follow-up yourself.
+  If the user answers one in chat instead, cancel its follow-up yourself; one
+  already closed by resolving the request needs no cancel.
 - Write the text of a follow-up with the user for the user, such as "Approve
   the green theme preview?": if they never answer, it goes to their digest as
   "Still waiting on you: <text>".
