@@ -1,4 +1,4 @@
-import { createContext, useEffect, useMemo, useState, type FormEvent, type ReactElement } from "react";
+import { createContext, useEffect, useMemo, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -199,16 +199,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 				{questions.length > 1 || step > 0 || !question.required || question.multi ? (
 					// Where the question stands on the left; Back, Skip and the next step on the right.
 					<div className="flex items-center justify-between gap-3 px-1.5 pb-0.5 pt-2">
-						<div className="flex items-center gap-1.5" data-question-pager="">
-							{questions.length > 1 ? (
-								<>
-									<span className="sr-only">{t("bots.question.pager", { current: step + 1, total: questions.length })}</span>
-									{questions.map((entry, at) => (
-										<span key={entry.name} aria-hidden="true" className={cn("size-1.5 rounded-full", at === step ? "bg-muted-foreground" : "bg-border-strong")} />
-									))}
-								</>
-							) : null}
-						</div>
+						<PagerDots total={questions.length} at={step} />
 						<div className="flex items-center gap-1.5">
 							{step > 0 ? (
 								<Button type="button" variant="secondary" size="sm" shape="pill" disabled={sending} onClick={back}>
@@ -258,6 +249,23 @@ function OptionRow({ checked, disabled, label, description, quiet, role, onPick 
 			{role === "checkbox" ? <PickBox checked={Boolean(checked)} /> : null}
 			<OptionText label={label} description={description} tone={quiet ? "quiet" : "normal"} />
 		</Pressable>
+	);
+}
+
+/** Where a card stands among its questions: a dot each, the current one lit (the count, for a screen reader). */
+function PagerDots({ total, at }: { total: number; at: number }) {
+	const { t } = useTranslation();
+	return (
+		<div className="flex items-center gap-1.5" data-question-pager="">
+			{total > 1 ? (
+				<>
+					<span className="sr-only">{t("bots.question.pager", { current: at + 1, total })}</span>
+					{Array.from({ length: total }, (_, index) => (
+						<span key={index} aria-hidden="true" className={cn("size-1.5 rounded-full", index === at ? "bg-muted-foreground" : "bg-border-strong")} />
+					))}
+				</>
+			) : null}
+		</div>
 	);
 }
 
@@ -344,9 +352,20 @@ function cardPicks(question: CardQuestion, content: Record<string, unknown> | un
  * A question once it is answered or closed: the same card, every option still
  * listed, the pick ticked and the rest dimmed; or, with no pick, how it ended.
  */
-export function AnsweredCard({ prompt, options, picks, ending, createdAt, multi = false }: { prompt: string; options: CardQuestion["options"]; picks: CardPicks; ending?: string; createdAt?: string; multi?: boolean }) {
+export function AnsweredCard({ prompt, options, picks, ending, createdAt, multi = false, copy, footer }: {
+	prompt: string;
+	options: CardQuestion["options"];
+	picks: CardPicks;
+	ending?: string;
+	createdAt?: string;
+	multi?: boolean;
+	/** What Copy takes, when the card stands for more than its own question. */
+	copy?: string;
+	/** The card's bottom row, when it steps through several questions. */
+	footer?: ReactNode;
+}) {
 	return (
-		<CardRow copy={questionAsChecklist(prompt, options, picks, ending)} createdAt={createdAt}>
+		<CardRow copy={copy ?? questionAsChecklist(prompt, options, picks, ending)} createdAt={createdAt}>
 		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
 			<ChatMarkdown safeOrigin text={prompt} className="break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
 			{picks.picked.length === 0 && picks.written.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
@@ -359,6 +378,7 @@ export function AnsweredCard({ prompt, options, picks, ending, createdAt, multi 
 					{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked ticked={multi} />)}
 				</>
 			)}
+			{footer}
 		</div>
 		</CardRow>
 	);
@@ -376,9 +396,10 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 }
 
 /**
- * The cards of a question history in a bot's chat: one per question, each with
- * its pick. A form that ended unanswered was seen up to its first question, so
- * that card alone says how it ended.
+ * A question history in a bot's chat. One question is one card; several are one
+ * card that steps through them (dots, Back and Next), each with every option
+ * still listed and its pick marked. A form that ended unanswered was seen up to
+ * its first question, so that card alone says how it ended.
  */
 export function AnsweredQuestions({ activity, harness, content, ending }: {
 	activity: ConversationActivity;
@@ -388,15 +409,38 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 	ending: string;
 }) {
 	const { t } = useTranslation();
+	const [at, setAt] = useState(0);
 	const questions = cardQuestions(activity, harness, "show");
 	if (!questions) return null;
 	const shown = content ? questions : questions.slice(0, 1);
+	const question = shown[Math.min(at, shown.length - 1)]!;
+	const stepping = shown.length > 1;
 	return (
 		<section aria-label={t("bots.question.history")} className="flex min-w-0 flex-col gap-1">
-			{shown.map((question) => (
-				<AnsweredCard key={question.name} prompt={question.prompt} options={question.options} picks={cardPicks(question, content)} ending={content ? "Skipped" : ending} createdAt={activity.createdAt} multi={question.multi} />
-			))}
+			<AnsweredCard
+				key={question.name}
+				prompt={question.prompt}
+				options={question.options}
+				picks={cardPicks(question, content)}
+				ending={content ? "Skipped" : ending}
+				createdAt={activity.createdAt}
+				multi={question.multi}
+				// One card is one message: Copy takes every question in it.
+				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), "Skipped")).join("\n\n") : undefined}
+				footer={stepping ? (
+					<div className="flex items-center justify-between gap-3 px-1.5 pb-0.5 pt-2">
+						<PagerDots total={shown.length} at={at} />
+						<div className="flex items-center gap-1.5">
+							<Button type="button" variant="secondary" size="sm" shape="pill" disabled={at === 0} onClick={() => setAt(at - 1)}>
+								{t("bots.question.back")}
+							</Button>
+							<Button type="button" variant="primary" size="sm" shape="pill" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
+								{t("bots.question.next")}
+							</Button>
+						</div>
+					</div>
+				) : undefined}
+			/>
 		</section>
 	);
 }
-

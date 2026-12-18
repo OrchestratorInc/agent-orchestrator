@@ -6551,6 +6551,7 @@
 	"bots.question.somethingElse": "Otra cosa",
 	"bots.question.skip": "Omitir",
 	"bots.question.back": "Atrás",
+	"bots.question.next": "Siguiente",
 	"bots.question.history": "Historial de preguntas del agente",
 	"bots.question.continue": "Continuar",
 	"bots.question.send": "Enviar respuesta",

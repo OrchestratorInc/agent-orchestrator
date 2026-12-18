@@ -6335,6 +6335,7 @@
 	"bots.question.somethingElse": "Something else",
 	"bots.question.skip": "Skip",
 	"bots.question.back": "Back",
+	"bots.question.next": "Next",
 	"bots.question.history": "Agent question history",
 	"bots.question.continue": "Continue",
 	"bots.question.send": "Send answer",

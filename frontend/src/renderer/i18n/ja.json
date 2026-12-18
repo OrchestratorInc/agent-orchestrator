@@ -6352,6 +6352,7 @@
 	"bots.question.somethingElse": "その他",
 	"bots.question.skip": "スキップ",
 	"bots.question.back": "戻る",
+	"bots.question.next": "次へ",
 	"bots.question.history": "エージェントの質問履歴",
 	"bots.question.continue": "続ける",
 	"bots.question.send": "回答を送信",

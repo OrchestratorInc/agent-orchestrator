@@ -142,3 +142,28 @@ describe("BotQuestionCard", () => {
 		expect(cardQuestions({ ...asked({ question_0: repo }), detail: { inputMode: "url", url: "https://example.com" } })).toBeUndefined();
 	});
 });
+
+describe("AnsweredQuestions", () => {
+	const second = { ...repo, description: "And then?" };
+	it("steps through several questions in one card, every option listed and the pick marked", () => {
+		const { container } = render(<AnsweredQuestions activity={asked({ question_0: repo, question_1: second })} content={{ question_0: "alpha", question_1: "landing" }} ending="Cancelled" />);
+		expect(container.querySelectorAll("[data-testid=bot-question-answered]")).toHaveLength(1);
+		expect(screen.getByText("Which repo first?")).toBeInTheDocument();
+		// The other option stays listed beside the pick.
+		expect(screen.getByText("ao-landing")).toBeInTheDocument();
+		expect(screen.getByText("alpha").closest("[data-checked]")).not.toBeNull();
+		expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "Next" }));
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		expect(screen.getByText("ao-landing").closest("[data-checked]")).not.toBeNull();
+		expect(screen.getByText("alpha")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByText("Which repo first?")).toBeInTheDocument();
+	});
+
+	it("has no Back or Next for a single question", () => {
+		render(<AnsweredQuestions activity={asked({ question_0: repo })} content={{ question_0: "alpha" }} ending="Cancelled" />);
+		expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+	});
+});

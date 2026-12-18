@@ -6334,6 +6334,7 @@
 	"bots.question.somethingElse": "其他",
 	"bots.question.skip": "跳过",
 	"bots.question.back": "返回",
+	"bots.question.next": "下一步",
 	"bots.question.history": "代理提问记录",
 	"bots.question.continue": "继续",
 	"bots.question.send": "发送回答",

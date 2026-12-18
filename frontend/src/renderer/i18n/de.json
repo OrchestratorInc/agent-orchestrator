@@ -6352,6 +6352,7 @@
 	"bots.question.somethingElse": "Etwas anderes",
 	"bots.question.skip": "Überspringen",
 	"bots.question.back": "Zurück",
+	"bots.question.next": "Weiter",
 	"bots.question.history": "Verlauf der Agentenfragen",
 	"bots.question.continue": "Weiter",
 	"bots.question.send": "Antwort senden",
