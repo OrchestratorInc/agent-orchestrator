@@ -19,7 +19,7 @@ import { consumeFreshTerminalHandle } from "../lib/fresh-terminal-handles";
 import { captureRendererEvent } from "../lib/telemetry";
 import { LOCAL_ECHO_ENABLED, withLineBufferedLocalInput } from "../lib/terminal-local-echo";
 import { createTerminalMux, muxUrlFromApiBase, type TerminalMux, type TerminalOpenedInfo } from "../lib/terminal-mux";
-import { useTerminalResetStore } from "../stores/terminal-reset-store";
+import { STALL_REBUILD_COOLDOWN_MS, useTerminalResetStore } from "../stores/terminal-reset-store";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { shellTerminalsQueryKey } from "./useShellTerminals";
@@ -472,12 +472,29 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// cannot draw into either, so the pane is rebuilt on a fresh xterm, which
 		// re-replays history. Keyed by the handle this attachment writes to (a
 		// shell carries no session; only the terminal that stalled is replaced).
-		// The store's cooldown bounds a repeating stall → rebuild loop across
-		// remounts; inside it the pane stays degraded until the next trip.
+		// A rebuild refused by the store's cooldown is retried after the cooldown:
+		// no deadline re-arms while the write it bounded is still in flight, so
+		// without the retry a refused rebuild would cancel recovery instead of
+		// delaying it. The retry is one cooldown after the refusal, which always
+		// lands outside the window (it is measured from the last rebuild). Cleared
+		// on teardown, success and supersession.
+		let stallRetryTimer: ReturnType<typeof setTimeout> | null = null;
+		const clearStallRetryTimer = () => {
+			if (stallRetryTimer === null) return;
+			clearTimeout(stallRetryTimer);
+			stallRetryTimer = null;
+		};
 		const rebuildStalledPane = (what: string) => {
+			clearStallRetryTimer();
 			if (useTerminalResetStore.getState().rebuildForWriteStall(handle)) {
 				console.warn(`[terminal] write made no progress (${what}); rebuilding the terminal pane`);
+				return;
 			}
+			stallRetryTimer = setTimeout(() => {
+				stallRetryTimer = null;
+				if (replayWritesPreserved || !isCurrentAttachment(generation, handle, mux)) return;
+				rebuildStalledPane(what);
+			}, STALL_REBUILD_COOLDOWN_MS);
 		};
 		const takeLiveBatch = (): Uint8Array | null => {
 			if (liveChunks.length === 0) return null;
@@ -504,17 +521,28 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			clearTimeout(liveWriteDeadlineTimer);
 			liveWriteDeadlineTimer = null;
 		};
+		const tripLiveWriteDeadline = () => {
+			liveWriteDeadlineTimer = null;
+			if (!isCurrentAttachment(generation, handle, mux)) return;
+			// A hidden window throttles xterm's timer-driven parse chunks, so a
+			// large burst can exceed the bound without being stuck: re-arm and let
+			// progress (or a repeat trip once visible) decide.
+			if (document.hidden) {
+				armLiveWriteDeadline();
+				return;
+			}
+			console.warn("[terminal] live write made no progress; rebuilding the terminal pane");
+			rebuildStalledPane("live");
+		};
+		const armLiveWriteDeadline = () => {
+			clearLiveWriteDeadline();
+			liveWriteDeadlineTimer = setTimeout(tripLiveWriteDeadline, REPLAY_WRITE_DEADLINE_MS);
+		};
 		const writeLiveBatch = () => {
 			const batch = takeLiveBatch();
 			if (!batch) return;
 			liveWriteInFlight = true;
-			clearLiveWriteDeadline();
-			liveWriteDeadlineTimer = setTimeout(() => {
-				liveWriteDeadlineTimer = null;
-				if (!isCurrentAttachment(generation, handle, mux)) return;
-				console.warn("[terminal] live write made no progress; rebuilding the terminal pane");
-				rebuildStalledPane("live");
-			}, REPLAY_WRITE_DEADLINE_MS);
+			armLiveWriteDeadline();
 			writeToTerminal(batch, () => {
 				liveWriteInFlight = false;
 				clearLiveWriteDeadline();
@@ -578,12 +606,23 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// made progress, not the replay's total age: a healthy 1 MiB scrollback
 		// on a cold machine takes longer than the bound end to end, and a rebuild
 		// would cut it short for no reason.
+		const tripReplayWriteDeadline = () => {
+			replayWriteDeadlineTimer = null;
+			// Detaching (a session switch) supersedes the attachment; the deadline
+			// must not rebuild a pane this attachment no longer owns.
+			if (replayWritesPreserved || !isCurrentAttachment(generation, handle, mux)) return;
+			// A hidden window throttles xterm's timer-driven parse chunks, so a
+			// large burst can exceed the bound without being stuck: re-arm and let
+			// progress (or a repeat trip once visible) decide.
+			if (document.hidden) {
+				armReplayWriteDeadline();
+				return;
+			}
+			rebuildStalledPane("replay");
+		};
 		const armReplayWriteDeadline = () => {
 			clearReplayWriteDeadline();
-			replayWriteDeadlineTimer = setTimeout(
-				() => rebuildStalledPane("replay"),
-				REPLAY_WRITE_DEADLINE_MS,
-			);
+			replayWriteDeadlineTimer = setTimeout(tripReplayWriteDeadline, REPLAY_WRITE_DEADLINE_MS);
 		};
 		const beginReplayWrite = () => {
 			pendingReplayWrites += 1;
@@ -864,6 +903,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				writeLiveOutput(bytes);
 			}),
 			drainLiveOutput,
+			// Teardown clears the write deadlines and the stall-retry too: after
+			// detach every later callback returns early, so nothing else would
+			// clear them, and firing would rebuild a pane this attachment no
+			// longer owns.
+			clearReplayWriteDeadline,
+			clearLiveWriteDeadline,
+			clearStallRetryTimer,
 			mux.onOpened(handle, (info?: TerminalOpenedInfo) => {
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				clearOpenTimer(generation);

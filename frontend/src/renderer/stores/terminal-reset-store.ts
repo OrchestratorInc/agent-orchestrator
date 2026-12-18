@@ -41,13 +41,14 @@ type TerminalResetState = {
 	rebuildForWriteStall: (terminalHandle: string) => boolean;
 };
 
-// A write-stall rebuild is the escalation when the attachment's recovery gives
-// up twice in a row: the terminal's write queue itself is wedged, and only a
-// fresh terminal can draw again. The cooldown lives here, not in the attachment,
-// so it also bounds a repeating stall → rebuild → stall loop ACROSS remounts.
-// Remounting is expensive (mux re-dial, full replay), so a pane whose stalls
-// keep coming is left to the in-place recovery instead of looping.
-const STALL_REBUILD_COOLDOWN_MS = 60_000;
+// One no-progress deadline owns pane recovery: when it fires, the terminal's
+// write queue is wedged (a synchronous parser throw in xterm's WriteBuffer
+// stops the rescheduling loop) or the callback is lost, and only a fresh
+// terminal can draw again. The cooldown lives here, not in the attachment, so
+// it also bounds a repeating stall → rebuild → stall loop ACROSS remounts.
+// Remounting is expensive (mux re-dial, full replay): a rebuild refused by the
+// cooldown is retried by the attachment after the cooldown has passed.
+export const STALL_REBUILD_COOLDOWN_MS = 60_000;
 
 export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 	nonces: {},
@@ -79,11 +80,11 @@ export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 				? { reconnecting: { ...state.reconnecting, [sessionId]: false } }
 				: state,
 		),
-	// Escalate a stalled terminal to a full rebuild (same remount as a silent
-	// re-provision: fresh mux factory, fresh xterm, replay repaints the pane).
-	// Returns false — without touching anything — while the previous rebuild is
-	// still inside the cooldown, which is what turns a repeating stall into a
-	// stable degraded pane instead of a remount loop.
+	// Rebuild a stalled terminal (same remount as a silent re-provision: fresh
+	// mux factory, fresh xterm, replay repaints the pane). Returns false —
+	// without touching anything — while the previous rebuild is still inside the
+	// cooldown; the attachment then schedules a retry for after the cooldown, so
+	// a refused rebuild delays recovery instead of cancelling it.
 	rebuildForWriteStall: (terminalHandle) => {
 		const now = Date.now();
 		const last = useTerminalResetStore.getState().lastStallRebuildAt[terminalHandle] ?? Number.NEGATIVE_INFINITY;
