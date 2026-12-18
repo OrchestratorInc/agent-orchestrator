@@ -105,3 +105,17 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
+	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury", Path: "/repo"})
+	for _, want := range []string{
+		"Before adding a routine, list the existing ones (`ao orchestrator routine list <id>`).",
+		"If one already does the same or a related job, change that one instead of adding another",
+		"when the user asks to edit a routine, change only that one and never add a second beside it",
+		"remove it and add the updated one under the same name",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt missing %q", want)
+		}
+	}
+}
