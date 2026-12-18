@@ -69,6 +69,11 @@ export function cameraPanelRest(frame: PanelFrame, area: { width: number; height
 /** How far a drag must carry the panel, or how fast, for letting go to close it. */
 export const DRAG_DISMISS_DISTANCE = 96;
 export const DRAG_DISMISS_VELOCITY = 900;
+/**
+ * How steeply a drag must head down to close the panel: at least half as far
+ * down as across, so straight down and towards either bottom corner both do.
+ */
+const DOWNWARD_SLOPE = 0.5;
 /** How far the panel shrinks under the finger at most, as a share of its size. */
 const DRAG_MAX_SHRINK = 0.2;
 /** The drag distance over which it reaches that. */
@@ -79,34 +84,59 @@ const THROW_MIN_TRAVEL = 360;
 const THROW_CARRY = 0.3;
 
 /**
- * Whether letting go of a drag closes the panel: dragged far enough in any
- * direction, or flung fast enough away from where it rests. A quick flick
- * back towards the middle keeps it open.
+ * Where the panel sits under a drag: it follows the finger down and across,
+ * but never above where it rests.
+ */
+export function dragOffset(dx: number, dy: number): { x: number; y: number } {
+	"worklet";
+	return { x: dx, y: Math.max(0, dy) };
+}
+
+function headsDown(x: number, y: number): boolean {
+	"worklet";
+	return y > 0 && y >= Math.abs(x) * DOWNWARD_SLOPE;
+}
+
+/**
+ * Whether letting go of a drag closes the panel: dragged far enough down, or
+ * towards a bottom corner, or flung fast enough that way. Up and sideways never
+ * close it, and a quick flick back up keeps it open.
  */
 export function shouldDismissDrag(dx: number, dy: number, vx: number, vy: number): boolean {
 	"worklet";
-	if (Math.hypot(dx, dy) >= DRAG_DISMISS_DISTANCE) return true;
-	const speed = Math.hypot(vx, vy);
-	return speed >= DRAG_DISMISS_VELOCITY && vx * dx + vy * dy >= 0;
+	if (vy <= -DRAG_DISMISS_VELOCITY / 2) return false;
+	const { x, y } = dragOffset(dx, dy);
+	if (headsDown(x, y) && Math.hypot(x, y) >= DRAG_DISMISS_DISTANCE) return true;
+	return headsDown(vx, vy) && Math.hypot(vx, vy) >= DRAG_DISMISS_VELOCITY;
 }
 
-/** The panel's scale while dragged: smaller the further it goes, as a held card would. */
+/** The panel's scale while dragged: smaller the further down it goes, as a held card would. */
 export function dragShrink(dx: number, dy: number): number {
 	"worklet";
-	return 1 - DRAG_MAX_SHRINK * Math.min(1, Math.hypot(dx, dy) / DRAG_SHRINK_SPAN);
+	const { x, y } = dragOffset(dx, dy);
+	return 1 - DRAG_MAX_SHRINK * Math.min(1, Math.hypot(x, y) / DRAG_SHRINK_SPAN);
 }
 
 /**
  * Where a panel let go past the threshold ends up: carried on along the
- * throw, or along the drag when it was let go still, far enough to leave.
+ * throw, or along the drag when it was let go still, far enough to leave, and
+ * never upwards.
  */
 export function throwTarget(dx: number, dy: number, vx: number, vy: number): { x: number; y: number } {
 	"worklet";
+	const { x, y } = dragOffset(dx, dy);
 	const speed = Math.hypot(vx, vy);
 	const moving = speed > DRAG_DISMISS_VELOCITY / 4;
-	const length = moving ? speed : Math.hypot(dx, dy) || 1;
-	const ux = (moving ? vx : dx) / length;
-	const uy = (moving ? vy : dy) / length;
+	let ux = moving ? vx : x;
+	let uy = Math.max(0, moving ? vy : y);
+	const length = Math.hypot(ux, uy);
+	if (length === 0) {
+		ux = 0;
+		uy = 1;
+	} else {
+		ux /= length;
+		uy /= length;
+	}
 	const travel = Math.max(THROW_MIN_TRAVEL, speed * THROW_CARRY);
-	return { x: dx + ux * travel, y: dy + uy * travel };
+	return { x: x + ux * travel, y: y + uy * travel };
 }

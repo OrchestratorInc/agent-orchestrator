@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { radius } from "../tokens";
-import { cameraPanelFrame, cameraPanelRest, DRAG_DISMISS_DISTANCE, DRAG_DISMISS_VELOCITY, dragShrink, PANEL_INSET, PANEL_MAX_HEIGHT_SHARE, pinchedZoom, shouldDismissDrag, throwTarget } from "./cameraPanelLayout";
+import { cameraPanelFrame, cameraPanelRest, DRAG_DISMISS_DISTANCE, DRAG_DISMISS_VELOCITY, dragOffset, dragShrink, PANEL_INSET, PANEL_MAX_HEIGHT_SHARE, pinchedZoom, shouldDismissDrag, throwTarget } from "./cameraPanelLayout";
 
 describe("cameraPanelFrame", () => {
 	it("spans a phone's width less the insets at the photo's 3:4", () => {
@@ -52,32 +52,53 @@ describe("cameraPanelRest", () => {
 });
 
 describe("dragging the panel away", () => {
-	it("closes once dragged far enough in any direction", () => {
-		for (const [x, y] of [[0, 1], [0, -1], [1, 0], [-1, 0], [0.7, 0.7]]) {
-			expect(shouldDismissDrag(x * DRAG_DISMISS_DISTANCE * 1.05, y * DRAG_DISMISS_DISTANCE * 1.05, 0, 0)).toBe(true);
-			expect(shouldDismissDrag(x * DRAG_DISMISS_DISTANCE * 0.5, y * DRAG_DISMISS_DISTANCE * 0.5, 0, 0)).toBe(false);
+	const far = DRAG_DISMISS_DISTANCE * 1.05;
+	const near = DRAG_DISMISS_DISTANCE * 0.5;
+
+	it("follows the finger down and across but never above where it rests", () => {
+		expect(dragOffset(30, 80)).toEqual({ x: 30, y: 80 });
+		expect(dragOffset(-30, -80)).toEqual({ x: -30, y: 0 });
+	});
+
+	it("closes once dragged far enough down or towards a bottom corner", () => {
+		for (const [x, y] of [[0, 1], [0.7, 0.7], [-0.7, 0.7]]) {
+			expect(shouldDismissDrag(x * far, y * far, 0, 0)).toBe(true);
+			expect(shouldDismissDrag(x * near, y * near, 0, 0)).toBe(false);
 		}
 	});
 
-	it("closes on a fling away from where it rests, not on one back towards it", () => {
-		expect(shouldDismissDrag(20, 0, DRAG_DISMISS_VELOCITY, 0)).toBe(true);
-		expect(shouldDismissDrag(20, 0, -DRAG_DISMISS_VELOCITY, 0)).toBe(false);
-		expect(shouldDismissDrag(20, 0, DRAG_DISMISS_VELOCITY / 2, 0)).toBe(false);
+	it("never closes on a drag up or straight across", () => {
+		for (const [x, y] of [[0, -1], [0.7, -0.7], [1, 0], [-1, 0], [1, 0.2]]) {
+			expect(shouldDismissDrag(x * far * 3, y * far * 3, 0, 0)).toBe(false);
+		}
 	});
 
-	it("shrinks the panel as it goes, to a limit", () => {
+	it("closes on a fling down, not on one up, across or back", () => {
+		expect(shouldDismissDrag(0, 20, 0, DRAG_DISMISS_VELOCITY)).toBe(true);
+		expect(shouldDismissDrag(10, 20, DRAG_DISMISS_VELOCITY * 0.6, DRAG_DISMISS_VELOCITY)).toBe(true);
+		expect(shouldDismissDrag(0, 20, 0, DRAG_DISMISS_VELOCITY / 2)).toBe(false);
+		expect(shouldDismissDrag(20, 0, DRAG_DISMISS_VELOCITY * 2, 0)).toBe(false);
+		expect(shouldDismissDrag(0, 0, 0, -DRAG_DISMISS_VELOCITY * 2)).toBe(false);
+		// Dragged far down, then flicked back up.
+		expect(shouldDismissDrag(0, far * 2, 0, -DRAG_DISMISS_VELOCITY)).toBe(false);
+	});
+
+	it("shrinks the panel as it goes down, to a limit, and not when pushed up", () => {
 		expect(dragShrink(0, 0)).toBe(1);
+		expect(dragShrink(0, -300)).toBe(1);
 		expect(dragShrink(0, 200)).toBeLessThan(1);
 		expect(dragShrink(0, 200)).toBeGreaterThan(dragShrink(0, 400));
 		expect(dragShrink(5000, 5000)).toBeCloseTo(0.8);
 	});
 
-	it("throws it on along the fling, or along the drag when let go still", () => {
-		const flung = throwTarget(40, 0, 0, 2000);
+	it("throws it on along the fling, or along the drag when let go still, and never up", () => {
+		const flung = throwTarget(40, 100, 0, 2000);
 		expect(flung.x).toBe(40);
-		expect(flung.y).toBeGreaterThan(300);
-		const still = throwTarget(-120, 0, 0, 0);
-		expect(still.y).toBe(0);
-		expect(still.x).toBeLessThan(-400);
+		expect(flung.y).toBeGreaterThan(400);
+		const still = throwTarget(-120, 120, 0, 0);
+		expect(still.y).toBeGreaterThan(300);
+		expect(still.x).toBeLessThan(-300);
+		const upward = throwTarget(0, 120, 300, -500);
+		expect(upward.y).toBeGreaterThanOrEqual(120);
 	});
 });
