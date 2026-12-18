@@ -1959,24 +1959,121 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	if effort != "" {
 		t.Fatalf("turn set effort %q, want the agent's own left in place", effort)
 	}
-	// Another selection replaces the refused one, so picking that effort again
-	// later is the caller's choice and is sent.
+
+	// Once the user replaces the restored effort, picking the rejected value
+	// again is their new choice and is applied (the agent now offers it).
+	effortAfterTurn := func(agent *fakeAgent, conv ports.ChatConversation, effort string) string {
+		t.Helper()
+		settings := ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: effort}
+		if err := conv.(*conversation).applyTurnSettings(context.Background(), settings); err != nil {
+			t.Fatalf("turn with effort %q: %v", effort, err)
+		}
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		return agent.options["effort"]
+	}
 	agent.mu.Lock()
 	agent.rejectOptionID = ""
 	agent.mu.Unlock()
-	for _, pick := range []ports.ChatTurnSettings{
-		{Model: "bifrost/reasoning", Effort: "low"},
-		{Model: "bifrost/reasoning", Effort: "medium"},
-	} {
-		if err := conv.(*conversation).applyTurnSettings(context.Background(), pick); err != nil {
-			t.Fatalf("apply %+v: %v", pick, err)
+	c := conv.(*conversation)
+	c.mu.Lock()
+	c.configOptions = append(c.configOptions, ports.ChatConfigOption{
+		ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "high"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
+	})
+	c.mu.Unlock()
+	if _, err := c.SetConfigOption(context.Background(), "effort", ports.ChatConfigOptionValue{Select: "low"}); err != nil {
+		t.Fatalf("pick effort low: %v", err)
+	}
+	if got := effortAfterTurn(agent, conv, "medium"); got != "medium" {
+		t.Fatalf("after an effort pick, a turn choosing medium set effort %q, want medium", got)
+	}
+	repicked := &fakeAgent{rejectOptionID: "effort"}
+	conv2, err := resume(repicked)
+	if err != nil {
+		t.Fatalf("Resume with a rejected effort: %v", err)
+	}
+	defer conv2.Close()
+	repicked.mu.Lock()
+	repicked.rejectOptionID = ""
+	repicked.mu.Unlock()
+	for _, want := range []string{"low", "medium"} {
+		if got := effortAfterTurn(repicked, conv2, want); got != want {
+			t.Fatalf("a turn choosing %s set effort %q", want, got)
 		}
-		agent.mu.Lock()
-		effort = agent.options["effort"]
-		agent.mu.Unlock()
-		if effort != pick.Effort {
-			t.Fatalf("after picking %q the agent has effort %q", pick.Effort, effort)
-		}
+	}
+
+	// A live reattach marks the saved settings applied without sending them, so
+	// the first turn after it sends the saved effort again. The agent rejecting
+	// it there must not fail that turn and every later one.
+	reattached := &fakeAgent{}
+	conv3, err := resume(reattached)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv3.Close()
+	reattached.mu.Lock()
+	reattached.rejectOptionID = "effort"
+	reattached.mu.Unlock()
+	c3 := conv3.(*conversation)
+	// The host's old snapshot lists medium, so the reattach marks it current.
+	c3.mu.Lock()
+	c3.configOptions = append(c3.configOptions, ports.ChatConfigOption{
+		ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "high"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
+	})
+	c3.mu.Unlock()
+	saved := ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "medium"}
+	c3.markSettingsApplied(saved)
+	ref, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "after reattach", Settings: saved})
+	if err != nil {
+		t.Fatalf("first turn after a reattach with a rejected saved effort: %v", err)
+	}
+	c3.DiscardDeferredTurn(ref.ProviderTurnID)
+	c3.mu.Lock()
+	rejected := c3.rejectedEffort
+	c3.mu.Unlock()
+	if rejected != "medium" {
+		t.Fatalf("rejected effort after reattach = %q, want medium left out of later turns", rejected)
+	}
+	if current := c3.configOptionCurrent("effort"); current != "high" {
+		t.Fatalf("effort reported after the agent refused medium = %q, want the snapshot's high", current)
+	}
+	// An effort picked after the reattach is still checked, not dropped.
+	c3.markSettingsApplied(saved)
+	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "low", Settings: ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "low"},
+	}); err == nil {
+		t.Fatal("an effort picked after a reattach was dropped instead of being checked")
+	}
+	// That pick ended the fallback even though its turn failed: choosing the
+	// restored effort again is a new choice and is checked too.
+	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "medium again", Settings: saved}); err == nil {
+		t.Fatal("choosing the restored effort again after another pick was dropped instead of being checked")
+	}
+	// A reattach whose model the agent rejects fails the turn without blaming
+	// the saved effort, which later turns would then leave out.
+	modelRejected := &fakeAgent{}
+	conv4, err := resume(modelRejected)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv4.Close()
+	modelRejected.mu.Lock()
+	modelRejected.rejectOptionID = "model"
+	modelRejected.mu.Unlock()
+	c4 := conv4.(*conversation)
+	c4.markSettingsApplied(saved)
+	if _, err := conv4.SendTurn(context.Background(), ports.ChatUserMessage{Text: "model rejected", Settings: saved}); err == nil {
+		t.Fatal("first turn after a reattach with a rejected model succeeded")
+	}
+	c4.mu.Lock()
+	rejected = c4.rejectedEffort
+	c4.mu.Unlock()
+	if rejected != "" {
+		t.Fatalf("a rejected model recorded the saved effort %q as rejected", rejected)
 	}
 
 	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {
