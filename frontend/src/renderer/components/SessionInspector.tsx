@@ -507,13 +507,19 @@ export const SessionInspector = memo(function SessionInspector({
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
-	// The modular sidebar is where a local session's PRs open: its PR tab shows
+	// The modular sidebar is where a session's PRs open, local or Cloud: its PR tab shows
 	// the one last opened, or the session's first PR (open ones first) when the
 	// tab comes from the launcher or that PR is gone.
 	// Candidates come from the same list the Summary card shows, so a PR
 	// known only from the SCM summary stays selectable once clicked.
-	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
-	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
+	const sidebarPRsEnabled = modularSidebar && session !== undefined;
+	const sidebarScmSummary = useSessionScmSummary(
+		sidebarPRsEnabled ? session.id : undefined,
+		sidebarPRsEnabled,
+		session?.cloud?.orgId,
+		session?.cloud ? session.autoInjectCI === true : false,
+		hostId,
+	);
 	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
 	// A PR tab's name says "Checks starting" only until its empty rollup settles.
 	usePRNoChecksClock(sidebarPRs);
@@ -1815,8 +1821,8 @@ function PRViewSummaryCard({
 	);
 	if (layout === "card") return cardView;
 	const state = prStateIcon[pr.state];
-	// A local PR opens in its own tab, in the centre: description, conversation and changes.
-	const opensTab = !cloudOrgId && !guest && Boolean(pr.url);
+	// A PR, local or Cloud, opens in its own tab: description, conversation and checks.
+	const opensTab = Boolean(pr.url);
 	const titleLabel = (
 		<>
 			{/* The chips above name the repository in full on hover; here its short name leaves room for the title. */}
@@ -1989,9 +1995,9 @@ function ClassicPRSummaryCard({
 			</Button>
 		) : undefined,
 	};
-	// A local PR's card links open it in its own tab beside the chat; a modified
-	// click, AO Cloud and a guest still leave for the provider.
-	const opensInApp = !cloudOrgId && !guest && Boolean(pr.url);
+	// A PR's card links open it in its own tab, local or Cloud; a modified click
+	// still leaves for the provider.
+	const opensInApp = Boolean(pr.url);
 	const openPRFor = (href: string) => opensInApp && href === viewModel.href
 		? (section?: PRTabSection) => openPR(sessionUiKey(sessionId, hostId), pr.url, section)
 		: undefined;
