@@ -36,21 +36,16 @@ export type PanelOrigin = {
 	/** The card's corner radius and fill, so the panel starts as the card. */
 	cardCorner: number;
 	cardColor: string;
-	/**
-	 * Where the plus is now: it moves when the keyboard goes down. `asOpened`
-	 * asks where it was when the menu opened, for a panel that brings the
-	 * keyboard back up as it closes.
-	 */
-	measureButton(asOpened?: boolean): Promise<WindowRect | null>;
+	/** Where the plus is now. It moves when the keyboard goes down. */
+	measureButton(): Promise<WindowRect | null>;
 	/** The plus's fill, so the panel ends as the plus. */
 	buttonColor: string;
 	/**
 	 * Back to the menu: where its card would be drawn now (the plus moves when
-	 * the keyboard goes down), or with `asOpened` where it was first drawn, for
-	 * a panel bringing the keyboard back up. Null when the menu can't open (the
-	 * composer is gone, or attaching turned off).
+	 * the keyboard goes down), or null when the menu can't open (the composer
+	 * is gone, or attaching turned off).
 	 */
-	backToMenu(asOpened?: boolean): Promise<MenuReturn | null>;
+	backToMenu(): Promise<MenuReturn | null>;
 };
 
 /** Which panel a request opens: the camera, or the recent photos grid. */
@@ -83,6 +78,7 @@ let current: AttachPanelRequest | null = null;
 let nextId = 1;
 let handedOrigin: PanelOrigin | null = null;
 let asking = false;
+let drawnId: number | null = null;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -144,6 +140,22 @@ function openPanel(kind: AttachPanelKind, base64: boolean): Promise<PhotoPanelCh
 		current = request;
 		emit();
 	});
+}
+
+/**
+ * The host says the open panel is on screen. Over the keyboard it is in a
+ * window of its own, which can show a frame or more after the panel mounts:
+ * the attach menu's card stays until then, so nothing blinks between them.
+ */
+export function markAttachPanelDrawn(id: number) {
+	if (current?.id !== id || drawnId === id) return;
+	drawnId = id;
+	emit();
+}
+
+/** Whether the open panel is on screen (see markAttachPanelDrawn). */
+export function isAttachPanelDrawn(): boolean {
+	return current !== null && drawnId === current.id;
 }
 
 /** The open request, for the panel's host. */

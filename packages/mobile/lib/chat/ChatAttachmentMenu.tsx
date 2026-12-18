@@ -14,7 +14,7 @@ import { useStableFunctionProps } from "../useStableFunctionProps";
 import { WindowOverlay } from "../WindowOverlay";
 import { attachCardFrame, cardCorner, cardRowHeight, CARD_PADDING, type CardPlatform } from "./attachCardLayout";
 import { CARD_CLOSE_MS, CARD_FROM_SCALE, CARD_OPEN_MS, CARD_ROWS_BACK_MS, CARD_SPRING, EMPHASIZED_ACCELERATE, EMPHASIZED_DECELERATE, REDUCED_FADE_MS, STANDARD } from "./attachMotion";
-import { currentAttachPanel, handPanelOrigin, isAskingForPanel, subscribeAttachPanel, type MenuReturn, type WindowRect } from "./attachPanelStore";
+import { handPanelOrigin, isAskingForPanel, isAttachPanelDrawn, subscribeAttachPanel, type MenuReturn, type WindowRect } from "./attachPanelStore";
 import type { ChatAttachmentMenuProps } from "./ChatAttachmentMenu.types";
 import { COMPOSER_DISC } from "./composerStyles";
 import { PHOTO_PANEL_AVAILABLE } from "./photoLibrary";
@@ -70,9 +70,6 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 	const [openFrom, setOpenFrom] = useState<CardOpening | null>(null);
 	const screen = useWindowDimensions();
 	const insets = useSafeAreaInsets();
-	// Where the plus and its disc were when the card opened, keyboard and all:
-	// a panel that brings the keyboard back goes back to them.
-	const opened = useRef<{ trigger: WindowRect; disc: WindowRect | null } | null>(null);
 	const mounted = useRef(true);
 	useEffect(() => {
 		mounted.current = true;
@@ -88,20 +85,18 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 	useLayoutEffect(() => {
 		setOpenFrom(null);
 	}, [disabled, canAttachFile]);
-	const measureButton = useCallback(async (asOpened = false) => (asOpened && opened.current?.disc) || measureInWindow(disc), []);
+	const measureButton = useCallback(() => measureInWindow(disc), []);
 	const open = () => {
-		void Promise.all([measureInWindow(target), measureInWindow(disc)]).then(([rect, discRect]) => {
-			if (!rect) return;
-			opened.current = { trigger: rect, disc: discRect };
-			setOpenFrom({ trigger: rect, returning: false });
+		void measureInWindow(target).then((rect) => {
+			if (rect) setOpenFrom({ trigger: rect, returning: false });
 		});
 	};
 	// A panel going back asks where the card would be now: the plus has moved
 	// if the keyboard went down for the panel.
 	const { backToMenu } = useStableFunctionProps({
-		backToMenu: async (asOpened = false): Promise<MenuReturn | null> => {
+		backToMenu: async (): Promise<MenuReturn | null> => {
 			if (disabled || !mounted.current) return null;
-			const rect = (asOpened && opened.current?.trigger) || (await measureInWindow(target));
+			const rect = await measureInWindow(target);
 			if (!rect || !mounted.current) return null;
 			const frame = attachCardFrame({ trigger: rect, rows: cardRows(canAttachFile).length, screen, topInset: insets.top, platform: cardPlatform() });
 			return {
@@ -109,10 +104,7 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 				corner: cardCorner(cardPlatform()),
 				color: t.bgElevated,
 				open: () => {
-					if (!mounted.current) return;
-					// Reopened where the plus is now: a later panel measures the disc afresh.
-					if (!asOpened) opened.current = { trigger: rect, disc: null };
-					setOpenFrom({ trigger: rect, returning: true });
+					if (mounted.current) setOpenFrom({ trigger: rect, returning: true });
 				},
 			};
 		},
@@ -165,8 +157,8 @@ function AttachCard({ trigger, returning, canAttachFile, pickers, measureButton,
 	returning: boolean;
 	canAttachFile: boolean;
 	pickers: Pickers;
-	measureButton(asOpened?: boolean): Promise<WindowRect | null>;
-	backToMenu(asOpened?: boolean): Promise<MenuReturn | null>;
+	measureButton(): Promise<WindowRect | null>;
+	backToMenu(): Promise<MenuReturn | null>;
 	onClosed(): void;
 }) {
 	const t = useTheme();
@@ -184,7 +176,7 @@ function AttachCard({ trigger, returning, canAttachFile, pickers, measureButton,
 	const rowsShown = useSharedValue(returning ? 0 : 1);
 	const leaving = useRef(false);
 	const [handing, setHanding] = useState(false);
-	const panelOpen = useSyncExternalStore(subscribeAttachPanel, () => currentAttachPanel() !== null);
+	const panelOpen = useSyncExternalStore(subscribeAttachPanel, isAttachPanelDrawn);
 	const asking = useSyncExternalStore(subscribeAttachPanel, isAskingForPanel);
 	const firstRow = useRef<ViewInstance>(null);
 
@@ -220,8 +212,8 @@ function AttachCard({ trigger, returning, canAttachFile, pickers, measureButton,
 	}, [close]);
 
 	// After Camera or Photos: the card waits, dimmed, while the permission
-	// prompt is up. The panel opening takes its place at once (it starts drawn
-	// as the card, see ./useAttachPanel); a panel that never opens (access
+	// prompt is up. The panel takes its place once it is on screen (it starts
+	// drawn as the card, see ./useAttachPanel); a panel that never opens (access
 	// refused, a full composer) lets it close as usual.
 	useEffect(() => {
 		if (!handing) return;
