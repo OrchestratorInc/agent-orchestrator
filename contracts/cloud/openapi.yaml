@@ -6177,7 +6177,7 @@ paths:
     get:
       operationId: listProjectMergeRequests
       tags: [Sessions]
-      description: A project's merge requests, pending first, then newest first. Only someone who can see the project gets them (a private orchestrator or standalone agent is its owner's alone; anyone else gets 404). Of those, a member of the organization sees them all; someone the project was shared with sees their own.
+      description: A project's merge requests, pending first, then newest first. A private orchestrator's or standalone agent's are its owner's alone; anyone else gets 404, people it was shared with included (a share reaches it through the /shared routes, not this one). For a team project, a member of the organization sees them all and someone the project was shared with sees their own.
       responses:
         "200":
           description: The merge requests.
@@ -6273,12 +6273,13 @@ paths:
         added to the project first. The control plane records the request
         itself when it refuses such a write (there is no route to create
         one), once per session and repository while it is pending, and tells
-        the agent it is waiting for a decision. Only someone who can see the
-        project gets its requests: a private orchestrator or standalone agent
-        is its owner's alone (anyone else gets 404), as on every project
-        route. Of those who can see it, a member of the organization sees
-        every request; someone the project was shared with sees the requests
-        made on their behalf.
+        the agent it is waiting for a decision. A private orchestrator's or
+        standalone agent's requests are its owner's alone; anyone else gets
+        404, people it was shared with included (a share reaches it through
+        the /shared routes, not this one), as on every project route. For a
+        team project, a member of the organization sees every request and
+        someone the project was shared with sees the requests made on their
+        behalf.
       parameters:
         - name: status
           in: query
