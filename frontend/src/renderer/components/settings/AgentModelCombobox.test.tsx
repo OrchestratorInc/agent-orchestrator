@@ -653,6 +653,7 @@ describe("AgentModelCombobox", () => {
 		renderCombobox(
 			[{ id: "glm-5", label: "GLM 5", provider: "z.ai" }],
 			{
+				agentId: "codex",
 				value: "glm-5",
 				effortPlacement: "chip",
 				catalogSource: "configured",
@@ -674,6 +675,7 @@ describe("AgentModelCombobox", () => {
 		const view = renderCombobox(
 			[],
 			{
+				agentId: "codex",
 				value: "custom-model",
 				effortPlacement: "chip",
 				catalogLoaded: false,
@@ -684,6 +686,7 @@ describe("AgentModelCombobox", () => {
 		view.rerender(
 			<AgentModelCombobox
 				aria-label="Worker model"
+				agentId="codex"
 				value="custom-model"
 				models={[]}
 				effortPlacement="chip"
@@ -696,6 +699,7 @@ describe("AgentModelCombobox", () => {
 		view.rerender(
 			<AgentModelCombobox
 				aria-label="Worker model"
+				agentId="codex"
 				value="custom-model"
 				models={[]}
 				effortPlacement="chip"
@@ -712,6 +716,7 @@ describe("AgentModelCombobox", () => {
 		renderCombobox(
 			[],
 			{
+				agentId: "codex",
 				value: "",
 				effortPlacement: "chip",
 				catalogLoaded: true,
@@ -726,6 +731,7 @@ describe("AgentModelCombobox", () => {
 		const onEffortReset = vi.fn();
 		const props = {
 			"aria-label": "Worker model",
+			agentId: "codex",
 			models: [
 				{ id: "listed-model", label: "Listed model", efforts: ["low", "high"] },
 				{ id: "pinned-model", label: "Pinned model", note: "Not listed" },
