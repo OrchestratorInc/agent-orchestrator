@@ -181,9 +181,10 @@ type Service struct {
 }
 
 // MCPServerOrigins resolves configured remote MCP server origins by server name.
-type MCPServerOrigins func(ctx context.Context, harness domain.AgentHarness, workspace, repoPath string) map[string]string
+type MCPServerOrigins func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string
 
 type mcpOriginsKey struct {
+	sessionID domain.SessionID
 	harness   domain.AgentHarness
 	workspace string
 	repoPath  string
@@ -205,7 +206,7 @@ func (s *Service) SetMCPServerOrigins(lookup MCPServerOrigins) {
 	s.mcpOriginsMu.Unlock()
 }
 
-func (s *Service) fillMCPServerOrigins(ctx context.Context, harness domain.AgentHarness, workspace, repoPath string, servers []domain.ConversationMCPServer) []domain.ConversationMCPServer {
+func (s *Service) fillMCPServerOrigins(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string, servers []domain.ConversationMCPServer) []domain.ConversationMCPServer {
 	if len(servers) == 0 {
 		return servers
 	}
@@ -222,7 +223,7 @@ func (s *Service) fillMCPServerOrigins(ctx context.Context, harness domain.Agent
 	s.mcpOriginsMu.Lock()
 	lookup := s.mcpOrigins
 	gen := s.mcpOriginsGen
-	key := mcpOriginsKey{harness: harness, workspace: workspace, repoPath: repoPath}
+	key := mcpOriginsKey{sessionID: sessionID, harness: harness, workspace: workspace, repoPath: repoPath}
 	var origins map[string]string
 	cached := false
 	if lookup != nil {
@@ -236,7 +237,7 @@ func (s *Service) fillMCPServerOrigins(ctx context.Context, harness domain.Agent
 		return servers
 	}
 	if !cached {
-		origins = lookup(ctx, harness, workspace, repoPath)
+		origins = lookup(ctx, sessionID, harness, workspace, repoPath)
 		if ctx.Err() == nil {
 			s.mcpOriginsMu.Lock()
 			if s.mcpOriginsGen == gen {
@@ -2731,7 +2732,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
-	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 
 	return Snapshot{
 		Conversation:                     rows.Conversation,
@@ -2853,7 +2854,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
-	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 	return Snapshot{
 		Conversation:                     rows.Conversation,
 		ActiveBranch:                     rows.ActiveBranch,

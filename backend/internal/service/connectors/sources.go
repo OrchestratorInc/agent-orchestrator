@@ -159,11 +159,16 @@ func NativeOrigins(ctx context.Context, harness domain.AgentHarness, workspace, 
 	home, _ := os.UserHomeDir()
 	switch harness {
 	case domain.HarnessClaudeCode:
-		dir := home
-		if env["CLAUDE_CONFIG_DIR"] != "" {
-			dir = env["CLAUDE_CONFIG_DIR"]
+		configDir, globalDir := filepath.Join(home, ".claude"), home
+		if dir := cmp.Or(env["CLAUDE_CONFIG_DIR"], os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
+			configDir, globalDir = dir, dir
 		}
-		file := readJSONSource(filepath.Join(dir, ".claude.json"))
+		configPath := filepath.Join(globalDir, ".claude.json")
+		legacy := filepath.Join(configDir, ".config.json")
+		if info, err := os.Stat(legacy); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			configPath = legacy
+		}
+		file := readJSONSource(configPath)
 		wsKey := filepath.ToSlash(workspace)
 		repoKey := filepath.ToSlash(repoPath)
 		addProject := func(raw, slash string) {
@@ -187,10 +192,7 @@ func NativeOrigins(ctx context.Context, harness domain.AgentHarness, workspace, 
 			addProject(workspace, wsKey)
 		}
 	case domain.HarnessCodex:
-		dir := filepath.Join(home, ".codex")
-		if env["CODEX_HOME"] != "" {
-			dir = env["CODEX_HOME"]
-		}
+		dir := cmp.Or(env["CODEX_HOME"], os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
 		add(readCodexSource(filepath.Join(dir, "config.toml")))
 	case domain.HarnessCursor:
 		add(decodeDefs(readJSONSource(filepath.Join(home, ".cursor", "mcp.json")).MCPServers))

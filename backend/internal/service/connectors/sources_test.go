@@ -104,6 +104,10 @@ func TestNativeOriginsReadTheAgentsOwnConfiguration(t *testing.T) {
 	if codex := NativeOrigins(context.Background(), domain.HarnessCodex, worktree, "", nil); codex["sentry"] != "https://mcp.sentry.dev" || codex["ao"] != "" {
 		t.Errorf("codex origins = %v", codex)
 	}
+	writeSource(t, filepath.Join(home, ".claude", ".config.json"), `{"mcpServers": {"legacy": {"type": "http", "url": "https://mcp.legacy.example/mcp"}}}`)
+	if got := NativeOrigins(context.Background(), domain.HarnessClaudeCode, worktree, "", nil); got["legacy"] != "https://mcp.legacy.example" || got["arena"] != "" {
+		t.Errorf("legacy claude origins = %v", got)
+	}
 }
 
 func TestImportListsCandidatesWithoutValuesAndAddsTheChosenOnes(t *testing.T) {

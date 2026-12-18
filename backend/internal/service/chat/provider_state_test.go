@@ -901,7 +901,7 @@ func TestMCPServerReportsMergeByName(t *testing.T) {
 
 func TestMCPServerOriginsPreservedAndFilledOnSnapshot(t *testing.T) {
 	h := newHarness(t)
-	h.svc.SetMCPServerOrigins(func(_ context.Context, _ domain.AgentHarness, _, _ string) map[string]string {
+	h.svc.SetMCPServerOrigins(func(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, _, _ string) map[string]string {
 		return map[string]string{
 			"arena":  "https://mcp.are.na",
 			"workos": "https://mcp.workos.com",
