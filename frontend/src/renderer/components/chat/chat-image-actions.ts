@@ -86,6 +86,40 @@ export async function copyChatImage(url: string): Promise<void> {
 }
 
 const CLOUD_ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
+/** The same cap the main process puts on a Cloud read, so a huge file never sits whole in the renderer. */
+const MAX_ARTIFACT_MEDIA_BYTES = 100 * 1024 * 1024;
+
+/** Whether a failed read was refused by the host, as an expired link is; the reads name the status in their message. */
+export function isLinkRefused(error: unknown): boolean {
+	return error instanceof Error && /request failed \((?:401|403)\)/.test(error.message);
+}
+
+async function readCapped(response: Response): Promise<Uint8Array> {
+	const tooLarge = () => new AoError("ARTIFACT_MEDIA_TOO_LARGE", "File is too large to save from here (over 100 MB)");
+	if (Number(response.headers.get("content-length")) > MAX_ARTIFACT_MEDIA_BYTES) {
+		await response.body?.cancel().catch(() => undefined);
+		throw tooLarge();
+	}
+	if (!response.body) return new Uint8Array(await response.arrayBuffer());
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (let read = await reader.read(); !read.done; read = await reader.read()) {
+		size += read.value.byteLength;
+		if (size > MAX_ARTIFACT_MEDIA_BYTES) {
+			await reader.cancel().catch(() => undefined);
+			throw tooLarge();
+		}
+		chunks.push(read.value);
+	}
+	const bytes = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return bytes;
+}
 
 /**
  * Reads an artifact's image or video the way its element loaded it: here when it
@@ -97,8 +131,8 @@ async function readArtifactMedia(url: string, cors: boolean, kind: "image" | "vi
 	if (cors || (resolved.protocol !== "http:" && resolved.protocol !== "https:")) {
 		const response = await fetch(resolved);
 		if (!response.ok) throw new AoError("ARTIFACT_MEDIA_FETCH_FAILED", `Media request failed (${response.status})`);
-		const blob = await response.blob();
-		return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "" };
+		const mimeType = (response.headers.get("content-type") ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+		return { bytes: await readCapped(response), mimeType };
 	}
 	if (resolved.pathname.includes(CLOUD_ARTIFACT_FILES_ROUTE)) {
 		// The bytes come without a type; an SVG decodes only with its own, which its name gives.

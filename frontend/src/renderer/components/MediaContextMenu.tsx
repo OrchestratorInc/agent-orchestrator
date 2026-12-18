@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download } from "@/components/app-icons";
 import { useUiStore } from "../stores/ui-store";
-import { copyArtifactImage, saveArtifactMedia } from "./chat/chat-image-actions";
+import { copyArtifactImage, isLinkRefused, saveArtifactMedia } from "./chat/chat-image-actions";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu";
 
 /** Right-click on an artifact's image (copy, save) or video (save). */
@@ -16,7 +16,7 @@ export function MediaContextMenu({ canSave = true, children, cors, disabled = fa
 	disabled?: boolean;
 	kind: "image" | "video";
 	label: string;
-	/** A link that can expire: a failed action asks for a fresh one, so trying again can work; false when it declined. */
+	/** A link that can expire: an action the host refused asks for a fresh one, so trying again can work; false when it declined. */
 	onStale?: () => boolean | void;
 	src: string;
 }) {
@@ -25,7 +25,7 @@ export function MediaContextMenu({ canSave = true, children, cors, disabled = fa
 	if (kind === "video" && !canSave) return children;
 	const run = (action: (url: string) => Promise<unknown>, failedTitle: string) => {
 		void action(src).catch((error: unknown) => {
-			const renewed = onStale ? onStale() !== false : false;
+			const renewed = onStale && isLinkRefused(error) ? onStale() !== false : false;
 			showGlobalToast(failedTitle, renewed ? t("artifacts.media.tryAgain") : error instanceof Error ? error.message : undefined, "error");
 		});
 	};

@@ -66,7 +66,6 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	// version, which changes src and loads again. A file that fails with a
 	// fresh link too, such as a corrupt one, shows the failure.
 	const refreshLink = source.kind === "artifact" && source.cloud ? source.onAccessRefused : undefined;
-	const onStale = source.kind === "artifact" && source.cloud ? source.onAccessRefused : undefined;
 	const fileVersion = `${path}\n${version}`;
 	const onError = () => {
 		setFailedSrc(src);
@@ -80,26 +79,26 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 		return (
 			// A video's player keeps its own inset, so the line above its controls runs edge to edge.
 			<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", kind !== "video" && "p-3")}>
-				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onError={onError} onStale={onStale} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
+				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onError={onError} onStale={refreshLink} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
 			</div>
 		);
 	}
 	return (
 		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", !(kind === "video" && source.kind === "artifact") && "p-3")}>
 			{kind === "image" && imageZoom.controller ? (
-				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={onStale} src={src}>
+				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={refreshLink} src={src}>
 					<div className="size-full min-h-0 min-w-0">
 						<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
 					</div>
 				</MediaContextMenu>
 			) : kind === "image" ? (
-				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={onStale} src={src}>
+				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={refreshLink} src={src}>
 					<img crossOrigin={crossOrigin} alt={path} aria-label={path} className="size-full min-h-0 min-w-0 object-contain" key={src} onError={onError} src={src} />
 				</MediaContextMenu>
 			) : kind === "video" && source.kind === "artifact" ? (
 				// The artifact viewer's player is the comment workspace's, so opening comments keeps it.
 				<div className="size-full min-h-0 min-w-0">
-					<ArtifactVideoPlayer active={active} crossOrigin={crossOrigin} key={src} onError={onError} onStale={onStale} positionKey={positionKey} src={src} title={path} />
+					<ArtifactVideoPlayer active={active} crossOrigin={crossOrigin} key={src} onError={onError} onStale={refreshLink} positionKey={positionKey} src={src} title={path} />
 				</div>
 			) : kind === "video" ? (
 				// A workspace or snapshot file comes from this machine or the daemon: load it whole, so it plays and seeks without waiting.
