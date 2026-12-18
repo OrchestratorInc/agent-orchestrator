@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
 import { AnsweredQuestions, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
@@ -30,6 +30,9 @@ describe("BotQuestionCard", () => {
 		const note = { type: "string", title: "Note" };
 		expect(cardQuestions(asked({ question_0: repo, question_0_custom: note }, ["question_0", "question_0_custom"]))).toBeUndefined();
 		expect(cardQuestions(asked({ question_0: repo, question_0_custom: { ...note, _meta: custom("question_0") } }))).toHaveLength(1);
+		// Shown once answered, a written field reads on the card; any other kind keeps the dock's history.
+		expect(cardQuestions(asked({ question_0: repo, question_0_custom: note }), undefined, "show")).toHaveLength(1);
+		expect(cardQuestions(asked({ question_0: repo, question_0_custom: { type: "boolean", title: "Notify" } }), undefined, "show")).toBeUndefined();
 	});
 
 	it("answers as soon as an option is picked, and shows it picked", () => {
@@ -59,6 +62,26 @@ describe("BotQuestionCard", () => {
 		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "  both  " } });
 		fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
 		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0_custom: "both" });
+	});
+
+	it("keeps a written answer whose send failed, to try again", async () => {
+		const onResolve = vi.fn(() => Promise.reject(new Error("Offline")));
+		render(<BotQuestionCard activity={asked({ question_0: repo, question_0_custom: { type: "string", title: "Other", _meta: custom("question_0") } })} onResolve={onResolve} />);
+		fireEvent.click(screen.getByText("Something else"));
+		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "both" } });
+		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send answer" })); });
+		expect(screen.getByRole("alert")).toHaveTextContent("Offline");
+		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("both");
+	});
+
+	it("comes back with the answers given so far", () => {
+		const form = asked({ question_0: repo, question_1: { ...repo, description: "And then?" } });
+		const first = render(<BotQuestionCard activity={form} onResolve={vi.fn()} />);
+		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
+		first.unmount();
+		render(<BotQuestionCard activity={form} onResolve={vi.fn()} />);
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		expect(screen.getByTestId("bot-question-answered")).toHaveTextContent("alpha");
 	});
 
 	it("takes several picks before Continue on a multi-choice question", () => {

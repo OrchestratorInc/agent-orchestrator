@@ -6,6 +6,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { AnsweredQuestions, cardQuestions } from "./BotQuestionCard";
 import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
+import { keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
@@ -403,9 +404,14 @@ function FormRequest({
 	const questionGroups = form?.groups;
 	const otherAnswers = useMemo(() => otherAnswerFields(properties), [properties]);
 	const required = useMemo(() => new Set(schema?.required ?? []), [schema?.required]);
-	const [values, setValues] = useState<Record<string, InputValue>>(() => initialValues(properties));
+	// Answers given so far, here or on a bot's question card, come back with the form.
+	const [saved] = useState(() => questionDraft(activity.requestId));
+	const [values, setValues] = useState<Record<string, InputValue>>(() => ({ ...initialValues(properties), ...(saved?.values as Record<string, InputValue> | undefined) }));
 	const [missing, setMissing] = useState<Set<string>>(new Set());
-	const [activeQuestion, setActiveQuestion] = useState(0);
+	const [activeQuestion, setActiveQuestion] = useState(() => Math.min(saved?.step ?? 0, Math.max((questionGroups?.length ?? 1) - 1, 0)));
+	useEffect(() => {
+		keepQuestionDraft(activity.requestId, { ...questionDraft(activity.requestId), values, step: activeQuestion });
+	}, [activity.requestId, values, activeQuestion]);
 	const [collapsed, setCollapsed] = useState(false);
 	const visibleProperties = questionGroups?.[activeQuestion] ?? properties;
 	const hasPreviousQuestion = questionGroups !== undefined && activeQuestion > 0;

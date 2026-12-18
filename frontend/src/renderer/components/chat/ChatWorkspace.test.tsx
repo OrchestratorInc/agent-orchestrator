@@ -2111,6 +2111,33 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("bot-question-card")).toBeNull();
 	});
 
+	it("keeps a question's answers so far when the chat switches between bubbles and the full chat", () => {
+		const turnId = "asking";
+		const at = "2026-08-11T10:01:00Z";
+		const turn = { id: turnId, state: "running" as const, requestedAt: at, startedAt: at };
+		const repo = { type: "string", oneOf: [{ const: "api", title: "storefront-api" }, { const: "web", title: "web" }] };
+		const question = {
+			kind: "activity" as const, id: "which-repos", turnId, sequence: 1, revision: 0,
+			activityKind: "user_input" as const, status: "pending" as const, summary: "Two questions", requestId: "request-1", createdAt: at,
+			detail: { inputMode: "form" as const, message: "Two questions", schema: { type: "object" as const, properties: { question_0: { ...repo, description: "First repo?" }, question_1: { ...repo, description: "Then?" } } } },
+		};
+		const draw = (bubbles: boolean) => (
+			<BubbleReplies.Provider value={bubbles}>
+				<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 1, turns: [turn], items: [question] }} onResolveInput={vi.fn()} />
+			</BubbleReplies.Provider>
+		);
+		const view = render(draw(true));
+		fireEvent.click(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /storefront-api/ }));
+		view.rerender(draw(false));
+		expect(screen.queryByTestId("bot-question-card")).toBeNull();
+		// The dock opens on the second question, the first already answered.
+		expect(screen.getByText("Then?")).toBeInTheDocument();
+		expect(screen.queryByText("First repo?")).toBeNull();
+		view.rerender(draw(true));
+		expect(screen.getByText("Then?")).toBeInTheDocument();
+		expect(screen.getByTestId("bot-question-answered")).toHaveTextContent("storefront-api");
+	});
+
 	it("keeps a settled bubbles turn's mid-turn replies, with no face and Copy beside each bubble", () => {
 		const turnId = "settled-bubbles";
 		const at = "2026-08-11T10:01:00Z";

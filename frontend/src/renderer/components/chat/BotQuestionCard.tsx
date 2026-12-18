@@ -1,4 +1,4 @@
-import { createContext, useMemo, useState, type FormEvent } from "react";
+import { createContext, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { answerText, enumOptions, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
@@ -48,8 +49,9 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 		if (options.length === 0) return undefined;
 		// "Something else" stands in for the pick only when the field is marked as the
 		// question's typed answer, as the daemon reads it. A field asked alongside the
-		// question is an answer of its own, so the dock asks the whole form.
-		if (use === "ask" && other && (otherAnswers.get(question[0]) !== other[0] || other[1].type !== "string")) return undefined;
+		// question is an answer of its own, so the dock asks the whole form. A card
+		// shows only a written answer there; any other kind keeps the dock's history.
+		if (other && (other[1].type !== "string" || (use === "ask" && otherAnswers.get(question[0]) !== other[0]))) return undefined;
 		questions.push({
 			name: question[0],
 			prompt: questionFormPrompt(form, question, activity.detail?.message),
@@ -73,13 +75,16 @@ const blank = (value: unknown) => value === undefined || value === "" || (Array.
 export function BotQuestionCard({ activity, harness, onResolve }: { activity: ConversationActivity; harness?: string; onResolve?: Resolve }) {
 	const { t } = useTranslation();
 	const questions = useMemo(() => cardQuestions(activity, harness) ?? [], [activity, harness]);
-	const [values, setValues] = useState<Record<string, unknown>>({});
-	const [step, setStep] = useState(0);
-	const [writing, setWriting] = useState(false);
-	const [draft, setDraft] = useState("");
+	const requestId = activity.requestId;
+	// Answers given so far, here or in the dock, come back with the card.
+	const [saved] = useState(() => questionDraft(requestId));
+	const [values, setValues] = useState<Record<string, unknown>>(() => saved?.values ?? {});
+	const [step, setStep] = useState(() => Math.min(saved?.step ?? 0, Math.max(questions.length - 1, 0)));
+	const [writing, setWriting] = useState(() => Boolean(saved?.written));
+	const [draft, setDraft] = useState(() => saved?.written ?? "");
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
-	const requestId = activity.requestId;
+	useEffect(() => keepQuestionDraft(requestId, { values, step, written: writing ? draft : undefined }), [requestId, values, step, writing, draft]);
 	const disabled = sending || !requestId || !onResolve;
 	const question = questions[step];
 	if (!question) return null;
@@ -99,12 +104,13 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 
 	function answer(next: Record<string, unknown>) {
 		setValues(next);
-		setWriting(false);
-		setDraft("");
 		if (step < questions.length - 1) {
+			setWriting(false);
+			setDraft("");
 			setStep(step + 1);
 			return;
 		}
+		// The last answer keeps what was written until it is accepted, so a failed send can be retried.
 		const answered = questions.some((entry) => !blank(next[entry.name]) || (entry.other !== undefined && !blank(next[entry.other])));
 		void (answered ? send("accept", next) : send("decline"));
 	}
