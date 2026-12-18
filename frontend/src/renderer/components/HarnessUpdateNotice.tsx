@@ -198,9 +198,14 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		})[0];
 		if (!target) return;
 		autoAttemptedReleases.add(target.key);
-		void startUpdate(target.agentId, target.advisory, target.methodId, () => useHarnessAutoUpdateStore.getState().enabled
-			&& [...startingRef.current].every((agentId) => agentId === target.agentId)
-			&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job)));
+		void startUpdate(target.agentId, target.advisory, target.methodId, () => {
+			const clear = useHarnessAutoUpdateStore.getState().enabled
+				&& [...startingRef.current].every((agentId) => agentId === target.agentId)
+				&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job));
+			// Held back before anything was sent: not an attempt.
+			if (!clear) autoAttemptedReleases.delete(target.key);
+			return clear;
+		});
 	});
 
 	// Settings and the one-time project-click notice are modals that block
@@ -234,8 +239,9 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		const method = installers.data?.find((plan) => plan.agentId === agentId)?.methods.find((candidate) => candidate.id === maintenanceMethodId(advisory));
 		const needsLogin = needsHarnessLogin(authPlans.data?.find((plan) => plan.agentId === agentId), readinessById.get(agentId)?.authentication.state);
 		if (!method?.available || !method.updateAvailable || needsLogin) return undefined;
-		if (autoUpdate && !errors[agentId] && !advisoryInUse(advisory)) return undefined;
 		const key = harnessUpdateNoticeKey(agentId, advisory.latestVersion!);
+		// Automatic updates hide a card only until its release has been tried; then it can be updated by hand.
+		if (autoUpdate && !errors[agentId] && !advisoryInUse(advisory) && (!autoAttemptedReleases.has(key) || starting.has(agentId))) return undefined;
 		return dismissed.has(key) ? undefined : { advisory, key };
 	};
 	// Only an update the person can make: someone who may not change AO

@@ -799,6 +799,14 @@ describe("harness updates while sessions run", () => {
 		expect(installs).toHaveLength(2);
 	});
 
+	it("offers an automatic update by hand once its release has been tried", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		autoAttemptedReleases.add(JSON.stringify(["local", "claude-code", "2.1.292"]));
+		mountNotice();
+		expect(await screen.findByRole("button", { name: "Update" })).toBeEnabled();
+		expect(installs).toHaveLength(0);
+	});
+
 	it("explains on the card an update the daemon turned down without running it", async () => {
 		installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
 		mountNotice();
