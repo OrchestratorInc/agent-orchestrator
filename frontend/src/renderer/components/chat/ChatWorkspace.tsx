@@ -8281,7 +8281,7 @@ const TimelineItem = memo(function TimelineItem({
 		return (
 			<div className="min-w-0" data-chat-focus-id={item.id}>
 				<FromAgent item={item} queued={queued}>
-					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} />} />
+					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} queued={queued} />} />
 				</FromAgent>
 			</div>
 		);
