@@ -677,16 +677,24 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 				t.Fatalf("restarted provider received %q before retry completed, want just the retry", got)
 			}
 			completeFakeProviderTurn(resumed, retry.ProviderTurnID)
-			for i, prompt := range queued {
-				got := awaitSentTexts(resumed, i+2)
-				if len(got) != i+2 || got[i+1] != prompt {
-					t.Fatalf("restarted provider received %q, want delivery %d to be %q", got, i+2, prompt)
-				}
-				completeFakeProviderTurn(resumed, fmt.Sprintf("provider-turn-%d", 302+i))
+			got := awaitSentTexts(resumed, 2)
+			if len(got) != 2 {
+				t.Fatalf("restarted provider received %q, want the retry and one queued batch", got)
 			}
+			items := parseDeliveredBatch(t, got[1])
+			if len(items) != len(queued) {
+				t.Fatalf("queued batch = %+v, want %q", items, queued)
+			}
+			for i, prompt := range queued {
+				if items[i].Text != prompt {
+					t.Fatalf("queued batch item %d = %+v, want %q", i, items[i], prompt)
+				}
+			}
+			completeFakeProviderTurn(resumed, "provider-turn-302")
 			h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
-				states := turnStateByText(t, snapshot)
-				return states[queued[len(queued)-1]] == domain.TurnStateCompleted
+				return slices.ContainsFunc(snapshot.Turns, func(turn domain.ConversationTurn) bool {
+					return turn.ProviderTurnID == "provider-turn-302" && turn.State == domain.TurnStateCompleted
+				})
 			})
 			if repeated, err := h.svc.RetryTurn(ctx, testSession, limited); err != nil || repeated.ID != retry.ID {
 				t.Fatalf("repeat retry = %q, %v, want the original retry %q", repeated.ID, err, retry.ID)
@@ -694,8 +702,8 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 			if err := h.svc.DrainQueued(ctx, testSession); err != nil {
 				t.Fatalf("drain after release: %v", err)
 			}
-			if got := resumed.sentTexts(); len(got) != len(queued)+1 || !slices.Equal(got[1:], queued) {
-				t.Fatalf("restarted provider received %q, want the retry followed by each queued prompt once", got)
+			if afterRetry := resumed.sentTexts(); !slices.Equal(afterRetry, got) {
+				t.Fatalf("restarted provider received %q after retry and drain, want %q", afterRetry, got)
 			}
 		})
 		t.Run(hold.name+"/switch and resume", func(t *testing.T) {
@@ -726,22 +734,34 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 			if err != nil || !result.Switched {
 				t.Fatalf("cold switch and Resume = switched %v, err %v", result.Switched, err)
 			}
-			for i, prompt := range append(slices.Clone(queued), msg.Text) {
-				got := awaitSentTexts(target, i+1)
-				if len(got) != i+1 || !strings.Contains(got[i], prompt) {
-					t.Fatalf("target received %q, want delivery %d to contain %q", got, i+1, prompt)
-				}
-				completeFakeProviderTurn(target, fmt.Sprintf("provider-turn-%d", 101+i))
+			got := awaitSentTexts(target, 1)
+			if len(got) != 1 {
+				t.Fatalf("target received %q, want one queued batch", got)
 			}
-			h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
-				return slices.ContainsFunc(snapshot.Turns, func(turn domain.ConversationTurn) bool {
-					return turn.ID == result.Turn.ID && turn.State == domain.TurnStateCompleted
-				})
+			items := parseDeliveredBatch(t, got[0])
+			if len(items) != len(queued)+1 {
+				t.Fatalf("queued batch = %+v, want the queued prompts and the resume message", items)
+			}
+			for i, prompt := range queued {
+				if items[i].Text != prompt {
+					t.Fatalf("queued batch item %d = %+v, want %q", i, items[i], prompt)
+				}
+			}
+			if text := items[len(queued)].Text; !strings.Contains(text, msg.Text) {
+				t.Fatalf("last queued batch item = %q, want it to contain %q", text, msg.Text)
+			}
+			completeFakeProviderTurn(target, "provider-turn-101")
+			h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
+				turn, err := h.st.TurnByProviderID(ctx, h.ctrl.ConversationID(), "provider-turn-101")
+				return err == nil && turn.State == domain.TurnStateCompleted
 			})
+			if turn, err := h.st.TurnByID(ctx, result.Turn.ID); err != nil || turn.State != domain.TurnStateCompleted {
+				t.Fatalf("resume turn state = %q, err %v, want completed", turn.State, err)
+			}
 			if _, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, msg); err != nil {
 				t.Fatalf("retry switch and Resume: %v", err)
 			}
-			if err := h.svc.DrainQueued(ctx, testSession); err != nil || target.sendCallCount() != len(queued)+1 {
+			if err := h.svc.DrainQueued(ctx, testSession); err != nil || target.sendCallCount() != 1 {
 				t.Fatalf("target got %q after retry and drain, err %v", target.sentTexts(), err)
 			}
 		})
