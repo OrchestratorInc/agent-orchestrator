@@ -70,6 +70,9 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 	const [openFrom, setOpenFrom] = useState<CardOpening | null>(null);
 	const screen = useWindowDimensions();
 	const insets = useSafeAreaInsets();
+	// Where the plus and its disc were when the card opened, keyboard and all:
+	// a panel that brings the keyboard back goes back to them.
+	const opened = useRef<{ trigger: WindowRect; disc: WindowRect | null } | null>(null);
 	const mounted = useRef(true);
 	useEffect(() => {
 		mounted.current = true;
@@ -85,18 +88,20 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 	useLayoutEffect(() => {
 		setOpenFrom(null);
 	}, [disabled, canAttachFile]);
-	const measureButton = useCallback(() => measureInWindow(disc), []);
+	const measureButton = useCallback(async (asOpened = false) => (asOpened && opened.current?.disc) || measureInWindow(disc), []);
 	const open = () => {
-		void measureInWindow(target).then((rect) => {
-			if (rect) setOpenFrom({ trigger: rect, returning: false });
+		void Promise.all([measureInWindow(target), measureInWindow(disc)]).then(([rect, discRect]) => {
+			if (!rect) return;
+			opened.current = { trigger: rect, disc: discRect };
+			setOpenFrom({ trigger: rect, returning: false });
 		});
 	};
 	// A panel going back asks where the card would be now: the plus has moved
 	// if the keyboard went down for the panel.
 	const { backToMenu } = useStableFunctionProps({
-		backToMenu: async (): Promise<MenuReturn | null> => {
+		backToMenu: async (asOpened = false): Promise<MenuReturn | null> => {
 			if (disabled || !mounted.current) return null;
-			const rect = await measureInWindow(target);
+			const rect = (asOpened && opened.current?.trigger) || (await measureInWindow(target));
 			if (!rect || !mounted.current) return null;
 			const frame = attachCardFrame({ trigger: rect, rows: cardRows(canAttachFile).length, screen, topInset: insets.top, platform: cardPlatform() });
 			return {
@@ -104,7 +109,10 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onCho
 				corner: cardCorner(cardPlatform()),
 				color: t.bgElevated,
 				open: () => {
-					if (mounted.current) setOpenFrom({ trigger: rect, returning: true });
+					if (!mounted.current) return;
+					// Reopened where the plus is now: a later panel measures the disc afresh.
+					if (!asOpened) opened.current = { trigger: rect, disc: null };
+					setOpenFrom({ trigger: rect, returning: true });
 				},
 			};
 		},
@@ -157,8 +165,8 @@ function AttachCard({ trigger, returning, canAttachFile, pickers, measureButton,
 	returning: boolean;
 	canAttachFile: boolean;
 	pickers: Pickers;
-	measureButton(): Promise<WindowRect | null>;
-	backToMenu(): Promise<MenuReturn | null>;
+	measureButton(asOpened?: boolean): Promise<WindowRect | null>;
+	backToMenu(asOpened?: boolean): Promise<MenuReturn | null>;
 	onClosed(): void;
 }) {
 	const t = useTheme();

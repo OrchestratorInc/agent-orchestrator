@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
+	/** The field the keyboard is up for as a panel opens, if any. */
+	field: null as { focus: ReturnType<typeof vi.fn> } | null,
 	tap: vi.fn(),
 	select: vi.fn(),
 	recentPhotos: vi.fn(),
@@ -29,6 +31,7 @@ vi.mock("react-native", async () => {
 			},
 		},
 		Keyboard: { dismiss: () => {} },
+		TextInput: { State: { currentlyFocusedInput: () => fixtures.field } },
 		Platform: { OS: "ios" },
 		Pressable: ({ children, style: _style, ...props }: PressableProps) => createElement("Pressable", props, typeof children === "function" ? children({ pressed: false }) : children),
 		StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: { position: "absolute" } },
@@ -113,6 +116,7 @@ beforeEach(() => {
 	fixtures.tap.mockClear();
 	fixtures.select.mockClear();
 	fixtures.back = [];
+	fixtures.field = null;
 	fixtures.pan = {};
 	fixtures.detected = [];
 	fixtures.recentPhotos.mockReset().mockImplementation(async (after?: string | null) => (after ? { photos: library(3, 6), next: null } : { photos: library(6), next: "asset-5" }));
@@ -262,6 +266,67 @@ describe("PhotoPanel", () => {
 		expect(reopen).toHaveBeenCalledOnce();
 		// It went into the card, not the plus.
 		expect(measureButton).not.toHaveBeenCalled();
+	});
+
+	it("brings the keyboard back for the field it was up for, going back to where the menu was with it up", async () => {
+		const focus = vi.fn();
+		fixtures.field = { focus };
+		const reopen = vi.fn();
+		const backToMenu = vi.fn(async () => ({ card: CARD, corner: 28, color: "#27272a", open: reopen }));
+		act(() => { renderer = create(<AttachPanelHost />); });
+		handPanelOrigin(cardOrigin(undefined, backToMenu));
+		let chosen!: ReturnType<typeof openPhotoPanel>;
+		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
+		await act(async () => { byTestId("photo-panel-back").props.onPress(); });
+		await settled();
+		await expect(chosen).resolves.toBeNull();
+		expect(backToMenu).toHaveBeenCalledWith(true);
+		expect(focus).toHaveBeenCalledOnce();
+		expect(reopen).toHaveBeenCalledOnce();
+	});
+
+	it("brings the keyboard back on a tap outside too, closing into the plus where it was with it up", async () => {
+		const focus = vi.fn();
+		fixtures.field = { focus };
+		const measureButton = vi.fn(async () => PLUS);
+		act(() => { renderer = create(<AttachPanelHost />); });
+		handPanelOrigin(cardOrigin(measureButton));
+		let chosen!: ReturnType<typeof openPhotoPanel>;
+		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
+		await act(async () => { byTestId("photo-panel-outside").props.onPress(); });
+		await settled();
+		await expect(chosen).resolves.toBeNull();
+		expect(measureButton).toHaveBeenCalledWith(true);
+		expect(focus).toHaveBeenCalledOnce();
+	});
+
+	it("leaves the keyboard down for the system picker", async () => {
+		const focus = vi.fn();
+		fixtures.field = { focus };
+		const measureButton = vi.fn(async () => PLUS);
+		act(() => { renderer = create(<AttachPanelHost />); });
+		handPanelOrigin(cardOrigin(measureButton));
+		let chosen!: ReturnType<typeof openPhotoPanel>;
+		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
+		await act(async () => { byTestId("photo-panel-all").props.onPress(); });
+		await settled();
+		await expect(chosen).resolves.toBe("library");
+		expect(measureButton).toHaveBeenCalledWith(false);
+		expect(focus).not.toHaveBeenCalled();
+	});
+
+	it("measures the menu where it is now when the keyboard wasn't up", async () => {
+		const backToMenu = vi.fn(async () => null);
+		const measureButton = vi.fn(async () => PLUS);
+		act(() => { renderer = create(<AttachPanelHost />); });
+		handPanelOrigin(cardOrigin(measureButton, backToMenu));
+		let chosen!: ReturnType<typeof openPhotoPanel>;
+		await act(async () => { chosen = openPhotoPanel({ base64: true }); });
+		await act(async () => { byTestId("photo-panel-back").props.onPress(); });
+		await settled();
+		await expect(chosen).resolves.toBeNull();
+		expect(backToMenu).toHaveBeenCalledWith(false);
+		expect(measureButton).toHaveBeenCalledWith(false);
 	});
 
 	it("closes into the plus on a tap outside, and on Back with no menu to go back to", async () => {
