@@ -77,11 +77,11 @@
   {
    "id": "ao-update",
    "path": "published/ao-update/SKILL.md",
-   "bytes": 7286,
-   "sha256": "1dfdffb83e6dff0a625a9d6c153831aab7cfae8c117a3f066ca097870f063cd5",
+   "bytes": 7469,
+   "sha256": "549f7636c45b6e948ca24a5327d5023f085c00eeddd8f57a1d48aa6b449c50cd",
    "known": [
     "ed0079c284cb910b3754821e3de9c023951b99e7b46c3ea536a6eea43ae8ea05",
-    "53776884aabeecb014c6869bdff8df3d3bc4f4821c0ed18131d839fad768d083"
+    "ce1ee2dcad327b979dc83bfd2a620fd460eeca2b4c17ce337863462e1c641643"
    ]
   },
   {
