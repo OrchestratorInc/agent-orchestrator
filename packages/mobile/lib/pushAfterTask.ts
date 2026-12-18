@@ -24,6 +24,8 @@ export async function offerPushAfterTask(wait: (ms: number) => Promise<void> = d
 		if (!await shouldOfferPushPrompt().catch(() => false)) return;
 		await AsyncStorage.setItem(ASKED_AFTER_TASK_KEY, "1");
 		await wait(SETTLE_MS);
+		// Answered meanwhile (pairing asks the OS itself): nothing left to offer.
+		if (!await shouldOfferPushPrompt().catch(() => false)) return;
 		await ask();
 	} finally {
 		checking = false;

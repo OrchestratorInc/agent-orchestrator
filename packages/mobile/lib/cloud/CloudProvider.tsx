@@ -155,12 +155,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const orgRef = useRef<CloudOrganization | null>(null);
 	orgRef.current = org;
 	const resolveRef = useRef<() => Promise<void>>(async () => {});
-	// The push registration a connect started, unawaited. Sign-out starts no
-	// other, stops one still waiting for its token (`cancelled`), and lets one
-	// already sent (`pushSent`) land before removing it, so a late PUT can't
-	// register the phone again after its removal.
-	const pushRegistration = useRef<Promise<unknown>>(Promise.resolve());
-	const pushSent = useRef({ sent: false });
+	// Push registrations a connect or a permission grant started, unawaited,
+	// each until it settles. Sign-out starts no other, stops those still
+	// waiting for their token (`cancelled`), and lets every one already sent
+	// land before removing the phone, so a late PUT can't register it again
+	// after its removal.
+	const pushRegistrations = useRef(new Set<{ done: Promise<unknown>; sent: boolean }>());
 	const signingOut = useRef(false);
 	// Projects the phone put in the list itself, by the order they went in: a
 	// read that started before one can't know it, so it keeps those; a read that
@@ -208,9 +208,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	}), []);
 	const startPushRegistration = useCallback(() => {
 		if (signingOut.current) return;
-		const sending = { sent: false };
-		pushSent.current = sending;
-		pushRegistration.current = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }).catch(() => {});
+		const registration: { done: Promise<unknown>; sent: boolean } = { done: Promise.resolve(), sent: false };
+		const registrations = pushRegistrations.current;
+		registrations.add(registration);
+		registration.done = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { registration.sent = true; } })
+			.catch(() => {})
+			.finally(() => registrations.delete(registration));
 	}, [client]);
 
 	const reset = useCallback(() => {
@@ -558,10 +561,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const signOut = useCallback(async ({ keepPush = false }: { keepPush?: boolean } = {}) => {
 		signingOut.current = true;
 		// A registration still waiting for its token is stopped by `cancelled`,
-		// so that wait is bounded. One already sent is waited for (its PUT is
-		// bounded by the client's timeout): the DELETE must not overtake it.
-		await withDeadline(pushRegistration.current, PUSH_REGISTRATION_WAIT_MS).catch(() => {});
-		if (pushSent.current.sent) await pushRegistration.current;
+		// so that wait is bounded. Every one already sent is waited for (its PUT
+		// is bounded by the client's timeout): the DELETE must not overtake it.
+		const registrations = [...pushRegistrations.current];
+		await withDeadline(Promise.all(registrations.map((r) => r.done)), PUSH_REGISTRATION_WAIT_MS).catch(() => {});
+		await Promise.all(registrations.filter((r) => r.sent).map((r) => r.done));
 		// An expired session has no token to remove the registration with, so
 		// signing out would leave the account's notifications coming: the
 		// person signs in again first, or signs out anyway knowing that.

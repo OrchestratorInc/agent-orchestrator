@@ -86,6 +86,12 @@ describe("offerPushAfterTask", () => {
 		expect(state.stored.has(ASKED_AFTER_TASK_KEY)).toBe(false);
 	});
 
+	it("doesn't ask when the OS prompt was answered during the wait", async () => {
+		await offerPushAfterTask(async () => { state.offer = false; });
+		expect(state.alerts).toHaveLength(0);
+		expect(state.captured).toEqual([]);
+	});
+
 	it("asks only once when two tasks start together", async () => {
 		const first = offerPushAfterTask(now);
 		const second = offerPushAfterTask(now);
