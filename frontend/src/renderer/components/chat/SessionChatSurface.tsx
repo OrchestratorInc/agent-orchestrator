@@ -1645,6 +1645,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onOpenFileAnnotation={onOpenFileAnnotation}
 				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}
 				onEditMessage={commands.editMessage}
+				canEditRunningTurn
 				editMessagePending={commands.editMessagePending}
 				editMessageError={commands.editMessageError}
 				onActivateBranch={commands.activateBranch}
