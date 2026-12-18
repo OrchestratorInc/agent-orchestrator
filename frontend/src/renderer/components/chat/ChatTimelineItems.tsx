@@ -152,7 +152,7 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, OriginPreviewMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
@@ -238,15 +238,7 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 	year: "numeric",
 });
 
-const ORIGIN_REPORT_COLLAPSE_AT = 600;
 const ORIGIN_REPORT_PREVIEW_LENGTH = 240;
-
-function originReportPreview(text: string): string {
-	const cut = text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH);
-	const lastCompleteLine = cut.lastIndexOf("\n");
-	const preview = lastCompleteLine > 0 ? cut.slice(0, lastCompleteLine) : cut;
-	return `${preview.trimEnd()}…`;
-}
 
 /**
  * The start of a long markdown message, cut at a fixed length. A code fence the cut
@@ -2114,8 +2106,7 @@ export function FromCommentThreadCard({ thread, className }: { thread: NonNullab
  * A message from a worker, automation, or the daemon. Attribution comes from the
  * durable origin field, never from a prefix parsed out of the text.
  */
-export function OriginMessage({ message }: { message: ConversationMessage }) {
-	const [expanded, setExpanded] = useState(false);
+export function OriginMessage({ message, queued }: { message: ConversationMessage; queued?: boolean }) {
 	const senderSessionId = message.senderSessionId?.trim();
 	const senderProjectId = message.senderProjectId?.trim();
 	const senderLabel = message.senderDisplayName?.trim() || senderSessionId;
@@ -2123,24 +2114,31 @@ export function OriginMessage({ message }: { message: ConversationMessage }) {
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(message.text, senderSessionId) : message.text;
-	const longReport = visibleText.length > ORIGIN_REPORT_COLLAPSE_AT;
-	const preview = longReport
-		? originReportPreview(visibleText)
-		: visibleText;
+	const label = senderSessionId ? (
+		<>
+			Message from{" "}
+			{senderHref ? (
+				<SessionLabelLink href={senderHref} className="relative z-10 font-medium text-foreground">
+					{senderLabel}
+				</SessionLabelLink>
+			) : (
+				<span className="font-medium text-foreground">{senderLabel}</span>
+			)}
+		</>
+	) : (
+		<span className="font-medium text-foreground">
+			{message.senderLabel ?? (message.origin === "daemon" ? "System prompt" : "Automation update")}
+		</span>
+	);
 
 	return (
 		<AutomationMessageFrame
-			label={senderSessionId ? <>{"[from "}{senderHref ? <SessionLabelLink href={senderHref}>{senderLabel}</SessionLabelLink> : senderLabel}{"]"}</> : message.senderLabel ?? message.origin}
+			label={label}
 			createdAt={message.createdAt}
+			queued={queued}
+			icon={senderSessionId ? "agent" : "system"}
 		>
-			{longReport && !expanded ? (
-				<div className="line-clamp-3">
-					<OriginPreviewMarkdown text={preview} />
-				</div>
-			) : (
-				<ChatMarkdown text={visibleText} muted safeOrigin className="whitespace-pre-wrap text-sm leading-relaxed" />
-			)}
-			{longReport ? <AutomationExpandButton expanded={expanded} onClick={() => setExpanded((current) => !current)} /> : null}
+			<ChatMarkdown text={visibleText} muted safeOrigin className="whitespace-pre-wrap text-sm leading-relaxed" />
 		</AutomationMessageFrame>
 	);
 }
@@ -2148,34 +2146,74 @@ export function OriginMessage({ message }: { message: ConversationMessage }) {
 function AutomationMessageFrame({
 	label,
 	createdAt,
+	queued = false,
+	icon = "system",
 	children,
 }: {
 	label: ReactNode;
 	createdAt: string;
+	queued?: boolean;
+	icon?: "agent" | "system" | "steer";
 	children: ReactNode;
 }) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const [opened, setOpened] = useState(false);
+	const bodyId = useId();
+	const headingId = useId();
+	const stateId = useId();
+	const Icon = icon === "steer" ? CornerDownRight : icon === "agent" ? Bot : CircleAlert;
+	const hoverText = "transition-colors duration-normal group-hover/origin-message:text-foreground motion-reduce:transition-none";
+	const toggle = () => {
+		setOpened(true);
+		setOpen((current) => !current);
+	};
 	return (
-		<div className="cursor-chat-origin-message rounded-md border border-border border-l-2 border-l-logo-accent/60 px-3.5 py-2.5">
-			<div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
-				<CircleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-logo-accent" />
-				<span className="min-w-0 truncate">{label}</span>
-				<span className="ml-auto shrink-0 font-normal tabular-nums">{formatTime(createdAt)}</span>
+		<div className="cursor-chat-origin-message min-w-0">
+			<div className="group/origin-message relative flex min-h-7 w-full min-w-0 items-center justify-end gap-1.5 text-xs text-muted-foreground">
+				<Pressable
+					aria-expanded={open}
+					aria-controls={bodyId}
+					aria-labelledby={`${headingId} ${stateId}`}
+					onClick={toggle}
+					className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
+				/>
+				<Icon aria-hidden="true" className={cn("shrink-0", icon === "steer" ? "size-icon-xs" : "size-icon-sm", hoverText)} />
+				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
+					{label}
+				</span>
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
+				{queued ? (
+					<span id={stateId} className={cn("shrink-0", hoverText)}>
+						{t("chat.automation.afterThisTurn")}
+					</span>
+				) : (
+					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={createdAt}>
+						{formatTime(createdAt)}
+					</time>
+				)}
+				<ChevronRight
+					aria-hidden="true"
+					className={cn("pointer-events-none size-icon-xs shrink-0 transition-transform duration-normal group-hover/origin-message:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+				/>
 			</div>
-			{children}
+			<div
+				id={bodyId}
+				inert={!open}
+				className={cn(
+					"grid min-w-0 transition-[grid-template-rows,opacity] duration-normal ease-out motion-reduce:transition-none",
+					open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+				)}
+			>
+				<div className="min-h-0 min-w-0 overflow-hidden">
+					{opened ? (
+						<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg rounded-lg bg-card px-3 py-2.5">
+							{children}
+						</div>
+					) : null}
+				</div>
+			</div>
 		</div>
-	);
-}
-
-function AutomationExpandButton({ expanded, onClick }: { expanded: boolean; onClick: () => void }) {
-	return (
-		<Pressable
-			onClick={onClick}
-			aria-expanded={expanded}
-			className="mt-2 flex items-center gap-1 text-xs font-medium text-logo-accent-text transition-colors hover:text-markdown-link-hover"
-		>
-			<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform", expanded && "rotate-90")} />
-			{expanded ? "Hide report" : "Show full report"}
-		</Pressable>
 	);
 }
 
@@ -5106,7 +5144,6 @@ export function SteerMessage({
 	apiBaseUrl?: string | null;
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 }) {
-	const [expanded, setExpanded] = useState(false);
 	// A bubbles chat sends every message straight in, so "Steered" marks nothing there:
 	// a message just sent shows Delivered and Read like any other, and one from history shows neither.
 	const bubbleChat = useContext(BubbleReplies);
@@ -5132,10 +5169,6 @@ export function SteerMessage({
 	// Guidance that tags people started an aside: a dashed box, as a message.
 	const asideShown = useAsideMarker(activity.detail?.asideId);
 	const aside = asideShown && !senderSessionId ? activity.detail?.asideId : undefined;
-	const longReport = body.length > ORIGIN_REPORT_COLLAPSE_AT;
-	const preview = longReport
-		? markdownPreview(body)
-		: body;
 	let stagedImagesToMatch = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
 	// Composer images are recorded twice: once as durable staged paths and once as
 	// native prompt blocks. Suppress only the corresponding leading native images;
@@ -5148,14 +5181,8 @@ export function SteerMessage({
 	});
 	const automationBody = (
 		<>
-			{longReport && expanded ? (
-				<ChatMarkdown text={body} muted />
-			) : body ? (
-				// Markdown like the reply, so a link, path or code reads as its chip before it is opened.
-				// An image another session sent stays its alt text here; only an opened report loads it.
-				<div className={cn(longReport && "line-clamp-3")}>
-					<ChatMarkdown text={preview} muted inertImages className="whitespace-pre-wrap text-sm leading-relaxed" />
-				</div>
+			{body ? (
+				<ChatMarkdown text={body} muted className="whitespace-pre-wrap text-sm leading-relaxed" />
 			) : null}
 				{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn("max-w-full items-start", body && "mt-2")} /> : null}
 				<StagedAttachmentItems
@@ -5172,7 +5199,6 @@ export function SteerMessage({
 					imageAlt={(position) => `Steered attachment ${position}`}
 					className={cn((body || attachments.length > 0) && "mt-2")}
 				/>
-			{longReport ? <AutomationExpandButton expanded={expanded} onClick={() => setExpanded((current) => !current)} /> : null}
 		</>
 	);
 	return (
@@ -5180,8 +5206,20 @@ export function SteerMessage({
 			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
-					label={<>[from {senderHref ? <SessionLabelLink href={senderHref}>{senderLabel}</SessionLabelLink> : senderLabel}]</>}
+					label={
+						<>
+							Steered by{" "}
+							{senderHref ? (
+								<SessionLabelLink href={senderHref} className="relative z-10 font-medium text-foreground">
+									{senderLabel}
+								</SessionLabelLink>
+							) : (
+								<span className="font-medium text-foreground">{senderLabel}</span>
+							)}
+						</>
+					}
 					createdAt={activity.createdAt}
+					icon="steer"
 				>
 					{automationBody}
 				</AutomationMessageFrame>

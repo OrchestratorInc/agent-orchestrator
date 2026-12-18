@@ -93,6 +93,9 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		})
 		combined.Content = append(combined.Content, msg.Content...)
 		if len(batch) == 1 && steer == nil {
+			items = c.fitPRFeedback(ctx, items, clientIDs)
+			msg.Text = items[0].Text
+			msg.Origin = items[0].Origin
 			return msg, nil
 		}
 	}
