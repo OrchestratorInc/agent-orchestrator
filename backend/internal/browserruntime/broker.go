@@ -345,11 +345,13 @@ func (b *Broker) execute(ctx context.Context, settle time.Duration, sessionID do
 			b.removePending(requestID)
 		}
 		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		err := b.write(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID})
+		_ = b.write(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID})
 		cancel()
-		if settle > 0 && err == nil {
+		if settle > 0 {
 			// The runtime answers a cancelled command once it has stopped;
-			// a disconnect fails it (Detach), so either way it is done.
+			// a disconnect fails it (Detach), so either way it is done. Wait
+			// even when the cancel could not be written: the runtime then
+			// never heard it and may still be running the command.
 			timer := time.NewTimer(settle)
 			select {
 			case <-resultCh:

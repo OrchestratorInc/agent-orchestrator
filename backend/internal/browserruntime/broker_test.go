@@ -758,3 +758,36 @@ func TestBrokerForceDestroyQueuesWhileDisconnected(t *testing.T) {
 		t.Fatal("teardown was not queued for the reconnect")
 	}
 }
+
+// A cancel that cannot be written never reaches the runtime, which may keep
+// running the command: the settled wait must still hold.
+func TestBrokerExecuteSettledWaitsWhenTheCancelCannotBeSent(t *testing.T) {
+	broker, dec := pipeBroker(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := broker.ExecuteSettled(ctx, time.Minute, "session-1", "wait", nil)
+		errCh <- err
+	}()
+	var command wireMessage
+	if err := dec.Decode(&command); err != nil {
+		t.Fatal(err)
+	}
+	waitPendingRequest(t, broker, command.RequestID)
+	cancel()
+	// Nobody reads the pipe, so the cancel's write gives up after its second.
+	select {
+	case err := <-errCh:
+		t.Fatalf("returned although the runtime never heard the cancel: %v", err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	broker.resolve(wireMessage{Type: "result", RequestID: command.RequestID, OK: true})
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("did not return after the runtime answered")
+	}
+}
