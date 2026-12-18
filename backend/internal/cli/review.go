@@ -190,6 +190,9 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := ctx.refuseReviewerHost("post GitHub review"); err != nil {
+				return err
+			}
 			var request struct {
 				Endpoint string          `json:"endpoint"`
 				RunID    string          `json:"runId"`
@@ -320,7 +323,21 @@ func newReviewSubmitCommand(ctx *commandContext) *cobra.Command {
 	return markJSON(cmd)
 }
 
+// refuseReviewerHost rejects --host from a reviewer process. Its worker
+// binding (AO_REVIEW_WORKER_SESSION_ID) names a session on this machine, and
+// reviewer permission rules match commands by prefix, so an appended --host
+// could otherwise post to or record on a same-named worker on another host.
+func (c *commandContext) refuseReviewerHost(action string) error {
+	if strings.TrimSpace(c.host) == "" || strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID")) == "" {
+		return nil
+	}
+	return exitError{code: exitRefused, err: errors.New(action + ": --host is refused for a reviewer bound to a local worker")}
+}
+
 func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts reviewSubmitOptions) error {
+	if err := c.refuseReviewerHost("submit review"); err != nil {
+		return err
+	}
 	session := strings.TrimSpace(opts.session)
 	if len(args) == 1 {
 		session = strings.TrimSpace(args[0])

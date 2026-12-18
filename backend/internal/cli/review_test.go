@@ -1154,6 +1154,50 @@ func TestReviewSubmitRejectsMismatchedReviewerWorker(t *testing.T) {
 	}
 }
 
+func TestReviewerCommandsRefuseHostWhenBoundToWorker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	setReviewEnv(t)
+	t.Setenv("AO_REVIEW_HARNESS", "agy")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "provider-calls")
+	t.Setenv("REVIEW_POST_MARKER", marker)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho called >> \"$REVIEW_POST_MARKER\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	for _, tc := range []struct {
+		name  string
+		stdin string
+		args  []string
+	}{
+		{
+			name:  "post-github",
+			stdin: `{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"sha1","body":"summary"}}`,
+			args:  []string{"review", "post-github", "--session", "mer-1", "--host", "other"},
+		},
+		{
+			name: "submit",
+			args: []string{"review", "submit", "--session", "mer-1", "--run", "run-1", "--verdict", "approved", "--host", "other"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := aliveDeps()
+			deps.In = strings.NewReader(tc.stdin)
+			_, _, err := executeCLI(t, deps, tc.args...)
+			if err == nil || !strings.Contains(err.Error(), "--host is refused") {
+				t.Fatalf("err = %v, want --host refusal", err)
+			}
+		})
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("refused review reached GitHub: %v", statErr)
+	}
+}
+
 func TestReviewPostGitHubRetriesTransientDaemonUnavailable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX gh fixture")

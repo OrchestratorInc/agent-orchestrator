@@ -2139,3 +2139,29 @@ func TestLauncherPolicyVersionPersistsAcrossRestart(t *testing.T) {
 		t.Fatal("expected older policy version stamp to report outdated policy")
 	}
 }
+
+func TestLauncherPolicyCurrentFallsBackToMemoryWhenStampWriteFails(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	// A file where the stamp directory belongs makes persisting the stamp fail.
+	if err := os.MkdirAll(filepath.Join(dataDir, "reviewer-runtime"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "reviewer-runtime", "launch-policies"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reviewer := &fakeVersionedReviewer{fakeReviewer: &fakeReviewer{}, policyVersion: "agy-settings-v1"}
+	rt := &fakeRuntime{alive: true}
+	l := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir, WithExecutable(func() (string, error) { return "/bin/ao", nil })).(*agentLauncher)
+
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerAgy
+	spec.LaunchID = "launch-new"
+	launch, err := l.Spawn(ctx, spec)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if !l.PolicyCurrent(domain.ReviewerAgy, launch.HandleID, "launch-new") {
+		t.Fatal("a launch whose stamp could not be persisted must still be current in this process")
+	}
+}

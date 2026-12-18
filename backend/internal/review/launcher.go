@@ -1460,22 +1460,29 @@ func (l *agentLauncher) recordLaunchPolicy(handleID, launchID, version string) {
 	}
 }
 
+// readLaunchPolicy prefers the stamp this process recorded: it is always the
+// latest launch on the handle, even when persisting it to disk failed (which
+// recordLaunchPolicy only logs) and an older stamp is still on disk. The disk
+// copy serves stamps recorded before a daemon restart.
 func (l *agentLauncher) readLaunchPolicy(handleID string) (launchPolicyStamp, bool) {
-	if path := l.launchPolicyPath(handleID); path != "" {
-		raw, err := os.ReadFile(path) // #nosec G304 -- path is derived from AO dataDir and url.PathEscape(handleID).
-		if err != nil {
-			return launchPolicyStamp{}, false
-		}
-		var stamp launchPolicyStamp
-		if err := json.Unmarshal(raw, &stamp); err != nil {
-			return launchPolicyStamp{}, false
-		}
+	l.policyMu.Lock()
+	stamp, ok := l.launchPolicies[handleID]
+	l.policyMu.Unlock()
+	if ok {
 		return stamp, true
 	}
-	l.policyMu.Lock()
-	defer l.policyMu.Unlock()
-	stamp, ok := l.launchPolicies[handleID]
-	return stamp, ok
+	path := l.launchPolicyPath(handleID)
+	if path == "" {
+		return launchPolicyStamp{}, false
+	}
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is derived from AO dataDir and url.PathEscape(handleID).
+	if err != nil {
+		return launchPolicyStamp{}, false
+	}
+	if err := json.Unmarshal(raw, &stamp); err != nil {
+		return launchPolicyStamp{}, false
+	}
+	return stamp, true
 }
 
 // ReportsActivity reports whether the harness's terminal reviewer reliably

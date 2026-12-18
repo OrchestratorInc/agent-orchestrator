@@ -644,10 +644,12 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	// still running, its reviewer is left alone: replacing the pane would kill
 	// that review, which is not restarted here. The new task then queues behind
 	// it on the serving model and is recorded with that model, so the change
-	// is still seen, and applied, on the next trigger.
+	// is still seen, and applied, on the next trigger. A surface that is being
+	// replaced anyway (config override, new checkout, outdated launch policy)
+	// gets a fresh reviewer on config.Model, so there is no serving model to keep.
 	servingModel, servingKnown := launchedModel(runs, harness, reviewRow.ReviewerLaunchID)
 	modelChanged := servingKnown && servingModel != strings.TrimSpace(config.Model)
-	keepServingReviewer := modelChanged && hadRunningReviewer && !hasConfigOverride
+	keepServingReviewer := modelChanged && hadRunningReviewer && !replaceSurface
 	runModel := config.Model
 	if keepServingReviewer {
 		runModel = servingModel
@@ -704,6 +706,13 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		created = append(created, run)
 		reviews = replaceReviewLatestRun(reviews, reviewState.PRURL, reviewState.TargetSHA, run)
+	}
+	if staleLaunchPolicy && (len(created) > 0 || len(restarted) > 0) {
+		// Replacing an outdated pane kills every pass it serves, not only the
+		// ones due here. Restart the rest on the replacement as well: a reviewer
+		// without activity hooks never reports the killed pass ending, so it
+		// would otherwise stay running until MaxDuration.
+		restarted = append(restarted, otherRunsServedBy(runs, harness, reviewRow.ReviewerLaunchID, restarted)...)
 	}
 	if len(created) == 0 && len(restarted) == 0 {
 		if modeChanging && mode == "" {
@@ -768,9 +777,11 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		rollbackCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if hasReview {
+			var restoredActivity domain.ActivityState
 			if previousStopped {
 				previousReview.ControllerGeneration = ""
 				previousReview.ReviewerActivityState = domain.ActivityExited
+				restoredActivity = domain.ActivityExited
 			}
 			if previousReview.IsArchived || modeChanging || checkout != "" || (replaceSurface && selectedMode == domain.ReviewerInterfaceChat) {
 				if ok, rollbackErr := e.store.RestoreReviewLaunchState(rollbackCtx, previousReview, rollbackNow); rollbackErr != nil {
@@ -778,7 +789,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				} else if !ok {
 					cause = errors.Join(cause, errors.Errorf("%w: reviewer %q", ErrNotFound, previousReview.ID))
 				}
-			} else if _, rollbackErr := e.upsertReview(rollbackCtx, worker, harness, previousHandleID, previousAgentSessionID, previousLaunchID, "", "", now); rollbackErr != nil {
+			} else if _, rollbackErr := e.upsertReview(rollbackCtx, worker, harness, previousHandleID, previousAgentSessionID, previousLaunchID, "", restoredActivity, now); rollbackErr != nil {
 				cause = errors.Join(cause, errors.Errorf("rollback review row: %w", rollbackErr))
 			}
 		}
@@ -870,6 +881,15 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		launch, err := e.launcher.Spawn(ctx, launchSpec)
 		if err != nil {
+			// Spawn clears the stable reviewer handle before starting the new
+			// pane, so a failed replacement may already have killed the previous
+			// terminal reviewer. Rolling back onto it would put restarted passes
+			// back on a dead pane, so fail them instead when it is gone.
+			if replaceSurface && !previousStopped && previousHandleID != "" && selectedMode != domain.ReviewerInterfaceChat {
+				if alive, aliveErr := e.launcher.Alive(ctx, previousHandleID, previousLaunchID); aliveErr == nil && !alive {
+					previousStopped = true
+				}
+			}
 			return TriggerResult{}, rollbackReplacement(errors.Errorf("launch reviewer: %w", err))
 		}
 		handleID = launch.HandleID
@@ -1185,6 +1205,28 @@ func reviewerPaneReusable(reviewRow domain.Review, hadRunningReviewer bool) bool
 		return true
 	}
 	return hadRunningReviewer
+}
+
+// otherRunsServedBy returns harness's running or launching passes served by
+// launchID, other than those already in skip.
+func otherRunsServedBy(runs []domain.ReviewRun, harness domain.ReviewerHarness, launchID string, skip []domain.ReviewRun) []domain.ReviewRun {
+	if strings.TrimSpace(launchID) == "" {
+		return nil
+	}
+	skipped := make(map[string]bool, len(skip))
+	for _, run := range skip {
+		skipped[run.ID] = true
+	}
+	var served []domain.ReviewRun
+	for _, run := range runs {
+		if (run.Harness != harness && run.Harness != "") || run.LaunchID != launchID || skipped[run.ID] {
+			continue
+		}
+		if run.Status == domain.ReviewRunRunning || run.Status == domain.ReviewRunLaunching {
+			served = append(served, run)
+		}
+	}
+	return served
 }
 
 type launchPolicyChecker interface {

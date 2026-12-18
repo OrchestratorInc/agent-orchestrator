@@ -2773,6 +2773,104 @@ func TestReadoptRejectsLivePaneWithOutdatedLaunchPolicy(t *testing.T) {
 	}
 }
 
+// staleAgyPaneServingOtherPR is a live Agy pane with an outdated launch policy
+// that is still running a model-a pass on PR 2 while PR 1 needs review.
+func staleAgyPaneServingOtherPR() (*fakeStore, domain.SessionRecord, fakePRs, *fakeLauncher) {
+	store := &fakeStore{
+		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerAgy, ReviewerHandleID: "review-mer-1", ReviewerLaunchID: "launch-old"},
+		runs: []domain.ReviewRun{{
+			ID: "run-pr2", ReviewID: "rev-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha2",
+			Harness: domain.ReviewerAgy, LaunchID: "launch-old", ReviewerModel: "model-a",
+			Status: domain.ReviewRunRunning,
+		}},
+	}
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerAgy
+	worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+	prs := fakePRs{prs: []domain.PullRequest{
+		{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "sha1"},
+		{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha2"},
+	}}
+	return store, worker, prs, &fakeLauncher{alive: true, handle: "review-mer-1", policyStale: true}
+}
+
+// Replacing an outdated pane kills every pass it serves, not only the ones due
+// in this trigger. A pass on another PR restarts on the replacement, and every
+// pass records the replacement's configured model, not the killed pane's.
+func TestTriggerStaleLaunchPolicyRestartsPassesServedByReplacedPane(t *testing.T) {
+	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	if !launcher.spawned || launcher.notified {
+		t.Fatalf("stale-policy pane must be replaced via Spawn, not Notify: %+v", launcher)
+	}
+	newLaunch := launcher.gotSpec.LaunchID
+	if newLaunch == "" || newLaunch == "launch-old" {
+		t.Fatalf("replacement launch id = %q", newLaunch)
+	}
+	queued := map[string]bool{}
+	for _, task := range launcher.gotSpec.ReviewQueue {
+		queued[task.PRURL] = true
+	}
+	if !queued["https://github.com/o/r/pull/1"] || !queued["https://github.com/o/r/pull/2"] {
+		t.Fatalf("replacement queue = %+v, want both PRs", launcher.gotSpec.ReviewQueue)
+	}
+	if len(store.runs) != 2 {
+		t.Fatalf("runs = %+v, want the restarted PR 2 pass and a new PR 1 pass", store.runs)
+	}
+	for _, run := range store.runs {
+		if run.Status != domain.ReviewRunRunning || run.LaunchID != newLaunch {
+			t.Fatalf("run %s = %s on %q, want running on the replacement %q", run.ID, run.Status, run.LaunchID, newLaunch)
+		}
+		if run.ReviewerModel != "model-b" {
+			t.Fatalf("run %s recorded model %q, want the replacement's model-b", run.ID, run.ReviewerModel)
+		}
+	}
+}
+
+// When the replacement fails to start after Spawn already cleared the stable
+// handle, the restarted pass must not be put back on the dead pane.
+func TestTriggerStaleLaunchPolicySpawnFailureSettlesPassesOnDeadPane(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		paneKilled bool
+		want       domain.ReviewRunStatus
+		wantLaunch string
+	}{
+		{name: "previous pane killed", paneKilled: true, want: domain.ReviewRunFailed},
+		{name: "previous pane alive", paneKilled: false, want: domain.ReviewRunRunning, wantLaunch: "launch-old"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+			launcher.spawnErr = errors.New("spawn failed")
+			if tc.paneKilled {
+				// The real launcher destroys the pane on the handle before
+				// starting the replacement.
+				launcher.onSpawn = func(LaunchSpec) { launcher.alive, launcher.spawned = false, false }
+			}
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+			if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err == nil {
+				t.Fatal("Trigger succeeded, want launch failure")
+			}
+			for _, run := range store.runs {
+				if run.ID != "run-pr2" {
+					continue
+				}
+				if run.Status != tc.want {
+					t.Fatalf("PR 2 pass = %s, want %s", run.Status, tc.want)
+				}
+				if tc.wantLaunch != "" && run.LaunchID != tc.wantLaunch {
+					t.Fatalf("PR 2 pass launch = %q, want %q", run.LaunchID, tc.wantLaunch)
+				}
+			}
+		})
+	}
+}
+
 // A live reviewer pane launched under a previous harness must be respawned under
 // the newly-resolved harness, not reused via Notify: the pane's sandbox/
 // permissions/env are fixed at Spawn, so reusing a codex pane to serve a
