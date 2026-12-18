@@ -69,7 +69,8 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 			setError(undefined);
 		} catch (cause) {
 			if (ticket < applied.current || current.current.backend !== backend || current.current.sessionId !== sessionId) return;
-			missing.current = cause instanceof ApiError && cause.status === 404 ? missing.current + 1 : 0;
+			// A slow read overtaken by a newer one does not count.
+			if (ticket === issued.current) missing.current = cause instanceof ApiError && cause.status === 404 ? missing.current + 1 : 0;
 			setError(userFacingError(cause, "Couldn't load this session's files."));
 		} finally {
 			if (current.current.backend === backend && current.current.sessionId === sessionId) setLoading(false);
