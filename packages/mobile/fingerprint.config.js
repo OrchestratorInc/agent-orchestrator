@@ -26,6 +26,9 @@
 // app.config.js loads the telemetry check only on production EAS builds, and SDK 58
 // hashes every file the config loads, so EAS and the publishing machine disagreed.
 //
+// The react-native-worklets patch changes only JS, so builds with and without it can
+// share a runtime. Remove it from the list if the patch ever touches native code.
+//
 // The rule behind all of these: never let a fingerprint input differ between machines
 // or between the build state and the publish state.
 //
@@ -44,6 +47,7 @@ module.exports = {
 		"eas.json",
 		".gitignore",
 		"scripts/check-production-telemetry.cjs",
+		"patches/react-native-worklets+0.13.0.patch",
 	],
 	sourceSkips: ["PackageJsonScriptsAll"],
 };
