@@ -5099,6 +5099,7 @@ func (c *Controller) applyMCPServers(ctx context.Context, updates []ports.ChatMC
 			Status:        update.Status,
 			Error:         update.Error,
 			FailureReason: update.FailureReason,
+			Origin:        update.Origin,
 		}
 		c.mcpServerRevision++
 		c.mcpServerSeenRevision[update.Name] = c.mcpServerRevision
@@ -5199,6 +5200,7 @@ func (c *Controller) ReloadMCPServers(ctx context.Context) ([]domain.Conversatio
 			Status:        server.Status,
 			Error:         server.Error,
 			FailureReason: server.FailureReason,
+			Origin:        server.Origin,
 		}
 	}
 	c.mcpServers = fresh
