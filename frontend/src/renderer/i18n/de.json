@@ -54,6 +54,7 @@
 	"dictation.upgrade.ready": "Diktieren ist bereit",
 	"dictation.upgrade.downloading": "{{model}} wird geladen. Das Diktieren ist danach bereit.",
 	"settings.dictation": "Diktieren",
+	"settings.dictationToggleHint": "Sprachdiktat im Chat-Eingabefeld und in den Einstellungen anzeigen.",
 	"dictation.sounds": "Töne abspielen",
 	"dictation.soundsDescription": "Ein kurzes Klicken, wenn das Diktat beginnt und endet.",
 	"dictation.loading": "Modelle werden geladen…",
@@ -75,7 +76,6 @@
 	"dictation.finishTest": "Test beenden",
 	"dictation.testHint": "Sprich einen Satz, um das ausgewählte Modell zu testen. Escape bricht ab.",
 	"dictation.attribution": "Fermion Research · CC BY 4.0",
-
 	"chat.path.copy": "Pfad kopieren",
 	"chat.path.revealInFinder": "Im Finder anzeigen",
 	"chat.path.revealInFileManager": "Im Dateimanager anzeigen",

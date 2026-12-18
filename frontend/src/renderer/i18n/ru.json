@@ -56,6 +56,7 @@
 	"dictation.upgrade.ready": "Диктовка готова",
 	"dictation.upgrade.downloading": "Загрузка {{model}}. Диктовка будет готова после завершения.",
 	"settings.dictation": "Диктовка",
+	"settings.dictationToggleHint": "Показывать голосовой ввод в поле чата и в Настройках.",
 	"dictation.sounds": "Воспроизводить звуки",
 	"dictation.soundsDescription": "Короткий щелчок при начале и конце диктовки.",
 	"dictation.loading": "Загрузка моделей…",
@@ -77,7 +78,6 @@
 	"dictation.finishTest": "Завершить проверку",
 	"dictation.testHint": "Произнесите предложение для проверки выбранной модели. Escape отменяет запись.",
 	"dictation.attribution": "Fermion Research · CC BY 4.0",
-
 	"chat.path.copy": "Копировать путь",
 	"chat.path.revealInFinder": "Показать в Finder",
 	"chat.path.revealInFileManager": "Показать в файловом менеджере",

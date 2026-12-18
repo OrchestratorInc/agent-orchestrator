@@ -54,6 +54,7 @@
 	"dictation.upgrade.ready": "听写已就绪",
 	"dictation.upgrade.downloading": "正在下载 {{model}}。完成后即可使用听写。",
 	"settings.dictation": "语音输入",
+	"settings.dictationToggleHint": "在聊天输入框和设置中显示语音听写。",
 	"dictation.sounds": "播放提示音",
 	"dictation.soundsDescription": "听写开始和结束时播放短促的点击声。",
 	"dictation.loading": "正在加载模型…",
@@ -75,7 +76,6 @@
 	"dictation.finishTest": "结束测试",
 	"dictation.testHint": "说一句话来测试所选模型。按 Escape 取消。",
 	"dictation.attribution": "Fermion Research · CC BY 4.0",
-
 	"chat.path.copy": "复制路径",
 	"chat.path.revealInFinder": "在 Finder 中显示",
 	"chat.path.revealInFileManager": "在文件管理器中显示",

@@ -449,7 +449,7 @@ describe("ChatWorkspace refused login", () => {
 		});
 		const cancel = vi.spyOn(aoBridge.dictation, "cancel");
 		const status = selectNativeDictation();
-		act(() => useUiStore.setState({ developerMode: true }));
+		act(() => useUiStore.setState({ developerMode: true, dictation: true }));
 		try {
 			const signedOut = signedOutSnapshot({ didWork: false });
 			// The same chat a moment before, its message still answered.
@@ -472,7 +472,7 @@ describe("ChatWorkspace refused login", () => {
 			cancel.mockRestore();
 			status.mockRestore();
 			localStorage.removeItem(dictationChooserKey);
-			act(() => useUiStore.setState({ developerMode: false }));
+			act(() => useUiStore.setState({ developerMode: false, dictation: false }));
 			if (platform) Object.defineProperty(window.navigator, "platform", platform);
 			else Reflect.deleteProperty(window.navigator, "platform");
 		}
@@ -493,7 +493,7 @@ describe("ChatWorkspace refused login", () => {
 		});
 		const start = vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
 		const stop = vi.spyOn(aoBridge.dictation, "stop").mockResolvedValue(undefined);
-		act(() => useUiStore.setState({ developerMode: true }));
+		act(() => useUiStore.setState({ developerMode: true, dictation: true }));
 		try {
 			const signedOut = signedOutSnapshot({ didWork: false });
 			const answered: ConversationSnapshot = {
@@ -522,7 +522,7 @@ describe("ChatWorkspace refused login", () => {
 			localStorage.removeItem(dictationChooserKey);
 			start.mockRestore();
 			stop.mockRestore();
-			act(() => useUiStore.setState({ developerMode: false }));
+			act(() => useUiStore.setState({ developerMode: false, dictation: false }));
 			if (platform) Object.defineProperty(window.navigator, "platform", platform);
 			else Reflect.deleteProperty(window.navigator, "platform");
 		}

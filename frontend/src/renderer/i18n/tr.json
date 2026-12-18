@@ -6608,6 +6608,7 @@
 	"dictation.upgrade.ready": "Dikte hazır",
 	"dictation.upgrade.downloading": "{{model}} indiriliyor. İşlem bitince dikte hazır olacak.",
 	"settings.dictation": "Dikte",
+	"settings.dictationToggleHint": "Sesle dikteyi sohbet giriş alanında ve Ayarlar’da göster.",
 	"dictation.sounds": "Sesleri çal",
 	"dictation.soundsDescription": "Dikte başlarken ve dururken kısa bir tık sesi.",
 	"dictation.loading": "Modeller yükleniyor…",

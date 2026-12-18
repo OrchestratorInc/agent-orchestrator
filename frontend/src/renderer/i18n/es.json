@@ -55,6 +55,7 @@
 	"dictation.upgrade.ready": "El dictado está listo",
 	"dictation.upgrade.downloading": "Descargando {{model}}. El dictado estará listo al terminar.",
 	"settings.dictation": "Dictado",
+	"settings.dictationToggleHint": "Mostrar el dictado por voz en el editor de chat y en Configuración.",
 	"dictation.sounds": "Reproducir sonidos",
 	"dictation.soundsDescription": "Un breve clic cuando el dictado empieza y termina.",
 	"dictation.loading": "Cargando modelos…",
@@ -76,7 +77,6 @@
 	"dictation.finishTest": "Finalizar prueba",
 	"dictation.testHint": "Di una frase para probar el modelo seleccionado. Escape cancela.",
 	"dictation.attribution": "Fermion Research · CC BY 4.0",
-
 	"chat.path.copy": "Copiar ruta",
 	"chat.path.revealInFinder": "Mostrar en Finder",
 	"chat.path.revealInFileManager": "Mostrar en el gestor de archivos",

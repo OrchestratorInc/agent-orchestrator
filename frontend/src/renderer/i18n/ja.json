@@ -54,6 +54,7 @@
 	"dictation.upgrade.ready": "音声入力の準備ができました",
 	"dictation.upgrade.downloading": "{{model}} をダウンロード中です。完了すると音声入力を使えます。",
 	"settings.dictation": "音声入力",
+	"settings.dictationToggleHint": "チャット入力欄と設定に音声入力を表示します。",
 	"dictation.sounds": "サウンドを再生",
 	"dictation.soundsDescription": "音声入力の開始時と終了時に短いクリック音を鳴らします。",
 	"dictation.loading": "モデルを読み込み中…",
@@ -75,7 +76,6 @@
 	"dictation.finishTest": "テストを終了",
 	"dictation.testHint": "文を話して選択したモデルを確認してください。Escape でキャンセルします。",
 	"dictation.attribution": "Fermion Research · CC BY 4.0",
-
 	"chat.path.copy": "パスをコピー",
 	"chat.path.revealInFinder": "Finderで表示",
 	"chat.path.revealInFileManager": "ファイルマネージャーで表示",

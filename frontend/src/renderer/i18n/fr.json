@@ -55,6 +55,7 @@
 	"dictation.upgrade.ready": "La dictée est prête",
 	"dictation.upgrade.downloading": "Téléchargement de {{model}}. La dictée sera prête à la fin.",
 	"settings.dictation": "Dictée",
+	"settings.dictationToggleHint": "Afficher la dictée vocale dans la zone de saisie du chat et dans les Paramètres.",
 	"dictation.sounds": "Jouer des sons",
 	"dictation.soundsDescription": "Un court clic au début et à la fin de la dictée.",
 	"dictation.loading": "Chargement des modèles…",
@@ -76,7 +77,6 @@
 	"dictation.finishTest": "Terminer le test",
 	"dictation.testHint": "Dites une phrase pour tester le modèle sélectionné. Échap annule.",
 	"dictation.attribution": "Fermion Research · CC BY 4.0",
-
 	"chat.path.copy": "Copier le chemin",
 	"chat.path.revealInFinder": "Afficher dans le Finder",
 	"chat.path.revealInFileManager": "Afficher dans le gestionnaire de fichiers",

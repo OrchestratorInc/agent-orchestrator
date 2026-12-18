@@ -4385,7 +4385,8 @@ describe("sending a dictated message", () => {
 		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
 		const previous = useUiStore.getState().developerMode;
-		useUiStore.setState({ developerMode: true });
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
 		const view = render(<ChatComposer onSend={vi.fn()} />);
 		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
 		try {
@@ -4406,7 +4407,7 @@ describe("sending a dictated message", () => {
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); });
 			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");
 		} finally {
-			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous });
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
 		}
 	});
 	it("fills the empty box with a placeholder while listening and while finishing", async () => {
@@ -4415,7 +4416,8 @@ describe("sending a dictated message", () => {
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
 		const stop = vi.spyOn(dictationClient, "stop").mockResolvedValue();
 		const previous = useUiStore.getState().developerMode;
-		useUiStore.setState({ developerMode: true });
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
 		const view = render(<ChatComposer onSend={vi.fn()} />);
 		try {
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
@@ -4425,7 +4427,7 @@ describe("sending a dictated message", () => {
 			expect(await screen.findByText("Transcribing…")).toBeInTheDocument();
 			expect(screen.queryByText("Start speaking")).not.toBeInTheDocument();
 		} finally {
-			view.unmount(); subscription.mockRestore(); start.mockRestore(); stop.mockRestore(); useUiStore.setState({ developerMode: previous });
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); stop.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
 		}
 	});
 	it("ignores Enter pressed in another control while dictating, and still sends from the composer", async () => {
@@ -4434,7 +4436,8 @@ describe("sending a dictated message", () => {
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
 		const stop = vi.spyOn(dictationClient, "stop").mockResolvedValue();
 		const previous = useUiStore.getState().developerMode;
-		useUiStore.setState({ developerMode: true });
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
 		const onSend = vi.fn();
 		const view = render(<><input aria-label="Elsewhere" /><ChatComposer onSend={onSend} /></>);
 		try {
@@ -4446,7 +4449,7 @@ describe("sending a dictated message", () => {
 			fireEvent.keyDown(window, { key: "Enter" });
 			expect(stop).toHaveBeenCalledTimes(1);
 		} finally {
-			view.unmount(); subscription.mockRestore(); start.mockRestore(); stop.mockRestore(); useUiStore.setState({ developerMode: previous });
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); stop.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
 		}
 	});
 	it("waits for final corrections and sends once after repeated submission", async () => {
@@ -4459,7 +4462,8 @@ describe("sending a dictated message", () => {
 		const stop = vi.spyOn(dictationClient, "stop").mockResolvedValue();
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
 		const previousDeveloperMode = useUiStore.getState().developerMode;
-		useUiStore.setState({ developerMode: true });
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
 		const onSend = vi.fn();
 		const view = render(<ChatComposer onSend={onSend} />);
 		try {
@@ -4486,7 +4490,7 @@ describe("sending a dictated message", () => {
 			subscription.mockRestore();
 			stop.mockRestore();
 			start.mockRestore();
-			useUiStore.setState({ developerMode: previousDeveloperMode });
+			useUiStore.setState({ developerMode: previousDeveloperMode, dictation: previousDictation });
 		}
 	});
 
@@ -4497,7 +4501,8 @@ it("Escape restores the draft and cancels a send waiting for dictation", async (
  const stop = vi.spyOn(dictationClient, "stop").mockResolvedValue();
  const cancel = vi.spyOn(dictationClient, "cancel").mockResolvedValue();
  const previous = useUiStore.getState().developerMode;
- useUiStore.setState({ developerMode: true });
+ const previousDictation = useUiStore.getState().dictation;
+ useUiStore.setState({ developerMode: true, dictation: true });
  const onSend = vi.fn();
  const view = render(<ChatComposer onSend={onSend} />);
  try {
@@ -4515,7 +4520,7 @@ it("Escape restores the draft and cancels a send waiting for dictation", async (
   expect(cancel).toHaveBeenCalled();
   expect(onSend).not.toHaveBeenCalled();
  } finally {
-  view.unmount();subscription.mockRestore();start.mockRestore();stop.mockRestore();cancel.mockRestore();useUiStore.setState({ developerMode: previous });
+  view.unmount();subscription.mockRestore();start.mockRestore();stop.mockRestore();cancel.mockRestore();useUiStore.setState({ developerMode: previous, dictation: previousDictation });
  }
 });
 });
