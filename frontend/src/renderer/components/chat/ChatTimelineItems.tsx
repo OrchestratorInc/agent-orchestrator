@@ -17,7 +17,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -1518,19 +1518,24 @@ const TYPING_STEADY_MS = 1200;
  * It is away while the bot has nothing under way to show (`idle`), steps away
  * when a message of the bot's lands (`replies` grows), and for a beat when one
  * task ends and the next starts, as someone typing stops and starts again.
+ * `gone`: a message of the bot's has landed since it was last there. It gives
+ * up its room, so the message takes its place and does not push it down.
  */
-function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): boolean {
+function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): { here: boolean; gone: boolean } {
 	const [dipping, setDipping] = useState(false);
+	const [replied, setReplied] = useState(false);
 	const lastTask = useRef(taskId);
 	const lastReplies = useRef(replies);
 	const steadySince = useRef(Date.now());
 	// The dip's own timer: what the bot does next must not cut it short or leave it hanging.
 	const timer = useRef<number | undefined>(undefined);
-	useEffect(() => {
+	// Before paint: the frame the message lands in must not show the bubble under it.
+	useLayoutEffect(() => {
 		const sent = replies > lastReplies.current;
 		const next = Boolean(taskId) && taskId !== lastTask.current && lastTask.current !== undefined;
 		lastReplies.current = replies;
 		if (taskId) lastTask.current = taskId;
+		if (sent) setReplied(true);
 		// A message landing always shows; a change of task only once the bubble has been steady.
 		if (idle || !(sent || (next && timer.current === undefined && Date.now() - steadySince.current >= TYPING_STEADY_MS))) return;
 		setDipping(true);
@@ -1545,7 +1550,11 @@ function useTypingPresence(taskId: string | undefined, replies: number, idle: bo
 	useEffect(() => {
 		if (!idle) steadySince.current = Date.now();
 	}, [idle]);
-	return !idle && !dipping;
+	const here = !idle && !dipping;
+	useEffect(() => {
+		if (here) setReplied(false);
+	}, [here]);
+	return { here, gone: !here && replied };
 }
 
 
@@ -2538,14 +2547,15 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// it only waits on something else, the bubble is away.
 	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
 	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
-	const typing = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
+	const { here: typing, gone: typingGone } = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
 	// A bot's bubbles chat says what it is doing in a bubble beside its face (the only place the face shows), and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
 			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns. */}
-				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""}>
+				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns.
+				    Once a message of the bot's lands, the message takes its place instead. */}
+				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""} hidden={typingGone || undefined}>
 					<BotWorkingBubble away={!typing} face={markOverride} label={said} phrase={phrase} />
 				</div>
 			</div>
