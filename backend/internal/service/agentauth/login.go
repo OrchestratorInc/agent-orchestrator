@@ -77,8 +77,6 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Continue account in browser", false}}
 	case "grok":
 		return []LoginMethod{{"browser", "Grok account in browser", false}}
-	case "command-code":
-		return []LoginMethod{{"browser", "Command Code account in browser", false}}
 	case "opencode", "opencode-v2":
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
 	case "codewhale":
@@ -1566,7 +1564,7 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 		switch agentID {
 		case "kiro":
 			return []string{"login", "--license", "free"}, false, nil
-		case "cursor", "continue", "grok", "command-code":
+		case "cursor", "continue", "grok":
 			return []string{"login"}, false, nil
 		}
 	}
