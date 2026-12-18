@@ -452,6 +452,24 @@ it("does not ask a member for the setup snapshot's state", async () => {
 	expect(mocks.status).not.toHaveBeenCalled();
 });
 
+it("does not show a member the setup snapshot state an admin left in the cache", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle" }) });
+	mocks.status.mockResolvedValue({ state: "failed", failure: { failedAt: new Date().toISOString(), reason: "npm ERR! missing script: build", retryAfter: new Date(Date.now() + 3_600_000).toISOString() } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>;
+	const { unmount } = render(ui());
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(await screen.findByText(/missing script: build/)).toBeInTheDocument();
+	unmount();
+	mocks.org = { id: "org-1", role: "member" };
+	render(ui());
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(screen.queryByText(/missing script: build/)).toBeNull();
+	expect(screen.queryByText(/The last build failed/)).toBeNull();
+});
+
 it("offers background preparation only to a multi-repository project, and sends it only once changed", async () => {
 	const { coder: _coder, ...withoutCoder } = stored;
 	mocks.features = ["setup-snapshots"];

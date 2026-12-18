@@ -91,6 +91,10 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 	// admins change them (the control plane enforces it too). A role the
 	// renderer does not know yet leaves the decision to the server.
 	const readOnly = org?.id === cloudOrgId && org.role !== undefined && !canManageBilling(org);
+	// The snapshot status (and its failure reason) is admin-only. Its cache key
+	// is not per account, so it shows only for a role confirmed as owner/admin:
+	// another account's cached answer never renders for a member.
+	const statusVisible = org?.id === cloudOrgId && canManageBilling(org);
 	const queryKey = cloudProjectSettingsQueryKey(baseUrl, cloudOrgId, projectId);
 	const query = useQuery({
 		queryKey, enabled: ready, retry: false,
@@ -101,7 +105,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 	// takes minutes. A control plane that predates it errors, and nothing shows.
 	const snapshotStatus = useQuery({
 		queryKey: [...queryKey, "setup-snapshot"],
-		enabled: ready && !readOnly && offering.features.includes(SETUP_SNAPSHOTS_FEATURE),
+		enabled: ready && statusVisible && offering.features.includes(SETUP_SNAPSHOTS_FEATURE),
 		retry: false,
 		refetchInterval: 60_000,
 		queryFn: ({ signal }) => client.getProjectSetupSnapshot(cloudOrgId, projectId, { signal }),
@@ -133,7 +137,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 		postCreate={parseScriptSteps(project.config?.postCreate, project.repositoryUrl)} preRemove={parseScriptSteps(project.config?.preRemove, project.repositoryUrl)}
 		setupSnapshot={setupSnapshots ? setupSnapshotDraft(project.config?.setupSnapshot, project.repositoryUrl) : undefined}
 		repositories={repositories}
-		snapshotStatus={setupSnapshots ? snapshotStatus.data : undefined}
+		snapshotStatus={setupSnapshots && statusVisible ? snapshotStatus.data : undefined}
 		cloud={{ cleanupRuns: cleanupRunsOn(provider), readOnly }}
 		save={save} onSaveState={onSaveState} onSaved={() => { void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }); }} />;
 }
