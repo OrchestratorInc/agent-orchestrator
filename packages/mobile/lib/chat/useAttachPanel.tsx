@@ -62,12 +62,10 @@ function boxAt(a: PanelBox, b: PanelBox, k: number): PanelBox {
  * corner, to close: it follows the finger, shrinking as it goes, and let go
  * far or fast enough it is thrown off; otherwise it springs back. It never
  * moves up. A photo it hands over flies down into its tile in the composer.
- *
- * `scrollOffset` is a list inside the panel's scroll position: while the list
- * is scrolled the drag scrolls it, and only once it is back at its top does
- * the panel follow the finger.
+ * The drag is the panel's to attach: the photos panel leaves it off, so a
+ * swipe down its grid only ever scrolls.
  */
-export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { scrollOffset?: SharedValue<number> } = {}) {
+export function useAttachPanel(request: AttachPanelRequest) {
 	const insets = useSafeAreaInsets();
 	const window = useWindowDimensions();
 	const [area, setArea] = useState({ width: window.width, height: window.height });
@@ -94,10 +92,6 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 	const scale = useSharedValue(1);
 	const closing = useSharedValue(false);
 	const armed = useSharedValue(false);
-	// Where the finger was when a scrolled list reached its top, so the panel
-	// starts following from there rather than jumping; and whether it did.
-	const dragBase = useSharedValue({ x: 0, y: 0 });
-	const dragScrolled = useSharedValue(false);
 	// The photo being handed over, drawn over the panel in the panel's box, and
 	// flown from there to the composer.
 	const [still, setStill] = useState<{ uri: string; box: PanelBox; picture: PictureFrame | null } | null>(null);
@@ -304,20 +298,10 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 	const drag = Gesture.Pan()
 		.maxPointers(1)
 		.minDistance(space.sm)
-		.onStart(() => {
-			dragBase.value = { x: 0, y: 0 };
-			dragScrolled.value = false;
-		})
 		.onUpdate((event) => {
 			if (closing.value) return;
-			if (scrollOffset && scrollOffset.value > 0) {
-				// The list is scrolling: the panel waits for it to reach its top.
-				dragBase.value = { x: event.translationX, y: event.translationY };
-				dragScrolled.value = true;
-				return;
-			}
-			const dx = event.translationX - dragBase.value.x;
-			const dy = event.translationY - dragBase.value.y;
+			const dx = event.translationX;
+			const dy = event.translationY;
 			const offset = dragOffset(dx, dy);
 			tx.value = offset.x;
 			ty.value = offset.y;
@@ -330,11 +314,10 @@ export function useAttachPanel(request: AttachPanelRequest, { scrollOffset }: { 
 		})
 		.onEnd((event) => {
 			if (closing.value) return;
-			const dx = event.translationX - dragBase.value.x;
-			const dy = event.translationY - dragBase.value.y;
-			// A fling that began as a scroll only scrolls: it closes on distance alone.
-			const vx = dragScrolled.value ? 0 : event.velocityX;
-			const vy = dragScrolled.value ? 0 : event.velocityY;
+			const dx = event.translationX;
+			const dy = event.translationY;
+			const vx = event.velocityX;
+			const vy = event.velocityY;
 			if (!shouldDismissDrag(dx, dy, vx, vy)) {
 				springBack();
 				return;

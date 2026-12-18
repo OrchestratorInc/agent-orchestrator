@@ -135,10 +135,15 @@ export const onCamera = {
 	shutter: "#ffffff",
 	shutterRing: "rgba(255,255,255,0.85)",
 	/**
-	 * The round buttons beside the shutter: a grey glass that still shows on a
-	 * black preview (a dark room, a simulator), where a black disc vanishes.
+	 * The panel's controls (Close, the "⋯" menu, All Photos) where Liquid Glass
+	 * doesn't draw (Android, iOS before 26): a dark disc that keeps a white mark
+	 * readable over a bright photo, and a light rim that keeps its edge on a
+	 * black preview (a dark room, a simulator), where a dark disc alone vanishes.
 	 */
-	control: "rgba(64,64,66,0.6)",
+	control: "rgba(28,28,30,0.62)",
+	controlRim: "rgba(255,255,255,0.22)",
+	/** The darkening over the controls' Liquid Glass, so a white mark reads on any photo. */
+	controlGlassTint: "rgba(0,0,0,0.28)",
 	controlMark: "#ffffff",
 } as const;
 

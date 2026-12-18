@@ -12,13 +12,14 @@ import { STANDARD } from "./attachMotion";
 import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, type AttachPanelRequest } from "./attachPanelStore";
 import { cameraMenuIcons } from "./cameraMenuIcons";
 import { pinchedZoom } from "./cameraPanelLayout";
+import { ControlGlass } from "./control-glass";
 import { PanelStill, useAttachPanel } from "./useAttachPanel";
 
 /** The shutter's ring and the white button inside it. */
 export const SHUTTER_SIZE = 68;
 const SHUTTER_RING = 3;
 const SHUTTER_GAP = 3;
-/** The dark discs either side of the shutter. */
+/** The glass discs either side of the shutter. */
 const DISC_SIZE = touchTarget;
 
 const FLASH_MODES: readonly { mode: FlashMode; title: string; icon: keyof typeof cameraMenuIcons }[] = [
@@ -163,6 +164,7 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 					<Animated.View style={[styles.blink, blinkStyle]} pointerEvents="none" />
 					<Animated.View style={[styles.controls, panel.controlsStyle]} pointerEvents="box-none">
 						<Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="camera-panel-close">
+							<ControlGlass radius={DISC_SIZE / 2} />
 							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
 						</Pressable>
 						<Pressable
@@ -179,6 +181,7 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 						<MenuView colorScheme="dark" actions={actions} onPressAction={choose} testID="camera-panel-options">
 							{/* The menu answers the tap on its label, so the trigger stays a plain view. */}
 							<View accessible accessibilityRole="button" accessibilityLabel="Camera options" style={styles.disc}>
+								<ControlGlass radius={DISC_SIZE / 2} />
 								<AppSymbol name="moreHorizontal" size={iconSize.lg} color={onCamera.controlMark} />
 							</View>
 						</MenuView>
@@ -217,7 +220,6 @@ const styles = StyleSheet.create({
 		borderRadius: radius.pill,
 		alignItems: "center",
 		justifyContent: "center",
-		backgroundColor: onCamera.control,
 	},
 	pressed: { opacity: stateOpacity.pressed },
 	blink: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: onCamera.backdrop },
