@@ -278,16 +278,13 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
-	it("does not mark browser sign-in connected when verification fails and keeps terminal login available", async () => {
+	it("offers Command Code API key, native sign-in, and terminal login", async () => {
 		const user = userEvent.setup();
 		const onTerminal = vi.fn().mockResolvedValue(undefined);
-		const onClose = vi.fn();
-		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "command-code", method: "browser", status: "succeeded" });
-		render(<HarnessLoginPanel agentId="command-code" methods={[{ id: "browser", label: "Browser", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={onClose} onTerminal={onTerminal} />);
-		await user.click(await screen.findByRole("button", { name: "Browser" }));
-		expect(await screen.findByText("The login command finished, but Orchestrator could not confirm sign-in. Try again or use the terminal login.")).toBeVisible();
-		expect(screen.queryByText("Connected")).toBeNull();
-		expect(onClose).not.toHaveBeenCalled();
+		render(<HarnessLoginPanel agentId="command-code" methods={[{ id: "env_COMMAND_CODE_API_KEY", label: "Command Code API key", secret: true }, { id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
+		expect(screen.getByRole("button", { name: "Command Code API key" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Native sign-in" })).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Command Code account in browser" })).toBeNull();
 		await user.click(screen.getByRole("button", { name: "Open terminal login" }));
 		expect(onTerminal).toHaveBeenCalledTimes(1);
 	});
@@ -333,7 +330,7 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
 	});
 
-	it.each(["kiro", "cursor", "continue", "grok", "command-code"] as const)("offers %s browser sign-in inline", (agentId) => {
+	it.each(["kiro", "cursor", "continue", "grok"] as const)("offers %s browser sign-in inline", (agentId) => {
 		render(<HarnessLoginPanel agentId={agentId} methods={[{ id: "browser", label: `${agentId} account in browser`, secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(screen.getByRole("button", { name: `${agentId} account in browser` })).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
