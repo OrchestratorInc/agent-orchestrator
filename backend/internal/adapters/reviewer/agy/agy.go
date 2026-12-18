@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -37,7 +38,11 @@ func minimumVersionFor(goos string) string {
 // HostTrustWarning documents the authority retained by Agy's interactive TUI.
 const HostTrustWarning = "experimental host-trusted reviewer: Agy sandbox mode is not OS isolation and its built-in tools retain host authority"
 
-var requiredFlags = []string{"--agent", "--conversation", "--mode", "--prompt-interactive", "--sandbox"}
+var requiredFlags = []string{"--agent", "--conversation", "--mode", "--prompt-interactive", "--sandbox", "--settings"}
+
+// safeWorkerSessionID matches the worker session identifiers AO embeds in
+// review submission commands (mirroring claudecode's reviewer policy).
+var safeWorkerSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
 
 // Reviewer describes Agy's host-trusted interactive lifecycle.
 type Reviewer struct {
@@ -100,12 +105,16 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err := r.verifySignedIn(ctx, binary, env.ConfigRoot, agentlaunch.MergeEnv(inv.ProjectEnv, envVars)); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	settingsJSON, err := reviewerSettingsJSON(inv.WorkerSessionID)
+	if err != nil {
+		return ports.ReviewCommandSpec{}, err
+	}
 	prompt := inv.Prompt
 	if strings.TrimSpace(inv.SystemPromptFile) != "" {
 		prompt = "Read and follow the reviewer system instructions at `" + filepath.ToSlash(inv.SystemPromptFile) + "`, then " + prompt
 	}
 	return ports.ReviewCommandSpec{
-		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, prompt),
+		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, settingsJSON, prompt),
 		Env:              envVars,
 		WorkingDirectory: inv.WorkspacePath,
 	}, nil
@@ -425,10 +434,64 @@ func writePrivateJSON(path string, value any) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-func interactiveArgv(binary, workspacePath, promptRoot, model, prompt string) []string {
+type agyPermissions struct {
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
+}
+
+type agySessionSettings struct {
+	Permissions agyPermissions `json:"permissions"`
+}
+
+func reviewerSettingsJSON(workerSessionID domain.SessionID) (string, error) {
+	return reviewerSettingsJSONFor(workerSessionID, runtime.GOOS)
+}
+
+// reviewerSettingsJSONFor builds the session-only --settings JSON that lets an
+// unattended Agy reviewer submit results through AO's guarded review commands
+// without stalling on interactive Bash confirmations in `--sandbox --mode auto`,
+// while hard-denying file writes, MCP tools, and mutating git/gh actions.
+//
+// On POSIX shells, Agy matches `command(...)` rules by literal token prefix; on
+// Windows shells, Agy requires `regex:` across the full command line.
+func reviewerSettingsJSONFor(workerSessionID domain.SessionID, goos string) (string, error) {
+	cmdRule := func(prefix string) string {
+		if goos == "windows" {
+			return "command(regex:" + regexp.QuoteMeta(prefix) + "( .*)?)"
+		}
+		return "command(" + prefix + ")"
+	}
+	perms := agyPermissions{
+		Deny: []string{
+			"write_file(*)",
+			"mcp(*)",
+			cmdRule("git push"),
+			cmdRule("git commit"),
+			cmdRule("gh pr merge"),
+		},
+	}
+	if worker := strings.TrimSpace(string(workerSessionID)); safeWorkerSessionID.MatchString(worker) {
+		perms.Allow = []string{
+			cmdRule("printf"),
+			cmdRule("ao review post-github --session " + worker),
+			cmdRule("ao review submit --session " + worker),
+		}
+	}
+	raw, err := json.Marshal(agySessionSettings{Permissions: perms})
+	if err != nil {
+		return "", errors.Errorf("agy reviewer: encode session settings: %w", err)
+	}
+	return string(raw), nil
+}
+
+func interactiveArgv(binary, workspacePath, promptRoot, model, settingsJSON, prompt string) []string {
 	// Agy's default and accept-edits modes ask before every shell command, which
-	// nobody answers in the reviewer pane. Auto runs them in Agy's terminal sandbox.
+	// nobody answers in the reviewer pane. Auto runs them in Agy's terminal sandbox,
+	// and session-only --settings scopes submission allow rules and write denials.
 	argv := []string{binary, "--sandbox", "--mode", "auto"}
+	if settingsJSON = strings.TrimSpace(settingsJSON); settingsJSON != "" {
+		argv = append(argv, "--settings", settingsJSON)
+	}
 	// Mirror the Agy worker launcher: pass the configured model, and omit the
 	// flag when unset so Agy falls back to its own default (#8919).
 	if model = strings.TrimSpace(model); model != "" {

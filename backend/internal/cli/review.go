@@ -207,9 +207,10 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 			}
 			// OpenCode V2 task prompts still use the endpoint-only form.
 			// Even an empty explicit flag opts in to the run guard, so Codex
-			// cannot fall back when a shell strips all reviewer environment.
+			// and Agy cannot fall back when a shell strips all reviewer environment.
 			explicit := cmd.Flags().Changed("session")
-			if explicit || request.RunID != "" || os.Getenv("AO_REVIEW_HARNESS") == string(domain.ReviewerCodex) {
+			harness := os.Getenv("AO_REVIEW_HARNESS")
+			if explicit || request.RunID != "" || harness == string(domain.ReviewerCodex) || harness == string(domain.ReviewerAgy) {
 				worker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID"))
 				if explicit {
 					requested := strings.TrimSpace(session)

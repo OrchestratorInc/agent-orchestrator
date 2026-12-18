@@ -129,13 +129,13 @@ func TestOpenCodeV2PromptListsPermittedShellCommands(t *testing.T) {
 }
 
 func TestSingleLineSubmitExamples(t *testing.T) {
-	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerKiro} {
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerAgy, domain.ReviewerKiro} {
 		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
 		wantPost := "gh api"
 		switch harness {
 		case domain.ReviewerOpenCodeV2:
 			wantPost = "ao review post-github"
-		case domain.ReviewerCodex:
+		case domain.ReviewerCodex, domain.ReviewerAgy:
 			wantPost = "ao review post-github --session worker-1"
 		}
 		if strings.HasPrefix(wantPost, "ao ") && !strings.HasSuffix(post, " | "+wantPost) ||
@@ -200,19 +200,23 @@ func TestOpenCodeV2SubmitsJSONWithShellSafeEscapes(t *testing.T) {
 }
 
 func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
-	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerCodex, WorkerID: "worker-1", RunID: "run-1"})
-	for _, want := range []string{
-		`"runId":"<run-id>"`,
-		" | ao review post-github --session worker-1",
-		"Use only ao review post-github for step 1, never gh api directly",
-		"the run is not active, skip that task without posting or recording",
-		"check review run before posting",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("Codex review prompt missing %q", want)
-		}
-	}
-	if strings.Contains(prompt, " | gh api --method POST") {
-		t.Fatal("Codex review prompt bypasses the run check")
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerCodex, domain.ReviewerAgy} {
+		t.Run(string(harness), func(t *testing.T) {
+			prompt, _ := reviewTexts(LaunchSpec{Harness: harness, WorkerID: "worker-1", RunID: "run-1"})
+			for _, want := range []string{
+				`"runId":"<run-id>"`,
+				" | ao review post-github --session worker-1",
+				"Use only ao review post-github for step 1, never gh api directly",
+				"the run is not active, skip that task without posting or recording",
+				"check review run before posting",
+			} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("%s review prompt missing %q", harness, want)
+				}
+			}
+			if strings.Contains(prompt, " | gh api --method POST") {
+				t.Fatalf("%s review prompt bypasses the run check", harness)
+			}
+		})
 	}
 }

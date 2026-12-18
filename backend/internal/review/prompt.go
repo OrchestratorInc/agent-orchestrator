@@ -113,7 +113,7 @@ If a heredoc command fails because the shell cannot create a temp file for the h
 	case domain.ReviewerKiro:
 		const pipe = "' | base64 --decode | "
 		return "printf '%s' '<base64 of review JSON>" + pipe + gh, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + payload
-	case domain.ReviewerCodex:
+	case domain.ReviewerCodex, domain.ReviewerAgy:
 		body := `{"runId":"<run-id>","endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
 		post = "printf '%s' '" + body + "' | ao review post-github --session " + string(spec.WorkerID)
 		record = "printf '%s' '<one-paragraph review Markdown>' | " + ao

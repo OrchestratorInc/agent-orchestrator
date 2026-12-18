@@ -1057,3 +1057,30 @@ func TestCodexReviewPostGitHubChecksRunBeforeProviderCall(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyReviewPostGitHubEnforcesRunCheckByHarnessEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	setReviewEnv(t)
+	t.Setenv("AO_REVIEW_HARNESS", "agy")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "provider-calls")
+	t.Setenv("REVIEW_POST_MARKER", marker)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho called >> \"$REVIEW_POST_MARKER\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// An Agy reviewer that omits --session and runId must still hit the run
+	// guard rather than falling through to gh api unguarded.
+	input := `{"endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"sha1","body":"summary"}}`
+	_, _, err := executeCLI(t, Deps{In: strings.NewReader(input)}, "review", "post-github")
+	if err == nil || !strings.Contains(err.Error(), "runId and commit_id are required") {
+		t.Fatalf("err = %v, want run guard error", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("blocked Agy review reached GitHub: %v", statErr)
+	}
+}

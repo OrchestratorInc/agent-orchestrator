@@ -319,6 +319,7 @@ func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18").ReviewCommand(context.Background(), ports.ReviewInvocation{
 		DataDir:          dataDir,
 		ReviewerID:       "review-worker-1",
+		WorkerSessionID:  "worker-1",
 		TaskPromptRoot:   "/ao/prompts/worker/reviewer",
 		WorkspacePath:    "/worker",
 		SystemPromptFile: "/ao/prompts/worker/reviewer/system.md",
@@ -327,8 +328,12 @@ func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantSettings, err := reviewerSettingsJSON("worker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	wantPrompt := "Read and follow the reviewer system instructions at `/ao/prompts/worker/reviewer/system.md`, then Read and follow `/ao/task.md`."
-	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", wantPrompt}
+	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--settings", wantSettings, "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", wantPrompt}
 	if !slices.Equal(spec.Argv, want) || spec.WorkingDirectory != "/worker" {
 		t.Fatalf("spec = %+v, want argv %#v", spec, want)
 	}
@@ -343,11 +348,12 @@ func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 
 func TestReviewCommandPassesConfiguredModel(t *testing.T) {
 	inv := ports.ReviewInvocation{
-		DataDir:        t.TempDir(),
-		ReviewerID:     "review-worker-1",
-		TaskPromptRoot: "/ao/prompts/worker/reviewer",
-		WorkspacePath:  "/worker",
-		Prompt:         "Read and follow `/ao/task.md`.",
+		DataDir:         t.TempDir(),
+		ReviewerID:      "review-worker-1",
+		WorkerSessionID: "worker-1",
+		TaskPromptRoot:  "/ao/prompts/worker/reviewer",
+		WorkspacePath:   "/worker",
+		Prompt:          "Read and follow `/ao/task.md`.",
 	}
 	inv.Config.Model = "  gemini-3-pro  "
 	inv.Config.Permissions = domain.PermissionModeBypassPermissions
@@ -355,7 +361,11 @@ func TestReviewCommandPassesConfiguredModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--model", "gemini-3-pro", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", "Read and follow `/ao/task.md`."}
+	wantSettings, err := reviewerSettingsJSON("worker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--settings", wantSettings, "--model", "gemini-3-pro", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", "Read and follow `/ao/task.md`."}
 	if !slices.Equal(spec.Argv, want) {
 		t.Fatalf("argv = %#v, want %#v", spec.Argv, want)
 	}
@@ -370,7 +380,7 @@ func TestInteractiveArgvModelFlag(t *testing.T) {
 		{"   ", []string{"agy", "--sandbox", "--mode", "auto", "--prompt-interactive", "p"}},
 		{"gemini-3-flash", []string{"agy", "--sandbox", "--mode", "auto", "--model", "gemini-3-flash", "--prompt-interactive", "p"}},
 	} {
-		if got := interactiveArgv("agy", "", "", tc.model, "p"); !slices.Equal(got, tc.want) {
+		if got := interactiveArgv("agy", "", "", tc.model, "", "p"); !slices.Equal(got, tc.want) {
 			t.Errorf("interactiveArgv(model=%q) = %#v, want %#v", tc.model, got, tc.want)
 		}
 	}
@@ -564,8 +574,8 @@ func assertOnboardingComplete(t *testing.T, path string) map[string]json.RawMess
 }
 
 func TestInteractiveArgvIsPermanentTUIOnly(t *testing.T) {
-	argv := interactiveArgv("agy", "/worker", "/ao/prompts", "", "Read and follow `/ao/task.md`.")
-	want := []string{"agy", "--sandbox", "--mode", "auto", "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
+	argv := interactiveArgv("agy", "/worker", "/ao/prompts", "", `{"permissions":{"deny":["write_file(*)"]}}`, "Read and follow `/ao/task.md`.")
+	want := []string{"agy", "--sandbox", "--mode", "auto", "--settings", `{"permissions":{"deny":["write_file(*)"]}}`, "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}
@@ -583,9 +593,11 @@ func TestCompatibilityProbeRequiresCurrentInteractiveSurface(t *testing.T) {
 		t.Fatalf("verifyCompatibility: %v", err)
 	}
 
-	missing := testReviewer(strings.Replace(help, "--prompt-interactive", "", 1), "1.5.18")
-	if err := missing.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), "--prompt-interactive") {
-		t.Fatalf("missing flag err = %v", err)
+	for _, flag := range []string{"--prompt-interactive", "--settings"} {
+		missing := testReviewer(strings.Replace(help, flag, "", 1), "1.5.18")
+		if err := missing.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), flag) {
+			t.Fatalf("missing %s err = %v", flag, err)
+		}
 	}
 	old := testReviewer(help, "1.3.4")
 	if err := old.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), minimumVersion) {
@@ -641,4 +653,130 @@ func TestVersionAtLeast(t *testing.T) {
 func TestErrorOriginStack(t *testing.T) {
 	err := testReviewer("", "").verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil)
 	errorstest.RequireOriginStack(t, err, "adapters/reviewer/agy")
+}
+
+func TestReviewCommandPassesScopedSubmissionPermissions(t *testing.T) {
+	dataDir := t.TempDir()
+	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.6.0").ReviewCommand(context.Background(), ports.ReviewInvocation{
+		DataDir:         dataDir,
+		ReviewerID:      "review-acme.dev-2",
+		WorkerSessionID: "acme.dev-2",
+		TaskPromptRoot:  "/ao/prompts/worker/reviewer",
+		WorkspacePath:   "/worker",
+		Prompt:          "Read and follow `/ao/task.md`.",
+	})
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if slices.Contains(spec.Argv, "--dangerously-skip-permissions") {
+		t.Fatalf("argv must not skip all permissions: %#v", spec.Argv)
+	}
+	idx := slices.Index(spec.Argv, "--settings")
+	if idx < 0 || idx+1 >= len(spec.Argv) {
+		t.Fatalf("argv missing --settings flag: %#v", spec.Argv)
+	}
+	var cfg struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(spec.Argv[idx+1]), &cfg); err != nil {
+		t.Fatalf("decode --settings JSON %q: %v", spec.Argv[idx+1], err)
+	}
+	if len(cfg.Permissions.Allow) != 3 {
+		t.Fatalf("allow rules = %#v, want 3 scoped submission rules", cfg.Permissions.Allow)
+	}
+	joinedAllow := strings.Join(cfg.Permissions.Allow, "\n")
+	for _, forbidden := range []string{"gh api", "command(*)", "write_file"} {
+		if strings.Contains(joinedAllow, forbidden) {
+			t.Fatalf("allow rules must not contain %q: %#v", forbidden, cfg.Permissions.Allow)
+		}
+	}
+	for _, want := range []string{"printf", "ao review post-github --session ", "ao review submit --session "} {
+		if !strings.Contains(joinedAllow, want) {
+			t.Fatalf("allow rules missing %q: %#v", want, cfg.Permissions.Allow)
+		}
+	}
+	for _, want := range []string{"write_file(*)", "mcp(*)"} {
+		if !slices.Contains(cfg.Permissions.Deny, want) {
+			t.Fatalf("deny rules missing %q: %#v", want, cfg.Permissions.Deny)
+		}
+	}
+}
+
+func TestReviewerSettingsForPlatform(t *testing.T) {
+	decode := func(t *testing.T, raw string) agySessionSettings {
+		t.Helper()
+		var got agySessionSettings
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("decode settings %q: %v", raw, err)
+		}
+		return got
+	}
+
+	// POSIX: prefix rules pinned to the worker session.
+	posixRaw, err := reviewerSettingsJSONFor("acme.dev-2", "darwin")
+	if err != nil {
+		t.Fatalf("reviewerSettingsJSONFor(darwin): %v", err)
+	}
+	posix := decode(t, posixRaw)
+	wantPosixAllow := []string{
+		"command(printf)",
+		"command(ao review post-github --session acme.dev-2)",
+		"command(ao review submit --session acme.dev-2)",
+	}
+	if !slices.Equal(posix.Permissions.Allow, wantPosixAllow) {
+		t.Fatalf("posix allow = %#v, want %#v", posix.Permissions.Allow, wantPosixAllow)
+	}
+	wantPosixDeny := []string{
+		"write_file(*)",
+		"mcp(*)",
+		"command(git push)",
+		"command(git commit)",
+		"command(gh pr merge)",
+	}
+	if !slices.Equal(posix.Permissions.Deny, wantPosixDeny) {
+		t.Fatalf("posix deny = %#v, want %#v", posix.Permissions.Deny, wantPosixDeny)
+	}
+
+	// Windows: full-line regex rules with regex metacharacters in the worker ID escaped.
+	winRaw, err := reviewerSettingsJSONFor("acme.dev-2", "windows")
+	if err != nil {
+		t.Fatalf("reviewerSettingsJSONFor(windows): %v", err)
+	}
+	win := decode(t, winRaw)
+	wantWinAllow := []string{
+		`command(regex:printf( .*)?)`,
+		`command(regex:ao review post-github --session acme\.dev-2( .*)?)`,
+		`command(regex:ao review submit --session acme\.dev-2( .*)?)`,
+	}
+	if !slices.Equal(win.Permissions.Allow, wantWinAllow) {
+		t.Fatalf("windows allow = %#v, want %#v", win.Permissions.Allow, wantWinAllow)
+	}
+	wantWinDeny := []string{
+		"write_file(*)",
+		"mcp(*)",
+		`command(regex:git push( .*)?)`,
+		`command(regex:git commit( .*)?)`,
+		`command(regex:gh pr merge( .*)?)`,
+	}
+	if !slices.Equal(win.Permissions.Deny, wantWinDeny) {
+		t.Fatalf("windows deny = %#v, want %#v", win.Permissions.Deny, wantWinDeny)
+	}
+
+	// Missing or invalid worker session IDs fail closed: no submission allows, all denies kept.
+	for _, invalid := range []domain.SessionID{"", "   ", "worker 1", "w-1)", "acme."} {
+		raw, err := reviewerSettingsJSONFor(invalid, "darwin")
+		if err != nil {
+			t.Fatalf("reviewerSettingsJSONFor(%q): %v", invalid, err)
+		}
+		got := decode(t, raw)
+		if len(got.Permissions.Allow) != 0 {
+			t.Fatalf("worker %q should emit no allow rules, got %#v", invalid, got.Permissions.Allow)
+		}
+		if !slices.Equal(got.Permissions.Deny, wantPosixDeny) {
+			t.Fatalf("worker %q deny = %#v, want %#v", invalid, got.Permissions.Deny, wantPosixDeny)
+		}
+	}
 }
