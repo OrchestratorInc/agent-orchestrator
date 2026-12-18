@@ -799,6 +799,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			rel="noreferrer noopener"
 			data-chat-chip={fileChip ? "" : undefined}
 			data-message-token={sessionChip ? "session" : undefined}
+			data-pr-chip={!sessionChip && chip ? "" : undefined}
 			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5 align-middle") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{sessionChip && route ? (
