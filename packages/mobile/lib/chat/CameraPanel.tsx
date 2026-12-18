@@ -8,7 +8,7 @@ import Animated, { Easing, interpolateColor, useAnimatedStyle, useSharedValue, w
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
-import { pickNormalLens } from "../cameraLens";
+import { NORMAL_LENS } from "../cameraLens";
 import { haptics } from "../haptics";
 import { iconSize, onCamera, press, radius, space, stateOpacity, touchTarget } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
@@ -62,6 +62,15 @@ const RISE_FROM = 48;
 const LANDING_WAIT_MS = 700;
 /** How long the panel may wait for the tile to draw the photo before fading off it. */
 const TILE_SHOWN_WAIT_MS = 250;
+/**
+ * How long the camera gets to start before it is started again, and how many
+ * times. Android's camera can be left off by another camera view letting go of
+ * it, so a dark preview is restarted rather than left as it is.
+ */
+const CAMERA_START_WAIT_MS = 3000;
+const CAMERA_START_TRIES = 3;
+/** The preview fading in from dark once the camera is running. */
+const VEIL_OUT_MS = 160;
 /** The shutter's blink over the preview, as the photo is taken. */
 const BLINK_IN_MS = 40;
 const BLINK_OUT_MS = 200;
@@ -97,9 +106,10 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 	const [facing, setFacing] = useState<CameraType>("back");
 	const [flash, setFlash] = useState<FlashMode>(lastFlash);
 	const [zoom, setZoom] = useState(0);
-	const [lens, setLens] = useState<string | undefined>(undefined);
 	const zoomAtPinchStart = useRef(0);
 	const started = useRef(false);
+	// Bumped to start the camera again (see CAMERA_START_WAIT_MS).
+	const [cameraTry, setCameraTry] = useState(1);
 
 	// The frame runs from one box to another as `morph` goes 0 to 1: from the
 	// card to the resting panel as it opens, and from there to the plus as it
@@ -125,6 +135,8 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 	const flying = useSharedValue(false);
 	const controlsAlpha = useSharedValue(1);
 	const blink = useSharedValue(0);
+	// Dark over the preview until the camera is running, so it never shows starting up.
+	const veil = useSharedValue(1);
 	useEffect(() => () => { if (landing.current) endPhotoLanding(); }, []);
 
 	useEffect(() => {
@@ -202,17 +214,20 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 		return () => subscription.remove();
 	}, [close]);
 
-	async function onCameraReady() {
+	useEffect(() => {
+		if (ready) return;
+		const timer = setTimeout(() => {
+			if (started.current || closing.value) return;
+			if (cameraTry < CAMERA_START_TRIES) setCameraTry(cameraTry + 1);
+			else void finish(() => request.reject(new Error(CAMERA_UNAVAILABLE)));
+		}, CAMERA_START_WAIT_MS);
+		return () => clearTimeout(timer);
+	}, [cameraTry, closing, finish, ready, request]);
+
+	function onCameraReady() {
 		started.current = true;
 		setReady(true);
-		// iOS opens a multi-lens camera at its widest lens, 0.5x; the photo is
-		// meant to show what the eye sees (see ../cameraLens).
-		if (Platform.OS !== "ios" || lens) return;
-		try {
-			setLens(pickNormalLens((await camera.current?.getAvailableLensesAsync()) ?? []));
-		} catch {
-			/* keep the native default */
-		}
+		veil.value = withTiming(0, { duration: VEIL_OUT_MS, easing: STANDARD });
 	}
 
 	async function capture() {
@@ -361,7 +376,7 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 		};
 	});
 	const controlsStyle = useAnimatedStyle(() => ({ opacity: controlsAlpha.value }));
-	const blinkStyle = useAnimatedStyle(() => ({ opacity: blink.value }));
+	const blinkStyle = useAnimatedStyle(() => ({ opacity: Math.max(blink.value, veil.value) }));
 
 	// The still fills the frame as it shrinks, so the photo itself goes into the tile.
 	const stillStyle = useAnimatedStyle(() => ({ opacity: stillAlpha.value * content.value }));
@@ -399,12 +414,16 @@ export function CameraPanel({ request }: { request: CameraPanelRequest }) {
 					<GestureDetector gesture={Gesture.Simultaneous(pinch, drag)}>
 						<View style={StyleSheet.absoluteFill} collapsable={false}>
 							<CameraView
+								key={cameraTry}
 								ref={camera}
 								style={StyleSheet.absoluteFill}
 								facing={facing}
 								flash={flash}
 								zoom={zoom}
-								selectedLens={facing === "back" ? lens : undefined}
+								// iOS opens a multi-lens camera at its widest lens, 0.5x, and switching
+								// once it runs shows as a jump. The plain 1x lens, which every iPhone
+								// has, is asked for from the start (see ../cameraLens).
+								selectedLens={Platform.OS === "ios" && facing === "back" ? NORMAL_LENS : undefined}
 								onCameraReady={onCameraReady}
 								// Android's own shutter whitens the whole window; the panel blinks instead.
 								animateShutter={false}

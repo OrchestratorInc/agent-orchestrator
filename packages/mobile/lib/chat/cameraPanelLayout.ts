@@ -70,7 +70,7 @@ export function cameraPanelRest(frame: PanelFrame, area: { width: number; height
 export const DRAG_DISMISS_DISTANCE = 96;
 export const DRAG_DISMISS_VELOCITY = 900;
 /**
- * How steeply a drag must head down to close the panel: at least half as far
+ * How steeply a fling must head down to close the panel: at least half as fast
  * down as across, so straight down and towards either bottom corner both do.
  */
 const DOWNWARD_SLOPE = 0.5;
@@ -84,12 +84,14 @@ const THROW_MIN_TRAVEL = 360;
 const THROW_CARRY = 0.3;
 
 /**
- * Where the panel sits under a drag: it follows the finger down and across,
- * but never above where it rests.
+ * Where the panel sits under a drag: straight down, or down towards a bottom
+ * corner, never above where it rests and never across on its own. It goes no
+ * further across than down, so a sideways drag leaves it where it is.
  */
 export function dragOffset(dx: number, dy: number): { x: number; y: number } {
 	"worklet";
-	return { x: dx, y: Math.max(0, dy) };
+	const y = Math.max(0, dy);
+	return { x: y === 0 ? 0 : Math.max(-y, Math.min(y, dx)), y };
 }
 
 function headsDown(x: number, y: number): boolean {
@@ -98,7 +100,7 @@ function headsDown(x: number, y: number): boolean {
 }
 
 /**
- * Whether letting go of a drag closes the panel: dragged far enough down, or
+ * Whether letting go of a drag closes the panel: carried far enough down, or
  * towards a bottom corner, or flung fast enough that way. Up and sideways never
  * close it, and a quick flick back up keeps it open.
  */
@@ -106,7 +108,7 @@ export function shouldDismissDrag(dx: number, dy: number, vx: number, vy: number
 	"worklet";
 	if (vy <= -DRAG_DISMISS_VELOCITY / 2) return false;
 	const { x, y } = dragOffset(dx, dy);
-	if (headsDown(x, y) && Math.hypot(x, y) >= DRAG_DISMISS_DISTANCE) return true;
+	if (Math.hypot(x, y) >= DRAG_DISMISS_DISTANCE) return true;
 	return headsDown(vx, vy) && Math.hypot(vx, vy) >= DRAG_DISMISS_VELOCITY;
 }
 
@@ -127,8 +129,9 @@ export function throwTarget(dx: number, dy: number, vx: number, vy: number): { x
 	const { x, y } = dragOffset(dx, dy);
 	const speed = Math.hypot(vx, vy);
 	const moving = speed > DRAG_DISMISS_VELOCITY / 4;
-	let ux = moving ? vx : x;
 	let uy = Math.max(0, moving ? vy : y);
+	// No further across than down, as the drag itself.
+	let ux = Math.max(-uy, Math.min(uy, moving ? vx : x));
 	const length = Math.hypot(ux, uy);
 	if (length === 0) {
 		ux = 0;

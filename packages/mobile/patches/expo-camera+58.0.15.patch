@@ -1,8 +1,26 @@
 diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
-index a676d64..7a8d168 100644
+index a676d64..850151a 100644
 --- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
 +++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
-@@ -136,6 +136,9 @@ class ExpoCameraView(
+@@ -33,6 +33,7 @@ import androidx.camera.core.ImageCaptureException
+ import androidx.camera.core.ImageProxy
+ import androidx.camera.core.MirrorMode
+ import androidx.camera.core.Preview
++import androidx.camera.core.UseCase
+ import androidx.camera.core.UseCaseGroup
+ import androidx.camera.core.resolutionselector.ResolutionSelector
+ import androidx.camera.core.resolutionselector.ResolutionStrategy
+@@ -126,6 +127,9 @@ class ExpoCameraView(
+   private var activeRecording: Recording? = null
+ 
+   private var cameraProvider: ProcessCameraProvider? = null
++  // What this view bound, so tearing it down releases only its own camera. The
++  // provider is shared by every camera view in the app.
++  private var boundUseCases: List<UseCase> = emptyList()
+   private var imageCaptureUseCase: ImageCapture? = null
+   private var imageAnalysisUseCase: ImageAnalysis? = null
+   private var barcodeAnalyzer: BarcodeAnalyzer? = null
+@@ -136,6 +140,9 @@ class ExpoCameraView(
  
    private var previewView = PreviewView(context).apply {
      elevation = 0f
@@ -12,3 +30,23 @@ index a676d64..7a8d168 100644
    }
    private val scope = CoroutineScope(
      Dispatchers.Main + SupervisorJob() + CoroutineExceptionHandler { _, throwable ->
+@@ -553,6 +560,7 @@ class ExpoCameraView(
+ 
+     cameraProvider.unbindAll()
+     camera = cameraProvider.bindToLifecycle(currentActivity, cameraSelector, useCases)
++    boundUseCases = useCases.useCases
+     camera?.let {
+       observeCameraState(it.cameraInfo)
+     }
+@@ -897,7 +905,10 @@ class ExpoCameraView(
+   fun cleanupCamera() {
+     orientationEventListener.disable()
+     cancelCoroutineScope()
+-    cameraProvider?.unbindAll()
++    // Not unbindAll: a view torn down after another has started would turn off
++    // that one's camera too, leaving its preview dark.
++    cameraProvider?.unbind(*boundUseCases.toTypedArray())
++    boundUseCases = emptyList()
+     releaseBarcodeAnalyzer()
+     glSurfaceTexture?.release()
+   }
