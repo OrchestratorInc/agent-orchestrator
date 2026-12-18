@@ -98,7 +98,7 @@ vi.mock("./PhotoPanel", () => ({ PhotoPanel: "PhotoPanel" }));
 import { AttachPanelHost } from "./AttachPanelHost";
 import { CAMERA_CAPTURE_FAILED, CAMERA_UNAVAILABLE, currentAttachPanel, handPanelOrigin, hasAttachPanelHost, openCameraPanel, type PanelOrigin } from "./attachPanelStore";
 import { NORMAL_LENS } from "../cameraLens";
-import { claimPhotoLanding, landingPhotoKey, photoTileShown, reportPhotoLanding } from "./photoLanding";
+import { claimPhotoLanding, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding } from "./photoLanding";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
@@ -213,10 +213,30 @@ describe("AttachPanelHost with the camera", () => {
 		photoTileShown("photo-1");
 		await act(async () => { reportPhotoLanding("photo-1", { x: 24, y: 760, width: 80, height: 80, corner: 16 }); });
 		await settled();
-		// Landed: the tile shows and the panel is gone, without a detour into the plus.
+		// Landed: the tile shows again, and the photo stays over it until the tray has drawn it.
 		expect(landingPhotoKey()).toBeNull();
+		expect(shown()).toBe(true);
+		await act(async () => { photoTileRevealed("photo-1"); });
+		await settled();
+		// Then the panel is gone, without a detour into the plus.
 		expect(shown()).toBe(false);
 		expect(measureButton).not.toHaveBeenCalled();
+	});
+
+	it("flies the photo only once it is drawn, so a blank never flies", async () => {
+		mountHost();
+		handPanelOrigin(cardOrigin(vi.fn(async () => PLUS)));
+		await openPanel();
+		await act(async () => { byTestId("camera-panel-shutter").props.onPress(); });
+		act(() => { claimPhotoLanding("photo-1"); });
+		photoTileShown("photo-1");
+		await act(async () => { reportPhotoLanding("photo-1", { x: 24, y: 760, width: 80, height: 80, corner: 16 }); });
+		await settled();
+		// Still waiting on the photo: the tile stays hidden and the panel in place.
+		expect(landingPhotoKey()).toBe("photo-1");
+		stillDisplayed();
+		await settled();
+		expect(landingPhotoKey()).toBeNull();
 	});
 
 	it("goes into the plus instead when no tile turns up for the photo", async () => {

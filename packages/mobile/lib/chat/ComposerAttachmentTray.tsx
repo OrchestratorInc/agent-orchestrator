@@ -9,7 +9,7 @@ import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, iconSize, onImage, radius, space, touchTarget, type } from "../tokens";
-import { claimPhotoLanding, isExpectingPhoto, landingPhotoKey, photoTileShown, reportPhotoLanding, subscribePhotoLanding } from "./photoLanding";
+import { claimPhotoLanding, isExpectingPhoto, landingFollow, landingPhotoArrived, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding, subscribePhotoLanding } from "./photoLanding";
 
 /** One attachment waiting to be sent: a picture when there is one to show, else its name. */
 export type ComposerTrayItem = { key: string; name: string; previewUri?: string };
@@ -63,6 +63,40 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [landingKey]);
+	// The composer can still be settling around the new tile: while the photo
+	// flies, where the tile is is read each frame, for the photo to land where
+	// the tile ends up rather than where it first was.
+	useEffect(() => {
+		const follow = landingKey ? landingFollow() : null;
+		if (!landingKey || !follow) return;
+		let frame = 0;
+		const read = () => {
+			tiles.current.get(landingKey)?.measureInWindow((x, y, width, height) => {
+				const last = follow.value;
+				if (!(width > 0) || (last && last.x === x && last.y === y && last.width === width && last.height === height)) return;
+				follow.value = { x, y, width, height, corner: TILE_RADIUS };
+			});
+			frame = requestAnimationFrame(read);
+		};
+		frame = requestAnimationFrame(read);
+		return () => cancelAnimationFrame(frame);
+	}, [landingKey]);
+	// The tile's picture, a whole photo, can hold the screen up while it is
+	// first drawn: the tile landed on draws it once the photo is still on it.
+	const arrived = useSyncExternalStore(subscribePhotoLanding, landingPhotoArrived, landingPhotoArrived);
+	// Once the landing ends and the tile is drawn again, the photo over it can go.
+	const landed = useRef<string | null>(null);
+	useEffect(() => {
+		if (landingKey) {
+			landed.current = landingKey;
+			return;
+		}
+		const key = landed.current;
+		if (!key) return;
+		landed.current = null;
+		const frame = requestAnimationFrame(() => photoTileRevealed(key));
+		return () => cancelAnimationFrame(frame);
+	}, [landingKey]);
 	if (!items.length) return null;
 	return <>
 		{/* iOS form sheets (react-native-screens) look for a ScrollView among a
@@ -85,11 +119,12 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 						</Pressable>
 					);
 					const preview = item.previewUri;
+					const landing = item.key === landingKey;
 					return preview ? (
 						<View
 							key={item.key}
 							ref={(view) => { if (view) tiles.current.set(item.key, view); else tiles.current.delete(item.key); }}
-							style={[styles.thumb, item.key === landingKey && styles.landing]}
+							style={[styles.thumb, landing && styles.landing]}
 						>
 							<Pressable
 								accessibilityRole="imagebutton"
@@ -98,7 +133,7 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 								onPress={() => setViewingKey(item.key)}
 								style={({ pressed }) => [styles.thumbOpen, pressed && openFeedback.pressed]}
 							>
-								<Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} onDisplay={() => photoTileShown(item.key)} style={styles.thumbImage} />
+								{landing && !arrived ? <View style={styles.thumbImage} /> : <Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} onDisplay={() => photoTileShown(item.key)} style={styles.thumbImage} />}
 							</Pressable>
 							{remove}
 						</View>

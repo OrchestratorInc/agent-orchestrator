@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: () => "#000000" }),
 	tap: vi.fn(),
+	tileAt: { x: 24, y: 760 },
 }));
 
 vi.mock("../ThemeProvider", () => ({
@@ -21,7 +22,7 @@ vi.mock("react-native", async () => {
 		React.createElement(name, props, children);
 	// Laid out where a tray tile sits over the composer.
 	const View = React.forwardRef(({ children, ...props }: { children?: React.ReactNode }, ref) => {
-		React.useImperativeHandle(ref, () => ({ measureInWindow: (done: (...rect: number[]) => void) => done(24, 760, 80, 80) }));
+		React.useImperativeHandle(ref, () => ({ measureInWindow: (done: (...rect: number[]) => void) => done(fixtures.tileAt.x, fixtures.tileAt.y, 80, 80) }));
 		return React.createElement("View", props, children);
 	});
 	return {
@@ -38,7 +39,7 @@ vi.mock("react-native", async () => {
 
 import { ComposerAttachmentTray, removeSlop } from "./ComposerAttachmentTray";
 import { iconSize, radius, touchTarget } from "../tokens";
-import { endPhotoLanding, expectPhotoLanding, landingPhotoKey } from "./photoLanding";
+import { arrivePhotoLanding, endPhotoLanding, expectPhotoLanding, landingPhotoKey, landingTileRevealed } from "./photoLanding";
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -135,10 +136,31 @@ describe("ComposerAttachmentTray", () => {
 	});
 
 	describe("a photo the camera is carrying here", () => {
+		const frames = new Map<number, () => void>();
+		const nextFrame = () => act(() => {
+			const due = [...frames.values()];
+			frames.clear();
+			due.forEach((frame) => frame());
+		});
 		const hidden = () => renderer!.root.findAll((node) => String(node.type) === "View" && [node.props.style].flat().some((style) => style?.opacity === 0));
 		beforeEach(() => {
-			vi.stubGlobal("requestAnimationFrame", (frame: () => void) => { frame(); return 1; });
-			vi.stubGlobal("cancelAnimationFrame", () => {});
+			fixtures.tileAt = { x: 24, y: 760 };
+			// Frames run at once; one asked for inside a frame (the tile followed
+			// frame after frame) waits for the test to run it.
+			let inFrame = false;
+			let id = 0;
+			frames.clear();
+			vi.stubGlobal("requestAnimationFrame", (frame: () => void) => {
+				id += 1;
+				if (inFrame) {
+					frames.set(id, frame);
+					return id;
+				}
+				inFrame = true;
+				try { frame(); } finally { inFrame = false; }
+				return id;
+			});
+			vi.stubGlobal("cancelAnimationFrame", (frame: number) => { frames.delete(frame); });
 		});
 		afterEach(() => endPhotoLanding());
 
@@ -151,6 +173,47 @@ describe("ComposerAttachmentTray", () => {
 			expect(hidden()).toHaveLength(1);
 			await act(async () => endPhotoLanding());
 			expect(hidden()).toHaveLength(0);
+		});
+
+		it("follows the tile while the composer settles, for the photo to land where it ends up", async () => {
+			await act(async () => { renderer = create(<ComposerAttachmentTray items={[notes]} onRemove={vi.fn()} />); });
+			const follow = { value: null as object | null };
+			const arriving = expectPhotoLanding(1000, follow as never);
+			await act(async () => { renderer!.update(<ComposerAttachmentTray items={[notes, photo]} onRemove={vi.fn()} />); });
+			await arriving;
+			nextFrame();
+			expect(follow.value).toEqual({ x: 24, y: 760, width: 80, height: 80, corner: radius.lg });
+			fixtures.tileAt = { x: 24, y: 716 };
+			nextFrame();
+			expect(follow.value).toMatchObject({ y: 716 });
+			await act(async () => endPhotoLanding());
+			fixtures.tileAt = { x: 24, y: 700 };
+			nextFrame();
+			expect(follow.value).toMatchObject({ y: 716 });
+		});
+
+		it("draws the landing tile's picture only once the photo is on it", async () => {
+			await act(async () => { renderer = create(<ComposerAttachmentTray items={[notes]} onRemove={vi.fn()} />); });
+			const arriving = expectPhotoLanding(1000);
+			await act(async () => { renderer!.update(<ComposerAttachmentTray items={[notes, photo]} onRemove={vi.fn()} />); });
+			await arriving;
+			const pictures = () => renderer!.root.findAll((node) => String(node.type) === "Image");
+			expect(pictures()).toHaveLength(0);
+			await act(async () => arrivePhotoLanding());
+			expect(pictures()).toHaveLength(1);
+		});
+
+		it("says once the landed tile is drawn again, for the photo over it to go", async () => {
+			await act(async () => { renderer = create(<ComposerAttachmentTray items={[notes]} onRemove={vi.fn()} />); });
+			const arriving = expectPhotoLanding(1000);
+			await act(async () => { renderer!.update(<ComposerAttachmentTray items={[notes, photo]} onRemove={vi.fn()} />); });
+			await arriving;
+			let revealed = false;
+			void landingTileRevealed("photo", 60_000).then(() => { revealed = true; });
+			await act(async () => {});
+			expect(revealed).toBe(false);
+			await act(async () => endPhotoLanding());
+			expect(revealed).toBe(true);
 		});
 
 		it("leaves photos it already had, files and photos added with no camera waiting alone", async () => {

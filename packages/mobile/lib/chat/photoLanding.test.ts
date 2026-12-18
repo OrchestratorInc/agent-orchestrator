@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claimPhotoLanding, endPhotoLanding, expectPhotoLanding, isExpectingPhoto, landingPhotoKey, landingTileShown, photoTileShown, reportPhotoLanding, subscribePhotoLanding } from "./photoLanding";
+import { claimPhotoLanding, endPhotoLanding, expectPhotoLanding, isExpectingPhoto, landingFollow, landingPhotoKey, landingTileRevealed, landingTileShown, photoTileRevealed, photoTileShown, reportPhotoLanding, subscribePhotoLanding } from "./photoLanding";
 
 const spot = { x: 24, y: 760, width: 80, height: 80, corner: 16 };
 
@@ -68,5 +68,33 @@ describe("photo landing", () => {
 		const waiting = landingTileShown(250);
 		vi.advanceTimersByTime(250);
 		await expect(waiting).resolves.toBeUndefined();
+	});
+
+	it("hands the tray where to write the tile's place, only once it has claimed the tile", () => {
+		const follow = { value: null };
+		void expectPhotoLanding(1000, follow as never);
+		expect(landingFollow()).toBeNull();
+		claimPhotoLanding("a");
+		expect(landingFollow()).toBe(follow);
+		endPhotoLanding();
+		expect(landingFollow()).toBeNull();
+	});
+
+	it("waits for a landed tile to be drawn again, or the time given at most", async () => {
+		const revealed = vi.fn();
+		void landingTileRevealed("a", 1000).then(revealed);
+		photoTileRevealed("b");
+		await Promise.resolve();
+		expect(revealed).not.toHaveBeenCalled();
+		photoTileRevealed("a");
+		await Promise.resolve();
+		expect(revealed).toHaveBeenCalledOnce();
+		vi.useFakeTimers();
+		const late = vi.fn();
+		void landingTileRevealed("c", 200).then(late);
+		await vi.advanceTimersByTimeAsync(199);
+		expect(late).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(late).toHaveBeenCalledOnce();
 	});
 });
