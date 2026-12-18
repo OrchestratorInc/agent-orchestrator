@@ -4655,6 +4655,14 @@ button.chat-question-option[data-checked]:not(:disabled):hover {
 	border-radius: 16px;
 }
 
+/* In a bubble chat both sides share one spacing, measured from the bubble's
+   edge to the text's ink: about 12px at the sides, 11.5px above the tallest
+   letters and 9px below the lowest. A table bubble keeps its own padding. */
+html [data-bubble-turn] .chat-reply-bubble.chat-bubble:not([data-bubble-part="table"]),
+html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message {
+	padding: 5.5px 11px 5px;
+}
+
 [data-bubble-turn] .cursor-chat-human-message,
 [data-orchestrator-v2-intro] .cursor-chat-human-message {
 	border-radius: 16px;
