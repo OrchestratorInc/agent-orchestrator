@@ -1163,7 +1163,7 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	}
 	if agentID == "agy" {
 		if home := agyConfiguredGeminiHome(env); home != "" {
-			return "gemini_dir=" + home
+			return "gemini_dir=" + filepath.Clean(home)
 		}
 		return ""
 	}

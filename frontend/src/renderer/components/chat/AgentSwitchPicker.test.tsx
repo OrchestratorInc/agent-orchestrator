@@ -448,6 +448,27 @@ describe("AgentModelPicker", () => {
 		expect(order).toEqual(["Gemini 4 Neon", "Gemini 4 Carbon", "Anthropic", "Claude Opus 5.5"]);
 	});
 
+	it("omits the group heading when browsing a single-maker list with no lead model", async () => {
+		const user = userEvent.setup();
+		open(undefined, false, "agy", {
+			models: [
+				{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
+				{ id: "gemini-helium", label: "Gemini Helium" },
+			],
+			modelId: undefined,
+			modelLabel: "AGY",
+			efforts: [{ value: "high", label: "High" }],
+			effort: "high",
+		});
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const menu = screen.getAllByRole("menu")[0];
+		expect(within(menu).queryByText("Google")).not.toBeInTheDocument();
+		expect(within(menu).getAllByRole("menuitemradio").map((row) => row.textContent?.trim())).toEqual([
+			"Gemini 4 Hydrogen",
+			"Gemini Helium",
+		]);
+	});
+
 	it("holds another agent as pending when its logo is picked, keeping the menu open", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open();
