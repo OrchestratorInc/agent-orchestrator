@@ -65,9 +65,10 @@ characters.
   With it, only resolving that request counts: the pending approval or
   question named by its `requestId` from `pending_list`, answered in its chat
   or by your own `pending_respond`. Your own answer closes it too, so a
-  satisfied follow-up does not always mean the user answered. A
-  `question_answered` follow-up about anything else, such as a notification
-  (`ntf_…`), never closes by itself: it fires when due unless you cancel it.
+  satisfied follow-up does not always mean the user answered. Nothing answers
+  a `question_answered` follow-up about anything else, such as a notification
+  (`ntf_…`): a nudge fires when due unless you cancel it, and a watch never
+  fires, so don't set one.
   A chat message never answers a particular question, so several nudges about
   different questions stay open when the user writes about something else.
   If the user answers one in chat instead, cancel its follow-up yourself; one
