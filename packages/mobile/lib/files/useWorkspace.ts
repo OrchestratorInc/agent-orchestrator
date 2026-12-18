@@ -77,7 +77,7 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 			missing.current = notFound(cause) ? missing.current + 1 : 0;
 			setError(userFacingError(cause, "Couldn't load this session's files."));
 		} finally {
-			if (current.current.backend === backend && current.current.sessionId === sessionId) setLoading(false);
+			if (ticket === applied.current && current.current.backend === backend && current.current.sessionId === sessionId) setLoading(false);
 		}
 	}, [backend, enabled, sessionId]);
 
