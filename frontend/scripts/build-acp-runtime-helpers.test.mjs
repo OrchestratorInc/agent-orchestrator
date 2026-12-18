@@ -19,6 +19,7 @@ import {
 	npmInvocation,
 	patchClaudeHibernationCheck,
 	patchClaudeHistoryReplay,
+	patchClaudePlaceholderTurn,
 	patchClaudePermissionFallback,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
@@ -771,6 +772,82 @@ async function replay(current, detached) {
 		for (const changed of [source.replace("await readHistoryAcrossCompactions", "await readHistory"), source.replace("isTaskNotificationRecord", "isTaskNotice"), source + source]) {
 			writeFileSync(path, changed);
 			expect(() => patchClaudeHistoryReplay(path)).toThrow("history replay patch");
+			expect(readFileSync(path, "utf8")).toBe(changed);
+		}
+	});
+});
+
+describe("patchClaudePlaceholderTurn", () => {
+	const source = `async function handle(message, session, asyncTasks, params) {
+                this.startAutonomousCycle(params.sessionId, session, message);
+                if (message.type === "result") {
+                        const isAutonomousResult = true;
+                        const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();
+                        if (endsOwnCycle && asyncTasks.autonomousTurnOpen && (message.num_turns > 0 || message.is_error)) {
+                            await asyncTasks.autonomousTurnEnded("completed");
+                        }
+                        session.owedTrailingIdles++;
+                }
+                if (message.type === "system") {
+                                if (message.state === "idle") {
+                                    if (session.owedTrailingIdles === 0 && asyncTasks.autonomousTurnOpen) await asyncTasks.autonomousTurnEnded("completed");
+                                    session.owedTrailingIdles = Math.max(0, session.owedTrailingIdles - 1);
+                                }
+                }
+}`;
+	const placeholder = { type: "result", num_turns: 0, is_error: false };
+	const reply = { type: "result", num_turns: 1, is_error: false };
+	const idle = { type: "system", state: "idle" };
+	const output = { type: "assistant" };
+
+	function chat(text) {
+		const handle = new Function("noTurnOwnsCycle", `${text}\nreturn handle;`)(() => false);
+		const ended = [];
+		const asyncTasks = {
+			autonomousTurn: undefined,
+			get autonomousTurnOpen() { return this.autonomousTurn !== undefined; },
+			async autonomousTurnEnded(state) { ended.push([this.autonomousTurn, state]); this.autonomousTurn = undefined; },
+		};
+		const session = { owedTrailingIdles: 0 };
+		const agent = { startAutonomousCycle() {} };
+		return { asyncTasks, ended, send: async (...messages) => {
+			for (const message of messages) await handle.call(agent, message, session, asyncTasks, { sessionId: "s" });
+		} };
+	}
+
+	function patched() {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, source);
+		patchClaudePlaceholderTurn(path);
+		return readFileSync(path, "utf8");
+	}
+
+	it("ends a turn that Claude Code closes without a reply once it goes idle", async () => {
+		const before = chat(source);
+		before.asyncTasks.autonomousTurn = "notice";
+		await before.send(placeholder, idle);
+		expect(before.ended).toEqual([]);
+
+		const after = chat(patched());
+		after.asyncTasks.autonomousTurn = "notice";
+		await after.send(placeholder, idle);
+		expect(after.ended).toEqual([["notice", "completed"]]);
+	});
+
+	it("keeps the turn open for the reply that follows a placeholder", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, output, idle);
+		expect(ended).toEqual([]);
+		await send(reply);
+		expect(ended).toEqual([["notice", "completed"]]);
+	});
+
+	it("fails packaging when the upstream turn handling changes", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		for (const changed of [source.replace("const endsOwnCycle", "const ownCycle"), source.replace('message.state === "idle"', 'message.state === "stopped"'), source + source]) {
+			writeFileSync(path, changed);
+			expect(() => patchClaudePlaceholderTurn(path)).toThrow("placeholder turn patch");
 			expect(readFileSync(path, "utf8")).toBe(changed);
 		}
 	});

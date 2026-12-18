@@ -48,6 +48,24 @@ export function patchClaudeHistoryReplay(adapterPath) {
 	writeFileSync(adapterPath, `${[aoStartsTurn, aoFromLatestPrompt].map(String).join("\n")}\n${limited}`);
 }
 
+export function patchClaudePlaceholderTurn(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const result = "const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();";
+	const idle = 'if (message.state === "idle") {';
+	const output = "this.startAutonomousCycle(params.sessionId, session, message);";
+	if ([result, idle, output].some(marker => source.split(marker).length !== 2)) {
+		throw new Error("claude-agent-acp no longer matches Orchestrator's placeholder turn patch");
+	}
+	writeFileSync(adapterPath, source
+		.replace(result, `${result}
+                        session.aoPlaceholderTurn = endsOwnCycle && !(message.num_turns > 0 || message.is_error) ? asyncTasks.autonomousTurn : undefined;`)
+		.replace(idle, `${idle}
+                                    if (session.aoPlaceholderTurn && session.aoPlaceholderTurn === asyncTasks.autonomousTurn) await asyncTasks.autonomousTurnEnded("completed");
+                                    session.aoPlaceholderTurn = undefined;`)
+		.replace(output, `if (message.type === "assistant" || message.type === "stream_event") session.aoPlaceholderTurn = undefined;
+                ${output}`));
+}
+
 export function createWorkDirectory(outputRoot) {
 	// Windows runners commonly keep the checkout on D: and the OS temp directory
 	// on C:. Keep extraction beside its destination so the final rename remains
