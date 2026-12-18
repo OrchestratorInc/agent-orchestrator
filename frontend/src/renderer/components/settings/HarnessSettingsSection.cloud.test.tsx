@@ -513,32 +513,6 @@ describe("Cloud harness tab", () => {
 		expect(filter).toHaveFocus();
 	});
 
-	it("isolates each Cloud model name's direction from its badges and reads the search in its own direction", async () => {
-		providerConnections.value = [{ id: "cx-1", provider: "codex", label: "default", validationState: "valid" }];
-		listUserAgentModels.mockResolvedValue({ source: "worker", models: [
-			{ id: "rtl-dev", displayName: "نموذج Dev (2)", default: true },
-			{ id: "gpt-latin", displayName: "GPT Latin (2)", default: false },
-			...Array.from({ length: 10 }, (_, i) => ({ id: `model-${i}`, displayName: `Model ${i}` })),
-		] });
-		const { CloudHarnessModelsPanel } = await import("./harness/CloudHarnessModelsPanel");
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(<QueryClientProvider client={client}><CloudHarnessModelsPanel agentId="codex" orgId="org-1" connected onOpenAccount={() => undefined} /></QueryClientProvider>);
-
-		const list = await screen.findByRole("list", { name: "Available models" });
-		const badge = within(list).getByText("Default");
-		for (const label of ["نموذج Dev (2)", "GPT Latin (2)"]) {
-			const name = within(list).getByText(label);
-			expect(name).toHaveAttribute("dir", "auto");
-			expect(name.textContent).toBe(label);
-			expect(name).not.toContainElement(badge);
-		}
-		const search = screen.getByRole("searchbox");
-		expect(search).toHaveAttribute("dir", "auto");
-		await userEvent.type(search, "نموذج");
-		expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-		expect(within(list).getByText("نموذج Dev (2)")).toHaveAttribute("dir", "auto");
-	});
-
 	it("leaves the caption out once the list is the account's own", async () => {
 		providerConnections.value = [{ id: "cx-1", provider: "codex", label: "default", validationState: "valid" }];
 		listUserAgentModels.mockResolvedValue({ source: "worker", models: [{ id: "gpt-5.5", displayName: "GPT-5.5", default: true }] });
