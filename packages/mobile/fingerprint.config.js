@@ -27,7 +27,9 @@
 // hashes every file the config loads, so EAS and the publishing machine disagreed.
 //
 // The react-native-worklets patch changes only JS, so builds with and without it can
-// share a runtime. The check below the comments fails if it ever touches anything else.
+// share a runtime. It is left out only while that holds: a patch that touches native
+// code is hashed again and moves the runtime. Never throw here: Expo swallows a config
+// error and drops every rule in this file.
 //
 // The rule behind all of these: never let a fingerprint input differ between machines
 // or between the build state and the publish state.
@@ -43,9 +45,14 @@ const fs = require("fs");
 const path = require("path");
 
 const jsOnlyPatch = "patches/react-native-worklets+0.13.0.patch";
-const patched = [...fs.readFileSync(path.join(__dirname, jsOnlyPatch), "utf8").matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
-if (!patched.length || patched.some((file) => !/\.(ts|tsx|js)$/.test(file))) {
-	throw new Error(`${jsOnlyPatch} must change only JS files to stay out of the fingerprint: ${patched.join(", ")}`);
+
+function changesOnlyJs(file) {
+	try {
+		const changed = [...fs.readFileSync(path.join(__dirname, file), "utf8").matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
+		return changed.length > 0 && changed.every((name) => /\.(ts|tsx|js)$/.test(name));
+	} catch {
+		return false;
+	}
 }
 
 /** @type {import('@expo/fingerprint').Config} */
@@ -56,7 +63,7 @@ module.exports = {
 		"eas.json",
 		".gitignore",
 		"scripts/check-production-telemetry.cjs",
-		jsOnlyPatch,
+		...(changesOnlyJs(jsOnlyPatch) ? [jsOnlyPatch] : []),
 	],
 	sourceSkips: ["PackageJsonScriptsAll"],
 };
