@@ -47,8 +47,8 @@ Use **`ao browser batch`** or single commands instead when driving **Chrome mode
 `ao browser fill-secret`), or terminal shell workflows.
 
 ```js
-// 1. Open a page and print a snapshot (includes <select> <option> labels & values):
-await page.goto('https://app.example.com/dashboard');
+// 1. Open and read a page in Call 1 (openTab automatically closes a lone blank tab; snapshot includes <select> <option> labels & values):
+page = await openTab('https://app.example.com/dashboard');
 const s = await snapshot(page);
 console.log(s);
 
@@ -62,33 +62,42 @@ console.log(s2);
 
 Follow this workflow discipline inside `browser_run`:
 
-1. **Reading escalation:** Start with `snapshot(page)` (returning
+1. **Reading escalation:** When the target URL is known and no task page is open
+   yet, open and read it in Call 1 (`page = await openTab(url); console.log(await snapshot(page));`)
+   instead of snapping `about:blank` first — never open a page and answer
+   without reading it. Start with `snapshot(page)` (returning
    `{ tree, diff, refs }`, plus `scroll`, `truncated`, and
-   `modalScoped`/`modalLabel`) as the primary reading call — never open a page
-   and answer without reading it. `snapshot(page)` already starts with the
-   `- title: "..." [url=...]` page header and `# scroll:` position, and includes
-   `<select>` `<option>` labels/values, current input/textbox values, real
-   `<label>` accessible names, `[hint="..."]` cues on nameless/duplicate
-   controls, `[active]`, `[error="..."]` on invalid fields, `<canvas>`
-   dimensions, and refs. When a visible modal dialog is open, `snapshot(page)`
-   automatically scopes to it (`# modal: ...`, including open portaled popups)
-   and prunes `inert` background subtrees; pass `{ selector: "body" }` to
-   inspect behind it. Prefer `snapshot(page)` over
-   `page.evaluate(() => document.body.innerText)`, raw `.innerText.slice(...)`,
-   or `$$eval`/`evaluateAll` for input values and radio/checkbox labels (native
-   inputs often have empty `innerText` and `aria-label` — `snapshot()` computes
-   both). Scope noisy or truncated pages with
-   `{ selector: 'main, [role="main"]' }` (prefer this over bare `"main"`, since
-   many SPAs use `<div role="main">`), `snapshot(page, { interactive: true })`
-   (which preserves dialogs, headings, landmarks, canvas, and contextual text),
-   `{ viewport: true | "auto" | { margin } }`, or `{ ref }`. On long or
-   scrollable pages, pair `await page.scroll("down", { pages: 1 })` (or
-   `locator.scroll(...)`; directions `"down" | "up" | "left" | "right" | "top" |
-   "bottom"`, `{ pages?, amount? }`) with `snapshot(page, { viewport: true })`
+   `modalScoped`/`modalLabel`) or `snapshot(page, { interactive: true })` (for
+   controls; preserves dialogs, headings, landmarks, canvas, and contextual
+   text) on unknown pages — never pass `{ selector: 'main, [role="main"]' }` or
+   guessed selectors before confirming they exist in a snapshot (missing
+   selectors throw `ELEMENT_NOT_FOUND`), and avoid `{ viewport: true }` on
+   initial form/filter pages where controls sit below the fold. `snapshot(page)`
+   already starts with the `- title: "..." [url=...]` page header and
+   `# scroll:` position, and includes `<select>` `<option>` labels/values,
+   current input/textbox values, real `<label>` accessible names,
+   `[hint="..."]` cues on nameless/duplicate controls, `[active]`,
+   `[error="..."]` on invalid fields, `<canvas>` dimensions, and refs. Link
+   `[url=/...]` strips same-origin hosts — resolve relative paths with
+   `new URL(path, page.url()).href` before calling `openTab()` or `page.goto()`.
+   When a visible modal dialog is open, `snapshot(page)` automatically scopes to
+   it (`# modal: ...`, including open portaled popups) and prunes `inert`
+   background subtrees; pass `{ selector: "body" }` to inspect behind it. Prefer
+   `snapshot(page)` over `page.evaluate(() => document.body.innerText)`, raw
+   `.innerText.slice(...)`, or `$$eval`/`evaluateAll` for input values and
+   radio/checkbox labels (native inputs often have empty `innerText` and
+   `aria-label` — `snapshot()` computes both). On long or truncated pages
+   (`s.truncated`), narrow with a confirmed `{ selector }` or `{ ref }`, extract
+   just the needed visible fields with scoped locators or `evaluateAll`, or pair
+   `await page.scroll("down", { pages: 1 })` (or `locator.scroll(...)`;
+   directions `"down" | "up" | "left" | "right" | "top" | "bottom"`,
+   `{ pages?, amount? }`) with `{ viewport: true | "auto" | { margin } }`
    instead of manual `window.scrollBy` in `page.evaluate`. Only escalate to
    `display(await annotatedScreenshot(page))` (viewport- and occlusion-filtered
    across frames) or `display(await page.screenshot())` when visual layout
-   matters, and use `display()` sparingly because images stay in context. Prefer
+   matters, and use `display()` sparingly because images stay in context (up to
+   4 images per call; call `await selectTab(tab)` before capturing a background
+   tab, and prefer `locator.screenshot()` for compact element crops). Prefer
    accessible DOM controls and buttons over repeated canvas zooming; narrow
    visible Browser panels (`<960px`) automatically desktop-fit agent-opened tabs
    (`~1280px`), and `await page.setViewportSize({ width: 1280, height: 900 })`
@@ -142,16 +151,19 @@ Follow this workflow discipline inside `browser_run`:
    calls; `s.tree` always holds the full tree (or pass `{ full: true }`), so do
    **not** pass `{ full: true }` or log `s.tree` by default on repeated reads.
    NEVER truncate or filter snapshots with `.split()`, `.slice()`, or
-   `.substring()`, and never print both `s.tree` and `s.diff`.
+   `.substring()` (doing so hides modals and verification checks and triggers an
+   engine warning), and never print both `s.tree` and `s.diff`.
    **Settling is built in.** After navigation or an action, take a fresh scoped
    snapshot to see the actual state; no routine `waitFor()`,
    `waitForFunction()` or fixed `sleep()`. An error or explicit no-results
    message is an outcome: handle or report it now, do not wait it out. An empty
    extraction alone is not evidence of no results. Only if the page you just
-   read shows it is still loading, wait once, briefly and read-only, for any
-   outcome (results, error or empty), e.g.
-   `page.waitForFunction(predicate, arg, { timeout: 5000 })`. Then re-read, also
-   after a timeout: never hide it with `catch(() => {})` or assume success.
+   read shows it is still loading or an automatic `"Verifying your browser"` /
+   `"Just a moment..."` check (not an interactive CAPTCHA), wait once, briefly
+   and read-only, for any outcome (results, error or empty), e.g.
+   `page.waitForFunction(predicate, arg, { timeout: 5000 })` or
+   `locator.waitFor()`. Then re-read, also after a timeout: never hide it with
+   `catch(() => {})` or assume success.
 5. **Verification & safety:** Treat any action as unconfirmed until a fresh
    snapshot proves the expected state. For cookies and auth state seeding, use
    `page.cookies()` / `page.setCookies()` / `page.addCookies()` /
