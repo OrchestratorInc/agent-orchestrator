@@ -160,7 +160,7 @@ test("Resume goes to the agent picked in the composer, not the one that hit the 
 	await expect.poll(() => picks.map((pick) => pick.targetHarness)).toEqual(["claude-code"]);
 	expect(requests).toEqual([]);
 	await capture(page, "before-resume");
-	await page.getByRole("button", { name: "Resume", exact: true }).click();
+	await page.getByRole("button", { name: "Resume on Claude Code", exact: true }).click();
 	await expect.poll(() => requests.length).toBe(1);
 	expect(requests[0]).toMatchObject({
 		targetHarness: "claude-code",

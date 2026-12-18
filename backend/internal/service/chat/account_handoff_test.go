@@ -1366,8 +1366,9 @@ func TestAgentFallbackDoesNotSwitchBackToAnAgentItJustLeftForItsLimit(t *testing
 
 	// Claude Code refuses the handed-over request for its own limit. Codex is
 	// on the list too, but the chat just left it for its limit.
+	refusal := "You've hit your usage limit. Please try again later."
 	fh.target.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1001",
-		TurnState: domain.TurnStateFailed, Err: errors.New("You've hit your usage limit. Please try again later."),
+		TurnState: domain.TurnStateFailed, Err: errors.New(refusal),
 		UsageLimitResetsAt: fh.now().Add(time.Hour)})
 	fh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		last := s.Turns[len(s.Turns)-1]
