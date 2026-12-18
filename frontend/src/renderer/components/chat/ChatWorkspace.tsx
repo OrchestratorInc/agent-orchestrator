@@ -3070,6 +3070,7 @@ function ChatWorkspaceContent({
 										commandErrorDetail={queueDraftError != null || (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) ? undefined : commandErrorDetail}
 										settings={composerSettingsSlot}
 										addMenuItems={composerAddMenuItems}
+										addMenuWithoutFiles={Boolean(composerAddMenuExtras)}
 										artifactPicker
 										artifactProjectId={session?.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID ? session.workspaceId : undefined}
 										busy={busy}
