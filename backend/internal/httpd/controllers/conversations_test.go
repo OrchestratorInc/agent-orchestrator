@@ -852,8 +852,8 @@ func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
 	}
 }
 
-// detailLimit cuts the long texts of finished tool calls and flags them, while
-// running rows, approvals and other kinds stay whole for live rendering.
+// detailLimit cuts the long texts of finished commands and flags them, while
+// running rows and other kinds, MCP tool calls included, stay whole.
 func TestSnapshotDetailLimitTrimsSettledToolCalls(t *testing.T) {
 	script := "python3 - <<'EOF'\n" + strings.Repeat("é", 200) + "\nEOF"
 	detail, err := json.Marshal(map[string]any{
@@ -874,6 +874,7 @@ func TestSnapshotDetailLimitTrimsSettledToolCalls(t *testing.T) {
 			{ID: "live", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusRunning, Summary: script, Detail: detail, CreatedAt: now},
 			{ID: "short", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: "ls", Detail: []byte(`{"command":"ls","rawCommand":"ls"}`), CreatedAt: now},
 			{ID: "thought", Kind: domain.ActivityKindReasoning, Status: domain.ActivityStatusCompleted, Summary: script, StreamedText: script, CreatedAt: now},
+			{ID: "report", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusCompleted, Summary: script, Detail: detail, CreatedAt: now},
 		},
 	}, "?detailLimit=64")
 	activities := body["activities"].([]any)
@@ -886,7 +887,7 @@ func TestSnapshotDetailLimitTrimsSettledToolCalls(t *testing.T) {
 		len(summary) > 64 || doneDetail["rawCommand"] != nil || description != "Rewrite the test" || doneDetail["output"] != strings.Repeat("o", 64) {
 		t.Fatalf("settled row = %#v", done)
 	}
-	for _, index := range []int{1, 2, 3} {
+	for _, index := range []int{1, 2, 3, 4} {
 		row := activities[index].(map[string]any)
 		if row["detailTruncated"] != nil {
 			t.Errorf("%s was cut: %#v", row["id"], row)

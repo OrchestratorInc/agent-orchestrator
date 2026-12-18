@@ -1129,10 +1129,11 @@ func capActivityOutput(detail map[string]any, limit int) {
 	detail["outputBytes"] = len(output)
 }
 
-// trimSettledToolActivity cuts each long text of a finished command or MCP tool
-// call to its head. Running rows and approvals stay whole: they still change.
+// trimSettledToolActivity cuts each long text of a finished command to its head.
+// Running rows still change, and MCP tool rows stay whole because their collapsed
+// row reads its state from the structured result.
 func trimSettledToolActivity(activity *ConversationActivityResponse, limit int) {
-	if activity.ActivityKind != string(domain.ActivityKindCommand) && activity.ActivityKind != string(domain.ActivityKindMCPTool) {
+	if activity.ActivityKind != string(domain.ActivityKindCommand) {
 		return
 	}
 	if activity.Status == string(domain.ActivityStatusRunning) || activity.Status == string(domain.ActivityStatusPending) {

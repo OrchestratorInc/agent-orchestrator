@@ -3288,13 +3288,16 @@ function summaryCommand(activity: ConversationActivity): string | undefined {
 }
 
 /**
- * A row as its opened body shows it. A page cuts the long texts of a finished tool
- * call to their head (detailTruncated); only a row someone opens reads the rest.
+ * A row as its opened body shows it. A page cuts the long texts of a finished
+ * command to their head (detailTruncated); only a row someone opens reads the rest.
+ * A failed read keeps the cut row and says so, with a retry.
  */
-function useWholeActivity(row: ConversationActivity): ConversationActivity {
+function useWholeActivity(row: ConversationActivity): { activity: ConversationActivity; failed: boolean; retry: () => void } {
 	const hostId = useContext(ChatHostId);
 	const sessionId = useChatSessionId();
 	const [whole, setWhole] = useState<ConversationActivity>();
+	const [failedAttempt, setFailedAttempt] = useState<number>();
+	const [attempt, setAttempt] = useState(0);
 	const { id, sequence, revision } = row;
 	const wanted = Boolean(row.detailTruncated && sessionId);
 	useEffect(() => {
@@ -3302,23 +3305,46 @@ function useWholeActivity(row: ConversationActivity): ConversationActivity {
 		let current = true;
 		fetchActivity(sessionId, hostId, sequence, id, OUTPUT_LIMIT)
 			.then((read) => {
-				if (current && read && !read.detailTruncated) setWhole(read);
+				if (!current) return;
+				if (read && !read.detailTruncated) setWhole(read);
+				else setFailedAttempt(attempt);
 			})
-			.catch(() => undefined);
+			.catch(() => {
+				if (current) setFailedAttempt(attempt);
+			});
 		return () => {
 			current = false;
 		};
-	}, [wanted, sessionId, hostId, id, sequence, revision]);
-	return wanted && whole?.id === id && whole.revision === revision ? whole : row;
+	}, [wanted, sessionId, hostId, id, sequence, revision, attempt]);
+	const read = wanted && whole?.id === id && whole.revision === revision ? whole : undefined;
+	return { activity: read ?? row, failed: wanted && !read && failedAttempt === attempt, retry: () => setAttempt((count) => count + 1) };
 }
 
-/** What a step's row opens onto: the command and its output, a patch, or a file list. */
+/** What a step's row opens onto, read whole when the page cut it. */
 function GenericActivityBody({ activity: row, filesThreaded = false }: {
 	activity: ConversationActivity;
 	/** The row hangs an edit's several files on its thread, so the body is just their list. */
 	filesThreaded?: boolean;
 }) {
-	const activity = useWholeActivity(row);
+	const { activity, failed, retry } = useWholeActivity(row);
+	return (
+		<>
+			{failed ? (
+				<Pressable
+					type="button"
+					onClick={retry}
+					className="text-center self-start px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+				>
+					Couldn’t load the rest of this step. Try again
+				</Pressable>
+			) : null}
+			<GenericActivityContent activity={activity} filesThreaded={filesThreaded} />
+		</>
+	);
+}
+
+/** What a step's row opens onto: the command and its output, a patch, or a file list. */
+function GenericActivityContent({ activity, filesThreaded }: { activity: ConversationActivity; filesThreaded: boolean }) {
 	const detail = activity.detail;
 	const files = fileChangeFiles(activity);
 	const isFileChange = activity.activityKind === "file_change";
@@ -4350,8 +4376,7 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 }
 
 /** What a tool call opens onto: its error, arguments, result, content and progress. */
-function McpToolBody({ activity: row }: { activity: ConversationActivity }) {
-	const activity = useWholeActivity(row);
+function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
 	const read = toolFileRead(activity);
