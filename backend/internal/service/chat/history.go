@@ -671,36 +671,51 @@ type AttachmentFiles interface {
 
 // withoutRemovedImages drops the image blocks whose staged path the edit took out
 // of the prompt. Blocks carry no path, and a message edited in the queue can hold
-// a block with none, so each is matched to its file by its bytes. When a removed
-// file cannot be read, unlistedImages falls back to the order they are recorded in.
+// a block with none, so each is matched to its file by its bytes. Only blocks and
+// files left over when a removed file cannot be read are paired in the order they
+// are recorded in. With fewer blocks than files that pairing is unknown, so those
+// blocks go: the agent can still open the images the edit keeps from their paths.
 func (s *Service) withoutRemovedImages(ctx context.Context, id domain.SessionID, content []ports.ChatContent, original, edited string) []ports.ChatContent {
 	references := stagedImageReference.FindAllStringSubmatch(original, -1)
-	listed := make([]string, 0, len(references))
-	var removed []string
+	removed := make(map[string]bool, len(references))
 	for _, match := range references {
-		listed = append(listed, match[1])
 		if !namesAttachment(edited, match[1]) {
-			removed = append(removed, match[1])
+			removed[match[1]] = true
 		}
 	}
 	if len(removed) == 0 || !slices.ContainsFunc(content, isImageContent) {
 		return content
 	}
-	drop := make(map[int]bool, len(removed))
-	for _, path := range removed {
+	matched, drop := make(map[int]bool), make(map[int]bool)
+	var unread []string
+	removedUnread := false
+	for _, match := range references {
+		path := match[1]
 		data, err := s.readAttachment(ctx, id, path)
 		if err != nil {
-			drop = unlistedImages(content, listed, removed)
-			break
+			unread = append(unread, path)
+			removedUnread = removedUnread || removed[path]
+			continue
 		}
 		for index, item := range content {
-			if !isImageContent(item) || drop[index] {
+			if !isImageContent(item) || matched[index] {
 				continue
 			}
 			if block, err := base64.StdEncoding.DecodeString(strings.TrimSpace(item.Data)); err == nil && bytes.Equal(block, data) {
-				drop[index] = true
+				matched[index], drop[index] = true, removed[path]
 				break
 			}
+		}
+	}
+	if removedUnread {
+		var left []int
+		for index, item := range content {
+			if isImageContent(item) && !matched[index] {
+				left = append(left, index)
+			}
+		}
+		for order, index := range left {
+			drop[index] = len(left) < len(unread) || order < len(unread) && removed[unread[order]]
 		}
 	}
 	filtered := make([]ports.ChatContent, 0, len(content))
@@ -749,23 +764,6 @@ func (s *Service) readAttachment(ctx context.Context, id domain.SessionID, path 
 		return nil, nil
 	}
 	return io.ReadAll(file)
-}
-
-// unlistedImages pairs blocks with the paths the prompt listed, in order. With
-// fewer blocks than paths that pairing is unknown, so every block goes: the agent
-// can still open the images the edit keeps from the paths in the text.
-func unlistedImages(content []ports.ChatContent, listed, removed []string) map[int]bool {
-	var blocks []int
-	for index, item := range content {
-		if isImageContent(item) {
-			blocks = append(blocks, index)
-		}
-	}
-	drop := make(map[int]bool, len(blocks))
-	for order, index := range blocks {
-		drop[index] = len(blocks) < len(listed) || order < len(listed) && slices.Contains(removed, listed[order])
-	}
-	return drop
 }
 
 // sendEditedMessage always attaches the attempted replacement to its branch. A
