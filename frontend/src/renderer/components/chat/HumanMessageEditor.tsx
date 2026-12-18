@@ -102,7 +102,8 @@ export function HumanMessageEditor({
 	// The bubble's fold is keyed by the text it shows; reading the same key opens the
 	// editor folded or open as the bubble was.
 	const [foldKey] = useState(() => originalText ?? text);
-	const otherContent = contentBesideStagedImages(originalText ?? text, content);
+	// Without the original there is only a saved edit, whose content was matched when it began.
+	const otherContent = originalText === undefined ? content : contentBesideStagedImages(originalText, content);
 
 	useEffect(() => {
 		// React can preserve this editor while its Chat surface is hidden. If another

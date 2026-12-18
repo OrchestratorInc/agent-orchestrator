@@ -2196,6 +2196,7 @@ func TestEditMessageDropsTheImagesItsTextNoLongerLists(t *testing.T) {
 		{"out of order", stored, []ports.ChatContent{image("two"), image("one")}, prompt(second), []ports.ChatContent{image("two")}},
 		{"an image no path names", stored, []ports.ChatContent{image("other"), image("two")}, prompt(first), []ports.ChatContent{image("other")}},
 		{"a removed file never sent as an image", stored, []ports.ChatContent{image("other")}, prompt(), []ports.ChatContent{image("other")}},
+		{"a longer path in the text", stored, []ports.ChatContent{image("one"), image("two")}, "see " + second + ".bak\n\n" + strings.TrimPrefix(prompt(first), "look\n\n"), []ports.ChatContent{image("one")}},
 		{"text only", nil, []ports.ChatContent{image("one"), image("two")}, prompt(first, second) + "\n", []ports.ChatContent{image("one"), image("two")}},
 		{"one removed", nil, []ports.ChatContent{image("one"), resource, image("two")}, prompt(second), []ports.ChatContent{resource, image("two")}},
 		{"all removed", nil, []ports.ChatContent{image("one"), image("two"), resource}, prompt(), []ports.ChatContent{resource}},

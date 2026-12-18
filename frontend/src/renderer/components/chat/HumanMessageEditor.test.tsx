@@ -94,7 +94,8 @@ describe("HumanMessageEditor", () => {
 			<TooltipProvider>
 				<HumanMessageEditor
 					text={`rename the terminal\n\n${block([image, file])}`}
-					content={[{ type: "image", mimeType: "image/png" }]}
+					originalText={`rename the terminal\n\n${block([image, file])}`}
+					content={[{ type: "image", mimeType: "image/png" }, { type: "image", mimeType: "image/webp" }]}
 					sessionId="session-1"
 					apiBaseUrl="http://127.0.0.1:3002"
 					pending={false}
@@ -110,6 +111,8 @@ describe("HumanMessageEditor", () => {
 		expect(editor).toHaveValue("rename the terminal");
 		// The native image block is the same picture as the image chip.
 		expect(screen.queryByText("image/png")).not.toBeInTheDocument();
+		// One more than the files listed is a picture of its own, which is still sent.
+		expect(screen.getByText("image/webp")).toBeVisible();
 		const chips = screen.getByRole("list", { name: "Attached files" });
 		// As in the bubble, the attachments sit above the text.
 		expect(chips.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

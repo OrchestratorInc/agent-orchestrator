@@ -32,11 +32,14 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
 	return { body, attachments };
 }
 
-/** A native image block is the same picture as its staged image; listing both would show it twice. */
+/**
+ * A composer image is recorded as a staged path and, usually, a native block.
+ * Listing both would show it twice, so as many blocks are hidden as there are
+ * staged images; any more are pictures no path names and stay visible.
+ */
 export function contentBesideStagedImages(text: string, content: ConversationContentSummary[]): ConversationContentSummary[] {
-	return stagedAttachmentParts(text).attachments.some((path) => IMAGE_ATTACHMENT_PATH.test(path))
-		? content.filter((item) => item.type !== "image")
-		: content;
+	let staged = stagedAttachmentParts(text).attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
+	return content.filter((item) => item.type !== "image" || staged-- <= 0);
 }
 
 /**

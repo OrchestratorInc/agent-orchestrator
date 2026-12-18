@@ -679,7 +679,7 @@ func (s *Service) withoutRemovedImages(ctx context.Context, id domain.SessionID,
 	var removed []string
 	for _, match := range references {
 		listed = append(listed, match[1])
-		if !strings.Contains(edited, match[1]) {
+		if !namesAttachment(edited, match[1]) {
 			removed = append(removed, match[1])
 		}
 	}
@@ -711,6 +711,23 @@ func (s *Service) withoutRemovedImages(ctx context.Context, id domain.SessionID,
 	}
 	return filtered
 }
+
+// namesAttachment reports whether text names path itself, not a longer path that
+// contains it, by the editors' rule (INLINE_IMAGE_PATH in messageAttachments.ts).
+func namesAttachment(text, path string) bool {
+	for {
+		before, after, found := strings.Cut(text, path)
+		if !found {
+			return false
+		}
+		if !strings.HasSuffix(before, "/") && !attachmentNameContinues.MatchString(after) {
+			return true
+		}
+		text = after
+	}
+}
+
+var attachmentNameContinues = regexp.MustCompile(`^\.?[A-Za-z0-9_-]`)
 
 func isImageContent(item ports.ChatContent) bool { return item.Type == "image" }
 
