@@ -1,11 +1,13 @@
-import { QueryClient, type InfiniteData } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, type InfiniteData } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationItem, ConversationSnapshot, ConversationTurn } from "../types/conversation";
 
-const { getMock, baseUrlMock } = vi.hoisted(() => ({ getMock: vi.fn(), baseUrlMock: vi.fn() }));
-vi.mock("../lib/host-clients", () => ({ baseUrlForHost: baseUrlMock, clientForSessionHost: () => ({ GET: getMock }) }));
+const { getMock, postMock, baseUrlMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), baseUrlMock: vi.fn() }));
+vi.mock("../lib/host-clients", () => ({ baseUrlForHost: baseUrlMock, clientForSessionHost: () => ({ GET: getMock, POST: postMock }) }));
 
-import { conversationQueryKey, forgetRemoteConversationRereads, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor } from "./useConversation";
+import { conversationQueryKey, forgetRemoteConversationRereads, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor, useConversationCommands } from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"], extra: Partial<ConversationTurn> = {}): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z`, ...extra });
@@ -273,6 +275,27 @@ describe("refreshRemoteConversation", () => {
 			await refreshRemoteConversation(client, "s1", "box");
 			expect(rereads()).toBe(2);
 		});
+	});
+
+	it("keeps an answered approval closed when a read from before the answer lands last", async () => {
+		const approval = { id: "ap", turnId: "t2", sequence: 7, revision: 1, activityKind: "approval", status: "pending", requestId: "acp:1", summary: "rm -rf build", createdAt: "" };
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [page([turn("t2", "running")], [message("m2", "t2", 4), approval as ConversationItem])], pageParams: [undefined] });
+		const tailWith = (row: object) => wire({ afterSequence: 3, oldestSequence: 4, latestSequence: 7, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)], activities: [row] });
+		let answerStale!: (value: unknown) => void;
+		getMock.mockReturnValueOnce(new Promise((resolve) => { answerStale = resolve; })).mockResolvedValue(tailWith({ ...approval, revision: 2, status: "resolved", detail: { decision: "allow-once" } }));
+		postMock.mockResolvedValue({ error: undefined });
+		const stale = refreshRemoteConversation(client, "s1", "box");
+		const { result } = renderHook(() => useConversationCommands("s1", "box"), {
+			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+		});
+		const card = () => client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0].items.find((item) => item.id === "ap");
+
+		await act(() => result.current.resolve("acp:1", "allow-once"));
+		await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+		answerStale(tailWith(approval));
+		await stale;
+
+		expect(card()).toMatchObject({ status: "resolved" });
 	});
 
 	it("uses the answer of a daemon that ignores afterSequence as the live page", async () => {

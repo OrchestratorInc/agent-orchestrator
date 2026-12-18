@@ -839,6 +839,7 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
 	const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
+	const answers = acceptedAnswers.get(hashKey(key));
 	let latest: ConversationSnapshot;
 	const priorControllerState = prior?.controller.state;
 	try {
@@ -846,6 +847,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		if (prior && floor >= 1) {
 			const settled = settledConversationRows(prior, floor);
 			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
+			if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
 			// The digest is rechecked against the current page: another write may land during the read.
@@ -870,6 +872,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		}
 		throw error;
 	}
+	if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
 	const currentLive = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 	if (prior && (currentLive?.conversationId !== prior.conversationId || currentLive?.activeBranchId !== prior.activeBranchId)) return;
@@ -963,6 +966,8 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 	});
 }
 
+const acceptedAnswers = new Map<string, number>();
+
 function pendingActivityId(queryClient: QueryClient, key: QueryKey, requestId: string): string | undefined {
 	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages
 		.flatMap((page) => page.items)
@@ -976,6 +981,7 @@ function settleAnsweredRequest(
 	activityId: string | undefined,
 	answer: (activity: ConversationActivity) => Partial<ConversationActivity>,
 ): void {
+	acceptedAnswers.set(hashKey(key), (acceptedAnswers.get(hashKey(key)) ?? 0) + 1);
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
 		...current,
 		pages: current.pages.map((page) => ({
