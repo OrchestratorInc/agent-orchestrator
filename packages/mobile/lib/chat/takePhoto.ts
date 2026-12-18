@@ -1,7 +1,7 @@
 import * as ImagePicker from "expo-image-picker";
-import { beginCameraAsk, CAMERA_DENIED, CAMERA_UNAVAILABLE, endCameraAsk, hasCameraPanelHost, openCameraPanel, type CapturedPhoto } from "./cameraPanelStore";
+import { beginPanelAsk, CAMERA_DENIED, CAMERA_UNAVAILABLE, endPanelAsk, hasAttachPanelHost, openCameraPanel, type CapturedPhoto } from "./attachPanelStore";
 
-export { CAMERA_CAPTURE_FAILED, CAMERA_DENIED, CAMERA_UNAVAILABLE, type CapturedPhoto } from "./cameraPanelStore";
+export { CAMERA_CAPTURE_FAILED, CAMERA_DENIED, CAMERA_UNAVAILABLE, type CapturedPhoto } from "./attachPanelStore";
 
 /**
  * Takes one photo to attach in the app's own camera panel (see ./CameraPanel),
@@ -17,15 +17,15 @@ export { CAMERA_CAPTURE_FAILED, CAMERA_DENIED, CAMERA_UNAVAILABLE, type Captured
  */
 export async function takeAttachmentPhoto({ base64 }: { base64: boolean }): Promise<CapturedPhoto[] | null> {
 	// Begun before the first await, so the attach menu that asked sees it at once.
-	beginCameraAsk();
+	beginPanelAsk();
 	try {
-		if (!hasCameraPanelHost()) throw new Error(CAMERA_UNAVAILABLE);
+		if (!hasAttachPanelHost()) throw new Error(CAMERA_UNAVAILABLE);
 		// The system camera permission, which the panel's preview needs too.
 		const permission = await ImagePicker.requestCameraPermissionsAsync();
 		if (!permission.granted) throw new Error(CAMERA_DENIED);
 		const photo = await openCameraPanel({ base64 });
 		return photo ? [photo] : null;
 	} finally {
-		endCameraAsk();
+		endPanelAsk();
 	}
 }

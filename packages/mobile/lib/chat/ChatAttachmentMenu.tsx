@@ -14,9 +14,10 @@ import { useStableFunctionProps } from "../useStableFunctionProps";
 import { WindowOverlay } from "../WindowOverlay";
 import { attachCardFrame, cardCorner, cardRowHeight, CARD_PADDING, type CardPlatform } from "./attachCardLayout";
 import { CARD_CLOSE_MS, CARD_FROM_SCALE, CARD_OPEN_MS, CARD_SPRING, EMPHASIZED_ACCELERATE, EMPHASIZED_DECELERATE, REDUCED_FADE_MS } from "./attachMotion";
-import { currentCameraPanel, handCameraOrigin, isAskingForCamera, subscribeCameraPanel, type WindowRect } from "./cameraPanelStore";
+import { currentAttachPanel, handPanelOrigin, isAskingForPanel, subscribeAttachPanel, type WindowRect } from "./attachPanelStore";
 import type { ChatAttachmentMenuProps } from "./ChatAttachmentMenu.types";
 import { COMPOSER_DISC } from "./composerStyles";
+import { PHOTO_PANEL_AVAILABLE } from "./photoLibrary";
 
 type Choice = "camera" | "photo" | "file";
 
@@ -45,7 +46,8 @@ function measureInWindow(ref: RefObject<ViewInstance | null>): Promise<WindowRec
  * The composer's way to attach a new photo, a saved one or a file: a plus
  * that opens a card of the three, the way Codex and ChatGPT do. The card grows
  * out of the plus, over the composer, and Camera grows on into the app's
- * camera (see ./CameraPanel); Photos and Files close it and open the system
+ * camera (see ./CameraPanel), and Photos on iOS into its recent photos (see
+ * ./PhotoPanel); Files, and Photos on Android, close it and open the system
  * pickers. Drawn the same on both platforms, it answers touches the way each
  * one's own menus do: a highlight on iOS, a ripple on Android.
  *
@@ -128,8 +130,8 @@ function AttachCard({ trigger, canAttachFile, pickers, measureButton, onClosed }
 	const shown = useSharedValue(0);
 	const leaving = useRef(false);
 	const [handing, setHanding] = useState(false);
-	const panelOpen = useSyncExternalStore(subscribeCameraPanel, () => currentCameraPanel() !== null);
-	const asking = useSyncExternalStore(subscribeCameraPanel, isAskingForCamera);
+	const panelOpen = useSyncExternalStore(subscribeAttachPanel, () => currentAttachPanel() !== null);
+	const asking = useSyncExternalStore(subscribeAttachPanel, isAskingForPanel);
 	const firstRow = useRef<ViewInstance>(null);
 
 	useEffect(() => {
@@ -161,10 +163,10 @@ function AttachCard({ trigger, canAttachFile, pickers, measureButton, onClosed }
 		return () => subscription.remove();
 	}, [close]);
 
-	// After Camera: the card waits, dimmed, while the permission prompt is up.
-	// The camera opening takes its place at once (the camera starts drawn as
-	// the card, see ./CameraPanel); a camera that never opens (access refused,
-	// a full composer) lets it close as usual.
+	// After Camera or Photos: the card waits, dimmed, while the permission
+	// prompt is up. The panel opening takes its place at once (it starts drawn
+	// as the card, see ./useAttachPanel); a panel that never opens (access
+	// refused, a full composer) lets it close as usual.
 	useEffect(() => {
 		if (!handing) return;
 		if (panelOpen) {
@@ -177,21 +179,23 @@ function AttachCard({ trigger, canAttachFile, pickers, measureButton, onClosed }
 
 	const choose = (choice: Choice) => {
 		if (leaving.current || handing) return;
-		if (choice === "camera") {
-			handCameraOrigin({
+		// Camera, and Photos where the app draws its own (iOS), grow on out of the card.
+		if (choice === "camera" || (choice === "photo" && PHOTO_PANEL_AVAILABLE)) {
+			handPanelOrigin({
 				card: { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
 				cardCorner: corner,
 				cardColor: t.bgElevated,
 				measureButton,
 				buttonColor: t.bgElevated,
 			});
-			pickers.onTakePhoto();
-			if (isAskingForCamera()) {
+			if (choice === "camera") pickers.onTakePhoto();
+			else pickers.onChoosePhoto();
+			if (isAskingForPanel()) {
 				setHanding(true);
 				return;
 			}
 			// The composer turned the photo down before asking (it is full).
-			handCameraOrigin(null);
+			handPanelOrigin(null);
 			close();
 			return;
 		}

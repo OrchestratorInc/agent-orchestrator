@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ServerConfig } from "../config";
 import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
@@ -46,6 +45,7 @@ import { ComposerReferenceChips } from "./ComposerReferenceChips";
 import { mentionMenu, rankMentions, type MentionLevel } from "./mentionMenu";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
 import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { pickAttachmentPhotos } from "./pickPhotos";
 import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
@@ -848,7 +848,7 @@ function Composer({
 		try {
 			const assets = source === "camera"
 				? await takeAttachmentPhoto({ base64: true })
-				: await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }).then((result) => result.canceled ? null : result.assets);
+				: await pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
 			if (!assets) return;
 			attachComposerImages(key, assets);
 		} catch (cause) {
