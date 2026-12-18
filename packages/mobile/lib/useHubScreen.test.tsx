@@ -77,6 +77,20 @@ describe("hub screen", () => {
 		expect(hub.changing).toBe(false);
 	});
 
+	it("stays dark when the hinge's display comes late, until it shows", () => {
+		mount();
+		say(inner(180));
+		say(inner(0));
+		wait(FOLD_LEAD_MS - 200);
+		say(cover(0));
+		wait(200);
+		expect(hub.changing).toBe(true);
+		expect(hub.screen?.screenId).toBe(3);
+		wait(SCREEN_SETTLE_MS - 200);
+		expect(hub.screen?.screenId).toBe(1);
+		expect(hub.changing).toBe(false);
+	});
+
 	it("lights up again when the hinge's display never comes", () => {
 		mount();
 		say(cover(0));

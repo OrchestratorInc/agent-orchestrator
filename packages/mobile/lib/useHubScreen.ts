@@ -54,6 +54,7 @@ export function useHubScreen(deviceId: string, onFoldFailed: () => void): HubScr
 		setFolding(undefined);
 		return () => {
 			clearTimeout(settle.current);
+			settle.current = undefined;
 			clearTimeout(lead.current);
 			lead.current = undefined;
 		};
@@ -71,6 +72,7 @@ export function useHubScreen(deviceId: string, onFoldFailed: () => void): HubScr
 		const next = message.config;
 		const current = shown.current;
 		clearTimeout(settle.current);
+		settle.current = undefined;
 		if (!current) {
 			endLead();
 			show(next);
@@ -84,7 +86,8 @@ export function useHubScreen(deviceId: string, onFoldFailed: () => void): HubScr
 			endLead();
 			lead.current = setTimeout(() => {
 				lead.current = undefined;
-				setChanging(false);
+				// A display still settling lifts the dark itself when it shows.
+				if (!settle.current) setChanging(false);
 			}, FOLD_LEAD_MS);
 			return;
 		}
@@ -95,6 +98,7 @@ export function useHubScreen(deviceId: string, onFoldFailed: () => void): HubScr
 		}
 		setChanging(true);
 		settle.current = setTimeout(() => {
+			settle.current = undefined;
 			endLead();
 			show(next);
 			setChanging(false);
