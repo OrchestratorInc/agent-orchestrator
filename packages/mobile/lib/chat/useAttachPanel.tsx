@@ -10,7 +10,7 @@ import { onCamera, space } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
 import { EMPHASIZED_DECELERATE, PANEL_CLOSE_MS, PANEL_OPEN_MS, PANEL_SPRING, PANEL_THROW_MS, PHOTO_DRAWN_WAIT_MS, PHOTO_FREEZE_MS, PHOTO_HANDOFF_MS, PHOTO_LAND_MS, REDUCED_FADE_MS, STANDARD } from "./attachMotion";
 import type { AttachPanelRequest, CapturedPhoto } from "./attachPanelStore";
-import { cameraPanelFrame, cameraPanelRest, dragOffset, dragShrink, shouldDismissDrag, throwTarget, type PanelBox } from "./cameraPanelLayout";
+import { cameraPanelFrame, cameraPanelRest, dragOffset, panelFootGap, dragShrink, shouldDismissDrag, throwTarget, type PanelBox } from "./cameraPanelLayout";
 import { photoFlight, type PhotoFlight } from "./photoFlight";
 import { arrivePhotoLanding, endPhotoLanding, expectPhotoLanding, landingPhotoKey, landingTileRevealed, landingTileShown, type PhotoLandingSpot } from "./photoLanding";
 
@@ -30,6 +30,8 @@ const TILE_REVEAL_WAIT_MS = 200;
 /** A flight that goes nowhere: the photo where the panel is. */
 const STAY: PhotoFlight = { x: 0, y: 0, scale: 1, cropX: 0, cropY: 0, corner: 0, imageScale: 1 };
 const NO_BOX: PanelBox = { x: 0, y: 0, width: 0, height: 0, corner: 0 };
+/** How far a flush panel is dragged down before its foot is as round as its top. */
+const FOOT_ROUND_SPAN = 48;
 
 type PhotoSize = { width: number; height: number };
 /** Where a photo sits in a box it covers, centred: past the box on its long side. */
@@ -43,12 +45,16 @@ function coverFrame(box: PanelBox, photo: PhotoSize): PictureFrame {
 }
 
 function boxAt(a: PanelBox, b: PanelBox, k: number): PanelBox {
+	"worklet";
+	const aFoot = a.bottomCorner ?? a.corner;
+	const bFoot = b.bottomCorner ?? b.corner;
 	return {
 		x: a.x + (b.x - a.x) * k,
 		y: a.y + (b.y - a.y) * k,
 		width: a.width + (b.width - a.width) * k,
 		height: a.height + (b.height - a.height) * k,
 		corner: Math.max(0, a.corner + (b.corner - a.corner) * k),
+		bottomCorner: Math.max(0, aFoot + (bFoot - aFoot) * k),
 	};
 }
 
@@ -73,6 +79,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	const ios = Platform.OS === "ios";
 	const frame = cameraPanelFrame(area, ios && insets.bottom > 0);
 	const rest = cameraPanelRest(frame, area, insets.bottom);
+	const footGap = panelFootGap(frame, insets.bottom);
 	const reduceMotion = useReducedMotion();
 	const { origin } = request;
 	const grows = origin !== null && !reduceMotion;
@@ -372,15 +379,20 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		});
 
 	const panelStyle = useAnimatedStyle(() => {
-		const a = from.value;
-		const b = to.value;
-		const k = morph.value;
+		const box = boxAt(from.value, to.value, morph.value);
+		// A flush panel's square foot rounds off as it leaves the screen's foot,
+		// dragged or thrown down, so it reads as a card the finger is holding.
+		const lifted = Math.min(1, Math.max(0, ty.value) / FOOT_ROUND_SPAN);
+		const foot = box.bottomCorner! + (box.corner - box.bottomCorner!) * lifted;
 		return {
-			left: a.x + (b.x - a.x) * k,
-			top: a.y + (b.y - a.y) * k,
-			width: a.width + (b.width - a.width) * k,
-			height: a.height + (b.height - a.height) * k,
-			borderRadius: Math.max(0, a.corner + (b.corner - a.corner) * k),
+			left: box.x,
+			top: box.y,
+			width: box.width,
+			height: box.height,
+			borderTopLeftRadius: box.corner,
+			borderTopRightRadius: box.corner,
+			borderBottomLeftRadius: foot,
+			borderBottomRightRadius: foot,
 			backgroundColor: interpolateColor(tint.value, [0, 1], [fromColor.value, toColor.value]),
 			opacity: alpha.value,
 			transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
@@ -420,11 +432,16 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	// its bottom-right edges, so all four corners stay round. (The flight crops
 	// one axis only; cropping both at once would square two corners.)
 	const corner = still?.box.corner ?? 0;
+	// A flush panel's foot is square: the photo over it starts so as well.
+	const foot = still?.box.bottomCorner ?? corner;
 	const outerClipStyle = useAnimatedStyle(() => {
 		const k = fly.value;
 		const f = flightTo.value ? photoFlight(flightFrom.value, flightTo.value, flightPhoto.value) : STAY;
 		return {
-			borderRadius: corner + (f.corner - corner) * k,
+			borderTopLeftRadius: corner + (f.corner - corner) * k,
+			borderTopRightRadius: corner + (f.corner - corner) * k,
+			borderBottomLeftRadius: foot + (f.corner - foot) * k,
+			borderBottomRightRadius: foot + (f.corner - foot) * k,
 			transform: [{ translateX: f.cropX * k }, { translateY: f.cropY * k }],
 		};
 	});
@@ -432,7 +449,10 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		const k = fly.value;
 		const f = flightTo.value ? photoFlight(flightFrom.value, flightTo.value, flightPhoto.value) : STAY;
 		return {
-			borderRadius: corner + (f.corner - corner) * k,
+			borderTopLeftRadius: corner + (f.corner - corner) * k,
+			borderTopRightRadius: corner + (f.corner - corner) * k,
+			borderBottomLeftRadius: foot + (f.corner - foot) * k,
+			borderBottomRightRadius: foot + (f.corner - foot) * k,
 			// Until the photo is drawn, a dark box stands in for it.
 			backgroundColor: drawn.value ? "transparent" : onCamera.backdrop,
 			transform: [{ translateX: -2 * f.cropX * k }, { translateY: -2 * f.cropY * k }],
@@ -448,6 +468,8 @@ export function useAttachPanel(request: AttachPanelRequest) {
 
 	return {
 		frame,
+		/** How far above the panel's foot its controls sit (see panelFootGap). */
+		footGap,
 		ios,
 		reduceMotion,
 		closing,

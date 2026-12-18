@@ -1,18 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { radius } from "../tokens";
-import { cameraPanelFrame, cameraPanelRest, DRAG_DISMISS_DISTANCE, DRAG_DISMISS_VELOCITY, dragOffset, dragShrink, PANEL_INSET, PANEL_MAX_HEIGHT_SHARE, pinchedZoom, shouldDismissDrag, throwTarget } from "./cameraPanelLayout";
+import { cameraPanelFrame, cameraPanelRest, DRAG_DISMISS_DISTANCE, DRAG_DISMISS_VELOCITY, dragOffset, dragShrink, PANEL_INSET, PANEL_MAX_HEIGHT_SHARE, pinchedZoom, panelFootGap, shouldDismissDrag, throwTarget } from "./cameraPanelLayout";
 
 describe("cameraPanelFrame", () => {
-	it("spans a phone's width less the insets at the photo's 3:4", () => {
+	it("spans a phone's full width at the photo's 3:4, squared off at its foot", () => {
 		const frame = cameraPanelFrame({ width: 440, height: 956 }, true);
-		expect(frame.width).toBe(440 - PANEL_INSET * 2);
-		expect(frame.height).toBe(Math.round(((440 - PANEL_INSET * 2) * 4) / 3));
+		expect(frame).toMatchObject({ width: 440, height: Math.round((440 * 4) / 3), bottomCorner: 0, flush: true });
 	});
 
-	it("keeps the page in view above it on a short or wide screen", () => {
+	it("floats as a card that keeps the page in view above it on a short or wide screen", () => {
 		const frame = cameraPanelFrame({ width: 1024, height: 1366 }, true);
 		expect(frame.height).toBe(Math.round(1366 * PANEL_MAX_HEIGHT_SHARE));
 		expect(frame.width).toBe(Math.round((frame.height * 3) / 4));
+		expect(frame).toMatchObject({ bottomCorner: frame.corner, flush: false });
 	});
 
 	it("runs its corners concentric with a rounded screen, and plainer elsewhere", () => {
@@ -43,11 +43,26 @@ describe("pinchedZoom", () => {
 });
 
 describe("cameraPanelRest", () => {
-	it("centres the panel above the foot, clearing the system bar only on a square-cornered screen", () => {
-		const rounded = cameraPanelFrame({ width: 440, height: 956 }, true);
-		expect(cameraPanelRest(rounded, { width: 440, height: 956 }, 34)).toEqual({ x: PANEL_INSET, y: 956 - PANEL_INSET - rounded.height, width: rounded.width, height: rounded.height, corner: rounded.corner });
+	it("stands a flush panel on the screen's foot, edge to edge", () => {
+		const frame = cameraPanelFrame({ width: 440, height: 956 }, true);
+		expect(cameraPanelRest(frame, { width: 440, height: 956 }, 34)).toEqual({ x: 0, y: 956 - frame.height, width: 440, height: frame.height, corner: frame.corner, bottomCorner: 0 });
 		const square = cameraPanelFrame({ width: 412, height: 915 }, false);
-		expect(cameraPanelRest(square, { width: 412, height: 915 }, 24).y).toBe(915 - PANEL_INSET - 24 - square.height);
+		expect(cameraPanelRest(square, { width: 412, height: 915 }, 24).y).toBe(915 - square.height);
+	});
+
+	it("centres a floating card above the foot, clearing the system bar only on a square-cornered screen", () => {
+		const rounded = cameraPanelFrame({ width: 1024, height: 1366 }, true);
+		expect(cameraPanelRest(rounded, { width: 1024, height: 1366 }, 20)).toEqual({ x: (1024 - rounded.width) / 2, y: 1366 - PANEL_INSET - rounded.height, width: rounded.width, height: rounded.height, corner: rounded.corner, bottomCorner: rounded.corner });
+		const square = cameraPanelFrame({ width: 1024, height: 1366 }, false);
+		expect(cameraPanelRest(square, { width: 1024, height: 1366 }, 24).y).toBe(1366 - PANEL_INSET - 24 - square.height);
+	});
+});
+
+describe("panelFootGap", () => {
+	it("lifts a flush panel's controls above the home indicator or navigation bar", () => {
+		const flush = cameraPanelFrame({ width: 440, height: 956 }, true);
+		expect(panelFootGap(flush, 34)).toBeGreaterThan(34);
+		expect(panelFootGap(flush, 0)).toBe(panelFootGap(cameraPanelFrame({ width: 1024, height: 1366 }, true), 34));
 	});
 });
 
