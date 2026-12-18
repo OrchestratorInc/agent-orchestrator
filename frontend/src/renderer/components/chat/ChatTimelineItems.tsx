@@ -1637,7 +1637,7 @@ export function formatMessageTimestamp(iso: string, now = new Date()): string {
 /** The user's bubble. A queued one reads as not-yet-sent rather than as sent-and-ignored. */
 export function humanBubbleClass(queued?: boolean): string {
 	return cn(
-		"cursor-chat-human-message w-fit max-w-[min(78%,560px)]",
+		"cursor-chat-human-message w-fit max-w-[min(78%,560px)] break-words",
 		CHAT_BUBBLE_SHAPE,
 		queued ? "border border-dashed border-border-strong bg-transparent text-muted-foreground" : "bg-raised text-foreground",
 	);
@@ -5166,8 +5166,16 @@ export function SteerMessage({
 				/>
 		</>
 	);
+	// A steer shown as a bubble: no aside box, no artifact-comment line, none from another session or an automation.
+	const steerBubble = bubbleChat && !aside && !carried && !automationSteer && !senderSessionId;
 	return (
-		<div className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
+		<div
+			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")}
+			// Drawn as a user bubble, so it joins the user messages around it (styles.css).
+			data-bubble-user={steerBubble ? "" : undefined}
+			data-bubble-starts={steerBubble ? "" : undefined}
+			data-chat-focus-id={activity.id}
+		>
 			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
 			{automationSteer ? (
 				<AutomationMessageFrame

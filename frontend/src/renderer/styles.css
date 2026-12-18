@@ -4674,11 +4674,24 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 /* The user's: a message with no time stamp between it and the one above. */
-[data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] .cursor-chat-human-message {
+[data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
 }
 
-[data-bubble-stack] > [data-bubble-user]:has(+ [data-bubble-user][data-bubble-starts]) .cursor-chat-human-message {
+[data-bubble-stack] > [data-bubble-user]:has(+ [data-bubble-user][data-bubble-starts]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
+	border-bottom-right-radius: 4px;
+}
+
+/* Each message the person sends opens its own turn, so a run of them (sent
+   while the bot is busy) is a run of turns, not of siblings in one stack. The
+   same join applies across them: a turn that ends on the person's bubble and
+   the turn after it that starts on one. The steps and the live row do not
+   count as something said, so they are skipped when finding what a turn ends on. */
+[data-bubble-turn]:has(> [data-bubble-stack] > :nth-last-child(1 of :not([data-turn-live-row], span))[data-bubble-user]) + [data-bubble-turn] > [data-bubble-stack] > [data-bubble-user][data-bubble-starts]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
+	border-top-right-radius: 4px;
+}
+
+[data-bubble-turn]:has(> [data-bubble-stack] > :nth-last-child(1 of :not([data-turn-live-row], span))[data-bubble-user]):has(+ [data-bubble-turn] > [data-bubble-stack] > [data-bubble-user][data-bubble-starts]:first-child) > [data-bubble-stack] > :nth-last-child(1 of :not([data-turn-live-row], span)) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-bottom-right-radius: 4px;
 }
 
