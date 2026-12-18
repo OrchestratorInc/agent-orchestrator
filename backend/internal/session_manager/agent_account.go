@@ -273,9 +273,16 @@ func (m *Manager) deliverQueuedAfterAccountMove(transition domain.SessionInterfa
 	if !transition.AccountMove() || transition.SourceMode != domain.SessionModeChat || m.chat == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), interfaceTransitionStepLimit)
+	bgCtx := m.transitionBackgroundContext()
+	if bgCtx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(bgCtx, interfaceTransitionStepLimit)
 	defer cancel()
 	if err := m.chat.DrainChatQueue(ctx, transition.SessionID); err != nil {
+		if bgCtx.Err() != nil {
+			return
+		}
 		m.logger.Warn("account transition: messages sent during the move not delivered",
 			"sessionID", transition.SessionID, "transition", transition.ID, "error", err)
 	}
