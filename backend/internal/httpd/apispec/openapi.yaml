@@ -25102,6 +25102,8 @@ components:
           - codex
           - agy
           type: string
+        refreshing:
+          type: boolean
         sameLoginAs:
           type: string
         signedIn:
