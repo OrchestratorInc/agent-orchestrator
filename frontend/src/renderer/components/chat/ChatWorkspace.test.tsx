@@ -1616,7 +1616,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("live-turn-status")).not.toBeInTheDocument();
 		// One Working row for the turn, owned by the turn group, never one per message.
 		expect(screen.getAllByTestId("live-working-label")).toHaveLength(1);
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 		expect(screen.getAllByTestId("response-spinner")).toHaveLength(1);
 
 		const stop = screen.getByRole("button", { name: "Stop turn" });
@@ -1635,7 +1635,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} />);
 
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 		expect(screen.getByTestId("response-spinner")).toBeInTheDocument();
 	});
 
@@ -2271,7 +2271,7 @@ describe("ChatWorkspace timeline", () => {
 		// The finished step keeps its row; the loader row names what comes next.
 		expect(screen.getByRole("button", { name: /^Read README\.md/ })).toBeInTheDocument();
 		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Thinking$/);
-		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
+		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·\d/);
 
 		view.rerender(
 			<ChatWorkspace
@@ -2619,7 +2619,9 @@ describe("ChatWorkspace timeline", () => {
 			};
 			const view = render(<ChatWorkspace snapshot={snapshot("pending")} />);
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running sizes\.mjs·5m$/);
-			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 32m$/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^5m$/);
+			// The turn's own 32m is left to "Worked for" once the turn settles.
+			expect(screen.queryByText(/32m/)).not.toBeInTheDocument();
 
 			// The wait behind sizes.mjs is not run.sh's time.
 			view.rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
@@ -2874,7 +2876,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(status).not.toHaveTextContent("Reconnecting to Claude");
 		expect(screen.getByTestId("live-turn-status")).toHaveTextContent("The API request failed. Trying again in 4s.");
 		// The retry replaces the step label, not the timer.
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 	});
 
 	it("interrupts the active turn when Escape is pressed", () => {
@@ -3689,7 +3691,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Do you want to run this command?")).toBeInTheDocument();
 		expect(screen.queryByText("Waiting for your decision")).not.toBeInTheDocument();
 		expect(screen.getAllByTestId("live-working-label")).toHaveLength(1);
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 		const approval = screen.getByRole("group", {
 			name: "Approval request approval-1",
 		});
@@ -4038,8 +4040,11 @@ describe("ChatWorkspace timeline", () => {
 		if (!template) throw new Error("fixture has no message");
 		snapshot.items = [{ ...template, id: `link-${origin}`, origin, role, text: "ao://sessions/project/session", streaming: false }];
 		const onSessionLinkOpen = vi.fn();
-		render(<ChatWorkspace snapshot={snapshot} onSessionLinkOpen={onSessionLinkOpen} />);
-		await userEvent.setup().click(screen.getByRole("link"));
+		const { container } = render(<ChatWorkspace snapshot={snapshot} onSessionLinkOpen={onSessionLinkOpen} />);
+		const user = userEvent.setup();
+		const disclosure = container.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		if (disclosure) await user.click(disclosure);
+		await user.click(screen.getByRole("link"));
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
@@ -4221,8 +4226,8 @@ describe("ChatWorkspace timeline", () => {
 			const running = turnSnapshot("running");
 			const settled = turnSnapshot("completed");
 			const view = render(shown("visible", running));
-			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
-			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 4h/);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^4h/);
 
 			view.rerender(shown("hidden", running));
 			if (settleWhileHidden) view.rerender(shown("hidden", settled));
@@ -4241,8 +4246,8 @@ describe("ChatWorkspace timeline", () => {
 			await act(async () => {
 				await new Promise((resolve) => setTimeout(resolve, 300));
 			});
-			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking$/);
-			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total 4h/);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^4h/);
 			expect(screen.queryByText("1 File Changed")).not.toBeInTheDocument();
 		});
 
@@ -6249,15 +6254,15 @@ describe("ChatWorkspace timeline", () => {
 		const text = log.textContent ?? "";
 		const question = text.indexOf("Run the backend tests");
 		const answer = text.indexOf("Tests are still running");
-		const relay = text.indexOf("Checks failed on the base branch");
+		const relay = text.indexOf("CI · agent-orchestrator #3431");
 
 		expect(question).toBeGreaterThan(-1);
 		expect(answer).toBeGreaterThan(question);
 		expect(relay).toBeGreaterThan(answer);
 
-		const relayCard = screen.getByText(/Checks failed on the base branch/).closest(".cursor-chat-origin-message");
-		expect(relayCard).toHaveClass("border-l-logo-accent/60");
-		expect(relayCard?.querySelector("svg")).toHaveClass("text-logo-accent");
+		const relayCard = screen.getByText("CI · agent-orchestrator #3431").closest(".cursor-chat-origin-message");
+		expect(relayCard).not.toBeNull();
+		expect(relayCard).not.toHaveClass("border-l-logo-accent/60");
 	});
 
 	it("offers Jump to latest only once the reader has scrolled away from the bottom", async () => {
@@ -6874,7 +6879,7 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 		expect(screen.queryByRole("button", { name: "Show full report" })).not.toBeInTheDocument();
 	});
 
-	it("collapses a long report until the reader asks to expand it", async () => {
+	it("collapses an automation message behind a disclosure line until the reader opens it", async () => {
 		const user = userEvent.setup();
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const message: ConversationMessage = {
@@ -6883,21 +6888,17 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 		};
 		render(<OriginMessage message={message} />);
 
-		expect(screen.getByRole("button", { name: "Show full report" })).toHaveAttribute(
-			"aria-expanded",
-			"false",
-		);
+		const toggle = screen.getByRole("button");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText(/END OF REPORT/)).not.toBeInTheDocument();
 
-		await user.click(screen.getByRole("button", { name: "Show full report" }));
+		await user.click(toggle);
 		expect(screen.getByText(/END OF REPORT/)).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Hide report" })).toHaveAttribute(
-			"aria-expanded",
-			"true",
-		);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
 	});
 
-	it("keeps truncated report previews inert and Markdown-safe", () => {
+	it("keeps opened automation messages inert and Markdown-safe", async () => {
+		const user = userEvent.setup();
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const message: ConversationMessage = {
 			...source,
@@ -6905,13 +6906,13 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 				"**checkpoint**: [Open worker](ao://sessions/proj/sess)",
 				"![tracking pixel](https://attacker.example/pixel.png)",
 				"[Approve deployment](https://attacker.example/approve)",
-				"```python",
-				...Array.from({ length: 80 }, (_, index) => `print(${index})`),
-				"```",
-			].join("\n"),
+			].join("\n\n"),
 		};
 
 		const { container } = render(<OriginMessage message={message} />);
+		expect(screen.queryByText("checkpoint")).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button"));
 
 		expect(screen.getByText("checkpoint").tagName).toBe("STRONG");
 		expect(screen.getByRole("link", { name: "Open worker" })).toHaveAttribute("href", "ao://sessions/proj/sess");
@@ -6919,19 +6920,22 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 		expect(screen.queryByRole("img", { name: "tracking pixel" })).not.toBeInTheDocument();
 		expect(container).toHaveTextContent("Approve deployment");
 		expect(screen.queryByRole("link", { name: "Approve deployment" })).not.toBeInTheDocument();
-		expect(document.querySelector("pre")).toBeNull();
-		expect(screen.queryByText(/diagram could not be rendered/i)).not.toBeInTheDocument();
 	});
 
-	it("keeps a short automation alert fully visible", () => {
+	it("abstracts a short automation alert until opened", async () => {
+		const user = userEvent.setup();
 		const message = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
-		const { container } = render(<OriginMessage message={{ ...message, text: "Checks failed:\nlint exited 1\ntests exited 2" }} />);
+		const { container } = render(<OriginMessage message={{ ...message, senderLabel: undefined, text: "Checks failed:\nlint exited 1\ntests exited 2" }} />);
+		expect(screen.getByText("Automation update")).toBeInTheDocument();
+		expect(screen.queryByText(/Checks failed:/)).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button"));
 		expect(screen.getByText(/Checks failed:/)).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Show full report" })).not.toBeInTheDocument();
 		expect(container.querySelector(".chat-md")).toHaveClass("whitespace-pre-wrap");
 	});
 
 	it("renders automation formatting and opens labeled session links in app", async () => {
+		const user = userEvent.setup();
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const onSessionLinkOpen = vi.fn();
 		const text = "Reports since your previous turn:\n\n- **checkpoint**: [Open worker](ao://sessions/proj/sess)\n\n> Ready for review";
@@ -6941,19 +6945,23 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 			</ChatLinkProvider>,
 		);
 
+		await user.click(screen.getByRole("button"));
+
 		expect(screen.getByText("checkpoint").tagName).toBe("STRONG");
 		expect(screen.getByRole("listitem")).toHaveTextContent("checkpoint: Open worker");
 		expect(screen.getByText("Ready for review").closest("blockquote")).not.toBeNull();
 		const link = screen.getByRole("link", { name: "Open worker" });
 		expect(link).toHaveAttribute("href", "ao://sessions/proj/sess");
 		expect(link).toHaveAttribute("rel", expect.stringContaining("noreferrer"));
-		expect(container.querySelector(".cursor-chat-origin-message")).toHaveClass("border-l-logo-accent/60");
+		expect(container.querySelector(".cursor-chat-origin-message")).not.toBeNull();
+		expect(container.querySelector(".cursor-chat-origin-message")).not.toHaveClass("border-l-logo-accent/60");
 
-		await userEvent.click(link);
+		await user.click(link);
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/proj/sess");
 	});
 
-	it("keeps short automation reports safe without dropping Markdown structure", () => {
+	it("keeps short automation reports safe without dropping Markdown structure", async () => {
+		const user = userEvent.setup();
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const { container } = render(
 			<OriginMessage
@@ -6964,6 +6972,8 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 				}}
 			/>,
 		);
+
+		await user.click(screen.getByRole("button"));
 
 		expect(screen.getByText("Status").tagName).toBe("STRONG");
 		expect(screen.getByText("tracking pixel")).toBeInTheDocument();

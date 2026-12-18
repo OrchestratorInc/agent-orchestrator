@@ -228,6 +228,13 @@ func claudeTranscriptNotice(text string) bool {
 		strings.HasPrefix(text, "[Request interrupted by user") && strings.HasSuffix(text, "]")
 }
 
+// claudeRemoteControlNotice reports the notice claude-agent-acp sends each time
+// it starts Remote Control for a resumed query, as a blockquoted reply chunk.
+func claudeRemoteControlNotice(text string) bool {
+	return strings.HasPrefix(text, "\n\n> **Remote Control connected:** ") ||
+		strings.HasPrefix(text, "\n\n> **Could not start Remote Control:** ")
+}
+
 // Native logs are append-only graphs, not a list of alternating text messages.
 // Follow the last main-chain leaf's parent UUIDs; never use a matching sidechain,
 // an earlier repeated answer, or file stability to discharge a hook witness.

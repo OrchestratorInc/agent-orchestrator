@@ -47,7 +47,8 @@ func (t NotificationType) NeedsResolution() bool {
 
 // NotificationStatus is the seen state for a stored notification. The stored
 // values remain "unread"/"read" for wire and schema compatibility; "unread"
-// means the user has not opened the notification panel since it arrived.
+// means the user has not seen it yet. Opening the notification panel, viewing
+// the session it belongs to, or AO resolving it all read it.
 type NotificationStatus string
 
 const (

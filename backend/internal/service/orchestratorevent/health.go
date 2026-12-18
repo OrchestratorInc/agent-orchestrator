@@ -219,7 +219,7 @@ func (h *HealthLoop) Tick(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// pushStaleDone sends each ride-along done report no wake picked up within the project's doneMaxAge to the digest, so it is never lost.
+// pushStaleDone sends each ride-along done report no wake picked up within domain.DigestDoneMaxAge to the digest, so it is never lost.
 func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 	waiting, err := h.store.ListWaitingDoneReports(ctx)
 	if err != nil {
@@ -234,8 +234,7 @@ func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 		if !project.Config.Digest.Enabled {
 			continue
 		}
-		maxAge := project.Config.Digest.DoneMaxAgeOrDefault()
-		if t.now.Sub(rec.CreatedAt) < maxAge {
+		if t.now.Sub(rec.CreatedAt) < domain.DigestDoneMaxAge {
 			continue
 		}
 		item := domain.OrchestratorDigestItem{
@@ -249,7 +248,7 @@ func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 			continue
 		}
 		if pushed {
-			h.logger.Warn("orchestrator done report waited past doneMaxAge; sent to the digest", "reportID", rec.ID, "projectID", rec.ProjectID, "age", t.now.Sub(rec.CreatedAt).Round(time.Second).String())
+			h.logger.Warn("orchestrator done report waited past the digest age; sent to the digest", "reportID", rec.ID, "projectID", rec.ProjectID, "age", t.now.Sub(rec.CreatedAt).Round(time.Second).String())
 		}
 	}
 	return errors.Join(errs...)

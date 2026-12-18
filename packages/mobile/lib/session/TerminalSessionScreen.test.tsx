@@ -42,6 +42,8 @@ const fixtures = vi.hoisted(() => {
 		killSession: vi.fn(async () => {}),
 		restore: vi.fn(async (_id: string) => {}),
 		refresh: vi.fn(async () => {}),
+		setWorkerRead: vi.fn(async (_id: string, _read: boolean, _replyAt?: string | null) => {}),
+		focused: true,
 	};
 });
 
@@ -74,6 +76,7 @@ vi.mock("expo-router", async () => {
 		Stack: { Toolbar },
 		// Session-open timing only (useSessionContentShown); not exercised here.
 		useFocusEffect: () => {},
+		useIsFocused: () => fixtures.focused,
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
 		useRouter: () => fixtures.router,
@@ -124,6 +127,7 @@ vi.mock("../store", () => ({
 		orchestrators: [],
 		restore: fixtures.restore,
 		refresh: fixtures.refresh,
+		setWorkerRead: fixtures.setWorkerRead,
 		config: fixtures.config,
 	}),
 }));
@@ -197,6 +201,8 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.os = "ios";
 	fixtures.params = { id: "worker-1" };
+	fixtures.focused = true;
+	fixtures.setWorkerRead.mockClear();
 	fixtures.config = { host: "dev.local" };
 	fixtures.sessions = [{ id: "worker-1", projectId: "project-1", status: "working", activity: "idle" }];
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
@@ -306,6 +312,39 @@ describe("the terminal screen's header", () => {
 		fixtures.params = { handleId: "shell-1", sessionId: "worker-1" };
 		await mount();
 		expect(menuText(elements(rootMenu()!.props.children))).toEqual(["Terminal actions", ["Smaller", "Larger", "Fit width"], ["Close shell"]]);
+	});
+});
+
+describe("the terminal screen's read state", () => {
+	const unread = { id: "worker-1", projectId: "project-1", status: "idle", activity: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" };
+
+	it("marks an unread worker read once its terminal is live in front", async () => {
+		fixtures.sessions = [unread];
+		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+		await act(async () => fixtures.mux!.handlers.onStatus("open"));
+		expect(fixtures.setWorkerRead).toHaveBeenCalledWith("worker-1", true, "2026-12-15T10:00:00Z");
+	});
+
+	it("leaves it unread while the terminal can't connect", async () => {
+		fixtures.sessions = [unread];
+		await mount();
+		await act(async () => fixtures.mux!.handlers.onStatus("error"));
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+	});
+
+	it("leaves it unread while another screen covers it", async () => {
+		fixtures.sessions = [unread];
+		fixtures.focused = false;
+		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+	});
+
+	it("leaves the worker alone from one of its worktree shells", async () => {
+		fixtures.sessions = [unread];
+		fixtures.params = { handleId: "shell-1", sessionId: "worker-1" };
+		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
 	});
 });
 
