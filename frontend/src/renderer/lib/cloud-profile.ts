@@ -19,8 +19,11 @@ function errorFrom(body: Uint8Array, status: number): CloudCpError {
 	});
 }
 
-/** Upload `file` as the signed-in person's picture (PUT /me/profile/avatar). */
-export async function uploadProfileAvatar(baseUrl: string, file: Blob, options: { signal?: AbortSignal } = {}): Promise<CloudCpProfile> {
+/**
+ * Upload `file` as `account`'s picture (PUT /me/profile/avatar). Main sends it
+ * only while `account` is still the one signed in, else answers 409.
+ */
+export async function uploadProfileAvatar(baseUrl: string, file: Blob, options: { account: string; signal?: AbortSignal }): Promise<CloudCpProfile> {
 	const bytes = new Uint8Array(await file.arrayBuffer());
 	const response = await binaryRequest({
 		baseUrl,
@@ -28,6 +31,7 @@ export async function uploadProfileAvatar(baseUrl: string, file: Blob, options: 
 		method: "PUT",
 		headers: { "Content-Type": file.type || "application/octet-stream" },
 		body: bytes,
+		account: options.account,
 	}, { signal: options.signal });
 	if (response.status !== 200) throw errorFrom(response.body, response.status);
 	return JSON.parse(new TextDecoder().decode(response.body)) as CloudCpProfile;

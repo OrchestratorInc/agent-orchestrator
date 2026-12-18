@@ -51,16 +51,21 @@ export function useCloudProfile(enabled = true): CloudProfile {
 		},
 	}));
 
+	// Under the account that answered: one signed in since the change started
+	// never sees it as its own.
 	const store = useCallback((profile: CloudCpProfile) => {
-		queryClient.setQueryData<CloudCpProfile | null>(cloudProfileQueryKey(baseUrl, userId), profile);
+		queryClient.setQueryData<CloudCpProfile | null>(cloudProfileQueryKey(baseUrl, profile.id), profile);
 		return profile;
-	}, [baseUrl, queryClient, userId]);
+	}, [baseUrl, queryClient]);
 
 	const rename = useCallback(
 		async (displayName: string | null) => store(await client.updateProfile({ displayName })),
 		[client, store],
 	);
-	const uploadAvatar = useCallback(async (file: Blob) => store(await uploadProfileAvatar(baseUrl, file)), [baseUrl, store]);
+	const uploadAvatar = useCallback(
+		async (file: Blob) => store(await uploadProfileAvatar(baseUrl, file, { account: userId })),
+		[baseUrl, store, userId],
+	);
 	const removeAvatar = useCallback(async () => store(await client.deleteProfileAvatar()), [client, store]);
 
 	const { refetch: refetchQuery } = query;

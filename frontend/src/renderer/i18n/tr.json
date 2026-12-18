@@ -5448,6 +5448,8 @@
 	"profile.delete.rateLimited": "Bu hesabı silmek için çok fazla deneme yapıldı. Daha sonra tekrar dene.",
 	"profile.delete.mismatch": "Bu, hesabının e-postası değil.",
 	"profile.delete.unavailable": "Bu Orchestrator Cloud kurulumu henüz hesap silemiyor.",
+	"profile.delete.deleted": "Hesabın silindi.",
+	"profile.delete.signOutFailed": "Hesabın silindi ancak bu uygulamadan çıkış yapılamadı: {{message}} Tekrar çıkış yapmayı dene.",
 	"settings.dataRetention.title": "Veri saklama",
 	"settings.dataRetention.label": "Bulut oturumlarımın içeriğinin saklanma süresi",
 	"settings.dataRetention.description": "Başlattığınız ekip oturumları dahil bulut oturumlarınızın içeriği (konuşma dökümleri, istemler ve çıktılar), her oturum oluşturulduktan bu kadar gün sonra kaldırılır. Hâlâ çalışan bir oturumun içeriği, oturum sona erdiğinde kaldırılır.",

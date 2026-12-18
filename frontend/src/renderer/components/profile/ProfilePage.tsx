@@ -62,24 +62,50 @@ function ProfileBody() {
 			/>
 		);
 	}
-	if (profile.data === null) {
-		return <EmptyState title={t("profile.unavailableTitle")} description={t("profile.unavailableDescription")} />;
-	}
-	if (!profile.data) {
-		if (profile.isPending || status === "loading") {
-			return <p role="status" className="mx-auto w-full max-w-2xl px-6 py-6 text-control text-muted-foreground">{t("common.loading")}</p>;
+	let account;
+	if (profile.data) {
+		account = <ProfileAccountSection profile={profile.data} rename={profile.rename} uploadAvatar={profile.uploadAvatar} removeAvatar={profile.removeAvatar} />;
+	} else {
+		let row;
+		if (profile.data === null) row = <SettingsRow label={t("profile.unavailableTitle")} description={t("profile.unavailableDescription")} />;
+		else if (profile.isPending || status === "loading") row = <SettingsRow role="status" label={t("common.loading")} />;
+		else {
+			row = (
+				<SettingsRow label={t("profile.loadFailed")}>
+					<Button size="sm" variant="secondary" onClick={profile.refetch}>{t("profile.retry")}</Button>
+				</SettingsRow>
+			);
 		}
-		return (
-			<EmptyState
-				title={t("profile.loadFailed")}
-				actions={<Button size="sm" variant="secondary" onClick={profile.refetch}>{t("profile.retry")}</Button>}
-			/>
-		);
+		account = <SettingsSection title={t("profile.account")} sectionId="profile" grouped>{row}</SettingsSection>;
 	}
-	return <ProfileSections profile={profile.data} rename={profile.rename} uploadAvatar={profile.uploadAvatar} removeAvatar={profile.removeAvatar} />;
+	// Retention is its own setting, there on a control plane without profiles too.
+	return (
+		<div className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-6" data-testid="profile-page">
+			{account}
+			<DataRetentionSection />
+			{profile.data ? <DangerZoneSection /> : null}
+		</div>
+	);
 }
 
-function ProfileSections({
+function DangerZoneSection() {
+	const { t } = useTranslation();
+	const [deleting, setDeleting] = useState(false);
+	return (
+		<>
+			<SettingsSection title={t("profile.dangerZone")} sectionId="dangerZone" grouped>
+				<SettingsRow label={t("profile.delete.label")} description={t("profile.delete.description")}>
+					<Button size="sm" variant="destructive-ghost" onClick={() => setDeleting(true)}>
+						{t("profile.delete.action")}
+					</Button>
+				</SettingsRow>
+			</SettingsSection>
+			<DeleteAccountDialog open={deleting} onOpenChange={setDeleting} />
+		</>
+	);
+}
+
+function ProfileAccountSection({
 	profile,
 	rename,
 	uploadAvatar,
@@ -98,7 +124,6 @@ function ProfileSections({
 	const [name, setName] = useState(profile.displayName);
 	const [busy, setBusy] = useState<"upload" | "remove" | "name" | null>(null);
 	const [notice, setNotice] = useState<Notice | null>(null);
-	const [deleting, setDeleting] = useState(false);
 	const upload = profile.avatarUpload;
 	const maxSize = megabytes(upload.maxBytes);
 
@@ -107,7 +132,8 @@ function ProfileSections({
 		setNotice(null);
 		try {
 			const next = await action();
-			setName(next.displayName);
+			// Only a name save settles the name; a picture change leaves a draft alone.
+			if (kind === "name") setName(next.displayName);
 			setNotice({ kind: "saved" });
 		} catch (error) {
 			setNotice({ kind: "error", message: profileError(error, t) });
@@ -150,82 +176,71 @@ function ProfileSections({
 		: notice?.kind === "saved" ? { text: t("profile.saved"), role: "status" as const } : null;
 
 	return (
-		<div className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-6" data-testid="profile-page">
-			<SettingsSection title={t("profile.account")} sectionId="profile" grouped>
-				<div className="flex w-full flex-col">
-					<SettingsRow
-						className="rounded-none"
-						leading={<AccountAvatar size="xl" user={{ displayName: profile.displayName, email: profile.email, avatarUrl: profile.avatarUrl ?? undefined }} />}
-						label={t("profile.picture")}
-						description={upload.enabled ? t("profile.pictureHint", { size: maxSize }) : t("profile.pictureUnavailable")}
-					>
-						<div className="flex items-center gap-1">
-							{profile.avatarSource !== "none" ? (
-								<Button size="sm" variant="ghost" loading={busy === "remove"} loadingLabel={t("profile.pictureRemoving")} disabled={busy !== null} onClick={() => void run("remove", removeAvatar)}>
-									{t("profile.pictureRemove")}
+		<SettingsSection title={t("profile.account")} sectionId="profile" grouped>
+			<div className="flex w-full flex-col">
+				<SettingsRow
+					className="rounded-none"
+					leading={<AccountAvatar size="xl" user={{ displayName: profile.displayName, email: profile.email, avatarUrl: profile.avatarUrl ?? undefined }} />}
+					label={t("profile.picture")}
+					description={upload.enabled ? t("profile.pictureHint", { size: maxSize }) : t("profile.pictureUnavailable")}
+				>
+					<div className="flex items-center gap-1">
+						{profile.avatarSource !== "none" ? (
+							<Button size="sm" variant="ghost" loading={busy === "remove"} loadingLabel={t("profile.pictureRemoving")} disabled={busy !== null} onClick={() => void run("remove", removeAvatar)}>
+								{t("profile.pictureRemove")}
+							</Button>
+						) : null}
+						{upload.enabled ? (
+							<>
+								<Button size="sm" variant="secondary" loading={busy === "upload"} loadingLabel={t("profile.pictureUploading")} disabled={busy !== null} onClick={() => fileInput.current?.click()}>
+									{profile.avatarSource === "none" ? t("profile.pictureUpload") : t("profile.pictureReplace")}
 								</Button>
-							) : null}
-							{upload.enabled ? (
-								<>
-									<Button size="sm" variant="secondary" loading={busy === "upload"} loadingLabel={t("profile.pictureUploading")} disabled={busy !== null} onClick={() => fileInput.current?.click()}>
-										{profile.avatarSource === "none" ? t("profile.pictureUpload") : t("profile.pictureReplace")}
-									</Button>
-									<input
-										ref={fileInput}
-										type="file"
-										className="hidden"
-										accept={upload.contentTypes.join(",")}
-										aria-label={t("profile.picture")}
-										data-testid="profile-picture-input"
-										onChange={chooseFile}
-									/>
-								</>
-							) : null}
-						</div>
-					</SettingsRow>
-					<SettingsRow
-						label={t("profile.displayName")}
-						description={profile.displayNameCustom && profile.providerDisplayName
-							? t("profile.displayNameHint", { name: profile.providerDisplayName })
-							: undefined}
-					>
-						<SettingsInlineInput
-							id="profile-display-name"
-							label={t("profile.displayName")}
-							value={name}
-							onChange={setName}
-							onCommit={commitName}
-							onCancel={() => setName(profile.displayName)}
-							placeholder={profile.providerDisplayName || profile.email}
-						/>
-					</SettingsRow>
-					<SettingsRow label={t("profile.email")} description={t("profile.emailHint")}>
-						<span className="settings-row-value" data-testid="profile-email">{profile.email}</span>
-					</SettingsRow>
-					{showPlan ? (
-						<SettingsRow label={t("profile.plan")}>
-							{plan ? <PlanBadge plan={plan} /> : <span className="settings-row-value">{t("profile.planFree")}</span>}
-						</SettingsRow>
-					) : null}
-					{note ? (
-						<p
-							role={note.role}
-							className={cn("px-3 pt-0 pb-4 text-xs leading-relaxed", note.role === "alert" ? "text-destructive" : "text-muted-foreground")}
-						>
-							{note.text}
-						</p>
-					) : null}
-				</div>
-			</SettingsSection>
-			<DataRetentionSection />
-			<SettingsSection title={t("profile.dangerZone")} sectionId="dangerZone" grouped>
-				<SettingsRow label={t("profile.delete.label")} description={t("profile.delete.description")}>
-					<Button size="sm" variant="destructive-ghost" onClick={() => setDeleting(true)}>
-						{t("profile.delete.action")}
-					</Button>
+								<input
+									ref={fileInput}
+									type="file"
+									className="hidden"
+									accept={upload.contentTypes.join(",")}
+									aria-label={t("profile.picture")}
+									data-testid="profile-picture-input"
+									onChange={chooseFile}
+								/>
+							</>
+						) : null}
+					</div>
 				</SettingsRow>
-			</SettingsSection>
-			<DeleteAccountDialog open={deleting} onOpenChange={setDeleting} />
-		</div>
+				<SettingsRow
+					label={t("profile.displayName")}
+					description={profile.displayNameCustom && profile.providerDisplayName
+						? t("profile.displayNameHint", { name: profile.providerDisplayName })
+						: undefined}
+				>
+					<SettingsInlineInput
+						id="profile-display-name"
+						label={t("profile.displayName")}
+						value={name}
+						onChange={setName}
+						onCommit={commitName}
+						onCancel={() => setName(profile.displayName)}
+						placeholder={profile.providerDisplayName || profile.email}
+					/>
+				</SettingsRow>
+				<SettingsRow label={t("profile.email")} description={t("profile.emailHint")}>
+					<span className="settings-row-value" data-testid="profile-email">{profile.email}</span>
+				</SettingsRow>
+				{showPlan ? (
+					<SettingsRow label={t("profile.plan")}>
+						{plan ? <PlanBadge plan={plan} /> : <span className="settings-row-value">{t("profile.planFree")}</span>}
+					</SettingsRow>
+				) : null}
+				{note ? (
+					<p
+						role={note.role}
+						className={cn("px-3 pt-0 pb-4 text-xs leading-relaxed", note.role === "alert" ? "text-destructive" : "text-muted-foreground")}
+					>
+						{note.text}
+					</p>
+				) : null}
+			</div>
+		</SettingsSection>
 	);
 }

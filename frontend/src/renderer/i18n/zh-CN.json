@@ -5447,6 +5447,8 @@
 	"profile.delete.rateLimited": "删除此账户的尝试次数过多，请稍后再试。",
 	"profile.delete.mismatch": "这不是你账户的邮箱。",
 	"profile.delete.unavailable": "此 Orchestrator Cloud 部署暂不支持删除账户。",
+	"profile.delete.deleted": "你的账户已删除。",
+	"profile.delete.signOutFailed": "你的账户已删除，但此应用未能退出登录：{{message}} 请再次尝试退出登录。",
 	"settings.dataRetention.title": "数据保留",
 	"settings.dataRetention.label": "我的云端会话内容保留时长",
 	"settings.dataRetention.description": "你的云端会话（包括你发起的团队会话）的内容（转录、提示词和输出）会在每个会话创建后达到此天数时移除。仍在运行的会话，其内容会在结束后移除。",

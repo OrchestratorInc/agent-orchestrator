@@ -107,7 +107,7 @@ describe("ProfilePage", () => {
 		mocks.upload.mockResolvedValue({ ...profile, avatarSource: "uploaded", avatarUrl: "https://cloud.example.test/api/cloud/v1/avatars/user-1/abc" });
 		const picture = new File(["png"], "me.png", { type: "image/png" });
 		await userEvent.upload(input, picture);
-		await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith("https://cloud.example.test", picture));
+		await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith("https://cloud.example.test", picture, { account: "user-1" }));
 		expect(await screen.findByRole("button", { name: "Replace" })).toBeVisible();
 
 		mocks.client.deleteProfileAvatar.mockResolvedValue(profile);
@@ -164,5 +164,30 @@ describe("ProfilePage", () => {
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("nothing was deleted");
 		expect(mocks.signOut).not.toHaveBeenCalled();
+	});
+
+	it("keeps data retention on a control plane without profiles, with no danger zone", async () => {
+		mocks.client.getProfile.mockRejectedValue(new CloudCpError("not found", { status: 404, code: "not_found" }));
+		renderPage();
+		expect(await screen.findByText("Profiles aren't available")).toBeVisible();
+		expect(screen.getByText("Data retention")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Delete account" })).toBeNull();
+	});
+
+	it("keeps a failed sign-out after deleting visible, and retries only the sign-out", async () => {
+		renderPage();
+		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
+		mocks.client.deleteAccount.mockResolvedValue({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" });
+		mocks.signOut.mockRejectedValueOnce(new Error("The saved sign-in could not be removed."));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("The saved sign-in could not be removed.");
+		expect(mocks.navigate).not.toHaveBeenCalled();
+
+		await userEvent.click(within(dialog).getByRole("button", { name: "Sign out" }));
+		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" }));
+		expect(mocks.signOut).toHaveBeenCalledTimes(2);
+		expect(mocks.client.deleteAccount).toHaveBeenCalledTimes(1);
 	});
 });

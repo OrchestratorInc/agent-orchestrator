@@ -63,11 +63,15 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { client, ready, baseUrl, userId } = useCloudCp();
-	const { signOut } = useCloudSession();
+	const { signOut, session } = useCloudSession();
+	const signedIn = useRef(session?.user.id);
+	signedIn.current = session?.user.id;
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [typed, setTyped] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	// The account deleted here, until this app is signed out of it.
+	const [deleted, setDeleted] = useState<string | null>(null);
 
 	const preview = useQuery({
 		queryKey: ["cloud-account-deletion", baseUrl, userId],
@@ -87,22 +91,43 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 	const blocked = (data?.blockers.length ?? 0) > 0;
 	const matches = data !== undefined && typed.trim().toLowerCase() === data.confirmation.toLowerCase();
 
+	const leave = () => {
+		onOpenChange(false);
+		void navigate({ to: "/" });
+	};
+
+	// Signs this app out of the deleted account, unless another account
+	// signed in since; a failure says so and Sign out tries again.
+	const signOutDeleted = async (account: string) => {
+		if (signedIn.current !== account) {
+			leave();
+			return;
+		}
+		try {
+			await signOut();
+			leave();
+		} catch (failure) {
+			setError(t("profile.delete.signOutFailed", { message: failure instanceof Error ? failure.message : String(failure) }));
+		}
+	};
+
 	const confirm = async () => {
-		if (!data || !matches || blocked) return;
 		setBusy(true);
 		setError(null);
 		try {
-			await client.deleteAccount({ confirmation: typed.trim() });
-			onOpenChange(false);
-			await signOut().catch(() => undefined);
-			void navigate({ to: "/" });
-		} catch (failure) {
-			if (failure instanceof CloudCpError && failure.code === "account_deleted") {
-				onOpenChange(false);
-				await signOut().catch(() => undefined);
-				void navigate({ to: "/" });
+			if (deleted) {
+				await signOutDeleted(deleted);
 				return;
 			}
+			if (!data || !matches || blocked) return;
+			try {
+				await client.deleteAccount({ confirmation: typed.trim() });
+			} catch (failure) {
+				if (!(failure instanceof CloudCpError && failure.code === "account_deleted")) throw failure;
+			}
+			setDeleted(userId);
+			await signOutDeleted(userId);
+		} catch (failure) {
 			if (failure instanceof CloudCpError && failure.code === "account_deletion_blocked") void preview.refetch();
 			setError(deletionError(failure, t));
 		} finally {
@@ -111,7 +136,9 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 	};
 
 	let body;
-	if (data) {
+	if (deleted) {
+		body = <p role="status" className="text-control leading-5 text-muted-foreground">{t("profile.delete.deleted")}</p>;
+	} else if (data) {
 		body = (
 			<div className="flex flex-col gap-3">
 				<DeletionSummary preview={data} />
@@ -156,10 +183,10 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 			destructive
 			title={t("profile.delete.title")}
 			description={t("profile.delete.intro")}
-			confirmLabel={t("profile.delete.confirm")}
+			confirmLabel={deleted ? t("shell.signOut") : t("profile.delete.confirm")}
 			busy={busy}
 			busyLabel={t("profile.delete.deleting")}
-			confirmDisabled={!matches || blocked}
+			confirmDisabled={!deleted && (!matches || blocked)}
 			initialFocus="cancel"
 			initialFocusRef={data && !blocked ? inputRef : undefined}
 			error={error}

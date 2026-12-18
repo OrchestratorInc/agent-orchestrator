@@ -5620,6 +5620,8 @@
 	"profile.delete.rateLimited": "Demasiados intentos de eliminar esta cuenta. Inténtalo más tarde.",
 	"profile.delete.mismatch": "Ese no es el correo de tu cuenta.",
 	"profile.delete.unavailable": "Esta implementación de Orchestrator Cloud todavía no puede eliminar cuentas.",
+	"profile.delete.deleted": "Tu cuenta está eliminada.",
+	"profile.delete.signOutFailed": "Tu cuenta está eliminada, pero no se pudo cerrar la sesión en esta app: {{message}} Intenta cerrar sesión de nuevo.",
 	"settings.dataRetention.title": "Retención de datos",
 	"settings.dataRetention.label": "Conservar el contenido de mis sesiones en la nube durante",
 	"settings.dataRetention.description": "El contenido de tus sesiones en la nube, incluidas las sesiones de equipo que iniciaste, se elimina este número de días después de crear cada sesión: transcripciones, instrucciones y resultados. En una sesión que sigue en curso, el contenido se elimina cuando termina.",

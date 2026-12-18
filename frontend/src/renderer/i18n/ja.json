@@ -5465,6 +5465,8 @@
 	"profile.delete.rateLimited": "このアカウントの削除の試行が多すぎます。しばらくしてからお試しください。",
 	"profile.delete.mismatch": "アカウントのメールと一致しません。",
 	"profile.delete.unavailable": "この Orchestrator Cloud 環境はまだアカウントを削除できません。",
+	"profile.delete.deleted": "アカウントを削除しました。",
+	"profile.delete.signOutFailed": "アカウントは削除されましたが、このアプリからサインアウトできませんでした: {{message}} もう一度サインアウトしてください。",
 	"settings.dataRetention.title": "データ保持",
 	"settings.dataRetention.label": "クラウドセッションの内容の保持期間",
 	"settings.dataRetention.description": "あなたのクラウドセッション（あなたが開始したチームセッションを含む）の内容（トランスクリプト、プロンプト、出力）は、各セッションの作成からこの日数が過ぎると削除されます。実行中のセッションの内容は、終了した時点で削除されます。",

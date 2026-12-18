@@ -5465,6 +5465,8 @@
 	"profile.delete.rateLimited": "Zu viele Versuche, dieses Konto zu löschen. Versuche es später erneut.",
 	"profile.delete.mismatch": "Das ist nicht die E-Mail deines Kontos.",
 	"profile.delete.unavailable": "Diese Orchestrator-Cloud-Bereitstellung kann noch keine Konten löschen.",
+	"profile.delete.deleted": "Dein Konto ist gelöscht.",
+	"profile.delete.signOutFailed": "Dein Konto ist gelöscht, aber die App konnte nicht abgemeldet werden: {{message}} Versuche erneut, dich abzumelden.",
 	"settings.dataRetention.title": "Datenaufbewahrung",
 	"settings.dataRetention.label": "Inhalt meiner Cloud-Sitzungen aufbewahren für",
 	"settings.dataRetention.description": "Der Inhalt deiner Cloud-Sitzungen, auch von dir gestarteter Team-Sitzungen, wird so viele Tage nach dem Erstellen der jeweiligen Sitzung entfernt: Transkripte, Prompts und Ausgaben. Bei einer noch laufenden Sitzung wird der Inhalt entfernt, sobald sie endet.",

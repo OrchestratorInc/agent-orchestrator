@@ -5620,6 +5620,8 @@
 	"profile.delete.rateLimited": "Trop de tentatives de suppression de ce compte. Réessayez plus tard.",
 	"profile.delete.mismatch": "Ce n’est pas l’e-mail de votre compte.",
 	"profile.delete.unavailable": "Ce déploiement d’Orchestrator Cloud ne peut pas encore supprimer de comptes.",
+	"profile.delete.deleted": "Votre compte est supprimé.",
+	"profile.delete.signOutFailed": "Votre compte est supprimé, mais la déconnexion de cette app a échoué : {{message}} Réessayez de vous déconnecter.",
 	"settings.dataRetention.title": "Conservation des données",
 	"settings.dataRetention.label": "Conserver le contenu de mes sessions cloud pendant",
 	"settings.dataRetention.description": "Le contenu de vos sessions cloud, y compris les sessions d'équipe que vous avez lancées, est supprimé ce nombre de jours après la création de chaque session : transcriptions, instructions et résultats. Pour une session encore en cours, le contenu est supprimé dès qu'elle se termine.",

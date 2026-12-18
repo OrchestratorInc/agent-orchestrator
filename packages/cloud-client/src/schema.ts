@@ -98,7 +98,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description An uploaded profile picture, by the address a profile's avatarUrl gives. It needs no sign-in so an image element can show it; the address names the picture's content, so it is not guessable and never changes, and it is not found once the picture is replaced or removed, or its account deleted. */
+        /** @description An uploaded profile picture, by the address a profile's avatarUrl gives. It needs no sign-in so an image element can show it; the address names the picture's content, so it is not guessable and never changes, and it is not found once the picture is replaced or removed, or its account deleted. Only the viewer's own cache keeps it, for an hour, so a withdrawn picture stops showing within the hour. */
         get: operations["getProfileAvatar"];
         put?: never;
         post?: never;
@@ -11740,7 +11740,7 @@ export interface operations {
             /** @description The picture. */
             200: {
                 headers: {
-                    /** @description public, max-age=31536000, immutable */
+                    /** @description private, max-age=3600 */
                     "Cache-Control"?: string;
                     [name: string]: unknown;
                 };

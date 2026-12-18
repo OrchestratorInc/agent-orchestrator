@@ -333,7 +333,8 @@ paths:
         gives. It needs no sign-in so an image element can show it; the
         address names the picture's content, so it is not guessable and never
         changes, and it is not found once the picture is replaced or removed,
-        or its account deleted.
+        or its account deleted. Only the viewer's own cache keeps it, for an
+        hour, so a withdrawn picture stops showing within the hour.
       parameters:
         - name: userId
           in: path
@@ -352,7 +353,7 @@ paths:
           description: The picture.
           headers:
             Cache-Control:
-              description: public, max-age=31536000, immutable
+              description: private, max-age=3600
               schema:
                 type: string
           content:

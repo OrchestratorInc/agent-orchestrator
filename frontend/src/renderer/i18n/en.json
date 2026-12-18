@@ -5448,6 +5448,8 @@
 	"profile.delete.rateLimited": "Too many attempts to delete this account. Try again later.",
 	"profile.delete.mismatch": "That isn't your account's email.",
 	"profile.delete.unavailable": "This Orchestrator Cloud deployment can't delete accounts yet.",
+	"profile.delete.deleted": "Your account is deleted.",
+	"profile.delete.signOutFailed": "Your account is deleted, but signing this app out of it failed: {{message}} Try signing out again.",
 	"settings.dataRetention.title": "Data retention",
 	"settings.dataRetention.label": "Keep my cloud session content for",
 	"settings.dataRetention.description": "The content of your cloud sessions, including team sessions you started, is removed this many days after each session was created: transcripts, prompts and outputs. A session still running has its content removed once it ends.",
