@@ -3175,7 +3175,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const handleViewThreadInDiff = useLatestCallback(
 		(target: { line?: number; path: string; threadId?: string; source?: FilesSource }) => {
 			const { threadId } = target;
-			if (!threadId) {
+			// Cloud's Files view takes no thread request: its threads open on the file's diff.
+			if (session?.cloud || !threadId) {
 				handleOpenReviewFile(target);
 				return;
 			}
