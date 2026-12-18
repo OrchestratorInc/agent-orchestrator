@@ -13,14 +13,14 @@ Read the ao-rules skill first, in every run, and follow it. Send only what the u
 Match the user's words with the projects on every host (`project_list`). Two hosts have it: ask which one, unless memory has a default. No match: list the projects and ask.
 
 Then `session_list` with `host`, `projectId`, `kind` `orchestrator` and `active` true.
-- None: ask "There's no orchestrator in <project> on <host>. Start one with your request?" If Orchestrator refuses to start it, ask the user to open the project's orchestrator in Orchestrator, or offer one worker instead (ao-actions).
+- None: start one with the request (step 2), and say so in one line. The user's request is the yes. If Orchestrator refuses to start it, ask the user to open the project's orchestrator in Orchestrator, or offer one worker instead (ao-actions).
 - `exited`: ask the user to resume it in Orchestrator.
 - `provisionState` `failed`: say `provisionError` and ask the user to fix it in Orchestrator.
 
 ## 2. Send
 Write the request in the user's words, with the context it needs from this chat. Add no design choices of your own.
 
-**New orchestrator**, after the yes: `session_spawn` with its `host` and `projectId`, `kind` `orchestrator`, the request as `prompt` and a new `requestId`. Its kept `total` is 0.
+**New orchestrator:** `session_spawn` with its `host` and `projectId`, `kind` `orchestrator`, the request as `prompt` and a new `requestId`. Leave out `harness` and `model`: the project's settings apply. Its kept `total` is 0.
 
 **Live orchestrator:**
 1. `session_read` with `limit` 1. Keep its `total`.
