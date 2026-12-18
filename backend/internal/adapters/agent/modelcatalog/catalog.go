@@ -482,6 +482,9 @@ func discoverClaudeCatalog(
 	base.Models = LabelClaudeAliasVersions(applyClaudeConfiguredDefault(normalized, settings.Model), normalized)
 	base.SelectionMode = ports.ModelSelectionCatalog
 	base.Source = "provider"
+	if spec, ok := harnessendpoint.Lookup(request.AgentID); ok && (strings.TrimSpace(settings.Env[spec.BaseURLEnv]) != "" || strings.TrimSpace(request.Env[spec.BaseURLEnv]) != "") {
+		base.CustomEndpoint = true
+	}
 	return base, nil
 }
 
@@ -501,6 +504,7 @@ func claudeConfiguredOnlyCatalog(ctx context.Context, request ports.AgentModelDi
 	base := Manual(request.AgentID)
 	base.Models = models
 	base.Source = "configured"
+	base.CustomEndpoint = true
 	return base, true
 }
 
