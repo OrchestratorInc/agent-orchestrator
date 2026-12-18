@@ -864,6 +864,32 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 	})
 }
 
+// A released held tell that notified but failed its chat card retries only the card, even if the user is back
+// and the project paused before the retry.
+func TestNotifiedHeldTellRetriesItsCardPastTheReleaseGuards(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.userWrites()
+	r.endWith("Release is ready.")
+	r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
+	r.recordErr = errors.New("no conversation yet")
+	_ = r.h.Tick(r.ctx)
+	if len(r.notes) != 1 || len(r.shown) != 0 || r.held() != 1 {
+		t.Fatalf("notes = %+v chat = %+v held = %d, want notified and the card kept to retry", r.notes, r.shown, r.held())
+	}
+	r.setPaused(true)
+	r.userWrites()
+	r.tick(r.h)
+	if len(r.notes) != 1 {
+		t.Fatalf("notes = %+v, want no second notification", r.notes)
+	}
+	if len(r.shown) != 1 || r.shown[0].NotificationID != "ntf_1" || r.held() != 0 {
+		t.Fatalf("chat = %+v held = %d, want the card written once", r.shown, r.held())
+	}
+	if texts := r.pendingDigestTexts(); len(texts) != 0 {
+		t.Fatalf("digest = %v, want no digest line for a tell already sent", texts)
+	}
+}
+
 func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.addWorkerRoutine("rt_brief", "Morning brief")

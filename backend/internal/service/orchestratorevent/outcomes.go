@@ -1016,35 +1016,21 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 	}
 	var errs []error
 	for _, h := range held {
-		if o.userActive(ctx, h.wake, now) {
-			keep(h)
-			continue
-		}
-		// A digest delivered meanwhile already told the user.
-		if h.digestID != "" && !pending[h.digestID] {
-			continue
-		}
-		// A pause applies again on release: it leaves the tell to its digest line.
-		project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
-		if err != nil {
-			keep(h)
-			errs = append(errs, err)
-			continue
-		}
-		if project.Config.Paused {
-			o.d.Logger.Info("orchestrator held tell not sent: paused", "wakeKey", h.wake.Key)
-			// With the digest off its stand-in shows nowhere, so it is retired rather than sent later.
-			if !project.Config.Digest.Enabled {
-				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {
-					errs = append(errs, err)
-				}
-			} else if len(h.wake.RoutineResults) > 0 {
-				// The digest does not take a stand-in with routine results, so its headline joins it as a line.
-				errs = append(errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, h.message, h.digestID, now))
-			}
+		// A tell that already notified only owes its chat card, so the guards below, which decide whether to
+		// notify at all, do not apply to its retry.
+		if h.wake.NotificationID == "" && o.heldTellWaits(ctx, h, pending, now, keep, &errs) {
 			continue
 		}
 		id, err := o.sendTell(ctx, h.wake, h.message)
+		if err != nil && id != "" && h.digestID != "" {
+			// The notification went out, so its digest stand-in is retired now rather than shown again while
+			// the card is retried.
+			if _, markErr := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "tell:"+id, now); markErr != nil {
+				errs = append(errs, markErr)
+			} else {
+				h.digestID = ""
+			}
+		}
 		if err != nil {
 			h.wake.NotificationID = id
 			keep(h)
@@ -1059,6 +1045,41 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		o.d.Logger.Info("orchestrator tell released after the quiet window", "wakeKey", h.wake.Key, "notificationId", id, "heldFor", now.Sub(h.since).Round(time.Second).String())
 	}
 	return errors.Join(errs...)
+}
+
+// heldTellWaits applies the release guards to a held tell that has not notified yet: it is kept while the user is
+// active, dropped when a digest already told the user, and left to the digest while the project is paused. It
+// reports whether the tell is not sent now.
+func (o *Outcomes) heldTellWaits(ctx context.Context, h heldTell, pending map[string]bool, now time.Time, keep func(heldTell), errs *[]error) bool {
+	if o.userActive(ctx, h.wake, now) {
+		keep(h)
+		return true
+	}
+	// A digest delivered meanwhile already told the user.
+	if h.digestID != "" && !pending[h.digestID] {
+		return true
+	}
+	// A pause applies again on release: it leaves the tell to its digest line.
+	project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
+	if err != nil {
+		keep(h)
+		*errs = append(*errs, err)
+		return true
+	}
+	if project.Config.Paused {
+		o.d.Logger.Info("orchestrator held tell not sent: paused", "wakeKey", h.wake.Key)
+		// With the digest off its stand-in shows nowhere, so it is retired rather than sent later.
+		if !project.Config.Digest.Enabled {
+			if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {
+				*errs = append(*errs, err)
+			}
+		} else if len(h.wake.RoutineResults) > 0 {
+			// The digest does not take a stand-in with routine results, so its headline joins it as a line.
+			*errs = append(*errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, h.message, h.digestID, now))
+		}
+		return true
+	}
+	return false
 }
 
 // OpenWakeReports lists the reports of wakes still waiting for an outcome, which retention must keep.
