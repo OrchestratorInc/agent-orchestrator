@@ -2,25 +2,20 @@ import { create } from "zustand";
 import { isActiveInstallJob, isFailedInstallJob, type InstallJob } from "../hooks/useHarnessUpdates";
 import { AGENT_OPTIONS, type AgentId } from "../lib/agent-options";
 
-/** How long a finished update reads as done in the sidebar before the strip clears. */
 export const HARNESS_UPDATE_DONE_MS = 4_000;
 
-/** How a harness job this launch watched run ended. */
 export type HarnessUpdateOutcome = {
 	agentId: AgentId;
 	status: "succeeded" | "failed";
 	job: InstallJob;
-	/** Order of arrival, newest highest. */
 	seq: number;
 };
 
 type HarnessUpdateActivityState = {
-	/** Harness jobs seen running, so only a run that ended while the app watched reports an outcome. */
-	running: ReadonlySet<AgentId>;
+	/** Agents seen with an active job, keyed to that job's start time. */
+	running: ReadonlyMap<AgentId, string | undefined>;
 	outcomes: Partial<Record<AgentId, HarnessUpdateOutcome>>;
-	/** Feeds the shared install-jobs list; safe to call from every reader. */
 	observe: (jobs: readonly InstallJob[] | undefined) => void;
-	/** The person has seen this outcome (opened it, or a new run replaced it). */
 	clear: (agentId: AgentId) => void;
 };
 
@@ -30,31 +25,33 @@ const isAgentJob = (job: InstallJob): job is InstallJob & { target: AgentId } =>
 let seq = 0;
 
 export const useHarnessUpdateActivityStore = create<HarnessUpdateActivityState>((set, get) => ({
-	running: new Set(),
+	running: new Map(),
 	outcomes: {},
 	observe: (jobs) => {
 		if (!jobs) return;
 		const { running, outcomes } = get();
-		let nextRunning: Set<AgentId> | undefined;
+		let nextRunning: Map<AgentId, string | undefined> | undefined;
 		let nextOutcomes: Partial<Record<AgentId, HarnessUpdateOutcome>> | undefined;
 		for (const job of jobs) {
 			if (!isAgentJob(job)) continue;
 			const agentId = job.target;
+			const startedAt = job.startedAt ?? undefined;
 			if (isActiveInstallJob(job)) {
-				if (!running.has(agentId)) (nextRunning ??= new Set(running)).add(agentId);
-				// A new run replaces whatever the last one left behind.
+				if (!running.has(agentId) || running.get(agentId) !== startedAt) (nextRunning ??= new Map(running)).set(agentId, startedAt);
 				if (outcomes[agentId]) delete (nextOutcomes ??= { ...outcomes })[agentId];
 				continue;
 			}
 			if (!running.has(agentId)) continue;
-			(nextRunning ??= new Set(running)).delete(agentId);
+			const watched = running.get(agentId);
+			(nextRunning ??= new Map(running)).delete(agentId);
+			// After a daemon restart the list can hold an older run's result, not the one watched.
+			if (watched && startedAt && watched !== startedAt) continue;
 			const status = job.status === "succeeded" ? "succeeded" : isFailedInstallJob(job) ? "failed" : undefined;
 			if (!status) continue;
 			const outcome: HarnessUpdateOutcome = { agentId, status, job, seq: ++seq };
 			(nextOutcomes ??= { ...outcomes })[agentId] = outcome;
 			if (status === "succeeded") {
 				window.setTimeout(() => {
-					// Only this outcome: a later run's result stays.
 					if (get().outcomes[agentId] === outcome) get().clear(agentId);
 				}, HARNESS_UPDATE_DONE_MS);
 			}

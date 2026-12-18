@@ -1,6 +1,5 @@
 import { create } from "zustand";
 
-/** Renderer storage lives under ~/.ao/electron, like the app's other UI preferences. */
 export const harnessAutoUpdateStorageKey = "ao.harnessAutoUpdate";
 
 function storage() {
@@ -17,7 +16,6 @@ function initialEnabled(): boolean {
 }
 
 type HarnessAutoUpdateState = {
-	/** Install newer releases of this computer's harnesses without asking. Off by default. */
 	enabled: boolean;
 	setEnabled: (enabled: boolean) => void;
 };
@@ -28,7 +26,7 @@ export const useHarnessAutoUpdateStore = create<HarnessAutoUpdateState>((set) =>
 		try {
 			storage()?.setItem(harnessAutoUpdateStorageKey, enabled ? "true" : "false");
 		} catch {
-			// The in-memory choice still applies for this launch.
+			// Storage can be unavailable; the choice still holds for this launch.
 		}
 		set({ enabled });
 	},

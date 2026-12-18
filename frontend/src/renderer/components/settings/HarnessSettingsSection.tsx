@@ -91,7 +91,6 @@ export function HarnessSettingsSection({
 	</SettingsSection>;
 }
 
-/** This computer's agents only: Cloud versions and remote machines keep their own offers. */
 function HarnessAutoUpdateRow() {
 	const { t } = useTranslation();
 	const enabled = useHarnessAutoUpdateStore((state) => state.enabled);

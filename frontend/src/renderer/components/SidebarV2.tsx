@@ -1596,7 +1596,6 @@ export const SidebarV2 = memo(function SidebarV2({
 				>
 					<div className={FOOTER_UPDATES_CLASS}>
 						<CloudSuggestionSidebarBanner tabIndex={isCollapsed ? -1 : 0} />
-						{/* Agent updates sit above AO's own: what is running now first. */}
 						<SidebarHarnessUpdateRow enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? -1 : 0} />
 						<SidebarUpdateRow
 							onRequestInstall={openUpdateInstallPrompt}

@@ -51,7 +51,7 @@ describe("sidebar harness update strip", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		jobs = [];
-		useHarnessUpdateActivityStore.setState({ running: new Set(), outcomes: {} });
+		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		openGlobalSettings = vi.fn();
 		useUiStore.setState({ openGlobalSettings } as never);
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
@@ -139,6 +139,15 @@ describe("sidebar harness update strip", () => {
 		const client = mount();
 		await waitFor(() => expect(client.getQueryData(installJobsQueryKey)).toBeDefined());
 		expect(screen.queryByRole("button")).toBeNull();
+	});
+
+	it("ignores an older result the daemon reports after a restart", async () => {
+		jobs = [job("codex", "waiting_for_idle", { startedAt: "2026-12-18T10:05:00Z" })];
+		const client = mount();
+		await screen.findByTestId("sidebar-harness-update-active");
+		act(() => client.setQueryData(installJobsQueryKey, [job("codex", "succeeded", { startedAt: "2026-12-17T09:00:00Z" })]));
+		await waitFor(() => expect(screen.queryByTestId("sidebar-harness-update-active")).toBeNull());
+		expect(screen.queryByTestId("sidebar-harness-update-done")).toBeNull();
 	});
 
 	it("shows the updating agent in the collapsed rail", async () => {

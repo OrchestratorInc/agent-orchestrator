@@ -13,6 +13,7 @@ import { useUiStore } from "../stores/ui-store";
 import { useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
+import type { AgentId } from "../lib/agent-options";
 
 function mountNotice(enabled = true, client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })) {
 	const view = render(<QueryClientProvider client={client}><TooltipProvider><HarnessUpdateNotice enabled={enabled} /></TooltipProvider></QueryClientProvider>);
@@ -62,7 +63,7 @@ describe("startup harness update notice", () => {
 		localStorage.clear();
 		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
-		useHarnessUpdateActivityStore.setState({ running: new Set(), outcomes: {} });
+		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		const readiness = { agents: [agentReadiness("claude-code", "Claude Code")] };
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
 			if (path === "/api/v1/agents/readiness") return { data: readiness } as never;
@@ -612,7 +613,7 @@ describe("harness updates while sessions run", () => {
 		localStorage.clear();
 		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
-		useHarnessUpdateActivityStore.setState({ running: new Set(), outcomes: {} });
+		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		advisories = { "claude-code": claudeAdvisory };
 		installs = [];
 		installResponse = (agent) => ({ data: { target: agent, status: "installing" } });
@@ -769,6 +770,38 @@ describe("harness updates while sessions run", () => {
 		mountNotice();
 		expect(await screen.findByRole("button", { name: "Update" })).toBeEnabled();
 		expect(installs).toHaveLength(0);
+	});
+
+	it("runs automatic updates one at a time and stops when they are turned off", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		advisories = { "claude-code": claudeAdvisory, codex: { ...claudeAdvisory, agentId: "codex" }, cursor: { ...claudeAdvisory, agentId: "cursor" } };
+		installResponse = (agent) => {
+			jobs = [{ target: agent, status: "installing", startedAt: "2026-12-18T10:00:00Z" }];
+			return { data: jobs[0] };
+		};
+		mountNotice();
+		await waitFor(() => expect(installs).toHaveLength(1));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1500)); });
+		expect(installs).toHaveLength(1);
+		const first = installs[0].agent;
+		advisories[first] = { ...advisories[first], status: "current", currentVersion: "2.1.292" };
+		jobs = [{ target: first, status: "succeeded", startedAt: "2026-12-18T10:00:00Z" }];
+		await waitFor(() => expect(installs).toHaveLength(2), { timeout: 3000 });
+		const second = installs[1].agent;
+		expect(second).not.toBe(first);
+		act(() => useHarnessAutoUpdateStore.getState().setEnabled(false));
+		advisories[second] = { ...advisories[second], status: "current", currentVersion: "2.1.292" };
+		jobs = [{ target: second, status: "succeeded", startedAt: "2026-12-18T10:00:00Z" }];
+		await waitFor(() => expect(useHarnessUpdateActivityStore.getState().outcomes[second as AgentId]?.status).toBe("succeeded"), { timeout: 3000 });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(installs).toHaveLength(2);
+	});
+
+	it("explains on the card an update the daemon turned down without running it", async () => {
+		installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
+		mountNotice();
+		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("The npm prefix that owns Claude Code is not writable.");
 	});
 
 	it("shows an automatic update the daemon refused on the card", async () => {
