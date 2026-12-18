@@ -5464,6 +5464,7 @@
 	"profile.delete.deleting": "삭제 중",
 	"profile.delete.loadFailed": "계정을 삭제하면 무엇이 삭제되는지 확인하지 못했습니다. 다시 시도하세요.",
 	"profile.delete.failed": "지금은 계정을 삭제할 수 없었고 아무것도 삭제되지 않았습니다. 몇 분 후 다시 시도하세요.",
+	"profile.delete.unconfirmed": "계정이 삭제되었는지 확인하지 못했습니다. 다시 시도하세요. 삭제되었다면 이 앱에서 로그아웃됩니다.",
 	"profile.delete.rateLimited": "이 계정 삭제 시도가 너무 많습니다. 나중에 다시 시도하세요.",
 	"profile.delete.mismatch": "계정 이메일과 다릅니다.",
 	"profile.delete.unavailable": "이 Orchestrator Cloud 배포는 아직 계정을 삭제할 수 없습니다.",

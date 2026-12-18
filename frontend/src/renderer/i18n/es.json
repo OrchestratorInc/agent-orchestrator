@@ -5619,6 +5619,7 @@
 	"profile.delete.deleting": "Eliminando",
 	"profile.delete.loadFailed": "No se pudo comprobar qué elimina borrar tu cuenta. Inténtalo de nuevo.",
 	"profile.delete.failed": "No se pudo eliminar tu cuenta ahora y no se eliminó nada. Inténtalo de nuevo en unos minutos.",
+	"profile.delete.unconfirmed": "No se pudo confirmar si tu cuenta se eliminó. Inténtalo de nuevo: si se eliminó, esta app cerrará la sesión.",
 	"profile.delete.rateLimited": "Demasiados intentos de eliminar esta cuenta. Inténtalo más tarde.",
 	"profile.delete.mismatch": "Ese no es el correo de tu cuenta.",
 	"profile.delete.unavailable": "Esta implementación de Orchestrator Cloud todavía no puede eliminar cuentas.",

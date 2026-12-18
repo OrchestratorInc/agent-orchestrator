@@ -5464,6 +5464,7 @@
 	"profile.delete.deleting": "Wird gelöscht",
 	"profile.delete.loadFailed": "Es konnte nicht geprüft werden, was das Löschen deines Kontos entfernt. Versuche es erneut.",
 	"profile.delete.failed": "Dein Konto konnte gerade nicht gelöscht werden, und es wurde nichts gelöscht. Versuche es in ein paar Minuten erneut.",
+	"profile.delete.unconfirmed": "Es ließ sich nicht bestätigen, ob dein Konto gelöscht wurde. Versuche es erneut: Wurde es gelöscht, meldet sich die App davon ab.",
 	"profile.delete.rateLimited": "Zu viele Versuche, dieses Konto zu löschen. Versuche es später erneut.",
 	"profile.delete.mismatch": "Das ist nicht die E-Mail deines Kontos.",
 	"profile.delete.unavailable": "Diese Orchestrator-Cloud-Bereitstellung kann noch keine Konten löschen.",

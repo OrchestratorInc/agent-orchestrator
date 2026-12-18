@@ -32,7 +32,9 @@ function deletionError(error: unknown, t: TFunction): string {
 			return t("profile.accountChanged");
 	}
 	if (error.status === 404 || error.status === 405 || error.status === 501) return t("profile.delete.unavailable");
-	return t("profile.delete.failed");
+	// Only this answer says nothing was deleted; any other may have lost a deletion that went through.
+	if (error.code === "account_deletion_incomplete") return t("profile.delete.failed");
+	return t("profile.delete.unconfirmed");
 }
 
 /** What deleting the account removes, as the control plane counts it. */

@@ -1636,6 +1636,27 @@ describe("cloud:signOut", () => {
     expect(order).toEqual(["telemetry retired", "notified"]);
     await rm(dataDir, { recursive: true, force: true });
   });
+
+  it("asks to try again, without telling the renderers they are signed out, when a saved sign-in is hidden after the cleanup", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockReset();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => {
+      await writeAuthStore(dataDir, {
+        session: { accessToken: "token_B", refreshToken: "refresh_B", authProvider: "workos", user: { id: "user_B", email: "b@example.com", displayName: "B" }, storedAt: new Date().toISOString() },
+        pkce: null,
+      });
+      mocks.encryptionAvailable = false;
+    });
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as () => Promise<boolean>;
+    try {
+      await expect(handler()).rejects.toThrow("can't be checked right now");
+      expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    } finally {
+      mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("cloud:signOut for one account", () => {

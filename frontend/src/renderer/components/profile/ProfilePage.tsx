@@ -140,6 +140,12 @@ function ProfileAccountSection({
 	// The name the control plane last confirmed, which a failed rename goes back to.
 	const saved = useRef(committed.current);
 	const renames = useRef(0);
+	// Counts typing in the name field, so a settling rename never replaces a newer draft.
+	const edits = useRef(0);
+	const editName = (value: string) => {
+		edits.current += 1;
+		setName(value);
+	};
 	const [busy, setBusy] = useState<"upload" | "remove" | "name" | null>(null);
 	const [notice, setNotice] = useState<Notice | null>(null);
 	const upload = profile.avatarUpload;
@@ -149,19 +155,21 @@ function ProfileAccountSection({
 		setBusy(kind);
 		setNotice(null);
 		const nameSave = kind === "name" ? ++renames.current : 0;
+		const editsAtSubmit = edits.current;
+		const untouched = () => edits.current === editsAtSubmit;
 		try {
 			const next = await action();
 			if (nameSave !== 0) saved.current = { name: next.displayName, custom: next.displayNameCustom };
 			// Only the latest name save settles the name; a picture change leaves a draft alone.
 			if (nameSave !== 0 && nameSave === renames.current) {
 				committed.current = { name: next.displayName, custom: next.displayNameCustom };
-				setName(next.displayName);
+				if (untouched()) setName(next.displayName);
 			}
 			setNotice({ kind: "saved" });
 		} catch (error) {
 			if (nameSave !== 0 && nameSave === renames.current) {
 				committed.current = saved.current;
-				setName(saved.current.name);
+				if (untouched()) setName(saved.current.name);
 			}
 			setNotice({ kind: "error", message: profileError(error, t) });
 		} finally {
@@ -249,7 +257,7 @@ function ProfileAccountSection({
 						id="profile-display-name"
 						label={t("profile.displayName")}
 						value={name}
-						onChange={setName}
+						onChange={editName}
 						onCommit={commitName}
 						onCancel={() => setName(committed.current.name)}
 						placeholder={profile.providerDisplayName || profile.email}

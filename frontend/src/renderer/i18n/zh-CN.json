@@ -5446,6 +5446,7 @@
 	"profile.delete.deleting": "正在删除",
 	"profile.delete.loadFailed": "无法确认删除账户会移除哪些内容，请重试。",
 	"profile.delete.failed": "暂时无法删除你的账户，且未删除任何内容。请几分钟后重试。",
+	"profile.delete.unconfirmed": "无法确认你的账户是否已删除。请重试：如果已删除，此应用会退出登录。",
 	"profile.delete.rateLimited": "删除此账户的尝试次数过多，请稍后再试。",
 	"profile.delete.mismatch": "这不是你账户的邮箱。",
 	"profile.delete.unavailable": "此 Orchestrator Cloud 部署暂不支持删除账户。",

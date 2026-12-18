@@ -165,7 +165,7 @@ export function useCloudSession(): UseCloudSessionResult {
   };
 
   const signOut = async () => {
-    await aoBridge.cloud.signOut();
+    if ((await aoBridge.cloud.signOut()) === false) return;
     publishChange(null);
   };
 

@@ -5619,6 +5619,7 @@
 	"profile.delete.deleting": "Suppression",
 	"profile.delete.loadFailed": "Impossible de vérifier ce que supprime la suppression de votre compte. Réessayez.",
 	"profile.delete.failed": "Votre compte n’a pas pu être supprimé pour l’instant, et rien n’a été supprimé. Réessayez dans quelques minutes.",
+	"profile.delete.unconfirmed": "Impossible de confirmer la suppression de votre compte. Réessayez : s'il a été supprimé, cette app s'en déconnecte.",
 	"profile.delete.rateLimited": "Trop de tentatives de suppression de ce compte. Réessayez plus tard.",
 	"profile.delete.mismatch": "Ce n’est pas l’e-mail de votre compte.",
 	"profile.delete.unavailable": "Ce déploiement d’Orchestrator Cloud ne peut pas encore supprimer de comptes.",

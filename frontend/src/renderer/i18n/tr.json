@@ -5447,6 +5447,7 @@
 	"profile.delete.deleting": "Siliniyor",
 	"profile.delete.loadFailed": "Hesabını silmenin neleri kaldıracağı kontrol edilemedi. Tekrar dene.",
 	"profile.delete.failed": "Hesabın şu anda silinemedi ve hiçbir şey silinmedi. Birkaç dakika sonra tekrar dene.",
+	"profile.delete.unconfirmed": "Hesabının silinip silinmediği doğrulanamadı. Tekrar dene: silindiyse bu uygulama hesaptan çıkış yapar.",
 	"profile.delete.rateLimited": "Bu hesabı silmek için çok fazla deneme yapıldı. Daha sonra tekrar dene.",
 	"profile.delete.mismatch": "Bu, hesabının e-postası değil.",
 	"profile.delete.unavailable": "Bu Orchestrator Cloud kurulumu henüz hesap silemiyor.",

@@ -5464,6 +5464,7 @@
 	"profile.delete.deleting": "削除中",
 	"profile.delete.loadFailed": "アカウント削除で何が削除されるか確認できませんでした。もう一度お試しください。",
 	"profile.delete.failed": "今はアカウントを削除できませんでした。何も削除されていません。数分後にもう一度お試しください。",
+	"profile.delete.unconfirmed": "アカウントが削除されたかどうかを確認できませんでした。もう一度お試しください。削除されていれば、このアプリはサインアウトします。",
 	"profile.delete.rateLimited": "このアカウントの削除の試行が多すぎます。しばらくしてからお試しください。",
 	"profile.delete.mismatch": "アカウントのメールと一致しません。",
 	"profile.delete.unavailable": "この Orchestrator Cloud 環境はまだアカウントを削除できません。",

@@ -5447,6 +5447,7 @@
 	"profile.delete.deleting": "Deleting",
 	"profile.delete.loadFailed": "Couldn't check what deleting your account removes. Try again.",
 	"profile.delete.failed": "Your account couldn't be deleted right now, and nothing was deleted. Try again in a few minutes.",
+	"profile.delete.unconfirmed": "Couldn't confirm whether your account was deleted. Try again: if it was, this app signs out of it.",
 	"profile.delete.rateLimited": "Too many attempts to delete this account. Try again later.",
 	"profile.delete.mismatch": "That isn't your account's email.",
 	"profile.delete.unavailable": "This Orchestrator Cloud deployment can't delete accounts yet.",

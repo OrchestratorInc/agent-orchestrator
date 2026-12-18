@@ -1231,7 +1231,6 @@ export function installCloudIPC(
     const store = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
     if (store?.session) return false;
     if (store === null || await savedSignInMayExist(dataDir)) {
-      if (account === undefined) return false;
       throw new AoError("CLOUD_SIGN_OUT_UNVERIFIED", "The saved Orchestrator Cloud sign-in can't be checked right now. Try again in a moment.");
     }
     notifyRenderers(null);

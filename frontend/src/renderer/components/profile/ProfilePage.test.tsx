@@ -188,6 +188,11 @@ describe("ProfilePage", () => {
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("nothing was deleted");
 
+		mocks.deleteAccount.mockRejectedValue(new CloudCpError("timed out", { status: 504, code: "timeout" }));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't confirm whether your account was deleted");
+		expect(within(dialog).getByRole("alert")).not.toHaveTextContent("nothing was deleted");
+
 		mocks.deleteAccount.mockRejectedValue(new CloudCpError("You are the only owner of Shared Co.", {
 			status: 409, code: "account_deletion_blocked",
 			details: { organizations: [{ id: "o3", displayName: "Shared Co", kind: "team", role: "owner", otherMembers: 2 }] },
@@ -293,6 +298,26 @@ describe("ProfilePage", () => {
 		finishUpload(profile);
 		await waitFor(() => expect(mocks.rename).toHaveBeenCalledTimes(2));
 		await waitFor(() => expect(screen.getByRole("button", { name: /Display name/ })).toHaveTextContent(/^Ada$/));
+	});
+
+	it("keeps what is typed while a rename is still saving", async () => {
+		renderPage();
+		await screen.findByTestId("profile-picture-input");
+		let finishRename: (value: CloudCpProfile) => void = () => undefined;
+		mocks.rename.mockReturnValue(new Promise<CloudCpProfile>((resolve) => { finishRename = resolve; }));
+		await userEvent.click(screen.getByRole("button", { name: /Display name/ }));
+		const first = screen.getByRole("textbox", { name: "Display name" });
+		await userEvent.clear(first);
+		await userEvent.type(first, "Ada{Enter}");
+		await waitFor(() => expect(mocks.rename).toHaveBeenCalledOnce());
+
+		await userEvent.click(screen.getByRole("button", { name: /Display name/ }));
+		const draft = screen.getByRole("textbox", { name: "Display name" });
+		await userEvent.clear(draft);
+		await userEvent.type(draft, "Grace");
+		finishRename({ ...profile, displayName: "Ada", displayNameCustom: true });
+		await waitFor(() => expect(screen.getByText("Saved.")).toBeVisible());
+		expect(screen.getByRole("textbox", { name: "Display name" })).toHaveValue("Grace");
 	});
 
 	it("sends one change at a time, so a picture's older answer never replaces a newer name", async () => {
