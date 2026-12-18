@@ -4684,14 +4684,13 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 /* Each message the person sends opens its own turn, so a run of them (sent
    while the bot is busy) is a run of turns, not of siblings in one stack. The
-   same join applies across them: a turn that ends on the person's bubble and
-   the turn after it that starts on one. The steps and the live row do not
-   count as something said, so they are skipped when finding what a turn ends on. */
-[data-bubble-turn]:has(> [data-bubble-stack] > :nth-last-child(1 of :not([data-turn-live-row], span))[data-bubble-user]) + [data-bubble-turn] > [data-bubble-stack] > [data-bubble-user][data-bubble-starts]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
+   turns sit 2px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
+   is marked data-bubble-joined the corners where they meet tighten as above. */
+[data-bubble-joined] > [data-bubble-stack]:first-child > [data-bubble-user]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
 }
 
-[data-bubble-turn]:has(> [data-bubble-stack] > :nth-last-child(1 of :not([data-turn-live-row], span))[data-bubble-user]):has(+ [data-bubble-turn] > [data-bubble-stack] > [data-bubble-user][data-bubble-starts]:first-child) > [data-bubble-stack] > :nth-last-child(1 of :not([data-turn-live-row], span)) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
+[data-bubble-turn]:has(+ [data-bubble-joined]) > [data-bubble-stack] > :nth-last-child(1 of [data-bubble-user]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-bottom-right-radius: 4px;
 }
 
@@ -4751,12 +4750,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 [data-bubble-stack] > :is(:has(> .chat-question-card), :has(> [data-bubble-row] > .chat-question-card)) {
 	row-gap: 10px;
 	margin-block: 8px;
-}
-
-/* A turn the bot starts on its own (a routine's run, a worker's report) carries
-   on from what it said last: 2px, not the 18px between turns. */
-[data-bubble-turn] + [data-bubble-turn]:not([data-chat-scroll-anchor]) > [data-bubble-stack]:first-child {
-	margin-top: -16px;
 }
 
 /* A table that stands as its own piece of a reply keeps only the gap between

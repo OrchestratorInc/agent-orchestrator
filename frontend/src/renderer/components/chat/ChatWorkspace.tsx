@@ -1650,6 +1650,16 @@ function ChatWorkspaceContent({
 		else releaseCarriedArtifactComments(carried);
 		if (outcome !== "unknown" && messageId) carriedByMessage.current.delete(messageId);
 	}, []);
+	// Typing instead of choosing is not an answer to a bot's open question: the question
+	// is cancelled, so the agent stops waiting on it and reads the message.
+	const cancelOpenQuestion = useStableCallback(async () => {
+		if (!questionInChat || !onResolveInput) return;
+		try {
+			await onResolveInput(questionInChat.id, "cancel");
+		} catch {
+			// The message still goes; a question that could not be cancelled stays as it was.
+		}
+	});
 	const sendWithRoute = useStableCallback(
 		async (
 			capturedQueueEdit: typeof queueEdit,
@@ -1725,15 +1735,7 @@ function ChatWorkspaceContent({
 			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
-			// Typing instead of choosing is not an answer to a bot's open question: the question
-			// is cancelled, so the agent stops waiting on it and reads the message.
-			if (questionInChat && onResolveInput) {
-				try {
-					await onResolveInput(questionInChat.id, "cancel");
-				} catch {
-					// The message still goes; a question that could not be cancelled stays as it was.
-				}
-			}
+			await cancelOpenQuestion();
 			try {
 				// A refused send throws past the count.
 				sent = resetContext
@@ -1846,9 +1848,14 @@ function ChatWorkspaceContent({
 					...current.filter((echo) => echo.clientMessageId !== id),
 					{ clientMessageId: id, text, createdAt: new Date().toISOString(), ...target },
 				]);
+				// Bring the reader to it as it is laid out, as a send does. Asked once the agent had
+				// taken it, the view had already followed the new row in one step.
+				setComposerSends((count) => count + 1);
 			}
 			const dropEcho = () => setSteerEchoes((current) => current.filter((echo) => echo.clientMessageId !== id));
 			try {
+				// A steer that recovers an earlier one asks again; it does not cancel anything.
+				if (!recoverOnly) await cancelOpenQuestion();
 				const outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
 				if (carried) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
 				// A refused steer stays in the composer, so its echo goes.
@@ -1857,8 +1864,6 @@ function ChatWorkspaceContent({
 					const acceptedAfterSequence = latestSequence() ?? 0;
 					setSteerEchoes((current) => current.map((echo) =>
 						echo.clientMessageId === id && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
-					// The turn took the steer: bring the reader to it.
-					if (target) setComposerSends((count) => count + 1);
 				}
 				return outcome;
 			} catch (error) {
@@ -1867,7 +1872,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[carryComments, latestSequence, onboardingSession, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, latestSequence, onboardingSession, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -5541,6 +5546,12 @@ export function Timeline({
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
+	// A bubbles chat spaces its turns itself (rowGapsAbove), as padding inside each row,
+	// so a turn that carries on from the one above can sit 2px under it.
+	const eraLook = useContext(BotEraLook);
+	const bubbleChatRows = useContext(BubbleReplies);
+	const paddedRows = Boolean(eraLook ? eraLook.bubbles : bubbleChatRows);
+	const turnGap = paddedRows ? 0 : CHAT_TURN_GAP;
 	const virtualItemKey = useCallback((index: number) => groups[index]!.key, [groups]);
 	const captureViewportResize = useCallback((instance: Virtualizer<HTMLDivElement, Element>) => {
 		const node = instance.scrollElement;
@@ -5583,12 +5594,12 @@ export function Timeline({
 		getItemKey: virtualItemKey,
 		estimateSize: () => estimatedTurnHeight,
 		onChange: () => followVirtualHeight.current(),
-		gap: CHAT_TURN_GAP,
+		gap: turnGap,
 		overscan: 2,
 		scrollMargin: virtualScrollMargin,
 		initialRect: { width: 768, height: CHAT_INITIAL_VIEWPORT_HEIGHT },
 		initialOffset: () => virtualized
-			? Math.max(0, groups.length * (estimatedTurnHeight + CHAT_TURN_GAP) - CHAT_INITIAL_VIEWPORT_HEIGHT)
+			? Math.max(0, groups.length * (estimatedTurnHeight + turnGap) - CHAT_INITIAL_VIEWPORT_HEIGHT)
 			: 0,
 		anchorTo: virtualized ? "end" : "start",
 		// The virtualizer's distance-from-end excludes the trailing prompt spacer.
@@ -5622,8 +5633,8 @@ export function Timeline({
 			// A bubbles chat can have a turn with nothing to draw (a routine's wake that only
 			// started its hidden worker). It takes no room, not the estimate, and gives back
 			// the gap that follows it, so the turns around it sit one gap apart.
-			const drawsNothing = collapseEmptyTurns && element.childElementCount > 0 && element.textContent === "" && element.getBoundingClientRect().height === 0;
-			const size = drawsNothing ? -CHAT_TURN_GAP : measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
+			const drawsNothing = collapseEmptyTurns && element.childElementCount > 0 && element.textContent === "" && element.getBoundingClientRect().height - (parseFloat(getComputedStyle(element).paddingTop) || 0) <= 0;
+			const size = drawsNothing ? -turnGap : measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
 			// Rows re-measure at the new width a frame after the viewport's last
 			// resize, with no further resize to restore after them: one above the
 			// anchored row would push it a line. Fresh from a resize run, a row that
@@ -5774,6 +5785,10 @@ export function Timeline({
 	const botEraGroups = useMemo(
 		() => botEras(groups, (group) => group.items.map(orchestratorModeMarker).findLast(Boolean), !botEraLook),
 		[groups, botEraLook],
+	);
+	const rowGapsAbove = useMemo(
+		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]))) : undefined),
+		[paddedRows, groups, botEraGroups],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -7104,7 +7119,7 @@ export function Timeline({
 						</div>
 					) : null}
 					{showTimelineStart ? <div ref={timelineStartBox} className="min-w-0">{timelineStart}</div> : null}
-					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
+					<div ref={virtualContent} className={virtualized ? "relative w-full" : paddedRows ? "flex min-w-0 flex-col" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
 						const renderTurn = (turn: TimelineGroup) => {
@@ -7196,10 +7211,15 @@ export function Timeline({
 								data-index={index}
 								// A turn drawn as bubbles: its bubbles take the tailed shape (styles.css).
 								data-bubble-turn={(botEraLook ? botEraLook.bubbles : bubbleReplies) && botEraGroups[index] ? "" : undefined}
-								style={row ? {
-									position: "absolute", top: 0, left: 0, width: "100%",
-									transform: `translateY(${row.start - virtualScrollMargin}px)`,
-								} : !group.live ? { contain: "layout style" } : undefined}
+								style={{
+									...(row ? {
+										position: "absolute", top: 0, left: 0, width: "100%",
+										transform: `translateY(${row.start - virtualScrollMargin}px)`,
+									} as const : !group.live ? { contain: "layout style" } as const : undefined),
+									paddingTop: rowGapsAbove?.[index].gap,
+								}}
+								// The person's message straight under one of theirs: the corners where they meet tighten (styles.css).
+								data-bubble-joined={rowGapsAbove?.[index].joined ? "" : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) ? "" : undefined}
 								data-chat-turn={group.key}
 							>
@@ -8994,6 +9014,34 @@ function groupPreview(group: TimelineGroup): GroupPreview {
 			: firstActivity?.detail?.text || firstActivity?.detail?.output || firstActivity?.summary;
 	const detail = detailSource ? previewText(detailSource, 240) : undefined;
 	return { title, detail: detail && detail !== title ? detail : undefined };
+}
+
+/** Who says an item, as a bubbles chat draws it; steps and notes it does not draw say nothing. */
+function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
+	if (item.kind === "message") return item.role === "user" ? (item.origin === "human" ? "user" : undefined) : "bot";
+	if (item.kind === "activity") {
+		if (isSteer(item)) return "user";
+		if (item.activityKind === "user_input") return "bot";
+	}
+	return undefined;
+}
+
+/**
+ * The room above a turn in a bubbles chat. A turn that carries on from the one above sits
+ * as close as bubbles in one turn do: 2px from the same side (the person's message right
+ * after one of theirs, a bot's own turn after its last), 10px where the other side takes
+ * over without a new prompt (a message sent under a reply). A new prompt after a reply,
+ * and anything not drawn as bubbles, keeps the 18px between turns.
+ */
+function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean): { gap: number; joined: boolean } {
+	if (!above) return { gap: 0, joined: false };
+	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP, joined: false };
+	const last = above.items.map(bubbleSide).findLast(Boolean);
+	const first = group.items.map(bubbleSide).find(Boolean);
+	if (!last || !first) return { gap: CHAT_TURN_GAP, joined: false };
+	if (first === "user" && last === "user") return { gap: 2, joined: true };
+	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP, joined: false };
+	return { gap: first === last ? 2 : 10, joined: false };
 }
 
 function groupHasHumanPrompt(group: TimelineGroup): boolean {
