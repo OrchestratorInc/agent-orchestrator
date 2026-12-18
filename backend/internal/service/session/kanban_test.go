@@ -907,3 +907,26 @@ func TestSessionBlockersOutliveTheNextStepWords(t *testing.T) {
 		t.Fatalf("blocks = %+v, want %+v", blocker.Blocks, want)
 	}
 }
+
+// The board groups sessions held by the same failing base check: each session
+// reports the lowest-numbered open PR its base's failure holds, with the run
+// and the fix to link, and none for a failure its base is still re-running.
+func TestSessionBaseFailureNamesTheHeldPR(t *testing.T) {
+	held := func(n int, f domain.BaseFailure) domain.PRFacts {
+		return domain.PRFacts{URL: fmt.Sprintf("https://github.com/o/r/pull/%d", n), Number: n, Host: "github.com", Repo: "o/r",
+			CI: domain.CIFailing, FollowUp: domain.FollowUpPlan{BaseFailure: f}}
+	}
+	failure := domain.BaseFailure{Branch: "master", BaseHead: "b1", Check: "Analyze (csharp)", URL: "run/9", FixPR: 12, FixSession: "mer-4"}
+	closed := held(3, failure)
+	closed.Closed = true
+	pending := held(4, domain.BaseFailure{Branch: "master", Check: "Analyze (csharp)", Pending: true})
+	got := sessionBaseFailure([]domain.PRFacts{held(20, failure), closed, pending, held(10, failure)})
+	want := &domain.BaseCIFailure{PR: 10, Repo: "github.com/o/r", Branch: "master", BaseHead: "b1", Check: "Analyze (csharp)", URL: "run/9",
+		FixPR: 12, FixURL: "https://github.com/o/r/pull/12", FixSession: "mer-4"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if got := sessionBaseFailure([]domain.PRFacts{pending, closed}); got != nil {
+		t.Fatalf("got %+v, want none for a pending failure or a closed PR", got)
+	}
+}

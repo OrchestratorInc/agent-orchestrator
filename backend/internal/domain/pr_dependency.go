@@ -36,6 +36,21 @@ type PRRef struct {
 // by number and URL, with the session that owns it when known; or a session
 // alone (no number or URL), declared as a blocker by ao session set-blockers,
 // or one with no PR waiting on this session.
+// BaseCIFailure is a check failing on a PR's base branch's head that the PR
+// fails too: the base's to fix. PRs held by the same failure share Repo,
+// Branch, Check and BaseHead.
+type BaseCIFailure struct {
+	PR         int       `json:"pr" description:"Number of the session's PR it holds."`
+	Repo       string    `json:"repo" description:"host/owner/repo of that PR."`
+	Branch     string    `json:"branch" description:"The base branch that fails."`
+	BaseHead   string    `json:"baseHead" description:"The base branch's head commit the check fails on."`
+	Check      string    `json:"check" description:"The failing check's name."`
+	URL        string    `json:"url,omitempty" description:"The page of the base's failing run, when known."`
+	FixPR      int       `json:"fixPr,omitempty" description:"The open PR that fixes it, when one is known."`
+	FixURL     string    `json:"fixUrl,omitempty" description:"FixPR's page."`
+	FixSession SessionID `json:"fixSession,omitempty" description:"The session that owns FixPR, when one does."`
+}
+
 type PRBlockLink struct {
 	Number  int       `json:"number"`
 	URL     string    `json:"url"`

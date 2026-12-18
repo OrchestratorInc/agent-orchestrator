@@ -196,6 +196,7 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	}
 	m.logConflictSkips(skips)
 	planDependencies(plans, deps)
+	m.noticeBaseFailures(ctx, recs, all, plans)
 	m.followUpPlans.Lock()
 	m.followUpPlans.byPR = plans
 	m.followUpPlans.Unlock()
@@ -395,6 +396,11 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited, BaseFailure: inherited, ParentSettling: settling}
 		if inherited.Check != "" && !inherited.Pending {
 			plan.BaseFailure.FixPR = m.fixingPR(ctx, all, pr, inherited)
+			for _, other := range all {
+				if plan.BaseFailure.FixPR > 0 && other.Number == plan.BaseFailure.FixPR && other.Repo == pr.Repo && other.Host == pr.Host {
+					plan.BaseFailure.FixSession = other.SessionID
+				}
+			}
 		}
 		dueNow := conflict != nil || baseFixed != nil || len(news) > 0
 		switch {

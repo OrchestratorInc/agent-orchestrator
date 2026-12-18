@@ -10445,6 +10445,8 @@ export interface components {
             autoInjectCI: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
+            /** @description A check failing on one of this session's open PRs that fails on its base branch's head too, so a fix to the base, not this session, unblocks it. */
+            baseFailure?: components["schemas"]["DomainBaseCIFailure"];
             /** @description What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name ("Depends on #N"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed. */
             blockedBy?: components["schemas"]["DomainPRBlockLink"][];
             /** @description The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed. */
@@ -10458,7 +10460,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Waiting on orchestrator" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Done" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Waiting on orchestrator" | "Base CI failing" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Done" | "Closed without merge" | "Terminated";
             effort?: string;
             harness?: string;
             /** Format: date-time */
@@ -11251,6 +11253,26 @@ export interface components {
             /** Format: date-time */
             lastActivityAt: string;
             state: string;
+        };
+        DomainBaseCIFailure: {
+            /** @description The base branch's head commit the check fails on. */
+            baseHead: string;
+            /** @description The base branch that fails. */
+            branch: string;
+            /** @description The failing check's name. */
+            check: string;
+            /** @description The open PR that fixes it, when one is known. */
+            fixPr?: number;
+            /** @description The session that owns FixPR, when one does. */
+            fixSession?: string;
+            /** @description FixPR's page. */
+            fixUrl?: string;
+            /** @description Number of the session's PR it holds. */
+            pr: number;
+            /** @description host/owner/repo of that PR. */
+            repo: string;
+            /** @description The page of the base's failing run, when known. */
+            url?: string;
         };
         DomainConversationBatchedDelivery: {
             deliveredWithTurnId: string;
@@ -13082,6 +13104,8 @@ export interface components {
             autoInjectCI: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
+            /** @description A check failing on one of this session's open PRs that fails on its base branch's head too, so a fix to the base, not this session, unblocks it. */
+            baseFailure?: components["schemas"]["DomainBaseCIFailure"];
             /** @description What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name ("Depends on #N"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed. */
             blockedBy?: components["schemas"]["DomainPRBlockLink"][];
             /** @description The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed. */
@@ -13094,7 +13118,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Waiting on orchestrator" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Done" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Waiting on orchestrator" | "Base CI failing" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Done" | "Closed without merge" | "Terminated";
             harness?: string;
             /** Format: date-time */
             hibernatedAt?: null | string;

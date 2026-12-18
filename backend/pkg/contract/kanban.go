@@ -305,7 +305,13 @@ type KanbanBaseFailure struct {
 	Branch string
 	Check  string
 	Test   string
-	FixPR  int
+	// URL is the page of the base's failing run of Check, when known.
+	URL   string
+	FixPR int
+	// FixURL and FixSession are FixPR's page and the session that owns it,
+	// when known.
+	FixURL     string
+	FixSession string
 	// Pending marks a failure the base commit the PR was pushed against had,
 	// while the base's head still runs the check; FixPR is then the merged PR
 	// that head is. AO tells the agent to rebase once it passes.
@@ -537,6 +543,9 @@ const (
 	// asked its orchestrator, which has not answered or handed it to the user
 	// yet. It is not the user's question mark.
 	DisplayWaitingOnOrchestrator DisplayStatus = "Waiting on orchestrator"
+	// DisplayBaseCIFailing is a PR whose only failing checks fail on its base
+	// branch's head too: the base's to fix, not the PR's, so it is not red.
+	DisplayBaseCIFailing DisplayStatus = "Base CI failing"
 	// Needs attention.
 	DisplayCIFailing      DisplayStatus = "CI failing"
 	DisplayMergeConflicts DisplayStatus = "Merge conflicts"
@@ -770,6 +779,15 @@ func withDependencies(step string, session KanbanSessionFacts, chosen KanbanPRFa
 	}
 	if s := chosen.ParentSettling; s.Number > 0 {
 		waits = append(waits, waited{s.Number, s.URL, s.Session})
+	}
+	if f := chosen.BaseFailure; inheritsCIFailure(chosen) {
+		if what := failingWhat(f); f.URL != "" && what != "" && !seen[what] && strings.Contains(step, what) {
+			seen[what] = true
+			links = append(links, KanbanLink{Text: what, URL: f.URL})
+		}
+		if f.FixPR > 0 && f.FixURL != "" {
+			waits = append(waits, waited{f.FixPR, f.FixURL, f.FixSession})
+		}
 	}
 	for _, w := range waits {
 		if text := fmt.Sprintf("#%d", w.number); w.url != "" && !seen[text] && namesPR(step, text) {
@@ -1177,6 +1195,8 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 	switch {
 	case pr.ReviewRun.Running:
 		return DisplayReviewing
+	case inheritsCIFailure(pr):
+		return DisplayBaseCIFailing
 	case pr.CI == CIFailing:
 		return DisplayCIFailing
 	case pr.Mergeability == MergeConflicting:
@@ -1218,7 +1238,7 @@ func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, n
 		return status
 	}
 	switch {
-	case pr.CI == CIFailing:
+	case ciFailsOnPR(pr):
 		return DisplayCIFailing
 	case pr.Mergeability == MergeConflicting:
 		return DisplayMergeConflicts
@@ -1228,6 +1248,8 @@ func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, n
 	// A draft with nothing else left.
 	case pr.Draft:
 		return DisplayDraft
+	case inheritsCIFailure(pr):
+		return DisplayBaseCIFailing
 	default:
 		return DisplayMergeConflicts
 	}
@@ -1247,10 +1269,7 @@ func inheritsCIFailure(pr KanbanPRFacts) bool {
 // inheritedStep says the PR's failing CI is its base branch's, and what
 // unblocks it: the fixing PR merging, when one is known.
 func inheritedStep(pr KanbanPRFacts) string {
-	what := pr.BaseFailure.Check
-	if pr.BaseFailure.Test != "" {
-		what = testClass(pr.BaseFailure.Test)
-	}
+	what := failingWhat(pr.BaseFailure)
 	if pr.BaseFailure.Pending {
 		step := "Waiting on " + pr.BaseFailure.Branch + "'s CI to finish"
 		if pr.BaseFailure.FixPR > 0 {
@@ -1260,9 +1279,17 @@ func inheritedStep(pr KanbanPRFacts) string {
 	}
 	step := "Fails on " + pr.BaseFailure.Branch + " too (" + what + ")"
 	if pr.BaseFailure.FixPR > 0 {
-		return step + fmt.Sprintf(", waiting on #%d to merge", pr.BaseFailure.FixPR)
+		return step + fmt.Sprintf(", waiting on #%d%s to merge", pr.BaseFailure.FixPR, ownedBy(pr.BaseFailure.FixSession))
 	}
 	return step + ": not this PR"
+}
+
+// failingWhat names a base failure: its test's class, else its check.
+func failingWhat(f KanbanBaseFailure) string {
+	if f.Test != "" {
+		return testClass(f.Test)
+	}
+	return f.Check
 }
 
 // testClass shortens a fully qualified test name to its class, which is what

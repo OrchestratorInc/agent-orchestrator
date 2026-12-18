@@ -3691,6 +3691,7 @@
 	"displayStatus.changesRequested": "Modifications demandées",
 	"displayStatus.waitingOnBasePR": "En attente de la PR de base",
 	"displayStatus.waitingOnOrchestrator": "En attente de l'Orchestrator",
+	"displayStatus.baseCIFailing": "CI de la branche de base en échec",
 	"displayStatus.mergeable": "Prêt à fusionner",
 	"displayStatus.approved": "Approuvé",
 	"displayStatus.merged": "Fusionné",

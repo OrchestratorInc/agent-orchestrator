@@ -836,7 +836,7 @@ type Session struct {
 	// important current fact about the session at the stage it sits in. It is
 	// derived after the column, from the facts that column reads, and ships in
 	// renderable form so clients print it without a mapping table of their own.
-	DisplayStatus DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Waiting on CI,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Waiting on orchestrator,Needs approval,Mergeable,Approved,Merged,Done,Closed without merge,Terminated"`
+	DisplayStatus DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Waiting on CI,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Waiting on orchestrator,Base CI failing,Needs approval,Mergeable,Approved,Merged,Done,Closed without merge,Terminated"`
 	// NextStep says, for a session with open PR work whose agent is not
 	// working, what happens next and when ("Follow-up due 11:16", "Waiting on
 	// CI since 10:52", "Reminded 3 times, needs you"), so a person can tell work
@@ -853,9 +853,13 @@ type Session struct {
 	// sessions waiting on this one. A session-only entry has no number or URL.
 	// Each appears once and the session's own PRs never do, so a client draws
 	// what blocks what from these, not from NextStep's words.
-	BlockedBy        []PRBlockLink `json:"blockedBy,omitempty" description:"What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name (\"Depends on #N\"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed."`
-	Blocks           []PRBlockLink `json:"blocks,omitempty" description:"The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed."`
-	TerminalHandleID string        `json:"terminalHandleId,omitempty"`
+	BlockedBy []PRBlockLink `json:"blockedBy,omitempty" description:"What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name (\"Depends on #N\"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed."`
+	// BaseFailure is a check failing on one of the session's open PRs that
+	// fails on its base branch's head too, so the base's fix, not the PR's
+	// agent, unblocks it. Nil when there is none.
+	BaseFailure      *BaseCIFailure `json:"baseFailure,omitempty" description:"A check failing on one of this session's open PRs that fails on its base branch's head too, so a fix to the base, not this session, unblocks it."`
+	Blocks           []PRBlockLink  `json:"blocks,omitempty" description:"The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed."`
+	TerminalHandleID string         `json:"terminalHandleId,omitempty"`
 	// TerminalTitle is the title the session's terminal program set, present
 	// only when it should label the session: it is meaningful and no explicit
 	// name outranks it. It never replaces the session's id or stored name.

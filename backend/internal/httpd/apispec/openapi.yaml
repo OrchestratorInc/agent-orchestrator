@@ -30500,6 +30500,11 @@ components:
           type: boolean
         autoReviewEnabled:
           type: boolean
+        baseFailure:
+          $ref: '#/components/schemas/DomainBaseCIFailure'
+          description: A check failing on one of this session's open PRs that fails
+            on its base branch's head too, so a fix to the base, not this session,
+            unblocks it.
         blockedBy:
           description: 'What this session waits on: the open PRs and live sessions
             it declared with ao session set-blockers, the PRs its PR bodies name ("Depends
@@ -30557,6 +30562,7 @@ components:
           - Changes requested
           - Waiting on base PR
           - Waiting on orchestrator
+          - Base CI failing
           - Needs approval
           - Mergeable
           - Approved
@@ -32691,6 +32697,42 @@ components:
       required:
       - state
       - lastActivityAt
+      type: object
+    DomainBaseCIFailure:
+      properties:
+        baseHead:
+          description: The base branch's head commit the check fails on.
+          type: string
+        branch:
+          description: The base branch that fails.
+          type: string
+        check:
+          description: The failing check's name.
+          type: string
+        fixPr:
+          description: The open PR that fixes it, when one is known.
+          type: integer
+        fixSession:
+          description: The session that owns FixPR, when one does.
+          type: string
+        fixUrl:
+          description: FixPR's page.
+          type: string
+        pr:
+          description: Number of the session's PR it holds.
+          type: integer
+        repo:
+          description: host/owner/repo of that PR.
+          type: string
+        url:
+          description: The page of the base's failing run, when known.
+          type: string
+      required:
+      - pr
+      - repo
+      - branch
+      - baseHead
+      - check
       type: object
     DomainConversationBatchedDelivery:
       properties:
@@ -37383,6 +37425,11 @@ components:
           type: boolean
         autoReviewEnabled:
           type: boolean
+        baseFailure:
+          $ref: '#/components/schemas/DomainBaseCIFailure'
+          description: A check failing on one of this session's open PRs that fails
+            on its base branch's head too, so a fix to the base, not this session,
+            unblocks it.
         blockedBy:
           description: 'What this session waits on: the open PRs and live sessions
             it declared with ao session set-blockers, the PRs its PR bodies name ("Depends
@@ -37438,6 +37485,7 @@ components:
           - Changes requested
           - Waiting on base PR
           - Waiting on orchestrator
+          - Base CI failing
           - Needs approval
           - Mergeable
           - Approved

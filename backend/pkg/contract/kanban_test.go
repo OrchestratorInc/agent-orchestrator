@@ -2229,15 +2229,24 @@ func TestDeriveKanbanPresentationAFailureTheBaseBranchHasIsNotThePRs(t *testing.
 		},
 	}
 	got := contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{inherited}, now, time.Minute)
-	if got.Column != contract.KanbanValidating || got.DisplayStatus != contract.DisplayCIFailing ||
+	if got.Column != contract.KanbanValidating || got.DisplayStatus != contract.DisplayBaseCIFailing ||
 		got.NextStep != "Fails on master too (LabsServiceTests), waiting on #11962 to merge" {
-		t.Fatalf("got %+v, want validating, CI failing, waiting on the fix", got)
+		t.Fatalf("got %+v, want validating, Base CI failing, waiting on the fix", got)
+	}
+	// With the base's run, the fix's page and its session known, the card
+	// links each.
+	linked := inherited
+	linked.BaseFailure.URL, linked.BaseFailure.FixURL, linked.BaseFailure.FixSession = "run/7", "pr/11962", "immybot-470"
+	got = contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{linked}, now, time.Minute)
+	wantLinks := []contract.KanbanLink{{Text: "LabsServiceTests", URL: "run/7"}, {Text: "#11962", URL: "pr/11962"}, {Text: "immybot-470", Session: "immybot-470"}}
+	if got.NextStep != "Fails on master too (LabsServiceTests), waiting on #11962 (immybot-470) to merge" || !reflect.DeepEqual(got.NextStepLinks, wantLinks) {
+		t.Fatalf("got %+v, want the run, the fix and its session linked", got)
 	}
 	unknownFix := inherited
 	unknownFix.BaseFailure.FixPR = 0
 	got = contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{unknownFix}, now, time.Minute)
-	if got.NextStep != "Fails on master too (LabsServiceTests): not this PR" {
-		t.Fatalf("next step = %q, want it named the base's", got.NextStep)
+	if got.NextStep != "Fails on master too (LabsServiceTests): not this PR" || got.DisplayStatus != contract.DisplayBaseCIFailing {
+		t.Fatalf("got %+v, want it named the base's", got)
 	}
 	working := idle
 	working.Activity = contract.ActivityActive

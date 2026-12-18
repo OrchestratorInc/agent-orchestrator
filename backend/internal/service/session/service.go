@@ -2438,6 +2438,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		NextStepLinks:    presentation.NextStepLinks,
 		BlockedBy:        blockedBy,
 		Blocks:           blocks,
+		BaseFailure:      sessionBaseFailure(prs),
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,

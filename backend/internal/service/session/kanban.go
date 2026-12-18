@@ -41,6 +41,30 @@ func deriveKanbanPresentation(
 // waits on nothing and blocks nothing. Each PR or session is listed once, PRs
 // in number order before sessions, and the session's own PRs never are: a PR
 // stacked on a sibling of the same session is no relation between sessions.
+// fixURL is the page of the open PR that fixes pr's base failure, if any.
+func fixURL(pr domain.PRFacts) string {
+	if n := pr.FollowUp.BaseFailure.FixPR; n > 0 {
+		return domain.SiblingPRURL(pr.URL, n)
+	}
+	return ""
+}
+
+// sessionBaseFailure is the base failure holding one of the session's open
+// PRs, the lowest-numbered: a failure the base's head still has, not one its
+// head is still running the check on.
+func sessionBaseFailure(prs []domain.PRFacts) *domain.BaseCIFailure {
+	var out *domain.BaseCIFailure
+	for _, pr := range prs {
+		f := pr.FollowUp.BaseFailure
+		if pr.Merged || pr.Closed || pr.CI != domain.CIFailing || f.Branch == "" || f.Pending || out != nil && out.PR < pr.Number {
+			continue
+		}
+		out = &domain.BaseCIFailure{PR: pr.Number, Repo: pr.Host + "/" + pr.Repo, Branch: f.Branch, BaseHead: f.BaseHead,
+			Check: f.Check, URL: f.URL, FixPR: f.FixPR, FixURL: fixURL(pr), FixSession: f.FixSession}
+	}
+	return out
+}
+
 func sessionBlockers(self domain.SessionID, prs []domain.PRFacts, declared, blocking []domain.PRBlockLink) (blockedBy, blocks []domain.PRBlockLink) {
 	own := make(map[string]bool, len(prs))
 	for _, pr := range prs {
@@ -74,7 +98,7 @@ func sessionBlockers(self domain.SessionID, prs []domain.PRFacts, declared, bloc
 		// A pending base failure's FixPR is the merged PR the base's head is,
 		// which waits on nothing.
 		if f := pr.FollowUp.BaseFailure; f.FixPR > 0 && !f.Pending {
-			blockedBy = add(blockedBy, domain.PRBlockLink{Number: f.FixPR, URL: domain.SiblingPRURL(pr.URL, f.FixPR)})
+			blockedBy = add(blockedBy, domain.PRBlockLink{Number: f.FixPR, URL: fixURL(pr), Session: f.FixSession})
 		}
 		for _, ref := range pr.FollowUp.Blocks {
 			blocks = add(blocks, domain.PRBlockLink{Number: ref.Number, URL: ref.URL, Session: ref.Session})
@@ -201,11 +225,14 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			FollowUpReminders:   pr.FollowUp.Reminders,
 			FollowUpStartsAgent: pr.FollowUp.StartsAgent,
 			BaseFailure: contract.KanbanBaseFailure{
-				Branch:  pr.FollowUp.BaseFailure.Branch,
-				Check:   pr.FollowUp.BaseFailure.Check,
-				Test:    pr.FollowUp.BaseFailure.Test,
-				FixPR:   pr.FollowUp.BaseFailure.FixPR,
-				Pending: pr.FollowUp.BaseFailure.Pending,
+				Branch:     pr.FollowUp.BaseFailure.Branch,
+				Check:      pr.FollowUp.BaseFailure.Check,
+				Test:       pr.FollowUp.BaseFailure.Test,
+				URL:        pr.FollowUp.BaseFailure.URL,
+				FixPR:      pr.FollowUp.BaseFailure.FixPR,
+				FixURL:     fixURL(pr),
+				Pending:    pr.FollowUp.BaseFailure.Pending,
+				FixSession: string(pr.FollowUp.BaseFailure.FixSession),
 			},
 			WaitingOn: kanbanDependencies(pr.FollowUp.WaitingOn),
 			ParentSettling: contract.KanbanParentSettling{Number: pr.FollowUp.ParentSettling.Number, URL: pr.FollowUp.ParentSettling.URL,
