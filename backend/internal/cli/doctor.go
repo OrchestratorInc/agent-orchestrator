@@ -909,7 +909,7 @@ func (c *commandContext) checkGitLabTokens(ctx context.Context, gitlabCfg config
 		restBase:  c.deps.DoctorGitLabRESTBase,
 	}
 	// Resolved after the hosts: the gitlab.com verdict depends on whether any
-	// host turned out to authenticate with the same credential.
+	// host turned out to be configured with the same credential.
 	defaultCred := c.gitlabCredential(ctx, defaultProbe, glabRuns)
 
 	hostChecks := make([]doctorCheck, len(hosts))
@@ -976,10 +976,10 @@ func checkGitLabUnusedHostTokens(hostTokens map[string]string, hosts []string) (
 }
 
 // checkGitLabDotComToken runs the default-instance probe unless its credential
-// is also what authenticates an allowlisted self-managed host. A token the user
+// is also the one configured for an allowlisted self-managed host. A token the user
 // declared as the global default (AO_GITLAB_TOKEN/GITLAB_TOKEN) belongs to
 // every instance by configuration, so gitlabToken hands it over for gitlab.com;
-// but when an allowlisted host authenticates with that same value, doctor
+// but when an allowlisted host is configured with that same value, doctor
 // cannot tell whether it is gitlab.com's token or the internal one, and probing
 // would ship a possibly-internal credential to a third party — so the check
 // reports what it skipped and why instead.
@@ -991,7 +991,7 @@ func (c *commandContext) checkGitLabDotComToken(ctx context.Context, probe gitla
 	if shared := gitlabHostsSharingToken(cred, hosts, hostCreds); len(shared) > 0 {
 		return doctorCheck{
 			Level: doctorWarn, Section: doctorSectionGitLab, Name: probe.name,
-			Message: fmt.Sprintf("not probed: the %s token also authenticates %s, and doctor will not send a self-managed credential to gitlab.com; set AO_GITLAB_HOST_TOKENS for those hosts to validate gitlab.com separately", cred.source, strings.Join(shared, ", ")),
+			Message: fmt.Sprintf("not probed: %s holds the same token that is configured for %s, and doctor will not send a self-managed credential to gitlab.com; set %s to a gitlab.com token, or unset it and run `glab auth login --hostname gitlab.com`", cred.source, strings.Join(shared, ", "), cred.source),
 		}
 	}
 	return c.checkGitLabToken(ctx, probe, cred)
@@ -1044,14 +1044,13 @@ func gitlabDoctorHosts(allowed []string) []string {
 }
 
 // gitlabDoctorHostTokens re-keys the configured per-host token overrides by
-// normalized host. config.Load stores the keys exactly as written in
-// AO_GITLAB_HOST_TOKENS, while the provider normalizes them before lookup
-// (NormalizeHost in adapters/scm/gitlab/provider.go); doctor must match the
-// provider or it validates a different credential than the daemon uses.
+// normalized host, as the daemon does (gitlabHostTokenSources in
+// daemon/scm_wiring.go). config.Load has already reduced
+// AO_GITLAB_HOST_TOKENS to one entry per host.
 //
 // Entries with an empty token (`host=` in AO_GITLAB_HOST_TOKENS) are dropped:
 // the daemon treats them as "no override" and falls back to the default token
-// chain (gitlabHostTokenSources in daemon/scm_wiring.go), so doctor must too.
+// chain, so doctor must too.
 func gitlabDoctorHostTokens(hostTokens map[string]string) map[string]string {
 	normalized := make(map[string]string, len(hostTokens))
 	for host, token := range hostTokens {
@@ -1235,8 +1234,8 @@ func (c *commandContext) glabHostToken(ctx context.Context, host string, glabRun
 	// The exit code does not gate the output: `glab auth status` exits non-zero
 	// when *any* configured instance is unauthenticated, while still printing a
 	// usable block for the ones that are. What guards against reading a
-	// diagnostic as a credential is the parsing itself — only a "Token:" /
-	// "Token found:" line attributed to this host is accepted.
+	// diagnostic as a credential is the parsing itself — only a token line
+	// attributed to this host is accepted.
 	scoped := c.glabStatus(ctx, path, host, glabRuns)
 	if token := scmgitlab.GLabScopedToken(scoped.output, host); token != "" {
 		return token, nil
@@ -1273,55 +1272,42 @@ type glabResult struct {
 	err    error
 }
 
-// glabStatusCache memoizes `glab auth status` output per hostname for one
-// doctor run. Hosts are resolved concurrently, so the map needs a lock; the
-// lock is only ever held around map access, never across the subprocess, which
-// leaves two goroutines free to race on the same key. The loser's duplicate run
-// is harmless — the command only reads local credential state.
+// glabStatusCache runs each `glab auth status` query once per doctor run. Hosts
+// are resolved concurrently: the first caller for a key runs glab and later ones
+// wait for its result, while different hosts still run in parallel.
 type glabStatusCache struct {
 	mu   sync.Mutex
-	runs map[string]glabResult
+	runs map[string]func() glabResult
 }
 
 func newGLabStatusCache() *glabStatusCache {
-	return &glabStatusCache{runs: map[string]glabResult{}}
+	return &glabStatusCache{runs: map[string]func() glabResult{}}
 }
 
-func (g *glabStatusCache) get(host string) (glabResult, bool) {
-	if g == nil {
-		return glabResult{}, false
-	}
+func (g *glabStatusCache) do(host string, run func() glabResult) glabResult {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	run, ok := g.runs[host]
-	return run, ok
-}
-
-func (g *glabStatusCache) put(host string, run glabResult) {
-	if g == nil {
-		return
+	once, ok := g.runs[host]
+	if !ok {
+		once = sync.OnceValue(run)
+		g.runs[host] = once
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.runs[host] = run
+	g.mu.Unlock()
+	return once()
 }
 
 // glabStatus runs `glab auth status --show-token`, optionally scoped to one
-// host, memoizing the result per hostname for the caller's doctor run.
+// host, at most once per hostname for the caller's doctor run.
 func (c *commandContext) glabStatus(ctx context.Context, path, host string, glabRuns *glabStatusCache) glabResult {
-	if run, ok := glabRuns.get(host); ok {
-		return run
-	}
-	args := []string{"auth", "status", "--show-token"}
-	if host != "" {
-		args = append(args, "--hostname", host)
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	out, cmdErr := c.deps.CommandOutput(reqCtx, path, args...)
-	run := glabResult{output: string(out), err: cmdErr}
-	glabRuns.put(host, run)
-	return run
+	return glabRuns.do(host, func() glabResult {
+		args := []string{"auth", "status", "--show-token"}
+		if host != "" {
+			args = append(args, "--hostname", host)
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		out, err := c.deps.CommandOutput(reqCtx, path, args...)
+		return glabResult{output: string(out), err: err}
+	})
 }
 
 var (

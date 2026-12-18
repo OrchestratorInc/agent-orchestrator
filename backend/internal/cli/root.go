@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -228,7 +230,12 @@ func DefaultDeps() Deps {
 func pidMayBeHidden() bool { return runtime.GOOS == "linux" }
 
 func commandOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return aoprocess.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := aoprocess.CommandContext(ctx, name, args...)
+	// Doctor asks glab which credential it stores per host, like the daemon does.
+	if base := filepath.Base(name); strings.EqualFold(strings.TrimSuffix(base, filepath.Ext(base)), "glab") {
+		cmd.Env = scmgitlab.GLabStoredCredentialEnv(cmd.Environ())
+	}
+	return cmd.CombinedOutput()
 }
 
 func commandOutputInDir(ctx context.Context, dir, name string, args ...string) ([]byte, error) {

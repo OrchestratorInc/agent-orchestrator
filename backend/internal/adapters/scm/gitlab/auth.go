@@ -3,6 +3,7 @@ package gitlab
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -229,8 +230,31 @@ type glabRunner func(ctx context.Context, args ...string) (string, error)
 // the token is not lost. The output is returned even when glab exits non-zero,
 // because an older glab rejecting `--hostname` still prints usable status.
 func runGLab(ctx context.Context, args ...string) (string, error) {
-	out, err := aoprocess.CommandContext(ctx, "glab", args...).CombinedOutput()
+	cmd := aoprocess.CommandContext(ctx, "glab", args...)
+	cmd.Env = GLabStoredCredentialEnv(cmd.Environ())
+	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// glabTokenEnvVars are the variables glab reads a token from. A value in any of
+// them outranks the stored credential of every host glab is asked about.
+var glabTokenEnvVars = []string{"GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"}
+
+// GLabStoredCredentialEnv returns env without glab's token variables, so that
+// `glab auth status --show-token` reports what glab stores for a host. With
+// GITLAB_TOKEN set, glab prints that one value under every host, which would
+// pass the global default off as each host's own credential. AO reads
+// GITLAB_TOKEN itself (EnvTokenSource), with its own precedence.
+func GLabStoredCredentialEnv(env []string) []string {
+	kept := make([]string, 0, len(env))
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if slices.ContainsFunc(glabTokenEnvVars, func(v string) bool { return strings.EqualFold(v, name) }) {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return kept
 }
 
 // glabAuthToken resolves the token glab holds for hostname.
@@ -239,9 +263,9 @@ func runGLab(ctx context.Context, args ...string) (string, error) {
 // subcommand — `glab auth status --show-token` prints a multi-line status block
 // that includes a line like:
 //
-//	✓ Token found: glpat-xxxxxxxxxxxxxxxx
+//	✓ Token found in operating system keyring: glpat-xxxxxxxxxxxxxxxx
 //
-// If glab is not installed, not authenticated, or exits non-zero for any other
+// (older versions print just "Token found:"). If glab is not installed, not authenticated, or exits non-zero for any other
 // reason, ErrNoToken is returned so the GitLab provider is silently disabled
 // rather than erroring on every poll.
 func glabAuthToken(ctx context.Context, hostname string) (string, error) {
@@ -294,8 +318,8 @@ func glabAuthTokenWith(ctx context.Context, hostname string, run glabRunner) (st
 // all lines so it is robust against reordering of fields or checkmark prefixes
 // in future glab versions.
 //
-// Only "Token:" and "Token found:" name the credential itself
-// (glabTokenLineValue): a line such as "Token expires: 2026-01-01" carries a
+// Only "Token:", "Token found:" and "Token found in <store>:" name the
+// credential itself (glabTokenLineValue): a line such as "Token expires: 2026-01-01" carries a
 // value that is not a token, and returning it would send a date to GitLab as
 // a PRIVATE-TOKEN.
 func ParseGLabTokenLine(output string) string {
@@ -332,7 +356,7 @@ type glabHostToken struct {
 //
 //	gitlab.com
 //	  ✓ Logged in to gitlab.com as alice (keyring)
-//	  ✓ Token: glpat-xxx
+//	  ✓ Token found in operating system keyring: glpat-xxx
 func parseGLabHostTokens(output string) []glabHostToken {
 	var pairs []glabHostToken
 	host := ""
@@ -452,7 +476,12 @@ func glabBareHostLine(line string) string {
 
 // glabTokenLineValue returns the token a status line carries, or "" when the
 // line is not the token line. Lines such as "Token expires: <date>" are
-// rejected: only "Token:" and "Token found:" name the credential itself.
+// rejected: only "Token:", "Token found:" and "Token found in <store>:" name
+// the credential itself. Current glab always names the store ("operating system
+// keyring", "configuration file (plaintext)").
+//
+// "Token found in environment variable X:" is rejected: glab prints that value
+// under every host, so it is not a credential of the host it appears under.
 //
 // A value containing whitespace is rejected too. No GitLab token contains a
 // space, so such a value is prose — "error: Token: expired or revoked" is a
@@ -468,7 +497,11 @@ func glabTokenLineValue(line string) string {
 	if colon < 0 {
 		return ""
 	}
-	if label := strings.ToLower(strings.TrimSpace(rest[:colon])); label != "" && label != "found" {
+	label := strings.ToLower(strings.TrimSpace(rest[:colon]))
+	if label != "" && label != "found" && !strings.HasPrefix(label, "found in ") {
+		return ""
+	}
+	if strings.HasPrefix(label, "found in environment variable") {
 		return ""
 	}
 	token := strings.TrimSpace(rest[colon+1:])

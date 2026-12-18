@@ -682,6 +682,10 @@ func parseTelemetryDisabledEvents(raw string) []string {
 // equals sign are skipped. A token containing an equals sign is rejected as
 // ambiguous (a token value with embedded '=' would be indistinguishable from
 // a malformed entry).
+//
+// Hosts are lowercased here so every reader sees one token per host. When a
+// host is listed more than once, the last entry with a token wins; an entry
+// without one never replaces a token.
 func parseHostTokenMap(name, raw string) (map[string]string, error) {
 	tokens := make(map[string]string, 4)
 	for _, entry := range strings.Split(raw, ",") {
@@ -693,7 +697,7 @@ func parseHostTokenMap(name, raw string) (map[string]string, error) {
 		if eq < 0 {
 			continue // skip entries without an equals sign
 		}
-		host := strings.TrimSpace(entry[:eq])
+		host := strings.ToLower(strings.TrimSpace(entry[:eq]))
 		token := strings.TrimSpace(entry[eq+1:])
 		if host == "" {
 			continue
@@ -702,6 +706,9 @@ func parseHostTokenMap(name, raw string) (map[string]string, error) {
 		// and likely indicate a malformed entry (e.g. host=token=with=equals).
 		if strings.ContainsRune(token, '=') {
 			return nil, errors.Errorf("invalid %s entry %q: token contains '='", name, entry)
+		}
+		if token == "" && tokens[host] != "" {
+			continue
 		}
 		tokens[host] = token
 	}

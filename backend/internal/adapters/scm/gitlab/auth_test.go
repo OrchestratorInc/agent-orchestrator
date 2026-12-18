@@ -3,6 +3,7 @@ package gitlab
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -397,6 +398,21 @@ func TestParseGLabHostTokens(t *testing.T) {
 			want:   []glabHostToken{{host: "gitlab.com", token: "glpat-dotcom"}},
 		},
 		{
+			name: "current glab names the store the token came from",
+			output: "gitlab.internal\n" +
+				"  ✓ Logged in to gitlab.internal as alice (keyring)\n" +
+				"  ✓ Token found in operating system keyring: glpat-internal\n" +
+				"gitlab.com\n" +
+				"  ✓ Token found in configuration file (plaintext): glpat-dotcom\n" +
+				"  ! To store this token more securely, run glab auth login --hostname gitlab.com to move it into the operating system keyring.\n",
+			want: []glabHostToken{{host: "gitlab.internal", token: "glpat-internal"}, {host: "gitlab.com", token: "glpat-dotcom"}},
+		},
+		{
+			name:   "an environment token belongs to no host",
+			output: "gitlab.internal\n  ✓ Token found in environment variable GITLAB_TOKEN: glpat-global\n",
+			want:   nil,
+		},
+		{
 			name:   "empty output has no pairs",
 			output: "",
 			want:   nil,
@@ -624,4 +640,16 @@ func TestErrorOriginStack(t *testing.T) {
 		t.Fatalf("not-found sentinel lost: %v", err)
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/scm/gitlab")
+}
+
+// TestGLabStoredCredentialEnv covers the variables glab would report as every
+// host's own credential.
+func TestGLabStoredCredentialEnv(t *testing.T) {
+	got := GLabStoredCredentialEnv([]string{
+		"PATH=/bin", "GITLAB_TOKEN=a", "GITLAB_ACCESS_TOKEN=b", "OAUTH_TOKEN=c", "AO_GITLAB_TOKEN=d", "GITLAB_HOST=gitlab.internal",
+	})
+	want := []string{"PATH=/bin", "AO_GITLAB_TOKEN=d", "GITLAB_HOST=gitlab.internal"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("GLabStoredCredentialEnv() = %v, want %v", got, want)
+	}
 }

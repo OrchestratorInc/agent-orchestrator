@@ -1,6 +1,6 @@
 ---
 title: GitLab issue intake
-description: Read-only GitLab issue lookup for spawn bootstrap.
+description: Read-only GitLab issue lookup for spawn and opt-in intake.
 ---
 
 The GitLab tracker reads issues from gitlab.com and from allowlisted self-managed instances. It shares the SCM provider's credentials: `AO_GITLAB_TOKEN`, `GITLAB_TOKEN`, then `glab`, with per-host precedence as described in [GitLab SCM](/plugins/scm/gitlab#authentication).
@@ -15,10 +15,10 @@ ao spawn --project my-app --name fix-login --tracker-provider gitlab --issue 42
 
 The issue snapshot is read once to seed the agent prompt.
 
-## Opt-in intake is GitHub-only today
+## Opt-in intake
 
-Tracker intake — polling a project's tracker scope and creating workers for matching issues — currently runs against GitHub only. Setting `trackerIntake.provider` to `gitlab` is accepted by `ao project set-config` but no intake adapter is wired for it, so the poll finds no provider and nothing is spawned. Use `ao spawn --tracker-provider gitlab --issue <iid>` above to pull a GitLab issue into a worker.
+Tracker intake polls a project's issues and starts a worker for each matching open issue that has no session yet. It works for GitLab once `AO_TRACKER_INTAKE=on` is set for the daemon and the project enables `trackerIntake` with the `gitlab` provider. See [Configure intake](/plugins/trackers/github#configure-intake) for the configuration and the assignee and label filters. To pull in a single issue without intake, use `ao spawn` as above.
 
 ## Current boundary
 
-The adapter is read-only: it fetches and lists issues, and never comments, transitions, or closes them. It backs `ao spawn` issue hydration, not intake. Unlike the GitHub tracker it does no conditional revalidation, so every list is a fresh fetch. Merge requests, CI, and reviews belong to the separate [GitLab SCM capability](/plugins/scm/gitlab).
+The adapter is read-only: it fetches and lists issues, and never comments, transitions, or closes them. It backs both `ao spawn` issue hydration and intake. Unlike the GitHub tracker it does no conditional revalidation, so every list is a fresh fetch. Merge requests, CI, and reviews belong to the separate [GitLab SCM capability](/plugins/scm/gitlab).

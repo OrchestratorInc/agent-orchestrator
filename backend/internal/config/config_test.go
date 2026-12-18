@@ -457,6 +457,21 @@ func TestLoadGitLabHostTokens(t *testing.T) {
 			env:  "gitlab.mycompany.com=token-1,not-a-pair",
 			want: map[string]string{"gitlab.mycompany.com": "token-1"},
 		},
+		{
+			name: "last token wins for one host spelled two ways",
+			env:  "GitLab.Internal=token-1,gitlab.internal=token-2",
+			want: map[string]string{"gitlab.internal": "token-2"},
+		},
+		{
+			name: "entry without a token does not replace one",
+			env:  "gitlab.internal=token-1,GitLab.Internal=",
+			want: map[string]string{"gitlab.internal": "token-1"},
+		},
+		{
+			name: "lone entry without a token is kept for doctor to report",
+			env:  "GitLab.Internal=",
+			want: map[string]string{"gitlab.internal": ""},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

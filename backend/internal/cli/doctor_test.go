@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -727,9 +729,6 @@ func TestDoctorWarnsWhenSelfManagedHostUnreachable(t *testing.T) {
 	setConfigEnv(t)
 	clearDoctorGitLabEnv(t)
 	dotCom, _ := gitlabDoctorHostServer(t, http.StatusOK, `{"username":"dotcom-user"}`)
-	unreachable := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	unreachableURL := unreachable.URL
-	unreachable.Close() // nothing is listening on that port any more
 	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
 		return []byte("git version 2.43.0\n"), nil
 	})
@@ -738,9 +737,16 @@ func TestDoctorWarnsWhenSelfManagedHostUnreachable(t *testing.T) {
 	// The host needs a credential of its own, or doctor reports it as unprobed
 	// before it ever reaches the network.
 	t.Setenv("AO_GITLAB_HOST_TOKENS", "gitlab.internal=host-pat")
-	c.deps.HTTPClient = dotCom.Client()
+	c.deps.HTTPClient = &http.Client{
+		Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasPrefix(r.URL.String(), dotCom.URL) {
+				return dotCom.Client().Transport.RoundTrip(r)
+			}
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+		}),
+	}
 	c.deps.DoctorGitLabRESTBase = dotCom.URL
-	c.deps.DoctorGitLabHostRESTBase = func(string) string { return unreachableURL }
+	c.deps.DoctorGitLabHostRESTBase = func(string) string { return "https://gitlab.internal/api/v4" }
 
 	check := findDoctorCheck(t, c.runDoctor(context.Background()), "gitlab-token:gitlab.internal")
 	if check.Level != doctorWarn || !strings.Contains(check.Message, "unreachable") {
@@ -962,6 +968,53 @@ func TestDoctorWithoutAllowlistProbesDefaultGitLabOnly(t *testing.T) {
 	}
 }
 
+// TestGLabStatusCacheRunsEachQueryOnce covers hosts that need the same unscoped
+// lookup at the same time: they must share one glab run.
+func TestGLabStatusCacheRunsEachQueryOnce(t *testing.T) {
+	cache := newGLabStatusCache()
+	var runs atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			got := cache.do("", func() glabResult {
+				runs.Add(1)
+				time.Sleep(10 * time.Millisecond)
+				return glabResult{output: "status"}
+			})
+			if got.output != "status" {
+				t.Errorf("output = %q, want the shared result", got.output)
+			}
+		})
+	}
+	wg.Wait()
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("glab ran %d times, want 1", got)
+	}
+}
+
+// TestCommandOutputHidesTokenEnvFromGLab covers the production runner: with
+// GITLAB_TOKEN set, glab reports it under every host instead of the stored one.
+func TestCommandOutputHidesTokenEnvFromGLab(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script")
+	}
+	t.Setenv("GITLAB_TOKEN", "global-token")
+	dir := t.TempDir()
+	for name, want := range map[string]string{"glab": "[]", "other": "[global-token]"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '[%s]' \"$GITLAB_TOKEN\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out, err := commandOutput(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(out) != want {
+			t.Errorf("%s saw GITLAB_TOKEN %s, want %s", name, out, want)
+		}
+	}
+}
+
 func TestDoctorFailsWhenSelfManagedHostHasTLSError(t *testing.T) {
 	setConfigEnv(t)
 	dotCom := gitlabDoctorServer(t, http.StatusOK, `{"username":"dotcom-user"}`)
@@ -988,9 +1041,9 @@ func TestDoctorFailsWhenSelfManagedHostHasTLSError(t *testing.T) {
 	}
 }
 
-// gitlabDoctorHostServer is gitlabDoctorServer plus a recorder of the
-// PRIVATE-TOKEN values it was called with, so tests can assert which credential
-// doctor picked for a host.
+// gitlabDoctorHostServer is gitlabDoctorServer plus a recorder of the bearer
+// tokens it was called with, so tests can assert which credential doctor picked
+// for a host.
 func gitlabDoctorHostServer(t *testing.T, status int, body string) (*httptest.Server, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
