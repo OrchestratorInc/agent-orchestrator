@@ -138,13 +138,14 @@ function headsDown(x: number, y: number): boolean {
 /**
  * Whether letting go of a drag closes the panel: carried far enough down, or
  * towards a bottom corner, or flung fast enough that way. Up and sideways never
- * close it, and a quick flick back up keeps it open.
+ * close it, a quick flick back up keeps it open, and so does a long drag that
+ * went mostly across, however far the panel followed it down.
  */
 export function shouldDismissDrag(dx: number, dy: number, vx: number, vy: number): boolean {
 	"worklet";
 	if (vy <= -DRAG_DISMISS_VELOCITY / 2) return false;
 	const { x, y } = dragOffset(dx, dy);
-	if (Math.hypot(x, y) >= DRAG_DISMISS_DISTANCE) return true;
+	if (headsDown(dx, dy) && Math.hypot(x, y) >= DRAG_DISMISS_DISTANCE) return true;
 	return headsDown(vx, vy) && Math.hypot(vx, vy) >= DRAG_DISMISS_VELOCITY;
 }
 

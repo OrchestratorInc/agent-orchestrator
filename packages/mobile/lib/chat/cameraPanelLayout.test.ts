@@ -91,6 +91,12 @@ describe("dragging the panel away", () => {
 		}
 	});
 
+	it("never closes on a long drag that is mostly sideways, though the panel follows it down a little", () => {
+		expect(shouldDismissDrag(300, 70, 0, 0)).toBe(false);
+		expect(shouldDismissDrag(-300, 70, 0, 0)).toBe(false);
+		expect(shouldDismissDrag(150, 150, 0, 0)).toBe(true);
+	});
+
 	it("closes on a fling down, not on one up, across or back", () => {
 		expect(shouldDismissDrag(0, 20, 0, DRAG_DISMISS_VELOCITY)).toBe(true);
 		expect(shouldDismissDrag(10, 20, DRAG_DISMISS_VELOCITY * 0.6, DRAG_DISMISS_VELOCITY)).toBe(true);
