@@ -163,7 +163,7 @@ import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
 import { BubbleCopyMenu } from "./BubbleCopyMenu";
-import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
 import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
@@ -1944,6 +1944,7 @@ export function HumanMessage({
 							   apart in CSS because it paints an enclosure only around a sent one. */
 							data-queued={queued ? "" : undefined}
 							className={cn(humanBubbleClass(queued), animateIn && "chat-human-message-enter")}
+							ref={besideBubble ? tightBubbleRef : undefined}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>
 								{body ? (
@@ -2282,6 +2283,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
 							<div
 								data-bubble-part={part.kind}
+								ref={part.kind === "text" ? tightBubbleRef : undefined}
 								data-bubble-join-above={inBubble(index) && inBubble(index - 1) ? "" : undefined}
 								data-bubble-join-below={inBubble(index) && inBubble(index + 1) ? "" : undefined}
 								// A table sits in a bubble like any text, so it reads as something the bot said.
