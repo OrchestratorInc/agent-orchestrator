@@ -282,6 +282,7 @@ vi.mock("../lib/api-client", () => ({
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 }));
 
+const workspaceSessionFieldReads = vi.hoisted(() => [] as string[]);
 const { workspaces, workspaceQueryState, shellTerminalsState } = vi.hoisted(() => {
 	const worker = {
 		id: "sess-1",
@@ -970,13 +971,18 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 	useWorkspaceSession: (sessionId: string, hostId?: string, localLookupEnabled?: boolean) => {
 		workspaceSessionLookup(sessionId, hostId, localLookupEnabled);
-		return ({
+		const result = {
 		data: workspaceQueryState.data
 			?.flatMap((workspace) => workspace.sessions)
 			.find((session) => session.id === sessionId),
 		isLoading: workspaceQueryState.directLoading ?? workspaceQueryState.isLoading,
 		isStale: workspaceQueryState.isStale ?? false,
-		});
+		};
+		// React Query subscribes a reader to every field it reads.
+		for (const field of ["isFetching", "isFetchedAfterMount", "dataUpdatedAt", "errorUpdatedAt", "isError"]) {
+			Object.defineProperty(result, field, { enumerable: true, get: () => { workspaceSessionFieldReads.push(field); return field === "isFetching" || field === "isError" ? false : 0; } });
+		}
+		return result;
 	},
 }));
 // Standalone shell terminals are orthogonal to the split under test, and their
@@ -5945,6 +5951,13 @@ describe("SessionView", () => {
 
 		expect(inspectorOpen("sess-1")).toBe(false);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
+	});
+
+	it("does not subscribe an open local session to the workspace list's refetches", () => {
+		workspaceSessionFieldReads.length = 0;
+		render(<SessionView sessionId="sess-1" />);
+		expect(screen.getByTestId("panel-group")).toBeInTheDocument();
+		expect(workspaceSessionFieldReads).toEqual([]);
 	});
 
 	it("toggles the inspector instantly without arming live-resize animation timers", () => {

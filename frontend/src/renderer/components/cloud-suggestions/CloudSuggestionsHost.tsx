@@ -299,7 +299,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		return () => window.clearInterval(timer);
 	}, [cycle]);
 
-	// Re-evaluate soon after anything the rules read changes.
+	// Re-evaluate soon after anything the rules read changes (data, not dataUpdatedAt: polls repeat it).
 	const envKey = [
 		activeProjectIds.join(","),
 		sessionSignature,
@@ -309,12 +309,12 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		cloudEnabled,
 		signedIn,
 		offering.org?.id,
-		billing.dataUpdatedAt,
+		billing.data,
 		JSON.stringify(freeCloud),
 		JSON.stringify(publicFree.offer),
 		userEnabled,
 		params.hostId,
-		requests.dataUpdatedAt,
+		requests.data,
 		history,
 	];
 	useEffect(() => {

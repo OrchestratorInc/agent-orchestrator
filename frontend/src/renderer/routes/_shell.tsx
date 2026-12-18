@@ -504,6 +504,8 @@ function ShellLayout() {
 	}, [daemonIsReady, harnessUpdateDaemonKey]);
 	const [workspaceStartupState, setWorkspaceStartupState] = useState<"loading" | "ready" | "error">("loading");
 	const workspaceStartupBaselineRef = useRef(0);
+	// Subscribed only while startup waits on the list.
+	const workspaceStartupQuery = useWorkspaceQuery({ subscribed: workspaceStartupState !== "ready", includeCloud: false });
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
 	const centerPaneRef = useRef<HTMLDivElement>(null);
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
@@ -1373,21 +1375,22 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// ready. React Query keeps polling and the event transport may invalidate
 	// the workspace query later, so let a newer successful result recover the
 	// shell without requiring a daemon restart or port change.
+	// Read through workspaceStartupQuery: on the shell's own query this redrew the shell on every refetch.
 	useEffect(() => {
 		if (
 			usesPreviewWorkspaceData ||
 			daemonStatus.state !== "ready" ||
 			workspaceStartupState === "ready" ||
-			!workspaceQuery.isSuccess ||
-			workspaceQuery.dataUpdatedAt <= workspaceStartupBaselineRef.current
+			!workspaceStartupQuery.isSuccess ||
+			workspaceStartupQuery.dataUpdatedAt <= workspaceStartupBaselineRef.current
 		) {
 			return;
 		}
 		setWorkspaceStartupState("ready");
 	}, [
 		daemonStatus.state,
-		workspaceQuery.dataUpdatedAt,
-		workspaceQuery.isSuccess,
+		workspaceStartupQuery.dataUpdatedAt,
+		workspaceStartupQuery.isSuccess,
 		workspaceStartupState,
 	]);
 
