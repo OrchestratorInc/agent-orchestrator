@@ -20,6 +20,7 @@ import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
 import { panelTabId } from "../lib/dock-panels";
+import { aoBridge } from "../lib/bridge";
 import { openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -1548,6 +1549,10 @@ describe("SessionInspector PR section", () => {
         client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [prSummary(7, "open")], linkedPrs: [] }, { updatedAt: Date.now() + 60_000 });
       },
     );
+    const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
+    fireEvent.click(within(screen.getByTestId("pr-card")).getByTitle("PR 7"), { metaKey: true, ctrlKey: true });
+    expect(openExternal).toHaveBeenLastCalledWith(prSummary(7, "open").htmlUrl);
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent("");
     await userEvent.click(within(screen.getByTestId("pr-card")).getByTitle("PR 7"));
     expect(screen.getByTestId("pr-tabs")).toHaveTextContent(prSummary(7, "open").url);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

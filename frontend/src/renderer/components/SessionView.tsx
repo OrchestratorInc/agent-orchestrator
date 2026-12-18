@@ -3160,9 +3160,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 
 	const handleOpenReviewFile = useCallback(
 		(target: { line?: number; path: string }) => {
-			void revealResolvedWorkspaceFile(target.path, { line: target.line, mode: "diff" });
+			// A Cloud session's files are not in this machine's workspace manifest.
+			if (session?.cloud) openCenterFile(target.path, { line: target.line, mode: "diff" });
+			else void revealResolvedWorkspaceFile(target.path, { line: target.line, mode: "diff" });
 		},
-		[revealResolvedWorkspaceFile],
+		[openCenterFile, revealResolvedWorkspaceFile, session?.cloud],
 	);
 
 	// A review thread the Files review should bring into view, until it has.

@@ -1853,7 +1853,11 @@ function PRViewSummaryCard({
 						icon={state.icon}
 						iconClassName={state.className}
 						label={titleLabel}
-						onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
+						onClick={(event) => {
+							// ⌘-click (Ctrl-click off macOS) opens it on its provider, as a link would.
+							if (isMacPlatform() ? event.metaKey : event.ctrlKey) void aoBridge.app.openExternal(viewModel.href).catch(() => undefined);
+							else openPR(sessionUiKey(sessionId, hostId), pr.url);
+						}}
 						title={pr.title}
 					/>
 				) : (
