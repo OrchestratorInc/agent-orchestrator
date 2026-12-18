@@ -742,3 +742,19 @@ func TestBrokerExecuteSettledGivesUpAfterSettle(t *testing.T) {
 		t.Fatalf("pending = %v", broker.pending)
 	}
 }
+
+// A relayed session's end may arrive while Chrome is away: the teardown must
+// wait for the reconnect instead of being dropped.
+func TestBrokerForceDestroyQueuesWhileDisconnected(t *testing.T) {
+	broker := New(nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := broker.ForceDestroySession(ctx, "cloud-abc"); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	if _, queued := broker.pendingForceDestroys["cloud-abc"]; !queued {
+		t.Fatal("teardown was not queued for the reconnect")
+	}
+}

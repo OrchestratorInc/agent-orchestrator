@@ -210,3 +210,27 @@ func TestEndRelayedTearsDownLaterWhenItsWaitRunsOut(t *testing.T) {
 		t.Fatalf("events = %v", got)
 	}
 }
+
+// forceChrome is a Chrome runtime that queues teardown while disconnected.
+type forceChrome struct {
+	relayChrome
+	forced []domain.SessionID
+}
+
+func (c *forceChrome) ForceDestroySession(_ context.Context, sessionID domain.SessionID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.forced = append(c.forced, sessionID)
+	return nil
+}
+
+func TestEndRelayedUsesTheRetryableTeardown(t *testing.T) {
+	chrome := &forceChrome{}
+	svc := relayService(t, chrome)
+	if err := svc.EndRelayed(context.Background(), "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(chrome.forced, []domain.SessionID{"cloud-abc"}) || len(chrome.destroyed) != 0 {
+		t.Fatalf("forced %v destroyed %v", chrome.forced, chrome.destroyed)
+	}
+}

@@ -173,10 +173,22 @@ func (s *Service) finishRelayed(sessionID domain.SessionID, rs *relaySession, id
 	}
 }
 
+// forceDestroyer tears a session down and, when the browser is not
+// connected, keeps the teardown queued until it reconnects. The Chrome broker
+// is one.
+type forceDestroyer interface {
+	ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error
+}
+
 func (s *Service) tearDownRelayed(ctx context.Context, sessionID domain.SessionID, rs *relaySession) {
 	var err error
-	if destroyer, ok := s.chrome.(sessionDestroyer); ok {
-		err = destroyer.DestroySession(ctx, sessionID)
+	switch chrome := s.chrome.(type) {
+	case forceDestroyer:
+		// Chrome may be disconnected right now; the end must still close the
+		// tab group and revoke the session's consent once it reconnects.
+		err = chrome.ForceDestroySession(ctx, sessionID)
+	case sessionDestroyer:
+		err = chrome.DestroySession(ctx, sessionID)
 	}
 	if err != nil {
 		s.log.Warn("browser chrome relay: close ended session", "session", sessionID, "err", err)
