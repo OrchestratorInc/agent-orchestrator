@@ -64,6 +64,7 @@ describe("removeInlineImagePath", () => {
 
 	it("leaves text without that image untouched, including a longer path containing it", () => {
 		expect(removeInlineImagePath(`see /wt/${a} and ${b}`, a)).toBe(`see /wt/${a} and ${b}`);
+		expect(removeInlineImagePath(`see ${a}.bak, not ${a}.`, a)).toBe(`see ${a}.bak, not .`);
 		expect(removeInlineImagePath("plain words", a)).toBe("plain words");
 	});
 });

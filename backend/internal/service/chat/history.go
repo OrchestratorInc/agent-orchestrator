@@ -714,15 +714,23 @@ func (s *Service) withoutRemovedImages(ctx context.Context, id domain.SessionID,
 
 func isImageContent(item ports.ChatContent) bool { return item.Type == "image" }
 
+// maxNativeImageBytes is the largest image a message can carry as data.
+const maxNativeImageBytes = 10 << 20
+
+// readAttachment returns a stored file's bytes, or none for one too large to have
+// been sent as an image block.
 func (s *Service) readAttachment(ctx context.Context, id domain.SessionID, path string) ([]byte, error) {
 	if s.attachments == nil {
 		return nil, fs.ErrNotExist
 	}
-	file, _, err := s.attachments.Open(ctx, id, path[strings.LastIndexByte(path, '/')+1:])
+	file, info, err := s.attachments.Open(ctx, id, path[strings.LastIndexByte(path, '/')+1:])
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
+	if info.Size() > maxNativeImageBytes {
+		return nil, nil
+	}
 	return io.ReadAll(file)
 }
 

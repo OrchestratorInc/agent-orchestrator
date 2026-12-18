@@ -189,7 +189,7 @@ func (c *Controller) EditQueuedTurn(ctx context.Context, turnID string, edit Que
 		}
 		images++
 		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(block.Data))
-		if err != nil || len(data) > 10<<20 {
+		if err != nil || len(data) > maxNativeImageBytes {
 			return ErrQueuedContentInvalid
 		}
 		imageBytes += len(data)

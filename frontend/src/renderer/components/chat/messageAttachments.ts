@@ -165,7 +165,7 @@ export function attachmentURL(apiBaseUrl: string, sessionId: string, path: strin
 // chip serializes to exactly this, so the agent can tell which image a sentence
 // is about.
 // The lookbehind keeps a longer path such as `/wt/.ao/attachments/...` whole.
-const INLINE_IMAGE_PATH = /(?<!\/)\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp)(?![A-Za-z0-9_-])/gi;
+const INLINE_IMAGE_PATH = /(?<!\/)\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp)(?!\.?[A-Za-z0-9_-])/gi;
 
 /** Whether a staged path is one the inline-image renderers can read back out of prose. */
 export function isInlineImagePath(path: string): boolean {
