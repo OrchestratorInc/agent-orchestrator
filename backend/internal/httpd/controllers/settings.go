@@ -17,7 +17,7 @@ import (
 type SettingsService interface {
 	Get(ctx context.Context) (settingssvc.Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (settingssvc.Snapshot, error)
-	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error)
+	UpdateHarnessDefault(ctx context.Context, agent domain.AgentHarness, disabledModels *[]string, permissions *domain.PermissionMode) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCanvas(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -493,12 +493,12 @@ func (c *SettingsController) setHarnessDefault(w http.ResponseWriter, r *http.Re
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.DisabledModels == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "disabledModels is required; use an empty list to offer every model", nil)
+	if req.DisabledModels == nil && req.Permissions == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "disabledModels or permissions is required; use an empty disabledModels list to offer every model", nil)
 		return
 	}
 	agent := domain.AgentHarness(chi.URLParam(r, "agent"))
-	snapshot, err := c.Svc.SetHarnessDefault(r.Context(), agent, domain.HarnessDefault{DisabledModels: *req.DisabledModels})
+	snapshot, err := c.Svc.UpdateHarnessDefault(r.Context(), agent, req.DisabledModels, req.Permissions)
 	if errors.Is(err, settingssvc.ErrUnknownHarness) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "HARNESS_NOT_FOUND", err.Error(), nil)
 		return

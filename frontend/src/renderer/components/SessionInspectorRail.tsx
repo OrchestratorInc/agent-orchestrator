@@ -3,7 +3,7 @@ import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, inspectorMaxWidthPx } from "../lib/inspector-width";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
-import type { InspectorView } from "../stores/ui-store";
+import { isBrowserInspectorView, type InspectorView } from "../stores/ui-store";
 import { ResizeHandle } from "./ResizeHandle";
 
 const inspectorWidthVar = "--ao-inspector-w";
@@ -20,8 +20,8 @@ export type InspectorSizing = {
 	storageKey: string;
 };
 
-export function inspectorSizing(view: InspectorView): InspectorSizing {
-	if (view === "browser") return {
+export function inspectorSizing(view: InspectorView, modularSidebar = false): InspectorSizing {
+	if (isBrowserInspectorView(view) && !modularSidebar) return {
 		chatMinWidth: 440,
 		defaultWidth: 900,
 		minWidth: 460,
