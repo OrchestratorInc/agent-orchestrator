@@ -1859,6 +1859,42 @@ func TestDeriveKanbanPresentationSaysWhatAPRBlocks(t *testing.T) {
 	}
 }
 
+// What a session declared it waits on (ao session set-blockers), and the
+// sessions that declared they wait on it, drive the card's text and links,
+// with or without a PR.
+func TestDeriveKanbanPresentationSaysDeclaredBlockers(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.Local)
+	session := sessionAt(contract.ActivityIdle)
+	session.AutoInjectCI, session.AutoInjectReview = true, true
+	session.WaitingOn = []contract.KanbanDependency{{Session: "immybot-459"}}
+	clean := contract.KanbanPRFacts{URL: "pr/11960", CI: contract.CIPassing}
+	got := contract.DeriveKanbanPresentation(session, []contract.KanbanPRFacts{clean}, now, testGrace)
+	if got.NextStep != "Waiting on immybot-459" || !reflect.DeepEqual(got.NextStepLinks, []contract.KanbanLink{{Text: "immybot-459", Session: "immybot-459"}}) {
+		t.Fatalf("presentation = %+v, want it waiting on immybot-459, linked", got)
+	}
+
+	got = contract.DeriveKanbanPresentation(session, nil, now, testGrace)
+	if got.NextStep != "Waiting on immybot-459" {
+		t.Fatalf("no-PR presentation = %+v, want it waiting on immybot-459", got)
+	}
+
+	blocking := sessionAt(contract.ActivityIdle)
+	blocking.AutoInjectCI, blocking.AutoInjectReview = true, true
+	blocking.Blocks = []contract.KanbanPRRef{{Session: "immybot-470"}}
+	approval := contract.KanbanPRFacts{URL: "pr/11855", CI: contract.CIPassing, Mergeability: contract.MergeBlocked}
+	got = contract.DeriveKanbanPresentation(blocking, []contract.KanbanPRFacts{approval}, now, testGrace)
+	if got.NextStep != "Waiting on a human approval · blocks immybot-470" || !reflect.DeepEqual(got.NextStepLinks, []contract.KanbanLink{{Text: "immybot-470", Session: "immybot-470"}}) {
+		t.Fatalf("presentation = %+v, want it to say and link the session it blocks", got)
+	}
+	// A session the sweep already names by its PR is not named twice.
+	approval.Blocks = []contract.KanbanPRRef{{Number: 11970, URL: "pr/11970", Session: "immybot-470"}}
+	got = contract.DeriveKanbanPresentation(blocking, []contract.KanbanPRFacts{approval}, now, testGrace)
+	if got.NextStep != "Waiting on a human approval · blocks #11970" {
+		t.Fatalf("next step = %q, want the blocked session named once, by its PR", got.NextStep)
+	}
+}
+
 // A stopped agent with no live PR is placed by its newest report: done is
 // finished work; anything else waits on a person, and the card says what for.
 func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {
@@ -2193,15 +2229,24 @@ func TestDeriveKanbanPresentationAFailureTheBaseBranchHasIsNotThePRs(t *testing.
 		},
 	}
 	got := contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{inherited}, now, time.Minute)
-	if got.Column != contract.KanbanValidating || got.DisplayStatus != contract.DisplayCIFailing ||
+	if got.Column != contract.KanbanValidating || got.DisplayStatus != contract.DisplayBaseCIFailing ||
 		got.NextStep != "Fails on master too (LabsServiceTests), waiting on #11962 to merge" {
-		t.Fatalf("got %+v, want validating, CI failing, waiting on the fix", got)
+		t.Fatalf("got %+v, want validating, Base CI failing, waiting on the fix", got)
+	}
+	// With the base's run, the fix's page and its session known, the card
+	// links each.
+	linked := inherited
+	linked.BaseFailure.URL, linked.BaseFailure.FixURL, linked.BaseFailure.FixSession = "run/7", "pr/11962", "immybot-470"
+	got = contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{linked}, now, time.Minute)
+	wantLinks := []contract.KanbanLink{{Text: "LabsServiceTests", URL: "run/7"}, {Text: "#11962", URL: "pr/11962"}, {Text: "immybot-470", Session: "immybot-470"}}
+	if got.NextStep != "Fails on master too (LabsServiceTests), waiting on #11962 (immybot-470) to merge" || !reflect.DeepEqual(got.NextStepLinks, wantLinks) {
+		t.Fatalf("got %+v, want the run, the fix and its session linked", got)
 	}
 	unknownFix := inherited
 	unknownFix.BaseFailure.FixPR = 0
 	got = contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{unknownFix}, now, time.Minute)
-	if got.NextStep != "Fails on master too (LabsServiceTests): not this PR" {
-		t.Fatalf("next step = %q, want it named the base's", got.NextStep)
+	if got.NextStep != "Fails on master too (LabsServiceTests): not this PR" || got.DisplayStatus != contract.DisplayBaseCIFailing {
+		t.Fatalf("got %+v, want it named the base's", got)
 	}
 	working := idle
 	working.Activity = contract.ActivityActive

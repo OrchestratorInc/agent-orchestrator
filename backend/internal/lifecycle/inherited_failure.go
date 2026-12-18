@@ -142,6 +142,7 @@ func (m *Manager) judgeAgainstBase(ctx context.Context, pr domain.PullRequest, a
 	}
 	switch {
 	case failed == len(failing):
+		failure.URL = newestFailing.URL
 		if len(newestFailing.above) > 0 {
 			failure.Pending = true
 			failure.FixPR = mergedFixPR(all, pr, newestFailing.above)

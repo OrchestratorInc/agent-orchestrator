@@ -809,6 +809,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return chatSvc.MoveNote(ctx, rec, source, "", 0)
 	})
 	sessionSvc.SetFollowUpPlanner(lcStack.LCM)
+	sessionSvc.SetBlockerRegistry(lcStack.LCM)
 	// Deferred after the sink's Close was registered, so the shutdown rollup is
 	// queued before the exporter drains.
 	sessionStates := startSessionStateTelemetry(ctx, store, telemetrySink, telemetryIdentity, sessionSvc, remoteTelemetryActive, log)

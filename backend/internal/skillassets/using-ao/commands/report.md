@@ -70,6 +70,13 @@ user-authorized scope.
 
 `--pr-created` and `--pr-reviewed` accept complete GitHub PR or GitLab MR URLs.
 
+## Waiting on other work
+
+When the work waits on another PR to merge or another session to finish, say
+so with [`ao session set-blockers`](session.md) instead of "waiting on #N" in a
+note. Notes are not read for waits; the blockers drive the card's "Waiting on"
+and "Blocks" text and hold follow-ups until the wait ends.
+
 ## Questions
 
 A `--needs-input` note must ask the question, with its question mark. A note

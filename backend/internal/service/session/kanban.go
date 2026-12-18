@@ -15,30 +15,68 @@ func deriveKanbanPresentation(
 	runs []domain.CurrentHeadReviewRun,
 	interrupted bool,
 	claims domain.ReportClaims,
+	declared, blocking []domain.PRBlockLink,
 	now time.Time,
 	signalCapable bool,
 ) contract.KanbanPresentation {
+	facts := toContractKanbanSessionFacts(rec, interrupted, claims, signalCapable)
+	for _, link := range declared {
+		facts.WaitingOn = append(facts.WaitingOn, contract.KanbanDependency{Number: link.Number, URL: link.URL, Session: string(link.Session)})
+	}
+	for _, link := range blocking {
+		facts.Blocks = append(facts.Blocks, contract.KanbanPRRef{Session: string(link.Session)})
+	}
 	return contract.DeriveKanbanPresentation(
-		toContractKanbanSessionFacts(rec, interrupted, claims, signalCapable),
+		facts,
 		withoutOwner(toContractKanbanPRFacts(prs, runs), string(rec.ID)),
 		now,
 		noSignalGrace,
 	)
 }
 
-// sessionBlockers reads, from the session's open PRs, the PRs they wait on
-// to merge and the PRs waiting on them. A merged or closed PR waits on
-// nothing and blocks nothing. Each PR is listed once, in number order, and
-// the session's own PRs never are: a PR stacked on a sibling of the same
-// session is no relation between sessions.
-func sessionBlockers(self domain.SessionID, prs []domain.PRFacts) (blockedBy, blocks []domain.PRBlockLink) {
+// sessionBlockers reads what the session waits on and what waits on it: from
+// its open PRs, the PRs they wait on to merge and the PRs waiting on them; and
+// the PRs and sessions it declared it waits on (declared), and the sessions
+// that declared they wait on it or its PRs (blocking). A merged or closed PR
+// waits on nothing and blocks nothing. Each PR or session is listed once, PRs
+// in number order before sessions, and the session's own PRs never are: a PR
+// stacked on a sibling of the same session is no relation between sessions.
+// fixURL is the page of the open PR that fixes pr's base failure, if any.
+func fixURL(pr domain.PRFacts) string {
+	if n := pr.FollowUp.BaseFailure.FixPR; n > 0 {
+		return domain.SiblingPRURL(pr.URL, n)
+	}
+	return ""
+}
+
+// sessionBaseFailure is the base failure holding one of the session's open
+// PRs, the lowest-numbered: a failure the base's head still has, not one its
+// head is still running the check on.
+func sessionBaseFailure(prs []domain.PRFacts) *domain.BaseCIFailure {
+	var out *domain.BaseCIFailure
+	for _, pr := range prs {
+		f := pr.FollowUp.BaseFailure
+		if pr.Merged || pr.Closed || pr.CI != domain.CIFailing || f.Branch == "" || f.Pending || out != nil && out.PR < pr.Number {
+			continue
+		}
+		out = &domain.BaseCIFailure{PR: pr.Number, Repo: pr.Host + "/" + pr.Repo, Branch: f.Branch, BaseHead: f.BaseHead,
+			Check: f.Check, URL: f.URL, FixPR: f.FixPR, FixURL: fixURL(pr), FixSession: f.FixSession}
+	}
+	return out
+}
+
+func sessionBlockers(self domain.SessionID, prs []domain.PRFacts, declared, blocking []domain.PRBlockLink) (blockedBy, blocks []domain.PRBlockLink) {
 	own := make(map[string]bool, len(prs))
 	for _, pr := range prs {
 		own[pr.URL] = true
 	}
 	add := func(list []domain.PRBlockLink, link domain.PRBlockLink) []domain.PRBlockLink {
-		if link.Number <= 0 || link.URL == "" || own[link.URL] || link.Session == self ||
-			slices.ContainsFunc(list, func(l domain.PRBlockLink) bool { return l.URL == link.URL }) {
+		isPR := link.Number > 0 && link.URL != ""
+		if !isPR && link.Session == "" || own[link.URL] || link.Session == self ||
+			slices.ContainsFunc(list, func(l domain.PRBlockLink) bool {
+				// A session already named by its PR, or a PR named twice.
+				return isPR && l.URL == link.URL || !isPR && l.Session == link.Session
+			}) {
 			return list
 		}
 		return append(list, link)
@@ -60,13 +98,28 @@ func sessionBlockers(self domain.SessionID, prs []domain.PRFacts) (blockedBy, bl
 		// A pending base failure's FixPR is the merged PR the base's head is,
 		// which waits on nothing.
 		if f := pr.FollowUp.BaseFailure; f.FixPR > 0 && !f.Pending {
-			blockedBy = add(blockedBy, domain.PRBlockLink{Number: f.FixPR, URL: domain.SiblingPRURL(pr.URL, f.FixPR)})
+			blockedBy = add(blockedBy, domain.PRBlockLink{Number: f.FixPR, URL: fixURL(pr), Session: f.FixSession})
 		}
 		for _, ref := range pr.FollowUp.Blocks {
-			blocks = add(blocks, domain.PRBlockLink{Number: ref.Number, URL: ref.URL})
+			blocks = add(blocks, domain.PRBlockLink{Number: ref.Number, URL: ref.URL, Session: ref.Session})
 		}
 	}
-	byNumber := func(a, b domain.PRBlockLink) int { return cmp.Compare(a.Number, b.Number) }
+	for _, link := range declared {
+		blockedBy = add(blockedBy, link)
+	}
+	for _, link := range blocking {
+		blocks = add(blocks, link)
+	}
+	// PRs in number order, then sessions by id.
+	sessionOnly := func(l domain.PRBlockLink) int {
+		if l.Number == 0 {
+			return 1
+		}
+		return 0
+	}
+	byNumber := func(a, b domain.PRBlockLink) int {
+		return cmp.Or(cmp.Compare(sessionOnly(a), sessionOnly(b)), cmp.Compare(a.Number, b.Number), cmp.Compare(a.Session, b.Session))
+	}
 	slices.SortStableFunc(blockedBy, byNumber)
 	slices.SortStableFunc(blocks, byNumber)
 	return blockedBy, blocks
@@ -172,11 +225,14 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			FollowUpReminders:   pr.FollowUp.Reminders,
 			FollowUpStartsAgent: pr.FollowUp.StartsAgent,
 			BaseFailure: contract.KanbanBaseFailure{
-				Branch:  pr.FollowUp.BaseFailure.Branch,
-				Check:   pr.FollowUp.BaseFailure.Check,
-				Test:    pr.FollowUp.BaseFailure.Test,
-				FixPR:   pr.FollowUp.BaseFailure.FixPR,
-				Pending: pr.FollowUp.BaseFailure.Pending,
+				Branch:     pr.FollowUp.BaseFailure.Branch,
+				Check:      pr.FollowUp.BaseFailure.Check,
+				Test:       pr.FollowUp.BaseFailure.Test,
+				URL:        pr.FollowUp.BaseFailure.URL,
+				FixPR:      pr.FollowUp.BaseFailure.FixPR,
+				FixURL:     fixURL(pr),
+				Pending:    pr.FollowUp.BaseFailure.Pending,
+				FixSession: string(pr.FollowUp.BaseFailure.FixSession),
 			},
 			WaitingOn: kanbanDependencies(pr.FollowUp.WaitingOn),
 			ParentSettling: contract.KanbanParentSettling{Number: pr.FollowUp.ParentSettling.Number, URL: pr.FollowUp.ParentSettling.URL,

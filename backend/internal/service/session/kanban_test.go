@@ -865,9 +865,13 @@ func TestSessionBlockersReadEveryBlockingRelation(t *testing.T) {
 			Blocks:    []domain.PRRef{{Number: 61, URL: "gh/r/pull/61"}},
 		}},
 	}
-	blockedBy, blocks := sessionBlockers("self", prs)
-	wantBy := []domain.PRBlockLink{{Number: 5, URL: "gh/r/pull/5"}, {Number: 10, URL: "gh/r/pull/10", Session: "parent"}, {Number: 30, URL: "gh/r/pull/30", Session: "dep"}}
-	wantBlocks := []domain.PRBlockLink{{Number: 40, URL: "gh/r/pull/40"}, {Number: 50, URL: "gh/r/pull/50"}}
+	// Declared: a PR the plan already names, a session, and a session that
+	// owns a PR already listed; waiting on it, a session with no PR.
+	declared := []domain.PRBlockLink{{Number: 30, URL: "gh/r/pull/30", Session: "dep"}, {Session: "reviewer"}, {Session: "parent"}}
+	blocking := []domain.PRBlockLink{{Session: "waiter"}}
+	blockedBy, blocks := sessionBlockers("self", prs, declared, blocking)
+	wantBy := []domain.PRBlockLink{{Number: 5, URL: "gh/r/pull/5"}, {Number: 10, URL: "gh/r/pull/10", Session: "parent"}, {Number: 30, URL: "gh/r/pull/30", Session: "dep"}, {Session: "reviewer"}}
+	wantBlocks := []domain.PRBlockLink{{Number: 40, URL: "gh/r/pull/40"}, {Number: 50, URL: "gh/r/pull/50"}, {Session: "waiter"}}
 	if !reflect.DeepEqual(blockedBy, wantBy) || !reflect.DeepEqual(blocks, wantBlocks) {
 		t.Fatalf("blockedBy = %+v, blocks = %+v; want %+v, %+v", blockedBy, blocks, wantBy, wantBlocks)
 	}
@@ -901,5 +905,28 @@ func TestSessionBlockersOutliveTheNextStepWords(t *testing.T) {
 	}
 	if want := []domain.PRBlockLink{{Number: 12168, URL: "gh/r/pull/12168"}}; !reflect.DeepEqual(blocker.Blocks, want) {
 		t.Fatalf("blocks = %+v, want %+v", blocker.Blocks, want)
+	}
+}
+
+// The board groups sessions held by the same failing base check: each session
+// reports the lowest-numbered open PR its base's failure holds, with the run
+// and the fix to link, and none for a failure its base is still re-running.
+func TestSessionBaseFailureNamesTheHeldPR(t *testing.T) {
+	held := func(n int, f domain.BaseFailure) domain.PRFacts {
+		return domain.PRFacts{URL: fmt.Sprintf("https://github.com/o/r/pull/%d", n), Number: n, Host: "github.com", Repo: "o/r",
+			CI: domain.CIFailing, FollowUp: domain.FollowUpPlan{BaseFailure: f}}
+	}
+	failure := domain.BaseFailure{Branch: "master", BaseHead: "b1", Check: "Analyze (csharp)", URL: "run/9", FixPR: 12, FixSession: "mer-4"}
+	closed := held(3, failure)
+	closed.Closed = true
+	pending := held(4, domain.BaseFailure{Branch: "master", Check: "Analyze (csharp)", Pending: true})
+	got := sessionBaseFailure([]domain.PRFacts{held(20, failure), closed, pending, held(10, failure)})
+	want := &domain.BaseCIFailure{PR: 10, Repo: "github.com/o/r", Branch: "master", BaseHead: "b1", Check: "Analyze (csharp)", URL: "run/9",
+		FixPR: 12, FixURL: "https://github.com/o/r/pull/12", FixSession: "mer-4"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if got := sessionBaseFailure([]domain.PRFacts{pending, closed}); got != nil {
+		t.Fatalf("got %+v, want none for a pending failure or a closed PR", got)
 	}
 }

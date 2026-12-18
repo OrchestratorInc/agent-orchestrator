@@ -81,7 +81,7 @@ func TestSweepPRFollowUpsLeavesAPRWaitingOnAnotherAlone(t *testing.T) {
 		t.Fatalf("plan = %+v, want waiting on #11855 and nothing due", plan)
 	}
 	blocking, _ := f.m.FollowUpPlan(depURL)
-	if !reflect.DeepEqual(blocking.Blocks, []domain.PRRef{{Number: 11960, URL: draftURL}}) {
+	if !reflect.DeepEqual(blocking.Blocks, []domain.PRRef{{Number: 11960, URL: draftURL, Session: "immybot-467"}}) {
 		t.Fatalf("#11855's plan = %+v, want it to block #11960", blocking)
 	}
 
@@ -159,8 +159,16 @@ func TestSweepPRFollowUpsTellsTheAgentOnceItsDependencyMerged(t *testing.T) {
 	draft := f.st.prs["immybot-467"][0]
 	draft.Mergeability = domain.MergeMergeable
 	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	// Report prose is not read for waits.
 	store.claims["immybot-467"] = domain.ReportClaims{Latest: domain.ReportRecord{State: domain.ReportCheckpoint,
 		Note: "#11960 at 4eb6da88. Two threads stay open on purpose, waiting on #11855's merge."}}
+	f.sweep(t)
+	if plan, _ := f.m.FollowUpPlan(draftURL); len(plan.WaitingOn) != 0 {
+		t.Fatalf("plan = %+v, want a report's prose to declare no wait", plan)
+	}
+	if _, err := f.m.SetBlockers(ctx, "immybot-467", []string{"#11855"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	f.sweep(t)
 	if len(f.msg.msgs) != 0 {
 		t.Fatalf("msgs = %v, want nothing while #11855 is open", f.msg.msgs)
@@ -177,6 +185,9 @@ func TestSweepPRFollowUpsTellsTheAgentOnceItsDependencyMerged(t *testing.T) {
 	}
 	if plan, _ := f.m.FollowUpPlan(draftURL); len(plan.WaitingOn) != 0 {
 		t.Fatalf("plan = %+v, want nothing to wait on once #11855 merged", plan)
+	}
+	if got := f.m.DeclaredBlockers("immybot-467"); len(got) != 0 {
+		t.Fatalf("declared = %+v, want the merged blocker cleared", got)
 	}
 	f.now = f.now.Add(followUpAfter)
 	f.sweep(t)
@@ -323,4 +334,64 @@ func TestSweepPRFollowUpsStopsRestartingAnAgentThatNeverHearsItsDependencyMerged
 	if starts != domain.PRFollowUpLimit {
 		t.Fatalf("starts = %d, want the budget of %d", starts, domain.PRFollowUpLimit)
 	}
+}
+
+// A session says what it waits on with SetBlockers. Only an open PR AO
+// tracks, or a live session other than itself, can block it; a session wait
+// holds its PR's follow-ups like a PR wait, and clears once that session ends.
+func TestSetBlockersDeclaresWaitsThatClearThemselves(t *testing.T) {
+	f, _ := depFixture(t)
+	f.failingCI()
+	f.st.sessions["immybot-400"] = terminated(working("immybot-400"))
+	for ref, wantErr := range map[string]string{
+		"#11960": "this session's own",
+	} {
+		if _, err := f.m.SetBlockers(ctx, "immybot-467", []string{ref}, nil); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("SetBlockers(%s) = %v, want %q", ref, err, wantErr)
+		}
+	}
+	for session, wantErr := range map[domain.SessionID]string{"immybot-467": "cannot block itself", "immybot-400": "not a live session"} {
+		if _, err := f.m.SetBlockers(ctx, "immybot-467", nil, []string{string(session)}); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("SetBlockers(session %s) = %v, want %q", session, err, wantErr)
+		}
+	}
+
+	got, err := f.m.SetBlockers(ctx, "immybot-467", []string{depURL, "11855"}, []string{"immybot-459", "immybot-459"})
+	want := []domain.PRBlockLink{{Number: 11855, URL: depURL, Session: "immybot-459"}, {Session: "immybot-459"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("SetBlockers = %+v, %v; want %+v", got, err, want)
+	}
+	if got, err := f.m.SetBlockers(ctx, "immybot-467", nil, []string{"immybot-459"}); err != nil || len(got) != 1 {
+		t.Fatalf("SetBlockers = %+v, %v; want the set replaced by the session alone", got, err)
+	}
+	if got := f.m.DeclaredBlocking("immybot-459", nil); !reflect.DeepEqual(got, []domain.PRBlockLink{{Session: "immybot-467"}}) {
+		t.Fatalf("DeclaredBlocking = %+v, want immybot-467", got)
+	}
+
+	f.sweep(t)
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("msgs = %v, want no CI follow-up while it waits on immybot-459", f.msg.msgs)
+	}
+	if plan, _ := f.m.FollowUpPlan(draftURL); !reflect.DeepEqual(plan.WaitingOn, []domain.PRDependency{{SessionID: "immybot-459"}}) {
+		t.Fatalf("plan = %+v, want it waiting on immybot-459", plan)
+	}
+
+	f.st.sessions["immybot-459"] = terminated(f.st.sessions["immybot-459"])
+	f.sweep(t)
+	if got := f.m.DeclaredBlockers("immybot-467"); len(got) != 0 {
+		t.Fatalf("declared = %+v, want the wait cleared once immybot-459 ended", got)
+	}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("msgs = %v, want the CI failure raised once nothing holds it", f.msg.msgs)
+	}
+
+	if got, err := f.m.SetBlockers(ctx, "immybot-467", nil, nil); err != nil || got != nil {
+		t.Fatalf("clearing = %+v, %v", got, err)
+	}
+}
+
+func terminated(rec domain.SessionRecord) domain.SessionRecord {
+	rec.IsTerminated = true
+	return rec
 }

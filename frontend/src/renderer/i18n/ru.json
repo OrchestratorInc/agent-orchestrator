@@ -4307,6 +4307,7 @@
 	"displayStatus.changesRequested": "Запрошены изменения",
 	"displayStatus.waitingOnBasePR": "Ждёт базовый PR",
 	"displayStatus.waitingOnOrchestrator": "Ждёт Orchestrator",
+	"displayStatus.baseCIFailing": "CI базовой ветки падает",
 	"displayStatus.mergeable": "Можно слить",
 	"displayStatus.approved": "Одобрено",
 	"displayStatus.merged": "Слито",

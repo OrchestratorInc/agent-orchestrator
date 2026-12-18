@@ -3630,6 +3630,7 @@
 	"displayStatus.changesRequested": "Änderungen angefordert",
 	"displayStatus.waitingOnBasePR": "Wartet auf Basis-PR",
 	"displayStatus.waitingOnOrchestrator": "Wartet auf Orchestrator",
+	"displayStatus.baseCIFailing": "Basis-CI schlägt fehl",
 	"displayStatus.mergeable": "Mergebereit",
 	"displayStatus.approved": "Genehmigt",
 	"displayStatus.merged": "Gemerged",

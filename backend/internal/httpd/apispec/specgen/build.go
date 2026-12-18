@@ -5753,6 +5753,19 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/blockers", id: "setSessionBlockers", tag: "sessions",
+			summary:    "Set the PRs and sessions a session waits on",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SetBlockersRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SetBlockersResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/sessions/{sessionId}", id: "renameSession", tag: "sessions",
 			summary:    "Rename a session display name",
 			pathParams: []any{controllers.SessionIDParam{}},

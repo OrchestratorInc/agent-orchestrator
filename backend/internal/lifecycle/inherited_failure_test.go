@@ -327,3 +327,39 @@ func TestSweepPRFollowUpsTellsTheAgentToRebaseWhenTheBasePassesAfterTheDaemonSta
 		t.Fatalf("msgs = %v, want the notice once", f.msg.msgs)
 	}
 }
+
+// A base failure no open PR fixes holds the project's PRs until someone fixes
+// the base: the project's orchestrator is told once per failing check on the
+// base's head, with the held PRs and the failing run, and again for a new head.
+func TestSweepPRFollowUpsTellsTheOrchestratorOnceABaseFailureHoldsPRs(t *testing.T) {
+	f, reader, store := inheritedFixture(t)
+	delete(store.checks, "pr2")
+	set := reader.commits["base-1"]
+	set.Checks[0].URL = "https://github.com/immense/immybot/actions/runs/9"
+	reader.commits["base-1"] = set
+	orch := withActivity(working("mer-orch"), domain.ActivityIdle)
+	orch.Kind = domain.KindOrchestrator
+	f.st.sessions["mer-orch"] = orch
+	for range 3 {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	if len(f.msg.msgs) != 1 || f.msg.ids[0] != "mer-orch" {
+		t.Fatalf("msgs = %q to %v, want one notice to the orchestrator", f.msg.msgs, f.msg.ids)
+	}
+	for _, want := range []string{"Backend Tests (others)", "master's head base-1", "#7 (mer-1)", "actions/runs/9", "No open PR fixes it"} {
+		if !strings.Contains(f.msg.msgs[0], want) {
+			t.Fatalf("notice lacks %q:\n%s", want, f.msg.msgs[0])
+		}
+	}
+
+	// A new base head still failing is news.
+	reader.land("base-2", "run-base", true, false)
+	pr := f.st.prs["mer-1"][0]
+	pr.BaseSHA = "base-2"
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.sweep(t)
+	if len(f.msg.msgs) != 2 || !strings.Contains(f.msg.msgs[1], "base-2") {
+		t.Fatalf("msgs = %q, want a second notice for base-2", f.msg.msgs)
+	}
+}

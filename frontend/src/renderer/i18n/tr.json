@@ -4259,6 +4259,7 @@
 	"displayStatus.changesRequested": "Değişiklik istendi",
 	"displayStatus.waitingOnBasePR": "Temel PR bekleniyor",
 	"displayStatus.waitingOnOrchestrator": "Orchestrator bekleniyor",
+	"displayStatus.baseCIFailing": "Temel dalın CI'ı başarısız",
 	"displayStatus.mergeable": "Birleştirilebilir",
 	"displayStatus.approved": "Onaylandı",
 	"displayStatus.merged": "Birleştirildi",

@@ -132,8 +132,10 @@ type SCMBranchCheckSet struct {
 
 // SCMBranchCheck is one check's latest run on a commit.
 type SCMBranchCheck struct {
-	Name   string
-	RunID  string
+	Name  string
+	RunID string
+	// URL is the run's page, when the provider gives one.
+	URL    string
 	Failed bool
 	Passed bool
 }

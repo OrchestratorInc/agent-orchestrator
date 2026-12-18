@@ -169,10 +169,19 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		listedBy[rec.ID] = listed
 		all = append(all, listed...)
 	}
-	deps, err := m.prDependencies(ctx, all, claims)
+	live := make(map[domain.SessionID]bool, len(recs))
+	for _, rec := range recs {
+		if !rec.IsTerminated {
+			live[rec.ID] = true
+		}
+	}
+	deps, err := m.prDependencies(ctx, all, live)
 	if err != nil {
 		errs = append(errs, err)
 	}
+	// After the read: a declared PR that merged this pass still gets its
+	// one-time rebase notice.
+	m.pruneDeclared(ctx, live)
 	parents := stackParents(all)
 	m.recordStackParents(parents)
 	skips := map[string]conflictSkip{}
@@ -187,6 +196,7 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 	}
 	m.logConflictSkips(skips)
 	planDependencies(plans, deps)
+	m.noticeBaseFailures(ctx, recs, all, plans)
 	m.followUpPlans.Lock()
 	m.followUpPlans.byPR = plans
 	m.followUpPlans.Unlock()
@@ -226,7 +236,7 @@ func othersWaitOn(url string, parents map[string]domain.PullRequest, deps map[st
 func dependencyNumbers(deps []domain.PRDependency) string {
 	names := make([]string, len(deps))
 	for i, dep := range deps {
-		names[i] = fmt.Sprintf("#%d", dep.Number)
+		names[i] = dependencyName(dep)
 	}
 	return strings.Join(names, ", ")
 }
@@ -386,6 +396,11 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited, BaseFailure: inherited, ParentSettling: settling}
 		if inherited.Check != "" && !inherited.Pending {
 			plan.BaseFailure.FixPR = m.fixingPR(ctx, all, pr, inherited)
+			for _, other := range all {
+				if plan.BaseFailure.FixPR > 0 && other.Number == plan.BaseFailure.FixPR && other.Repo == pr.Repo && other.Host == pr.Host {
+					plan.BaseFailure.FixSession = other.SessionID
+				}
+			}
 		}
 		dueNow := conflict != nil || baseFixed != nil || len(news) > 0
 		switch {

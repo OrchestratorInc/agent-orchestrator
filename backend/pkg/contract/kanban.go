@@ -2,6 +2,7 @@ package contract
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -87,6 +88,13 @@ type KanbanSessionFacts struct {
 	// later checkpoint may only restate (see OpenReportHold); zero when it never
 	// made one.
 	LastHold KanbanReport
+	// WaitingOn are the open PRs and live sessions the session declared it
+	// waits on (ao session set-blockers). Its PRs' own WaitingOn carry them
+	// too once the follow-up sweep has read them, with what holds each.
+	WaitingOn []KanbanDependency
+	// Blocks are the sessions that declared they wait on this one, or on one
+	// of its PRs.
+	Blocks []KanbanPRRef
 }
 
 // ReportState is the claim a worker's report makes about its task.
@@ -240,9 +248,10 @@ type KanbanPRFacts struct {
 	StackParent        int
 	StackParentURL     string
 	StackParentSession string
-	// WaitingOn are the unmerged PRs this one waits on to merge, outside a
-	// stack: its body's "Depends on #N", its agent's "waiting on #N". AO does
-	// not follow it up meanwhile.
+	// WaitingOn are the unmerged PRs, and live sessions, this one waits on,
+	// outside a stack: its body's "Depends on #N", and the blockers its
+	// session declared (ao session set-blockers). AO does not follow it up
+	// meanwhile.
 	WaitingOn []KanbanDependency
 	// Blocks are the open PRs waiting on this one to merge.
 	Blocks []KanbanPRRef
@@ -264,7 +273,8 @@ type KanbanParentSettling struct {
 
 // KanbanDependency is an unmerged PR another waits on: its number, URL, the
 // session that owns it (empty when none), and what holds it, to follow
-// "which" ("needs your approval").
+// "which" ("needs your approval"). A declared session blocker has no number
+// or URL, only Session.
 type KanbanDependency struct {
 	Number  int
 	URL     string
@@ -272,10 +282,12 @@ type KanbanDependency struct {
 	Blocker string
 }
 
-// KanbanPRRef names one PR.
+// KanbanPRRef names one PR, and the session that owns it when one does. With
+// no number it names that session alone.
 type KanbanPRRef struct {
-	Number int
-	URL    string
+	Number  int
+	URL     string
+	Session string
 }
 
 // KanbanLink is something a card's next step names, by its text: a PR ("#N")
@@ -293,7 +305,13 @@ type KanbanBaseFailure struct {
 	Branch string
 	Check  string
 	Test   string
-	FixPR  int
+	// URL is the page of the base's failing run of Check, when known.
+	URL   string
+	FixPR int
+	// FixURL and FixSession are FixPR's page and the session that owns it,
+	// when known.
+	FixURL     string
+	FixSession string
 	// Pending marks a failure the base commit the PR was pushed against had,
 	// while the base's head still runs the check; FixPR is then the merged PR
 	// that head is. AO tells the agent to rebase once it passes.
@@ -525,6 +543,9 @@ const (
 	// asked its orchestrator, which has not answered or handed it to the user
 	// yet. It is not the user's question mark.
 	DisplayWaitingOnOrchestrator DisplayStatus = "Waiting on orchestrator"
+	// DisplayBaseCIFailing is a PR whose only failing checks fail on its base
+	// branch's head too: the base's to fix, not the PR's, so it is not red.
+	DisplayBaseCIFailing DisplayStatus = "Base CI failing"
 	// Needs attention.
 	DisplayCIFailing      DisplayStatus = "CI failing"
 	DisplayMergeConflicts DisplayStatus = "Merge conflicts"
@@ -630,7 +651,7 @@ func DeriveKanbanPresentation(
 	}
 	if !chosen.Merged && !chosen.Closed {
 		presentation.NextStep = nextStep(column, session, chosen, now)
-		presentation.NextStep, presentation.NextStepLinks = withDependencies(presentation.NextStep, chosen, pool)
+		presentation.NextStep, presentation.NextStepLinks = withDependencies(presentation.NextStep, session, chosen, pool)
 	}
 	return presentation
 }
@@ -641,6 +662,13 @@ func DeriveKanbanPresentation(
 func dependencyStep(deps []KanbanDependency) string {
 	parts := make([]string, len(deps))
 	for i, dep := range deps {
+		if dep.Number == 0 {
+			parts[i] = dep.Session
+			if dep.Blocker != "" {
+				parts[i] += ", which " + dep.Blocker
+			}
+			continue
+		}
 		parts[i] = fmt.Sprintf("#%d", dep.Number) + ownedBy(dep.Session)
 		if dep.Blocker == "" {
 			parts[i] += " to merge"
@@ -654,9 +682,15 @@ func dependencyStep(deps []KanbanDependency) string {
 // conflictAfterDependencies is a waiting PR's conflict left for the rebase
 // once what it waits on merges: "Merge conflicts; rebase after #11855 merges".
 func conflictAfterDependencies(deps []KanbanDependency) string {
-	names := make([]string, len(deps))
-	for i, dep := range deps {
-		names[i] = fmt.Sprintf("#%d", dep.Number)
+	var names []string
+	for _, dep := range deps {
+		if dep.Number > 0 {
+			names = append(names, fmt.Sprintf("#%d", dep.Number))
+		}
+	}
+	// Only sessions: no merge to rebase after.
+	if len(names) == 0 {
+		return "Merge conflicts; " + dependencyStep(deps)
 	}
 	verb := "merges"
 	if len(names) > 1 {
@@ -673,21 +707,55 @@ func ownedBy(session string) string {
 	return " (" + session + ")"
 }
 
-// withDependencies adds to a card's next step the open PRs waiting on its
-// live PRs ("blocks #11960"), so a person sees what landing it unblocks, and
-// links every PR the step names by number, and every session it names as a
-// PR's owner, to open that session.
-func withDependencies(step string, chosen KanbanPRFacts, live []KanbanPRFacts) (string, []KanbanLink) {
+// waitingOn are what a PR waits on: its own (with what holds each, once the
+// follow-up sweep read them) and those its session declared since, each once.
+func waitingOn(pr KanbanPRFacts, session KanbanSessionFacts) []KanbanDependency {
+	out := pr.WaitingOn
+	for _, dep := range session.WaitingOn {
+		if !slices.ContainsFunc(out, func(d KanbanDependency) bool {
+			return dep.URL != "" && d.URL == dep.URL || dep.URL == "" && d.URL == "" && d.Session == dep.Session
+		}) {
+			out = append(slices.Clip(out), dep)
+		}
+	}
+	return out
+}
+
+// withDependencies adds to a card's next step the open PRs and sessions
+// waiting on it ("blocks #11960, immybot-12"), so a person sees what landing
+// it unblocks, and links every PR the step names by number, and every session
+// it names, to open that session.
+func withDependencies(step string, session KanbanSessionFacts, chosen KanbanPRFacts, live []KanbanPRFacts) (string, []KanbanLink) {
 	var links []KanbanLink
 	seen := map[string]bool{}
 	var blocks []string
+	// A session waiting on this one is named by its PR when the sweep has
+	// read that, by itself otherwise.
+	blockedSessions := map[string]bool{}
+	var refs []KanbanPRRef
 	for _, pr := range live {
-		for _, ref := range pr.Blocks {
-			if text := fmt.Sprintf("#%d", ref.Number); !seen[text] {
-				seen[text] = true
-				blocks = append(blocks, text)
-				links = append(links, KanbanLink{Text: text, URL: ref.URL})
-			}
+		refs = append(refs, pr.Blocks...)
+	}
+	for _, ref := range refs {
+		if ref.Number > 0 && ref.Session != "" {
+			blockedSessions[ref.Session] = true
+		}
+	}
+	for _, ref := range session.Blocks {
+		if !blockedSessions[ref.Session] {
+			refs = append(refs, ref)
+		}
+	}
+	for _, ref := range refs {
+		text, link := fmt.Sprintf("#%d", ref.Number), KanbanLink{URL: ref.URL}
+		if ref.Number == 0 {
+			text, link = ref.Session, KanbanLink{Session: ref.Session}
+		}
+		if text != "" && !seen[text] {
+			seen[text] = true
+			blocks = append(blocks, text)
+			link.Text = text
+			links = append(links, link)
 		}
 	}
 	switch {
@@ -703,7 +771,7 @@ func withDependencies(step string, chosen KanbanPRFacts, live []KanbanPRFacts) (
 		url, session string
 	}
 	var waits []waited
-	for _, dep := range chosen.WaitingOn {
+	for _, dep := range waitingOn(chosen, session) {
 		waits = append(waits, waited{dep.Number, dep.URL, dep.Session})
 	}
 	if waitsOnStackParent(chosen) {
@@ -712,12 +780,27 @@ func withDependencies(step string, chosen KanbanPRFacts, live []KanbanPRFacts) (
 	if s := chosen.ParentSettling; s.Number > 0 {
 		waits = append(waits, waited{s.Number, s.URL, s.Session})
 	}
+	if f := chosen.BaseFailure; inheritsCIFailure(chosen) {
+		if what := failingWhat(f); f.URL != "" && what != "" && !seen[what] && strings.Contains(step, what) {
+			seen[what] = true
+			links = append(links, KanbanLink{Text: what, URL: f.URL})
+		}
+		if f.FixPR > 0 && f.FixURL != "" {
+			waits = append(waits, waited{f.FixPR, f.FixURL, f.FixSession})
+		}
+	}
 	for _, w := range waits {
 		if text := fmt.Sprintf("#%d", w.number); w.url != "" && !seen[text] && namesPR(step, text) {
 			seen[text] = true
 			links = append(links, KanbanLink{Text: text, URL: w.url})
 		}
-		if w.session != "" && !seen[w.session] && strings.Contains(step, ownedBy(w.session)) {
+		// A session waited on by itself is named bare; a PR's owner in
+		// parentheses.
+		named := ownedBy(w.session)
+		if w.number == 0 {
+			named = w.session
+		}
+		if w.session != "" && !seen[w.session] && strings.Contains(step, named) {
 			seen[w.session] = true
 			links = append(links, KanbanLink{Text: w.session, Session: w.session})
 		}
@@ -751,11 +834,11 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 	// A PR another waits on still has its conflict followed up: while one is
 	// scheduled, the card says that. Otherwise its conflict waits for the
 	// rebase its dependency's merge asks for.
-	case len(pr.WaitingOn) > 0 && pr.FollowUpDueAt.IsZero() && !followUpsRanOut(pr):
+	case len(waitingOn(pr, session)) > 0 && pr.FollowUpDueAt.IsZero() && !followUpsRanOut(pr):
 		if pr.Mergeability == MergeConflicting {
-			return conflictAfterDependencies(pr.WaitingOn)
+			return conflictAfterDependencies(waitingOn(pr, session))
 		}
-		return dependencyStep(pr.WaitingOn)
+		return dependencyStep(waitingOn(pr, session))
 	case pr.ParentSettling.Number > 0:
 		return fmt.Sprintf("Waiting on #%d%s to settle (%s), then rebase", pr.ParentSettling.Number, ownedBy(pr.ParentSettling.Session), pr.ParentSettling.Reason)
 	case pr.ReviewRun.Running:
@@ -925,10 +1008,16 @@ func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Tim
 			NextStep:      "Done " + claim.At.Local().Format("Jan 2") + ": " + shortNote(claim.Note),
 		}
 	}
+	step := stoppedStep(session, claim, superseded, artifact, now)
+	if len(session.WaitingOn) > 0 && !askingPerson(session) {
+		step = dependencyStep(session.WaitingOn)
+	}
+	step, links := withDependencies(step, session, KanbanPRFacts{}, nil)
 	return KanbanPresentation{
 		Column:        KanbanNeedsAttention,
 		DisplayStatus: status,
-		NextStep:      stoppedStep(session, claim, superseded, artifact, now),
+		NextStep:      step,
+		NextStepLinks: links,
 	}
 }
 
@@ -1106,6 +1195,8 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 	switch {
 	case pr.ReviewRun.Running:
 		return DisplayReviewing
+	case inheritsCIFailure(pr):
+		return DisplayBaseCIFailing
 	case pr.CI == CIFailing:
 		return DisplayCIFailing
 	case pr.Mergeability == MergeConflicting:
@@ -1147,7 +1238,7 @@ func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, n
 		return status
 	}
 	switch {
-	case pr.CI == CIFailing:
+	case ciFailsOnPR(pr):
 		return DisplayCIFailing
 	case pr.Mergeability == MergeConflicting:
 		return DisplayMergeConflicts
@@ -1157,6 +1248,8 @@ func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, n
 	// A draft with nothing else left.
 	case pr.Draft:
 		return DisplayDraft
+	case inheritsCIFailure(pr):
+		return DisplayBaseCIFailing
 	default:
 		return DisplayMergeConflicts
 	}
@@ -1176,10 +1269,7 @@ func inheritsCIFailure(pr KanbanPRFacts) bool {
 // inheritedStep says the PR's failing CI is its base branch's, and what
 // unblocks it: the fixing PR merging, when one is known.
 func inheritedStep(pr KanbanPRFacts) string {
-	what := pr.BaseFailure.Check
-	if pr.BaseFailure.Test != "" {
-		what = testClass(pr.BaseFailure.Test)
-	}
+	what := failingWhat(pr.BaseFailure)
 	if pr.BaseFailure.Pending {
 		step := "Waiting on " + pr.BaseFailure.Branch + "'s CI to finish"
 		if pr.BaseFailure.FixPR > 0 {
@@ -1189,9 +1279,17 @@ func inheritedStep(pr KanbanPRFacts) string {
 	}
 	step := "Fails on " + pr.BaseFailure.Branch + " too (" + what + ")"
 	if pr.BaseFailure.FixPR > 0 {
-		return step + fmt.Sprintf(", waiting on #%d to merge", pr.BaseFailure.FixPR)
+		return step + fmt.Sprintf(", waiting on #%d%s to merge", pr.BaseFailure.FixPR, ownedBy(pr.BaseFailure.FixSession))
 	}
 	return step + ": not this PR"
+}
+
+// failingWhat names a base failure: its test's class, else its check.
+func failingWhat(f KanbanBaseFailure) string {
+	if f.Test != "" {
+		return testClass(f.Test)
+	}
+	return f.Check
 }
 
 // testClass shortens a fully qualified test name to its class, which is what
