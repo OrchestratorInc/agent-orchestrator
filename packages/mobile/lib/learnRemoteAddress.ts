@@ -32,6 +32,11 @@ export function restartLearnRemote(machine: string): void {
 	askingSince.delete(machine);
 }
 
+/** Ends the 2 minutes early, until the machine's code is scanned again. */
+export function endLearnRemote(machine: string): void {
+	askingSince.set(machine, 0);
+}
+
 /** Whether stored endpoints reach their machine from any network. */
 export function knowsRemoteAddress(endpoints: readonly Endpoint[]): boolean {
 	return endpoints.some((endpoint) => endpoint.kind === "tunnel" || endpoint.kind === "relay");

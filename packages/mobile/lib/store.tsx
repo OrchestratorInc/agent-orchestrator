@@ -40,7 +40,7 @@ import { endpointStillAnswers, fetchAdvertisedEndpoints, rejectedEndpointNeedsRa
 import type { Endpoint } from "./endpoints";
 import { activeHost, loadHosts, sameHostConnections, setActiveHost, updateHostEndpoints, type Host } from "./hosts";
 import { createLaunchConnect } from "./launchConnect";
-import { knowsRemoteAddress, learnRemoteAddress, learnRemoteStartedAt, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
+import { endLearnRemote, knowsRemoteAddress, learnRemoteAddress, learnRemoteStartedAt, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
 import { loadAccount } from "./account";
 import { cancelAccountHostSync, syncAccountHosts } from "./accountHosts";
 import { RE_RACE_COOLDOWN_MS, recoveryDelayMs, shouldReRace } from "./reRace";
@@ -1204,8 +1204,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// this network's addresses. While connected, ask the machine every
 	// LEARN_REMOTE_EVERY_MS until the phone knows one that works from anywhere,
 	// so leaving the network keeps working without scanning again. A failed ask
-	// stops it: the request carries the password, so repeated refusals would
-	// count toward the machine's lockout, and off its network nothing answers.
+	// ends it until the code is scanned again: the request carries the password,
+	// so repeated refusals would count toward the machine's lockout.
 	useEffect(() => {
 		if (!config || !isConfigured(config) || !appActive) return;
 		let stopped = false;
@@ -1232,7 +1232,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				(endpoints) => updateHostEndpoints(host.id, endpoints),
 			).catch(() => null);
 			if (learned === null) {
-				stop();
+				endLearnRemote(machineIdentity(config));
 				return;
 			}
 			if (!learned || stopped) return;
