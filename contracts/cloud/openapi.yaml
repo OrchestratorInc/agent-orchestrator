@@ -2254,11 +2254,13 @@ paths:
       tags: [Secrets]
       description: >-
         The project's secrets, without their values: no route ever returns a
-        secret's value. Every session of the project gets each one as a
-        placeholder (ao-secret://NAME), except sessions issue intake starts.
-        A proxy secret's value is added by the control plane only to requests
-        sent through the secret proxy to one of its hosts. Answers 404
-        not_found while secrets are off on this control plane.
+        secret's value. Every session of the project gets each one, except
+        sessions issue intake starts. A proxy secret arrives as a placeholder
+        (ao-secret://NAME), and the control plane adds its value only to
+        requests sent through the secret proxy to one of its hosts. A machine
+        secret's value is written into the session's machine when the session
+        starts, where the agent and anyone using the session can read it.
+        Answers 404 not_found while secrets are off on this control plane.
       responses:
         "200":
           description: The project's secrets.
@@ -2379,7 +2381,9 @@ paths:
       description: >-
         The caller's personal secrets in the organization, without their
         values. Sessions the caller starts in the organization get them as
-        placeholders, as they get the project's. Answers 404 not_found while
+        they get the project's: a proxy secret as a placeholder
+        (ao-secret://NAME), a machine secret as its readable value written
+        into the session's machine at start. Answers 404 not_found while
         secrets are off on this control plane.
       responses:
         "200":
