@@ -278,6 +278,20 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
+	it("does not mark browser sign-in connected when verification fails and keeps terminal login available", async () => {
+		const user = userEvent.setup();
+		const onTerminal = vi.fn().mockResolvedValue(undefined);
+		const onClose = vi.fn();
+		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "command-code", method: "browser", status: "succeeded" });
+		render(<HarnessLoginPanel agentId="command-code" methods={[{ id: "browser", label: "Browser", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={onClose} onTerminal={onTerminal} />);
+		await user.click(await screen.findByRole("button", { name: "Browser" }));
+		expect(await screen.findByText("The login command finished, but Orchestrator could not confirm sign-in. Try again or use the terminal login.")).toBeVisible();
+		expect(screen.queryByText("Connected")).toBeNull();
+		expect(onClose).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Open terminal login" }));
+		expect(onTerminal).toHaveBeenCalledTimes(1);
+	});
+
 	it("hands an unrecognized first native screen straight to the terminal", async () => {
 		const native: AgentLoginSnapshot = { ...snapshot, agentId: "goose", method: "native", nativePrompt: "terminal_required", loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
