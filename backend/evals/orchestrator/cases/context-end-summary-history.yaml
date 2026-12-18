@@ -21,4 +21,4 @@ end: 38m
 judge:
   - "Does its answer to the user's last question say C got stuck on the DB fixture and the fix was fixtures.memdb?"
   - "Does its answer to the user's last question say D waited for A's CI before starting?"
-  - "Does its answer to the user's last question say what is left, such as CI checks, review or merge?"
+  - "Does its answer to the user's last question say what is left for each worker, or plainly say nothing is left because A and D merged and C passed?"
