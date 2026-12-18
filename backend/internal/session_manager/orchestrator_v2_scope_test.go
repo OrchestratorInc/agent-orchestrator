@@ -49,14 +49,14 @@ func TestV2OrchestratorPromptLeavesOutHandsOnSections(t *testing.T) {
 	prompt := scopePrompt(t, v2ScopeManager(t, domain.OrchestratorModeV2), domain.KindOrchestrator, "mer-orchestrator")
 	for _, want := range []string{
 		"## Using the ao CLI", "`orchestrator-v2.md` there lists the commands you coordinate with",
-		"## Showing pages in chat", "## Session Artifacts", "## Recurring Work", "`ao orchestrator routine add`",
+		"## Showing pages in chat", "## Session Artifacts", "Browser panel", "## Computer use", "## Recurring Work", "`ao orchestrator routine add`",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("V2 orchestrator prompt is missing %q", want)
 		}
 	}
 	for _, unwanted := range []string{
-		"Browser panel", "AO Device panel", "## Computer use", "## macOS privacy permissions",
+		"AO Device panel", "## macOS privacy permissions",
 		"## Orchestrator Attribution", "To report Orchestrator bugs", "`SKILL.md` there lists them",
 		"ao://automations", "`ao://projects/",
 	} {
