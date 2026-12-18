@@ -27,6 +27,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
+import { BotRepoOrbit } from "./BotRepoOrbit";
 import { useBotRepoAdding } from "./BotRepoAdder";
 import { type BotView, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
@@ -387,18 +388,25 @@ function setupGap(bubble: boolean) {
 	return bubble ? "gap-1" : "gap-3.5";
 }
 
+/** Where the setup is asked: at the top of the chat, or on the onboarding's own page. */
+export type BotSetupLayout = "chat" | "page";
+
 /** The setup's greeting, answers and the rest, one under the other. */
 export function BotSetupStack({ children, ...rest }: { children: ReactNode; "data-bot-setup"?: string }) {
 	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} {...rest}>{children}</div>;
 }
 
-/** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello. */
-export function BotSetupGreeting({ bot }: { bot: BotView }) {
+/**
+ * The bot's greeting, opening its setup and, once setup is done, its chat: the
+ * time, then its face and hello. `plain` is the hello alone, for a chat whose
+ * setup was asked on the onboarding's page, so no question follows it.
+ */
+export function BotSetupGreeting({ bot, plain }: { bot: BotView; plain?: boolean }) {
 	const { t, i18n } = useTranslation();
 	return (
 		<>
 			<p className="self-center text-xs tabular-nums text-muted-foreground">{bot.createdAt ? createdLabel(bot.createdAt, i18n.language) : null}</p>
-			<BotLine bot={bot}>{t("bots.setup.intro", { name: bot.name })}</BotLine>
+			<BotLine bot={bot}>{plain ? t("bots.setup.hello", { name: bot.name }) : t("bots.setup.intro", { name: bot.name })}</BotLine>
 		</>
 	);
 }
@@ -424,6 +432,8 @@ export function BotSetup(props: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
+	/** "page" asks it on the New orchestrator onboarding's own page instead of in the chat. */
+	layout?: BotSetupLayout;
 }) {
 	const ops = useBotOps();
 	return ops.repoKind === "github" ? <CloudBotSetup {...props} /> : <BotSetupBody {...props} />;
@@ -433,7 +443,7 @@ export function BotSetup(props: {
  * A cloud orchestrator's setup: the same question, its repos the GitHub
  * repositories its organization grants, or folders that join as one.
  */
-function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void }) {
+function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void; layout?: BotSetupLayout }) {
 	const ops = useBotOps();
 	// The question's own picker takes each repo a folder becomes.
 	const addRepoRef = useRef<(url: string) => void>(() => undefined);
@@ -448,10 +458,11 @@ function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: 
 	return <BotSetupBody {...props} sources={sources} addRepoRef={addRepoRef} />;
 }
 
-function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
+function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "chat" }: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
+	layout?: BotSetupLayout;
 	/** A cloud orchestrator's repo sources; absent for a local one. */
 	sources?: CloudRepoSources;
 	addRepoRef?: { current: (url: string) => void };
@@ -691,45 +702,65 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 		);
 	}
 
+	const body = cloning.flow ? (
+		<div className="flex flex-col gap-3.5">{cloning.body}</div>
+	) : step === "repos" && toSetUp ? (
+		<BotRepoSetupQueue
+			items={toSetUp}
+			look={bot.color}
+			onReady={(setUp) => {
+				const kept = keepSetUp(setUp);
+				setToSetUp(undefined);
+				void setRepos(picked, keptSetUp(picked, kept));
+			}}
+			onPickOther={(path, setUp) => {
+				keepSetUp(setUp);
+				setToSetUp(undefined);
+				setPicked((current) => current.filter((item) => item !== path));
+			}}
+		/>
+	) : sources?.asking ? (
+		// A folder's card takes the question's place and its width; Back or a finished upload brings the question back.
+		<div className="w-full max-w-[35rem]">{sources.element}</div>
+	) : step ? (
+		<QuestionCard
+			question={t(SETUP_QUESTION_KEYS[step])}
+			hint={nothingToPick ? undefined : t("bots.setup.pickMore")}
+			color={bot.color}
+			choices={choices}
+			picker={picker}
+			busy={busy}
+			error={error}
+			footerStart={footerStart}
+			footerEnd={footerEnd}
+		/>
+	) : null;
+	const sourcesCard = sources && !sources.asking && sources.element ? <div className="mt-2 w-full max-w-[35rem]">{sources.element}</div> : null;
+
+	if (layout === "page") {
+		// The onboarding's own page: the orchestrator among its repos over the same
+		// question, centred, with no greeting and no record of the answer.
+		const orbit = choices.filter((choice) => !choice.pending).map((choice) => ({ id: choice.id, name: choice.label, picked: Boolean(choice.checked) }));
+		return (
+			<div className="flex w-full flex-col items-center gap-3.5" data-bot-setup="" data-setup-layout="page">
+				<BotRepoOrbit look={bot.color} repos={orbit} />
+				<div className="flex w-full max-w-xl flex-col gap-3.5">
+					{body}
+					{sourcesCard}
+					{cloning.status}
+				</div>
+				{sources ? null : adding.elements}
+			</div>
+		);
+	}
+
 	return (
 		<BotSetupStack data-bot-setup="">
 			<BotSetupGreeting bot={bot} />
 			<BotSetupRecords bot={bot} record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
 			<div className="contents">
-			{cloning.flow ? (
-				<div className="flex flex-col gap-3.5">{cloning.body}</div>
-			) : step === "repos" && toSetUp ? (
-				<BotRepoSetupQueue
-					items={toSetUp}
-					look={bot.color}
-					onReady={(setUp) => {
-						const kept = keepSetUp(setUp);
-						setToSetUp(undefined);
-						void setRepos(picked, keptSetUp(picked, kept));
-					}}
-					onPickOther={(path, setUp) => {
-						keepSetUp(setUp);
-						setToSetUp(undefined);
-						setPicked((current) => current.filter((item) => item !== path));
-					}}
-				/>
-			) : sources?.asking ? (
-				// A folder's card takes the question's place and its width; Back or a finished upload brings the question back.
-				<div className="w-full max-w-[35rem]">{sources.element}</div>
-			) : step ? (
-				<QuestionCard
-					question={t(SETUP_QUESTION_KEYS[step])}
-					hint={nothingToPick ? undefined : t("bots.setup.pickMore")}
-					color={bot.color}
-					choices={choices}
-					picker={picker}
-					busy={busy}
-					error={error}
-					footerStart={footerStart}
-					footerEnd={footerEnd}
-				/>
-			) : null}
-			{sources && !sources.asking && sources.element ? <div className="mt-2 w-full max-w-[35rem]">{sources.element}</div> : null}
+			{body}
+			{sourcesCard}
 			</div>
 			{cloning.status}
 			{sources ? null : adding.elements}

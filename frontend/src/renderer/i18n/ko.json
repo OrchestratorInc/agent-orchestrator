@@ -6465,6 +6465,7 @@
 	"orchestratorView.pageTitle": "이 오케스트레이터에게 무엇을 맡길까요?",
 	"bots.repos.trayAdd": "저장소",
 	"bots.agent": "에이전트",
+	"bots.setup.hello": "안녕하세요, {{name}}입니다.",
 	"bots.setup.intro": "안녕하세요, {{name}}입니다. 질문 하나만 드리고 바로 시작할게요.",
 	"bots.setup.reposQuestion": "어떤 저장소를 조율할까요?",
 	"bots.setup.continue": "계속",

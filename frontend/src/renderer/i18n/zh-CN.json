@@ -6447,6 +6447,7 @@
 	"orchestratorView.pageTitle": "这个编排器要负责什么？",
 	"bots.repos.trayAdd": "仓库",
 	"bots.agent": "代理",
+	"bots.setup.hello": "你好，我是 {{name}}。",
 	"bots.setup.intro": "你好，我是 {{name}}。只问一个小问题，然后就开始工作。",
 	"bots.setup.reposQuestion": "我应该协调哪些仓库？",
 	"bots.setup.continue": "继续",

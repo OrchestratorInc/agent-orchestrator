@@ -106,7 +106,15 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 						}
 					/>
 					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
-						{!homeSessionId ? (
+						{setupActive && setupRecord?.page ? (
+							// Made through the New orchestrator onboarding: its repos are asked here,
+							// on a page of their own, before the chat (which needs no home yet).
+							<div className="h-full overflow-y-auto px-5 pt-2 pb-7" data-setup-page="">
+								<div className="flex min-h-full flex-col items-center justify-center">
+									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} layout="page" />
+								</div>
+							</div>
+						) : !homeSessionId ? (
 							noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 						) : (setupActive && !setupRecord) || setupUnknown ? (
 							<BotNotice>{t(bot.orchestrator ? "orchestratorView.loading" : "bots.loading")}</BotNotice>
@@ -123,6 +131,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 								// as the chat opens; afterwards its answers stay there.
 								timelineStart={setupActive && setupRecord ? (
 									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+								) : setupRecord?.done && setupRecord.page ? (
+									// Asked on the onboarding's page: the chat opens on a plain hello, no record of the answer.
+									<BotSetupStack>
+										<BotSetupGreeting bot={bot} plain />
+										<BotSetupReady bot={bot} />
+									</BotSetupStack>
 								) : setupRecord?.done ? (
 									<BotSetupStack>
 										<BotSetupGreeting bot={bot} />

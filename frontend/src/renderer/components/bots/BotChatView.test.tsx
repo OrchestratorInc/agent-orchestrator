@@ -92,12 +92,12 @@ vi.mock("../BrowserPanel", () => ({ useBrowserAnnotationQueue: () => ({}) }));
 vi.mock("../../hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: undefined }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: ({ bot }: { bot: Bot }) => <div data-testid="panel">{bot.name}</div> }));
 vi.mock("./BotSetup", () => ({
-	BotSetup: ({ onRecord }: { onRecord: (record: object) => void }) => (
-		<div data-testid="setup">
-			<button type="button" onClick={() => onRecord({ repos: { names: ["web"] }, done: true })}>finish setup</button>
+	BotSetup: ({ record, onRecord, layout }: { record: object; onRecord: (record: object) => void; layout?: string }) => (
+		<div data-testid="setup" data-layout={layout ?? "chat"}>
+			<button type="button" onClick={() => onRecord({ ...record, repos: { names: ["web"] }, done: true })}>finish setup</button>
 		</div>
 	),
-	BotSetupGreeting: () => <p data-testid="greeting" />,
+	BotSetupGreeting: ({ plain }: { plain?: boolean }) => <p data-testid="greeting" data-plain={plain ? "" : undefined} />,
 	BotSetupRecords: () => <ol data-testid="records" />,
 	BotSetupReady: () => <p data-testid="ready" />,
 	BotSetupStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -270,6 +270,30 @@ describe("BotChatView", () => {
 		state.bot = { ...bot, repos: [{ id: "r1", name: "web", path: "/code/web", addedAt: "2026-12-04T00:00:00Z", setup: {} }] };
 		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("ready"));
+	});
+
+	it("asks the repos of an orchestrator made through the onboarding on its own page, then opens the chat on a plain hello", async () => {
+		state.bot = { ...bot, repos: [] };
+		state.last = { isSuccess: true, data: null };
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ page: true }));
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		// The page stands in for the chat: no chat, no composer, until the repos are answered.
+		expect(screen.getByTestId("setup")).toHaveAttribute("data-layout", "page");
+		expect(screen.queryByTestId("chat")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "finish setup" }));
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("greeting"));
+		expect(screen.getByTestId("greeting")).toHaveAttribute("data-plain");
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("ready"));
+		// No record of the repo answer in the chat.
+		expect(screen.queryByTestId("records")).not.toBeInTheDocument();
+	});
+
+	it("keeps the answers in the chat of an orchestrator whose setup was asked there", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ repos: { names: ["web"] }, done: true }));
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("records"));
+		expect(screen.getByTestId("greeting")).not.toHaveAttribute("data-plain");
 	});
 
 	it("reopens a half-answered setup in the chat even after the chat has messages", () => {

@@ -6666,6 +6666,7 @@
 	"orchestratorView.pageTitle": "De quoi cet orchestrateur doit-il s'occuper ?",
 	"bots.repos.trayAdd": "Dépôt",
 	"bots.agent": "Agent",
+	"bots.setup.hello": "Bonjour, je suis {{name}}.",
 	"bots.setup.intro": "Bonjour, je suis {{name}}. Une petite question et je m'y mets.",
 	"bots.setup.reposQuestion": "Quels dépôts dois-je coordonner ?",
 	"bots.setup.continue": "Continuer",

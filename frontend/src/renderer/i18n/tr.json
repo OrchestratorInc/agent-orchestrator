@@ -7130,6 +7130,7 @@
 	"orchestratorView.pageTitle": "Bu orkestratör neyi üstlensin?",
 	"bots.repos.trayAdd": "Depo",
 	"bots.agent": "Ajan",
+	"bots.setup.hello": "Merhaba, ben {{name}}.",
 	"bots.setup.intro": "Merhaba, ben {{name}}. Kısa bir soru, sonra işe koyuluyorum.",
 	"bots.setup.reposQuestion": "Hangi depoları koordine edeyim?",
 	"bots.setup.continue": "Devam",

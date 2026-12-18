@@ -6776,6 +6776,7 @@
 	"orchestratorView.pageTitle": "Чем займётся этот оркестратор?",
 	"bots.repos.trayAdd": "Репозиторий",
 	"bots.agent": "Агент",
+	"bots.setup.hello": "Привет, я {{name}}.",
 	"bots.setup.intro": "Привет, я {{name}}. Один короткий вопрос — и я приступлю.",
 	"bots.setup.reposQuestion": "Какие репозитории мне координировать?",
 	"bots.setup.continue": "Продолжить",

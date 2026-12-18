@@ -6465,6 +6465,7 @@
 	"orchestratorView.pageTitle": "このオーケストレーターに何を任せますか？",
 	"bots.repos.trayAdd": "リポジトリ",
 	"bots.agent": "エージェント",
+	"bots.setup.hello": "こんにちは、{{name}}です。",
 	"bots.setup.intro": "こんにちは、{{name}}です。ひとつだけ質問させてください。すぐに作業を始めます。",
 	"bots.setup.reposQuestion": "どのリポジトリを取りまとめましょうか？",
 	"bots.setup.continue": "続ける",
