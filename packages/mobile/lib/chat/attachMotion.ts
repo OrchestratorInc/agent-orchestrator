@@ -36,6 +36,8 @@ export const PANEL_CLOSE_MS = 300;
 export const PANEL_THROW_MS = 220;
 /** A fade standing in for any of these under reduced motion. */
 export const REDUCED_FADE_MS = 150;
+/** The card's rows fading in once a panel has gone back into it. */
+export const CARD_ROWS_BACK_MS = 160;
 
 /**
  * A photo flying into its tile in the composer, on both platforms: it sets off

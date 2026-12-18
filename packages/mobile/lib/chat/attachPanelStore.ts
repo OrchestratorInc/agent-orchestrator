@@ -17,6 +17,15 @@ export type CapturedPhoto = {
 /** A box on screen, in window coordinates. */
 export type WindowRect = { x: number; y: number; width: number; height: number };
 
+/** The attach menu's card as it would be drawn now, and the way to open it there. */
+export type MenuReturn = {
+	card: WindowRect;
+	corner: number;
+	color: string;
+	/** Opens the card where `card` says, already grown, its rows fading in. */
+	open(): void;
+};
+
 /**
  * Where a panel grows from and goes back to: the attach menu's card, as it
  * was drawn when Camera or Photos was tapped, and the composer's plus that
@@ -31,6 +40,12 @@ export type PanelOrigin = {
 	measureButton(): Promise<WindowRect | null>;
 	/** The plus's fill, so the panel ends as the plus. */
 	buttonColor: string;
+	/**
+	 * Back to the menu: where its card would be drawn now (the plus moves when
+	 * the keyboard goes down), or null when the menu can't open (the composer
+	 * is gone, or attaching turned off).
+	 */
+	backToMenu(): Promise<MenuReturn | null>;
 };
 
 /** Which panel a request opens: the camera, or the recent photos grid. */

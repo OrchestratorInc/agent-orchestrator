@@ -47,7 +47,7 @@ const BLINK_DEPTH = 0.6;
 
 /**
  * The app's own camera, as ChatGPT draws it: a live preview in a rounded
- * panel over the page it was opened from, with Close, the shutter and a "⋯"
+ * panel over the page it was opened from, with Back, the shutter and a "⋯"
  * menu (flip, flash) along its foot. One tap on the shutter takes the photo
  * with no review step: the picture freezes and flies down into its tile in the
  * composer, where it can be removed. A pinch zooms. It opens, closes and is
@@ -134,7 +134,7 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 	};
 
 	return (
-		<View style={StyleSheet.absoluteFill} onLayout={panel.onLayout} accessibilityViewIsModal onAccessibilityEscape={close}>
+		<View style={StyleSheet.absoluteFill} onLayout={panel.onLayout} accessibilityViewIsModal onAccessibilityEscape={() => void panel.returnToMenu()}>
 			{/* The page above stays in view; a tap on it closes the camera, as on a sheet. */}
 			<Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} testID="camera-panel-outside" />
 			<Animated.View style={[styles.panel, panel.panelStyle]} testID="camera-panel">
@@ -163,7 +163,7 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 					</GestureDetector>
 					<Animated.View style={[styles.blink, blinkStyle]} pointerEvents="none" />
 					<Animated.View style={[styles.controls, panel.controlsStyle]} pointerEvents="box-none">
-						<Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="camera-panel-close">
+						<Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => void panel.returnToMenu()} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="camera-panel-back">
 							<ControlGlass radius={DISC_SIZE / 2} />
 							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
 						</Pressable>

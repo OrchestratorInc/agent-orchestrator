@@ -206,6 +206,42 @@ describe("ChatAttachmentMenu", () => {
 		await expect(origin.measureButton()).resolves.toEqual(PLUS_DISC);
 	});
 
+	it("opens again where the plus is now when the panel goes back to it", async () => {
+		pickers.onTakePhoto.mockImplementation(() => beginPanelAsk());
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		act(() => find("attach-card-camera").props.onPress());
+		act(() => { void openCameraPanel({ base64: true }); });
+		await settled();
+		expect(card()).toBeUndefined();
+		// The keyboard went down for the panel: the plus is lower now.
+		const lower = { ...PLUS_TARGET, y: PLUS_TARGET.y + 300 };
+		fixtures.rects["chat-attachment-menu"] = lower;
+		const menuReturn = await currentAttachPanel()!.origin!.backToMenu();
+		expect(menuReturn).not.toBeNull();
+		expect(menuReturn!.card.x).toBe(lower.x);
+		expect(menuReturn!.card.y + menuReturn!.card.height).toBe(lower.y + lower.height);
+		expect(menuReturn!.color).toBe("#27272a");
+		act(() => { menuReturn!.open(); currentAttachPanel()!.resolve(null); });
+		// Already grown, in the box the panel shrank into, its rows all there.
+		const style = cardStyle();
+		expect({ x: style.left, y: style.top, width: style.width, height: style.height }).toEqual(menuReturn!.card);
+		expect(style.opacity).toBe(1);
+		expect(rowLabels()).toEqual(["Camera", "Photos", "Files"]);
+	});
+
+	it("has nothing to go back to once attachments turn off", async () => {
+		pickers.onTakePhoto.mockImplementation(() => beginPanelAsk());
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		act(() => find("attach-card-camera").props.onPress());
+		act(() => { void openCameraPanel({ base64: true }); });
+		await settled();
+		const origin = currentAttachPanel()!.origin!;
+		act(() => { renderer!.update(menu({ disabled: true })); });
+		await expect(origin.backToMenu()).resolves.toBeNull();
+	});
+
 	it("grows on into the recent photos from Photos where the app draws them", async () => {
 		fixtures.photoPanel = true;
 		pickers.onChoosePhoto.mockImplementation(() => beginPanelAsk());
