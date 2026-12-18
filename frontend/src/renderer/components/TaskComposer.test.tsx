@@ -320,6 +320,7 @@ describe("parseEnvironmentRows", () => {
 		expect(parseEnvironmentRows([{ name: "A", value: "1" }, { name: "a", value: "2" }]).invalidRow).toBe(2);
 		expect(parseEnvironmentRows([{ name: "AO_X", value: "1" }]).invalidRow).toBe(1);
 		expect(parseEnvironmentRows([{ name: "", value: "orphan" }]).invalidRow).toBe(1);
+		expect(Object.keys(parseEnvironmentRows([{ name: "__proto__", value: "x" }]).env)).toEqual(["__proto__"]);
 	});
 });
 

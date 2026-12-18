@@ -1,5 +1,5 @@
 import { Eye, EyeOff, Plus, Trash2 } from "@/components/app-icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -31,6 +31,8 @@ export function NewChatEnvironmentDialog({ open, onOpenChange, rows, onChange, i
 	const orgSecretsOffered = useCloudOffering().features.includes(ORG_SECRETS_FEATURE);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const [shown, setShown] = useState<Set<number>>(() => new Set());
+	// Reveals belong to rows by index: an emptied draft (a start, another org) starts masked.
+	useEffect(() => { if (rows.length === 0) setShown(new Set()); }, [rows.length]);
 	const orgSecrets = useQuery({
 		queryKey: [...orgSecretsQueryKey, baseUrl, userId, orgId],
 		enabled: open && orgSecretsOffered && ready && orgId !== "",
@@ -39,12 +41,12 @@ export function NewChatEnvironmentDialog({ open, onOpenChange, rows, onChange, i
 	const update = (index: number, row: Partial<EnvironmentRow>) => onChange(rows.map((item, i) => i === index ? { ...item, ...row } : item));
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent showCloseButton={false}>
+			<DialogContent showCloseButton={false} className="max-h-11/12">
 				<DialogHeader>
 					<DialogTitle>{t("newTask.environment")}</DialogTitle>
 					<DialogDescription>{t("newTask.environmentDescription")}</DialogDescription>
 				</DialogHeader>
-				<div className="flex flex-col gap-4">
+				<div className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1">
 					{orgSecretsOffered ? (
 						<section aria-labelledby="new-chat-org-secrets" className="flex flex-col gap-2">
 							<div className="flex items-center justify-between gap-2">

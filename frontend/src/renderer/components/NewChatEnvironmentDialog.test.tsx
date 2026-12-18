@@ -54,6 +54,20 @@ describe("NewChatEnvironmentDialog", () => {
 		expect(screen.getByText("Secrets only for this chat")).toBeTruthy();
 	});
 
+	it("masks a new row again once the draft was emptied", async () => {
+		const user = userEvent.setup();
+		mocks.listOrgSecrets.mockResolvedValue({ secrets: [], editable: true });
+		const onChange = vi.fn();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const ui = (rows: Array<{ name: string; value: string }>) => <QueryClientProvider client={client}><NewChatEnvironmentDialog open onOpenChange={vi.fn()} rows={rows} onChange={onChange} /></QueryClientProvider>;
+		const { rerender } = render(ui([{ name: "A", value: "1" }]));
+		await user.click(screen.getByRole("button", { name: "Show value" }));
+		expect((screen.getByLabelText("Value 1") as HTMLInputElement).type).toBe("text");
+		rerender(ui([]));
+		rerender(ui([{ name: "", value: "" }]));
+		expect((screen.getByLabelText("Value 1") as HTMLInputElement).type).toBe("password");
+	});
+
 	it("adds, edits and removes this chat's own secrets, values masked", async () => {
 		const user = userEvent.setup();
 		mocks.listOrgSecrets.mockResolvedValue({ secrets: [], editable: true });

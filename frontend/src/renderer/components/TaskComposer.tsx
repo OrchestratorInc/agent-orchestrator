@@ -128,16 +128,17 @@ const NO_ENVIRONMENT_ROWS: EnvironmentRow[] = [];
  * repeats another, ignoring case.
  */
 export function parseEnvironmentRows(rows: EnvironmentRow[]): { env: Record<string, string>; count: number; invalidRow?: number } {
-	const env: Record<string, string> = {};
+	const entries: Array<[string, string]> = [];
 	const names = new Set<string>();
 	for (const [index, row] of rows.entries()) {
 		const name = row.name.trim();
 		if (!name && !row.value) continue;
 		if (!validSecretName(name) || names.has(name.toUpperCase())) return { env: {}, count: 0, invalidRow: index + 1 };
 		names.add(name.toUpperCase());
-		env[name] = row.value;
+		entries.push([name, row.value]);
 	}
-	return { env, count: names.size };
+	// fromEntries defines own properties, so a name like __proto__ is kept as given.
+	return { env: Object.fromEntries(entries), count: entries.length };
 }
 
 const CHAT_PREFLIGHT_CODES = new Set([
