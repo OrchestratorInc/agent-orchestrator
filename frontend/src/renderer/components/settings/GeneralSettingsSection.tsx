@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewDocumentThemeStyle, type ThemePreference, type ThemeStyle } from "../../lib/theme";
 import { THEMES, getThemeDefinition } from "../../lib/theme-palettes";
@@ -18,6 +18,8 @@ import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
 import { DataRetentionSection } from "./DataRetentionSection";
+import { CloudSkillsPage } from "./CloudSkillsPage";
+import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
@@ -390,6 +392,8 @@ export function GeneralSettingsSection({
 	titleHidden?: boolean;
 }) {
 	const { t } = useTranslation();
+	const [skillsPage, setSkillsPage] = useState<"closed" | "open" | "returning">("closed");
+	const skillsPageContext = useMemo(() => ({ open: () => setSkillsPage("open"), returning: skillsPage === "returning" }), [skillsPage]);
 	const themePreference = useUiStore((state) => state.themePreference);
 	const setThemePreference = useUiStore((state) => state.setThemePreference);
 	const themeStyle = useUiStore((state) => state.themeStyle);
@@ -458,8 +462,10 @@ export function GeneralSettingsSection({
 		{ value: "tr", label: t("settings.language.tr") },
 	] satisfies SettingsOption<AppLocale>[];
 
+	if (skillsPage === "open") return <CloudSkillsPage onBack={() => setSkillsPage("returning")} />;
+
 	return (
-		<>
+		<CloudSkillsPageContext.Provider value={skillsPageContext}>
 			{/* Appearance */}
 			<SettingsSection title={t("settings.appearance")} titleHidden={titleHidden} grouped>
 				<SettingsRow label={t("settings.theme")}>
@@ -603,6 +609,7 @@ export function GeneralSettingsSection({
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
 				{developerMode && <LeftSidebarV2Row />}
+				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
@@ -612,7 +619,7 @@ export function GeneralSettingsSection({
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}
 			</SettingsSection>
-		</>
+		</CloudSkillsPageContext.Provider>
 	);
 }
 
@@ -804,6 +811,18 @@ function LeftSidebarV2Row() {
 	return (
 		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
 			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the reworked notifications (lib/notifications-revamp). Off by default. */
+function NotificationsRevampRow() {
+	const { t } = useTranslation();
+	const notificationsRevamp = useUiStore((state) => state.notificationsRevamp);
+	const setNotificationsRevamp = useUiStore((state) => state.setNotificationsRevamp);
+	return (
+		<SettingsRow label={t("settings.notificationsRevamp")} description={t("settings.notificationsRevampHint")}>
+			<Switch aria-label={t("settings.notificationsRevamp")} checked={notificationsRevamp} onCheckedChange={setNotificationsRevamp} />
 		</SettingsRow>
 	);
 }

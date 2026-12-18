@@ -425,7 +425,7 @@ describe("LiveResponseStatus", () => {
 	it("names the current step beside the timer, and only the timer between steps", async () => {
 		const view = render(<LiveResponseStatus startedAt={new Date().toISOString()} task="Search" />);
 		expect(screen.getByTestId("live-working-task")).toHaveTextContent("Search");
-		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^Total \d+[smh]/);
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 
 		view.rerender(<LiveResponseStatus startedAt={new Date().toISOString()} />);
 		// The old label fades out before it leaves.

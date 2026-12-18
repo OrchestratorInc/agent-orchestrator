@@ -880,6 +880,7 @@ type fakeAgent struct {
 	agentInfo           *acpsdk.Implementation
 	mode                string
 	modeNotFound        bool // SetSessionMode returns -32601
+	autoRefusal         string
 	modeRequiresOption  SessionOption
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
@@ -1266,6 +1267,12 @@ func (a *fakeAgent) SetSessionMode(_ context.Context, params acpsdk.SetSessionMo
 	if a.modeNotFound {
 		a.mu.Unlock()
 		return acpsdk.SetSessionModeResponse{}, acpsdk.NewMethodNotFound("session/set_mode")
+	}
+	if a.autoRefusal != "" && params.ModeId == "auto" {
+		defer a.mu.Unlock()
+		return acpsdk.SetSessionModeResponse{}, acpsdk.NewInternalError(map[string]any{
+			"details": "Cannot set permission mode to auto: " + a.autoRefusal,
+		})
 	}
 	a.mode = string(params.ModeId)
 	a.mu.Unlock()
@@ -3394,6 +3401,58 @@ func TestACPDriverFallsBackFromModelUnsupportedAutoMode(t *testing.T) {
 	if permissionMode != ports.PermissionModeDefault {
 		t.Fatalf("conversation permission mode = %q, want default fallback", permissionMode)
 	}
+}
+
+func TestACPDriverStartsWhenClaudeRefusesAutoMode(t *testing.T) {
+	agent := &fakeAgent{
+		autoRefusal: "auto mode disabled by settings",
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("mode", "Mode", "mode", "default", "auto", "default", "acceptEdits"),
+		},
+	}
+	driver := New(Config{
+		Harness:     domain.HarnessClaudeCode,
+		Probe:       func(context.Context) error { return nil },
+		Launch:      func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMode: func(permission ports.PermissionMode) string { return string(permission) },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("Start with Auto turned off in Claude's settings: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+
+	check := func(mode string, permission ports.PermissionMode, reason string) {
+		t.Helper()
+		agent.mu.Lock()
+		gotMode := agent.mode
+		agent.mu.Unlock()
+		conv.mu.Lock()
+		gotPermission := conv.permissionMode
+		conv.mu.Unlock()
+		options, err := conv.ListConfigOptions(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotReason := options[0].Choices[0].UnavailableReason; gotMode != mode || gotPermission != permission || gotReason != reason {
+			t.Fatalf("mode = %q, permission = %q, Auto reason = %q; want %q, %q, %q",
+				gotMode, gotPermission, gotReason, mode, permission, reason)
+		}
+	}
+	check("default", ports.PermissionModeDefault, "Turned off in Claude's settings")
+
+	agent.mu.Lock()
+	agent.autoRefusal = ""
+	agent.mu.Unlock()
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+		t.Fatal(err)
+	}
+	check("auto", ports.PermissionModeAuto, "")
 }
 
 func TestACPDriverParksAndResolvesStructuredElicitation(t *testing.T) {
@@ -6867,6 +6926,57 @@ func TestACPCompactionMessageDrivesTheRowInsteadOfTheReply(t *testing.T) {
 	}
 	if !strings.Contains(string(result.last.Detail), `"tokensReclaimed":38357`) {
 		t.Fatalf("detail = %s, want Qwen's own figures", result.last.Detail)
+	}
+}
+
+func TestACPAgentNoticeIsKeptOutOfTheReply(t *testing.T) {
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		AgentNotice:  func(text string) bool { return strings.Contains(text, "Notice") },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = opened.Close() })
+	_ = nextEvent(t, opened.Events()) // controller.ready
+
+	agent.mu.Lock()
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		for _, text := range []string{"\n\n> **Notice:** connected\n\n", "Done."} {
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
+				AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock(text)},
+			}})
+		}
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	agent.mu.Unlock()
+	ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "hi"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if starter, ok := opened.(ports.ChatDeferredTurnStarter); ok {
+		if err := starter.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+			t.Fatalf("StartDeferredTurn: %v", err)
+		}
+	}
+	reply := ""
+	for {
+		ev := nextEvent(t, opened.Events())
+		if ev.Kind == ports.ChatEventMessageDelta {
+			reply += ev.Delta
+		}
+		if ev.Kind == ports.ChatEventTurnCompleted {
+			break
+		}
+	}
+	if reply != "Done." {
+		t.Fatalf("reply = %q, want the notice left out", reply)
 	}
 }
 

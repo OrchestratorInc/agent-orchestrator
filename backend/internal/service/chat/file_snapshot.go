@@ -79,6 +79,12 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 		return RollbackPreview{}, errors.Errorf("%w: turn %s is not in this session's conversation",
 			domain.ErrNoConversationTurn, turnID)
 	}
+	s.mu.Lock()
+	ctrl := s.controllers[id]
+	s.mu.Unlock()
+	if ctrl != nil {
+		ctrl.waitSnapshot(ctx)
+	}
 	restore, unavailable, err := planFileRestore(ctx, record.Metadata.WorkspacePath, id, turnID)
 	if err != nil {
 		return RollbackPreview{}, err
@@ -91,6 +97,7 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 // confirmed. What it overwrites is saved under a ref first, so it outlives the
 // rollback, and a failed write is undone before this returns.
 func (c *Controller) restoreFiles(ctx context.Context, turnID, planID string) (filesnapshot.Restore, error) {
+	c.waitSnapshot(ctx)
 	restore, unavailable, err := planFileRestore(ctx, c.workspacePath, c.sessionID, turnID)
 	if err != nil {
 		return filesnapshot.Restore{}, err
@@ -139,6 +146,74 @@ func planFileRestore(ctx context.Context, workspace string, session domain.Sessi
 		return restore, "", errors.Errorf("plan file restore for %s: %w", turnID, err)
 	}
 	return restore, "", nil
+}
+
+func (c *Controller) startSnapshotFiles(ctx context.Context, turnIDs []string) {
+	rollsBack := ports.SupportsRollback(c.conv)
+	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
+	needArtifacts := turnArtifactSnapshot.Load() != nil && forForks
+	needFiles := (rollsBack || forForks) && c.workspacePath != "" && c.reviewID == ""
+	if !needArtifacts && !needFiles {
+		return
+	}
+	c.waitSnapshot(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	done := make(chan struct{})
+	snapCtx, snapCancel := context.WithCancel(context.WithoutCancel(ctx))
+	c.mu.Lock()
+	c.snapshotDone = done
+	c.snapshotCancel = snapCancel
+	c.mu.Unlock()
+	go func() {
+		defer func() {
+			snapCancel()
+			c.mu.Lock()
+			if c.snapshotDone == done {
+				c.snapshotDone = nil
+				c.snapshotCancel = nil
+			}
+			c.mu.Unlock()
+			close(done)
+		}()
+		c.snapshotFiles(snapCtx, turnIDs)
+	}()
+}
+
+func (c *Controller) waitSnapshot(ctx context.Context) {
+	c.mu.Lock()
+	done := c.snapshotDone
+	c.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (c *Controller) cancelSnapshot() {
+	c.mu.Lock()
+	cancel := c.snapshotCancel
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *Controller) cancelAndWaitSnapshot() {
+	c.mu.Lock()
+	cancel := c.snapshotCancel
+	done := c.snapshotDone
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 // snapshotFiles records the worktree before turns reach the provider, so rolling

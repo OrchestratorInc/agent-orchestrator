@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	eventBuffer = 4096
+	eventBuffer = 512
 	// approvalWait bounds an unanswered permission request. Questions have no
 	// such bound (see requestInput).
 	approvalWait = 30 * time.Minute
@@ -163,26 +163,28 @@ type conversation struct {
 	sessionID         string
 	reportedSessionID string
 	reportedServers   map[string]ports.ChatMCPServer
-	capabilities      ports.ChatCapabilities
-	prepared          *preparedTurn
-	activeTurn        string
-	settlingTurn      string
-	turnCancel        context.CancelFunc
-	interrupt         *interruptAttempt
-	pending           map[string]*parkedPermission
-	pendingInputs     map[string]*parkedInput
-	accepted          map[string]persistentInteractionCommand
-	messages          map[string]string
-	thoughts          map[string]string
-	thoughtParents    map[string]string // launch of each child's reasoning, kept when it settles
-	nestedMessages    map[string]nestedMessageState
-	tools             map[string]*toolState
-	turnDiffs         *turnDiffAccumulator
-	turnDiffTurnID    string
-	providerFailure   *ports.ChatEvent
-	configOptions     []ports.ChatConfigOption
-	skills            []ports.ChatSkill
-	skillsKnown       bool
+	// askedServerOrigins stops askServerOrigins repeating a call that worked.
+	askedServerOrigins bool
+	capabilities       ports.ChatCapabilities
+	prepared           *preparedTurn
+	activeTurn         string
+	settlingTurn       string
+	turnCancel         context.CancelFunc
+	interrupt          *interruptAttempt
+	pending            map[string]*parkedPermission
+	pendingInputs      map[string]*parkedInput
+	accepted           map[string]persistentInteractionCommand
+	messages           map[string]string
+	thoughts           map[string]string
+	thoughtParents     map[string]string // launch of each child's reasoning, kept when it settles
+	nestedMessages     map[string]nestedMessageState
+	tools              map[string]*toolState
+	turnDiffs          *turnDiffAccumulator
+	turnDiffTurnID     string
+	providerFailure    *ports.ChatEvent
+	configOptions      []ports.ChatConfigOption
+	skills             []ports.ChatSkill
+	skillsKnown        bool
 	// childSessions follows subagents that run as sessions of their own, with
 	// the launch environment and workspace their sessions load with; children
 	// is what is known of them. See child_sessions.go.
@@ -230,7 +232,9 @@ type conversation struct {
 	// modeMu serializes provider mode writes with the live approval they
 	// carry, so an older turn snapshot cannot land after a newer pick.
 	modeMu             sync.Mutex
+	appliedMode        string
 	permissionMode     ports.PermissionMode
+	autoModeRefusal    string
 	permissionRevision uint64
 	permissionFor      PermissionPolicy
 	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
@@ -337,6 +341,7 @@ type conversation struct {
 	mcpSignIn                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
 	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
+	agentNotice                  func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	nativeTasksUnsupported       atomic.Bool
 	backgroundWatching           atomic.Bool
@@ -602,6 +607,7 @@ func (c *conversation) start(
 	c.permissionFor = permissionFor
 	c.initialPermission = ports.NormalizePermissionMode(initialPermission)
 	c.permissionMode = c.initialPermission
+	c.appliedMode = ""
 	c.validateSettings = validateSettings
 	c.legacyModel = models != nil
 	c.modelConfigOption = slices.ContainsFunc(configOptions, func(option acpsdk.SessionConfigOption) bool {
@@ -656,6 +662,9 @@ func (c *conversation) SetPermissionMode(ctx context.Context, mode ports.Permiss
 		}
 		return errors.Errorf("set ACP session mode %q: %w", providerMode, err)
 	}
+	c.mu.Lock()
+	c.appliedMode = providerMode
+	c.mu.Unlock()
 	return nil
 }
 
@@ -1009,6 +1018,11 @@ func (c *conversation) markRestored(id, value string) {
 		return
 	}
 	c.applyAcceptedConfigOption(id, ports.ChatConfigOptionValue{Select: value})
+	if id == "mode" {
+		c.mu.Lock()
+		c.appliedMode = value
+		c.mu.Unlock()
+	}
 	c.mu.Lock()
 	if c.restoredFrom == nil {
 		c.restoredFrom = make(map[string]string)
@@ -1026,6 +1040,11 @@ func (c *conversation) revertRestored(id string) {
 	c.mu.Unlock()
 	if ok {
 		c.applyAcceptedConfigOption(id, ports.ChatConfigOptionValue{Select: previous})
+		if id == "mode" {
+			c.mu.Lock()
+			c.appliedMode = previous
+			c.mu.Unlock()
+		}
 	}
 }
 
@@ -1111,6 +1130,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	if !legacyModel {
 		options = c.expandModelVariant(options)
 	}
+	modelChanged := false
 	applyOption := func(option SessionOption) error {
 		if option.ID == "" || option.Value == "" {
 			return nil
@@ -1144,6 +1164,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			return err
 		}
 		if option.ID == "model" {
+			modelChanged = true
 			c.mu.Lock()
 			c.unofferedModel = ""
 			c.mu.Unlock()
@@ -1160,7 +1181,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			}
 		}
 	}
-	if err := c.applyPermissionMode(ctx, settings, modeFor); err != nil {
+	if err := c.applyPermissionMode(ctx, settings, modeFor, catalogStale, modelChanged); err != nil {
 		return err
 	}
 	for _, option := range options {
@@ -1185,37 +1206,60 @@ func (c *conversation) applyPermissionMode(
 	ctx context.Context,
 	settings ports.ChatTurnSettings,
 	modeFor func(ports.PermissionMode) string,
+	catalogStale, modelChanged bool,
 ) error {
 	effectiveApproval := settings.Approval
+	refusal := ""
 	c.modeMu.Lock()
 	defer c.modeMu.Unlock()
-	if modeFor != nil {
-		c.mu.Lock()
-		sessionID := c.sessionID
-		stale := settings.Approval != "" && settings.ApprovalRevision < c.permissionRevision
-		c.mu.Unlock()
-		if !stale {
-			if mode := modeFor(settings.Approval); mode != "" {
-				// Some ACP agents rebuild their permission modes after a model switch.
-				// Claude, for example, removes Auto for Haiku and clamps itself back to
-				// Default. Respect that authoritative catalog instead of immediately
-				// reapplying AO's default Auto choice and aborting session creation.
-				if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
-					if offered, known := c.configOptionOffers("mode", mode); known && !offered {
-						if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
-							mode = "default"
-							effectiveApproval = ports.PermissionModeDefault
-						}
+	c.mu.Lock()
+	sessionID := c.sessionID
+	stale := settings.Approval != "" && settings.ApprovalRevision < c.permissionRevision
+	prevRefusal := c.autoModeRefusal
+	appliedMode := c.appliedMode
+	c.mu.Unlock()
+	if !stale && modeFor != nil {
+		if mode := modeFor(settings.Approval); mode != "" {
+			// Some ACP agents rebuild their permission modes after a model switch.
+			// Claude, for example, removes Auto for Haiku and clamps itself back to
+			// Default. Respect that authoritative catalog instead of immediately
+			// reapplying AO's default Auto choice and aborting session creation.
+			if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
+				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
+					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
+						mode = "default"
+						effectiveApproval = ports.PermissionModeDefault
 					}
 				}
-				if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
-					SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
-				}); err != nil {
+			}
+			currentMode := c.configOptionCurrent("mode")
+			if catalogStale || modelChanged || prevRefusal != "" || appliedMode != mode || (currentMode != "" && currentMode != mode) {
+				setMode := func(mode string) error {
+					_, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
+						SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
+					})
+					return err
+				}
+				err := setMode(mode)
+				// Claude lists Auto even when its settings turn it off, and refuses it only here.
+				if refusal = autoModeRefusal(err); refusal != "" {
+					mode = "default"
+					effectiveApproval = ports.PermissionModeDefault
+					err = setMode(mode)
+				}
+				if err != nil {
+					c.mu.Lock()
+					c.appliedMode = ""
+					c.mu.Unlock()
 					if isACPMethodNotFound(err) {
 						return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 					}
 					return errors.Errorf("set ACP session mode %q: %w", mode, err)
 				}
+				c.mu.Lock()
+				c.appliedMode = mode
+				c.mu.Unlock()
+				c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
 			}
 		}
 	}
@@ -1223,6 +1267,7 @@ func (c *conversation) applyPermissionMode(
 	if settings.Approval != "" && settings.ApprovalRevision >= c.permissionRevision {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
 		c.permissionRevision = settings.ApprovalRevision
+		c.autoModeRefusal = refusal
 	}
 	c.mu.Unlock()
 	return nil
@@ -1684,6 +1729,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.compactingTurnID = id
 	c.compactionBefore = before
+	c.appliedMode = ""
 	c.compactionSummary = ""
 	c.compactionFailure = ""
 	c.compactionSkipped = false

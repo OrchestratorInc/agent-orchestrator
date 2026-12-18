@@ -243,6 +243,9 @@ type Config struct {
 	// into its own transcript. Replay starts no turn for it, so the agent's
 	// output after it stays in the turn before, as it did live.
 	HistoryNotice func(string) bool
+	// AgentNotice reports a reply chunk that is the adapter's own notice rather
+	// than the agent's words. A recognized chunk is dropped.
+	AgentNotice func(string) bool
 	// HistoryUserChunkIsMessage makes each id-less replayed user chunk its own
 	// prompt, for an agent that replays a user message as one chunk (pi-acp).
 	HistoryUserChunkIsMessage bool
@@ -1278,6 +1281,7 @@ func (d *Driver) initialize(
 	conv.mcpToggle = d.cfg.MCPToggle
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
+	conv.agentNotice = d.cfg.AgentNotice
 	conv.compactionMessage = d.cfg.CompactionMessage
 	conv.hideCommand = d.cfg.HideCommand
 	conv.historyUserChunkIsMessage = d.cfg.HistoryUserChunkIsMessage
@@ -1757,6 +1761,25 @@ func isACPSessionMissing(err error) bool {
 	}
 	details, _ := data["details"].(string)
 	return strings.EqualFold(strings.TrimSpace(details), acpSessionNotFoundDetail)
+}
+
+// autoModeRefusal is why Claude Code refused session/set_mode "auto", or "" for any other error.
+func autoModeRefusal(err error) string {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return ""
+	}
+	data, _ := requestErr.Data.(map[string]any)
+	details, _ := data["details"].(string)
+	reason, refused := strings.CutPrefix(details, "Cannot set permission mode to auto: ")
+	switch {
+	case !refused || reason == "":
+		return ""
+	case reason == "auto mode disabled by settings":
+		return "Turned off in Claude's settings"
+	default:
+		return strings.ToUpper(reason[:1]) + reason[1:]
+	}
 }
 
 // agentAnsweredError marks a start the agent itself refused with a JSON-RPC
