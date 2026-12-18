@@ -28,6 +28,7 @@ import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/r
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
@@ -520,7 +521,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
 	// A V2 orchestrator always runs with permissions bypassed, when its agent can run so;
 	// until the agent's modes are known it is taken to (nearly every agent can).
-	const fixedPermissionsCandidate = orchestratorMode === "v2" && session.kind === "orchestrator" && !session.cloud;
+	// The daemon that runs the chat fixes its permissions, so read that daemon's mode,
+	// not this desktop's, for a session on another host.
+	const ownerSettings = useSettings(hostId, session.kind === "orchestrator" && !session.cloud).settings;
+	const fixedPermissionsCandidate = ownerSettings?.orchestratorMode === "v2" && session.kind === "orchestrator" && !session.cloud;
 	const orchestratorAgentModes = useChatPermissionModes(hostId, fixedPermissionsCandidate ? currentHarness : undefined);
 	const orchestratorModesKnown = currentHarness ? orchestratorAgentModes?.modes.get(currentHarness) : undefined;
 	const permissionsFixed = fixedPermissionsCandidate && (!orchestratorModesKnown || orchestratorModesKnown.includes("bypass-permissions"));

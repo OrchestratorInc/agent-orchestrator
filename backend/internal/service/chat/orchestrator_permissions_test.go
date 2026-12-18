@@ -55,7 +55,7 @@ func resumeWithSavedAuto(t *testing.T, kind domain.SessionKind, v2 bool) (*chats
 		Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: &resumed, caps: orchestratorPermissionCaps}},
 		Log:                          slog.New(slog.DiscardHandler),
 		NewID:                        uuid.NewString,
-		OrchestratorPermissionsFixed: func(context.Context) bool { return v2 },
+		OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return v2, nil },
 		StopProviderHost: func(_ context.Context, id domain.SessionID) error {
 			stopped = append(stopped, id)
 			return nil
@@ -156,7 +156,7 @@ func TestNewV2OrchestratorStartsWithPermissionsBypassed(t *testing.T) {
 		Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, startCfg: &started, caps: orchestratorPermissionCaps}},
 		Log:                          slog.New(slog.DiscardHandler),
 		NewID:                        uuid.NewString,
-		OrchestratorPermissionsFixed: func(context.Context) bool { return true },
+		OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return true, nil },
 	})
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
 	if _, err := svc.Start(ctx, chatsvc.StartConfig{
@@ -198,7 +198,7 @@ func TestV2OrchestratorStartFailsWhenItsModesCannotBeRead(t *testing.T) {
 		}},
 		Log:                          slog.New(slog.DiscardHandler),
 		NewID:                        uuid.NewString,
-		OrchestratorPermissionsFixed: func(context.Context) bool { return true },
+		OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return true, nil },
 	})
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
 	if _, err := svc.Start(ctx, chatsvc.StartConfig{
@@ -242,7 +242,7 @@ func TestOrchestratorModeChangeAbortsWhenItsSessionCannotBeRead(t *testing.T) {
 		Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, caps: orchestratorPermissionCaps}},
 		Log:                          slog.New(slog.DiscardHandler),
 		NewID:                        uuid.NewString,
-		OrchestratorPermissionsFixed: func(context.Context) bool { return true },
+		OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return true, nil },
 	})
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
 	if _, err := svc.Start(ctx, chatsvc.StartConfig{
@@ -262,5 +262,85 @@ func TestOrchestratorModeChangeAbortsWhenItsSessionCannotBeRead(t *testing.T) {
 	}
 	if stored.Settings.ApprovalMode != domain.PermissionModeBypassPermissions {
 		t.Fatalf("saved approval mode = %q, want bypass kept", stored.Settings.ApprovalMode)
+	}
+}
+
+// A fixed orchestrator keeps the bypass default on OpenCode: a saved agent,
+// approval tier or custom, is not restored over it.
+func TestV2OrchestratorDoesNotRestoreSavedOpenCodeModes(t *testing.T) {
+	for _, saved := range []string{"ao-auto", "ao-plan-project-1", "plan"} {
+		t.Run(saved, func(t *testing.T) {
+			ctx := context.Background()
+			st := openStore(t)
+			now := time.Now()
+			created, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessOpenCode,
+				Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := st.CreateConversation(ctx, "saved-opencode-"+saved, domain.ConversationScopeProject, testProject, created.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{
+				ApprovalMode: domain.PermissionModeBypassPermissions, OpenCodeMode: saved,
+			}, now); err != nil {
+				t.Fatal(err)
+			}
+			conv := &modeConversation{fakeConversation: newFakeConversation(), mode: "build"}
+			conv.providerConversationID = "opencode-thread"
+			svc := chatsvc.New(chatsvc.Options{
+				Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+				Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, caps: orchestratorPermissionCaps}},
+				Log:                          slog.New(slog.DiscardHandler),
+				NewID:                        uuid.NewString,
+				OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return true, nil },
+			})
+			t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
+			if _, err := svc.Start(ctx, chatsvc.StartConfig{
+				SessionID: created.ID, ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessOpenCode,
+				WorkspacePath: t.TempDir(), ProviderConversationID: "opencode-thread",
+			}); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if conv.mode != "build" {
+				t.Fatalf("restored OpenCode mode %q over the fixed bypass", conv.mode)
+			}
+		})
+	}
+}
+
+// A V2 orchestrator whose mode cannot be read does not start in whatever mode
+// it saved: the start fails instead of reading the failure as V1.
+func TestOrchestratorStartFailsWhenTheModeCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	now := time.Now()
+	created, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := newFakeConversation()
+	conv.providerConversationID = "claude-thread"
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv, caps: orchestratorPermissionCaps}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   uuid.NewString,
+		OrchestratorPermissionsFixed: func(context.Context) (bool, error) {
+			return false, errors.New("settings store unavailable")
+		},
+	})
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: created.ID, ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), ProviderConversationID: "claude-thread", Permissions: ports.PermissionModeAuto,
+	}); err == nil {
+		t.Fatal("Start succeeded although the orchestrator mode could not be read")
 	}
 }

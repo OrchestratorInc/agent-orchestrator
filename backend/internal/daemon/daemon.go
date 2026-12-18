@@ -561,8 +561,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		ReconcileOutputType: lcStack.LCM.ReconcileSessionOutputType,
 		HibernationEnabled:  settingsSvc.ChatHibernationEnabled,
 		// V2 orchestrators run with permissions bypassed and offer no mode picker.
-		OrchestratorPermissionsFixed: func(ctx context.Context) bool {
-			return settingsSvc.OrchestratorMode(ctx) == domain.OrchestratorModeV2
+		OrchestratorPermissionsFixed: func(ctx context.Context) (bool, error) {
+			mode, err := settingsSvc.ReadOrchestratorMode(ctx)
+			return mode == domain.OrchestratorModeV2, err
 		},
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)

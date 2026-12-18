@@ -165,6 +165,16 @@ func (s *Service) OrchestratorMode(ctx context.Context) domain.OrchestratorMode 
 	return snapshot.OrchestratorMode.WithDefault()
 }
 
+// ReadOrchestratorMode is OrchestratorMode for a caller that must not take a
+// failed read for V1, such as one that fixes a V2 orchestrator's permissions.
+func (s *Service) ReadOrchestratorMode(ctx context.Context) (domain.OrchestratorMode, error) {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return "", errors.Errorf("read app settings: %w", err)
+	}
+	return snapshot.OrchestratorMode.WithDefault(), nil
+}
+
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.
 var errCuaDriverMissing = apierr.Conflict("COMPUTER_USE_NOT_INSTALLED", "Install Cua Driver in Settings > Computer use agents before letting agents use this computer.", nil)
 

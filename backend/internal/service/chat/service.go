@@ -99,7 +99,7 @@ type Service struct {
 	coldSwitchLaunch   ColdSwitchLauncher
 	hibernationEnabled func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
-	orchestratorsBypass func(context.Context) bool
+	orchestratorsBypass func(context.Context) (bool, error)
 	// versionRefresh reports whether open sessions move to a newly installed
 	// harness release, and how long they must be quiet first.
 	versionRefresh func() (time.Duration, bool)
@@ -323,8 +323,9 @@ type Options struct {
 	// HibernationEnabled reads the daemon-owned feature gate. Nil is disabled.
 	HibernationEnabled func() bool
 	// OrchestratorPermissionsFixed reports whether orchestrator chats always run
-	// with permissions bypassed (Orchestrator V2). Nil leaves the mode to the user.
-	OrchestratorPermissionsFixed func(context.Context) bool
+	// with permissions bypassed (Orchestrator V2). Nil leaves the mode to the user;
+	// an error (the mode could not be read) fails the start.
+	OrchestratorPermissionsFixed func(context.Context) (bool, error)
 	// VersionRefresh reports whether an idle session still on a replaced
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
@@ -1112,9 +1113,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 			cfg.Permissions = fixedPermissions
 			conversation.Settings.ApprovalMode = fixedPermissions
-			if overridesFixedPermissions(conversation.Settings.OpenCodeMode, fixedPermissions) {
-				conversation.Settings.OpenCodeMode = ""
-			}
 			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
 				return nil, errors.Errorf("record fixed orchestrator permissions: %w", err)
 			}
@@ -1281,8 +1279,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// No native history exists to import; continue as a fresh start.
 		cfg.ProviderConversationID = ""
 	}
-	if !liveReconnect && isOpenCodeHarness(cfg.Harness) && conversation.Settings.OpenCodeMode != "" &&
-		(!permissionsFixed || !overridesFixedPermissions(conversation.Settings.OpenCodeMode, fixedPermissions)) {
+	// A fixed orchestrator keeps the bypass default: a saved OpenCode agent, tier
+	// or custom, could run it in another mode.
+	if !liveReconnect && !permissionsFixed && isOpenCodeHarness(cfg.Harness) && conversation.Settings.OpenCodeMode != "" {
 		if err := restoreOpenCodeMode(ctx, conv, conversation.Settings.OpenCodeMode); err != nil {
 			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
 			return nil, err
@@ -3606,7 +3605,14 @@ func (s *Service) sessionPermissionsFixed(ctx context.Context, controller *Contr
 }
 
 func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKind, harness domain.AgentHarness) (ports.PermissionMode, bool, error) {
-	if kind != domain.KindOrchestrator || s.orchestratorsBypass == nil || !s.orchestratorsBypass(ctx) {
+	if kind != domain.KindOrchestrator || s.orchestratorsBypass == nil {
+		return "", false, nil
+	}
+	v2, err := s.orchestratorsBypass(ctx)
+	if err != nil {
+		return "", false, errors.Errorf("read orchestrator mode: %w", err)
+	}
+	if !v2 {
 		return "", false, nil
 	}
 	modes, err := s.PermissionModes(ctx, harness)
@@ -4046,14 +4052,6 @@ func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
 	default:
 		return "", "", false
 	}
-}
-
-// overridesFixedPermissions reports a saved OpenCode mode that is an approval
-// tier other than the fixed one; restoring it would undo the fixed mode. Other
-// OpenCode agents (plan, build, custom ones) are not approval tiers and stay.
-func overridesFixedPermissions(openCodeMode string, fixed ports.PermissionMode) bool {
-	tier, _, ok := openCodeApprovalTier(openCodeMode)
-	return ok && tier != fixed
 }
 
 func openCodeApprovalTier(value string) (domain.PermissionMode, string, bool) {
