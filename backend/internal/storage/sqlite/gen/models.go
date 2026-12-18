@@ -200,6 +200,7 @@ type AppSetting struct {
 	ClaudeInChrome       string
 	ArchiveOnMerge       bool
 	OrchestratorMode     string
+	LimitAgentFallback   string
 }
 
 type Automation struct {

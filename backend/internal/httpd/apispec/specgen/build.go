@@ -262,6 +262,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersUpdateArchiveOnMergeRequest":               "UpdateArchiveOnMergeRequest",
+	"ControllersUpdateLimitAgentFallbackRequest":           "UpdateLimitAgentFallbackRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
 	"ControllersConversationTurnResponse":                  "ConversationTurnResponse",
 	"ControllersConversationUsageLimitResponse":            "ConversationUsageLimitResponse",
@@ -2358,6 +2359,17 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/archive-on-merge", id: "updateArchiveOnMerge", tag: "settings",
 			summary: "Choose whether worker sessions are archived once all their pull requests merge",
 			reqBody: controllers.UpdateArchiveOnMergeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/limit-agent-fallback", id: "updateLimitAgentFallback", tag: "settings",
+			summary: "Choose the agents, in order, a usage-limited Chat session switches to when no account has room",
+			reqBody: controllers.UpdateLimitAgentFallbackRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

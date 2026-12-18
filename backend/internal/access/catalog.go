@@ -167,6 +167,7 @@ var catalog = []Action{
 	everyProject("settings.chat-hibernation", LevelManage, http.MethodPatch, "/api/v1/settings/chat-hibernation"),
 	everyProject("settings.session-retention", LevelManage, http.MethodPatch, "/api/v1/settings/session-retention"),
 	everyProject("settings.account-handoff", LevelManage, http.MethodPatch, "/api/v1/settings/account-handoff"),
+	everyProject("settings.limit-agent-fallback", LevelManage, http.MethodPatch, "/api/v1/settings/limit-agent-fallback"),
 	everyProject("settings.version-refresh", LevelManage, http.MethodPatch, "/api/v1/settings/version-refresh"),
 
 	machine("webhook.get", LevelRead, http.MethodGet, "/api/v1/webhook"),

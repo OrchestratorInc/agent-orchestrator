@@ -23226,6 +23226,44 @@ paths:
       summary: Choose which models one harness's pickers offer
       tags:
       - settings
+  /api/v1/settings/limit-agent-fallback:
+    patch:
+      operationId: updateLimitAgentFallback
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLimitAgentFallbackRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose the agents, in order, a usage-limited Chat session switches
+        to when no account has room
+      tags:
+      - settings
   /api/v1/settings/orchestrator-mode:
     patch:
       operationId: updateOrchestratorMode
@@ -39443,6 +39481,15 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/HarnessDefault'
           type: object
+        limitAgentFallbacks:
+          description: When a Chat turn is refused for a usage limit and no other
+            account of its agent has room, the session switches to the first of these
+            agents it is not already on and has not found at its limit, and resumes
+            the refused request there. Empty switches to no other agent (Settings,
+            Agent accounts).
+          items:
+            type: string
+          type: array
         localEnabled:
           type: boolean
         orchestratorMode:
@@ -39478,6 +39525,7 @@ components:
       - computerUse
       - accountHandoff
       - claudeInChrome
+      - limitAgentFallbacks
       - commitAttribution
       - skillSharing
       - canvas
@@ -41237,6 +41285,18 @@ components:
           type:
           - "null"
           - string
+      type: object
+    UpdateLimitAgentFallbackRequest:
+      properties:
+        agents:
+          description: Agent ids to switch to at a usage limit, in the order to try
+            them; an empty list turns the switch off.
+          items:
+            type: string
+          maxItems: 8
+          type: array
+      required:
+      - agents
       type: object
     UpdateMemoryFileRequest:
       properties:

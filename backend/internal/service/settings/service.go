@@ -36,6 +36,7 @@ type Store interface {
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
+	SetLimitAgentFallbacks(ctx context.Context, agents []domain.AgentHarness, now time.Time) error
 }
 
 // Snapshot is the current preference set.
@@ -78,7 +79,11 @@ type Snapshot struct {
 	// ArchiveOnMerge archives a worker session once all its pull requests
 	// merge (Settings, General). On by default; off keeps sessions open.
 	ArchiveOnMerge bool
-	UpdatedAt      time.Time
+	// LimitAgentFallbacks are the agents a usage-limited Chat session switches
+	// to, in the order to try them, when no account of its own agent has room
+	// (Settings, Agent accounts). Empty, the default, switches to none.
+	LimitAgentFallbacks []domain.AgentHarness
+	UpdatedAt           time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -208,6 +213,42 @@ func (s *Service) AccountHandoffEnabled(ctx context.Context) bool {
 // SetAccountHandoff turns the usage-limit account handoff on or off.
 func (s *Service) SetAccountHandoff(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetAccountHandoff(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// MaxLimitAgentFallbacks bounds the fallback list: a chain of switches past a
+// handful of agents only spends the user's requests on refusals.
+const MaxLimitAgentFallbacks = 8
+
+// LimitAgentFallbacks reports the agents a usage-limited Chat session switches
+// to, in the order to try them, or none.
+func (s *Service) LimitAgentFallbacks(ctx context.Context) []domain.AgentHarness {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return nil
+	}
+	return snapshot.LimitAgentFallbacks
+}
+
+// SetLimitAgentFallbacks sets the agents a usage-limited Chat session switches
+// to, in the order to try them. An empty list turns the switch off.
+func (s *Service) SetLimitAgentFallbacks(ctx context.Context, agents []domain.AgentHarness) (Snapshot, error) {
+	if len(agents) > MaxLimitAgentFallbacks {
+		return Snapshot{}, apierr.Invalid("LIMIT_AGENT_FALLBACK_INVALID", fmt.Sprintf("at most %d fallback agents", MaxLimitAgentFallbacks), nil)
+	}
+	seen := make(map[domain.AgentHarness]bool, len(agents))
+	for _, harness := range agents {
+		if !slices.Contains(domain.AllHarnesses, harness) || (s.chat != nil && !s.chat.SupportsChat(harness)) {
+			return Snapshot{}, apierr.Invalid("LIMIT_AGENT_FALLBACK_INVALID", fmt.Sprintf("%q is not an agent that runs in Chat", harness), nil)
+		}
+		if seen[harness] {
+			return Snapshot{}, apierr.Invalid("LIMIT_AGENT_FALLBACK_INVALID", fmt.Sprintf("%q is listed twice", harness), nil)
+		}
+		seen[harness] = true
+	}
+	if err := s.store.SetLimitAgentFallbacks(ctx, agents, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

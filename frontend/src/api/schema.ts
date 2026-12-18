@@ -7442,6 +7442,23 @@ export interface paths {
         patch: operations["updateHarnessDefault"];
         trace?: never;
     };
+    "/api/v1/settings/limit-agent-fallback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose the agents, in order, a usage-limited Chat session switches to when no account has room */
+        patch: operations["updateLimitAgentFallback"];
+        trace?: never;
+    };
     "/api/v1/settings/orchestrator-mode": {
         parameters: {
             query?: never;
@@ -13895,6 +13912,8 @@ export interface components {
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
+            /** @description When a Chat turn is refused for a usage limit and no other account of its agent has room, the session switches to the first of these agents it is not already on and has not found at its limit, and resumes the refused request there. Empty switches to no other agent (Settings, Agent accounts). */
+            limitAgentFallbacks: string[];
             localEnabled: boolean;
             /**
              * @description Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2.
@@ -14579,6 +14598,10 @@ export interface components {
             disabledModels?: null | string[];
             /** @enum {null|string} */
             permissions?: "" | "default" | "accept-edits" | "auto" | "bypass-permissions" | null;
+        };
+        UpdateLimitAgentFallbackRequest: {
+            /** @description Agent ids to switch to at a usage limit, in the order to try them; an empty list turns the switch off. */
+            agents: string[];
         };
         UpdateMemoryFileRequest: {
             content: string;
@@ -43831,6 +43854,57 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateLimitAgentFallback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLimitAgentFallbackRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

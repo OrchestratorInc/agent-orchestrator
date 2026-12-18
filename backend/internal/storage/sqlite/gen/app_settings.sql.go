@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, limit_agent_fallback FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -40,6 +40,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.ClaudeInChrome,
 		&i.ArchiveOnMerge,
 		&i.OrchestratorMode,
+		&i.LimitAgentFallback,
 	)
 	return i, err
 }
@@ -199,6 +200,20 @@ type SetHarnessDefaultParams struct {
 
 func (q *Queries) SetHarnessDefault(ctx context.Context, arg SetHarnessDefaultParams) error {
 	_, err := q.db.ExecContext(ctx, setHarnessDefault, arg.HarnessPath, arg.Config, arg.UpdatedAt)
+	return err
+}
+
+const setLimitAgentFallback = `-- name: SetLimitAgentFallback :exec
+UPDATE app_settings SET limit_agent_fallback = ?, updated_at = ? WHERE id = 1
+`
+
+type SetLimitAgentFallbackParams struct {
+	LimitAgentFallback string
+	UpdatedAt          time.Time
+}
+
+func (q *Queries) SetLimitAgentFallback(ctx context.Context, arg SetLimitAgentFallbackParams) error {
+	_, err := q.db.ExecContext(ctx, setLimitAgentFallback, arg.LimitAgentFallback, arg.UpdatedAt)
 	return err
 }
 
