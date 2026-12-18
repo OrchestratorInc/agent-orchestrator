@@ -776,7 +776,11 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	}
 	c.mu.Lock()
 	apply := c.applyTurnSettings
-	if c.reapplySettings && msg.Settings.Effort == c.restoredEffort {
+	if msg.Settings.Effort != c.restoredEffort {
+		// Another effort was asked for, even if that turn fails, so choosing the
+		// restored one again is a new choice and is checked as one.
+		c.restoredEffort = ""
+	} else if c.reapplySettings {
 		// The first turn after a live reattach sends the restored settings again.
 		apply = c.applyRestoredSettings
 	}

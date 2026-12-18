@@ -2037,6 +2037,11 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	}); err == nil {
 		t.Fatal("an effort picked after a reattach was dropped instead of being checked")
 	}
+	// That pick ended the fallback even though its turn failed: choosing the
+	// restored effort again is a new choice and is checked too.
+	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "medium again", Settings: saved}); err == nil {
+		t.Fatal("choosing the restored effort again after another pick was dropped instead of being checked")
+	}
 
 	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {
 		t.Fatalf("Resume with a rejected model: err = %v, want ErrChatResumeFailed", err)
