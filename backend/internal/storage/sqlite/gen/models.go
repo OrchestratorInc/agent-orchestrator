@@ -586,6 +586,25 @@ type Notification struct {
 	SourceKey   string
 }
 
+type Objective struct {
+	ID             string
+	ProjectID      sql.NullString
+	Title          string
+	CurrentVersion int64
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type ObjectiveVersion struct {
+	ObjectiveID  string
+	Version      int64
+	Title        string
+	CriteriaJson string
+	Restrictions string
+	Rationale    string
+	CreatedAt    time.Time
+}
+
 type OrchestratorDigestItem struct {
 	ID          string
 	ProjectID   string
@@ -1084,6 +1103,15 @@ type SessionInterfaceTransitionMessage struct {
 type SessionNumFloor struct {
 	IDPrefix string
 	MaxNum   int64
+}
+
+type SessionObjective struct {
+	SessionID          string
+	ObjectiveID        string
+	AcceptanceVersion  int64
+	OwnedCriteriaJson  string
+	CriteriaStatesJson string
+	UpdatedAt          time.Time
 }
 
 type SessionRead struct {

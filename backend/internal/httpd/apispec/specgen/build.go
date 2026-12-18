@@ -4827,6 +4827,43 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/objective", id: "getSessionObjective", tag: "sessions",
+			summary:    "Read the versioned objective and acceptance criteria attached to a session",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionObjectiveResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/objective", id: "upsertSessionObjective", tag: "sessions",
+			summary:    "Create or revise a session's versioned objective and acceptance criteria",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    domain.SessionObjectiveInput{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionObjectiveResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/sessions/{sessionId}/objective/criteria/{criterionId}", id: "updateSessionObjectiveCriterion", tag: "sessions",
+			summary:    "Update the verification state of one acceptance criterion",
+			pathParams: []any{controllers.ObjectiveCriterionParam{}},
+			reqBody:    domain.UpdateCriterionStateInput{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionObjectiveResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/pin", id: "unpinSession", tag: "sessions",
 			summary:    "Unpin a session",
 			pathParams: []any{controllers.SessionIDParam{}},

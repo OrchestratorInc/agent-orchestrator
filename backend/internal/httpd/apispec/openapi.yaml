@@ -18434,6 +18434,154 @@ paths:
         for AO Cloud, so the move resumes it there
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/objective:
+    get:
+      operationId: getSessionObjective
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSessionObjectiveResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the versioned objective and acceptance criteria attached to a
+        session
+      tags:
+      - sessions
+    put:
+      operationId: upsertSessionObjective
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DomainSessionObjectiveInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSessionObjectiveResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Create or revise a session's versioned objective and acceptance criteria
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/objective/criteria/{criterionId}:
+    patch:
+      operationId: updateSessionObjectiveCriterion
+      parameters:
+      - description: Session identifier
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier
+          type: string
+      - description: Acceptance criterion identifier
+        in: path
+        name: criterionId
+        required: true
+        schema:
+          description: Acceptance criterion identifier
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DomainUpdateCriterionStateInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSessionObjectiveResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Update the verification state of one acceptance criterion
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/owner:
     delete:
       operationId: deleteSessionOwner
@@ -30516,6 +30664,16 @@ components:
       - title
       - exists
       type: object
+    ControllersSessionObjectiveResponse:
+      properties:
+        objective:
+          anyOf:
+          - type: "null"
+          - $ref: '#/components/schemas/DomainSessionObjective'
+            type: object
+      required:
+      - objective
+      type: object
     ControllersSessionOwnerResponse:
       properties:
         ok:
@@ -32757,6 +32915,32 @@ components:
         enabled:
           type: boolean
       type: object
+    DomainObjectiveCriterion:
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+      required:
+      - id
+      - text
+      type: object
+    DomainObjectiveVersionSummary:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        rationale:
+          type: string
+        title:
+          type: string
+        version:
+          type: integer
+      required:
+      - version
+      - title
+      - createdAt
+      type: object
     DomainRetentionConfig:
       properties:
         reportsDays:
@@ -32863,6 +33047,90 @@ components:
       - createdAt
       - updatedAt
       type: object
+    DomainSessionObjective:
+      properties:
+        criteria:
+          items:
+            $ref: '#/components/schemas/DomainSessionObjectiveCriterion'
+          type: array
+        objectiveId:
+          type: string
+        rationale:
+          type: string
+        restrictions:
+          type: string
+        title:
+          type: string
+        totalCount:
+          type: integer
+        updatedAt:
+          format: date-time
+          type: string
+        verifiedCount:
+          type: integer
+        version:
+          type: integer
+        versions:
+          items:
+            $ref: '#/components/schemas/DomainObjectiveVersionSummary'
+          type: array
+      required:
+      - objectiveId
+      - title
+      - version
+      - criteria
+      - verifiedCount
+      - totalCount
+      - versions
+      - updatedAt
+      type: object
+    DomainSessionObjectiveCriterion:
+      properties:
+        environment:
+          type: string
+        id:
+          type: string
+        owned:
+          type: boolean
+        status:
+          enum:
+          - unverified
+          - verified
+          - stale
+          type: string
+        text:
+          type: string
+        verifiedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - id
+      - text
+      - owned
+      - status
+      type: object
+    DomainSessionObjectiveInput:
+      properties:
+        criteria:
+          items:
+            $ref: '#/components/schemas/DomainObjectiveCriterion'
+          type: array
+        ownedCriteria:
+          items:
+            type: string
+          type: array
+        rationale:
+          type: string
+        restrictions:
+          type: string
+        title:
+          type: string
+      required:
+      - title
+      - criteria
+      type: object
     DomainSessionTransferArchive:
       properties:
         sha256:
@@ -32902,6 +33170,19 @@ components:
       - revision
       - selection
       - sourceRole
+      type: object
+    DomainUpdateCriterionStateInput:
+      properties:
+        environment:
+          type: string
+        status:
+          enum:
+          - unverified
+          - verified
+          - stale
+          type: string
+      required:
+      - status
       type: object
     EditConversationMessageRequest:
       properties:
@@ -40268,6 +40549,10 @@ components:
         model:
           maxLength: 256
           type: string
+        ownedCriteria:
+          items:
+            type: string
+          type: array
         parentSessionId:
           type: string
         projectId:

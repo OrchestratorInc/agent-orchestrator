@@ -6083,6 +6083,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/objective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the versioned objective and acceptance criteria attached to a session */
+        get: operations["getSessionObjective"];
+        /** Create or revise a session's versioned objective and acceptance criteria */
+        put: operations["upsertSessionObjective"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/objective/criteria/{criterionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update the verification state of one acceptance criterion */
+        patch: operations["updateSessionObjectiveCriterion"];
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/owner": {
         parameters: {
             query?: never;
@@ -10448,6 +10483,9 @@ export interface components {
             sessionId: string;
             title: string;
         };
+        ControllersSessionObjectiveResponse: {
+            objective: null | components["schemas"]["DomainSessionObjective"];
+        };
         ControllersSessionOwnerResponse: {
             ok: boolean;
             ownerName?: string;
@@ -11283,6 +11321,17 @@ export interface components {
         DomainDigestConfig: {
             enabled?: boolean;
         };
+        DomainObjectiveCriterion: {
+            id: string;
+            text: string;
+        };
+        DomainObjectiveVersionSummary: {
+            /** Format: date-time */
+            createdAt: string;
+            rationale?: string;
+            title: string;
+            version: number;
+        };
         DomainRetentionConfig: {
             reportsDays?: number;
         };
@@ -11325,6 +11374,36 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        DomainSessionObjective: {
+            criteria: components["schemas"]["DomainSessionObjectiveCriterion"][];
+            objectiveId: string;
+            rationale?: string;
+            restrictions?: string;
+            title: string;
+            totalCount: number;
+            /** Format: date-time */
+            updatedAt: string;
+            verifiedCount: number;
+            version: number;
+            versions: components["schemas"]["DomainObjectiveVersionSummary"][];
+        };
+        DomainSessionObjectiveCriterion: {
+            environment?: string;
+            id: string;
+            owned: boolean;
+            /** @enum {string} */
+            status: "unverified" | "verified" | "stale";
+            text: string;
+            /** Format: date-time */
+            verifiedAt?: null | string;
+        };
+        DomainSessionObjectiveInput: {
+            criteria: components["schemas"]["DomainObjectiveCriterion"][];
+            ownedCriteria?: string[];
+            rationale?: string;
+            restrictions?: string;
+            title: string;
+        };
         DomainSessionTransferArchive: {
             sha256: string;
             /** Format: int64 */
@@ -11342,6 +11421,11 @@ export interface components {
             selection: string;
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
+        };
+        DomainUpdateCriterionStateInput: {
+            environment?: string;
+            /** @enum {string} */
+            status: "unverified" | "verified" | "stale";
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -14208,6 +14292,7 @@ export interface components {
             /** @enum {string} */
             mode?: "chat" | "tui";
             model?: string;
+            ownedCriteria?: string[];
             parentSessionId?: string;
             projectId?: string;
             prompt?: string;
@@ -38306,6 +38391,184 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionObjective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSessionObjectiveResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    upsertSessionObjective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainSessionObjectiveInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSessionObjectiveResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateSessionObjectiveCriterion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier */
+                sessionId: string;
+                /** @description Acceptance criterion identifier */
+                criterionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainUpdateCriterionStateInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSessionObjectiveResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
