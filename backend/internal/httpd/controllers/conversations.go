@@ -1005,12 +1005,13 @@ func configOptionsPayload(options []ports.ChatConfigOption) ConversationConfigOp
 		}
 		for _, choice := range option.Choices {
 			item.Choices = append(item.Choices, ConversationConfigChoiceResponse{
-				PermissionMode: choice.PermissionMode,
-				Value:          choice.Value,
-				Name:           choice.Name,
-				Description:    choice.Description,
-				Group:          choice.Group,
-				GroupName:      choice.GroupName,
+				PermissionMode:    choice.PermissionMode,
+				Value:             choice.Value,
+				Name:              choice.Name,
+				Description:       choice.Description,
+				Group:             choice.Group,
+				GroupName:         choice.GroupName,
+				UnavailableReason: choice.UnavailableReason,
 			})
 		}
 		out.Options = append(out.Options, item)
@@ -2088,6 +2089,7 @@ func mcpServersPayload(servers []domain.ConversationMCPServer) []ConversationMCP
 			Status:        server.Status,
 			Error:         server.Error,
 			FailureReason: server.FailureReason,
+			Origin:        server.Origin,
 		})
 	}
 	return out

@@ -103,6 +103,43 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 	}
 }
 
+type expiringSendConversation struct {
+	*deferredConversation
+	expire context.CancelFunc
+}
+
+func (c *expiringSendConversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if c.expire != nil {
+		c.expire()
+		c.expire = nil
+		return ports.ChatTurnRef{}, ctx.Err()
+	}
+	return c.deferredConversation.SendTurn(ctx, msg)
+}
+
+func TestExpiredSendDoesNotFailTheNextMessage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := newHarnessWithConversation(t, &expiringSendConversation{
+		deferredConversation: &deferredConversation{
+			fakeConversation: newFakeConversation(), start: func(string) error { return nil },
+		},
+		expire: cancel,
+	})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first", ClientMessageID: "first"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first send = %v, want context canceled", err)
+	}
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "second", ClientMessageID: "second"}); err != nil {
+		t.Fatalf("second send = %v", err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["second"] == domain.TurnStateRunning
+	})
+	if state := turnStateByText(t, snapshot)["first"]; state != domain.TurnStateFailed {
+		t.Fatalf("expired turn = %s, want failed", state)
+	}
+}
+
 func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
 	clientID := domain.PRNudgeClientID("comment:https://github.com/org/repo/pull/1:42", "0123456789abcdef:0")
 	ctx := context.Background()

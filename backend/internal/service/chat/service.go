@@ -174,6 +174,92 @@ type Service struct {
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
 	botHomeSync        BotHomeSync
+	mcpOrigins         MCPServerOrigins
+	mcpOriginsMu       sync.Mutex
+	mcpOriginsGen      uint64
+	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
+}
+
+// MCPServerOrigins resolves configured remote MCP server origins by server name.
+type MCPServerOrigins func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string
+
+type mcpOriginsKey struct {
+	sessionID domain.SessionID
+	harness   domain.AgentHarness
+	workspace string
+	repoPath  string
+}
+
+type mcpOriginsEntry struct {
+	origins   map[string]string
+	expiresAt time.Time
+}
+
+const mcpOriginsCacheTTL = 30 * time.Second
+
+// SetMCPServerOrigins installs the fallback lookup for missing MCP server origins.
+func (s *Service) SetMCPServerOrigins(lookup MCPServerOrigins) {
+	s.mcpOriginsMu.Lock()
+	s.mcpOrigins = lookup
+	s.mcpOriginsGen++
+	s.mcpOriginsCache = nil
+	s.mcpOriginsMu.Unlock()
+}
+
+func (s *Service) fillMCPServerOrigins(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string, servers []domain.ConversationMCPServer) []domain.ConversationMCPServer {
+	if len(servers) == 0 {
+		return servers
+	}
+	missing := false
+	for _, server := range servers {
+		if server.Origin == "" {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return servers
+	}
+	s.mcpOriginsMu.Lock()
+	lookup := s.mcpOrigins
+	gen := s.mcpOriginsGen
+	key := mcpOriginsKey{sessionID: sessionID, harness: harness, workspace: workspace, repoPath: repoPath}
+	var origins map[string]string
+	cached := false
+	if lookup != nil {
+		if entry, ok := s.mcpOriginsCache[key]; ok && time.Now().Before(entry.expiresAt) {
+			origins = entry.origins
+			cached = true
+		}
+	}
+	s.mcpOriginsMu.Unlock()
+	if lookup == nil {
+		return servers
+	}
+	if !cached {
+		origins = lookup(ctx, sessionID, harness, workspace, repoPath)
+		if ctx.Err() == nil {
+			s.mcpOriginsMu.Lock()
+			if s.mcpOriginsGen == gen {
+				if s.mcpOriginsCache == nil || len(s.mcpOriginsCache) >= 64 {
+					s.mcpOriginsCache = make(map[mcpOriginsKey]mcpOriginsEntry)
+				}
+				s.mcpOriginsCache[key] = mcpOriginsEntry{origins: origins, expiresAt: time.Now().Add(mcpOriginsCacheTTL)}
+			}
+			s.mcpOriginsMu.Unlock()
+		}
+	}
+	if len(origins) == 0 {
+		return servers
+	}
+	out := make([]domain.ConversationMCPServer, len(servers))
+	copy(out, servers)
+	for i := range out {
+		if out[i].Origin == "" {
+			out[i].Origin = origins[out[i].Name]
+		}
+	}
+	return out
 }
 
 // OrchestratorUserMessage hears a message the user is sending an orchestrator. The note it returns travels
@@ -240,7 +326,7 @@ func (g controllerGate) lock(ctx context.Context) error {
 	case g <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.WithStack(ctx.Err())
 	}
 }
 
@@ -1152,12 +1238,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			Effort:                 cfg.Effort,
 			Permissions:            cfg.Permissions,
 			ReadOnly:               cfg.ReadOnly,
+			NoFileEdits:            cfg.NoFileEdits,
 			SystemPrompt:           providerSystemPrompt,
 			ProviderScopeID:        providerScopeID,
 			ProviderIDsScoped:      providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
 			AdditionalDirectories:  cfg.AdditionalDirectories,
 			MCPServers:             cfg.MCPServers,
 			PromptSuggestions:      nativeSuggestions,
+			RequireHistory:         cfg.HistoryMode == ports.ChatHistoryRequired,
 		})
 	} else {
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
@@ -1171,6 +1259,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			Effort:                cfg.Effort,
 			Permissions:           cfg.Permissions,
 			ReadOnly:              cfg.ReadOnly,
+			NoFileEdits:           cfg.NoFileEdits,
 			SystemPrompt:          providerSystemPrompt,
 			ProviderScopeID:       providerScopeID,
 			AdditionalDirectories: cfg.AdditionalDirectories,
@@ -2643,6 +2732,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 
 	return Snapshot{
 		Conversation:                     rows.Conversation,
@@ -2764,6 +2854,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 	return Snapshot{
 		Conversation:                     rows.Conversation,
 		ActiveBranch:                     rows.ActiveBranch,

@@ -298,6 +298,25 @@ describe("useBrowserView", () => {
 		expect(result.current.viewId).toBe("42:sess-1");
 	});
 
+	it("publishes the page's rect in an opaque window too, for the chrome fill to leave out", async () => {
+		const bridge = setupBridge();
+		const shell = document.createElement("div");
+		shell.className = "app-shell-root";
+		const slot = createSlot();
+		document.body.appendChild(shell);
+		const { result, unmount } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledWith("sess-1", false));
+		act(() => bridge.emit({ ...bridge.stateFor("42:sess-1"), url: "http://localhost:3000/" }));
+		act(() => result.current.slotRef(slot));
+
+		await waitFor(() => expect(document.documentElement).toHaveAttribute("data-browser-hole", "true"));
+		expect(shell.style.getPropertyValue("--browser-hole-x")).toBe("12px");
+		expect(shell.style.getPropertyValue("--browser-hole-h")).toBe("240px");
+		unmount();
+		expect(document.documentElement).not.toHaveAttribute("data-browser-hole");
+	});
+
 	it("marks only agent commands whose start this session saw", async () => {
 		const bridge = setupBridge();
 		const { result, rerender } = renderHook(

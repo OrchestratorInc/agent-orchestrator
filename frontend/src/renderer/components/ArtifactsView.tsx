@@ -1,5 +1,5 @@
 import { artifactFileIcon } from "./artifact-file-icon";
-import { ChevronDown, ChevronRight, File, Filter, List, Loader2, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
+import { ChevronDown, ChevronRight, File, Filter, List, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
@@ -1131,24 +1131,18 @@ function CreateArtifactMenu({
 	const disabled = pending || Boolean(disabledReason);
 	const trigger =
 		label === "new" ? (
-			<Button type="button" size="icon-sm"
+			<Button loading={pending} type="button" size="icon-sm"
 				variant="quiet"
 				className={className}
 				disabled={disabled}
-				aria-busy={pending}
 				aria-label={pending ? t("artifacts.creating") : t("artifacts.new")}
 			>
-				{pending ? (
-					<Loader2 aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" />
-				) : (
-					<Plus aria-hidden="true" className="size-icon-sm" />
-				)}
+				<Plus aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		) : (
-			<Button size="sm" className={className} disabled={disabled} aria-busy={pending}>
-				{pending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin text-status-working motion-reduce:animate-none" /> : null}
-				{pending ? t("artifacts.creating") : t("artifacts.create")}
-				{pending ? null : <ChevronDown aria-hidden="true" className="size-icon-sm" />}
+			<Button loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
+				{t("artifacts.create")}
+				<ChevronDown aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		);
 	if (disabledReason) {

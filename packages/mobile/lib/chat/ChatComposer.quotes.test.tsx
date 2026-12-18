@@ -252,6 +252,29 @@ it("sends on hardware Return and keeps the field focused for the next message", 
 	expect(focus).toHaveBeenCalledOnce();
 });
 
+it("sends what was typed, not the iOS inline prediction the field drops as it blurs", async () => {
+	const p = props();
+	let focused = true;
+	const native = { focus: () => { focused = true; }, isFocused: () => focused, blur: () => {
+		if (!focused) return;
+		focused = false;
+		setTimeout(() => act(() => {
+			const field = renderer.root.findByType(TextInput).props;
+			field.onChangeText("Is there a way for it ");
+			field.onBlur();
+		}), 0);
+	} };
+	vi.mocked(Keyboard.dismiss).mockImplementation(native.blur);
+	await act(async () => { renderer = create(<ChatComposer {...p} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+	act(() => renderer.root.findByType(TextInput).props.onChangeText("Is there a way for it to"));
+	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+	vi.mocked(Keyboard.dismiss).mockReset();
+	expect(p.onSend).toHaveBeenCalledOnce();
+	expect(p.onSend).toHaveBeenCalledWith("Is there a way for it", undefined, undefined, undefined);
+	expect(renderer.root.findByType(TextInput).props.value).toBe("");
+});
+
 it("turns hardware Return off while the agent is stopped", async () => {
 	const p = props();
 	await act(async () => { renderer = create(<ChatComposer {...p} snapshot={{ ...p.snapshot, controller: { state: "stopped" } } as typeof p.snapshot} />); });
