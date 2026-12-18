@@ -972,6 +972,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/setup-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The state of the project's setup snapshot (ProjectConfig.setupSnapshot) on the organization's Cloud VM providers: whether one is ready for the project's current Setup, and why the last build failed when none is. A failed build is not tried again for the same Setup, environment and repositories until retryAfter; changing any of them builds at once. Organization owners and admins only: the reason quotes the end of a failed step's output (known secret values masked). A deployment that does not offer setup-snapshots answers with state none. */
+        get: operations["getProjectSetupSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins": {
         parameters: {
             query?: never;
@@ -6453,6 +6473,32 @@ export interface components {
             commands?: components["schemas"]["ProjectNamedCommand"][];
             /** @description How often a used snapshot is rebuilt from the latest default branch; absent is the control plane's default (60). */
             refreshIntervalMinutes?: number;
+            /** @description True starts the coding agent once the main repository is checked out and its own Setup steps (those without a repository) ran, and checks out the additional repositories (repos) and runs their Setup steps in the background while the session already runs. Each additional checkout holds .git/ao-ready once its steps succeeded, or .git/ao-setup-failed with the failure when one did not; the agent is told so. Absent or false keeps every repository checked out before any Setup step runs. Leave it off when a main repository step uses another repository. A session booted from a setup snapshot already has every repository set up and is not affected. */
+            backgroundRepositories?: boolean;
+        };
+        ProjectSetupSnapshotStatus: {
+            /**
+             * @description none: no setup snapshot (setup snapshots off, no Setup, or none asked for yet); building: one is being built and none is ready; ready: one for the project's current Setup is ready; failed: the last build failed and none is ready.
+             * @enum {string}
+             */
+            state: "none" | "building" | "ready" | "failed";
+            /**
+             * Format: date-time
+             * @description When the newest ready setup snapshot was built.
+             */
+            builtAt?: string;
+            failure?: components["schemas"]["ProjectSetupSnapshotFailure"];
+        };
+        ProjectSetupSnapshotFailure: {
+            /** Format: date-time */
+            failedAt: string;
+            /** @description Why the build failed, for example a Setup step's exit code and the end of its output, or an additional repository that could not be checked out. Known secret values are masked. */
+            reason: string;
+            /**
+             * Format: date-time
+             * @description The build is not tried again for the same Setup, environment and repositories before this time. Sessions run Setup themselves meanwhile.
+             */
+            retryAfter: string;
         };
         ProjectNamedCommand: {
             name: string;
@@ -13399,6 +13445,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectEnvironment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectSetupSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setup snapshot's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSetupSnapshotStatus"];
                 };
             };
             default: components["responses"]["Error"];

@@ -32,6 +32,7 @@ import type {
   DeleteProjectResponse,
   DeleteSessionResponse,
   SessionKeepAwakeResponse,
+  ProjectSetupSnapshotStatus,
   SessionPinResponse,
   SessionAgentUsageLimitResponse,
   UpdateSessionInput,
@@ -290,6 +291,11 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/orchestrator/ensure-chat`), {
       method: "POST", body: input, signal: options.signal,
     });
+  }
+
+  /** The project's setup snapshot state, and why its last build failed (owners and admins). */
+  getProjectSetupSnapshot(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectSetupSnapshotStatus> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/setup-snapshot`), options);
   }
 
   getProjectEnvironment(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectEnvironment> {

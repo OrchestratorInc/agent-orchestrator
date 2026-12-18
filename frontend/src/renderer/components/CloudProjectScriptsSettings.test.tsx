@@ -8,13 +8,14 @@ import { CloudProjectScriptsSettings } from "./ProjectScriptsSettings";
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
 	patch: vi.fn(),
+	status: vi.fn(),
 	defaultProvider: "coder",
 	features: [] as string[],
 	offering: vi.fn(),
 	org: { id: "org-1", role: "admin" } as { id: string; role?: string },
 }));
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch }, ready: true, baseUrl: "https://cloud.test" }),
+	useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, getProjectSetupSnapshot: mocks.status }, ready: true, baseUrl: "https://cloud.test" }),
 }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: (...args: unknown[]) => { mocks.offering(...args); return { defaultProvider: mocks.defaultProvider, features: mocks.features }; } }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org }) }));
@@ -36,6 +37,7 @@ beforeEach(() => {
 	mocks.offering.mockReset();
 	mocks.org = { id: "org-1", role: "admin" };
 	mocks.get.mockReset().mockResolvedValue({ project: project(stored) });
+	mocks.status.mockReset().mockResolvedValue({ state: "none" });
 	mocks.patch.mockReset().mockImplementation((_org: string, _id: string, body: { config: Record<string, unknown> }) =>
 		Promise.resolve({ project: project({ ...stored, ...body.config }) }));
 });
@@ -421,4 +423,53 @@ it("leaves snapshot settings out of a save that did not change them", async () =
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
 	expect(mocks.patch.mock.calls[1][2].config.setupSnapshot).toMatchObject({ enabled: false });
+});
+
+it("shows why the last setup snapshot build failed and when it is tried again, to an admin", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle" }) });
+	mocks.status.mockResolvedValue({
+		state: "failed",
+		failure: { failedAt: new Date(Date.now() - 5 * 60_000).toISOString(), reason: "setup step 2 exited 1:\nnpm ERR! missing script: build", retryAfter: new Date(Date.now() + 55 * 60_000).toISOString() },
+	});
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(await screen.findByText(/The last build failed 5 minutes ago/)).toBeInTheDocument();
+	expect(screen.getByText(/missing script: build/)).toBeInTheDocument();
+	expect(screen.getByText(/It is tried again after/)).toBeInTheDocument();
+	expect(mocks.status).toHaveBeenCalledWith("org-1", "p", expect.anything());
+});
+
+it("does not ask a member for the setup snapshot's state", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.org = { id: "org-1", role: "member" };
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle" }) });
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(screen.queryByText("Not built yet. It is built when a session starts or Setup is saved.")).toBeNull();
+	expect(mocks.status).not.toHaveBeenCalled();
+});
+
+it("offers background preparation only to a multi-repository project, and sends it only once changed", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle" }) });
+	const { unmount } = renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(await screen.findByText("Not built yet. It is built when a session starts or Setup is saved.")).toBeInTheDocument();
+	expect(screen.queryByRole("switch", { name: "Prepare other repositories in the background" })).toBeNull();
+	unmount();
+	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] }) });
+	renderScripts();
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	const background = screen.getByRole("switch", { name: "Prepare other repositories in the background" });
+	expect(background).not.toBeChecked();
+	await userEvent.click(background);
+	await userEvent.click(screen.getByRole("tab", { name: "Setup" }));
+	expect(screen.getByText(/Main repository steps run before the agent starts/)).toBeInTheDocument();
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2].config.setupSnapshot).toEqual({ enabled: true, refresh: [], services: [], commands: [], backgroundRepositories: true });
 });

@@ -178,6 +178,7 @@ import type { CloudCpCreditLedger,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
 	CloudCpSessionKeepAwakeResponse,
+	CloudCpProjectSetupSnapshotStatus,
 	CloudCpSessionPinResponse,
 	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
@@ -319,6 +320,8 @@ export interface CloudCpClient {
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpProjectResponse>;
 	getProject(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
+	/** The project's setup snapshot state and why its last build failed; owners and admins only. */
+	getProjectSetupSnapshot(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectSetupSnapshotStatus>;
 	updateProjectSettings(orgId: string, projectId: string, body: CloudCpProjectSettingsRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
 	/** GET /orgs/{orgId}/projects/{projectId}/environment: values only for an owner or admin. */
 	getProjectEnvironment(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
@@ -1348,6 +1351,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		getProject: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, { signal: o?.signal }),
+		getProjectSetupSnapshot: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/setup-snapshot`, { signal: o?.signal }),
 		updateProjectSettings: (orgId, projectId, body, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/settings`, {
 				body: withoutProjectLayout(body),

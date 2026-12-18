@@ -12,12 +12,13 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
-import type { CloudCpProject } from "../lib/cloud-cp";
+import type { CloudCpProject, CloudCpProjectSetupSnapshotStatus } from "../lib/cloud-cp";
 import { BOAT_PROVIDER, CODER_PROVIDER, FREESTYLE_PROVIDER, SETUP_SNAPSHOTS_FEATURE, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
 import {
 	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES, DEFAULT_SETUP_STEP_TIMEOUT_MINUTES, MAX_SCRIPT_STEP_TIMEOUT_MINUTES, MIN_SCRIPT_STEP_TIMEOUT_MINUTES, gitHubFullName, parseLocalScriptStep,
 	parseScriptSteps, projectAdditionalRepos, repoDirName, scriptStepTimeoutMinutes, serializeLocalScriptStep, serializeScriptSteps, type ScriptStepDraft,
 } from "../lib/cloud-project-repos";
+import { formatRelativeTime } from "../lib/usage-format";
 import { cn } from "../lib/utils";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsSaveFooter } from "./settings/SettingsSaveFooter";
@@ -95,6 +96,16 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 		queryKey, enabled: ready, retry: false,
 		queryFn: ({ signal }) => client.getProject(cloudOrgId, projectId, { signal }).then((response) => response.project),
 	});
+	// The setup snapshot's state, and why its last build failed, for the owners
+	// and admins who can act on it. Refreshed while the tab is open: a build
+	// takes minutes. A control plane that predates it errors, and nothing shows.
+	const snapshotStatus = useQuery({
+		queryKey: [...queryKey, "setup-snapshot"],
+		enabled: ready && !readOnly && offering.features.includes(SETUP_SNAPSHOTS_FEATURE),
+		retry: false,
+		refetchInterval: 60_000,
+		queryFn: ({ signal }) => client.getProjectSetupSnapshot(cloudOrgId, projectId, { signal }),
+	});
 	if (!ready) return <p role="alert" className="px-(--settings-row-inset) text-sm text-error">{t("settings.cloudProject.signIn")}</p>;
 	if (query.isLoading) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
 	if (query.isError || !query.data) return <p role="alert" className="px-(--settings-row-inset) text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>;
@@ -122,6 +133,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 		postCreate={parseScriptSteps(project.config?.postCreate, project.repositoryUrl)} preRemove={parseScriptSteps(project.config?.preRemove, project.repositoryUrl)}
 		setupSnapshot={setupSnapshots ? setupSnapshotDraft(project.config?.setupSnapshot, project.repositoryUrl) : undefined}
 		repositories={repositories}
+		snapshotStatus={setupSnapshots ? snapshotStatus.data : undefined}
 		cloud={{ cleanupRuns: cleanupRunsOn(provider), readOnly }}
 		save={save} onSaveState={onSaveState} onSaved={() => { void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }); }} />;
 }
@@ -139,7 +151,7 @@ type ScriptSteps = { postCreate: ScriptStepDraft[]; preRemove?: ScriptStepDraft[
 type CloudSetupSnapshot = NonNullable<CloudCpProject["config"]>["setupSnapshot"];
 type NamedCommandDraft = { name: string; command: string };
 /** A Cloud project's setup snapshot settings (config.setupSnapshot) as the form edits them. */
-type SetupSnapshotDraft = { enabled: boolean; refresh: ScriptStepDraft[]; services: NamedCommandDraft[]; commands: NamedCommandDraft[]; refreshIntervalMinutes: string };
+type SetupSnapshotDraft = { enabled: boolean; refresh: ScriptStepDraft[]; services: NamedCommandDraft[]; commands: NamedCommandDraft[]; refreshIntervalMinutes: string; backgroundRepositories: boolean };
 
 /** How often a used setup snapshot may be rebuilt; "" is the control plane's default (an hour). */
 const SNAPSHOT_REFRESH_INTERVALS = ["", "15", "30", "120", "360", "1440"] as const;
@@ -160,6 +172,7 @@ function setupSnapshotDraft(stored: CloudSetupSnapshot, repositoryUrl: string): 
 		services: (stored?.services ?? []).map(({ name, command }) => ({ name, command })),
 		commands: (stored?.commands ?? []).map(({ name, command }) => ({ name, command })),
 		refreshIntervalMinutes: interval,
+		backgroundRepositories: stored?.backgroundRepositories === true,
 	};
 }
 
@@ -175,7 +188,39 @@ function serializeSetupSnapshot(draft: SetupSnapshotDraft, stored: CloudSetupSna
 		...(draft.refreshIntervalMinutes !== storedInterval(stored) && {
 			refreshIntervalMinutes: draft.refreshIntervalMinutes === "" ? 60 : Number(draft.refreshIntervalMinutes),
 		}),
+		// Sent only when changed, so a control plane that predates it never
+		// receives a key it would refuse.
+		...(draft.backgroundRepositories !== (stored?.backgroundRepositories === true) && { backgroundRepositories: draft.backgroundRepositories }),
 	};
+}
+
+/**
+ * The setup snapshot's state at the top of the Snapshot tab: ready (and when it
+ * was built), building, not built yet, or the last build's failure with its
+ * reason and when it is tried again.
+ */
+function SetupSnapshotStatusRow({ status }: { status: CloudCpProjectSetupSnapshotStatus }) {
+	const { t, i18n } = useTranslation();
+	const now = new Date();
+	const failure = status.state === "failed" ? status.failure : undefined;
+	return <div className="settings-content-row space-y-1" role="status">
+		<p className="text-sm font-medium text-settings-label">{t("settings.project.snapshotStatus")}</p>
+		<p className="text-pretty text-xs leading-4 text-settings-muted">
+			{status.state === "ready" ? status.builtAt
+				? t("settings.project.snapshotStatusReadyBuilt", { when: formatRelativeTime(status.builtAt, now, i18n.language) })
+				: t("settings.project.snapshotStatusReady")
+				: status.state === "building" ? t("settings.project.snapshotStatusBuilding")
+				: status.state === "failed" ? t("settings.project.snapshotStatusFailed", { when: failure ? formatRelativeTime(failure.failedAt, now, i18n.language) : "" })
+				: t("settings.project.snapshotStatusNone")}
+		</p>
+		{failure && <>
+			{/* The reason quotes a step's output: kept as written, and selectable to copy. */}
+			<pre className="max-h-32 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-error">{failure.reason}</pre>
+			<p className="text-pretty text-xs leading-4 text-settings-muted">{t("settings.project.snapshotStatusRetry", {
+				time: new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(failure.retryAfter)),
+			})}</p>
+		</>}
+	</div>;
 }
 
 /** The first named row the control plane would refuse: a name that is not lowercase letters, digits and hyphens. */
@@ -188,7 +233,7 @@ function localSteps(commands: string[] | undefined): ScriptStepDraft[] | undefin
 const emptyStep = (): ScriptStepDraft => ({ command: "", folder: "", timeout: "" });
 const refreshDrafts = (setupSnapshot: SetupSnapshotDraft | undefined): ScriptStepDraft[] => setupSnapshot?.refresh.length ? setupSnapshot.refresh.map((step) => ({ ...step })) : [emptyStep()];
 const snapshotDraft = (setupSnapshot: SetupSnapshotDraft): Omit<SetupSnapshotDraft, "refresh"> => ({
-	enabled: setupSnapshot.enabled, refreshIntervalMinutes: setupSnapshot.refreshIntervalMinutes,
+	enabled: setupSnapshot.enabled, refreshIntervalMinutes: setupSnapshot.refreshIntervalMinutes, backgroundRepositories: setupSnapshot.backgroundRepositories,
 	services: setupSnapshot.services.map((row) => ({ ...row })), commands: setupSnapshot.commands.map((row) => ({ ...row })),
 });
 /** The i18n key part of each list's step labels and buttons (settings.project.addSetupStep, ...). */
@@ -286,7 +331,7 @@ function CopyVariableButton({ text, label }: { text: string; label: string }) {
 	</Button>;
 }
 
-function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapshot, repositories = [], cloud, save, onSaveState, onSaved }: {
+function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapshot, repositories = [], snapshotStatus, cloud, save, onSaveState, onSaved }: {
 	/** The local project, for retrying its cleanup; absent for a Cloud project. */
 	projectId?: string;
 	scratch: boolean;
@@ -296,6 +341,8 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	setupSnapshot?: SetupSnapshotDraft;
 	/** A Cloud project's additional repositories, by the folder each checks out into, which a step may run in instead of the main one. */
 	repositories?: { folder: string; label: string }[];
+	/** A Cloud project's setup snapshot state, for owners and admins; absent hides it. */
+	snapshotStatus?: CloudCpProjectSetupSnapshotStatus;
 	/** Set for a Cloud project: the hints describe its session workspace, and cleanupRuns says whether Cleanup runs on its provider. */
 	cloud?: { cleanupRuns: boolean; readOnly?: boolean };
 	save: (scripts: ScriptSteps) => Promise<void>;
@@ -438,7 +485,9 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 			</div>
 			<textarea className="settings-field-control min-h-24 w-full px-4 py-3 font-mono text-xs" disabled={locked} id={`${kind}-step-${index}`} spellCheck={false} value={step.command} onChange={(event) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, command: event.target.value } : item))} />
 		</div>)}
-		{cloud && showRepositoryMenu ? <p className="text-xs text-settings-muted">{t("settings.project.stepRepositoryHint", { defaultValue: "Each step runs in the repository chosen for it, after every repository is checked out." })}</p> : null}
+		{cloud && showRepositoryMenu ? <p className="text-xs text-settings-muted">{snapshot?.backgroundRepositories && kind === "setup"
+			? t("settings.project.stepRepositoryBackgroundHint")
+			: t("settings.project.stepRepositoryHint", { defaultValue: "Each step runs in the repository chosen for it, after every repository is checked out." })}</p> : null}
 		<Button className="gap-1.5 self-start" disabled={locked} onClick={() => updateSteps(kind, [...drafts[kind], emptyStep()])} size="sm" type="button" variant="quiet"><Plus aria-hidden="true" />{t(`settings.project.add${kindKey[kind]}Step`)}</Button>
 	</div></TooltipProvider>;
 	const namedList = (list: "services" | "commands") => snapshot && <div className="space-y-2">
@@ -511,6 +560,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 			</TabsContent>)}
 			{snapshot && <TabsContent value="refresh">
 				<ProjectSettingsSection title={t("settings.project.snapshotTab")} titleHidden grouped>
+					{snapshotStatus && <SetupSnapshotStatusRow status={snapshotStatus} />}
 					<div className="settings-content-row flex items-center justify-between gap-4">
 						<div className="min-w-0 space-y-1">
 							<label className="text-sm font-medium text-settings-label" htmlFor="setup-snapshot-enabled">{t("settings.project.snapshotEnabled")}</label>
@@ -518,6 +568,14 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 						</div>
 						<Switch checked={snapshot.enabled} disabled={locked} id="setup-snapshot-enabled" onCheckedChange={(enabled) => updateSnapshot({ enabled })} />
 					</div>
+					{/* Additional repositories only: with none, there is nothing to prepare later. */}
+					{(repositories.length > 0 || snapshot.backgroundRepositories) && <div className="settings-content-row flex items-center justify-between gap-4">
+						<div className="min-w-0 space-y-1">
+							<label className="text-sm font-medium text-settings-label" htmlFor="setup-snapshot-background-repositories">{t("settings.project.snapshotBackgroundRepositories")}</label>
+							<p className="text-pretty text-xs leading-4 text-settings-muted">{t("settings.project.snapshotBackgroundRepositoriesHint")}</p>
+						</div>
+						<Switch checked={snapshot.backgroundRepositories} disabled={locked} id="setup-snapshot-background-repositories" onCheckedChange={(backgroundRepositories) => updateSnapshot({ backgroundRepositories })} />
+					</div>}
 					<div className="settings-content-row flex items-center justify-between gap-4">
 						<div className="min-w-0 space-y-1">
 							<p className="text-sm font-medium text-settings-label">{t("settings.project.snapshotInterval")}</p>
