@@ -1064,6 +1064,14 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	var detailLimit int64
+	if raw := query.Get("detailLimit"); raw != "" {
+		detailLimit, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || detailLimit < 64 || detailLimit > 65536 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_DETAIL_LIMIT_INVALID", "detailLimit must be between 64 and 65536", nil)
+			return
+		}
+	}
 	settledThrough, err := optionalPositiveInt64(query.Get("settledThrough"))
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "settledThrough must be a positive integer", nil)
@@ -1083,6 +1091,11 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
+		}
+	}
+	if detailLimit > 0 {
+		for i := range response.Activities {
+			trimSettledToolActivity(&response.Activities[i], int(detailLimit))
 		}
 	}
 	// Excerpt verification is owned by AO, independently of provider capabilities.
@@ -1114,6 +1127,58 @@ func capActivityOutput(detail map[string]any, limit int) {
 	}
 	detail["output"] = output[:head] + outputElision + output[tail:]
 	detail["outputBytes"] = len(output)
+}
+
+// trimSettledToolActivity cuts each long text of a finished command or MCP tool
+// call to its head. Running rows and approvals stay whole: they still change.
+func trimSettledToolActivity(activity *ConversationActivityResponse, limit int) {
+	if activity.ActivityKind != string(domain.ActivityKindCommand) && activity.ActivityKind != string(domain.ActivityKindMCPTool) {
+		return
+	}
+	if activity.Status == string(domain.ActivityStatusRunning) || activity.Status == string(domain.ActivityStatusPending) {
+		return
+	}
+	cut := false
+	if raw, ok := activity.Detail["rawCommand"].(string); ok && len(raw) > limit && raw == activity.Detail["command"] {
+		delete(activity.Detail, "rawCommand")
+		cut = true
+	}
+	for key, value := range activity.Detail {
+		activity.Detail[key] = trimLongStrings(value, limit, &cut)
+	}
+	activity.Summary = trimLongString(activity.Summary, limit, &cut)
+	activity.DetailTruncated = cut
+}
+
+func trimLongStrings(value any, limit int, cut *bool) any {
+	switch typed := value.(type) {
+	case string:
+		return trimLongString(typed, limit, cut)
+	case []any:
+		for i, item := range typed {
+			typed[i] = trimLongStrings(item, limit, cut)
+		}
+		return typed
+	case map[string]any:
+		for key, item := range typed {
+			typed[key] = trimLongStrings(item, limit, cut)
+		}
+		return typed
+	default:
+		return value
+	}
+}
+
+func trimLongString(text string, limit int, cut *bool) string {
+	if len(text) <= limit {
+		return text
+	}
+	end := limit
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	*cut = true
+	return text[:end]
 }
 
 // settledRowsDigest must match the renderer's settledRowsDigest: the row count, then the 64-bit

@@ -899,6 +899,8 @@ export interface ConversationActivity {
 		SystemEventDetail &
 		PlanDetail &
 		AOActionDetail;
+	/** The page cut this row's summary or detail to their head; read it alone for the rest. */
+	detailTruncated?: boolean;
 	/**
 	 * The provider's identifier for an approval. Resolving matches on this, so a
 	 * card left on screen cannot answer a request that replaced it.

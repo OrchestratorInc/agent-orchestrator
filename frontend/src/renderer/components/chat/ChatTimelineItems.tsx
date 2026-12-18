@@ -31,7 +31,7 @@ import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts"
 import type { ArtifactRow } from "../../lib/artifacts";
 import { useChatEntrance, useRequestedEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
-import { fetchActivityOutput } from "../../hooks/useConversation";
+import { fetchActivity, OUTPUT_LIMIT } from "../../hooks/useConversation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	AlertTriangle,
@@ -3287,12 +3287,38 @@ function summaryCommand(activity: ConversationActivity): string | undefined {
 	return summaryShellCommand(activity);
 }
 
+/**
+ * A row as its opened body shows it. A page cuts the long texts of a finished tool
+ * call to their head (detailTruncated); only a row someone opens reads the rest.
+ */
+function useWholeActivity(row: ConversationActivity): ConversationActivity {
+	const hostId = useContext(ChatHostId);
+	const sessionId = useChatSessionId();
+	const [whole, setWhole] = useState<ConversationActivity>();
+	const { id, sequence, revision } = row;
+	const wanted = Boolean(row.detailTruncated && sessionId);
+	useEffect(() => {
+		if (!wanted || !sessionId) return;
+		let current = true;
+		fetchActivity(sessionId, hostId, sequence, id, OUTPUT_LIMIT)
+			.then((read) => {
+				if (current && read && !read.detailTruncated) setWhole(read);
+			})
+			.catch(() => undefined);
+		return () => {
+			current = false;
+		};
+	}, [wanted, sessionId, hostId, id, sequence, revision]);
+	return wanted && whole?.id === id && whole.revision === revision ? whole : row;
+}
+
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
-function GenericActivityBody({ activity, filesThreaded = false }: {
+function GenericActivityBody({ activity: row, filesThreaded = false }: {
 	activity: ConversationActivity;
 	/** The row hangs an edit's several files on its thread, so the body is just their list. */
 	filesThreaded?: boolean;
 }) {
+	const activity = useWholeActivity(row);
 	const detail = activity.detail;
 	const files = fileChangeFiles(activity);
 	const isFileChange = activity.activityKind === "file_change";
@@ -3633,8 +3659,8 @@ function useCommandOutput(activity: ConversationActivity) {
 		if (!sessionId) return;
 		const revision = activity.revision;
 		setWhole({ revision, loading: true });
-		fetchActivityOutput(sessionId, hostId, activity.sequence, activity.id)
-			.then((output) => setWhole({ revision, output }))
+		fetchActivity(sessionId, hostId, activity.sequence, activity.id)
+			.then((read) => setWhole({ revision, output: read?.detail?.output as string | undefined }))
 			.catch(() => setWhole(undefined));
 	};
 	// Older ACP-backed conversations may contain the provider's structured
@@ -4324,7 +4350,8 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 }
 
 /** What a tool call opens onto: its error, arguments, result, content and progress. */
-function McpToolBody({ activity }: { activity: ConversationActivity }) {
+function McpToolBody({ activity: row }: { activity: ConversationActivity }) {
+	const activity = useWholeActivity(row);
 	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
 	const read = toolFileRead(activity);

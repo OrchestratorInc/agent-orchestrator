@@ -5,7 +5,7 @@ import type { ConversationItem, ConversationSnapshot, ConversationTurn } from ".
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ baseUrlForHost: () => undefined, clientForSessionHost: () => ({ GET: getMock }) }));
 
-import { conversationQueryKey, fetchActivityOutput, refreshLocalConversationTail } from "./useConversation";
+import { conversationQueryKey, fetchActivity, refreshLocalConversationTail } from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"]): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z` }) as ConversationTurn;
@@ -49,7 +49,7 @@ describe("refreshLocalConversationTail", () => {
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
 		expect(getMock).toHaveBeenCalledOnce();
 		// A local tail cuts each output to its head and tail and asks for at most a live page.
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, detailLimit: 256, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
 		const data = cached()!;
 		expect(data.pages).toHaveLength(2);
 		expect(data.pages[1]).toBe(older);
@@ -73,8 +73,13 @@ describe("refreshLocalConversationTail", () => {
 		expect(cached()!.pages[0].items.find((item) => item.id === "a2")).toBe(merged);
 
 		getMock.mockResolvedValueOnce(wire({ activities: [{ ...done, detail: { command: "make test", output: "the whole output" } }] }));
-		await expect(fetchActivityOutput("s1", undefined, 5, "a2")).resolves.toBe("the whole output");
+		await expect(fetchActivity("s1", undefined, 5, "a2")).resolves.toMatchObject({ detail: { output: "the whole output" } });
 		expect(getMock.mock.lastCall![1].params.query).toEqual({ beforeSequence: 6, afterSequence: 4, limit: 1 });
+
+		// An opened row the page cut reads its whole detail, its output still capped.
+		getMock.mockResolvedValueOnce(wire({ activities: [{ ...done, detailTruncated: true }] }));
+		await expect(fetchActivity("s1", undefined, 5, "a2", 512)).resolves.toMatchObject({ detailTruncated: true });
+		expect(getMock.mock.lastCall![1].params.query).toEqual({ beforeSequence: 6, afterSequence: 4, limit: 1, outputLimit: 512 });
 	});
 
 	it("merges a settled turn above the floor without falling back to a full page", async () => {

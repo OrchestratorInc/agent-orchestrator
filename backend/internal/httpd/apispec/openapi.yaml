@@ -13970,6 +13970,22 @@ paths:
           type:
           - "null"
           - integer
+      - description: Keep at most this many bytes of each text in a finished command
+          or MCP tool call, its summary and output included. A cut row carries detailTruncated;
+          read it whole with a page that holds only that row and no detailLimit. Omit
+          for whole rows.
+        in: query
+        name: detailLimit
+        schema:
+          description: Keep at most this many bytes of each text in a finished command
+            or MCP tool call, its summary and output included. A cut row carries detailTruncated;
+            read it whole with a page that holds only that row and no detailLimit.
+            Omit for whole rows.
+          maximum: 65536
+          minimum: 64
+          type:
+          - "null"
+          - integer
       - description: 'With afterSequence: the client already holds every row after
           afterSequence up to this sequence, settled. When settledDigest matches the
           daemon''s copies of those rows, they are left out and the response echoes
@@ -30973,6 +30989,8 @@ components:
         detail:
           additionalProperties: {}
           type: object
+        detailTruncated:
+          type: boolean
         id:
           type: string
         kind:

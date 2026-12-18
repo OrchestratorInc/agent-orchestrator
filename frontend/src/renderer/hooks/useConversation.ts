@@ -460,8 +460,10 @@ const LOCAL_OLDER_PAGE_SIZE = 200;
 // larger pages on scroll.
 const REMOTE_LIVE_PAGE_SIZE = 30;
 const REMOTE_OLDER_PAGE_SIZE = 100;
-// Each tool output in a page is cut to its head and tail; fetchActivityOutput reads a whole one.
-const OUTPUT_LIMIT = 512;
+// Each tool output in a page is cut to its head and tail; fetchActivity reads a whole one.
+export const OUTPUT_LIMIT = 512;
+// Other long texts of a finished tool call are cut to their head; an opened row reads them whole.
+const DETAIL_LIMIT = 256;
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
 const MAX_FULL_CONVERSATIONS = 2;
 const MAX_CACHED_CONVERSATIONS = 5;
@@ -578,7 +580,7 @@ export interface ConversationQueryResult {
 	loadOlder: () => void;
 }
 
-type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number; settledThrough?: number; settledDigest?: string };
+type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number; detailLimit?: number; settledThrough?: number; settledDigest?: string };
 
 async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery, signal?: AbortSignal): Promise<WireSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
@@ -590,8 +592,8 @@ async function fetchConversationWire(sessionId: string, hostId: string | undefin
 }
 
 function conversationPageQuery(hostId: string | undefined, beforeSequence?: number): ConversationPageQuery {
-	if (!hostId) return { beforeSequence, limit: beforeSequence ? LOCAL_OLDER_PAGE_SIZE : LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT };
-	return { beforeSequence, limit: beforeSequence ? REMOTE_OLDER_PAGE_SIZE : REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT };
+	if (!hostId) return { beforeSequence, limit: beforeSequence ? LOCAL_OLDER_PAGE_SIZE : LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, detailLimit: DETAIL_LIMIT };
+	return { beforeSequence, limit: beforeSequence ? REMOTE_OLDER_PAGE_SIZE : REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, detailLimit: DETAIL_LIMIT };
 }
 
 async function fetchConversationPage(sessionId: string, hostId?: string, beforeSequence?: number): Promise<ConversationSnapshot> {
@@ -599,14 +601,14 @@ async function fetchConversationPage(sessionId: string, hostId?: string, beforeS
 }
 
 export async function fetchRecentConversation(sessionId: string, hostId?: string): Promise<ConversationSnapshot> {
-	return toSnapshot(await fetchConversationWire(sessionId, hostId, { limit: 200, outputLimit: 64 }));
+	return toSnapshot(await fetchConversationWire(sessionId, hostId, { limit: 200, outputLimit: 64, detailLimit: DETAIL_LIMIT }));
 }
 
-/** The whole output of one activity, for a page that carries only its head and tail. */
-export async function fetchActivityOutput(sessionId: string, hostId: string | undefined, sequence: number, activityId: string): Promise<string | undefined> {
-	const wire = await fetchConversationWire(sessionId, hostId, { beforeSequence: sequence + 1, afterSequence: sequence > 1 ? sequence - 1 : undefined, limit: 1 });
+/** One activity read alone, so nothing in it is cut but what outputLimit asks for. */
+export async function fetchActivity(sessionId: string, hostId: string | undefined, sequence: number, activityId: string, outputLimit?: number): Promise<ConversationActivity | undefined> {
+	const wire = await fetchConversationWire(sessionId, hostId, { beforeSequence: sequence + 1, afterSequence: sequence > 1 ? sequence - 1 : undefined, limit: 1, outputLimit });
 	const activity = wire.activities?.find((candidate) => candidate.id === activityId);
-	return (activity?.detail as { output?: unknown } | undefined)?.output as string | undefined;
+	return activity ? toActivity(activity) : undefined;
 }
 
 /**
@@ -912,7 +914,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
 			const settled = settledConversationRows(prior, floor);
-			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
+			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, detailLimit: DETAIL_LIMIT }, settled));
 			if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
@@ -1007,7 +1009,7 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 	await Promise.all(unsettled.map(async (item) => {
 		try {
 			const wire = await fetchConversationWire(sessionId, hostId, {
-				beforeSequence: item.sequence + 1, afterSequence: item.sequence > 1 ? item.sequence - 1 : undefined, limit: 1, outputLimit: OUTPUT_LIMIT,
+				beforeSequence: item.sequence + 1, afterSequence: item.sequence > 1 ? item.sequence - 1 : undefined, limit: 1, outputLimit: OUTPUT_LIMIT, detailLimit: DETAIL_LIMIT,
 			});
 			const row = toSnapshot(wire).items.find((candidate) => candidate.id === item.id);
 			if (row?.kind === "activity" && (row.status !== item.status || row.revision !== item.revision)) fresh.set(item.id, row);
@@ -1124,7 +1126,7 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	try {
 		// The live page's size: the rows above its floor fit in it, and a tail that
 		// does not reach the floor is refused below.
-		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
+		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, detailLimit: DETAIL_LIMIT }, settled));
 	} catch {
 		return false;
 	}
@@ -1257,7 +1259,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				let latest: ConversationSnapshot | undefined;
 				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
 				if (tailCovered && before) {
-					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT });
+					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, detailLimit: DETAIL_LIMIT });
 					const tail = toSnapshot(wire);
 					if (wire.afterSequence === floor) {
 						const merged = mergeRemoteConversationTail(before, tail, floor);
@@ -3433,6 +3435,7 @@ function toActivity(wire: WireActivity): ConversationActivity {
 		decisions: readDecisions(detail),
 		inputResponse: wire.activityKind === "user_input" ? readInputResponse(detail) : undefined,
 		detail: detail as ConversationActivity["detail"],
+		detailTruncated: wire.detailTruncated || undefined,
 		createdAt: wire.createdAt,
 	};
 }

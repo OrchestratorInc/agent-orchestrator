@@ -25,6 +25,10 @@ import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
 import type { ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
+import { ChatImageSourceProvider } from "./chat-image-source";
+
+const fetchActivity = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useConversation", async (importOriginal) => ({ ...(await importOriginal<object>()), fetchActivity }));
 
 function render(ui: ReactElement) {
 	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -792,6 +796,21 @@ describe("AssistantMessage streaming", () => {
 });
 
 describe("ActivityRow", () => {
+	it("reads a row the page cut once it opens, and shows the whole command", async () => {
+		const whole = "python3 - <<'EOF'\nprint('the end of the script')\nEOF";
+		const cut = { kind: "activity", id: "cmd", sequence: 7, revision: 2, createdAt: "2026-12-18T00:00:00Z", activityKind: "command", status: "completed", summary: "python3 -" } as const;
+		fetchActivity.mockResolvedValueOnce({ ...cut, summary: whole, detail: { command: whole, output: "ok" } });
+		render(
+			<ChatImageSourceProvider sessionId="s1">
+				<ActivityRow activity={{ ...cut, detailTruncated: true, detail: { command: "python3 - <<'EOF'\nprint(", output: "ok" } }} />
+			</ChatImageSourceProvider>,
+		);
+		expect(fetchActivity).not.toHaveBeenCalled();
+		fireEvent.click(screen.getAllByRole("button")[0]);
+		await waitFor(() => expect(document.body.textContent).toContain("the end of the script"));
+		expect(fetchActivity).toHaveBeenCalledWith("s1", undefined, 7, "cmd", 512);
+	});
+
 	it("does not print a null tool payload as the row's body", () => {
 		render(
 			<ActivityRow activity={{

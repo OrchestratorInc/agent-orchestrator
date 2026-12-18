@@ -852,6 +852,65 @@ func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
 	}
 }
 
+// detailLimit cuts the long texts of finished tool calls and flags them, while
+// running rows, approvals and other kinds stay whole for live rendering.
+func TestSnapshotDetailLimitTrimsSettledToolCalls(t *testing.T) {
+	script := "python3 - <<'EOF'\n" + strings.Repeat("é", 200) + "\nEOF"
+	detail, err := json.Marshal(map[string]any{
+		"command":    script,
+		"rawCommand": script,
+		"input":      map[string]any{"command": script, "description": "Rewrite the test"},
+		"exitCode":   0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	body := conversationSnapshotBodyQuery(t, chatsvc.Snapshot{
+		SessionID: domain.SessionID("p1-1"),
+		Mode:      domain.SessionModeChat,
+		Activities: []domain.ConversationActivity{
+			{ID: "done", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: script, Detail: detail, CommandOutput: strings.Repeat("o", 300), CreatedAt: now},
+			{ID: "live", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusRunning, Summary: script, Detail: detail, CreatedAt: now},
+			{ID: "short", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: "ls", Detail: []byte(`{"command":"ls","rawCommand":"ls"}`), CreatedAt: now},
+			{ID: "thought", Kind: domain.ActivityKindReasoning, Status: domain.ActivityStatusCompleted, Summary: script, StreamedText: script, CreatedAt: now},
+		},
+	}, "?detailLimit=64")
+	activities := body["activities"].([]any)
+	done := activities[0].(map[string]any)
+	doneDetail := done["detail"].(map[string]any)
+	command, _ := doneDetail["command"].(string)
+	summary, _ := done["summary"].(string)
+	description := doneDetail["input"].(map[string]any)["description"]
+	if done["detailTruncated"] != true || len(command) > 64 || !utf8.ValidString(command) || !strings.HasPrefix(script, command) ||
+		len(summary) > 64 || doneDetail["rawCommand"] != nil || description != "Rewrite the test" || doneDetail["output"] != strings.Repeat("o", 64) {
+		t.Fatalf("settled row = %#v", done)
+	}
+	for _, index := range []int{1, 2, 3} {
+		row := activities[index].(map[string]any)
+		if row["detailTruncated"] != nil {
+			t.Errorf("%s was cut: %#v", row["id"], row)
+		}
+	}
+	if live := activities[1].(map[string]any); live["summary"] != script || live["detail"].(map[string]any)["rawCommand"] != script {
+		t.Errorf("running row = %#v", live)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+		Sessions: newFakeSessionService(), Conversations: &fakeConversationService{},
+	}, httpd.ControlDeps{}))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/v1/sessions/p1-1/conversation?detailLimit=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("detailLimit=1 status = %d, want 400", resp.StatusCode)
+	}
+}
+
 // With no streamed output at all the aggregate stands, labelled as such.
 func TestSnapshotKeepsAggregateWhenNoStreamArrived(t *testing.T) {
 	aggregate, err := json.Marshal(map[string]any{

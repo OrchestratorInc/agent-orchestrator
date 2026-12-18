@@ -140,7 +140,7 @@ describe("refreshRemoteConversation", () => {
 		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "more")] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledOnce();
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, detailLimit: 256, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
 		const live = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
 		expect(live.pages).toHaveLength(2);
 		expect(live.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2"]);
@@ -152,7 +152,7 @@ describe("refreshRemoteConversation", () => {
 			.mockResolvedValueOnce(wire({ oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledTimes(2);
-		expect(getMock.mock.calls[1][1].params.query).toEqual({ beforeSequence: undefined, limit: 30, outputLimit: 512 });
+		expect(getMock.mock.calls[1][1].params.query).toEqual({ beforeSequence: undefined, limit: 30, outputLimit: 512, detailLimit: 256 });
 	});
 
 	it("starts over from the new page when it does not reach the cached one", async () => {
@@ -185,7 +185,7 @@ describe("refreshRemoteConversation", () => {
 			.mockResolvedValueOnce(wire({ oldestSequence: 2, latestSequence: 2, turns: [wireTurn("t0", "failed")], activities: [settledRow] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledTimes(2);
-		expect(getMock.mock.calls[1][1].params.query).toEqual({ beforeSequence: 3, afterSequence: 1, limit: 1, outputLimit: 512 });
+		expect(getMock.mock.calls[1][1].params.query).toEqual({ beforeSequence: 3, afterSequence: 1, limit: 1, outputLimit: 512, detailLimit: 256 });
 		const data = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
 		expect(data.pages[1].items.find((item) => item.id === "n0")).toMatchObject({ status: "failed", revision: 2 });
 	});
@@ -233,7 +233,7 @@ describe("refreshRemoteConversation", () => {
 			.mockResolvedValueOnce(wire({ oldestSequence: 5, latestSequence: 5, turns: [wireTurn("t2", "completed")], activities: [settledRow] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledTimes(3);
-		expect(getMock.mock.calls[2][1].params.query).toEqual({ beforeSequence: 6, afterSequence: 4, limit: 1, outputLimit: 512 });
+		expect(getMock.mock.calls[2][1].params.query).toEqual({ beforeSequence: 6, afterSequence: 4, limit: 1, outputLimit: 512, detailLimit: 256 });
 		const live = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0];
 		expect(live.items.find((item) => item.id === "a2")).toMatchObject({ status: "completed", revision: 2 });
 		// The rows the new page brought are left as it returned them.
