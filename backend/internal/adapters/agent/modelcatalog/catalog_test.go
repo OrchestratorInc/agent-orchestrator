@@ -1164,6 +1164,7 @@ func TestACPOptionCatalogKeepsTheSelectedModelsEfforts(t *testing.T) {
 				Choices: []ports.ChatConfigOptionChoice{
 					{Value: "default", Name: "Default"},
 					{Value: "low", Name: "Low"},
+					{Value: "low", Name: "Low (duplicate)"},
 					{Value: "high", Name: "High"},
 				},
 			},
@@ -1179,6 +1180,118 @@ func TestACPOptionCatalogKeepsTheSelectedModelsEfforts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Models, want) {
 		t.Fatalf("models = %#v, want %#v", got.Models, want)
+	}
+}
+
+// Only harnesses whose ACP driver sends Effort may advertise levels. Docker
+// Agent rejects any effort and Hermes, Cline and Devin drop it, so a picker
+// there would offer a choice the launch refuses or ignores.
+func TestACPOptionCatalogAdvertisesEffortsOnlyWhereTheyApply(t *testing.T) {
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "selected-model"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "selected-model", Name: "Selected"}},
+			},
+			{
+				ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "high"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "high"}},
+			},
+		}, nil
+	}
+	for _, tc := range []struct {
+		agentID    string
+		advertised bool
+	}{
+		{agentID: "opencode", advertised: true},
+		{agentID: "opencode-v2", advertised: true},
+		{agentID: "docker-agent"},
+		{agentID: "devin"},
+		{agentID: "hermes"},
+		{agentID: "cline"},
+	} {
+		t.Run(tc.agentID, func(t *testing.T) {
+			got, err := discoverACPOptionCatalog(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: tc.agentID}, list)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, model := range got.Models {
+				if advertised := len(model.Efforts) > 0 || model.DefaultEffort != ""; advertised != tc.advertised {
+					t.Fatalf("model %q efforts = %v, default = %q; advertised = %t, want %t",
+						model.ID, model.Efforts, model.DefaultEffort, advertised, tc.advertised)
+				}
+			}
+		})
+	}
+}
+
+// A fresh OpenCode session reports its effort as "default", the provider's own
+// choice rather than a level. The levels stay offered and DefaultEffort stays
+// empty, so AO's fallback policy picks the level the picker shows.
+func TestACPOptionCatalogKeepsLevelsWhenTheCurrentEffortIsDefault(t *testing.T) {
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "anthropic/claude-sonnet-4-6"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "anthropic/claude-sonnet-4-6", Name: "Claude Sonnet 4.6"}},
+			},
+			{
+				ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "default"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "default", Name: "Default"},
+					{Value: "low", Name: "Low"},
+					{Value: "high", Name: "High"},
+				},
+			},
+		}, nil
+	}
+	got, err := discoverACPOptionCatalog(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "opencode"}, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ports.AgentModelInfo{
+		{ID: "anthropic/claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Provider: "anthropic", IsDefault: true, Efforts: []string{"low", "high"}},
+	}
+	if !reflect.DeepEqual(got.Models, want) {
+		t.Fatalf("models = %#v, want %#v", got.Models, want)
+	}
+}
+
+// A session advertises one effort option for the selected model. A second one
+// must not append its choices or replace the default.
+func TestACPOptionCatalogReadsOnlyTheFirstEffortOption(t *testing.T) {
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "anthropic/claude-sonnet-4-6"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "anthropic/claude-sonnet-4-6", Name: "Claude Sonnet 4.6"}},
+			},
+			{
+				ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "high"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "high"}},
+			},
+			{
+				ID: "second-effort", Name: "Other effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "max"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "max"}},
+			},
+		}, nil
+	}
+	got, err := discoverACPOptionCatalog(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "opencode-v2"}, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 {
+		t.Fatalf("models = %#v, want one", got.Models)
+	}
+	if model := got.Models[0]; !reflect.DeepEqual(model.Efforts, []string{"low", "high"}) || model.DefaultEffort != "high" {
+		t.Fatalf("efforts = %v, default = %q; want [low high] and high", model.Efforts, model.DefaultEffort)
 	}
 }
 

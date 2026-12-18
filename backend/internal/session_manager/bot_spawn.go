@@ -388,7 +388,7 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 // botHarnessTakesEffort reports whether a bot session's agent takes an effort
 // level. Bot sessions run in Chat, where Grok takes one too.
 func botHarnessTakesEffort(harness domain.AgentHarness) bool {
-	return harnessTakesEffort(harness) || harness == domain.HarnessGrok
+	return harnessTakesEffortInMode(harness, domain.SessionModeChat) || harness == domain.HarnessGrok
 }
 
 // botTerminateOnPRMerge is a bot session's merge policy: off for a bot's home

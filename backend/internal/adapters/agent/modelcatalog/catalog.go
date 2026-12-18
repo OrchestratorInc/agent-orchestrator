@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -879,22 +880,24 @@ func discoverACPOptionCatalog(
 		}
 		for _, choice := range option.Choices {
 			level := strings.TrimSpace(choice.Value)
-			if level == "" || strings.EqualFold(level, "default") {
+			if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
 				continue
 			}
 			efforts = append(efforts, level)
 		}
-		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") {
-			for _, level := range efforts {
-				if level == current {
-					defaultEffort = current
-				}
-			}
+		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
+			defaultEffort = current
 		}
+		// A session advertises one effort option for the selected model; a second
+		// one would describe another model or repeat the same choices.
+		break
 	}
+	// OpenCode reports the selected model explicitly. Choice names are display
+	// labels, even when they say "Default" or end in " (default)".
+	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
 	// Only drivers that send Effort may expose levels: Docker Agent rejects any
 	// effort and Hermes drops it, and the composer auto-sends a fallback level.
-	if (request.AgentID == "opencode" || request.AgentID == "opencode-v2") && selected != "" && len(efforts) > 0 {
+	if openCode && selected != "" && len(efforts) > 0 {
 		for index := range models {
 			if models[index].ID == selected {
 				models[index].Efforts = efforts
@@ -902,9 +905,6 @@ func discoverACPOptionCatalog(
 			}
 		}
 	}
-	// OpenCode reports the selected model explicitly. Choice names are display
-	// labels, even when they say "Default" or end in " (default)".
-	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
 	models = normalizeModels(models, !openCode)
 	if len(models) == 0 {
 		return base, errors.Errorf("%s ACP model discovery returned no models", request.AgentID)
