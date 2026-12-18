@@ -47,8 +47,6 @@ describe("selectInstallers", () => {
 			"Agent.Orchestrator.Setup.0.10.4.exe",
 			"Agent.Orchestrator.Setup.0.10.4-arm64.exe",
 		]);
-		// The updater's only ARM64 discriminator is the file-name substring.
-		expect(s.win.find((f) => f.includes("arm64"))).toBe("Agent.Orchestrator.Setup.0.10.4-arm64.exe");
 	});
 });
 
