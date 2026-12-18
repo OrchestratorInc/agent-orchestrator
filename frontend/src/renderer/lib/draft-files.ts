@@ -18,7 +18,8 @@ export async function briefWithDraftFiles(text: string, assetBaseUrl: string): P
 	const { body, attachments } = stagedAttachmentParts(text);
 	const names = readAttachmentNames();
 	const files = await Promise.all(attachments.map(async (path) => {
-		const response = await fetch(attachmentURL(assetBaseUrl, DRAFT_FILES_ID, path));
+		// raw: a Markdown file is otherwise served rendered as HTML.
+		const response = await fetch(`${attachmentURL(assetBaseUrl, DRAFT_FILES_ID, path)}?raw=true`);
 		if (!response.ok) throw new AoError("DRAFT_FILE_UNREADABLE", "Could not read draft file");
 		const file = await response.blob();
 		return { mimeType: file.type.split(";")[0] || "application/octet-stream", data: await readBlobAsBase64(file), name: names[path] ?? attachmentName(path), file };

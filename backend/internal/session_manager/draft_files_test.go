@@ -47,7 +47,7 @@ func TestDraftFilesReachTheTaskWhateverWorktreeItGets(t *testing.T) {
 			m.workspace.(*fakeWorkspace).path = t.TempDir()
 
 			refs, err := m.StageAttachments(ctx, attachmentstore.DraftFilesID, []ports.SpawnAttachment{
-				{Ext: ".png", Data: []byte("named")}, {Ext: ".png", Data: []byte("from another draft")},
+				{Ext: ".x_foo.vnd-1", Data: []byte("named")}, {Ext: ".png", Data: []byte("from another draft")},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -97,5 +97,32 @@ func TestDraftFilesWaitAsLongAsTheirBriefIsOpened(t *testing.T) {
 	}
 	if missing, err := m.UpdateAttachmentLeases(ctx, attachmentstore.DraftFilesID, nil, []string{abandoned}); err != nil || len(missing) != 1 {
 		t.Fatalf("missing = %v, %v; want the abandoned file swept", missing, err)
+	}
+}
+
+// A start that fails before its prepared worktree becomes the task leaves no
+// copies behind, and the draft keeps its file for another try.
+func TestFailedStartRemovesItsCopiesOfDraftFiles(t *testing.T) {
+	ctx := context.Background()
+	m, st, _ := newChatManager(t, &recordingLauncher{})
+	token, err := m.PrepareTaskWorkspace(ctx, st.projects["mer"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := m.StageAttachments(ctx, attachmentstore.DraftFilesID, []ports.SpawnAttachment{{Ext: ".png", Data: []byte("x")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, name := domain.SessionID(token), filepath.Base(refs[0])
+	if took, err := m.takeDraftFiles(ctx, id, refs[0]); err != nil || !took {
+		t.Fatalf("takeDraftFiles = %v, %v", took, err)
+	}
+	if err := m.CancelTaskPreparation(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	for owner, want := range map[domain.SessionID]bool{id: false, attachmentstore.DraftFilesID: true} {
+		if got, err := m.attachments.Exists(ctx, owner, name); err != nil || got != want {
+			t.Errorf("file kept for %s = %v, %v; want %v", owner, got, err, want)
+		}
 	}
 }

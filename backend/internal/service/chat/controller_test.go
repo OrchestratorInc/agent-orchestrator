@@ -109,6 +109,8 @@ func boundedSnapshotReader(st *sqlite.Store) chatsvc.SnapshotPageReader {
 /* ---- a fake conversation the controller can drive ---------------------- */
 
 type fakeConversation struct {
+	// stallInterrupt leaves Interrupt unanswered until its caller gives up.
+	stallInterrupt bool
 	// noNetwork makes SandboxAllowsNetwork report a sandbox with no network.
 	noNetwork bool
 	// networkMode, when set, is the one approval mode whose sandbox has network.
@@ -359,10 +361,14 @@ func (f *fakeConversation) sendCallCount() int {
 	return f.sendCalls
 }
 
-func (f *fakeConversation) Interrupt(_ context.Context, turn string) error {
+func (f *fakeConversation) Interrupt(ctx context.Context, turn string) error {
 	f.mu.Lock()
-	onInterrupt := f.onInterrupt
+	onInterrupt, stall := f.onInterrupt, f.stallInterrupt
 	f.mu.Unlock()
+	if stall {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if onInterrupt != nil {
 		onInterrupt(turn)
 	}

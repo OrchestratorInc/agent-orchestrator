@@ -91,6 +91,7 @@ type Service struct {
 	orchestratorReply OrchestratorReply
 	renders           RenderFiles
 	media             MediaFiles
+	attachments       AttachmentFiles
 	dataDir           string
 	skillSharing      func(context.Context) bool
 	reconcileOutput   func(context.Context, domain.SessionID) error
@@ -435,6 +436,7 @@ func New(opts Options) *Service {
 	if media == nil {
 		media, _ = opts.Renders.(MediaFiles)
 	}
+	attachments, _ := opts.Renders.(AttachmentFiles)
 	svc := &Service{
 		store:                  opts.Store,
 		reader:                 opts.Reader,
@@ -460,6 +462,7 @@ func New(opts Options) *Service {
 		stopProviderHost:       opts.StopProviderHost,
 		renders:                opts.Renders,
 		media:                  media,
+		attachments:            attachments,
 		dataDir:                opts.DataDir,
 		skillSharing:           opts.SkillSharingEnabled,
 		reconcileOutput:        opts.ReconcileOutputType,

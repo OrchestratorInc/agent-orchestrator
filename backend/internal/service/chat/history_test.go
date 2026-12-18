@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -757,8 +759,9 @@ func newEditHarnessWithOptions(
 			BranchedFromEarlierMessage: snapshot.BranchedFromEarlierMessage,
 		}, nil
 	})
+	files := attachmentstore.New(t.TempDir())
 	svc := chatsvc.New(chatsvc.Options{
-		Store: wrapStore(st), Sessions: st,
+		Store: wrapStore(st), Sessions: st, Renders: files,
 		Reader:     wrapReader(reader),
 		PageReader: boundedSnapshotReader(st),
 		Drivers:    fakeRegistry{driver: driver},
@@ -795,7 +798,7 @@ func newEditHarnessWithOptions(
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
 	return &harness{
 		svc: svc, st: st, conv: source.fakeConversation, ctrl: ctrl,
-		activity: activity, clock: clock,
+		activity: activity, clock: clock, renders: files,
 	}, source, state
 }
 
@@ -2106,7 +2109,10 @@ func TestEditMessageStopsTheRunningTurnItReplaces(t *testing.T) {
 				edited = running.ID
 			}
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: running.ProviderTurnID})
+			var late error
 			source.setInterrupt(func(turn string) {
+				// A message already past admission when the edit began.
+				_, late = h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "late", Origin: domain.MessageOriginHuman})
 				time.AfterFunc(50*time.Millisecond, func() {
 					h.conv.emit(ports.ChatEvent{
 						Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn, TurnState: domain.TurnStateInterrupted,
@@ -2119,6 +2125,9 @@ func TestEditMessageStopsTheRunningTurnItReplaces(t *testing.T) {
 			})
 			if err != nil {
 				t.Fatalf("EditMessage: %v", err)
+			}
+			if !errors.Is(late, chatsvc.ErrControllerHandoff) {
+				t.Fatalf("message sent while the edit stopped the turn = %v, want it refused, not queued and cancelled", late)
 			}
 			if turn, err := h.st.TurnByID(ctx, running.ID); err != nil || turn.State != domain.TurnStateInterrupted {
 				t.Fatalf("stopped turn state = %q, err=%v", turn.State, err)
@@ -2137,6 +2146,28 @@ func TestEditMessageStopsTheRunningTurnItReplaces(t *testing.T) {
 	}
 }
 
+func TestEditMessageGivesUpOnAProviderThatNeverAnswersStop(t *testing.T) {
+	defer chatsvc.SetEditStopLimit(100 * time.Millisecond)()
+	h, source, _ := newEditHarness(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "running", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: running.ProviderTurnID})
+	source.fakeConversation.mu.Lock()
+	source.stallInterrupt = true
+	source.fakeConversation.mu.Unlock()
+	if _, err := h.svc.EditMessage(ctx, testSession, running.ID, ports.ChatUserMessage{Text: "edited"}); !errors.Is(err, chatsvc.ErrTurnRunning) {
+		t.Fatalf("EditMessage = %v, want ErrTurnRunning", err)
+	}
+	// The chat still takes messages.
+	if next, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "next", Origin: domain.MessageOriginHuman}); err != nil || next.State != domain.TurnStateQueued {
+		t.Fatalf("send after the refused edit = %q, %v, want queued", next.State, err)
+	}
+}
+
 func TestEditMessageDropsTheImagesItsTextNoLongerLists(t *testing.T) {
 	const first, second = ".ao/attachments/attachment-1.png", ".ao/attachments/attachment-2.png"
 	prompt := func(paths ...string) string {
@@ -2150,23 +2181,34 @@ func TestEditMessageDropsTheImagesItsTextNoLongerLists(t *testing.T) {
 		return text
 	}
 	image := func(data string) ports.ChatContent {
-		return ports.ChatContent{Type: "image", MIMEType: "image/png", Data: data}
+		return ports.ChatContent{Type: "image", MIMEType: "image/png", Data: base64.StdEncoding.EncodeToString([]byte(data))}
 	}
+	// What the two paths hold, when their files can still be read.
+	stored := map[string]string{"attachment-1.png": "one", "attachment-2.png": "two"}
 	resource := ports.ChatContent{Type: "resource", URI: "file:///notes.md", Text: "notes"}
 	for _, test := range []struct {
 		name    string
+		files   map[string]string
 		content []ports.ChatContent
 		edited  string
 		want    []ports.ChatContent
 	}{
-		{"text only", []ports.ChatContent{image("one"), image("two")}, prompt(first, second) + "\n", []ports.ChatContent{image("one"), image("two")}},
-		{"one removed", []ports.ChatContent{image("one"), resource, image("two")}, prompt(second), []ports.ChatContent{resource, image("two")}},
-		{"all removed", []ports.ChatContent{image("one"), image("two"), resource}, prompt(), []ports.ChatContent{resource}},
-		{"unpaired image", []ports.ChatContent{image("unknown"), resource}, prompt(first), []ports.ChatContent{resource}},
+		{"out of order", stored, []ports.ChatContent{image("two"), image("one")}, prompt(second), []ports.ChatContent{image("two")}},
+		{"an image no path names", stored, []ports.ChatContent{image("other"), image("two")}, prompt(first), []ports.ChatContent{image("other")}},
+		{"a removed file never sent as an image", stored, []ports.ChatContent{image("other")}, prompt(), []ports.ChatContent{image("other")}},
+		{"text only", nil, []ports.ChatContent{image("one"), image("two")}, prompt(first, second) + "\n", []ports.ChatContent{image("one"), image("two")}},
+		{"one removed", nil, []ports.ChatContent{image("one"), resource, image("two")}, prompt(second), []ports.ChatContent{resource, image("two")}},
+		{"all removed", nil, []ports.ChatContent{image("one"), image("two"), resource}, prompt(), []ports.ChatContent{resource}},
+		{"unpaired image", nil, []ports.ChatContent{image("unknown"), resource}, prompt(first), []ports.ChatContent{resource}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h, _, driver := newEditHarness(t, false)
 			ctx := context.Background()
+			for name, data := range test.files {
+				if err := h.renders.PutCanonical(ctx, testSession, name, []byte(data)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 				Text: prompt(first, second), Origin: domain.MessageOriginHuman, Content: test.content,
 			})
