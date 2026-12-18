@@ -465,6 +465,8 @@ function WorkerRowContents({
 								style={styles.renameInput}
 							/>
 							{renameSaving ? <Spinner size={iconSize.md} accessibilityLabel="Saving worker name" /> : null}
+							{/* At the line's end, where it sits before the age. */}
+							{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
 						</View>
 					) : (
 						<View style={styles.titleLine}>

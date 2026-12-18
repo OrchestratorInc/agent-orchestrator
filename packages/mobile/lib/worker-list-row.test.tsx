@@ -854,6 +854,21 @@ describe("an unread worker row", () => {
 		act(() => rows.forEach((r) => r.unmount()));
 	});
 
+	it("keeps its dot while the worker is renamed", () => {
+		const h = handlers();
+		const editing = (over: Partial<DashboardSession>) => {
+			let renderer!: ReactTestRenderer;
+			act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming nowBucket={1} {...h} />); });
+			return renderer;
+		};
+		const unread = editing({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" });
+		const read = editing({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" });
+		expect(unread.root.findAllByProps({ accessibilityLabel: "Worker name" }).length).toBeGreaterThan(0);
+		expect(dots(unread)).toBe(1);
+		expect(dots(read)).toBe(0);
+		act(() => { unread.unmount(); read.unmount(); });
+	});
+
 	it("draws a row as before where the machine keeps no read state", () => {
 		const h = handlers();
 		const renderer = render({ status: "idle", unread: undefined }, h);
