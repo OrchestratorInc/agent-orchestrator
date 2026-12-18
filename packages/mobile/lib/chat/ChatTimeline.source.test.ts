@@ -307,6 +307,11 @@ describe("jump to latest", () => {
 		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
+	// React Native 0.88 drops the anchor once clipping removes its row, so older
+	// history loading in pushed down what the person was reading.
+	it("clips rows on iOS only while nothing is held in place", () => {
+		expect(source).toContain('removeClippedSubviews={Platform.OS !== "ios" || (following && !editing)}');
+	});
 	// iOS reports each instant step of the jump as momentum ending.
 	it("lets the jump take the list from a fling still under way", () => {
 		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
