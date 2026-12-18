@@ -90,6 +90,9 @@ type Config struct {
 	// PromptErrorFailure restates a session/prompt error. See
 	// acpdriver.Config.PromptErrorFailure.
 	PromptErrorFailure func(error, bool) error
+	// FinalMessageFailure lets a binding fail a turn that ended normally on an
+	// inline error notice. See acpdriver.Config.FinalMessageFailure.
+	FinalMessageFailure func(string) error
 	// HistoryReconciler rewrites a completed session/load replay. See
 	// acpdriver.Config.HistoryReconciler.
 	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
@@ -239,6 +242,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		SubagentRecords:              cfg.SubagentRecords,
 		SpawnedSubagents:             cfg.SpawnedSubagents,
 		PromptErrorFailure:           cfg.PromptErrorFailure,
+		FinalMessageFailure:          cfg.FinalMessageFailure,
 		StoredSubagents:              cfg.StoredSubagents,
 		SubagentJournal:              cfg.SubagentJournal,
 		RewriteUpdates:               cfg.RewriteUpdates,

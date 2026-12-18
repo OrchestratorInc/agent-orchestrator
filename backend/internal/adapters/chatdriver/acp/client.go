@@ -1299,6 +1299,13 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
 	case update.Plan != nil:
+		if cycle == nil && parentToolUseID(update.Plan.Meta) == "" {
+			// A plan after the reply is the turn's latest item, so the reply is
+			// no longer what the turn ended on.
+			c.mu.Lock()
+			c.lastMessage = ""
+			c.mu.Unlock()
+		}
 		plan := normalizePlan(update.Plan.Entries)
 		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.Plan.Meta))...)
 		plan.SpansTurns = c.plansSpanTurns
@@ -1420,6 +1427,7 @@ func (c *conversation) resetTurnItemsLocked() {
 	c.thoughtSegment = 0
 	c.openUnnamedMessage = ""
 	c.openUnnamedThought = ""
+	c.lastMessage = ""
 	c.thoughts = make(map[string]string)
 	c.thoughtParents = make(map[string]string)
 	c.nestedMessages = make(map[string]nestedMessageState)
@@ -1547,6 +1555,9 @@ func (c *conversation) sealUnnamed(
 			}
 		}
 	} else {
+		if sealMessage {
+			c.lastMessage = ""
+		}
 		if sealMessage && c.openUnnamedMessage != "" {
 			msgID = c.openUnnamedMessage
 			msgText = c.messages[msgID]
