@@ -41,10 +41,10 @@ export function DeviceRevealWatcher({
 	onRevealRef.current = onReveal;
 	const pending = lease.isPending;
 	// Read so each poll's end re-renders this, even one answering as before in
-	// the same millisecond; until then the last answer stands.
+	// the same millisecond, which a changed answer count alone would not.
 	const fetching = lease.isFetching;
 	useEffect(() => {
-		if (!enabled || pending || fetching) return;
+		if (!enabled || pending) return;
 		const step = deviceRevealStep(baselineRef.current, { sessionId: uiSessionId, key, answers, cachedAnswers: enteredRef.current.cachedAnswers });
 		baselineRef.current = step.baseline;
 		if (step.reveal && !terminated) onRevealRef.current();

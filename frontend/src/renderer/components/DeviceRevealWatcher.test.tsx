@@ -165,4 +165,22 @@ describe("DeviceRevealWatcher", () => {
 
 		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
 	});
+
+	it("reveals a lease opened here at once, while a poll is still on its way", async () => {
+		mockApi({ supportOn: true, lease: null });
+		const onReveal = vi.fn();
+		const client = renderWatcher(onReveal);
+		await waitFor(() => expect(client.getQueryState(["session-device", "ao-1"])?.dataUpdateCount).toBe(1));
+		await act(async () => {});
+
+		getMock.mockImplementation((path: string) =>
+			path === "/api/v1/devices" ? Promise.resolve({ data: { enabled: true, state: "ready", platforms: [], devices: [], leases: [] } }) : new Promise(() => {}),
+		);
+		act(() => void client.refetchQueries({ queryKey: ["session-device", "ao-1"] }));
+		await waitFor(() => expect(client.getQueryState(["session-device", "ao-1"])?.fetchStatus).toBe("fetching"));
+		act(() => client.setQueryData(["session-device", "ao-1"], { lease, leases: [lease] }));
+
+		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
+		expect(client.getQueryState(["session-device", "ao-1"])?.fetchStatus).toBe("fetching");
+	});
 });
