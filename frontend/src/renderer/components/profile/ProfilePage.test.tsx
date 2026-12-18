@@ -198,6 +198,18 @@ describe("ProfilePage", () => {
 		expect(screen.queryByRole("button", { name: "Delete account" })).toBeNull();
 	});
 
+	it("keeps data retention when the profile cannot be read, and reads it again on Retry", async () => {
+		mocks.client.getProfile.mockRejectedValueOnce(new CloudCpError("unavailable", { status: 500, code: "internal" }));
+		renderPage();
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(screen.getByText("Data retention")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Delete account" })).toBeNull();
+		await userEvent.click(retry);
+		expect(await screen.findByTestId("profile-email")).toHaveTextContent("ada@example.com");
+		expect(screen.getByText("Data retention")).toBeVisible();
+		expect(screen.getByRole("button", { name: "Delete account" })).toBeVisible();
+	});
+
 	it.each([
 		["deleted", () => mocks.deleteAccount.mockResolvedValue({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" })],
 		["already deleted", () => mocks.deleteAccount.mockRejectedValue(new CloudCpError("gone", { status: 410, code: "account_deleted" }))],
