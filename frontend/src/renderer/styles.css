@@ -5047,6 +5047,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	pointer-events: none;
 }
 
+.chat-scroll-track {
+	cursor: pointer;
+}
+
 .chat-scroll-marker {
 	position: absolute;
 	right: 3px;
