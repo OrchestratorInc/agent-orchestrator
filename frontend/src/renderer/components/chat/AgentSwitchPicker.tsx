@@ -812,9 +812,9 @@ export function AgentModelPicker({
 										const model = row.model;
 										if (!model) return null;
 										const active = model.id === source.modelId;
-										// The model listed first sits above the group headings; the rest keep theirs.
+										// The model listed first sits above the group headings; the rest keep theirs unless they share its group.
 										const previous = listed[index - 1];
-										const heading = model.group && model !== leadRow && (previous?.model === leadRow || model.group !== previous?.model?.group);
+										const heading = model.group && model !== leadRow && model.group !== previous?.model?.group;
 										return (
 											<Fragment key={row.id}>
 												{heading ? (
