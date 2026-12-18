@@ -1099,6 +1099,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)
+	chatSvc.SetQuestionAnswered(wakeOutcomes.QuestionAnswered)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
 	healthLoop.AddTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))

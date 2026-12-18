@@ -18,7 +18,7 @@ ao follow-up cancel <id>
 `checkpoint`, `blocked`, `needs_input`, `stuck`, `done`, `silent` or `any`;
 `blocked`, `needs_input` and `stuck` each match a worker's blocked report. With `--user`,
 `<event>` is `user_replied` (any message from the user), `question_answered`
-or `user_returned` (the user is back at the app). The text is up to 1000
+(see `--about` below) or `user_returned` (the user is back at the app). The text is up to 1000
 characters.
 
 ## When it fires
@@ -60,6 +60,12 @@ characters.
 - `watch --user --state <event>`: wakes you when the event happens, such as
   `user_returned` to raise something once the user is back.
 - `--about` names the notification, question or digest item it follows up on.
+  Without `--about`, any message from the user counts as `question_answered`.
+  With it, only the user answering that question does: a pending approval or
+  question in a session's chat, named by its `requestId` from `pending_list`.
+  A chat message never answers a particular question, so several nudges about
+  different questions stay open when the user writes about something else.
+  When the user answers one in chat, cancel its follow-up yourself.
 - Write the text of a follow-up with the user for the user, such as "Approve
   the green theme preview?": if they never answer, it goes to their digest as
   "Still waiting on you: <text>".
@@ -78,7 +84,8 @@ Cancel one you no longer need.
 - You want to hear if one particular worker goes quiet, even though silent workers don't wake you by default: `watch <worker> --state silent`.
 - You need to look again after some time, with nothing to watch for: `in <duration>`.
 - You expect a worker to finish by a time and want to look then either way: `in <duration> --worker <id>`; its done wakes you early.
-- You asked the user something that blocks work: `in <duration> --user --unless question_answered --about <ref>`, one nudge.
+- A worker waits on an approval or question the user must answer in its chat: `in <duration> --user --unless question_answered --about <requestId>`, one nudge.
+- You asked the user something in chat that blocks work: `in <duration> --user --unless user_replied "<the question>"`, and cancel it if their reply did not answer.
 - The user said they will do something later: `in <duration> --user --unless user_replied "<what they said>"`.
 - Don't set a follow-up for something that already wakes you, like needs_input or stuck.
 
@@ -88,7 +95,7 @@ Cancel one you no longer need.
 ao follow-up in 45m --worker ao-12 "Check whether CI passed on the PR"
 ao follow-up watch ao-12 --state done "Review the PR and merge if green"
 ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"
-ao follow-up in 2h --user --unless question_answered --about ntf_8c2 "Nudge about B's schema question"
+ao follow-up in 2h --user --unless question_answered --about req_8c2 "Nudge about B's schema question"
 ao follow-up watch --user --state user_returned "Give the user the release summary"
 ao follow-up list
 ao follow-up cancel fu_3f9a2c1d7e4b

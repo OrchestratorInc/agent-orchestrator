@@ -493,16 +493,28 @@ func TestComposeWakeIsV2Only(t *testing.T) {
 }
 
 func TestUserFollowUps(t *testing.T) {
-	nudge := func(r *outcomeRig, attempts int) domain.OrchestratorFollowUp {
+	nudgeAbout := func(r *outcomeRig, attempts int, ref, instruction string) domain.OrchestratorFollowUp {
 		r.t.Helper()
 		f, err := r.followUps().Create(r.ctx, CreateFollowUpInput{
 			SessionID: r.orchestratorID(), User: true, Delay: 2 * time.Hour, Unless: string(domain.FollowUpQuestionAnswered),
-			MaxAttempts: attempts, Instruction: "nudge about B's schema question", RelatedRef: "ntf_1",
+			MaxAttempts: attempts, Instruction: instruction, RelatedRef: ref,
 		})
 		if err != nil {
 			r.t.Fatal(err)
 		}
 		return f
+	}
+	nudge := func(r *outcomeRig, attempts int) domain.OrchestratorFollowUp {
+		r.t.Helper()
+		return nudgeAbout(r, attempts, "req_schema", "nudge about B's schema question")
+	}
+	answers := func(r *outcomeRig, ref string) {
+		r.t.Helper()
+		worker, _, err := r.store.GetSession(r.ctx, r.session(domain.KindWorker))
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		r.o.QuestionAnswered(r.ctx, worker, ref)
 	}
 	t.Run("a nudge fires when unanswered", func(t *testing.T) {
 		r := newOutcomeRig(t)
@@ -520,7 +532,7 @@ func TestUserFollowUps(t *testing.T) {
 		r := newOutcomeRig(t)
 		f := nudge(r, 1)
 		r.now = r.now.Add(time.Hour)
-		r.userWrites()
+		answers(r, "req_schema")
 		if got := r.followUp(f.ID); got.Status != domain.FollowUpSatisfied {
 			t.Fatalf("after the answer = %+v", got)
 		}
@@ -528,6 +540,93 @@ func TestUserFollowUps(t *testing.T) {
 		r.tick(r.h)
 		if len(r.delivery.sent) != 0 {
 			t.Fatalf("nudged after the answer: %+v", r.delivery.sent)
+		}
+	})
+	t.Run("an unrelated message keeps question nudges open", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		schema := nudge(r, 1)
+		theme := nudgeAbout(r, 1, "req_theme", "nudge about the theme question")
+		r.now = r.now.Add(time.Hour)
+		r.userWrites()
+		for _, f := range []domain.OrchestratorFollowUp{schema, theme} {
+			if got := r.followUp(f.ID); got.Status != domain.FollowUpOpen {
+				t.Fatalf("%s after an unrelated message = %+v", f.RelatedRef, got)
+			}
+		}
+		answers(r, "req_schema")
+		if got := r.followUp(schema.ID); got.Status != domain.FollowUpSatisfied {
+			t.Fatalf("answered nudge = %+v", got)
+		}
+		if got := r.followUp(theme.ID); got.Status != domain.FollowUpOpen {
+			t.Fatalf("other nudge after another answer = %+v", got)
+		}
+		r.now = r.now.Add(time.Hour + domain.WakeGatherWindow)
+		r.tick(r.h)
+		if len(r.delivery.sent) != 1 || !strings.Contains(r.delivery.sent[0].message, "the theme question") ||
+			strings.Contains(r.delivery.sent[0].message, "schema question") {
+			t.Fatalf("submissions = %+v", r.delivery.sent)
+		}
+	})
+	t.Run("a message still meets user_replied and question_answered about nothing", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		replied, err := r.followUps().Create(r.ctx, CreateFollowUpInput{
+			SessionID: r.orchestratorID(), User: true, Delay: 2 * time.Hour, Unless: string(domain.FollowUpUserReplied),
+			Instruction: "ask again about the release", RelatedRef: "req_release",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		anyQuestion := nudgeAbout(r, 1, "", "nudge about the open question")
+		r.now = r.now.Add(time.Hour)
+		r.userWrites()
+		for _, f := range []domain.OrchestratorFollowUp{replied, anyQuestion} {
+			if got := r.followUp(f.ID); got.Status != domain.FollowUpSatisfied {
+				t.Fatalf("%q after a message = %+v", f.Instruction, got)
+			}
+		}
+	})
+	t.Run("an answer meets only follow-ups about it", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		anyQuestion := nudgeAbout(r, 1, "", "nudge about the open question")
+		replied, err := r.followUps().Create(r.ctx, CreateFollowUpInput{
+			SessionID: r.orchestratorID(), User: true, Delay: 2 * time.Hour, Unless: string(domain.FollowUpUserReplied),
+			Instruction: "ask again about the schema", RelatedRef: "req_schema",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.now = r.now.Add(time.Hour)
+		answers(r, "req_schema")
+		answers(r, "")
+		for _, f := range []domain.OrchestratorFollowUp{anyQuestion, replied} {
+			if got := r.followUp(f.ID); got.Status != domain.FollowUpOpen {
+				t.Fatalf("%q after an answer = %+v", f.Instruction, got)
+			}
+		}
+	})
+	t.Run("a question_answered watch about a question fires on its answer", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		f, err := r.followUps().Create(r.ctx, CreateFollowUpInput{
+			SessionID: r.orchestratorID(), User: true, State: string(domain.FollowUpQuestionAnswered),
+			Instruction: "start the migration", RelatedRef: "req_schema",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.now = r.now.Add(time.Minute)
+		r.userWrites()
+		answers(r, "req_theme")
+		if got := r.followUp(f.ID); got.Status != domain.FollowUpOpen || !got.DueAt.IsZero() {
+			t.Fatalf("watch before its answer = %+v", got)
+		}
+		answers(r, "req_schema")
+		r.now = r.now.Add(domain.WakeGatherWindow)
+		r.tick(r.h)
+		if len(r.delivery.sent) != 1 || !strings.Contains(r.delivery.sent[0].message, "start the migration") {
+			t.Fatalf("submissions = %+v", r.delivery.sent)
+		}
+		if got := r.followUp(f.ID); got.Status != domain.FollowUpFired {
+			t.Fatalf("watch = %+v", got)
 		}
 	})
 	t.Run("max attempts, then the digest", func(t *testing.T) {
@@ -671,7 +770,7 @@ func TestUnpauseWakeWithoutOutcomeTellsAboutAStuckWorker(t *testing.T) {
 func TestUserMessageCountsOnlyOnceAccepted(t *testing.T) {
 	r := newOutcomeRig(t)
 	f, err := r.followUps().Create(r.ctx, CreateFollowUpInput{
-		SessionID: r.orchestratorID(), User: true, Delay: 2 * time.Hour, Unless: string(domain.FollowUpQuestionAnswered),
+		SessionID: r.orchestratorID(), User: true, Delay: 2 * time.Hour, Unless: string(domain.FollowUpUserReplied),
 		Instruction: "nudge about the schema", RelatedRef: "ntf_1",
 	})
 	if err != nil {

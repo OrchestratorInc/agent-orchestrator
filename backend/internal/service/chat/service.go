@@ -84,6 +84,7 @@ type Service struct {
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
 	userMessage      OrchestratorUserMessage
+	questionAnswered QuestionAnswered
 	renders          RenderFiles
 	media            MediaFiles
 	dataDir          string
@@ -184,6 +185,20 @@ type OrchestratorUserMessage func(ctx context.Context, orchestrator domain.Sessi
 // SetOrchestratorUserMessage installs the hook for messages the user sends an orchestrator.
 func (s *Service) SetOrchestratorUserMessage(hear OrchestratorUserMessage) {
 	s.userMessage = hear
+}
+
+// QuestionAnswered hears the user answer a pending approval or question, named by requestID.
+type QuestionAnswered func(ctx context.Context, session domain.SessionRecord, requestID string)
+
+// SetQuestionAnswered installs the hook for answered approvals and questions.
+func (s *Service) SetQuestionAnswered(hear QuestionAnswered) {
+	s.questionAnswered = hear
+}
+
+func (s *Service) answered(ctx context.Context, record domain.SessionRecord, requestID string) {
+	if s.questionAnswered != nil {
+		s.questionAnswered(ctx, record, requestID)
+	}
 }
 
 // heardUser runs the user-message hook for a message the user wrote to an orchestrator; accepted is a no-op otherwise.
@@ -2128,7 +2143,8 @@ func (s *Service) Resolve(
 	requestID string,
 	decision ports.ChatDecision,
 ) error {
-	if _, err := s.requireChatSession(ctx, id); err != nil {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
 		return err
 	}
 	controller, err := s.Controller(id)
@@ -2138,7 +2154,11 @@ func (s *Service) Resolve(
 	if err := s.store.RecordSessionEngaged(ctx, id, s.now()); err != nil {
 		return err
 	}
-	return controller.Resolve(ctx, requestID, decision)
+	if err := controller.Resolve(ctx, requestID, decision); err != nil {
+		return err
+	}
+	s.answered(ctx, record, requestID)
+	return nil
 }
 
 // ResolveForOwner resolves a pending approval for an owner-specific controller.
@@ -2159,7 +2179,8 @@ func (s *Service) ResolveInput(
 	requestID string,
 	response ports.ChatInputResponse,
 ) error {
-	if _, err := s.requireChatSession(ctx, id); err != nil {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
 		return err
 	}
 	controller, err := s.Controller(id)
@@ -2169,7 +2190,11 @@ func (s *Service) ResolveInput(
 	if err := s.store.RecordSessionEngaged(ctx, id, s.now()); err != nil {
 		return err
 	}
-	return controller.ResolveInput(ctx, requestID, response)
+	if err := controller.ResolveInput(ctx, requestID, response); err != nil {
+		return err
+	}
+	s.answered(ctx, record, requestID)
+	return nil
 }
 
 // ResolveInputForOwner answers structured input for an owner-specific controller.

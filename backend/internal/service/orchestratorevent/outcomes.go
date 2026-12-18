@@ -767,9 +767,20 @@ func (o *Outcomes) UserMessage(ctx context.Context, orchestrator domain.SessionR
 		if err := o.DeliverDigest(ctx, orchestrator.ProjectID, "user message"); err != nil {
 			o.d.Logger.Warn("orchestrator digest on user message", "projectID", orchestrator.ProjectID, "error", err)
 		}
-		if err := o.userEvent(ctx, orchestrator.ProjectID, now, domain.FollowUpUserReplied, domain.FollowUpQuestionAnswered); err != nil {
+		if err := o.userEvent(ctx, orchestrator.ProjectID, now, "", domain.FollowUpUserReplied, domain.FollowUpQuestionAnswered); err != nil {
 			o.d.Logger.Warn("orchestrator user follow-ups on user message", "projectID", orchestrator.ProjectID, "error", err)
 		}
+	}
+}
+
+// QuestionAnswered meets the question_answered follow-ups about ref, and only those.
+func (o *Outcomes) QuestionAnswered(ctx context.Context, session domain.SessionRecord, ref string) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || session.ProjectID == "" || !o.v2(ctx) {
+		return
+	}
+	if err := o.userEvent(ctx, session.ProjectID, o.d.Now().UTC(), ref, domain.FollowUpQuestionAnswered); err != nil {
+		o.d.Logger.Warn("orchestrator user follow-ups on answer", "projectID", session.ProjectID, "ref", ref, "error", err)
 	}
 }
 
@@ -855,7 +866,7 @@ func missingFrom(a, b []string) []string {
 }
 
 // userEvent closes each nudge waiting on one of events as satisfied, and fires each user watch for one.
-func (o *Outcomes) userEvent(ctx context.Context, projectID domain.ProjectID, at time.Time, events ...domain.FollowUpEvent) error {
+func (o *Outcomes) userEvent(ctx context.Context, projectID domain.ProjectID, at time.Time, ref string, events ...domain.FollowUpEvent) error {
 	open, err := o.d.Store.ListOpenUserFollowUps(ctx)
 	if err != nil {
 		return err
@@ -863,7 +874,7 @@ func (o *Outcomes) userEvent(ctx context.Context, projectID domain.ProjectID, at
 	fired := false
 	var errs []error
 	for _, f := range open {
-		if (projectID != "" && f.ProjectID != projectID) || !slices.Contains(events, f.MatchEvent) || !f.CreatedAt.Before(at) {
+		if (projectID != "" && f.ProjectID != projectID) || !slices.Contains(events, f.MatchEvent) || !answers(f, ref) || !f.CreatedAt.Before(at) {
 			continue
 		}
 		switch f.FireMode {
@@ -884,6 +895,14 @@ func (o *Outcomes) userEvent(ctx context.Context, projectID domain.ProjectID, at
 	return errors.Join(errs...)
 }
 
+// answers keeps a question_answered follow-up about a question waiting for that answer, not any message.
+func answers(f domain.OrchestratorFollowUp, ref string) bool {
+	if ref != "" {
+		return f.RelatedRef == ref
+	}
+	return f.MatchEvent != domain.FollowUpQuestionAnswered || f.RelatedRef == ""
+}
+
 // HealthTick ends wakes whose turn ended without an outcome, releases held tells, delivers due digests and notices the user coming back.
 func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectRecord, sessions []domain.SessionRecord, now time.Time) error {
 	returned := false
@@ -896,7 +915,7 @@ func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectReco
 	}
 	errs := []error{o.sweepWakes(ctx, sessions, now), o.releaseHeld(ctx, now)}
 	if returned {
-		errs = append(errs, o.userEvent(ctx, "", now, domain.FollowUpUserReturned))
+		errs = append(errs, o.userEvent(ctx, "", now, "", domain.FollowUpUserReturned))
 	}
 	pending, err := o.pendingDigest(ctx)
 	if err != nil {

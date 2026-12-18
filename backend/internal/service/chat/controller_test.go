@@ -4057,6 +4057,45 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	}
 }
 
+func TestAnsweringARequestTellsWhichQuestionWasAnswered(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	var answered []string
+	h.svc.SetQuestionAnswered(func(_ context.Context, session domain.SessionRecord, requestID string) {
+		if session.ID != testSession {
+			t.Errorf("answered in %s, want %s", session.ID, testSession)
+		}
+		answered = append(answered, requestID)
+	})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventApprovalRequested, ProviderTurnID: "provider-turn-1",
+		ProviderItemID: "approval-1", RequestID: "approval-1", Summary: "Approve the schema",
+		Decisions: []ports.ChatDecisionOption{{ID: "accept", Label: "Approve", Kind: ports.ChatDecisionAllowOnce}},
+	})
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderTurnID: "provider-turn-1",
+		ProviderItemID: "input-1", RequestID: "input-1", Input: &ports.ChatInputRequest{Message: "Which theme?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 2 && s.Activities[0].Status == domain.ActivityStatusPending && s.Activities[1].Status == domain.ActivityStatusPending
+	})
+	if len(answered) != 0 {
+		t.Fatalf("answered before any answer: %v", answered)
+	}
+	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if err := h.svc.ResolveInput(ctx, testSession, "input-1", ports.ChatInputResponse{Action: ports.ChatInputActionDecline}); err == nil {
+		t.Fatal("ResolveInput succeeded on a driver without structured input")
+	}
+	if !slices.Equal(answered, []string{"approval-1"}) {
+		t.Fatalf("answered = %v, want only the answered approval", answered)
+	}
+}
+
 func TestProviderResolutionKeepsWaitingInputUntilFinalApproval(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

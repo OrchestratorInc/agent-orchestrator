@@ -63,9 +63,10 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 		Short: "Wake after a delay, such as 30m or 2h",
 		Long: "With --worker and --state done (or blocked, silent), the timer closes early and wakes you as soon as that worker reports it.\n" +
 			"With --user the follow-up is with the user. Add --unless <event> to make it a nudge that fires only if the user has not\n" +
-			"replied (user_replied), answered (question_answered) or come back (user_returned) by then; --max-attempts nudges at most that often.",
+			"replied (user_replied), answered (question_answered) or come back (user_returned) by then; --max-attempts nudges at most that often.\n" +
+			"With --about <requestId>, question_answered waits for the user to answer that pending approval or question, not any message.",
 		Example: `  ao follow-up in 45m --worker ao-12 --state done "Review the PR and merge if green"
-  ao follow-up in 2h --user --unless question_answered --about ntf_123 "Nudge the user about B's schema question"`,
+  ao follow-up in 2h --user --unless question_answered --about req_123 "Nudge the user about B's schema question"`,
 		Args: usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			delay, err := time.ParseDuration(args[0])
