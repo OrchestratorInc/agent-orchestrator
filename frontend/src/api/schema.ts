@@ -2476,6 +2476,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dictation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List local dictation models and installation progress */
+        get: operations["getDictation"];
+        put?: never;
+        /** Install, select or delete a local speech model */
+        post: operations["changeDictation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dictation/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream 16 kHz mono float32 audio to local dictation over WebSocket */
+        get: operations["streamDictation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/endpoints": {
         parameters: {
             query?: never;
@@ -6334,6 +6369,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a session read up to a reply, or its last reply unread */
+        post: operations["markSessionRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/renders": {
         parameters: {
             query?: never;
@@ -7322,6 +7374,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/cloud-skills/pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pack a skill folder or .zip the person picked as a gzipped tar for AO Cloud, with the same rules as their own skills */
+        post: operations["packChosenSkill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/commit-attribution": {
         parameters: {
             query?: never;
@@ -7388,23 +7457,6 @@ export interface paths {
         head?: never;
         /** Switch the app between Orchestrator V1 (projects) and V2 (bots) */
         patch: operations["updateOrchestratorMode"];
-        trace?: never;
-    };
-    "/api/v1/settings/report-retention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Choose whether delivered agent reports are deleted after a number of days */
-        patch: operations["updateReportRetention"];
         trace?: never;
     };
     "/api/v1/settings/session-interface": {
@@ -10442,6 +10494,10 @@ export interface components {
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
             prs: components["schemas"]["SessionPRFacts"][];
+            /** Format: date-time */
+            readAt?: null | string;
+            /** Format: date-time */
+            replyAt?: null | string;
             /** @enum {string} */
             requestedOutput?: "artifact" | "onboarding";
             reviewerConfig?: components["schemas"]["AgentConfig"];
@@ -10459,6 +10515,7 @@ export interface components {
             terminalHandleId?: string;
             terminalTitle?: string;
             terminateOnPrMerge: boolean;
+            unread: boolean;
             /** Format: date-time */
             updatedAt: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
@@ -10589,6 +10646,7 @@ export interface components {
             name: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            unavailableReason?: string;
             value: string;
         };
         ConversationConfigOptionResponse: {
@@ -10696,6 +10754,8 @@ export interface components {
             error?: string;
             failureReason?: string;
             name: string;
+            /** @description Scheme and host of a remote server. */
+            origin?: string;
             status: string;
         };
         ConversationMCPSignInRequest: {
@@ -10986,7 +11046,7 @@ export interface components {
              * @description Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for.
              * @enum {string}
              */
-            state?: "checkpoint" | "needs_input" | "stuck" | "done" | "any" | "silent" | "user_replied" | "question_answered" | "user_returned";
+            state?: "checkpoint" | "blocked" | "needs_input" | "stuck" | "done" | "any" | "silent" | "user_replied" | "question_answered" | "user_returned";
             /**
              * Format: int64
              * @description Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours.
@@ -11003,14 +11063,17 @@ export interface components {
             workerId?: string;
         };
         CreateReportRequest: {
-            /** @description Id of an open watch that asked this worker to confirm a condition; the report confirms it. */
+            /** @description Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition. */
             followUpId?: string;
             message?: string;
+            /** @description At most 1000 characters, or 4000 for a routine worker's done report. */
             note?: string;
             outputs?: components["schemas"]["ReportOutputRequest"][];
             sessionId: string;
             /** @enum {string} */
-            state?: "checkpoint" | "needs_input" | "stuck" | "done" | "waiting";
+            state?: "checkpoint" | "needs_input" | "stuck" | "done" | "waiting" | "blocked";
+            /** @description With state waiting in Orchestrator V2: how long the wait is expected to last, as a Go duration from 1m to 24h. Orchestrator flags the worker when it is still quiet after that. */
+            waitingFor?: string;
         };
         CreateReportResponse: {
             id: string;
@@ -11159,6 +11222,36 @@ export interface components {
             /** @description A connected phone reached over Wireless debugging rather than a cable. */
             wireless?: boolean;
         };
+        DictationModel: {
+            available: boolean;
+            description?: string;
+            /** Format: int64 */
+            downloadBytes: number;
+            id: string;
+            installed: boolean;
+            languages?: string[];
+            license?: string;
+            name: string;
+            unavailableReason?: string;
+        };
+        DictationRequest: {
+            /** @enum {string} */
+            action: "install" | "select" | "delete" | "cancel";
+            model?: string;
+        };
+        DictationStatus: {
+            error: string;
+            installing: string;
+            models: components["schemas"]["DictationModel"][];
+            preparing: boolean;
+            /** Format: int64 */
+            progressDone: number;
+            /** Format: int64 */
+            progressTotal: number;
+            recording: boolean;
+            selected: string;
+            stage: string;
+        };
         DomainActivity: {
             /** Format: date-time */
             lastActivityAt: string;
@@ -11170,10 +11263,7 @@ export interface components {
             turnId: string;
         };
         DomainDigestConfig: {
-            doneMaxAge?: string;
             enabled?: boolean;
-            maxAge?: string;
-            maxItems?: number;
         };
         DomainRetentionConfig: {
             reportsDays?: number;
@@ -11234,9 +11324,6 @@ export interface components {
             selection: string;
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
-        };
-        DomainTellConfig: {
-            maxPerHour?: number;
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -11426,6 +11513,8 @@ export interface components {
         };
         HarnessDefault: {
             disabledModels?: string[];
+            /** @enum {string} */
+            permissions?: "default" | "accept-edits" | "auto" | "bypass-permissions";
         };
         HostMoveResponse: {
             move: components["schemas"]["HostMoveStatus"];
@@ -11819,6 +11908,11 @@ export interface components {
              */
             status: "read";
         };
+        MarkSessionReadRequest: {
+            unread?: boolean;
+            /** Format: date-time */
+            upTo?: null | string;
+        };
         MemoryPressureResponse: {
             /** Format: double */
             pressureRaw: number;
@@ -11894,6 +11988,7 @@ export interface components {
         MobileStatusResponse: {
             accountLinkRefused: boolean;
             accountLinked: boolean;
+            accountOwner?: string;
             browserRemoteAccess: boolean;
             enabled: boolean;
             endpoints: components["schemas"]["MobileEndpoint"][];
@@ -12020,7 +12115,7 @@ export interface components {
             resolvedAt?: null | string;
             sessionId: string;
             /**
-             * @description Seen state. unread means the user has not opened the notification panel since it arrived.
+             * @description Seen state. unread means the user has not seen it yet: opening the notification panel, viewing its session, or AO resolving it reads it.
              * @enum {string}
              */
             status: "unread" | "read";
@@ -12170,6 +12265,10 @@ export interface components {
             open: boolean;
             url: string;
         };
+        PackSkillRequest: {
+            /** @description Absolute path of the skill folder or .zip file. */
+            path: string;
+        };
         PostPRCommentRequest: {
             attachments?: components["schemas"]["PRCommentAttachment"][];
             body: string;
@@ -12289,7 +12388,6 @@ export interface components {
             sessionPrefix?: string;
             silentWorkers?: string;
             symlinks?: string[];
-            tell?: components["schemas"]["DomainTellConfig"];
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
             worker?: components["schemas"]["RoleOverride"];
@@ -13101,6 +13199,8 @@ export interface components {
             key: string;
             lastTool?: string;
             name: string;
+            /** @description Scheme and host of a server URL connector. */
+            origin?: string;
             /** @enum {string} */
             status: "unchecked" | "connected" | "needs_signin" | "unavailable";
             /** @enum {string} */
@@ -13800,10 +13900,6 @@ export interface components {
              * @enum {string}
              */
             orchestratorMode: "v1" | "v2";
-            /** @description Delivered agent reports older than reportRetentionDays are deleted. On by default. A project's retention.reportsDays, when set, replaces the days for that project. */
-            reportRetention: boolean;
-            /** @description Days a delivered agent report is kept while reportRetention is on. 90 by default. */
-            reportRetentionDays: number;
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             /** @description Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume. */
@@ -14479,7 +14575,9 @@ export interface components {
             enabled: null | boolean;
         };
         UpdateHarnessDefaultRequest: {
-            disabledModels: null | string[];
+            disabledModels?: null | string[];
+            /** @enum {null|string} */
+            permissions?: "" | "default" | "accept-edits" | "auto" | "bypass-permissions" | null;
         };
         UpdateMemoryFileRequest: {
             content: string;
@@ -14498,12 +14596,6 @@ export interface components {
         UpdateProjectSettingsInput: {
             config: components["schemas"]["ProjectConfig"];
             displayName: string;
-        };
-        UpdateReportRetentionRequest: {
-            /** @description Days to keep a delivered report. */
-            days?: null | number;
-            /** @description Delete delivered reports older than days. */
-            enabled?: null | boolean;
         };
         UpdateSessionAttachmentLeasesRequest: {
             release?: string[];
@@ -14716,7 +14808,7 @@ export interface components {
         WakeDoneResponse: {
             digestItemId?: string;
             /** @enum {string} */
-            downgradedBy?: "none" | "ping_cap" | "quiet_window" | "paused";
+            downgradedBy?: "none" | "quiet_window" | "paused";
             /** @description The tell waits until the user stops writing. */
             held?: boolean;
             notificationId?: string;
@@ -24510,6 +24602,104 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
+            };
+        };
+    };
+    getDictation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationStatus"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    changeDictation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DictationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationStatus"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    streamDictation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching Protocols */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -39875,6 +40065,69 @@ export interface operations {
             };
         };
     };
+    markSessionRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSessionReadRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     publishSessionRender: {
         parameters: {
             query?: never;
@@ -43370,6 +43623,66 @@ export interface operations {
             };
         };
     };
+    packChosenSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     updateCommitAttribution: {
         parameters: {
             query?: never;
@@ -43554,57 +43867,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateOrchestratorModeRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    updateReportRetention: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateReportRetentionRequest"];
             };
         };
         responses: {

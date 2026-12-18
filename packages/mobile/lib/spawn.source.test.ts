@@ -337,7 +337,7 @@ describe("spawn draft", () => {
 	// A dropped Start used to stop silently: Start seemed to do nothing. It
 	// says why, sends no task, and the line goes once the form is edited.
 	describe("a Start whose draft save was dropped", () => {
-		const onSpawn = between(spawn, "const onSpawn = async () => {", "// While a request runs, the back swipe is off too");
+		const onSpawn = between(spawn, "const onSpawn = async (prompt: string) => {", "// While a request runs, the back swipe is off too");
 		const dropped = between(onSpawn, "if (saved === \"dropped\") {", "}");
 
 		it("shows the notice in the page's Start error line and sends no task", () => {
@@ -357,7 +357,7 @@ describe("spawn draft", () => {
 		it("clears the notice on every edit the user makes to the form", () => {
 			expect(spawn).toContain("const edited = <A extends unknown[]>(change: (...args: A) => void) => (...args: A) => {\n\t\tsetError(errorAfterEdit);");
 			expect(between(spawn, "const edited = <A extends unknown[]>", "const clearModelOverride = ")).toContain("change(...args);\n\t};");
-			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={() => { void onSpawn(); }}");
+			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={(text) => { void onSpawn(text); }}");
 			for (const prop of [
 				"onSelectHost={edited(chooseHost)}",
 				"onSelectProject={edited(changeProject)}",

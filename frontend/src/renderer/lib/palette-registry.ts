@@ -119,7 +119,6 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "chat-follow-up", section: "general", label: "settings.chatFollowUp.label", keywords: ["steer", "queue", "follow up", "mid-turn", "running turn"] },
 	{ id: "version-refresh", section: "general", label: "settings.versionRefresh.label", keywords: ["auto upgrade sessions"] },
 	{ id: "session-retention", section: "general", label: "settings.sessionRetention.label", keywords: ["retention", "cleanup", "purge"] },
-	{ id: "report-retention", section: "general", label: "settings.reportRetention.label", keywords: ["retention", "reports", "ttl", "cleanup", "purge"] },
 	{ id: "terminal-shell", section: "general", label: "settings.terminalShell.label", keywords: ["zsh", "bash", "fish", "powershell", "shell path"] },
 	{ id: "copy-on-select", section: "general", label: "settings.terminalCopyOnSelect", keywords: ["terminal copy", "selection", "clipboard"] },
 	{ id: "terminal-clicks", section: "general", label: "settings.terminalClicks", keywords: ["terminal mouse", "mouse reporting", "select text", "option drag"] },

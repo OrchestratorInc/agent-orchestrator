@@ -9,13 +9,14 @@
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
 /** `disabledModels` lists the models pickers leave out; empty or unset means every catalog model. */
-export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels">;
+export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions">;
 
 export const settingsQueryKey = ["settings"] as const;
 
@@ -55,9 +56,6 @@ export interface Settings {
 	orchestratorMode?: "v1" | "v2";
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
-	/** Delivered reports older than reportRetentionDays are deleted. Absent on a daemon that predates it. */
-	reportRetention?: boolean;
-	reportRetentionDays?: number;
 	accountHandoff?: boolean;
 }
 
@@ -68,7 +66,10 @@ const settingsReadTimeoutMs = 10_000;
 // ("AO daemon is starting"); without a refetch the whole cloud offering stays
 // hidden until a manual reload. Poll like the workspace query so it self-heals
 // once the daemon is ready.
-const settingsRefetchInterval = 15_000;
+const settingsRefetchInterval = (query: Query<Settings>) => {
+	if (query.state.status === "error" || query.state.data === undefined) return 15_000;
+	return query.queryKey.length > 1 || getEventsConnectionState() !== "connected" ? 15_000 : 60_000;
+};
 
 export function settingsQueryOptions(hostId?: string) {
 	return {
@@ -117,9 +118,6 @@ export function settingsQueryOptions(hostId?: string) {
 				orchestratorMode: data?.orchestratorMode,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
-				// Absent on a daemon that predates report retention, which hides the rows.
-				reportRetention: data?.reportRetention,
-				reportRetentionDays: data?.reportRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
 			};
 		},
@@ -186,14 +184,14 @@ export function useUpdateSessionInterface() {
 	};
 }
 
-/** Saves which models one harness offers without replacing other harnesses' entries. */
+/** Saves one harness's preferences; a field left out keeps its saved value. */
 export function useUpdateHarnessDefault(hostId?: string) {
 	const queryClient = useQueryClient();
 	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
-		mutationFn: async ({ agentId, disabledModels }: { agentId: string; disabledModels: string[] }) => {
+		mutationFn: async ({ agentId, ...body }: { agentId: string } & components["schemas"]["UpdateHarnessDefaultRequest"]) => {
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PATCH("/api/v1/settings/harness-defaults/{agent}", {
-				params: { path: { agent: agentId } }, body: { disabledModels },
+				params: { path: { agent: agentId } }, body,
 			});
 			if (error) throw error;
 			return data;
@@ -203,7 +201,7 @@ export function useUpdateHarnessDefault(hostId?: string) {
 			await queryClient.invalidateQueries({ queryKey: key, exact: true });
 		},
 	});
-	return { update: mutation.mutateAsync, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+	return { update: mutation.mutateAsync, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export function useUpdateVersionRefresh() {
@@ -243,24 +241,6 @@ export function useUpdateSessionRetention() {
 
 	return {
 		update: (days: number) => mutation.mutate(days),
-		saving: mutation.isPending,
-		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
-	};
-}
-
-export function useUpdateReportRetention() {
-	const queryClient = useQueryClient();
-	const mutation = useMutation({
-		mutationFn: async (body: { enabled?: boolean; days?: number }) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/report-retention", { body });
-			if (error) throw error;
-			return data;
-		},
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
-	});
-
-	return {
-		update: (body: { enabled?: boolean; days?: number }) => mutation.mutate(body),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

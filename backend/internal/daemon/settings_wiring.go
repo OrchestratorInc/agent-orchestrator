@@ -40,8 +40,6 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		BotsExperience:       row.BotsExperience,
 		OrchestratorMode:     row.OrchestratorMode,
 		SessionRetentionDays: row.SessionRetentionDays,
-		ReportRetention:      row.ReportRetention,
-		ReportRetentionDays:  row.ReportRetentionDays,
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
 		UpdatedAt:            row.UpdatedAt,
@@ -90,10 +88,6 @@ func (s settingsStore) SetBotsExperience(ctx context.Context, enabled bool, now 
 
 func (s settingsStore) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error {
 	return s.store.SetOrchestratorMode(ctx, mode, now)
-}
-
-func (s settingsStore) SetReportRetention(ctx context.Context, enabled *bool, days *int, now time.Time) error {
-	return s.store.SetReportRetention(ctx, enabled, days, now)
 }
 
 func (s settingsStore) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {

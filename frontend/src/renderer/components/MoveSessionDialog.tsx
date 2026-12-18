@@ -217,8 +217,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								{t("confirm.cancel")}
 							</Button>
 							{signedOut && step === undefined && !loading ? (
-								<Button type="button" variant="primary" onClick={signIn.start} disabled={signIn.disabled}>
-									{signIn.waiting ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
+								<Button loading={signIn.waiting} loadingLabel={t("cloudSuggest.signingInShort")} type="button" variant="primary" onClick={signIn.start} disabled={signIn.disabled}>
 									{t("move.signInShort")}
 								</Button>
 							) : needsPlan && step === undefined ? (
@@ -234,8 +233,8 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 											{t("move.choosePlan")}
 										</Button>
 									) : null}
-									<Button type="button" variant="primary" onClick={() => void start()} disabled={!target || moving}>
-										{moving ? t("move.moving") : error ? t("move.retry") : t("move.submit")}
+									<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!target}>
+										{error ? t("move.retry") : t("move.submit")}
 									</Button>
 								</>
 							) : null}
@@ -716,8 +715,8 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>
 								{t("confirm.cancel")}
 							</Button>
-							<Button type="button" variant="primary" onClick={() => void start()} disabled={!ready || moving}>
-								{moving ? t("move.moving") : error ? t("move.retry") : t("moveHere.submit")}
+							<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!ready}>
+								{error ? t("move.retry") : t("moveHere.submit")}
 							</Button>
 						</>
 					)}

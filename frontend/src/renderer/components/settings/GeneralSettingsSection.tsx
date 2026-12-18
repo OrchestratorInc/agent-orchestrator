@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewDocumentThemeStyle, type ThemePreference, type ThemeStyle } from "../../lib/theme";
 import { THEMES, getThemeDefinition } from "../../lib/theme-palettes";
@@ -18,6 +18,8 @@ import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
 import { DataRetentionSection } from "./DataRetentionSection";
+import { CloudSkillsPage } from "./CloudSkillsPage";
+import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
@@ -31,7 +33,7 @@ import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
-import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateReportRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -239,49 +241,6 @@ function SessionRetentionRow() {
 	);
 }
 
-const REPORT_RETENTION_DAYS = [30, 60, 90, 180, 365];
-
-/**
- * Whether delivered agent reports are deleted once they are older than the
- * chosen days. Hidden on a daemon that predates the setting.
- */
-function ReportRetentionRows() {
-	const { t } = useTranslation();
-	const { settings, isLoading } = useSettings();
-	const { update, saving, error } = useUpdateReportRetention();
-	const enabled = settings?.reportRetention;
-	const days = settings?.reportRetentionDays;
-	if (enabled === undefined || days === undefined) return null;
-	const choices = REPORT_RETENTION_DAYS.includes(days) ? REPORT_RETENTION_DAYS : [...REPORT_RETENTION_DAYS, days].sort((a, b) => a - b);
-	const options: SettingsOption<string>[] = choices.map((choice) => ({ value: String(choice), label: t("settings.reportRetention.afterDays", { days: choice }) }));
-	return (
-		<>
-			<SettingsRow
-				label={t("settings.reportRetention.label")}
-				description={error ? <span role="alert" className="text-error">{error}</span> : t("settings.reportRetention.description")}
-			>
-				<Switch
-					aria-label={t("settings.reportRetention.label")}
-					checked={enabled}
-					disabled={isLoading || saving}
-					onCheckedChange={(next) => update({ enabled: next })}
-				/>
-			</SettingsRow>
-			{enabled ? (
-				<SettingsRow label={t("settings.reportRetention.days")}>
-					<SettingsOptionMenu
-						aria-label={t("settings.reportRetention.days")}
-						value={String(days)}
-						options={options}
-						onChange={(next) => update({ days: Number(next) })}
-						disabled={isLoading || saving}
-					/>
-				</SettingsRow>
-			) : null}
-		</>
-	);
-}
-
 const WINDOWS_SHELL_KINDS = ["pwsh", "powershell", "cmd", "git-bash", "wsl"] as const;
 // A shell picked from the detected list on macOS and Linux is stored as a
 // custom path, so the stored setting keeps one shape on every platform.
@@ -433,6 +392,8 @@ export function GeneralSettingsSection({
 	titleHidden?: boolean;
 }) {
 	const { t } = useTranslation();
+	const [skillsPage, setSkillsPage] = useState<"closed" | "open" | "returning">("closed");
+	const skillsPageContext = useMemo(() => ({ open: () => setSkillsPage("open"), returning: skillsPage === "returning" }), [skillsPage]);
 	const themePreference = useUiStore((state) => state.themePreference);
 	const setThemePreference = useUiStore((state) => state.setThemePreference);
 	const themeStyle = useUiStore((state) => state.themeStyle);
@@ -501,8 +462,10 @@ export function GeneralSettingsSection({
 		{ value: "tr", label: t("settings.language.tr") },
 	] satisfies SettingsOption<AppLocale>[];
 
+	if (skillsPage === "open") return <CloudSkillsPage onBack={() => setSkillsPage("returning")} />;
+
 	return (
-		<>
+		<CloudSkillsPageContext.Provider value={skillsPageContext}>
 			{/* Appearance */}
 			<SettingsSection title={t("settings.appearance")} titleHidden={titleHidden} grouped>
 				<SettingsRow label={t("settings.theme")}>
@@ -599,7 +562,6 @@ export function GeneralSettingsSection({
 				<SkillSharingRow />
 				<ArchiveOnMergeRow />
 				<SessionRetentionRow />
-				<ReportRetentionRows />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
 					<Switch
@@ -640,6 +602,7 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				{developerMode && <DiagnosticsRow />}
+				{developerMode && <DictationToggleRow />}
 				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
@@ -647,6 +610,7 @@ export function GeneralSettingsSection({
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
 				{developerMode && <LeftSidebarV2Row />}
+				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
@@ -656,7 +620,7 @@ export function GeneralSettingsSection({
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}
 			</SettingsSection>
-		</>
+		</CloudSkillsPageContext.Provider>
 	);
 }
 
@@ -739,6 +703,17 @@ function DiagnosticsRow() {
 	return (
 		<SettingsRow label={t("settings.diagnostics")} description={t("settings.diagnosticsToggleHint")}>
 			<Switch aria-label={t("settings.diagnostics")} checked={diagnostics} onCheckedChange={setDiagnostics} />
+		</SettingsRow>
+	);
+}
+
+function DictationToggleRow() {
+	const { t } = useTranslation();
+	const dictation = useUiStore((state) => state.dictation);
+	const setDictation = useUiStore((state) => state.setDictation);
+	return (
+		<SettingsRow label={t("settings.dictation")} description={t("settings.dictationToggleHint")}>
+			<Switch aria-label={t("settings.dictation")} checked={dictation} onCheckedChange={setDictation} />
 		</SettingsRow>
 	);
 }
@@ -848,6 +823,18 @@ function LeftSidebarV2Row() {
 	return (
 		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
 			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the reworked notifications (lib/notifications-revamp). Off by default. */
+function NotificationsRevampRow() {
+	const { t } = useTranslation();
+	const notificationsRevamp = useUiStore((state) => state.notificationsRevamp);
+	const setNotificationsRevamp = useUiStore((state) => state.setNotificationsRevamp);
+	return (
+		<SettingsRow label={t("settings.notificationsRevamp")} description={t("settings.notificationsRevampHint")}>
+			<Switch aria-label={t("settings.notificationsRevamp")} checked={notificationsRevamp} onCheckedChange={setNotificationsRevamp} />
 		</SettingsRow>
 	);
 }

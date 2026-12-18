@@ -45,7 +45,7 @@ func TestRetentionDeletesOnlyOldDeliveredReports(t *testing.T) {
 	f.setPaused(true)
 	held := f.report(worker, domain.ReportNeedsInput, "held for the pause")
 	f.setPaused(false)
-	f.now = f.now.Add(89 * 24 * time.Hour)
+	f.now = f.now.Add(59 * 24 * time.Hour)
 	recent := f.delivered(worker, "recent")
 	f.now = f.now.Add(2 * 24 * time.Hour)
 
@@ -53,7 +53,7 @@ func TestRetentionDeletesOnlyOldDeliveredReports(t *testing.T) {
 	r := NewRetention(f.store, func(ctx context.Context, fn func()) error {
 		exclusive++
 		return f.coordinator.Exclusive(ctx, fn)
-	}, nil, nil, nil)
+	}, nil, nil)
 	if err := r.Tick(f.ctx, f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestRetentionBatchesResumesAndSkipsReferencedReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	inWake := ids[1]
-	f.now = f.now.Add(91 * 24 * time.Hour)
+	f.now = f.now.Add(61 * 24 * time.Hour)
 
 	calls := 0
 	interrupted := func(ctx context.Context, fn func()) error {
@@ -99,7 +99,7 @@ func TestRetentionBatchesResumesAndSkipsReferencedReports(t *testing.T) {
 		fn()
 		return nil
 	}
-	r := NewRetention(f.store, interrupted, func() map[string]bool { return map[string]bool{inWake: true} }, nil, nil)
+	r := NewRetention(f.store, interrupted, func() map[string]bool { return map[string]bool{inWake: true} }, nil)
 	r.batch = 2
 	if err := r.Run(f.ctx, f.projects(), f.now); err == nil {
 		t.Fatal("an interrupted run reported success")
@@ -114,7 +114,7 @@ func TestRetentionBatchesResumesAndSkipsReferencedReports(t *testing.T) {
 		t.Fatalf("after one batch %d reports are left, want 5", left)
 	}
 
-	r = NewRetention(f.store, f.coordinator.Exclusive, func() map[string]bool { return map[string]bool{inWake: true} }, nil, nil)
+	r = NewRetention(f.store, f.coordinator.Exclusive, func() map[string]bool { return map[string]bool{inWake: true} }, nil)
 	r.batch = 2
 	if err := r.Run(f.ctx, f.projects(), f.now); err != nil {
 		t.Fatal(err)
@@ -132,8 +132,8 @@ func TestRetentionDeletesOldDeliveredDigestItems(t *testing.T) {
 	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "old"})
 	r.userWrites()
 	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "still waiting"})
-	r.now = r.now.Add(91 * 24 * time.Hour)
-	if err := NewRetention(r.store, nil, nil, nil, nil).Run(r.ctx, r.projects(), r.now); err != nil {
+	r.now = r.now.Add(61 * 24 * time.Hour)
+	if err := NewRetention(r.store, nil, nil, nil).Run(r.ctx, r.projects(), r.now); err != nil {
 		t.Fatal(err)
 	}
 	if texts := r.pendingDigestTexts(); len(texts) != 1 || texts[0] != "still waiting" {
@@ -159,8 +159,8 @@ func TestRetentionKeepsTheLatestReportOfAnOpenSession(t *testing.T) {
 	if err := f.store.UpdateSession(f.ctx, rec); err != nil {
 		t.Fatal(err)
 	}
-	f.now = f.now.Add(91 * 24 * time.Hour)
-	if err := NewRetention(f.store, f.coordinator.Exclusive, nil, nil, nil).Run(f.ctx, f.projects(), f.now); err != nil {
+	f.now = f.now.Add(61 * 24 * time.Hour)
+	if err := NewRetention(f.store, f.coordinator.Exclusive, nil, nil).Run(f.ctx, f.projects(), f.now); err != nil {
 		t.Fatal(err)
 	}
 	if !f.exists(latest.ID) {
@@ -168,22 +168,5 @@ func TestRetentionKeepsTheLatestReportOfAnOpenSession(t *testing.T) {
 	}
 	if f.exists(older.ID) || f.exists(gone.ID) {
 		t.Fatalf("kept older=%v closed=%v, want both deleted", f.exists(older.ID), f.exists(gone.ID))
-	}
-}
-
-func TestRetentionFollowsTheSetting(t *testing.T) {
-	f := newFlow(t)
-	worker := f.session(domain.KindWorker)
-	old := f.delivered(worker, "old")
-	f.delivered(worker, "latest")
-	f.now = f.now.Add(40 * 24 * time.Hour)
-	enabled, days := false, 30
-	r := NewRetention(f.store, f.coordinator.Exclusive, nil, func(context.Context) (bool, int, error) { return enabled, days, nil }, nil)
-	if err := r.Tick(f.ctx, f.now); err != nil || !f.exists(old.ID) {
-		t.Fatalf("deleted a report while retention is off: exists=%v err=%v", f.exists(old.ID), err)
-	}
-	enabled = true
-	if err := r.Tick(f.ctx, f.now.Add(time.Minute)); err != nil || f.exists(old.ID) {
-		t.Fatalf("turning retention on did not run it within the day: exists=%v err=%v", f.exists(old.ID), err)
 	}
 }

@@ -17,6 +17,8 @@ export type DeviceChrome = {
 	screenCornerRadii: { topLeft: number; topRight: number; bottomRight: number; bottomLeft: number };
 	/** The body as one image, or (iPads) as corners and edges to stretch between them. */
 	art: { image: string } | { slices: Record<SlicePart, string>; corner: { width: number; height: number } };
+	/** Which of the device's displays this frame is for. */
+	screenId?: number;
 	/** Side buttons, drawn behind the body unless onTop. */
 	buttons: { image: string; onTop: boolean; frame: ChromeRect }[];
 };
@@ -74,6 +76,7 @@ function chrome(value: unknown): DeviceChrome | undefined {
 		screen,
 		screenCornerRadii: { topLeft: radius("topLeft"), topRight: radius("topRight"), bottomRight: radius("bottomRight"), bottomLeft: radius("bottomLeft") },
 		art,
+		screenId: size(c.screenId),
 		buttons,
 	};
 }
@@ -129,11 +132,15 @@ export function chromeFromCatalog(catalog: unknown, deviceId: string): DeviceChr
 }
 
 /**
- * The frame for the screen the stream shows, by its shape: a Duo opened shows
- * its inner display. None when no frame fits (a rotated stream): the drawn
+ * The frame for the screen the stream shows: the lit display the hub names, or
+ * else the one of the stream's shape (a Duo opened shows its inner display).
+ * The hub's word wins: Duo's two screens differ in shape by only 2%.
+ * None when no frame fits the shape (frames that arrive turned): the drawn
  * frame takes over.
  */
-export function chromeForScreen(chromes: DeviceChrome[], screenAspect?: number): DeviceChrome | undefined {
+export function chromeForScreen(chromes: DeviceChrome[], screenAspect?: number, screenId?: number): DeviceChrome | undefined {
+	const lit = screenId === undefined ? undefined : chromes.find((c) => c.screenId === screenId);
+	if (lit) return lit;
 	if (screenAspect === undefined) return chromes[0];
 	let best: DeviceChrome | undefined;
 	let bestOff = Infinity;
@@ -144,7 +151,11 @@ export function chromeForScreen(chromes: DeviceChrome[], screenAspect?: number):
 			bestOff = off;
 		}
 	}
-	return bestOff <= Math.log(1 + ASPECT_TOLERANCE) ? best : undefined;
+	return best && fits(best, screenAspect) ? best : undefined;
+}
+
+function fits(chrome: DeviceChrome, screenAspect: number) {
+	return Math.abs(Math.log(chrome.screen.width / chrome.screen.height / screenAspect)) <= Math.log(1 + ASPECT_TOLERANCE);
 }
 
 /** The hub routes, through the daemon, for a session's simulator frame. */

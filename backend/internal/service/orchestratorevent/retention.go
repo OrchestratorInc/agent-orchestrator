@@ -12,7 +12,7 @@ import (
 // Retention timing.
 const (
 	RetentionInterval = 24 * time.Hour
-	// RetentionCheckInterval is how often Start looks whether a run is due or the setting changed.
+	// RetentionCheckInterval is how often Start looks whether a run is due.
 	RetentionCheckInterval = time.Hour
 	RetentionBatch         = 500
 	// retentionMaxBatches bounds one run; the next run picks up where it stopped.
@@ -30,41 +30,27 @@ type RetentionStore interface {
 	GetLatestReportBySession(ctx context.Context, id domain.SessionID) (domain.ReportRecord, bool, error)
 }
 
-// RetentionSetting reports whether report retention is on and how many days a delivered report is kept.
-type RetentionSetting func(context.Context) (enabled bool, days int, err error)
-
-type retentionPolicy struct {
-	enabled bool
-	days    int
-}
-
-// Retention deletes delivered reports and digest items older than the retention setting, once a day.
-// A project's retention.reportsDays, when set, replaces the setting's days for that project.
+// Retention deletes delivered reports and digest items older than each project's retention.reportsDays, once a day.
 type Retention struct {
 	store RetentionStore
 	// exclusive runs each delete with report delivery paused, so a delete never races a claim.
 	exclusive func(context.Context, func()) error
 	// protected lists reports a wake still waiting for its outcome refers to.
-	protected  func() map[string]bool
-	setting    RetentionSetting
-	logger     *slog.Logger
-	last       time.Time
-	lastPolicy retentionPolicy
-	batch      int
+	protected func() map[string]bool
+	logger    *slog.Logger
+	last      time.Time
+	batch     int
 }
 
-// NewRetention constructs Retention. protected, setting and logger are optional; without a setting retention is on with the default days.
-func NewRetention(store RetentionStore, exclusive func(context.Context, func()) error, protected func() map[string]bool, setting RetentionSetting, logger *slog.Logger) *Retention {
+// NewRetention constructs Retention. protected and logger are optional.
+func NewRetention(store RetentionStore, exclusive func(context.Context, func()) error, protected func() map[string]bool, logger *slog.Logger) *Retention {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if exclusive == nil {
 		exclusive = func(_ context.Context, fn func()) error { fn(); return nil }
 	}
-	if setting == nil {
-		setting = func(context.Context) (bool, int, error) { return true, domain.DefaultReportsDays, nil }
-	}
-	return &Retention{store: store, exclusive: exclusive, protected: protected, setting: setting, logger: logger, batch: RetentionBatch}
+	return &Retention{store: store, exclusive: exclusive, protected: protected, logger: logger, batch: RetentionBatch}
 }
 
 // Start runs Tick now and then every RetentionCheckInterval until ctx ends.
@@ -88,64 +74,38 @@ func (r *Retention) Start(ctx context.Context, now func() time.Time) <-chan stru
 	return done
 }
 
-// Tick runs retention when a day has passed since the last run or the setting changed since then.
+// Tick runs retention when a day has passed since the last successful project listing.
 func (r *Retention) Tick(ctx context.Context, now time.Time) error {
-	policy, err := r.policy(ctx)
-	if err != nil {
-		return err
-	}
-	if !r.last.IsZero() && policy == r.lastPolicy && now.Sub(r.last) < RetentionInterval {
-		return nil
-	}
-	if !policy.enabled {
-		r.last, r.lastPolicy = now, policy
+	if !r.last.IsZero() && now.Sub(r.last) < RetentionInterval {
 		return nil
 	}
 	projects, err := r.store.ListProjects(ctx)
 	if err != nil {
 		return err
 	}
-	r.last, r.lastPolicy = now, policy
-	return r.run(ctx, projects, policy.days, now)
+	r.last = now
+	return r.Run(ctx, projects, now)
 }
 
-// Run deletes old delivered rows of every project in small batches, unless retention is off.
+// Run deletes old delivered rows of every project in small batches.
 func (r *Retention) Run(ctx context.Context, projects []domain.ProjectRecord, now time.Time) error {
-	policy, err := r.policy(ctx)
-	if err != nil || !policy.enabled {
-		return err
-	}
-	return r.run(ctx, projects, policy.days, now)
-}
-
-func (r *Retention) policy(ctx context.Context) (retentionPolicy, error) {
-	enabled, days, err := r.setting(ctx)
-	if err != nil {
-		return retentionPolicy{}, errors.Errorf("read report retention setting: %w", err)
-	}
-	return retentionPolicy{enabled: enabled, days: days}, nil
-}
-
-func (r *Retention) run(ctx context.Context, projects []domain.ProjectRecord, defaultDays int, now time.Time) error {
 	var errs []error
 	for _, project := range projects {
-		days := defaultDays
-		if project.Config.Retention.ReportsDays != 0 {
-			days = project.Config.Retention.ReportsDaysOrDefault()
-		}
-		reports, digest, err := r.runProject(ctx, project, now.Add(-time.Duration(days)*24*time.Hour))
+		reports, digest, err := r.runProject(ctx, project, now)
 		if err != nil {
 			errs = append(errs, errors.Errorf("retention of project %s: %w", project.ID, err))
 		}
 		if reports > 0 || digest > 0 {
-			r.logger.Info("report retention", "projectID", project.ID, "reportsDeleted", reports, "digestItemsDeleted", digest, "reportsDays", days)
+			r.logger.Info("report retention", "projectID", project.ID, "reportsDeleted", reports, "digestItemsDeleted", digest,
+				"reportsDays", project.Config.Retention.ReportsDaysOrDefault())
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (r *Retention) runProject(ctx context.Context, project domain.ProjectRecord, cutoff time.Time) (int, int, error) {
+func (r *Retention) runProject(ctx context.Context, project domain.ProjectRecord, now time.Time) (int, int, error) {
 	projectID := domain.ProjectID(project.ID)
+	cutoff := now.Add(-time.Duration(project.Config.Retention.ReportsDaysOrDefault()) * 24 * time.Hour)
 	keep, err := r.kept(ctx, projectID)
 	if err != nil {
 		return 0, 0, err

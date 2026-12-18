@@ -34,7 +34,6 @@ type Store interface {
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
 	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
-	SetReportRetention(ctx context.Context, enabled *bool, days *int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
 }
@@ -75,11 +74,7 @@ type Snapshot struct {
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
 	SessionRetentionDays int
-	// ReportRetention deletes delivered reports older than ReportRetentionDays
-	// (Settings, General). On, with 90 days, by default.
-	ReportRetention     bool
-	ReportRetentionDays int
-	AccountHandoff      bool
+	AccountHandoff       bool
 	// ArchiveOnMerge archives a worker session once all its pull requests
 	// merge (Settings, General). On by default; off keeps sessions open.
 	ArchiveOnMerge bool
@@ -133,11 +128,12 @@ type ChatCapability interface {
 
 // Service reads and writes preferences.
 type Service struct {
-	store           Store
-	chat            ChatCapability
-	offering        Offering
-	now             func() time.Time
-	chatHibernation atomic.Bool
+	store            Store
+	chat             ChatCapability
+	offering         Offering
+	now              func() time.Time
+	chatHibernation  atomic.Bool
+	harnessDefaultMu sync.Mutex
 	// versionRefresh caches the durable toggle: 0 unread, 1 on, 2 off.
 	versionRefresh atomic.Int32
 	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
@@ -516,30 +512,6 @@ func (s *Service) SetSessionRetentionDays(ctx context.Context, days int) (Snapsh
 	return s.Get(ctx)
 }
 
-// maxReportRetentionDays bounds the report retention setting to ten years.
-const maxReportRetentionDays = 3650
-
-// SetReportRetention turns report retention on or off and sets its days; a nil
-// field keeps its current value. The next retention pass applies it.
-func (s *Service) SetReportRetention(ctx context.Context, enabled *bool, days *int) (Snapshot, error) {
-	if days != nil && (*days < 1 || *days > maxReportRetentionDays) {
-		return Snapshot{}, apierr.Invalid("REPORT_RETENTION_INVALID", fmt.Sprintf("days must be between 1 and %d", maxReportRetentionDays), nil)
-	}
-	if err := s.store.SetReportRetention(ctx, enabled, days, s.now()); err != nil {
-		return Snapshot{}, err
-	}
-	return s.Get(ctx)
-}
-
-// ReportRetention reports whether old delivered reports are deleted, and after how many days.
-func (s *Service) ReportRetention(ctx context.Context) (bool, int, error) {
-	snapshot, err := s.store.GetAppSettings(ctx)
-	if err != nil {
-		return false, 0, err
-	}
-	return snapshot.ReportRetention, snapshot.ReportRetentionDays, nil
-}
-
 // ChatHibernationEnabled is false on every daemon boot until Developer Mode
 // enables it through the settings route.
 func (s *Service) ChatHibernationEnabled() bool { return s.chatHibernation.Load() }
@@ -609,18 +581,43 @@ var ErrInvalidHarnessDefault = errors.New("invalid harness default")
 // ErrUnknownHarness marks a preference for a harness AO does not know.
 var ErrUnknownHarness = errors.New("unknown harness")
 
-// SetHarnessDefault replaces the selected harness's picker preference. The
-// store writes only that harness's entry, so concurrent saves for other
-// harnesses are kept.
-func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (Snapshot, error) {
+// DefaultPermissions is the mode harness's new sessions start in when neither
+// the session nor its project sets one; empty when the user chose none.
+func (s *Service) DefaultPermissions(ctx context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return ""
+	}
+	return snapshot.HarnessDefaults[string(harness)].Permissions
+}
+
+// UpdateHarnessDefault changes the selected harness's preferences; nil keeps
+// the saved value. The store writes only that harness's entry, so concurrent
+// saves for other harnesses are kept.
+func (s *Service) UpdateHarnessDefault(ctx context.Context, agent domain.AgentHarness, disabledModels *[]string, permissions *domain.PermissionMode) (Snapshot, error) {
 	if !slices.Contains(domain.AllHarnesses, agent) {
 		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
-	disabled, ok := normalizeDisabledModels(value.DisabledModels)
-	if !ok {
-		return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+	s.harnessDefaultMu.Lock()
+	defer s.harnessDefaultMu.Unlock()
+	saved, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return Snapshot{}, err
 	}
-	value.DisabledModels = disabled
+	value := saved.HarnessDefaults[string(agent)]
+	if disabledModels != nil {
+		disabled, ok := normalizeDisabledModels(*disabledModels)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+		}
+		value.DisabledModels = disabled
+	}
+	if permissions != nil {
+		if *permissions != "" && (agent != domain.HarnessClaudeCode || !slices.Contains(ports.PermissionModesStrictestFirst, *permissions)) {
+			return Snapshot{}, errors.Errorf("%w: %s does not take default permissions %q", ErrInvalidHarnessDefault, agent, *permissions)
+		}
+		value.Permissions = *permissions
+	}
 	if err := s.store.SetHarnessDefault(ctx, agent, value, s.now()); err != nil {
 		return Snapshot{}, err
 	}

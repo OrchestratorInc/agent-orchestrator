@@ -381,9 +381,7 @@ describe("notification cache helpers", () => {
 		});
 	});
 
-	// Resolution is not acknowledgement: a resolved notification the user has not
-	// looked at yet must still show up as unseen, with unresolvedCount updated.
-	it("leaves the seen state alone when a notification resolves", () => {
+	it("takes a resolved notification off the unread count", () => {
 		const qc = queryClient();
 		mergeUnreadNotification(qc, notification());
 		qc.setQueryData<NotificationsCache>(recentNotificationsQueryKey, {
@@ -391,19 +389,18 @@ describe("notification cache helpers", () => {
 			pages: [{ notifications: [notification()], unreadCount: 1, unresolvedCount: 1 }],
 		});
 
-		expect(applyResolvedNotification(qc, notification({ resolvedAt: "2026-06-16T11:00:00Z" }))).toBe(true);
+		const resolved = notification({ resolvedAt: "2026-06-16T11:00:00Z", status: "read" });
+		expect(applyResolvedNotification(qc, resolved)).toBe(true);
 
 		const unread = qc.getQueryData<NotificationsCache>(unreadNotificationsQueryKey);
 		expect(getCachedNotifications(unread)).toEqual([
-			expect.objectContaining({ id: "ntf_1", status: "unread", resolvedAt: "2026-06-16T11:00:00Z" }),
+			expect.objectContaining({ id: "ntf_1", status: "read", resolvedAt: "2026-06-16T11:00:00Z" }),
 		]);
-		expect(getCachedUnreadCount(unread)).toBe(1);
+		expect(getCachedUnreadCount(unread)).toBe(0);
 		expect(unread?.pages[0]?.unresolvedCount).toBe(0);
 
 		const recent = qc.getQueryData<NotificationsCache>(recentNotificationsQueryKey);
-		expect(getCachedNotifications(recent)).toEqual([
-			expect.objectContaining({ id: "ntf_1", status: "unread", resolvedAt: "2026-06-16T11:00:00Z" }),
-		]);
+		expect(recent?.pages[0]?.unreadCount).toBe(0);
 		expect(recent?.pages[0]?.unresolvedCount).toBe(0);
 	});
 

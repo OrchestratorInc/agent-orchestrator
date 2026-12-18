@@ -5,13 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, updateRetentionMock, updateReportRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError, updateArchiveOnMergeMock } = vi.hoisted(() => ({
+const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError, updateArchiveOnMergeMock } = vi.hoisted(() => ({
 	updateSkillSharingMock: vi.fn(),
 	updateArchiveOnMergeMock: vi.fn(),
 	skillSharingError: { current: undefined as string | undefined },
 	settingsMock: vi.fn(),
 	updateRetentionMock: vi.fn(),
-	updateReportRetentionMock: vi.fn(),
 	updateCommitAttributionMock: vi.fn(),
 }));
 
@@ -21,7 +20,6 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSessionInterface: () => idle,
 	useUpdateVersionRefresh: () => idle,
 	useUpdateSessionRetention: () => ({ update: updateRetentionMock, saving: false, error: undefined }),
-	useUpdateReportRetention: () => ({ update: updateReportRetentionMock, saving: false, error: undefined }),
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
@@ -95,31 +93,6 @@ describe("archived session retention", () => {
 		renderSection();
 
 		expect(screen.queryByRole("button", { name: "Delete archived sessions" })).not.toBeInTheDocument();
-	});
-});
-
-describe("report retention", () => {
-	it("turns retention off and saves a new number of days", async () => {
-		updateReportRetentionMock.mockReset();
-		settingsMock.mockReturnValue(settings({ reportRetention: true, reportRetentionDays: 90 }));
-		renderSection();
-
-		const menu = screen.getByRole("button", { name: "Keep reports for" });
-		expect(menu).toHaveTextContent("90 days");
-		await userEvent.click(menu);
-		await userEvent.click(await screen.findByRole("menuitem", { name: "30 days" }));
-		expect(updateReportRetentionMock).toHaveBeenCalledWith({ days: 30 });
-
-		await userEvent.click(screen.getByRole("switch", { name: "Delete old reports" }));
-		expect(updateReportRetentionMock).toHaveBeenCalledWith({ enabled: false });
-	});
-
-	it("hides the days while retention is off", () => {
-		settingsMock.mockReturnValue(settings({ reportRetention: false, reportRetentionDays: 90 }));
-		renderSection();
-
-		expect(screen.getByRole("switch", { name: "Delete old reports" })).not.toBeChecked();
-		expect(screen.queryByRole("button", { name: "Keep reports for" })).not.toBeInTheDocument();
 	});
 });
 

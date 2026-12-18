@@ -20,6 +20,7 @@ import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
 import { panelTabId } from "../lib/dock-panels";
+import { aoBridge } from "../lib/bridge";
 import { openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -1070,7 +1071,8 @@ describe("SessionInspector PR section", () => {
   // A Cloud session's PRs come from the control plane, which sends no details:
   // its tab shows that PR, and says the details aren't there instead of a
   // loading shape that never resolves.
-  it("shows a Cloud session's PR from the control plane, with no details shown as loading for good", async () => {
+  // The details and their gating are covered with a signed-in control plane in PRTabPane.cloud.test.tsx.
+  it("shows a Cloud session's PR from the control plane, never reading details from the local daemon", async () => {
     const cloudPR = prSummary(7, "open", { title: "Cloud-side title" });
     const cloudSession = session([pr(7, "open", { url: cloudPR.url })], { cloud: { orgId: "cloud-org-1" } });
     renderWithQuery(
@@ -1088,10 +1090,6 @@ describe("SessionInspector PR section", () => {
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     // The control plane's summary, not the session's bare PR facts.
     expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
-    const side = within(pane.getByTestId("pr-tab-side"));
-    expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
-    expect(side.getAllByText("Not available for this pull request yet.")).toHaveLength(2);
-    expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
     // A Cloud session's files are read elsewhere, so its PR has no Files tab.
     expect(pane.queryByRole("tab", { name: /^Files/ })).not.toBeInTheDocument();
     // The local daemon has no details to read for a Cloud PR.
@@ -1535,22 +1533,28 @@ describe("SessionInspector PR section", () => {
   it.each([
     { who: "its owner", shared: false },
     { who: "a guest", shared: true },
-  ])("keeps a Cloud PR's title plain for $who: AO has no description to show there yet", ({ shared }) => {
+  ])("opens a Cloud PR's tab from its title for $who, as a local one", async ({ shared }) => {
+    function OpenTabs() {
+      const tabs = usePRTabs(sessionUiKey("sess-1"));
+      return <output data-testid="pr-tabs">{tabs.active ?? ""}</output>;
+    }
     renderWithQuery(
-      <SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1", ...(shared ? { shared: true } : {}) } })} />,
+      <><SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1", ...(shared ? { shared: true } : {}) } })} /><OpenTabs /></>,
       undefined,
       (client) => {
         client.setQueryData(settingsQueryKey, {
           defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
           cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
-        });
-        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [prSummary(7, "open")], linkedPrs: [] });
+        }, { updatedAt: Date.now() + 60_000 });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [prSummary(7, "open")], linkedPrs: [] }, { updatedAt: Date.now() + 60_000 });
       },
     );
-    const card = within(screen.getByTestId("pr-card"));
-    expect(card.getByText("PR 7")).toBeInTheDocument();
-    expect(card.queryByRole("button", { name: /^PR #7/ })).not.toBeInTheDocument();
-    expect(card.getByRole("link", { name: "Open PR #7" })).toBeInTheDocument();
+    const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
+    fireEvent.click(within(screen.getByTestId("pr-card")).getByTitle("PR 7"), { metaKey: true, ctrlKey: true });
+    expect(openExternal).toHaveBeenLastCalledWith(prSummary(7, "open").htmlUrl);
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent("");
+    await userEvent.click(within(screen.getByTestId("pr-card")).getByTitle("PR 7"));
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent(prSummary(7, "open").url);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -7795,7 +7799,7 @@ describe("SessionInspector branch summary", () => {
       params: { path: { sessionId: "sess-1" } },
       body: { message: "Commit all uncommitted changes with a clear message and push this branch." },
     });
-    expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing and pushing", busy: true })).toBeDisabled();
     expect(screen.queryByText(/agent/i)).not.toBeInTheDocument();
   });
 
@@ -7897,7 +7901,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toBe("Push this branch.");
-    expect(await screen.findByRole("button", { name: "Pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Pushing", busy: true })).toBeDisabled();
   });
 
   it("offers a plain Create PR once every commit is pushed", async () => {
@@ -8034,7 +8038,7 @@ describe("SessionInspector branch summary", () => {
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toContain("This branch conflicts with `main`.");
     // Still conflicting with nothing behind locally: the request stays pending rather than reading as done.
-    expect(await screen.findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
   });
 
   it("hands a conflicting PR that isn't on the checked-out branch to the agent, naming its branch", async () => {
@@ -8059,7 +8063,7 @@ describe("SessionInspector branch summary", () => {
     expect(message).toContain("Switch to its branch `feat/other` without losing any uncommitted work");
     expect(message).toContain("The conflicting files are `README.md`.");
     expect(message).toContain("push the branch to update PR #8.");
-    expect(await within(screen.getByTestId("pr-card")).findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+    expect(await within(screen.getByTestId("pr-card")).findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
   });
 
   it("states the diff once in the PR card: the commits row has it, so the branch line leaves it off", async () => {
@@ -8151,7 +8155,7 @@ describe("SessionInspector branch summary", () => {
       expect(body.text).toContain("The conflicting files are `src/a.ts`.");
       // Never the local daemon's send route.
       expect(sendCalls()).toHaveLength(0);
-      expect(await within(card).findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
+      expect(await within(card).findByRole("button", { name: "Resolving conflicts", busy: true })).toBeDisabled();
     } finally {
       cloudCpMockState.enabled = false;
     }
@@ -8264,7 +8268,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toBe("Commit all uncommitted changes with a clear message. Do not push.");
-    expect(await screen.findByRole("button", { name: "Committing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing", busy: true })).toBeDisabled();
   });
 
   it("updates the open PR when new work is uncommitted", async () => {
@@ -8279,7 +8283,7 @@ describe("SessionInspector branch summary", () => {
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toContain("push this branch to update PR #7");
-    expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Committing and pushing", busy: true })).toBeDisabled();
   });
 
   it("puts the branch rows inside the PR new commits update, and says where they are from another PR", async () => {
@@ -8766,7 +8770,7 @@ describe("SessionInspector branch summary", () => {
     const { queryClient, rerender } = renderWithQuery(<SessionInspector session={session([], { branchState: pushed(2) })} />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Create PR" }));
-    expect(await screen.findByRole("button", { name: "Creating PR…" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Creating PR", busy: true })).toBeInTheDocument();
 
     // The PR appears as a fact, and its provider details let the branch claim it.
     seedPRSummaries(queryClient, [branchPR()]);
@@ -8778,7 +8782,7 @@ describe("SessionInspector branch summary", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Creating PR…" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Creating PR", busy: true })).not.toBeInTheDocument());
     expect(useSessionGitActionStore.getState().pending).toEqual({});
   });
 
@@ -8792,7 +8796,7 @@ describe("SessionInspector branch summary", () => {
     // The push target settles once the PR's provider details load.
     await userEvent.click(await screen.findByRole("button", { name: "Push to #7" }));
     expect(screen.getByText("1 not pushed")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Pushing…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Pushing", busy: true })).toBeDisabled();
 
     rerender(
       <QueryClientProvider client={queryClient}>
@@ -8802,7 +8806,7 @@ describe("SessionInspector branch summary", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Pushing…" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pushing", busy: true })).not.toBeInTheDocument());
     expect(screen.getByText("pushed")).toBeInTheDocument();
   });
 
@@ -9292,7 +9296,6 @@ describe("SessionInspector modular sidebar", () => {
   it.each([
     ["the modular sidebar is off", { developerMode: true, modularSidebar: false }, session([pr(12, "open")])],
     ["the session has no PR", { developerMode: true, modularSidebar: true }, session([])],
-    ["the session is a Cloud one", { developerMode: true, modularSidebar: true }, session([pr(12, "open")], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })],
   ])("has no PR tab when %s", async (_label, flags, target) => {
     useUiStore.setState(flags);
     const onViewChange = vi.fn();
@@ -9300,5 +9303,22 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
     // With no PR listed yet, the view waits for the PR list before falling back.
     await waitFor(() => expect(onViewChange).toHaveBeenLastCalledWith("summary"));
+  });
+
+  it("shows a Cloud session's PR in the sidebar's PR tab, read from its control plane", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(
+      <SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1" } as WorkspaceSession["cloud"] })} view="pr" />,
+      undefined,
+      (client) => {
+        client.setQueryData(settingsQueryKey, {
+          defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+          cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+        });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [prSummary(7, "open")], linkedPrs: [] });
+      },
+    );
+    expect(await screen.findByTestId("pr-tab-pane")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Pull request #7,/ })).toHaveAttribute("aria-selected", "true");
   });
 });
