@@ -42,9 +42,10 @@ cloud session: ao browser click @e3
   commands run at once; more are refused, not queued.
 - `end-session` is ordered against the session's own commands: from then on
   the session takes no new commands, its running ones are cancelled, and its
-  tab group closes only after Chrome has answered every one of them
-  (`Broker.ExecuteSettled`), so a command still running in the extension
-  cannot recreate the group after teardown.
+  tab group closes once each of them has settled (`Broker.ExecuteSettled`):
+  Chrome answered, or the settle wait (30 s) ran out. The wait is bounded, so
+  a command the extension has not answered by then can still recreate the
+  group after teardown; the user can close it, and the session stays ended.
 
 ## Latency
 
