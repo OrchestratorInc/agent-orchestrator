@@ -890,6 +890,27 @@ func TestNotifiedHeldTellRetriesItsCardPastTheReleaseGuards(t *testing.T) {
 	}
 }
 
+// A held tell that notified but could not retire its stand-in keeps the stand-in out of the digest: the user
+// was already told.
+func TestDigestSkipsTheStandInOfANotifiedHeldTell(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.userWrites()
+	r.endWith("Release is ready.")
+	if r.held() != 1 || len(r.pendingDigestTexts()) != 1 {
+		t.Fatalf("held = %d digest = %v, want a held tell with its stand-in", r.held(), r.pendingDigestTexts())
+	}
+	r.o.mu.Lock()
+	r.o.held[0].wake.NotificationID = "ntf_1"
+	r.o.mu.Unlock()
+	r.queueDigest("docs merged")
+	if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.digests(); len(d) != 1 || len(d[0].Items) != 1 || d[0].Items[0] != "docs merged" {
+		t.Fatalf("digests = %+v, want only the other line", d)
+	}
+}
+
 func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.addWorkerRoutine("rt_brief", "Morning brief")

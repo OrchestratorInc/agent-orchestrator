@@ -539,8 +539,25 @@ func (o *Outcomes) pendingDigest(ctx context.Context) (map[domain.ProjectID][]do
 	return out, nil
 }
 
+// notifiedStandIns lists the stand-ins of held tells that already notified and only owe their chat card: the user
+// was told, so the digest skips them even when retiring them failed.
+func (o *Outcomes) notifiedStandIns() map[string]bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := map[string]bool{}
+	for _, h := range o.held {
+		if h.wake.NotificationID != "" && h.digestID != "" {
+			out[h.digestID] = true
+		}
+	}
+	return out
+}
+
 func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID, items []domain.OrchestratorDigestItem, why string) error {
-	items = slices.DeleteFunc(slices.Clone(items), tellOnly)
+	notified := o.notifiedStandIns()
+	items = slices.DeleteFunc(slices.Clone(items), func(item domain.OrchestratorDigestItem) bool {
+		return tellOnly(item) || notified[item.ID]
+	})
 	if len(items) == 0 {
 		return nil
 	}
