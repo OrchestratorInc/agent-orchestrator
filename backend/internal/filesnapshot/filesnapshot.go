@@ -172,26 +172,28 @@ func Capture(ctx context.Context, workspace string, refs ...string) error {
 		}
 		statusOID, dirty, hasUntracked := parseStatusV2(statusOut)
 		if statusErr == nil && !dirty && statusOID == target.head && assumeErr == nil && len(assumeMarked) == 0 {
-			key := cleanSnapshotKey{top: target.top, head: target.head}
-			cleanSnapshotsMu.Lock()
-			cached := cleanSnapshots[key]
-			cleanSnapshotsMu.Unlock()
-			if cached != "" {
-				if err := updateRefs(ctx, target.top, cached, refs...); err == nil {
-					return nil
+			if headNow, headErr := git(ctx, target.top, nil, nil, "rev-parse", "--verify", "HEAD"); headErr == nil && headNow == target.head {
+				key := cleanSnapshotKey{top: target.top, head: target.head}
+				cleanSnapshotsMu.Lock()
+				cached := cleanSnapshots[key]
+				cleanSnapshotsMu.Unlock()
+				if cached != "" {
+					if err := updateRefs(ctx, target.top, cached, refs...); err == nil {
+						return nil
+					}
 				}
+				snapshot, err := recordSnapshot(ctx, target.top, target.head, state{worktree: target.headTree, index: target.headTree}, refs...)
+				if err != nil {
+					return err
+				}
+				cleanSnapshotsMu.Lock()
+				if len(cleanSnapshots) >= 256 {
+					clear(cleanSnapshots)
+				}
+				cleanSnapshots[key] = snapshot
+				cleanSnapshotsMu.Unlock()
+				return nil
 			}
-			snapshot, err := recordSnapshot(ctx, target.top, target.head, state{worktree: target.headTree, index: target.headTree}, refs...)
-			if err != nil {
-				return err
-			}
-			cleanSnapshotsMu.Lock()
-			if len(cleanSnapshots) >= 256 {
-				clear(cleanSnapshots)
-			}
-			cleanSnapshots[key] = snapshot
-			cleanSnapshotsMu.Unlock()
-			return nil
 		}
 		if statusErr != nil || hasUntracked {
 			if err := checkUntracked(ctx, target.top); err != nil {

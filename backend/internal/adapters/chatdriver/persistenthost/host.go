@@ -1167,6 +1167,7 @@ func (h *host) deliverProviderFrameLocked(frame []byte, retainedByACP bool) {
 		if _, writeErr := h.client.Write(frame); writeErr != nil {
 			_ = h.client.Close()
 			h.client = nil
+			h.detachedSince = time.Now()
 			h.bufferPendingRequestsLocked()
 			if _, pending := serverRequestID(frame); !pending && !retainedByACP {
 				h.bufferFrameLocked(frame)

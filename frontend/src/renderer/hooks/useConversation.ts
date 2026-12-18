@@ -466,7 +466,26 @@ const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) =>
 const MAX_FULL_CONVERSATIONS = 2;
 const MAX_CACHED_CONVERSATIONS = 5;
 const CONVERSATION_GC_TIME_MS = 10 * 60_000;
-const conversationLruByClient = new WeakMap<QueryClient, Map<string, readonly unknown[]>>();
+interface ConversationLruEntry {
+	queryKey: readonly unknown[];
+	sessionId: string;
+	hostId?: string;
+}
+
+const conversationLruByClient = new WeakMap<QueryClient, Map<string, ConversationLruEntry>>();
+
+function hasActiveTurnOrDispatch(
+	queryClient: QueryClient,
+	entryUiKey: string,
+	data: InfiniteData<ConversationSnapshot> | undefined,
+): boolean {
+	const dispatchTracking = queryClient.getQueryData<ConversationDispatchTrackingBySession>(conversationDispatchTrackingQueryKey);
+	if (dispatchTracking?.[entryUiKey]) return true;
+	const livePage = data?.pages[0];
+	if (!livePage) return false;
+	if (livePage.controller.state === "busy") return true;
+	return livePage.turns.some((turn) => turn.state === "running" || turn.state === "queued");
+}
 
 function touchConversationLru(queryClient: QueryClient, sessionId: string, hostId?: string): void {
 	let lru = conversationLruByClient.get(queryClient);
@@ -477,35 +496,35 @@ function touchConversationLru(queryClient: QueryClient, sessionId: string, hostI
 	const uiKey = sessionUiKey(sessionId, hostId);
 	const queryKey = conversationQueryKey(sessionId, hostId);
 	lru.delete(uiKey);
-	lru.set(uiKey, queryKey);
+	lru.set(uiKey, { queryKey, sessionId, hostId });
 	if (lru.size <= MAX_FULL_CONVERSATIONS) return;
 	const entries = Array.from(lru.entries());
 	const total = entries.length;
 	for (let i = 0; i < total; i++) {
-		const [entryUiKey, entryQueryKey] = entries[i]!;
+		const [entryUiKey, entry] = entries[i]!;
 		if (entryUiKey === uiKey) continue;
 		const rankFromNewest = total - i;
 		if (rankFromNewest <= MAX_FULL_CONVERSATIONS) continue;
-		const query = queryClient.getQueryCache().find({ queryKey: entryQueryKey, exact: true });
+		const query = queryClient.getQueryCache().find({ queryKey: entry.queryKey, exact: true });
 		if (!query) {
 			lru.delete(entryUiKey);
 			continue;
 		}
 		if (query.getObserversCount() > 0 || query.state.fetchStatus !== "idle") continue;
+		if (!entry.hostId && localConversationRefreshes.get(queryClient)?.has(entry.sessionId)) continue;
+		const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
+		if (hasActiveTurnOrDispatch(queryClient, entryUiKey, data)) continue;
 		if (rankFromNewest > MAX_CACHED_CONVERSATIONS) {
-			queryClient.removeQueries({ queryKey: entryQueryKey, exact: true });
+			queryClient.removeQueries({ queryKey: entry.queryKey, exact: true });
 			lru.delete(entryUiKey);
-		} else {
-			const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
-			if (data && data.pages.length > 1) {
-				const wasInvalidated = query.state.isInvalidated;
-				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(entryQueryKey, {
-					pages: [data.pages[0]!],
-					pageParams: [data.pageParams[0]],
-				});
-				if (wasInvalidated) {
-					void queryClient.invalidateQueries({ queryKey: entryQueryKey, exact: true, refetchType: "none" });
-				}
+		} else if (data && data.pages.length > 1) {
+			const wasInvalidated = query.state.isInvalidated;
+			queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(entry.queryKey, {
+				pages: [data.pages[0]!],
+				pageParams: [data.pageParams[0]],
+			});
+			if (wasInvalidated) {
+				void queryClient.invalidateQueries({ queryKey: entry.queryKey, exact: true, refetchType: "none" });
 			}
 		}
 	}
@@ -1277,7 +1296,11 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	return infiniteQueryOptions({
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
-		queryFn: ({ pageParam }) => fetchConversationPage(sessionId, hostId, pageParam),
+		queryFn: async ({ client, pageParam }) => {
+			const page = await fetchConversationPage(sessionId, hostId, pageParam);
+			touchConversationLru(client, sessionId, hostId);
+			return page;
+		},
 		getNextPageParam: (page) => (page.hasMoreBefore ? page.oldestSequence : undefined),
 		// A local chat changes only through events, which invalidate it even while
 		// it is closed, and a reconnect invalidates every chat. Opening an unchanged
@@ -2623,7 +2646,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		queryKey,
 		enabled: readEnabled,
 		retry: false,
-		refetchInterval: () => (!hostId && getEventsConnectionState() === "connected" ? false : 5_000),
+		refetchInterval: () => (writes.current.open > 0 || (!hostId && getEventsConnectionState() === "connected") ? false : 5_000),
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/conversation/config-options",
