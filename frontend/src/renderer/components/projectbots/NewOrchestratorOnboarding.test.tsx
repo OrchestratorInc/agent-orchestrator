@@ -29,7 +29,7 @@ vi.mock("../PageTopbar", () => ({ PageTopbar: ({ lead }: { lead: ReactNode }) =>
 vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>characters</span> }));
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
-import { NewOrchestratorOnboarding, nextOrchestratorName } from "./NewOrchestratorOnboarding";
+import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName } from "./NewOrchestratorOnboarding";
 
 describe("NewOrchestratorOnboarding", () => {
 	beforeEach(() => {
@@ -43,7 +43,7 @@ describe("NewOrchestratorOnboarding", () => {
 
 	it("meets the orchestrator, asks where its agents work, then makes it and opens it on its repos page", async () => {
 		create.mockResolvedValue("orchestrator-3");
-		render(<NewOrchestratorOnboarding />);
+		render(<NewOrchestratorOnboarding back={{}} />);
 		expect(screen.getByRole("heading", { name: "Meet your orchestrator" })).toBeInTheDocument();
 		expect(screen.getByText("Hi, I'm Orchestrator 3.")).toBeInTheDocument();
 		const name = screen.getByRole("textbox", { name: "Name" });
@@ -64,23 +64,37 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
 	});
 
+	it("opens over the page from the store, and ✕ closes it without making one", async () => {
+		useUiStore.getState().openNewOrchestrator();
+		render(<NewOrchestratorDialog />);
+		expect(screen.getByRole("dialog", { name: "New orchestrator" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(useUiStore.getState().newOrchestratorStart).toBeNull();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(create).not.toHaveBeenCalled();
+	});
+
 	it("comes back from a repos page's Back on the placement step, with that orchestrator's name and look", () => {
 		render(<NewOrchestratorOnboarding back={{ step: "where", name: "Kiki", look: "violet.drummer" }} />);
 		expect(screen.getByRole("heading", { name: "Where should its agents work?" })).toBeInTheDocument();
 		expect(screen.getByRole("radio", { name: "On this computer" })).toHaveAttribute("aria-checked", "false");
 	});
 
-	it("has no way back to the look and name from where its agents work", async () => {
-		render(<NewOrchestratorOnboarding />);
+	it("goes back from where its agents work to the look and name, as they were", async () => {
+		render(<NewOrchestratorOnboarding back={{}} />);
+		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+		await userEvent.clear(screen.getByRole("textbox", { name: "Name" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Atlas");
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		expect(screen.getByRole("heading", { name: "Where should its agents work?" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Atlas");
 	});
 
 	it("makes a cloud orchestrator where the control plane offers orchestrators", async () => {
 		state.features = ["orchestrators"];
 		createCloud.mockResolvedValue("cloud-orchestrator");
-		render(<NewOrchestratorOnboarding />);
+		render(<NewOrchestratorOnboarding back={{}} />);
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		expect(createCloud).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
@@ -90,7 +104,7 @@ describe("NewOrchestratorOnboarding", () => {
 
 	it("hands Cloud to Add Project's cloud step where the control plane has no orchestrators", async () => {
 		const before = useUiStore.getState().createCloudProjectNonce;
-		render(<NewOrchestratorOnboarding />);
+		render(<NewOrchestratorOnboarding back={{}} />);
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		expect(useUiStore.getState().createCloudProjectNonce).toBe(before + 1);
@@ -101,7 +115,7 @@ describe("NewOrchestratorOnboarding", () => {
 		state.session = "unauthenticated";
 		const before = useUiStore.getState().createCloudProjectNonce;
 		createCloud.mockResolvedValue("cloud-orchestrator");
-		const { rerender } = render(<NewOrchestratorOnboarding />);
+		const { rerender } = render(<NewOrchestratorOnboarding back={{}} />);
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		expect(useUiStore.getState().createCloudProjectNonce).toBe(before);
@@ -110,13 +124,13 @@ describe("NewOrchestratorOnboarding", () => {
 
 		state.session = "authenticated";
 		state.features = ["orchestrators"];
-		rerender(<NewOrchestratorOnboarding />);
+		rerender(<NewOrchestratorOnboarding back={{}} />);
 		await vi.waitFor(() => expect(createCloud).toHaveBeenCalledWith(expect.objectContaining({ name: "Orchestrator 3" })));
 	});
 
 	it("goes back from the sign-in step to where its agents work", async () => {
 		state.session = "unauthenticated";
-		render(<NewOrchestratorOnboarding />);
+		render(<NewOrchestratorOnboarding back={{}} />);
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -126,7 +140,7 @@ describe("NewOrchestratorOnboarding", () => {
 	it("creates from the first step when Cloud is off: there is nowhere else to choose", async () => {
 		state.cloud = false;
 		create.mockResolvedValue("orchestrator-3");
-		render(<NewOrchestratorOnboarding />);
+		render(<NewOrchestratorOnboarding back={{}} />);
 		await userEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
 		expect(screen.queryByRole("heading", { name: "Where should its agents work?" })).toBeNull();

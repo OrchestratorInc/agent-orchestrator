@@ -21,7 +21,6 @@ import { Route as ShellArtifactsRouteImport } from './routes/_shell.artifacts'
 import { Route as ShellSessionsIndexRouteImport } from './routes/_shell.sessions.index'
 import { Route as ShellSessionsSessionIdRouteImport } from './routes/_shell.sessions.$sessionId'
 import { Route as ShellProjectsProjectIdRouteImport } from './routes/_shell.projects.$projectId'
-import { Route as ShellOrchestratorsNewRouteImport } from './routes/_shell.orchestrators.new'
 import { Route as ShellOrchestratorsOrchestratorIdRouteImport } from './routes/_shell.orchestrators.$orchestratorId'
 import { Route as ShellBotsBotIdRouteImport } from './routes/_shell.bots.$botId'
 import { Route as ShellProjectsProjectIdSettingsRouteImport } from './routes/_shell.projects.$projectId_.settings'
@@ -89,11 +88,6 @@ const ShellProjectsProjectIdRoute = ShellProjectsProjectIdRouteImport.update({
   path: '/projects/$projectId',
   getParentRoute: () => ShellRoute,
 } as any)
-const ShellOrchestratorsNewRoute = ShellOrchestratorsNewRouteImport.update({
-  id: '/orchestrators/new',
-  path: '/orchestrators/new',
-  getParentRoute: () => ShellRoute,
-} as any)
 const ShellOrchestratorsOrchestratorIdRoute =
   ShellOrchestratorsOrchestratorIdRouteImport.update({
     id: '/orchestrators/$orchestratorId',
@@ -147,7 +141,6 @@ export interface FileRoutesByFullPath {
   '/usage': typeof ShellUsageRoute
   '/bots/$botId': typeof ShellBotsBotIdRoute
   '/orchestrators/$orchestratorId': typeof ShellOrchestratorsOrchestratorIdRoute
-  '/orchestrators/new': typeof ShellOrchestratorsNewRoute
   '/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/sessions/$sessionId': typeof ShellSessionsSessionIdRoute
   '/sessions/': typeof ShellSessionsIndexRoute
@@ -167,7 +160,6 @@ export interface FileRoutesByTo {
   '/': typeof ShellIndexRoute
   '/bots/$botId': typeof ShellBotsBotIdRoute
   '/orchestrators/$orchestratorId': typeof ShellOrchestratorsOrchestratorIdRoute
-  '/orchestrators/new': typeof ShellOrchestratorsNewRoute
   '/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/sessions/$sessionId': typeof ShellSessionsSessionIdRoute
   '/sessions': typeof ShellSessionsIndexRoute
@@ -190,7 +182,6 @@ export interface FileRoutesById {
   '/_shell/': typeof ShellIndexRoute
   '/_shell/bots/$botId': typeof ShellBotsBotIdRoute
   '/_shell/orchestrators/$orchestratorId': typeof ShellOrchestratorsOrchestratorIdRoute
-  '/_shell/orchestrators/new': typeof ShellOrchestratorsNewRoute
   '/_shell/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/_shell/sessions/$sessionId': typeof ShellSessionsSessionIdRoute
   '/_shell/sessions/': typeof ShellSessionsIndexRoute
@@ -213,7 +204,6 @@ export interface FileRouteTypes {
     | '/usage'
     | '/bots/$botId'
     | '/orchestrators/$orchestratorId'
-    | '/orchestrators/new'
     | '/projects/$projectId'
     | '/sessions/$sessionId'
     | '/sessions/'
@@ -233,7 +223,6 @@ export interface FileRouteTypes {
     | '/'
     | '/bots/$botId'
     | '/orchestrators/$orchestratorId'
-    | '/orchestrators/new'
     | '/projects/$projectId'
     | '/sessions/$sessionId'
     | '/sessions'
@@ -255,7 +244,6 @@ export interface FileRouteTypes {
     | '/_shell/'
     | '/_shell/bots/$botId'
     | '/_shell/orchestrators/$orchestratorId'
-    | '/_shell/orchestrators/new'
     | '/_shell/projects/$projectId'
     | '/_shell/sessions/$sessionId'
     | '/_shell/sessions/'
@@ -356,13 +344,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShellProjectsProjectIdRouteImport
       parentRoute: typeof ShellRoute
     }
-    '/_shell/orchestrators/new': {
-      id: '/_shell/orchestrators/new'
-      path: '/orchestrators/new'
-      fullPath: '/orchestrators/new'
-      preLoaderRoute: typeof ShellOrchestratorsNewRouteImport
-      parentRoute: typeof ShellRoute
-    }
     '/_shell/orchestrators/$orchestratorId': {
       id: '/_shell/orchestrators/$orchestratorId'
       path: '/orchestrators/$orchestratorId'
@@ -440,7 +421,6 @@ interface ShellRouteChildren {
   ShellIndexRoute: typeof ShellIndexRoute
   ShellBotsBotIdRoute: typeof ShellBotsBotIdRoute
   ShellOrchestratorsOrchestratorIdRoute: typeof ShellOrchestratorsOrchestratorIdRoute
-  ShellOrchestratorsNewRoute: typeof ShellOrchestratorsNewRoute
   ShellProjectsProjectIdRoute: typeof ShellProjectsProjectIdRoute
   ShellProjectsProjectIdSettingsRoute: typeof ShellProjectsProjectIdSettingsRoute
   ShellHostHostIdProjectProjectIdRoute: typeof ShellHostHostIdProjectProjectIdRoute
@@ -460,7 +440,6 @@ const ShellRouteChildren: ShellRouteChildren = {
   ShellIndexRoute: ShellIndexRoute,
   ShellBotsBotIdRoute: ShellBotsBotIdRoute,
   ShellOrchestratorsOrchestratorIdRoute: ShellOrchestratorsOrchestratorIdRoute,
-  ShellOrchestratorsNewRoute: ShellOrchestratorsNewRoute,
   ShellProjectsProjectIdRoute: ShellProjectsProjectIdRoute,
   ShellProjectsProjectIdSettingsRoute: ShellProjectsProjectIdSettingsRoute,
   ShellHostHostIdProjectProjectIdRoute: ShellHostHostIdProjectProjectIdRoute,

@@ -148,7 +148,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	noHome: React.ReactNode;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
-	/** Set while Back deletes it, so the page does not leave for home on its own. */
+	/** Set while Back or ✕ deletes it, so the page does not leave for home on its own. */
 	leaving: { current: boolean };
 }) {
 	const { t } = useTranslation();
@@ -158,11 +158,11 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	const navigate = useNavigate();
 	const discard = useDiscardNewOrchestrator(workspace.id, target);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	// Back from the onboarding's repos page: the placement step again, with this
-	// name and look, and the just-made orchestrator gone, so picking the other
-	// place leaves no stray one behind.
-	// It is deleted before leaving, so its name is free again on the placement step.
-	const setupBack = async () => {
+	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
+	// Back or ✕ on the onboarding's repos step gives up the just-made orchestrator,
+	// so it leaves no stray one behind. Back reopens the placement step with this
+	// name and look; it is deleted first, so the name is free again there.
+	const leaveSetup = async (back: boolean) => {
 		if (leaving.current) return;
 		leaving.current = true;
 		try {
@@ -173,7 +173,8 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 			return;
 		}
 		forgetBotSetup(view.id);
-		await navigate({ to: "/orchestrators/new", search: { step: "where", name: bot.name, look: bot.color }, replace: true });
+		await navigate({ to: "/", replace: true });
+		if (back) openNewOrchestrator({ step: "where", name: bot.name, look: bot.color });
 	};
 	return (
 		<BotOpsProvider ops={ops}>
@@ -190,7 +191,8 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 				noHome={noHome}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
-				onSetupBack={() => void setupBack()}
+				onSetupBack={() => void leaveSetup(true)}
+				onSetupClose={() => void leaveSetup(false)}
 			/>
 		</BotOpsProvider>
 	);

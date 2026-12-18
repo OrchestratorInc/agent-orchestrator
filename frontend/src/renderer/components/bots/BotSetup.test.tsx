@@ -119,12 +119,13 @@ describe("BotSetup", () => {
 		expect(screen.queryByText(/What role should I take on\?/)).not.toBeInTheDocument();
 	});
 
-	it("asks the same repos question on the onboarding's page, under who asks and where it works, with no greeting", () => {
+	it("asks the same repos question in the onboarding's pop-up, as its last step, with no greeting", () => {
 		render(<Harness initial={{ page: true }} layout="page" />);
+		const dialog = screen.getByRole("dialog", { name: "New orchestrator" });
+		expect(within(dialog).getByText("New orchestrator · Repos")).toBeInTheDocument();
+		expect(within(dialog).getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
 		expect(reposCard()).toBeInTheDocument();
 		expect(screen.queryByText(/Hi, I'm Bot 2/)).not.toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
-		expect(screen.getByText("On this computer")).toBeInTheDocument();
 	});
 
 	it("letters the repos, last used first, with the actions and Continue below them", () => {

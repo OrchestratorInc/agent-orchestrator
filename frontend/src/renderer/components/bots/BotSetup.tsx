@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Cloud, ExternalLink, FolderOpen, GitFork, Laptop, LoaderCircle, Plus, TriangleAlert } from "@/components/app-icons";
+import { Check, ExternalLink, FolderOpen, GitFork, LoaderCircle, TriangleAlert } from "@/components/app-icons";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
@@ -26,6 +26,7 @@ import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
+import { OnboardingDialog } from "../projectbots/OnboardingDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
@@ -222,19 +223,16 @@ function PageChoiceBody({ choice }: { choice: Choice }) {
 
 type SetupAction = { id: string; icon: ReactNode; label: string; disabled: boolean; onClick: () => void };
 
-/** One way to add a repo on the onboarding's page: its icon in a tile, its words, and a plus. */
+/** A way to add a repo as a tile, while the onboarding has nothing to pick yet: its icon over its words. */
 function SetupActionTile({ action }: { action: SetupAction }) {
 	return (
 		<Pressable
 			disabled={action.disabled}
 			onClick={action.onClick}
-			className="flex min-h-14 items-center gap-3 rounded-xl border border-foreground/10 px-3 py-2.5 text-control font-medium text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50"
+			className="flex flex-col items-center gap-2 rounded-lg px-4 pt-5.5 pb-4.5 text-body font-medium text-foreground ring-1 ring-inset ring-border hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50"
 		>
-			<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-icon-sm">
-				{action.icon}
-			</span>
-			<span className="min-w-0 flex-1 truncate">{action.label}</span>
-			<Plus aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+			<span aria-hidden="true" className="text-muted-foreground [&_svg]:size-icon-lg">{action.icon}</span>
+			{action.label}
 		</Pressable>
 	);
 }
@@ -325,7 +323,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 			role="group"
 			aria-label={question}
 			onKeyDown={onKeyDown}
-			className={page ? "w-full rounded-2xl border border-foreground/10 p-2 outline-none" : cn(CARD_CLASS, "pt-3 outline-none")}
+			className={page ? "w-full overflow-hidden rounded-2xl border border-border bg-input/50 outline-none" : cn(CARD_CLASS, "pt-3 outline-none")}
 			// The picked rows' tint and check, in the bot's colour.
 			style={page ? ({ "--setup-pick": botColorVar(color) } as CSSProperties) : undefined}
 			data-setup-question=""
@@ -336,8 +334,8 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 					{hint ? <p className="px-3 pb-2 text-xs text-muted-foreground">{hint}</p> : null}
 				</>
 			)}
-			{picker ? <div className={page ? "pb-1.5" : "px-2.5 pb-1.5"}>{picker}</div> : null}
-			<ul className={cn("flex flex-col", page && "gap-0.5")}>
+			{picker && !page ? <div className="px-2.5 pb-1.5">{picker}</div> : null}
+			<ul className={cn("flex flex-col", page && "gap-0.5 p-1.5")}>
 				{choices.map((choice, index) => {
 					const letter = LETTERS[index] ?? "";
 					if (choice.field && fieldOpen === choice.id) {
@@ -413,7 +411,13 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 				})}
 			</ul>
 			{error ? <p role="alert" className="px-3 pt-1 text-sm text-error">{error}</p> : null}
-			{page ? null : footerStart || footerEnd ? (
+			{page ? (
+				footerStart ? (
+					<div className="grid auto-cols-fr grid-flow-col gap-2 border-t border-border p-2.5" data-setup-footer="">
+						{footerStart}
+					</div>
+				) : null
+			) : footerStart || footerEnd ? (
 				<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5" data-setup-footer="">
 					{footerStart}
 					<span className="flex-1" />
@@ -423,13 +427,16 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 		</div>
 	);
 	if (!page) return card;
+	// Nothing to pick yet (GitHub not connected): the page shows only its ways forward, with no empty card.
+	const empty = choices.length === 0 && !picker && !error;
 	return (
-		<div className="flex w-full flex-col gap-3.5">
-			<div className="flex flex-col gap-1">
+		<div className="flex w-full flex-col gap-2.5">
+			<div className="mb-1.5 flex flex-col items-center gap-1 text-center">
 				<h2 className="text-heading font-semibold text-foreground">{question}</h2>
 				{hint ? <p className="text-sm text-muted-foreground">{hint}</p> : null}
 			</div>
-			{card}
+			{picker}
+			{empty ? null : card}
 			{below}
 		</div>
 	);
@@ -514,6 +521,8 @@ export function BotSetup(props: {
 	layout?: BotSetupLayout;
 	/** The page's back arrow, to the onboarding's placement step. */
 	onBack?: () => void;
+	/** The page's ✕, giving up the orchestrator the onboarding made. */
+	onClose?: () => void;
 }) {
 	const ops = useBotOps();
 	return ops.repoKind === "github" ? <CloudBotSetup {...props} /> : <BotSetupBody {...props} />;
@@ -523,7 +532,7 @@ export function BotSetup(props: {
  * A cloud orchestrator's setup: the same question, its repos the GitHub
  * repositories its organization grants, or folders that join as one.
  */
-function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void; layout?: BotSetupLayout; onBack?: () => void }) {
+function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void; layout?: BotSetupLayout; onBack?: () => void; onClose?: () => void }) {
 	const ops = useBotOps();
 	// The question's own picker takes each repo a folder becomes.
 	const addRepoRef = useRef<(url: string) => void>(() => undefined);
@@ -538,12 +547,13 @@ function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: 
 	return <BotSetupBody {...props} sources={sources} addRepoRef={addRepoRef} />;
 }
 
-function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "chat", onBack }: {
+function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "chat", onBack, onClose }: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
 	layout?: BotSetupLayout;
 	onBack?: () => void;
+	onClose?: () => void;
 	/** A cloud orchestrator's repo sources; absent for a local one. */
 	sources?: CloudRepoSources;
 	addRepoRef?: { current: (url: string) => void };
@@ -779,7 +789,6 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "ch
 			</Button>
 		);
 		if (page) {
-			// Under the page's card: its ways to add a repo as tiles, then Add later beside a wider Continue.
 			const actions: SetupAction[] = sources
 				? [
 						{ id: "folder", icon: <FolderOpen aria-hidden="true" />, label: t("bots.repos.openFolder"), disabled: busy || sources.busy, onClick: sources.openFolder },
@@ -796,13 +805,24 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "ch
 						// A clone lands on this machine, so a self-hosted orchestrator has none.
 						...(host ? [] : [{ id: "clone", icon: <GitFork aria-hidden="true" />, label: t("bots.repos.clone"), disabled: busy, onClick: () => cloning.start() }]),
 					];
+			// The card's footer holds its ways to add a repo; with nothing to pick yet they are tiles instead.
+			footerStart = nothingToPick
+				? undefined
+				: actions.map((action) => (
+						<Button key={action.id} variant="secondary" disabled={action.disabled} onClick={action.onClick}>
+							{action.icon}
+							{action.label}
+						</Button>
+					));
 			below = (
 				<>
-					<div className={cn("grid gap-2", actions.length > 1 && "grid-cols-2")} data-setup-footer="">
-						{actions.map((action) => <SetupActionTile key={action.id} action={action} />)}
-					</div>
-					<div className="mt-1.5 flex gap-2">
-						<Button variant="outline" size="lg" className={nothingToPick ? "flex-1" : "w-1/3"} disabled={busy} onClick={() => void reposLater()}>
+					{nothingToPick ? (
+						<div className="grid auto-cols-fr grid-flow-col gap-2.5" data-setup-footer="">
+							{actions.map((action) => <SetupActionTile key={action.id} action={action} />)}
+						</div>
+					) : null}
+					<div className="mt-1.5 flex gap-2.5">
+						<Button variant="outline" size="lg" className="flex-1" disabled={busy} onClick={() => void reposLater()}>
 							{t("bots.setup.later")}
 						</Button>
 						{continueButton}
@@ -857,28 +877,16 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "ch
 	const sourcesCard = sources && !sources.asking && sources.element ? <div className="mt-2 w-full max-w-[35rem]">{sources.element}</div> : null;
 
 	if (layout === "page") {
-		// The onboarding's own page: who is asking and where it works, over the same
-		// question, with no greeting and no record of the answer.
-		const PlaceIcon = sources ? Cloud : Laptop;
+		// The onboarding's pop-up, over the orchestrator's page: the same question, with no greeting and no record of the answer.
 		return (
-			<div className="flex w-full max-w-xl flex-col gap-3.5" data-bot-setup="" data-setup-layout="page">
-				<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-					{onBack ? (
-						<Button variant="ghost" size="icon-xs" aria-label={t("createProject.backToPlacement")} onClick={onBack}>
-							<ArrowLeft aria-hidden="true" />
-						</Button>
-					) : null}
-					<BotMascot color={bot.color} size="sm" />
-					<span className="truncate">{bot.name}</span>
-					<span aria-hidden="true">·</span>
-					<PlaceIcon aria-hidden="true" className="size-icon-xs shrink-0" />
-					<span className="shrink-0">{sources ? t("createProject.placementCloud") : t("createProject.placementLocal")}</span>
+			<OnboardingDialog step="repos" cloud={Boolean(sources)} onBack={onBack} onClose={onClose ?? (() => void reposLater())}>
+				<div className="flex w-full animate-in fade-in-0 duration-moderate flex-col gap-3.5 motion-reduce:animate-none" data-bot-setup="" data-setup-layout="page">
+					{body}
+					{sourcesCard}
+					{cloning.status}
+					{sources ? null : adding.elements}
 				</div>
-				{body}
-				{sourcesCard}
-				{cloning.status}
-				{sources ? null : adding.elements}
-			</div>
+			</OnboardingDialog>
 		);
 	}
 

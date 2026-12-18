@@ -21,7 +21,7 @@ vi.mock("./CloudRepoSources", async (importOriginal) => ({
 }));
 
 import { TooltipProvider } from "../ui/tooltip";
-import { BotSetup } from "./BotSetup";
+import { BotSetup, type BotSetupLayout } from "./BotSetup";
 
 const bot = { id: "b1", name: "Nova", color: "red", objective: "", repos: [] } as unknown as BotView;
 const repo = (fullName: string) => ({ url: `https://github.com/${fullName}`, fullName, owner: fullName.split("/")[0]!, isPrivate: true });
@@ -39,9 +39,9 @@ const connected = (extra: Record<string, unknown> = {}) => ({
 	...extra,
 });
 
-function Harness() {
+function Harness({ layout }: { layout?: BotSetupLayout }) {
 	const [record, setRecord] = useState<BotSetupRecord>({});
-	return <TooltipProvider><BotSetup bot={bot} record={record} onRecord={setRecord} /></TooltipProvider>;
+	return <TooltipProvider><BotSetup bot={bot} record={record} onRecord={setRecord} layout={layout} /></TooltipProvider>;
 }
 const card = () => screen.getByRole("group", { name: "Which repos should I coordinate?" });
 
@@ -80,6 +80,15 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(within(card()).getByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
 		expect(within(card()).getByRole("button", { name: "Connect GitHub" })).toBeInTheDocument();
 		expect(within(card()).getByRole("button", { name: "Add later" })).toBeInTheDocument();
+	});
+
+	it("draws no empty card on the onboarding's page until GitHub is connected, only the ways forward", () => {
+		sources.current = connected({ granted: [], connected: false });
+		render(<Harness layout="page" />);
+		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
+		expect(screen.queryByRole("group", { name: "Which repos should I coordinate?" })).toBeNull();
+		expect(screen.getByRole("button", { name: /Connect GitHub/ })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeInTheDocument();
 	});
 
 	it("shows a folder being uploaded on a row of its own, and holds Continue until it is in", () => {

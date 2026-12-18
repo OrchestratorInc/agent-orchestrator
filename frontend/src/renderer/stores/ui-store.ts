@@ -42,6 +42,8 @@ export type ChatFollowUpMode = "queue" | "steer";
  * A view of the same conversation; switching it never changes the session.
  */
 export type BotChatStyle = "bubbles" | "full";
+/** Where the New orchestrator pop-up opens: its first step, or where with the name and look a discarded one had. */
+export type NewOrchestratorStart = { step?: "where"; name?: string; look?: string };
 
 /** A bot's chat style: Bubbles unless the full chat was chosen for that bot. */
 export function useBotChatStyle(botId: string): BotChatStyle {
@@ -535,6 +537,10 @@ export type UiState = {
 	moveSessionTarget: WorkspaceSession | null;
 	openMoveSession: (session: WorkspaceSession) => void;
 	closeMoveSession: () => void;
+	/** The New orchestrator pop-up's start (Back from its repos step reopens it on where, with the name and look); null when it is closed. */
+	newOrchestratorStart: NewOrchestratorStart | null;
+	openNewOrchestrator: (start?: NewOrchestratorStart) => void;
+	closeNewOrchestrator: () => void;
 	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
 	leaveShareTarget: LeaveShareTarget | null;
 	openLeaveShare: (target: LeaveShareTarget) => void;
@@ -1197,6 +1203,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set({ moveSessionTarget: session });
 	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
+	newOrchestratorStart: null,
+	openNewOrchestrator: (start = {}) => set({ newOrchestratorStart: start }),
+	closeNewOrchestrator: () => set({ newOrchestratorStart: null }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
 	closeLeaveShare: () => set({ leaveShareTarget: null }),

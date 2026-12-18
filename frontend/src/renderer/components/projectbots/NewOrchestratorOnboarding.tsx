@@ -12,12 +12,12 @@ import { ORCHESTRATORS_FEATURE } from "../../lib/cloud-offering";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { cn } from "../../lib/utils";
-import { useUiStore } from "../../stores/ui-store";
+import { type NewOrchestratorStart, useUiStore } from "../../stores/ui-store";
 import { BotCharacterPicker } from "../bots/BotCharacterPicker";
 import { BotColorPicker } from "../bots/BotColorPicker";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { CloudMark } from "../CloudMark";
-import { PageTopbar } from "../PageTopbar";
+import { OnboardingDialog } from "./OnboardingDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
@@ -45,9 +45,9 @@ export function nextOrchestratorName(taken: readonly string[], label: (n: number
 }
 
 /** The placement tiles' drawings: the laptop and cloud icons' outlines, drawn large (DESIGN.md, Icons). */
-function PlacementArt({ kind }: { kind: Placement }) {
+function PlacementArt({ kind, size = "md" }: { kind: Placement; size?: "md" | "lg" }) {
 	return (
-		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-40" data-placement-art={kind}>
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={size === "lg" ? "size-30" : "size-22"} data-placement-art={kind}>
 			{kind === "local" ? (
 				<>
 					<path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z" />
@@ -78,11 +78,11 @@ function PlacementTile({ icon, label, hint, checked, disabled, onSelect }: {
 			onClick={onSelect}
 			data-placement-tile=""
 			className={cn(
-				"flex flex-col items-center gap-1 rounded-lg px-4 pt-6 pb-4 text-center ring-1 ring-inset",
+				"flex flex-col items-center gap-1 rounded-lg px-4 pt-6.5 pb-4.5 text-center ring-1 ring-inset",
 				checked ? "bg-interactive-hover ring-border-strong" : "ring-border hover:bg-interactive-hover",
 			)}
 		>
-			<span className="mb-3 flex justify-center text-muted-foreground">{icon}</span>
+			<span className="mb-2 flex justify-center text-muted-foreground">{icon}</span>
 			<span className="text-body font-medium text-foreground">{label}</span>
 			<span className="text-label text-muted-foreground">{hint}</span>
 		</Pressable>
@@ -90,36 +90,34 @@ function PlacementTile({ icon, label, hint, checked, disabled, onSelect }: {
 }
 
 /**
- * Orchestrator V2's "+" as one guided page: meet the orchestrator (character,
+ * Orchestrator V2's "+" as one guided pop-up over the open page: meet the orchestrator (character,
  * colour and name), then where its agents work, then Create. It is made at that
  * moment, as the New orchestrator dialog made it, and opens on its repos,
- * asked on a page of their own before its chat (BotChatSurface). Without Cloud
+ * asked in the same pop-up before its chat (BotChatSurface). Without Cloud
  * there is nothing to choose, so the first step creates it. Cloud without
  * orchestrators continues into Add Project's cloud step, as in the dialog.
  */
-/** Where Back on a new orchestrator's repos page returns: its placement step, with its name and look. */
-export type NewOrchestratorReturn = { step?: "where"; name?: string; look?: string };
-
-export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorReturn }) {
+export function NewOrchestratorOnboarding({ back }: { back: NewOrchestratorStart }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const close = useUiStore((state) => state.closeNewOrchestrator);
 	const { cloudEnabled, loading: cloudLoading } = useCloudGate();
 	const requestCreateCloudProject = useUiStore((state) => state.requestCreateCloudProject);
 	const projects = useWorkspaceQuery().data ?? [];
 	const offering = useCloudOffering();
 	const cloudOrgId = offering.org?.id;
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
-	const [step, setStep] = useState<Step>(back?.step ?? "meet");
+	const [step, setStep] = useState<Step>(back.step ?? "meet");
 	// Nothing is picked until a tile is clicked, and the click makes the orchestrator.
 	const [placement, setPlacement] = useState<Placement>();
 	const createLocal = useCreateOrchestratorProject();
 	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
 	const create = placement === "cloud" ? createCloud : createLocal;
-	const backLook = back?.look ? parseBotLook(back.look) : undefined;
+	const backLook = back.look ? parseBotLook(back.look) : undefined;
 
 	const taken = projects.flatMap((project) => [project.name, project.identity?.name ?? ""]).filter(Boolean);
 	const defaultName = nextOrchestratorName(taken, (n) => t("projectBots.create.defaultName", { n }));
-	const [name, setName] = useState<string | undefined>(back?.name);
+	const [name, setName] = useState<string | undefined>(back.name);
 	const [color, setColor] = useState<BotColor>(() => (backLook && isBotColor(backLook.color) ? backLook.color : nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : [])))));
 	const [character, setCharacter] = useState<BotCharacter>(backLook?.character ?? DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
@@ -131,11 +129,16 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 
 	const session = useCloudSession();
 	const [signInStarted, setSignInStarted] = useState(false);
+	// Add Project's cloud step takes over, so this pop-up closes for it.
+	const toAddProjectCloud = () => {
+		close();
+		requestCreateCloudProject();
+	};
 	const pickCloud = () => {
 		if (cloudOrchestrators) void submit("cloud");
 		else if (session.status !== "authenticated") setStep("signIn");
 		// Signed in without orchestrators in Cloud: Add Project's cloud step, as before.
-		else requestCreateCloudProject();
+		else toAddProjectCloud();
 	};
 	// Signed in from the sign-in step: make it in Cloud, or fall back to Add Project's cloud step.
 	useEffect(() => {
@@ -143,7 +146,7 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 		setStep("where");
 		setSignInStarted(false);
 		if (cloudOrchestrators) void submit("cloud");
-		else requestCreateCloudProject();
+		else toAddProjectCloud();
 		// oxlint-disable-next-line react-hooks/exhaustive-deps -- runs once, when signing in lands
 	}, [step, session.status, offering.ready, cloudOrchestrators]);
 
@@ -153,8 +156,9 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 		setPlacement(where);
 		try {
 			const projectId = await (where === "cloud" ? createCloud : createLocal).mutateAsync({ name: value, color: look });
-			// Its repos are asked on a page of their own before its chat.
+			// Its repos are asked in the same pop-up before its chat.
 			writeBotSetup(projectId, { page: true });
+			close();
 			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
 		} catch {
 			// Shown under the step's action, with nothing picked.
@@ -164,21 +168,21 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 	const error = create.error ? <p role="alert" className="text-sm text-error">{apiErrorMessage(create.error, t("projectBots.create.failed"))}</p> : null;
 
 	return (
-		<div className="flex h-full min-h-0 flex-col" data-new-orchestrator-onboarding={step}>
-			<PageTopbar lead={<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{t("projectBots.create.title")}</h1>} />
-			<div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-7">
-				<div key={step} className="flex min-h-full animate-in fade-in-0 duration-moderate flex-col items-center justify-center gap-3.5 motion-reduce:animate-none">
+		<OnboardingDialog step={step === "meet" ? "meet" : "where"} onBack={step === "where" && !busy ? () => setStep("meet") : undefined} onClose={close}>
+				<div key={step} className="flex w-full animate-in fade-in-0 duration-moderate flex-col items-center motion-reduce:animate-none" data-new-orchestrator-onboarding={step}>
 					{step === "meet" ? (
 						<>
 							<p className={cn(REPLY_BUBBLE_CLASS, "text-control")} aria-live="polite">{t("bots.setup.hello", { name: shownName.trim() || "…" })}</p>
-							<div className="w-full max-w-lg">
+							<div className="mt-4.5 w-full">
 								<BotCharacterPicker color={look} value={character} onChange={setCharacter} disabled={busy} />
 							</div>
 							<p className="text-caption tabular-nums text-passive">{t("bots.character.count", { current: BOT_CHARACTERS.indexOf(character) + 1, total: BOT_CHARACTERS.length })}</p>
-							<h2 className="text-heading font-semibold text-foreground">{t("projectBots.create.identityTitle")}</h2>
-							<BotColorPicker value={color} onChange={setColor} disabled={busy} />
+							<h2 className="mt-5.5 text-heading-sm font-semibold text-foreground">{t("projectBots.create.identityTitle")}</h2>
+							<div className="mt-3">
+								<BotColorPicker value={color} onChange={setColor} disabled={busy} />
+							</div>
 							<form
-								className="flex w-full max-w-sm items-center gap-2"
+								className="mt-5.5 flex h-14.5 w-full items-center gap-3 rounded-full border border-border bg-input/50 pr-1.5 pl-5 focus-within:border-border-strong"
 								onSubmit={(event) => {
 									event.preventDefault();
 									if (!shownName.trim() || busy) return;
@@ -193,23 +197,25 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 									autoFocus
 									disabled={busy}
 									onChange={(event) => setName(event.target.value)}
-									className="h-9 flex-1"
+									variant="bare"
+									className="flex-1"
 								/>
-								<Button type="submit" variant="primary" disabled={busy || !shownName.trim()}>
+								<Button type="submit" variant="primary" size="lg" shape="pill" disabled={busy || !shownName.trim()}>
 									{cloudEnabled || cloudLoading ? t("bots.setup.continue") : t("projectBots.create.submit")}
 								</Button>
 							</form>
-							{error}
+							{error ? <div className="mt-3">{error}</div> : null}
 						</>
 					) : step === "signIn" ? (
 						<>
-							<span className="text-muted-foreground">
-								<PlacementArt kind="cloud" />
+							<span className="mt-2.5 text-muted-foreground">
+								<PlacementArt kind="cloud" size="lg" />
 							</span>
-							<p className="max-w-sm text-center text-control text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
-							<div className="flex gap-2">
+							<p className="mt-3.5 max-w-sm text-center text-body text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
+							<div className="mt-6.5 grid w-full grid-cols-3 gap-2.5">
 								<Button
-									variant="quiet"
+									variant="outline"
+									size="lg"
 									onClick={() => {
 										setStep("where");
 										setSignInStarted(false);
@@ -219,6 +225,8 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 								</Button>
 								<Button
 									variant="primary"
+									size="lg"
+									className="col-span-2"
 									loading={signInStarted}
 									loadingLabel={t("cloudSuggest.signingInShort")}
 									disabled={session.status === "loading"}
@@ -231,12 +239,12 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 									{t("shell.signInToAOCloud")}
 								</Button>
 							</div>
-							{signInStarted ? <p className="text-xs text-muted-foreground" aria-live="polite">{t("cloudSuggest.signingIn")}</p> : null}
+							{signInStarted ? <p className="mt-3 text-xs text-muted-foreground" aria-live="polite">{t("cloudSuggest.signingIn")}</p> : null}
 						</>
 					) : (
 						<>
-							<h2 className="text-heading font-semibold text-foreground">{t("projectBots.create.placementQuestion")}</h2>
-							<div role="radiogroup" aria-label={t("projectBots.create.placementQuestion")} className="grid w-full max-w-xl grid-cols-2 gap-3">
+							<h2 className="mt-1 text-center text-heading font-semibold text-foreground">{t("projectBots.create.placementQuestion")}</h2>
+							<div role="radiogroup" aria-label={t("projectBots.create.placementQuestion")} className="mt-5.5 grid w-full grid-cols-2 gap-3">
 								<PlacementTile
 									icon={<PlacementArt kind="local" />}
 									label={t("createProject.placementLocal")}
@@ -255,30 +263,35 @@ export function NewOrchestratorOnboarding({ back }: { back?: NewOrchestratorRetu
 								/>
 							</div>
 							{placement === "cloud" ? (
-								<p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground" data-new-orchestrator-placement="cloud">
+								<p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-muted-foreground" data-new-orchestrator-placement="cloud">
 									<CloudMark />
 									{t("projectBots.create.cloudPlacement", { org: offering.org?.displayName ?? "" })}
 								</p>
 							) : null}
-							{error}
+							{error ? <div className="mt-3">{error}</div> : null}
 						</>
 					)}
 				</div>
-			</div>
-		</div>
+		</OnboardingDialog>
 	);
 }
 
+/** The New orchestrator pop-up, over whatever page is open, while the store asks for it. */
+export function NewOrchestratorDialog() {
+	const start = useUiStore((state) => state.newOrchestratorStart);
+	// Keyed so Back from a repos step opens a fresh one with that orchestrator's name and look.
+	return start ? <NewOrchestratorOnboarding key={JSON.stringify(start)} back={start} /> : null;
+}
+
 /**
- * The sidebar's "+" in V2: the New orchestrator onboarding page instead of Add
- * Project, opened by the button and by ⌘N (the same request Add Project listens
- * for). The page asks the look and name, where its agents work, then its repos.
+ * The sidebar's "+" in V2: the New orchestrator pop-up instead of Add Project,
+ * opened by the button and by ⌘N (the same request Add Project listens for).
  */
 export function useNewOrchestratorEntry(enabled: boolean): { open: () => void } {
-	const navigate = useNavigate();
 	const nonce = useUiStore((state) => state.createProjectNonce);
+	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
 	const seen = useRef(nonce);
-	const open = useCallback(() => void navigate({ to: "/orchestrators/new" }), [navigate]);
+	const open = useCallback(() => openNewOrchestrator(), [openNewOrchestrator]);
 	useEffect(() => {
 		if (nonce === seen.current) return;
 		seen.current = nonce;
