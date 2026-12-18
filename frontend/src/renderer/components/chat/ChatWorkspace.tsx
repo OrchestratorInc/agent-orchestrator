@@ -684,6 +684,10 @@ export interface ChatWorkspaceProps {
 	rememberPermissionsPending?: boolean;
 	rememberPermissionsError?: string;
 	rememberedPermissionMode?: ApprovalMode;
+	/** The mode every project starts in, for an agent that has one. */
+	appPermissionMode?: ApprovalMode;
+	/** Saves the mode every project starts in; `null` clears it. */
+	onRememberForAllProjects?: (mode: ApprovalMode | null) => Promise<unknown> | void;
 	/** Live provider-owned options, such as ACP model, effort, mode, and fast mode. */
 	configOptions?: ChatConfigOption[];
 	onChooseConfigOption?: (
@@ -1063,6 +1067,8 @@ function ChatWorkspaceContent({
 	rememberPermissionsPending,
 	rememberPermissionsError,
 	rememberedPermissionMode,
+	appPermissionMode,
+	onRememberForAllProjects,
 	configOptions,
 	onChooseConfigOption,
 	configOptionPending,
@@ -2157,6 +2163,8 @@ function ChatWorkspaceContent({
 					rememberPermissionsPending={rememberPermissionsPending}
 					rememberPermissionsError={rememberPermissionsError}
 					rememberedPermissionMode={rememberedPermissionMode}
+					appPermissionMode={appPermissionMode}
+					onRememberForAllProjects={onRememberForAllProjects}
 					harness={snapshot.harness}
 					showApprovalMode={showApprovalMode ?? !session?.cloud}
 					approvalModes={approvalModes}
@@ -2204,6 +2212,8 @@ function ChatWorkspaceContent({
 			rememberPermissionsPending,
 			rememberPermissionsError,
 			rememberedPermissionMode,
+			appPermissionMode,
+			onRememberForAllProjects,
 			showApprovalMode,
 			approvalModes,
 			approvalModeLimits,
@@ -2385,16 +2395,6 @@ function ChatWorkspaceContent({
 	const arrivingWithHistory = arrivingInChat && (historyPending || Boolean(session?.lastUserMessageAt));
 	// A chat started from the new chat page holds the start-up shimmer from the
 	// send until the agent picks the brief up, on that page and on the session's.
-	// Arriving from the new chat page, whose header strip is empty, the session's
-	// header slides into that strip. Only on that arrival, not on a later visit.
-	const [headerSlideIn] = useState(() => {
-		const slideKey = uiSessionId ?? snapshot.sessionId;
-		if (!openingStartedAt || Date.now() - Date.parse(openingStartedAt) > 15_000 || headerSlidSessions.has(slideKey)) return false;
-		headerSlidSessions.add(slideKey);
-		// Past the arrival window the start time alone rules out a replay.
-		setTimeout(() => headerSlidSessions.delete(slideKey), 15_000);
-		return true;
-	});
 	const openingStarting = Boolean(openingStartedAt) && startupState !== "failed" && !openingTurnSettled(snapshot, controllerStopped) &&
 		!(turn?.state === "running" && snapshot.controller.state !== "connecting");
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
@@ -2674,7 +2674,6 @@ function ChatWorkspaceContent({
 				orderedAuxiliaryTabs={orderedAuxiliaryTabs}
 				onReorderAuxiliaryTabs={reorderAuxiliaryTabs}
 				inline={isFullscreen || inlineHeader}
-				slideIn={headerSlideIn}
 				fullscreen={isFullscreen}
 			/>}
 			<div className="relative flex min-h-0 flex-1 flex-col">
@@ -3544,7 +3543,6 @@ function ChatHeader({
 	orderedAuxiliaryTabs,
 	onReorderAuxiliaryTabs,
 	inline,
-	slideIn = false,
 	fullscreen,
 	session,
 	onSessionRenamed,
@@ -3575,7 +3573,6 @@ function ChatHeader({
 	onSessionRenamed?: () => void | Promise<void>;
 	/** Fullscreen content cannot see the normal topbar portal outside its subtree. */
 	inline?: boolean;
-	slideIn?: boolean;
 	fullscreen?: boolean;
 }) {
 	const { t } = useTranslation();
@@ -3617,7 +3614,6 @@ function ChatHeader({
 	const header = (
 		<SessionTabsTopbar
 			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} session={session} />}
-			className={slideIn ? "chat-header-slide-in" : undefined}
 			fullscreen={fullscreen}
 			actions={headerActions}
 			clearanceClassName={cn(
@@ -9322,9 +9318,6 @@ function previewText(value: string, limit: number): string {
 		.trim();
 	return plain.length > limit ? `${plain.slice(0, limit - 1).trimEnd()}…` : plain;
 }
-
-/** Sessions whose header already slid in on arrival from the new chat page. */
-const headerSlidSessions = new Set<string>();
 
 /** The first turn has an outcome, so the opening brief no longer reads as pending. */
 function firstTurnSettled(snapshot: ConversationSnapshot): boolean {
