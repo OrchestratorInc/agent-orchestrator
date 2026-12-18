@@ -122,6 +122,9 @@ function isLocalNotificationToastKey(key: string | undefined): key is string {
 	const id = key.slice(notificationToastKey("").length);
 	return !id.startsWith(REMOTE_NOTIFICATION_PREFIX) && !id.startsWith(CLOUD_NOTIFICATION_PREFIX);
 }
+function isCloudNotificationToastKey(key: string | undefined): key is string {
+	return isNotificationToastKey(key) && key.slice(notificationToastKey("").length).startsWith(CLOUD_NOTIFICATION_PREFIX);
+}
 
 /** This device's notification settings (Settings > Notifications), not the Cloud mention switches. */
 function useDeliveryPreferences(): NotificationPreferences {
@@ -481,6 +484,19 @@ export function NotificationRuntime() {
 			}
 		}
 	}, [remoteUnread.hosts, shouldAlert]);
+
+	// Cloud popups belong to the account and organization that raised them.
+	// They have no timer, so signing out or switching account or organization
+	// takes them down, without reading them for the next account.
+	const cloudIdentity = `${cloudUserId ?? ""}:${cloudOrg?.id ?? ""}`;
+	const cloudIdentityRef = useRef(cloudIdentity);
+	useEffect(() => {
+		if (cloudIdentityRef.current === cloudIdentity) return;
+		cloudIdentityRef.current = cloudIdentity;
+		dismissNotificationToasts(useUiStore.getState().globalToasts
+			.map((toast) => toast.dedupeKey)
+			.filter(isCloudNotificationToastKey));
+	}, [cloudIdentity]);
 
 	// A Cloud row that arrives while the list is loaded raises an OS
 	// notification, as a local one does; the list as first loaded (or after
