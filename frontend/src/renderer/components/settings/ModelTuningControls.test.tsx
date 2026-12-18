@@ -114,7 +114,7 @@ describe("ModelTuningControls", () => {
 		const parentSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
 		render(
 			<form onSubmit={parentSubmit}>
-				<ModelTuningControls models={[{ id: "glm-5", label: "GLM 5" }]} model="glm-5" effort="high" catalogSource="configured" onEffortChange={change} onValidityChange={validity} variant="settings" />
+				<ModelTuningControls models={[{ id: "glm-5", label: "GLM 5" }]} model="glm-5" effort="high" catalogSource="configured" agentId="hermes" onEffortChange={change} onValidityChange={validity} variant="settings" />
 			</form>,
 		);
 		expect(validity).toHaveBeenLastCalledWith(true);
@@ -126,8 +126,8 @@ describe("ModelTuningControls", () => {
 		expect(screen.getByRole("menuitemradio", { name: "Medium" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "High" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("menuitem", { name: "Custom effort…" }));
-		expect(screen.getByLabelText("Custom effort…")).toHaveFocus();
-		await userEvent.type(screen.getByLabelText("Custom effort…"), "max");
+		expect(screen.getByPlaceholderText("Custom effort…")).toHaveFocus();
+		await userEvent.type(screen.getByPlaceholderText("Custom effort…"), "max");
 		await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 		expect(change).toHaveBeenLastCalledWith("max");
 		expect(parentSubmit).not.toHaveBeenCalled();
@@ -163,9 +163,14 @@ describe("ModelTuningControls", () => {
 		expect(screen.queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
 	});
 
+	it("does not guess unverified efforts for harnesses without effort support", () => {
+		render(<ModelTuningControls models={models} model="custom" effort="" agentId="gemini" onEffortChange={vi.fn()} variant="composer" />);
+		expect(screen.queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
+	});
+
 	it("falls back to unverified effort choices for an unlisted custom model with lenient validation", async () => {
 		const validity = vi.fn();
-		render(<ModelTuningControls models={models} model="custom" effort="high" onEffortChange={vi.fn()} onValidityChange={validity} variant="composer" />);
+		render(<ModelTuningControls models={models} model="custom" effort="high" agentId="codex" onEffortChange={vi.fn()} onValidityChange={validity} variant="composer" />);
 		expect(validity).toHaveBeenLastCalledWith(true);
 		const trigger = screen.getByRole("button", { name: "Effort" });
 		expect(trigger).not.toHaveTextContent("unverified");

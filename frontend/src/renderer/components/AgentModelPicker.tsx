@@ -106,6 +106,7 @@ export function AgentModelPicker({
 			models={displayModels}
 			catalogLoaded={catalog !== undefined}
 			catalogSource={catalog?.source}
+			catalogCustomEndpoint={catalog?.customEndpoint}
 			allowCustom={catalog?.allowCustom}
 			customModelEntry={customModelEntry}
 			agentLabel={agentLabel}

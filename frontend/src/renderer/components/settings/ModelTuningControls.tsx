@@ -23,6 +23,8 @@ export type ModelTuningControlsProps = {
 	catalogLoaded?: boolean;
 	/** A configured gateway catalog may omit efforts for models it can still run. */
 	catalogSource?: string;
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	catalogCustomEndpoint?: boolean;
 	/** Excludes variant-based harnesses, whose model id already carries the effort. */
 	agentId?: string;
 };
@@ -38,6 +40,7 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 		onValidityChange,
 		catalogLoaded = models !== undefined,
 		catalogSource,
+		catalogCustomEndpoint,
 		agentId,
 	} = props;
 	const previousModel = useRef(model);
@@ -57,7 +60,7 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 		catalogLoaded,
 		Boolean(concreteModel || selected),
 		Boolean(selected),
-		catalogSource === "configured",
+		Boolean(catalogCustomEndpoint || catalogSource === "configured"),
 	);
 	const { choices: effortChoices, unverified: unverifiedEfforts } = resolveEffortChoices(selected?.efforts, offerFallback);
 
@@ -100,6 +103,7 @@ export function ModelTuningControls(props: ModelTuningControlsProps) {
 		defaultEffort={selected?.defaultEffort}
 		availability={effortChoices.length ? "supported" : selected && selected.efforts !== undefined ? "unsupported" : "unknown"}
 		unverified={unverifiedEfforts}
+		agentId={props.agentId}
 		disabled={disabled}
 		onChange={onEffortChange}
 		triggerClassName={variant === "composer" ? "composer-chip composer-toolbar-option" : "justify-end"}

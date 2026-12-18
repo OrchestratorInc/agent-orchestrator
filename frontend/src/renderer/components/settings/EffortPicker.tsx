@@ -11,6 +11,24 @@ import { listsModelVariants } from "../../lib/model-variants";
 export const FALLBACK_EFFORT_LEVELS = ["low", "medium", "high"] as const;
 export const CUSTOM_EFFORT_MAX_LENGTH = 32;
 
+const EFFORT_HARNESSES = new Set([
+	"codex",
+	"claude-code",
+	"command-code",
+	"hermes",
+	"kiro",
+	"pi",
+	"prime-agent",
+	"omp",
+	"open-interpreter",
+]);
+
+const RAW_CUSTOM_EFFORT_HARNESSES = new Set(["command-code", "hermes"]);
+
+export function allowsCustomEffortEntry(agentId: string | undefined): boolean {
+	return Boolean(agentId && RAW_CUSTOM_EFFORT_HARNESSES.has(agentId));
+}
+
 const CUSTOM_EFFORT_ALIASES: Record<string, string> = {
 	"extra high": "xhigh",
 	"extra-high": "xhigh",
@@ -31,9 +49,9 @@ export function allowsUnverifiedEffortFallback(
 	catalogLoaded: boolean,
 	hasModel: boolean,
 	modelListed: boolean,
-	gateway: boolean,
+	endpointCatalog: boolean,
 ): boolean {
-	return catalogLoaded && hasModel && !listsModelVariants(agentId) && (!modelListed || gateway);
+	return catalogLoaded && hasModel && Boolean(agentId && EFFORT_HARNESSES.has(agentId)) && !listsModelVariants(agentId) && (!modelListed || endpointCatalog);
 }
 
 export function resolveEffortChoices(reportedEfforts: readonly string[] | undefined, offerFallback: boolean): {
@@ -60,6 +78,8 @@ export type EffortMenuProps = {
 	availability?: EffortAvailability;
 	/** True when effort levels fell back to a generic ladder because the model reported none. */
 	unverified?: boolean;
+	/** Limits custom effort entry to harnesses that pass raw levels through. */
+	agentId?: string;
 	/** Chat composer menus: 12px rows with muted inactive items, like the model list. */
 	compact?: boolean;
 	/** Called after a custom effort is applied, so the menu can close. */
@@ -108,12 +128,15 @@ export function effortDisplayLabel({ value, choices, followLabel, t, defaultEffo
 	return effortLevelKey(reported) ? formatEffortLabel(reported, t) : followLabel;
 }
 
-export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", unverified = false, compact = false, onApplied }: EffortMenuProps) {
+export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", unverified = false, agentId, compact = false, onApplied }: EffortMenuProps) {
 	const { t } = useTranslation();
 	const closeSubmenu = useCloseOptionSubmenu();
 	const [customEffort, setCustomEffort] = useState("");
+	const [customInputFocused, setCustomInputFocused] = useState(false);
 	const normalizedCustomEffort = normalizeCustomEffort(customEffort);
 	const customInputRef = useRef<HTMLInputElement>(null);
+	const keepInputFocus = customInputFocused ? (event: { preventDefault: () => void }) => event.preventDefault() : undefined;
+	const allowCustomEntry = !availability || availability === "supported" ? unverified && allowsCustomEffortEntry(agentId) : false;
 	const rowSize = compact ? "text-xs" : "text-control";
 	const levels = choices.filter((choice) => choice.value !== defaultValue && choice.value.toLowerCase() !== "default");
 	const following = value === defaultValue || (!value && defaultValue === "default");
@@ -126,22 +149,24 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 	return <>
 		{unverified ? <div className={cn("px-2 py-1 text-caption text-muted-foreground")}>{t("settings.models.unverifiedEfforts")}</div> : null}
 		{unknown ? <OptionMenuItem disabled className={cn(rowSize, "text-muted-foreground")}>
-			{t(availability === "unknown" && !unverified ? "settings.models.currentEffort" : unverified ? "settings.models.currentEffort" : "settings.models.savedEffortUnavailable", { effort: formatEffortLabel(value, t) })}
+			{t(availability === "unknown" || unverified ? "settings.models.currentEffort" : "settings.models.savedEffortUnavailable", { effort: formatEffortLabel(value, t) })}
 		</OptionMenuItem> : null}
 		{!unavailable && levels.map((choice) => {
 			const isDefault = choice === defaultChoice;
 			const active = choice.value === value || (following && isDefault);
 			return <OptionMenuItem key={choice.value} radio active={active}
+				onPointerMove={keepInputFocus}
 				onSelect={() => onChange(isDefault && defaultValue !== null && !keepDefaultPick ? defaultValue : choice.value)} className={cn(rowSize, compact && !active ? "text-muted-foreground" : "text-foreground")}>
 				<span className="flex-1">{choice.label || formatEffortLabel(choice.value, t)}</span>
 				<Check aria-hidden="true" className={`ml-3 size-icon-xs shrink-0 ${active ? "" : "invisible"}`} />
 			</OptionMenuItem>;
 		})}
-		{(unknown || (unverified && value && !following)) && defaultValue !== null ? <OptionMenuItem onSelect={() => onChange(defaultValue)}>{t("settings.models.clearEffort")}</OptionMenuItem> : null}
-		{!unavailable && unverified ? (
+		{(unknown || (unverified && value && !following)) && defaultValue !== null ? <OptionMenuItem onPointerMove={keepInputFocus} onSelect={() => onChange(defaultValue)}>{t("settings.models.clearEffort")}</OptionMenuItem> : null}
+		{allowCustomEntry ? (
 			<>
 				<OptionMenuItem
 					className={cn(rowSize, "text-muted-foreground")}
+					onPointerMove={keepInputFocus}
 					onSelect={(event) => {
 						event.preventDefault();
 						customInputRef.current?.focus();
@@ -164,12 +189,14 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 					<Input
 						ref={customInputRef}
 						value={customEffort}
+						onFocus={() => setCustomInputFocused(true)}
+						onBlur={() => setCustomInputFocused(false)}
 						onChange={(event) => setCustomEffort(event.target.value)}
 						onKeyDown={(event) => {
 							if (event.key !== "Escape") event.stopPropagation();
 						}}
 						placeholder={t("settings.models.customEffortPlaceholder")}
-						aria-label={t("settings.models.customEffortPlaceholder")}
+						aria-label={t("settings.models.effort")}
 						maxLength={CUSTOM_EFFORT_MAX_LENGTH}
 						className="h-7 min-w-0 flex-1 text-xs"
 					/>

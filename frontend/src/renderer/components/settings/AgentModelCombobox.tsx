@@ -97,6 +97,8 @@ export function AgentModelCombobox({
 	catalogLoaded = true,
 	/** A configured gateway catalog may omit efforts for models it can still run. */
 	catalogSource,
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	catalogCustomEndpoint,
 	"aria-label": ariaLabel,
 }: {
 	hostId?: string;
@@ -157,6 +159,8 @@ export function AgentModelCombobox({
 	catalogLoaded?: boolean;
 	/** A configured gateway catalog may omit efforts for models it can still run. */
 	catalogSource?: string;
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	catalogCustomEndpoint?: boolean;
 	"aria-label": string;
 }) {
 	const { t } = useTranslation();
@@ -184,6 +188,7 @@ export function AgentModelCombobox({
 		onValidityChange: tuning?.onValidityChange,
 		catalogLoaded,
 		catalogSource,
+		catalogCustomEndpoint,
 		agentId,
 	});
 	const explicitEffort = tuning?.effort?.toLowerCase() === "default" ? "" : tuning?.effort;

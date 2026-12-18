@@ -266,6 +266,7 @@ export function AgentModelField({
 				effortModels={effortModels}
 				catalogLoaded={catalog !== undefined}
 				catalogSource={catalog?.source}
+				catalogCustomEndpoint={catalog?.customEndpoint}
 				emptyLabel={unsetLabel}
 				allowCustom={catalog?.allowCustom}
 				customModelEntry={customModelEntry}
