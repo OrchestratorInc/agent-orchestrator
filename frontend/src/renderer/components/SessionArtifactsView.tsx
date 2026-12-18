@@ -458,6 +458,16 @@ function ArtifactViewerFrame({
 		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
 		switchedRef.current = true;
 	}, [frame, fullscreen]);
+	useEffect(() => {
+		if (!fullscreen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented || !frame.contains(event.target as Node)) return;
+			event.preventDefault();
+			onExitFullscreen();
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [frame, fullscreen, onExitFullscreen]);
 	useArtifactFrameEscape(fullscreen, () => frame, onExitFullscreen);
 	return (
 		<>
@@ -474,10 +484,13 @@ function ArtifactViewerFrame({
 							frame.focus({ preventScroll: true });
 						}}
 						onEscapeKeyDown={(event) => {
-							if (event.defaultPrevented || (event.target instanceof Element && event.target.closest("[data-artifact-comment-ui]"))) event.preventDefault();
+							event.preventDefault();
 						}}
 						onFocusOutside={(event) => {
 							event.preventDefault();
+							if (!isArtifactModalPortalTarget(event.target)) {
+								frame.focus({ preventScroll: true });
+							}
 						}}
 						onInteractOutside={(event) => {
 							if (isArtifactModalPortalTarget(event.target)) event.preventDefault();
