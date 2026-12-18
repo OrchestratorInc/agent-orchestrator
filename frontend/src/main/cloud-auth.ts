@@ -1177,9 +1177,10 @@ export function installCloudIPC(
     }
     if (!(await signOutCloud(dataDir, account))) return false;
     await onSignedOut().catch(() => undefined);
-    // An account signed in during the cleanup stays signed in, in every renderer too.
+    // An account signed in during the cleanup stays signed in, in every renderer
+    // too. A store that cannot be read or is hidden may hold one, so it counts.
     const replaced = await withAuthMutation(dataDir, () => readAuthStore(dataDir))
-      .then((store) => store.session !== null, () => false);
+      .then((store) => store.session !== null || isSavedSignInHidden(dataDir), () => true);
     if (replaced) return false;
     notifyRenderers(null);
     return true;

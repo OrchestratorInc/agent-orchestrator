@@ -1660,6 +1660,30 @@ describe("cloud:signOut for one account", () => {
     await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: { user: { id: "user_B" } } });
     await rm(dataDir, { recursive: true, force: true });
   });
+
+  it.each([
+    ["cannot be read", () => { mocks.storeReadFailures = ["EACCES"]; }],
+    ["is hidden by a storage outage", () => { mocks.encryptionAvailable = false; }],
+  ])("does not tell the renderers they are signed out when the store %s after the cleanup", async (_case, hide) => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    await writeAuthStore(dataDir, {
+      session: { accessToken: "token_A", refreshToken: "refresh_A", authProvider: "workos", user: { id: "user_A", email: "a@example.com", displayName: "A" }, storedAt: new Date().toISOString() },
+      pkce: null,
+    });
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockClear();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => hide());
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
+
+    try {
+      await expect(handler({}, "user_A")).resolves.toBe(false);
+      expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    } finally {
+      mocks.storeReadFailures = [];
+      mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("cloud:signOut with telemetry", () => {

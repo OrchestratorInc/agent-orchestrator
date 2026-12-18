@@ -246,6 +246,26 @@ describe("ProfilePage", () => {
 		expect(within(dialog).queryByRole("button", { name: "Sign out" })).toBeNull();
 	});
 
+	it("saves a name committed back to the saved one while an earlier rename waits", async () => {
+		renderPage();
+		const input = await screen.findByTestId("profile-picture-input");
+		let finishUpload: (value: CloudCpProfile) => void = () => undefined;
+		mocks.upload.mockReturnValue(new Promise<CloudCpProfile>((resolve) => { finishUpload = resolve; }));
+		await userEvent.upload(input, new File(["png"], "me.png", { type: "image/png" }));
+		mocks.rename.mockImplementation(async (_base: string, displayName: string | null) => ({ ...profile, displayName: displayName ?? "Ada Lovelace", displayNameCustom: displayName !== null }));
+
+		for (const typed of ["Ada", "Ada Lovelace"]) {
+			await userEvent.click(screen.getByRole("button", { name: /Display name/ }));
+			const name = screen.getByRole("textbox", { name: "Display name" });
+			await userEvent.clear(name);
+			await userEvent.type(name, `${typed}{Enter}`);
+		}
+		finishUpload(profile);
+		await waitFor(() => expect(mocks.rename).toHaveBeenCalledTimes(2));
+		expect(mocks.rename).toHaveBeenLastCalledWith("https://cloud.example.test", "Ada Lovelace", { account: "user-1" });
+		await waitFor(() => expect(screen.getByRole("button", { name: /Display name/ })).toHaveTextContent("Ada Lovelace"));
+	});
+
 	it("sends one change at a time, so a picture's older answer never replaces a newer name", async () => {
 		renderPage();
 		const input = await screen.findByTestId("profile-picture-input");

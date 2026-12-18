@@ -123,6 +123,9 @@ function ProfileAccountSection({
 	const plan = paidPlanBadge(billing.data);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const [name, setName] = useState(profile.displayName);
+	// The name last committed, which a rename still waiting in line has not saved yet.
+	const committed = useRef({ name: profile.displayName, custom: profile.displayNameCustom });
+	const renames = useRef(0);
 	const [busy, setBusy] = useState<"upload" | "remove" | "name" | null>(null);
 	const [notice, setNotice] = useState<Notice | null>(null);
 	const upload = profile.avatarUpload;
@@ -131,12 +134,17 @@ function ProfileAccountSection({
 	const run = async (kind: "upload" | "remove" | "name", action: () => Promise<CloudCpProfile>) => {
 		setBusy(kind);
 		setNotice(null);
+		const nameSave = kind === "name" ? ++renames.current : 0;
 		try {
 			const next = await action();
-			// Only a name save settles the name; a picture change leaves a draft alone.
-			if (kind === "name") setName(next.displayName);
+			// Only the latest name save settles the name; a picture change leaves a draft alone.
+			if (nameSave !== 0 && nameSave === renames.current) {
+				committed.current = { name: next.displayName, custom: next.displayNameCustom };
+				setName(next.displayName);
+			}
 			setNotice({ kind: "saved" });
 		} catch (error) {
+			if (nameSave !== 0 && nameSave === renames.current) committed.current = { name: profile.displayName, custom: profile.displayNameCustom };
 			setNotice({ kind: "error", message: profileError(error, t) });
 		} finally {
 			setBusy(null);
@@ -145,15 +153,19 @@ function ProfileAccountSection({
 
 	const commitName = (value: string) => {
 		const trimmed = value.trim();
-		if (trimmed === profile.displayName || (trimmed === "" && !profile.displayNameCustom)) {
-			setName(profile.displayName);
+		const last = committed.current;
+		if (trimmed === last.name || (trimmed === "" && !last.custom)) {
+			setName(last.name);
 			return;
 		}
 		if ([...trimmed].length > 120) {
 			setNotice({ kind: "error", message: t("profile.displayNameInvalid") });
-			setName(profile.displayName);
+			setName(last.name);
 			return;
 		}
+		committed.current = trimmed === ""
+			? { name: profile.providerDisplayName || profile.email, custom: false }
+			: { name: trimmed, custom: true };
 		void run("name", () => rename(trimmed === "" ? null : trimmed));
 	};
 
@@ -221,7 +233,7 @@ function ProfileAccountSection({
 						value={name}
 						onChange={setName}
 						onCommit={commitName}
-						onCancel={() => setName(profile.displayName)}
+						onCancel={() => setName(committed.current.name)}
 						placeholder={profile.providerDisplayName || profile.email}
 					/>
 				</SettingsRow>
