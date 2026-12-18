@@ -101,7 +101,7 @@ func sessionBlockers(self domain.SessionID, prs []domain.PRFacts, declared, bloc
 			blockedBy = add(blockedBy, domain.PRBlockLink{Number: f.FixPR, URL: fixURL(pr), Session: f.FixSession})
 		}
 		for _, ref := range pr.FollowUp.Blocks {
-			blocks = add(blocks, domain.PRBlockLink{Number: ref.Number, URL: ref.URL, Session: ref.Session})
+			blocks = add(blocks, domain.PRBlockLink(ref))
 		}
 	}
 	for _, link := range declared {

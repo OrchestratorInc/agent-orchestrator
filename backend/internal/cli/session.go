@@ -446,7 +446,7 @@ type blockerLink struct {
 func newSessionSetBlockersCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
 	var prs, sessions []string
-	var clear bool
+	var clearAll bool
 	cmd := &cobra.Command{
 		Use:   "set-blockers [id]",
 		Short: "Say which PRs and sessions a session waits on",
@@ -465,10 +465,10 @@ func newSessionSetBlockersCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(prs)+len(sessions) == 0 && !clear {
+			if len(prs)+len(sessions) == 0 && !clearAll {
 				return errors.New("name a blocker with --pr or --session, or pass --clear to clear them")
 			}
-			if clear && len(prs)+len(sessions) > 0 {
+			if clearAll && len(prs)+len(sessions) > 0 {
 				return errors.New("--clear takes no --pr or --session")
 			}
 			if opts.project != "" {
@@ -510,7 +510,7 @@ func newSessionSetBlockersCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringArrayVar(&prs, "pr", nil, "An open PR the session waits on to merge: its URL, or #N in the repository of the session's own PR (repeatable)")
 	cmd.Flags().StringArrayVar(&sessions, "session", nil, "A live session the session waits on, by id (repeatable)")
-	cmd.Flags().BoolVar(&clear, "clear", false, "Clear every blocker")
+	cmd.Flags().BoolVar(&clearAll, "clear", false, "Clear every blocker")
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
