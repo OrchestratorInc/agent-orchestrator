@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,29 +10,50 @@ import { ProfilePage } from "./ProfilePage";
 const mocks = vi.hoisted(() => ({
 	client: {
 		getProfile: vi.fn(),
-		updateProfile: vi.fn(),
-		deleteProfileAvatar: vi.fn(),
 		getAccountDeletion: vi.fn(),
-		deleteAccount: vi.fn(),
 	},
+	userId: "user-1",
+	listeners: new Set<() => void>(),
 	upload: vi.fn(),
+	rename: vi.fn(),
+	remove: vi.fn(),
+	deleteAccount: vi.fn(),
 	signOut: vi.fn(),
 	navigate: vi.fn(),
 	billing: { offering: { selfServeBilling: true }, data: { plan: "pro" } as unknown },
 }));
 
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
+function useUserId(): string {
+	return useSyncExternalStore((listener) => {
+		mocks.listeners.add(listener);
+		return () => mocks.listeners.delete(listener);
+	}, () => mocks.userId);
+}
+
+function signInAs(userId: string) {
+	act(() => {
+		mocks.userId = userId;
+		for (const listener of mocks.listeners) listener();
+	});
+}
+
 vi.mock("../../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cloud.example.test", userId: "user-1" }),
+	useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cloud.example.test", userId: useUserId() }),
 }));
 vi.mock("../../lib/cloud-session", () => ({
-	useCloudSession: () => ({ configured: true, status: "authenticated", session: { user: { id: "user-1", email: "ada@example.com" } }, signIn: vi.fn(), signOut: mocks.signOut }),
+	useCloudSession: () => ({ configured: true, status: "authenticated", session: { user: { id: useUserId(), email: "ada@example.com" } }, signIn: vi.fn(), signOutAccount: mocks.signOut }),
 }));
 vi.mock("../../hooks/useCloudBilling", () => ({
 	useCloudBilling: () => mocks.billing,
 	paidPlanBadge: (summary: { plan?: string } | undefined) => (summary?.plan === "pro" ? "Pro" : null),
 }));
-vi.mock("../../lib/cloud-profile", () => ({ uploadProfileAvatar: mocks.upload }));
+vi.mock("../../lib/cloud-profile", () => ({
+	uploadProfileAvatar: mocks.upload,
+	updateProfileName: mocks.rename,
+	removeProfileAvatar: mocks.remove,
+	deleteCloudAccount: mocks.deleteAccount,
+}));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("../PageTopbar", () => ({
 	PageTopbar: ({ lead }: { lead: React.ReactNode }) => <header>{lead}</header>,
@@ -66,6 +88,7 @@ function renderPage() {
 			<ProfilePage />
 		</QueryClientProvider>,
 	);
+	return { queryClient };
 }
 
 describe("ProfilePage", () => {
@@ -74,8 +97,9 @@ describe("ProfilePage", () => {
 		for (const mock of Object.values(mocks.client)) mock.mockReset();
 		mocks.client.getProfile.mockResolvedValue(profile);
 		mocks.client.getAccountDeletion.mockResolvedValue(preview);
-		mocks.upload.mockReset();
-		mocks.signOut.mockReset().mockResolvedValue(undefined);
+		mocks.userId = "user-1";
+		for (const mock of [mocks.upload, mocks.rename, mocks.remove, mocks.deleteAccount]) mock.mockReset();
+		mocks.signOut.mockReset().mockResolvedValue(true);
 		mocks.navigate.mockReset();
 	});
 
@@ -85,12 +109,12 @@ describe("ProfilePage", () => {
 		expect(screen.getByText("Pro")).toBeVisible();
 		expect(screen.getByText("Data retention")).toBeVisible();
 
-		mocks.client.updateProfile.mockResolvedValue({ ...profile, displayName: "Ada", displayNameCustom: true });
+		mocks.rename.mockResolvedValue({ ...profile, displayName: "Ada", displayNameCustom: true });
 		await userEvent.click(screen.getByRole("button", { name: /Display name/ }));
 		const input = screen.getByRole("textbox", { name: "Display name" });
 		await userEvent.clear(input);
 		await userEvent.type(input, "  Ada {Enter}");
-		await waitFor(() => expect(mocks.client.updateProfile).toHaveBeenCalledWith({ displayName: "Ada" }));
+		await waitFor(() => expect(mocks.rename).toHaveBeenCalledWith("https://cloud.example.test", "Ada", { account: "user-1" }));
 		expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
 		expect(screen.getByText(/Leave it empty to use your sign-in name, Ada Lovelace/)).toBeVisible();
 	});
@@ -110,9 +134,9 @@ describe("ProfilePage", () => {
 		await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith("https://cloud.example.test", picture, { account: "user-1" }));
 		expect(await screen.findByRole("button", { name: "Replace" })).toBeVisible();
 
-		mocks.client.deleteProfileAvatar.mockResolvedValue(profile);
+		mocks.remove.mockResolvedValue(profile);
 		await userEvent.click(screen.getByRole("button", { name: "Remove" }));
-		await waitFor(() => expect(mocks.client.deleteProfileAvatar).toHaveBeenCalled());
+		await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith("https://cloud.example.test", { account: "user-1" }));
 		expect(await screen.findByRole("button", { name: "Upload" })).toBeVisible();
 	});
 
@@ -135,10 +159,10 @@ describe("ProfilePage", () => {
 		await userEvent.type(within(dialog).getByLabelText("Type ada@example.com to confirm"), "ADA@example.com");
 		expect(confirm).toBeEnabled();
 
-		mocks.client.deleteAccount.mockResolvedValue({ status: "deleted", deletedAt: "2026-12-18T10:00:00Z" });
+		mocks.deleteAccount.mockResolvedValue({ status: "deleted", deletedAt: "2026-12-18T10:00:00Z" });
 		await userEvent.click(confirm);
-		await waitFor(() => expect(mocks.signOut).toHaveBeenCalled());
-		expect(mocks.client.deleteAccount).toHaveBeenCalledWith({ confirmation: "ADA@example.com" });
+		await waitFor(() => expect(mocks.signOut).toHaveBeenCalledWith("user-1"));
+		expect(mocks.deleteAccount).toHaveBeenCalledWith("https://cloud.example.test", "ADA@example.com", { account: "user-1" });
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" });
 	});
 
@@ -160,7 +184,7 @@ describe("ProfilePage", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
 		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
-		mocks.client.deleteAccount.mockRejectedValue(new CloudCpError("x", { status: 503, code: "account_deletion_incomplete" }));
+		mocks.deleteAccount.mockRejectedValue(new CloudCpError("x", { status: 503, code: "account_deletion_incomplete" }));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("nothing was deleted");
 		expect(mocks.signOut).not.toHaveBeenCalled();
@@ -179,7 +203,7 @@ describe("ProfilePage", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
 		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
-		mocks.client.deleteAccount.mockResolvedValue({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" });
+		mocks.deleteAccount.mockResolvedValue({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" });
 		mocks.signOut.mockRejectedValueOnce(new Error("The saved sign-in could not be removed."));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("The saved sign-in could not be removed.");
@@ -188,6 +212,43 @@ describe("ProfilePage", () => {
 		await userEvent.click(within(dialog).getByRole("button", { name: "Sign out" }));
 		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" }));
 		expect(mocks.signOut).toHaveBeenCalledTimes(2);
-		expect(mocks.client.deleteAccount).toHaveBeenCalledTimes(1);
+		expect(mocks.deleteAccount).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows another account signed in meanwhile its own deletion, not the deleted one's", async () => {
+		const { queryClient } = renderPage();
+		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
+		mocks.deleteAccount.mockResolvedValue({ status: "deleted", deletedAt: "2026-12-18T10:00:00Z" });
+		mocks.signOut.mockRejectedValueOnce(new Error("The saved sign-in could not be removed."));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
+		expect(await within(dialog).findByRole("button", { name: "Sign out" })).toBeVisible();
+
+		queryClient.setQueryData(["cloud-profile", "https://cloud.example.test", "user-2"], { ...profile, id: "user-2" });
+		signInAs("user-2");
+		expect(await within(dialog).findByLabelText("Type ada@example.com to confirm")).toBeVisible();
+		expect(within(dialog).queryByRole("button", { name: "Sign out" })).toBeNull();
+	});
+
+	it("sends one change at a time, so a picture's older answer never replaces a newer name", async () => {
+		renderPage();
+		const input = await screen.findByTestId("profile-picture-input");
+		let finishUpload: (value: CloudCpProfile) => void = () => undefined;
+		mocks.upload.mockReturnValue(new Promise<CloudCpProfile>((resolve) => { finishUpload = resolve; }));
+		await userEvent.upload(input, new File(["png"], "me.png", { type: "image/png" }));
+		await waitFor(() => expect(mocks.upload).toHaveBeenCalled());
+
+		mocks.rename.mockResolvedValue({ ...profile, displayName: "Ada", displayNameCustom: true, avatarSource: "uploaded", avatarUrl: "https://cloud.example.test/a" });
+		await userEvent.click(screen.getByRole("button", { name: /Display name/ }));
+		const name = screen.getByRole("textbox", { name: "Display name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Ada{Enter}");
+		expect(mocks.rename).not.toHaveBeenCalled();
+
+		finishUpload({ ...profile, avatarSource: "uploaded", avatarUrl: "https://cloud.example.test/a" });
+		await waitFor(() => expect(mocks.rename).toHaveBeenCalled());
+		expect(await screen.findByText(/Leave it empty to use your sign-in name, Ada Lovelace/)).toBeVisible();
+		expect(screen.getByRole("button", { name: /Display name/ })).toHaveTextContent("Ada");
 	});
 });

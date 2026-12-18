@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { CloudCpError, type CloudCpAccountDeletionOrganization, type CloudCpAccountDeletionPreview } from "../../lib/cloud-cp";
+import { deleteCloudAccount } from "../../lib/cloud-profile";
 import { useCloudSession } from "../../lib/cloud-session";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Input } from "../ui/input";
@@ -23,6 +24,8 @@ function deletionError(error: unknown, t: TFunction): string {
 			return error.message || t("profile.delete.failed");
 		case "rate_limited":
 			return t("profile.delete.rateLimited");
+		case "account_changed":
+			return error.message;
 	}
 	if (error.status === 404 || error.status === 405 || error.status === 501) return t("profile.delete.unavailable");
 	return t("profile.delete.failed");
@@ -63,15 +66,15 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { client, ready, baseUrl, userId } = useCloudCp();
-	const { signOut, session } = useCloudSession();
-	const signedIn = useRef(session?.user.id);
-	signedIn.current = session?.user.id;
+	const { signOutAccount } = useCloudSession();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [typed, setTyped] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	// The account deleted here, until this app is signed out of it.
-	const [deleted, setDeleted] = useState<string | null>(null);
+	// The account deleted here, until this app is signed out of it; another
+	// account signed in meanwhile does not see it.
+	const [deletedAccount, setDeletedAccount] = useState<string | null>(null);
+	const deleted = deletedAccount !== null && deletedAccount === userId ? deletedAccount : null;
 
 	const preview = useQuery({
 		queryKey: ["cloud-account-deletion", baseUrl, userId],
@@ -96,15 +99,11 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 		void navigate({ to: "/" });
 	};
 
-	// Signs this app out of the deleted account, unless another account
-	// signed in since; a failure says so and Sign out tries again.
+	// Signs this app out of the deleted account; main keeps an account signed
+	// in since. A failure says so and Sign out tries again.
 	const signOutDeleted = async (account: string) => {
-		if (signedIn.current !== account) {
-			leave();
-			return;
-		}
 		try {
-			await signOut();
+			await signOutAccount(account);
 			leave();
 		} catch (failure) {
 			setError(t("profile.delete.signOutFailed", { message: failure instanceof Error ? failure.message : String(failure) }));
@@ -120,13 +119,14 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 				return;
 			}
 			if (!data || !matches || blocked) return;
+			const account = userId;
 			try {
-				await client.deleteAccount({ confirmation: typed.trim() });
+				await deleteCloudAccount(baseUrl, typed.trim(), { account });
 			} catch (failure) {
 				if (!(failure instanceof CloudCpError && failure.code === "account_deleted")) throw failure;
 			}
-			setDeleted(userId);
-			await signOutDeleted(userId);
+			setDeletedAccount(account);
+			await signOutDeleted(account);
 		} catch (failure) {
 			if (failure instanceof CloudCpError && failure.code === "account_deletion_blocked") void preview.refetch();
 			setError(deletionError(failure, t));

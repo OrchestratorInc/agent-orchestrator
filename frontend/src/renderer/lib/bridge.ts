@@ -559,7 +559,7 @@ export const aoBridge: AoBridge =
 		cloud: {
 			getSession: async () => null,
 			signIn: async () => undefined,
-			signOut: async () => undefined,
+			signOut: async () => true,
 			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => {

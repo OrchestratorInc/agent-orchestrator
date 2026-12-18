@@ -6,9 +6,9 @@
  */
 
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { CloudCpError, type CloudCpProfile } from "../lib/cloud-cp";
-import { uploadProfileAvatar } from "../lib/cloud-profile";
+import { removeProfileAvatar, updateProfileName, uploadProfileAvatar } from "../lib/cloud-profile";
 import { useCloudCp } from "./useCloudCp";
 
 export function cloudProfileQueryKey(baseUrl: string, userId: string) {
@@ -58,15 +58,27 @@ export function useCloudProfile(enabled = true): CloudProfile {
 		return profile;
 	}, [baseUrl, queryClient]);
 
+	// One change at a time, so an older answer never replaces a newer one.
+	const queue = useRef<Promise<unknown>>(Promise.resolve());
+	const change = useCallback((send: () => Promise<CloudCpProfile>) => {
+		const run = queue.current.catch(() => undefined).then(send).then(store);
+		queue.current = run;
+		return run;
+	}, [store]);
+
+	// Each is sent only while the account it was made for is signed in.
 	const rename = useCallback(
-		async (displayName: string | null) => store(await client.updateProfile({ displayName })),
-		[client, store],
+		(displayName: string | null) => change(() => updateProfileName(baseUrl, displayName, { account: userId })),
+		[baseUrl, change, userId],
 	);
 	const uploadAvatar = useCallback(
-		async (file: Blob) => store(await uploadProfileAvatar(baseUrl, file, { account: userId })),
-		[baseUrl, store, userId],
+		(file: Blob) => change(() => uploadProfileAvatar(baseUrl, file, { account: userId })),
+		[baseUrl, change, userId],
 	);
-	const removeAvatar = useCallback(async () => store(await client.deleteProfileAvatar()), [client, store]);
+	const removeAvatar = useCallback(
+		() => change(() => removeProfileAvatar(baseUrl, { account: userId })),
+		[baseUrl, change, userId],
+	);
 
 	const { refetch: refetchQuery } = query;
 	const refetch = useCallback(() => { void refetchQuery(); }, [refetchQuery]);

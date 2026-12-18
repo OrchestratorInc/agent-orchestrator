@@ -64,7 +64,8 @@ function ProfileBody() {
 	}
 	let account;
 	if (profile.data) {
-		account = <ProfileAccountSection profile={profile.data} rename={profile.rename} uploadAvatar={profile.uploadAvatar} removeAvatar={profile.removeAvatar} />;
+		// Keyed by account: a draft name never carries over to another account.
+		account = <ProfileAccountSection key={profile.data.id} profile={profile.data} rename={profile.rename} uploadAvatar={profile.uploadAvatar} removeAvatar={profile.removeAvatar} />;
 	} else {
 		let row;
 		if (profile.data === null) row = <SettingsRow label={t("profile.unavailableTitle")} description={t("profile.unavailableDescription")} />;

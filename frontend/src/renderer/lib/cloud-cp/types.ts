@@ -2251,12 +2251,6 @@ export interface CloudCpProfile {
 	};
 }
 
-/** PATCH /me/profile. */
-export interface CloudCpUpdateProfileRequest {
-	/** 1 to 120 characters; null follows the sign-in provider's name again. */
-	displayName: string | null;
-}
-
 /** An organization deleting the account deletes, leaves or is blocked by. */
 export interface CloudCpAccountDeletionOrganization {
 	id: string;

@@ -231,6 +231,17 @@ describe("native WorkOS authentication", () => {
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
   });
 
+  it("signs out only the named account, keeping one signed in since", async () => {
+    await beginCloudSignIn(dataDir);
+    const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
+    if (!account) throw new Error("expected a signed-in account");
+
+    await expect(signOutCloud(dataDir, "user_other")).resolves.toBe(false);
+    await expect(getCloudSession(dataDir)).resolves.toMatchObject({ user: { id: account.user.id } });
+    await expect(signOutCloud(dataDir, account.user.id)).resolves.toBe(true);
+    await expect(getCloudSession(dataDir)).resolves.toBeNull();
+  });
+
   it("keeps a newer pending login when an already completed callback repeats", async () => {
     await beginCloudSignIn(dataDir);
     const callback = "ao-app://callback?code=code_123&state=state_123";

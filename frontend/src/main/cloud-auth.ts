@@ -945,9 +945,23 @@ function startLoopbackCallbackServer(dataDir: string): void {
   timer.unref?.();
 }
 
-export async function signOutCloud(dataDir: string): Promise<void> {
-  invalidateAuthOperations(dataDir);
-  await withAuthMutation(dataDir, () => removeAuthStore(dataDir));
+/**
+ * Removes the sign-in. With `account`, only that account's: one signed in
+ * since is kept, checked where the store is removed, and this answers false.
+ */
+export async function signOutCloud(dataDir: string, account?: string): Promise<boolean> {
+  if (account === undefined) {
+    invalidateAuthOperations(dataDir);
+    await withAuthMutation(dataDir, () => removeAuthStore(dataDir));
+    return true;
+  }
+  return withAuthMutation(dataDir, async () => {
+    const signedIn = await readAuthStore(dataDir).then((store) => store.session?.user.id, () => undefined);
+    if (signedIn !== undefined && signedIn !== account) return false;
+    invalidateAuthOperations(dataDir);
+    await removeAuthStore(dataDir);
+    return true;
+  });
 }
 
 export function signInFailureReason(error: unknown): CloudSignInFailureReason {
@@ -1142,21 +1156,24 @@ export function installCloudIPC(
       await showCloudSignInFailure(error);
     }
   });
-  ipcMain.handle("cloud:signOut", async () => {
+  ipcMain.handle("cloud:signOut", async (_event, expected: unknown) => {
     const dataDir = getDataDir();
+    // Only `expected`'s sign-in, when the renderer names the account.
+    const account = typeof expected === "string" && expected !== "" ? expected : undefined;
     // A local (opaque-token) session is revoked server-side first, best-effort;
     // WorkOS sessions skip this. Store removal is uniform via signOutCloud.
     try {
       const store = await readAuthStore(dataDir);
-      if (isLocalSession(store.session)) {
+      if (isLocalSession(store.session) && (account === undefined || store.session.user.id === account)) {
         await revokeLocalSession(store.session);
       }
     } catch {
       // Sign-out must never fail on a revoke round-trip; clear the store anyway.
     }
-    await signOutCloud(dataDir);
+    if (!(await signOutCloud(dataDir, account))) return false;
     await onSignedOut().catch(() => undefined);
     notifyRenderers(null);
+    return true;
   });
   ipcMain.handle("cloud:providerAuthAvailable", (_event, provider: unknown) =>
     typeof provider === "string" && providerAuthAvailable(provider),

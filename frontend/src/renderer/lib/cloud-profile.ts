@@ -1,38 +1,94 @@
-// A profile picture's upload is bytes, so it goes through the main process's
-// binary channel, which attaches the AO Cloud token like every other
-// control-plane call.
+// Changes to the person's own account go through the main process's binary
+// channel, which can pin a request to an account: main sends it only while
+// that account is still the one signed in, else answers 409 account_changed.
 
 import { binaryRequest } from "./cloud-attachments";
-import { CloudCpError, type CloudCpProfile } from "./cloud-cp";
+import { CloudCpError, type CloudCpAccountDeletion, type CloudCpProfile } from "./cloud-cp";
 
-function errorFrom(body: Uint8Array, status: number): CloudCpError {
+function errorFrom(body: Uint8Array, status: number, fallback: string): CloudCpError {
 	let envelope: { code?: unknown; message?: unknown; details?: unknown } = {};
 	try {
 		envelope = JSON.parse(new TextDecoder().decode(body)) as typeof envelope;
 	} catch {
 		// Not an error envelope; the status says enough.
 	}
-	return new CloudCpError(typeof envelope.message === "string" && envelope.message !== "" ? envelope.message : `The picture upload failed (${status}).`, {
+	return new CloudCpError(typeof envelope.message === "string" && envelope.message !== "" ? envelope.message : `${fallback} (${status}).`, {
 		status,
 		code: typeof envelope.code === "string" ? envelope.code : undefined,
 		details: typeof envelope.details === "object" && envelope.details !== null ? envelope.details as Record<string, unknown> : undefined,
 	});
 }
 
-/**
- * Upload `file` as `account`'s picture (PUT /me/profile/avatar). Main sends it
- * only while `account` is still the one signed in, else answers 409.
- */
-export async function uploadProfileAvatar(baseUrl: string, file: Blob, options: { account: string; signal?: AbortSignal }): Promise<CloudCpProfile> {
-	const bytes = new Uint8Array(await file.arrayBuffer());
+interface AccountRequest {
+	method: string;
+	path: string;
+	account: string;
+	contentType?: string;
+	body?: Uint8Array;
+	signal?: AbortSignal;
+	fallback: string;
+}
+
+async function accountRequest<T>(baseUrl: string, request: AccountRequest): Promise<T> {
 	const response = await binaryRequest({
 		baseUrl,
-		path: "/api/cloud/v1/me/profile/avatar",
+		path: `/api/cloud/v1${request.path}`,
+		method: request.method,
+		headers: request.contentType ? { "Content-Type": request.contentType } : undefined,
+		body: request.body,
+		account: request.account,
+	}, { signal: request.signal });
+	if (response.status < 200 || response.status >= 300) throw errorFrom(response.body, response.status, request.fallback);
+	return JSON.parse(new TextDecoder().decode(response.body)) as T;
+}
+
+function json(value: unknown): Uint8Array {
+	return new TextEncoder().encode(JSON.stringify(value));
+}
+
+/** Upload `file` as `account`'s picture (PUT /me/profile/avatar). */
+export async function uploadProfileAvatar(baseUrl: string, file: Blob, options: { account: string; signal?: AbortSignal }): Promise<CloudCpProfile> {
+	return accountRequest(baseUrl, {
 		method: "PUT",
-		headers: { "Content-Type": file.type || "application/octet-stream" },
-		body: bytes,
+		path: "/me/profile/avatar",
 		account: options.account,
-	}, { signal: options.signal });
-	if (response.status !== 200) throw errorFrom(response.body, response.status);
-	return JSON.parse(new TextDecoder().decode(response.body)) as CloudCpProfile;
+		contentType: file.type || "application/octet-stream",
+		body: new Uint8Array(await file.arrayBuffer()),
+		signal: options.signal,
+		fallback: "The picture upload failed",
+	});
+}
+
+/** Save `account`'s name (PATCH /me/profile); null follows the sign-in provider's name. */
+export function updateProfileName(baseUrl: string, displayName: string | null, options: { account: string }): Promise<CloudCpProfile> {
+	return accountRequest(baseUrl, {
+		method: "PATCH",
+		path: "/me/profile",
+		account: options.account,
+		contentType: "application/json",
+		body: json({ displayName }),
+		fallback: "The name was not saved",
+	});
+}
+
+/** Remove `account`'s picture (DELETE /me/profile/avatar). */
+export function removeProfileAvatar(baseUrl: string, options: { account: string }): Promise<CloudCpProfile> {
+	return accountRequest(baseUrl, {
+		method: "DELETE",
+		path: "/me/profile/avatar",
+		account: options.account,
+		fallback: "The picture was not removed",
+	});
+}
+
+/** Delete `account` for good (POST /me/deletion). */
+export function deleteCloudAccount(baseUrl: string, confirmation: string, options: { account: string }): Promise<CloudCpAccountDeletion> {
+	return accountRequest(baseUrl, {
+		method: "POST",
+		path: "/me/deletion",
+		account: options.account,
+		contentType: "application/json",
+		body: json({ confirmation }),
+		fallback: "The account was not deleted",
+	});
 }
