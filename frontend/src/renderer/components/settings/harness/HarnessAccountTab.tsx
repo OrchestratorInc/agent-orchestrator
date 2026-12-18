@@ -21,7 +21,7 @@ import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, HarnessTimestam
 
 /** Install, update and login each own one row. While a job or login runs,
 	* the row that started it shows progress instead. */
-export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, signedIn, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onCloudUpdate, onCloudReset, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onTerminalState, onViewSessions }: {
+export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, signedIn, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onCloudUpdate, onCloudReset, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onClearOverrideAndRecheck, onRecheckAuth, onTerminalState, onViewSessions }: {
 	details: HarnessDetails;
 	hostId?: string;
 	/** AO Cloud's side of this harness, when AO Cloud runs it: a second line of the installation row. */
@@ -53,6 +53,8 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 	onVerify: () => void;
 	onCloseAuth: () => void;
 	onRetryAuth: () => void;
+	onClearOverrideAndRecheck?: () => Promise<void>;
+	onRecheckAuth?: () => Promise<void>;
 	onTerminalState: (state: TerminalSessionState) => void;
 	/** Lists sessions an update waits for. */
 	onViewSessions?: (inUse: HarnessInUse) => void;
@@ -139,6 +141,8 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 		hostId={hostId}
 		onClose={onCloseAuth}
 		onRetry={onRetryAuth}
+		onClearOverrideAndRecheck={onClearOverrideAndRecheck}
+		onRecheckAuth={onRecheckAuth}
 		onTerminalState={onTerminalState}
 	/> : null;
 	return <div ref={rootRef} className="flex flex-col gap-6">

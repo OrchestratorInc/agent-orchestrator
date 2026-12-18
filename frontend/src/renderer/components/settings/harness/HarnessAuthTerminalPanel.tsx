@@ -23,6 +23,7 @@ export type AuthTerminalWorkflow = {
 	terminalInput?: string;
 	phase: "running" | "verifying" | "unauthorized" | "unverified" | "closing" | "cleanup_failed" | "timed_out";
 	reason?: string;
+	overrideKey?: { name: string; clearable: boolean };
 	startedAt: number;
 };
 
@@ -34,11 +35,13 @@ export async function closeAuthTerminal(handleId: string, hostId?: string): Prom
 	}
 }
 
-export function HarnessAuthTerminalPanel({ workflow, hostId, onClose, onRetry, onTerminalState }: {
+export function HarnessAuthTerminalPanel({ workflow, hostId, onClose, onRetry, onClearOverrideAndRecheck, onRecheckAuth, onTerminalState }: {
 	workflow: AuthTerminalWorkflow;
 	hostId?: string;
 	onClose: () => void;
 	onRetry: () => void;
+	onClearOverrideAndRecheck?: () => Promise<void>;
+	onRecheckAuth?: () => Promise<void>;
 	onTerminalState: (state: TerminalSessionState) => void;
 }) {
 	const { t } = useTranslation();
@@ -59,6 +62,7 @@ export function HarnessAuthTerminalPanel({ workflow, hostId, onClose, onRetry, o
 	const [inputRequest, setInputRequest] = useState<{ id: number; data: string }>();
 	const [commandPending, setCommandPending] = useState(false);
 	const [commandSent, setCommandSent] = useState(false);
+	const [rechecking, setRechecking] = useState(false);
 	const handlerRef = useRef(onTerminalState);
 	handlerRef.current = onTerminalState;
 	const handleTerminalState = useCallback((state: TerminalSessionState) => {
@@ -90,6 +94,15 @@ export function HarnessAuthTerminalPanel({ workflow, hostId, onClose, onRetry, o
 		setCommandPending(false);
 		if (accepted) setCommandSent(true);
 	}, []);
+	const runRecheck = async (action?: () => Promise<void>) => {
+		if (!action || rechecking) return;
+		setRechecking(true);
+		try {
+			await action();
+		} finally {
+			setRechecking(false);
+		}
+	};
 	return (
 		<div ref={panelRef} className="mt-1 scroll-my-3 overflow-hidden rounded-md border border-(--color-border-settings-input) bg-terminal" data-testid="harness-auth-terminal">
 			<div className="flex min-h-10 items-center justify-between gap-3 border-b border-(--color-border-settings-input) bg-surface/90 px-3 py-2">
@@ -101,7 +114,7 @@ export function HarnessAuthTerminalPanel({ workflow, hostId, onClose, onRetry, o
 			</div>
 			{/* Full-screen setup TUIs need enough rows for their provider pickers. */}
 			<div className="h-[min(600px,75vh)] min-h-0" data-settings-inline-edit=""><TerminalPane createMux={hostId || workflow.action === "logout" ? createMux : undefined} daemonReady={hostId ? true : shell ? shell.daemonStatus.state === "ready" : true} focusRequested={workflow.phase === "running" && terminalState === "attached"} fontSize={12} inputRequest={inputRequest} onInputRequestResult={handleInputRequestResult} onLinkOpen={openLoginLink} suppressLoginDim={workflow.agentId === "cline" && workflow.action === "login"} onTerminalStateChange={handleTerminalState} terminalTarget={{ kind: "shell", handleId: workflow.terminal.handleId, generation: workflow.terminal.createdAt, title: workflow.terminal.title }} theme={theme} /></div>
-			{retryable ? <div className="flex items-center justify-end border-t border-(--color-border-settings-input) bg-surface/90 px-3 py-2"><Button type="button" size="sm" variant="secondary" onClick={workflow.phase === "cleanup_failed" ? onClose : onRetry}>{workflow.phase === "cleanup_failed" ? t("settings.harness.retry") : workflow.action === "logout" ? t("settings.harness.logout") : workflow.action === "setup" ? t("settings.harness.setup") : t("settings.harness.login")}</Button></div> : null}
+			{retryable ? <div className="flex items-center justify-end gap-2 border-t border-(--color-border-settings-input) bg-surface/90 px-3 py-2">{workflow.phase === "unverified" && workflow.overrideKey ? (workflow.overrideKey.clearable && onClearOverrideAndRecheck ? <Button type="button" size="sm" variant="secondary" disabled={rechecking} onClick={() => void runRecheck(onClearOverrideAndRecheck)}>{t("settings.harness.clearKeyAndRecheck", { name: workflow.overrideKey.name })}</Button> : onRecheckAuth ? <Button type="button" size="sm" variant="secondary" disabled={rechecking} onClick={() => void runRecheck(onRecheckAuth)}>{t("settings.harness.recheckSignIn")}</Button> : null) : null}<Button type="button" size="sm" variant="secondary" disabled={rechecking} onClick={workflow.phase === "cleanup_failed" ? onClose : onRetry}>{workflow.phase === "cleanup_failed" ? t("settings.harness.retry") : workflow.action === "logout" ? t("settings.harness.logout") : workflow.action === "setup" ? t("settings.harness.setup") : t("settings.harness.login")}</Button></div> : null}
 		</div>
 	);
 }

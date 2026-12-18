@@ -36,7 +36,7 @@ import {
 	type InstallJob,
 } from "../../../hooks/useHarnessUpdates";
 import { useRefreshAfterEndpointChange } from "../../../hooks/useAgentEndpoint";
-import { useInvalidateProviderKeys, useProviderKeys } from "../../../hooks/useProviderKeys";
+import { removeProviderKey, useInvalidateProviderKeys, useProviderKeys } from "../../../hooks/useProviderKeys";
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hooks/useShellTerminals";
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
@@ -745,9 +745,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return accounts?.find((account) => account.provider === provider && account.device)?.id;
 	}, [hostId, queryClient]);
 
-	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
-		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
-		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined };
+	const verifyAuthWorkflow = useCallback(async (workflow: AuthTerminalWorkflow, attempts: number, clearedKeyName?: string) => {
+		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined, overrideKey: undefined };
 		setAuthWorkflow(authWorkflowRef.current);
 		const signingIn = workflow.action !== "logout";
 		const ownRow = cliLoginOnOwnRow(workflow.agentId);
@@ -761,7 +760,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		};
 		let result = await checkAuth(workflow.agentId, { fresh: true });
 		let done = await completed(result);
-		for (let attempt = 1; attempt < AUTH_VERIFY_ATTEMPTS && !done; attempt++) {
+		for (let attempt = 1; attempt < attempts && !done; attempt++) {
 			await new Promise((resolve) => window.setTimeout(resolve, AUTH_VERIFY_RETRY_MS));
 			if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
 			result = await checkAuth(workflow.agentId, { fresh: true });
@@ -784,12 +783,50 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			if (signingIn) useUiStore.getState().completeLoginReturn(workflow.agentId, hostId, await cliAccountId(workflow.agentId));
 			return;
 		}
+		const storedKey = signingIn && result?.agent?.authStatus === "configured"
+			? providerKeys.data?.find((key) => key.configured && key.agents.includes(workflow.agentId))
+			: undefined;
+		const overrideKey = clearedKeyName ? { name: clearedKeyName, clearable: false }
+			: storedKey ? { name: storedKey.name, clearable: true }
+				: undefined;
 		setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 			...current,
 			phase: signedOut ? "unauthorized" : "unverified",
-			reason: !signingIn ? t("settings.harness.logoutUnverified") : signedOut ? t("settings.harness.notLoggedIn") : t("settings.harness.loginUnknown"),
+			overrideKey,
+			reason: !signingIn ? t("settings.harness.logoutUnverified")
+				: signedOut ? t("settings.harness.notLoggedIn")
+					: overrideKey ? t(overrideKey.clearable ? "settings.harness.overrideKeyStored" : "settings.harness.overrideKeyEnv", { name: overrideKey.name })
+						: t("settings.harness.loginUnknown"),
 		} : current);
-	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, refreshCliLogin, shellKey, t]);
+	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, providerKeys.data, queryClient, refreshCliLogin, shellKey, t]);
+
+	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
+		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
+		await verifyAuthWorkflow(workflow, AUTH_VERIFY_ATTEMPTS);
+	}, [verifyAuthWorkflow]);
+
+	const clearOverrideAndRecheck = useCallback(async (workflow: AuthTerminalWorkflow) => {
+		const key = workflow.overrideKey;
+		if (!key?.clearable || authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+		try {
+			const result = await removeProviderKey(key.name, hostId);
+			await invalidateProviderKeys();
+			if (result.withdrawFailed) {
+				setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
+					...current,
+					overrideKey: { name: key.name, clearable: false },
+					reason: t("settings.harness.overrideKeyEnv", { name: key.name }),
+				} : current);
+				return;
+			}
+			await verifyAuthWorkflow(workflow, 1, key.name);
+		} catch (error) {
+			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
+				...current,
+				reason: error instanceof Error ? error.message : t("settings.harness.authFailed"),
+			} : current);
+		}
+	}, [hostId, invalidateProviderKeys, t, verifyAuthWorkflow]);
 
 	const closeAuth = useCallback(async (workflow: AuthTerminalWorkflow): Promise<boolean> => {
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return false;
@@ -961,6 +998,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 					if (rowAuthWorkflow.action === "logout") setLogoutRequest(agentId); else void startAuth(agentId);
 				});
 			}}
+			onClearOverrideAndRecheck={rowAuthWorkflow ? () => clearOverrideAndRecheck(rowAuthWorkflow) : undefined}
+			onRecheckAuth={rowAuthWorkflow ? () => verifyAuthWorkflow(rowAuthWorkflow, 1) : undefined}
 			onTerminalState={(state) => {
 				if (rowAuthWorkflow && state === "exited" && authWorkflowRef.current?.phase === "running") void finishAuth(rowAuthWorkflow);
 			}}
