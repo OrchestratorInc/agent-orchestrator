@@ -1,66 +1,89 @@
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import type { ReactNode } from "react";
-const View = "View" as unknown as (props: { children?: ReactNode }) => ReactNode;
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+type Rect = { x: number; y: number; width: number; height: number };
 const fixtures = vi.hoisted(() => ({
-	backHandlers: [] as Array<() => boolean>,
-	dismissKeyboard: vi.fn(),
-	tap: vi.fn(),
+	platform: { OS: "ios" as "ios" | "android" },
+	back: [] as (() => boolean)[],
+	focus: vi.fn(),
+	/** Where each measured view is in the window, by testID. */
+	rects: {} as Record<string, Rect>,
 }));
-vi.mock("react-native", () => ({
-	BackHandler: {
-		addEventListener: (_event: string, handler: () => boolean) => {
-			fixtures.backHandlers.push(handler);
-			return { remove: () => { fixtures.backHandlers = fixtures.backHandlers.filter((item) => item !== handler); } };
-		},
-	},
-	Keyboard: { dismiss: fixtures.dismissKeyboard },
-	PixelRatio: { getFontScale: () => 1 },
-	Platform: { OS: "android" },
-	Pressable: "Pressable",
-	StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 0.5 },
-	View: "View",
-}));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { dismiss: fixtures.dismissKeyboard } }));
-vi.mock("@expo/ui/community/menu", async () => {
-	const { createElement } = await import("react");
-	return { MenuView: (props: { children?: ReactNode }) => createElement("MenuView", props, props.children) };
-});
-vi.mock("@expo/ui/jetpack-compose", async () => {
-	const { createElement } = await import("react");
-	const host = (name: string) => ({ children, ...props }: { children?: ReactNode }) => createElement(name, props, children);
+vi.mock("react-native", async () => {
+	const { createElement, forwardRef, useImperativeHandle } = await import("react");
+	type Props = { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); style?: unknown; testID?: string };
+	const measurable = (name: string) => forwardRef<unknown, Props>(({ children, style, ...props }, ref) => {
+		useImperativeHandle(ref, () => ({
+			measureInWindow: (done: (x: number, y: number, width: number, height: number) => void) => {
+				const rect = fixtures.rects[props.testID ?? ""] ?? { x: 0, y: 0, width: 0, height: 0 };
+				done(rect.x, rect.y, rect.width, rect.height);
+			},
+		}));
+		const resolved = typeof style === "function" ? style({ pressed: false }) : style;
+		return createElement(name, { ...props, style: resolved }, typeof children === "function" ? children({ pressed: false }) : children);
+	});
 	return {
-		Box: host("Box"),
-		Button: host("Button"),
-		DropdownMenu: Object.assign(host("DropdownMenu"), { Trigger: host("MenuTrigger"), Items: host("MenuItems") }),
-		DropdownMenuItem: Object.assign(host("DropdownMenuItem"), { Text: host("ItemText"), LeadingIcon: host("ItemLeadingIcon"), TrailingIcon: host("ItemTrailingIcon") }),
-		Host: host("ComposeHost"),
-		Icon: host("Icon"),
-		RNHostView: host("RNHostView"),
-		Row: host("Row"),
-		Text: host("ComposeText"),
+		AccessibilityInfo: { sendAccessibilityEvent: fixtures.focus },
+		BackHandler: {
+			addEventListener: (_name: string, listener: () => boolean) => {
+				fixtures.back.push(listener);
+				return { remove: () => { fixtures.back = fixtures.back.filter((entry) => entry !== listener); } };
+			},
+		},
+		Platform: fixtures.platform,
+		Pressable: measurable("Pressable"),
+		StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: { position: "absolute" }, hairlineWidth: 0.5 },
+		Text: "Text",
+		View: measurable("View"),
+		useWindowDimensions: () => ({ width: 402, height: 874 }),
 	};
 });
-vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({ fillMaxSize: () => "fillMaxSize" }));
+vi.mock("react-native-reanimated", async () => {
+	const React = await import("react");
+	const settle = (value: unknown, _options?: unknown, done?: (finished: boolean) => void) => {
+		if (done) queueMicrotask(() => done(true));
+		return value;
+	};
+	return {
+		default: { View: ({ children, ...props }: { children?: ReactNode }) => React.createElement("AnimatedView", props, children) },
+		Easing: { bezier: () => (value: number) => value },
+		useSharedValue: (value: unknown) => React.useRef({ value }).current,
+		useAnimatedStyle: (style: () => unknown) => style(),
+		withSpring: settle,
+		withTiming: settle,
+	};
+});
+vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
+vi.mock("../WindowOverlay", async () => {
+	const { createElement } = await import("react");
+	return { WindowOverlay: ({ children }: { children?: ReactNode }) => createElement("WindowOverlay", null, children) };
+});
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
-vi.mock("../haptics", () => ({ haptics: { tap: fixtures.tap } }));
-vi.mock("../harnessLogoAssets", () => ({ logoFor: () => undefined }));
-vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
+vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: fixtures.platform.OS === "android" ? { color: "ripple" } : undefined, pressed: undefined }) }));
+vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("../ThemeProvider", () => ({
-	useTheme: () => ({ bgElevated: "card", textPrimary: "ink", textSecondary: "label", accent: "accent" }),
+	useTheme: () => ({ bgElevated: "#27272a", textPrimary: "#fafafa", textSecondary: "#a1a1aa", borderSubtle: "#3f3f46" }),
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 
-import { KEEP_KEYBOARD, TAP_MS } from "../composeMenu.android";
-import { ChatAttachmentMenu, COMPOSER_MENU_GAP, ComposerMenuAnchor } from "./ChatAttachmentMenu";
-import { ChatAttachmentMenu as IOSChatAttachmentMenu } from "./ChatAttachmentMenu.ios";
+import { CARD_PADDING, cardRowHeight } from "./attachCardLayout";
+import { beginCameraAsk, currentCameraPanel, endCameraAsk, openCameraPanel } from "./cameraPanelStore";
+import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+
+const PLUS_TARGET = { x: 10, y: 796, width: 44, height: 44 };
+const PLUS_DISC = { x: 15, y: 801, width: 34, height: 34 };
 
 let renderer: ReactTestRenderer | undefined;
+const pickers = { onTakePhoto: vi.fn(), onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-	fixtures.backHandlers = [];
-	fixtures.dismissKeyboard.mockClear();
+	fixtures.platform.OS = "ios";
+	fixtures.back = [];
+	fixtures.focus.mockClear();
+	fixtures.rects = { "chat-attachment-menu": PLUS_TARGET, "chat-attachment-disc": PLUS_DISC };
+	for (const picker of Object.values(pickers)) picker.mockReset();
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
 		if (String(args[0]).startsWith("react-test-renderer is deprecated")) return;
@@ -68,295 +91,144 @@ beforeEach(() => {
 	});
 });
 afterEach(() => {
+	act(() => { currentCameraPanel()?.resolve(null); });
+	endCameraAsk();
 	act(() => renderer?.unmount());
 	renderer = undefined;
 	vi.restoreAllMocks();
-	vi.unstubAllGlobals();
 });
 
-type Props = Parameters<typeof ChatAttachmentMenu>[0];
-function render(Menu: (props: Props) => ReactNode, props: Partial<Props> = {}) {
-	const handlers = { onTakePhoto: vi.fn(), onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
-	act(() => { renderer = create(<Menu disabled={false} canAttachFile {...handlers} {...props} />); });
-	return handlers;
+function menu(props: { disabled?: boolean; canAttachFile?: boolean } = {}) {
+	return <ChatAttachmentMenu disabled={props.disabled ?? false} canAttachFile={props.canAttachFile ?? true} {...pickers} />;
 }
 
-describe("ChatAttachmentMenu on Android", () => {
-	const dropdown = () => renderer!.root.findByType("DropdownMenu" as never);
-	const rows = () => renderer!.root.findAllByType("DropdownMenuItem" as never);
-	const labels = () => renderer!.root.findAllByType("ComposeText" as never).map((text) => text.props.children);
-	const icons = () => renderer!.root.findAllByType("Icon" as never).map((icon) => icon.props.source);
-	const open = () => act(() => renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.onPress());
+const find = (id: string): ReactTestInstance => renderer!.root.find((node) => node.props.testID === id && typeof node.type === "string");
+const card = () => renderer!.root.findAll((node) => node.props.testID === "attach-card" && typeof node.type === "string")[0];
+const rowLabels = () => card()!.findAllByType("Text" as never).map((node) => node.children.join(""));
+const cardStyle = () => Object.assign({}, ...[card()!.props.style].flat(2).filter(Boolean));
 
-	// A focusable popup takes the window's focus from the prompt, and Android put
-	// the keyboard away: the menu opened at the bottom of the screen and the
-	// composer folded under it, where Grok's stays above the keyboard.
-	it("opens a popup that leaves the keyboard up", () => {
-		render(ChatAttachmentMenu);
-		expect(dropdown().props.properties).toBe(KEEP_KEYBOARD);
-		expect(dropdown().props.expanded).toBe(false);
-		open();
-		expect(dropdown().props.expanded).toBe(true);
-		expect(fixtures.dismissKeyboard).not.toHaveBeenCalled();
+/** Taps the plus and waits for it to be measured and the card to open. */
+async function openCard() {
+	await act(async () => { find("chat-attachment-menu").props.onPress(); });
+}
+/** Lets the closing animation finish. */
+async function settled() {
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
+describe("ChatAttachmentMenu", () => {
+	it("opens a card of Camera, Photos and Files out of the plus, over it", async () => {
+		act(() => { renderer = create(menu()); });
+		expect(card()).toBeUndefined();
+		await openCard();
+		expect(rowLabels()).toEqual(["Camera", "Photos", "Files"]);
+		const style = cardStyle();
+		// Its bottom left corner sits on the plus's, and it grows from the plus's centre.
+		expect(style.left).toBe(PLUS_TARGET.x);
+		expect(style.top + style.height).toBe(PLUS_TARGET.y + PLUS_TARGET.height);
+		expect(style.height).toBe(3 * cardRowHeight("ios") + CARD_PADDING * 2);
+		expect(style.transformOrigin).toEqual([PLUS_TARGET.width / 2, style.height - PLUS_TARGET.height / 2, 0]);
+		expect(find("chat-attachment-menu").props.accessibilityState).toMatchObject({ expanded: true });
 	});
 
-	// The menu opening answers the tap; a ripple spreading out of the disc under
-	// it read as a stray click effect.
-	it("draws no ripple on the plus", () => {
-		render(ChatAttachmentMenu);
-		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.android_ripple).toBeUndefined();
+	it("leaves Files out where files can't be attached", async () => {
+		act(() => { renderer = create(menu({ canAttachFile: false })); });
+		await openCard();
+		expect(rowLabels()).toEqual(["Camera", "Photos"]);
 	});
 
-	it("offers a new photo, a saved one and, when supported, a file", () => {
-		render(ChatAttachmentMenu);
-		open();
-		expect(labels()).toEqual(["Take Photo", "Choose Photo", "Choose File"]);
-		expect(icons()).toEqual(["drawable:photo_camera", "drawable:photo", "drawable:draft"]);
-		act(() => renderer!.unmount());
-		render(ChatAttachmentMenu, { canAttachFile: false });
-		open();
-		expect(labels()).toEqual(["Take Photo", "Choose Photo"]);
+	it("draws Material's taller rows and a ripple on Android", async () => {
+		fixtures.platform.OS = "android";
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		expect(cardStyle().height).toBe(3 * cardRowHeight("android") + CARD_PADDING * 2);
+		expect(find("attach-card-photos").props.android_ripple).toEqual({ color: "ripple" });
 	});
 
-	// Anchored to the plus, which sits inside the panel, the menu opened over
-	// the composer's top edge (keyboard down) or its field (keyboard up).
-	it("opens from the composer's panel, a gap above its top edge", () => {
-		const handlers = { onTakePhoto: vi.fn(), onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
-		act(() => { renderer = create(<View><ComposerMenuAnchor><View><ChatAttachmentMenu disabled={false} canAttachFile {...handlers} /></View></ComposerMenuAnchor></View>); });
-		// One anchor: the panel's, not a second one of the plus's own.
-		expect(renderer!.root.findAllByType("DropdownMenu" as never)).toHaveLength(1);
-		const anchor = renderer!.root.findByProps({ testID: "composer-menu-anchor" });
-		expect(anchor.props.pointerEvents).toBe("none");
-		expect(anchor.props.style).toMatchObject({ position: "absolute", top: -COMPOSER_MENU_GAP, left: 0, right: 0, bottom: 0 });
-		expect(COMPOSER_MENU_GAP).toBeGreaterThan(0);
-		open();
-		expect(dropdown().props.expanded).toBe(true);
-		expect(rows()).toHaveLength(3);
+	it("puts the screen reader on the first choice", async () => {
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		await settled();
+		expect(fixtures.focus).toHaveBeenCalledWith(expect.anything(), "focus");
 	});
 
-	it("closes the menu and opens the chosen picker", () => {
-		const { onTakePhoto, onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
-		open();
-		act(() => rows()[2].props.onClick());
-		expect(onChooseFile).toHaveBeenCalledOnce();
-		expect(onChoosePhoto).not.toHaveBeenCalled();
-		expect(onTakePhoto).not.toHaveBeenCalled();
-		expect(dropdown().props.expanded).toBe(false);
-		open();
-		act(() => rows()[0].props.onClick());
-		expect(onTakePhoto).toHaveBeenCalledOnce();
-		expect(onChoosePhoto).not.toHaveBeenCalled();
-		expect(dropdown().props.expanded).toBe(false);
+	it("closes and opens the photo library from Photos, and the file picker from Files", async () => {
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		act(() => find("attach-card-photos").props.onPress());
+		expect(pickers.onChoosePhoto).toHaveBeenCalledOnce();
+		await settled();
+		expect(card()).toBeUndefined();
+		await openCard();
+		act(() => find("attach-card-files").props.onPress());
+		expect(pickers.onChooseFile).toHaveBeenCalledOnce();
+		await settled();
+		expect(card()).toBeUndefined();
 	});
 
-	// The rows are built when the menu opens; the composer's attachment key, and
-	// with it its pickers, can change while they are up.
-	it("calls the latest pickers when a row is chosen", () => {
-		const first = render(ChatAttachmentMenu);
-		open();
-		const latest = { onTakePhoto: vi.fn(), onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
-		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile {...latest} />));
-		act(() => rows()[1].props.onClick());
-		expect(latest.onChoosePhoto).toHaveBeenCalledOnce();
-		expect(first.onChoosePhoto).not.toHaveBeenCalled();
+	it("closes on a tap outside it and on Android's back", async () => {
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		act(() => find("attach-card-outside").props.onPress());
+		await settled();
+		expect(card()).toBeUndefined();
+		await openCard();
+		act(() => { expect(fixtures.back.at(-1)!()).toBe(true); });
+		await settled();
+		expect(card()).toBeUndefined();
+		expect(pickers.onChoosePhoto).not.toHaveBeenCalled();
 	});
 
-	// A reviewer that stops turns attachments off with the menu possibly up.
-	it("closes when attachments turn off, and its fading rows open nothing", () => {
-		const { onTakePhoto, onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
-		open();
-		act(() => renderer!.update(<ChatAttachmentMenu disabled canAttachFile onTakePhoto={onTakePhoto} onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
-		expect(dropdown().props.expanded).toBe(false);
-		act(() => rows()[0].props.onClick());
-		act(() => rows()[1].props.onClick());
-		act(() => rows()[2].props.onClick());
-		expect(onTakePhoto).not.toHaveBeenCalled();
-		expect(onChoosePhoto).not.toHaveBeenCalled();
-		expect(onChooseFile).not.toHaveBeenCalled();
+	it("waits for the camera after Camera, then gives it its place to grow from", async () => {
+		pickers.onTakePhoto.mockImplementation(() => beginCameraAsk());
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		const style = cardStyle();
+		act(() => find("attach-card-camera").props.onPress());
+		expect(pickers.onTakePhoto).toHaveBeenCalledOnce();
+		// The permission prompt may be up: the card stays, dimmed.
+		await settled();
+		expect(card()).toBeDefined();
+		act(() => { void openCameraPanel({ base64: true }); });
+		await settled();
+		expect(card()).toBeUndefined();
+		const origin = currentCameraPanel()!.origin!;
+		expect(origin.card).toEqual({ x: style.left, y: style.top, width: style.width, height: style.height });
+		expect(origin.cardColor).toBe("#27272a");
+		await expect(origin.measureButton()).resolves.toEqual(PLUS_DISC);
 	});
 
-	// The agent's capabilities can withdraw files with the menu up.
-	it("closes when files can no longer be attached, and its fading file row opens nothing", () => {
-		const { onTakePhoto, onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
-		open();
-		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile={false} onTakePhoto={onTakePhoto} onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
-		expect(dropdown().props.expanded).toBe(false);
-		act(() => rows()[2].props.onClick());
-		expect(onChooseFile).not.toHaveBeenCalled();
+	it("closes when the camera never opens: access refused", async () => {
+		pickers.onTakePhoto.mockImplementation(() => beginCameraAsk());
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		act(() => find("attach-card-camera").props.onPress());
+		act(() => endCameraAsk());
+		await settled();
+		expect(card()).toBeUndefined();
 	});
 
-	// A popup without focus never hears back, so the screen closes it.
-	it("closes on back while open, and leaves back to the screen otherwise", () => {
-		render(ChatAttachmentMenu);
-		expect(fixtures.backHandlers).toHaveLength(0);
-		open();
-		let handled = false;
-		act(() => { handled = fixtures.backHandlers[0](); });
-		expect(handled).toBe(true);
-		expect(dropdown().props.expanded).toBe(false);
-		expect(fixtures.backHandlers).toHaveLength(0);
+	it("closes at once, keeping nothing for a later camera, when the composer turns the photo down", async () => {
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		act(() => find("attach-card-camera").props.onPress());
+		await settled();
+		expect(card()).toBeUndefined();
+		act(() => { void openCameraPanel({ base64: true }); });
+		expect(currentCameraPanel()!.origin).toBeNull();
 	});
 
-	describe("as a toggle", () => {
-		const now = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(ms);
-		const plus = () => renderer!.root.findByProps({ accessibilityLabel: "Attach" });
-		// A finger on the plus: it lands at `landAt` and lifts at `liftAt`.
-		const tapPlus = (landAt: number, liftAt: number) => {
-			now(landAt);
-			act(() => plus().props.onTouchStart());
-			now(liftAt);
-			act(() => plus().props.onPress());
-		};
-		// The popup does not take focus, so it hears a tap on the plus too: it
-		// asks to close as the finger lands, before the plus's press as it lifts
-		// (10 ms and 160 ms later on the emulator).
-		const tapPlusWhileOpen = (at: number, liftAfter = 160) => {
-			now(at);
-			act(() => dropdown().props.onDismissRequest());
-			tapPlus(at + 10, at + liftAfter);
-		};
-		beforeEach(() => fixtures.tap.mockClear());
-
-		// The plus tapped again flickered the menu, closed then opened at once,
-		// and left it up.
-		it("closes on a second tap of the plus and stays closed", () => {
-			render(ChatAttachmentMenu);
-			now(1_000);
-			open();
-			tapPlusWhileOpen(2_000);
-			expect(dropdown().props.expanded).toBe(false);
-			// The next tap opens it again, however soon it comes.
-			tapPlus(2_250, 2_350);
-			expect(dropdown().props.expanded).toBe(true);
-		});
-
-		// The press is matched to the popup closing by where its touch began,
-		// however long the finger stays on the plus.
-		it("stays closed on a second tap held long on the plus", () => {
-			render(ChatAttachmentMenu);
-			now(1_000);
-			open();
-			tapPlusWhileOpen(2_000, 900);
-			expect(dropdown().props.expanded).toBe(false);
-		});
-
-		// A finger that slides off the plus and back on presses in again; the
-		// press still belongs to the touch that closed the menu as it landed.
-		it("stays closed on a second tap that slides off the plus and back", () => {
-			render(ChatAttachmentMenu);
-			now(1_000);
-			open();
-			now(2_000);
-			act(() => dropdown().props.onDismissRequest());
-			now(2_010);
-			act(() => plus().props.onTouchStart());
-			now(2_200);
-			act(() => plus().props.onPressIn?.());
-			now(2_250);
-			act(() => plus().props.onPress());
-			expect(dropdown().props.expanded).toBe(false);
-		});
-
-		// TalkBack presses with no touch; a touch that slid away earlier must not
-		// lend it a time that matches the popup closing.
-		it("opens on a TalkBack press after a cancelled touch", () => {
-			vi.useFakeTimers({ toFake: ["setTimeout"] });
-			try {
-				render(ChatAttachmentMenu);
-				now(1_000);
-				open();
-				now(2_000);
-				act(() => dropdown().props.onDismissRequest());
-				now(2_010);
-				act(() => plus().props.onTouchStart());
-				act(() => plus().props.onTouchCancel());
-				act(() => { vi.runAllTimers(); });
-				now(5_000);
-				open();
-				expect(dropdown().props.expanded).toBe(true);
-			} finally {
-				vi.useRealTimers();
-			}
-		});
-
-		// A tap on the keyboard or the transcript closes the menu; a quick tap on
-		// the plus right after is a new tap and opens it again.
-		it("opens on a tap of the plus just after a tap elsewhere closed the menu", () => {
-			render(ChatAttachmentMenu);
-			now(1_000);
-			open();
-			now(2_000);
-			act(() => dropdown().props.onDismissRequest());
-			tapPlus(2_150, 2_250);
-			expect(dropdown().props.expanded).toBe(true);
-		});
-
-		// A long press on the plus while the menu is up is no longer that tap.
-		it("opens again on a press that lifts a while after the popup closed", () => {
-			render(ChatAttachmentMenu);
-			now(1_000);
-			open();
-			now(2_000);
-			act(() => dropdown().props.onDismissRequest());
-			now(2_000 + TAP_MS);
-			open();
-			expect(dropdown().props.expanded).toBe(true);
-		});
-
-		// TalkBack and a keyboard press the plus without a touch the popup hears.
-		it("closes on a press of the plus while open", () => {
-			render(ChatAttachmentMenu);
-			open();
-			open();
-			expect(dropdown().props.expanded).toBe(false);
-		});
-
-		it("ticks a light haptic as the menu opens, and none as it closes", () => {
-			render(ChatAttachmentMenu);
-			now(1_000);
-			open();
-			expect(fixtures.tap).toHaveBeenCalledOnce();
-			tapPlusWhileOpen(2_000);
-			tapPlus(3_000, 3_100);
-			tapPlus(4_000, 4_100);
-			expect(fixtures.tap).toHaveBeenCalledTimes(2);
-		});
+	it("closes when attachments turn off while it is open", async () => {
+		act(() => { renderer = create(menu()); });
+		await openCard();
+		act(() => renderer!.update(menu({ disabled: true })));
+		expect(card()).toBeUndefined();
 	});
 
-	it("shows a disabled button that opens nothing while attachments are off", () => {
-		render(ChatAttachmentMenu, { disabled: true });
-		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.onPress).toBeUndefined();
-		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.accessibilityState).toEqual({ disabled: true });
-	});
-});
-
-describe("ChatAttachmentMenu on iOS", () => {
-	const menu = () => renderer!.root.findByType("MenuView" as never);
-
-	it("offers only native camera, photo and supported file actions", () => {
-		render(IOSChatAttachmentMenu);
-		expect(menu().props.actions).toEqual([
-			{ id: "camera", title: "Take Photo", image: "camera" },
-			{ id: "photo", title: "Choose Photo", image: "photo" },
-			{ id: "file", title: "Choose File", image: "doc" },
-		]);
-		act(() => renderer!.update(<IOSChatAttachmentMenu disabled={false} canAttachFile={false} onTakePhoto={vi.fn()} onChoosePhoto={vi.fn()} onChooseFile={vi.fn()} />));
-		expect(menu().props.actions.map((action: { id: string }) => action.id)).toEqual(["camera", "photo"]);
-	});
-
-	it("routes the selected native action to its picker", () => {
-		const { onTakePhoto, onChoosePhoto, onChooseFile } = render(IOSChatAttachmentMenu);
-		act(() => menu().props.onPressAction({ nativeEvent: { event: "file" } }));
-		expect(onChooseFile).toHaveBeenCalledOnce();
-		expect(onChoosePhoto).not.toHaveBeenCalled();
-		act(() => menu().props.onPressAction({ nativeEvent: { event: "camera" } }));
-		expect(onTakePhoto).toHaveBeenCalledOnce();
-		expect(onChoosePhoto).not.toHaveBeenCalled();
-	});
-
-	it("shows a disabled button and no menu while attachments are off", () => {
-		render(IOSChatAttachmentMenu, { disabled: true });
-		expect(renderer!.root.findAllByType("MenuView" as never)).toHaveLength(0);
-		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.accessibilityState).toEqual({ disabled: true });
+	it("is a plain, dimmed plus while attachments are off", () => {
+		act(() => { renderer = create(menu({ disabled: true })); });
+		const plus = renderer!.root.find((node) => node.props.accessibilityLabel === "Attach" && typeof node.type === "string");
+		expect(plus.type).toBe("View");
+		expect(plus.props.accessibilityState).toMatchObject({ disabled: true });
 	});
 });

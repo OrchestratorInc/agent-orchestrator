@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { currentCameraPanel, hasCameraPanelHost, openCameraPanel, subscribeCameraPanel } from "./cameraPanelStore";
+import { beginCameraAsk, currentCameraPanel, endCameraAsk, handCameraOrigin, hasCameraPanelHost, openCameraPanel, registerCameraPanelHost, subscribeCameraPanel, type CameraOrigin } from "./cameraPanelStore";
 
 const photo = { uri: "file:///photo.jpg", width: 3, height: 4, mimeType: "image/jpeg" };
 
@@ -9,7 +9,6 @@ describe("camera panel store", () => {
 	it("tells the host when a panel opens and when it closes", async () => {
 		const listener = vi.fn();
 		const unsubscribe = subscribeCameraPanel(listener);
-		expect(hasCameraPanelHost()).toBe(true);
 		const taken = openCameraPanel({ base64: true });
 		expect(listener).toHaveBeenCalledTimes(1);
 		expect(currentCameraPanel()?.base64).toBe(true);
@@ -18,7 +17,38 @@ describe("camera panel store", () => {
 		expect(currentCameraPanel()).toBeNull();
 		await expect(taken).resolves.toEqual(photo);
 		unsubscribe();
+	});
+
+	it("counts the mounted hosts, not everyone listening", () => {
+		const unsubscribe = subscribeCameraPanel(() => {});
 		expect(hasCameraPanelHost()).toBe(false);
+		const unregister = registerCameraPanelHost();
+		expect(hasCameraPanelHost()).toBe(true);
+		unregister();
+		unregister();
+		expect(hasCameraPanelHost()).toBe(false);
+		unsubscribe();
+	});
+
+	it("gives the attach menu's origin to the next panel only", async () => {
+		const origin: CameraOrigin = { card: { x: 16, y: 600, width: 248, height: 184 }, cardCorner: 28, cardColor: "#27272a", measureButton: async () => null, buttonColor: "#27272a" };
+		handCameraOrigin(origin);
+		const first = openCameraPanel({ base64: true });
+		expect(currentCameraPanel()?.origin).toBe(origin);
+		currentCameraPanel()!.resolve(null);
+		await first;
+		const second = openCameraPanel({ base64: true });
+		expect(currentCameraPanel()?.origin).toBeNull();
+		currentCameraPanel()!.resolve(null);
+		await second;
+	});
+
+	it("drops a handed origin when the ask ends without a panel", () => {
+		handCameraOrigin({ card: { x: 0, y: 0, width: 1, height: 1 }, cardCorner: 0, cardColor: "", measureButton: async () => null, buttonColor: "" });
+		beginCameraAsk();
+		endCameraAsk();
+		void openCameraPanel({ base64: true });
+		expect(currentCameraPanel()?.origin).toBeNull();
 	});
 
 	it("closes an open panel without a photo when another is asked for", async () => {
