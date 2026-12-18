@@ -80,7 +80,14 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      - name: Check bundled tmux cache support
+        id: tmux-cache-support
+        run: |
+          if grep -q 'cachedLicenses' scripts/build-tmux.mjs 2>/dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Cache bundled tmux
+        if: steps.tmux-cache-support.outputs.enabled == 'true'
         uses: actions/cache@v4
         with:
           path: |
