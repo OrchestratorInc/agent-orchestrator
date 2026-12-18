@@ -115,9 +115,6 @@ func (c *conversation) Steer(
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(turn)}, nil
 }
 
-// steerInput sends text only, as SendTurn does: the driver does not advertise
-// images, and Codex keeps user input, base64 images included, through every
-// compaction.
 func steerInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
 	if len(msg.Content) > 0 {
 		return nil, errors.Errorf("%w: %s", ports.ErrChatSteerContentUnsupported, msg.Content[0].Type)

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -43,8 +44,7 @@ type batchInputItem struct {
 	userSent          bool
 }
 
-// codexAgentTextLimit is AgentTextLimit for Codex, which keeps every user input
-// word for word through compaction.
+// Codex keeps every user input word for word through compaction.
 const codexAgentTextLimit = 1024
 
 // queuedBatchInput keeps message boundaries and source identity in the provider
@@ -152,9 +152,6 @@ func drainRun(queue []domain.QueuedTurn) int {
 	return n
 }
 
-// overflowable is text fitAgentText may move to a file: PR feedback, and on
-// Codex anything Orchestrator wrote. Merge-conflict nudges stay inline so their
-// urgent instruction is never hidden behind a pointer.
 func (c *Controller) overflowable(item batchInputItem) bool {
 	if item.ContentCount != 0 || item.userSent {
 		return false
@@ -165,31 +162,32 @@ func (c *Controller) overflowable(item batchInputItem) bool {
 	return domain.PRFeedbackClientID(item.clientID) || c.harness == domain.HarnessCodex
 }
 
-// fitAgentMessage is fitAgentText for a message sent on its own.
 func (c *Controller) fitAgentMessage(ctx context.Context, msg ports.ChatUserMessage) ports.ChatUserMessage {
 	items := c.fitAgentText(ctx, []batchInputItem{{
 		Text: msg.Text, ContentCount: len(msg.Content), clientID: msg.ClientMessageID,
+		SenderSessionID: msg.SenderSessionID, SenderDisplayName: msg.SenderDisplayName,
 		userSent: domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser),
 	}})
 	msg.Text = items[0].Text
 	return msg
 }
 
-// fitAgentText replaces the overflowable items with one pointer item when
-// their text together exceeds the limit, writing the full text to a file in
-// the session's attachments. A batch without a worktree (a review) or a failed
-// write keeps the items inline: nothing is lost.
 func (c *Controller) fitAgentText(ctx context.Context, items []batchInputItem) []batchInputItem {
 	var texts []string
 	first, steer := -1, false
 	for i, item := range items {
-		if c.overflowable(item) {
-			if first < 0 {
-				first = i
-			}
-			texts = append(texts, item.Text)
-			steer = steer || item.Kind == "steer"
+		if !c.overflowable(item) {
+			continue
 		}
+		if first < 0 {
+			first = i
+		}
+		text := item.Text
+		if item.SenderSessionID != "" && !strings.HasPrefix(text, "[from ") {
+			text = "[from " + cmp.Or(item.SenderDisplayName, item.SenderSessionID) + "] " + text
+		}
+		texts = append(texts, text)
+		steer = steer || item.Kind == "steer"
 	}
 	limit := attachmentstore.AgentTextLimit
 	if c.harness == domain.HarnessCodex {
@@ -209,6 +207,7 @@ func (c *Controller) fitAgentText(ctx context.Context, items []batchInputItem) [
 		switch {
 		case i == first:
 			item.Text, item.Origin = pointer, domain.MessageOriginDaemon
+			item.SenderSessionID, item.SenderProjectID, item.SenderDisplayName = "", "", ""
 			if steer {
 				item.Kind = "steer"
 			}

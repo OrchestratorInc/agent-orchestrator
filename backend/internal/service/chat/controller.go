@@ -1904,11 +1904,13 @@ func (c *Controller) sendLocked(
 		return queuedTurn, nil
 	}
 
-	if providerOverride == nil {
-		fitted := c.fitAgentMessage(ctx, msg)
-		providerOverride = &fitted
+	var providerMessage ports.ChatUserMessage
+	if providerOverride != nil {
+		providerMessage = *providerOverride
+	} else {
+		providerMessage = c.fitAgentMessage(ctx, msg)
 	}
-	turn, err := c.dispatch(ctx, turnID, *providerOverride, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
+	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
 	return turn, err
 }

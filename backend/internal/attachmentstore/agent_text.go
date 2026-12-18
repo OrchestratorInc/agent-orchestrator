@@ -13,8 +13,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// AgentTextLimit is the most AO-generated text (PR feedback, reports and other
-// agents' messages relayed to an agent) sent inline in one message. Longer text goes to a file the agent is
+// AgentTextLimit is the most AO-generated text (PR feedback relayed to an
+// agent) sent inline in one message. Longer text goes to a file the agent is
 // asked to read.
 const AgentTextLimit = 4000
 
