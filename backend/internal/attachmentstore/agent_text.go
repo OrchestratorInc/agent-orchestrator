@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // AgentTextLimit is the most AO-generated text (PR feedback relayed to an
@@ -42,20 +43,24 @@ func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspace
 	if err != nil {
 		return "", err
 	}
-	if !exists || !workspaceFileExists(workspacePath, name) {
+	if !exists {
 		if err := s.Put(ctx, id, workspacePath, name, []byte(text)); err != nil {
 			return "", err
+		}
+	} else if !workspaceFileHolds(workspacePath, name, text) {
+		if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, strings.NewReader(text), true, noLimit); err != nil {
+			return "", errors.Errorf("restore workspace attachment: %w", err)
 		}
 	}
 	return overflowPointer(path.Join(WorkspaceDir, name), items, limit), nil
 }
 
-func workspaceFileExists(workspacePath, name string) bool {
+func workspaceFileHolds(workspacePath, name, text string) bool {
 	if strings.TrimSpace(workspacePath) == "" {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(workspacePath, filepath.FromSlash(WorkspaceDir), name))
-	return err == nil && info.Mode().IsRegular()
+	data, err := os.ReadFile(filepath.Join(workspacePath, filepath.FromSlash(WorkspaceDir), name))
+	return err == nil && string(data) == text
 }
 
 // overflowPointer lists each item's first line, stopping before the limit with
