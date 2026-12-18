@@ -176,7 +176,7 @@ describe("ElicitationHistory", () => {
 				<ElicitationHistory activity={question()} />
 			</BubbleReplies.Provider>,
 		);
-		expect([...container.querySelectorAll("[data-history-answer]")].map((row) => row.textContent)).toEqual([
+		expect([...container.querySelectorAll("[data-history-answer]")].map((row) => row.firstElementChild?.textContent)).toEqual([
 			"fix/login", "fix/settings", "Keep fix/settings until I check it.\nShow me the names first.",
 		]);
 	});

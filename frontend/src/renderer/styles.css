@@ -4620,7 +4620,7 @@ button.chat-question-option:not(:disabled):hover {
 	background: color-mix(in oklch, var(--foreground) 9%, transparent);
 }
 
-/* The pick: a soft wash of the accent, no tick. */
+/* The pick: a soft wash of the accent, with a tick at the row's end (BotQuestionCard). */
 .chat-question-option[data-checked],
 button.chat-question-option[data-checked]:not(:disabled):hover {
 	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);

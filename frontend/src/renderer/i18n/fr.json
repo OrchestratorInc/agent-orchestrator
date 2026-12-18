@@ -6555,6 +6555,7 @@
 	"bots.question.cancel": "Annuler",
 	"bots.question.send": "Envoyer la réponse",
 	"bots.question.pager": "{{current}} sur {{total}}",
+	"bots.question.picked": "Sélectionnée",
 	"bots.repos.add": "Ajouter un dépôt",
 	"bots.repos.openFolder": "Ouvrir un dossier local",
 	"bots.repos.openHostFolder": "Ouvrir un dossier sur {{host}}",

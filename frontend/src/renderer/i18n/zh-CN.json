@@ -6338,6 +6338,7 @@
 	"bots.question.cancel": "取消",
 	"bots.question.send": "发送回答",
 	"bots.question.pager": "第 {{current}} 个，共 {{total}} 个",
+	"bots.question.picked": "已选择",
 	"bots.repos.add": "添加仓库",
 	"bots.repos.openFolder": "打开本地文件夹",
 	"bots.repos.openHostFolder": "打开 {{host}} 上的文件夹",

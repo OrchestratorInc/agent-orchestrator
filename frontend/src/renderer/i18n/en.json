@@ -6339,6 +6339,7 @@
 	"bots.question.cancel": "Cancel",
 	"bots.question.send": "Send answer",
 	"bots.question.pager": "{{current}} of {{total}}",
+	"bots.question.picked": "Picked",
 	"bots.repos.add": "Add repo",
 	"bots.repos.openFolder": "Open a local folder",
 	"bots.repos.openHostFolder": "Open a folder on {{host}}",

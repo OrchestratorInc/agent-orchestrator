@@ -7020,6 +7020,7 @@
 	"bots.question.cancel": "İptal",
 	"bots.question.send": "Yanıtı gönder",
 	"bots.question.pager": "{{current}} / {{total}}",
+	"bots.question.picked": "Seçildi",
 	"bots.repos.add": "Depo ekle",
 	"bots.repos.openFolder": "Yerel klasör aç",
 	"bots.repos.openHostFolder": "{{host}} üzerinde bir klasör aç",

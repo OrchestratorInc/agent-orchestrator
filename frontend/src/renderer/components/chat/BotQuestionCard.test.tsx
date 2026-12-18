@@ -41,6 +41,8 @@ describe("BotQuestionCard", () => {
 		fireEvent.click(screen.getByRole("radio", { name: /ao-landing/ }));
 		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: "landing" });
 		expect(screen.getByRole("radio", { name: /ao-landing/ })).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("radio", { name: /ao-landing/ }).querySelector("[data-picked-mark]")).not.toBeNull();
+		expect(screen.getByRole("radio", { name: /alpha/ }).querySelector("[data-picked-mark]")).toBeNull();
 	});
 
 	it("asks one question at a time and keeps an answered one as a card above", () => {
@@ -99,7 +101,10 @@ describe("BotQuestionCard", () => {
 		const recommended = { ...repo, oneOf: [{ const: "alpha", title: "alpha (Recommended)" }, { const: "landing", title: "ao-landing" }] };
 		render(<AnsweredQuestions activity={asked({ question_0: recommended })} content={{ question_0: "alpha" }} ending="Cancelled" />);
 		const rows = [...document.querySelectorAll("[data-history-question] .chat-question-option")];
-		expect(rows.map((row) => [row.textContent, row.hasAttribute("data-checked")])).toEqual([["alpha", true], ["ao-landing", false]]);
+		expect(rows.map((row) => [row.firstElementChild?.textContent, row.hasAttribute("data-checked")])).toEqual([["alpha", true], ["ao-landing", false]]);
+		// The pick reads by more than its tint: a tick, and "Picked" for a screen reader.
+		expect(rows.map((row) => Boolean(row.querySelector("[data-picked-mark]")))).toEqual([true, false]);
+		expect(rows[0]).toHaveTextContent("Picked");
 	});
 
 	it("cancels from its close button", () => {

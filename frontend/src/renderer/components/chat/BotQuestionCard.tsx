@@ -1,6 +1,6 @@
 import { createContext, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp } from "@/components/app-icons";
+import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
@@ -231,6 +231,8 @@ function OptionRow({ checked, disabled, label, description, quiet, role, onPick 
 			data-checked={checked ? "" : undefined}
 		>
 			<OptionText label={label} description={description} tone={quiet ? "quiet" : "normal"} />
+			{/* The pick reads by more than its tint (aria-checked says it to a screen reader). */}
+			{checked ? <Check aria-hidden="true" className="size-icon-sm shrink-0 text-foreground" data-picked-mark="" /> : null}
 		</Pressable>
 	);
 }
@@ -285,9 +287,16 @@ export function AnsweredCard({ prompt, options, picks, ending }: { prompt: strin
 }
 
 function AnsweredRow({ label, picked }: { label: string; picked: boolean }) {
+	const { t } = useTranslation();
 	return (
 		<div className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-history-answer={picked ? "" : undefined} data-checked={picked ? "" : undefined}>
 			<span className={cn("min-w-0 flex-1 break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
+			{picked ? (
+				<>
+					<Check aria-hidden="true" className="size-icon-sm shrink-0 text-foreground" data-picked-mark="" />
+					<span className="sr-only">{t("bots.question.picked")}</span>
+				</>
+			) : null}
 		</div>
 	);
 }

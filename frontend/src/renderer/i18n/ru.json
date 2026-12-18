@@ -6663,6 +6663,7 @@
 	"bots.question.cancel": "Отмена",
 	"bots.question.send": "Отправить ответ",
 	"bots.question.pager": "{{current}} из {{total}}",
+	"bots.question.picked": "Выбрано",
 	"bots.repos.add": "Добавить репозиторий",
 	"bots.repos.openFolder": "Открыть локальную папку",
 	"bots.repos.openHostFolder": "Открыть папку на {{host}}",

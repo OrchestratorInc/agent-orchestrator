@@ -6356,6 +6356,7 @@
 	"bots.question.cancel": "Abbrechen",
 	"bots.question.send": "Antwort senden",
 	"bots.question.pager": "{{current}} von {{total}}",
+	"bots.question.picked": "Ausgewählt",
 	"bots.repos.add": "Repo hinzufügen",
 	"bots.repos.openFolder": "Lokalen Ordner öffnen",
 	"bots.repos.openHostFolder": "Ordner auf {{host}} öffnen",

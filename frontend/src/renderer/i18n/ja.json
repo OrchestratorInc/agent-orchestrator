@@ -6356,6 +6356,7 @@
 	"bots.question.cancel": "キャンセル",
 	"bots.question.send": "回答を送信",
 	"bots.question.pager": "{{current}} / {{total}}",
+	"bots.question.picked": "選択済み",
 	"bots.repos.add": "リポジトリを追加",
 	"bots.repos.openFolder": "ローカルフォルダを開く",
 	"bots.repos.openHostFolder": "{{host}} のフォルダを開く",

@@ -6356,6 +6356,7 @@
 	"bots.question.cancel": "취소",
 	"bots.question.send": "답변 보내기",
 	"bots.question.pager": "{{current}} / {{total}}",
+	"bots.question.picked": "선택됨",
 	"bots.repos.add": "저장소 추가",
 	"bots.repos.openFolder": "로컬 폴더 열기",
 	"bots.repos.openHostFolder": "{{host}}의 폴더 열기",
