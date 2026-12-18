@@ -64,12 +64,13 @@ func (c *conversation) RequestPermission(
 	if len(params.Options) == 0 {
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
+	c.mu.Lock()
+	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
+	params.ToolCall = mergePermissionToolCall(c.tools[string(params.ToolCall.ToolCallId)], params.ToolCall)
+	c.mu.Unlock()
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}
-	c.mu.Lock()
-	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
-	c.mu.Unlock()
 	if noFileEdits && pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindEdit {
 		if !editsOnlyInside(params.ToolCall, writableDir) {
 			return refuseFileEdit(params), nil
@@ -128,6 +129,40 @@ func (c *conversation) RequestPermission(
 	return acpsdk.RequestPermissionResponse{
 		Outcome: acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(selected)),
 	}, nil
+}
+
+func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acpsdk.ToolCallUpdate {
+	if stored == nil {
+		return call
+	}
+	if (call.Kind == nil || *call.Kind == "") && stored.kind != "" {
+		kind := stored.kind
+		call.Kind = &kind
+	}
+	if (call.Title == nil || strings.TrimSpace(*call.Title) == "") && stored.title != "" {
+		title := stored.title
+		call.Title = &title
+	}
+	if (call.Status == nil || *call.Status == "") && stored.status != "" {
+		status := stored.status
+		call.Status = &status
+	}
+	if len(call.Locations) == 0 && len(stored.locations) > 0 {
+		call.Locations = append([]acpsdk.ToolCallLocation(nil), stored.locations...)
+	}
+	if len(call.Content) == 0 && len(stored.content) > 0 {
+		call.Content = append([]acpsdk.ToolCallContent(nil), stored.content...)
+	}
+	if call.RawInput == nil && stored.rawInput != nil {
+		call.RawInput = stored.rawInput
+	}
+	if call.RawOutput == nil && stored.rawOutput != nil {
+		call.RawOutput = stored.rawOutput
+	}
+	if len(stored.meta) > 0 {
+		call.Meta = mergeMeta(stored.meta, call.Meta)
+	}
+	return call
 }
 
 // refuseFileEdit rejects an edit for a session that may not edit files: once
