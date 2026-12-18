@@ -69,11 +69,15 @@ jobs:
     outputs:
       include: ${{ steps.resolve.outputs.include }}
       win32-arm64: ${{ steps.resolve.outputs.win32-arm64 }}
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
           sparse-checkout: frontend/scripts
+      - id: sha
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: resolve
         shell: bash
         run: |
@@ -110,7 +114,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.build-matrix.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
