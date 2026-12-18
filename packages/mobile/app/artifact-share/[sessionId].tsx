@@ -13,9 +13,9 @@ import {
 	uploadArtifactSnapshot,
 	type ArtifactSnapshot,
 } from "../../lib/api";
-import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
+import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, shareVersionRows, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
 import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare, shareRecordsGeneration } from "../../lib/artifactShareLinks";
-import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
+import type { SessionArtifact } from "../../lib/artifacts";
 import { hexDigest } from "../../lib/cloud/attachments";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { cloudErrorMessage, CloudError } from "../../lib/cloud/errors";
@@ -353,7 +353,8 @@ function ArtifactShareContent() {
 	const publishing = phase.kind === "publishing" ? phase : null;
 	const busy = phase.kind !== "idle";
 	const percent = publishing && publishing.total > 0 ? Math.min(100, Math.round((publishing.sent / publishing.total) * 100)) : 0;
-	const statusValue = link ? (changed ? "Published, changed since" : "Published") : "Not published";
+	const statusValue = link ? (changed ? "Edited since publishing" : "Published") : "Not published";
+	const version = shareVersionRows(link, { updatedAt: artifact.updatedAt, size: snapshot?.size ?? artifact.size }, changed);
 	const pageFiles = snapshot?.files.length || snapshot?.skipped.length
 		? [`${snapshot.files.length} included`, snapshot.skipped.length ? `${snapshot.skipped.length} left out` : ""].filter(Boolean).join(", ")
 		: undefined;
@@ -361,13 +362,21 @@ function ArtifactShareContent() {
 	return screen(
 		<SettingsForm testID="artifact-share">
 			<SettingsSection title={artifact.name}>
-				<SettingsValueRow icon={link && !changed ? "status" : "notPublished"} label="Status" value={statusValue} tone={link && !changed ? "good" : "default"} />
-				<SettingsValueRow icon="fileSize" label="Size" value={formatArtifactSize(snapshot?.size ?? artifact.size)} />
+				<SettingsValueRow icon={!link ? "notPublished" : changed ? "outdated" : "status"} label="Status" value={statusValue} tone={!link ? "default" : changed ? "warning" : "good"} testID="artifact-share-status" />
+				{version.published ? <SettingsValueRow icon="publishedVersion" label="Published version" value={version.published} testID="artifact-share-published-version" /> : null}
+				{version.current ? <SettingsValueRow icon="currentVersion" label="Current file" value={version.current} testID="artifact-share-current-version" /> : null}
+				<SettingsValueRow icon="fileSize" label="Size" value={version.size} />
 				{pageFiles ? <SettingsValueRow icon="pageFiles" label="Page files" value={pageFiles} /> : null}
 				{/* A link is managed without preparing the file: the reason only matters while it keeps Publish off. */}
 				{loaded.prepareError && !link ? <SettingsValueRow icon="cancel" label="Can't publish" value={loaded.prepareError} tone="bad" wraps /> : null}
 				{cloud && !backend?.canChange ? <SettingsValueRow icon="cancel" label="Can't publish" value="Only the person who started this session can share its files." tone="bad" wraps /> : null}
 			</SettingsSection>
+			{/* The link serves an older version: updating it comes right under the status that says so. */}
+			{changed && link && !publishing ? (
+				<SettingsSection>
+					<SettingsButtonRow icon="refresh" label="Republish" onPress={() => void publish()} disabled={busy || !canPublish} testID="artifact-share-republish" />
+				</SettingsSection>
+			) : null}
 			{privateLinks ? (
 				<SettingsChoiceSection
 					title="Who can open it"
@@ -387,7 +396,6 @@ function ArtifactShareContent() {
 				<SettingsSection>
 					<SettingsButtonRow icon="copy" label="Copy link" onPress={() => void copyLink()} disabled={busy} />
 					<SettingsButtonRow icon="share" label="Share link" onPress={shareLink} disabled={busy} />
-					{changed ? <SettingsButtonRow icon="refresh" label="Republish" onPress={() => void publish()} disabled={busy || !canPublish} /> : null}
 					<SettingsButtonRow icon="remove" label="Unpublish" destructive onPress={unpublish} disabled={busy} loading={phase.kind === "working"} />
 				</SettingsSection>
 			) : (
