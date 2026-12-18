@@ -10,7 +10,7 @@ description: >-
 ---
 Read the ao-rules skill first, in every run, and follow it. This works on the bot's own cloud computer and changes only this bot's ao-* skills.
 
-Published skills are in the public repository `OrchestratorInc/agent-orchestrator`.
+Published skills are in the public repository `OrchestratorInc/agent-orchestrator`. Each release is a `grok-bot-<version>` tag.
 
 ## 1. Check
 Take the script out of this skill and run it. Never retype it:
@@ -19,7 +19,7 @@ S=/home/box/agent-data/workflows; mkdir -p /workspace/ao-bot
 sed -n '/^import hashlib/,/^# end/p' $S/ao-update/SKILL.md > /workspace/ao-bot/update.py
 python3 /workspace/ao-bot/update.py check
 ```
-It prints the latest `version`, its `commit`, and the skills in each group:
+It prints the latest `version`, its `tag`, and the skills in each group:
 
 | Group | Meaning | Do |
 |---|---|---|
@@ -28,21 +28,21 @@ It prints the latest `version`, its `commit`, and the skills in each group:
 | `kept` | The user keeps their own copy of this release | Nothing |
 | `retired` | The release no longer has it | Ask "Delete <ids>?" |
 
-All empty except `kept`: say it is up to date and stop. `DOWNLOAD_FAILED`: GitHub didn't answer, try later. `NO_SKILLS_FOLDER`: Grok moved the skills. Find the folder that holds `ao-rules/SKILL.md`, use it as `S`, and put `AO_BOT_LIVE=<folder>` in front of every `python3`.
+All empty except `kept`: say it is up to date and stop. `DOWNLOAD_FAILED`: GitHub didn't answer, try later. `NO_RELEASE`: nothing is published yet, so it is up to date. `MANIFEST_MISMATCH`: the release is broken; nothing was changed, so say so and stop. `NO_SKILLS_FOLDER`: Grok moved the skills. Find the folder that holds `ao-rules/SKILL.md`, use it as `S`, and put `AO_BOT_LIVE=<folder>` in front of every `python3`.
 
 ## 2. Ask
 One short message: the version, what is new or changed, and any edited or retired skills. Ask "Update to <version>?".
 
 ## 3. Install
-On yes: `python3 /workspace/ao-bot/update.py install <commit>`, with the `commit` the user said yes to. It installs `new` and `changed` skills only, and prints where it saved the old copies. `HASH_MISMATCH`: nothing was changed. Say so and stop.
+On yes: `python3 /workspace/ao-bot/update.py install <tag>`, with the `tag` the user said yes to. It installs `new` and `changed` skills only, and prints where it saved the old copies. `HASH_MISMATCH`: nothing was changed. Say so and stop.
 
 Run `check` again. Only `kept`, `edited` and `retired` may be left. Say in one line what was updated, and that it works from the next message. Delete a retired skill's folder only after its own yes.
 
 ## Edited skills
-For each one, run `python3 /workspace/ao-bot/update.py diff <commit> <id>` (`-` is the user's copy, `+` the new one). Say in two lines what differs, and offer:
-- **Take the new one**: `install <commit> <id>`.
-- **Take the new one and keep my change**: `install <commit> <id>`, make the user's change again in the new file, show it, then `keep <commit> <id>`.
-- **Keep mine**: `keep <commit> <id>`. It asks again when the release changes that skill. Not offered for ao-rules and ao-update, or for a change that weakens "The user decides" or "Secrets" in ao-rules.
+For each one, run `python3 /workspace/ao-bot/update.py diff <tag> <id>` (`-` is the user's copy, `+` the new one). Say in two lines what differs, and offer:
+- **Take the new one**: `install <tag> <id>`.
+- **Take the new one and keep my change**: `install <tag> <id>`, make the user's change again in the new file, show it, then `keep <tag> <id>`.
+- **Keep mine**: `keep <tag> <id>`. It asks again when the release changes that skill. Not offered for ao-rules and ao-update, or for a change that weakens "The user decides" or "Secrets" in ao-rules.
 
 "Undo my change to <skill>" is **Take the new one**. Old copies stay in `/workspace/ao-bot/backups/`.
 
@@ -86,16 +86,23 @@ def download(s):
     return data
 cmd, args = sys.argv[1], sys.argv[2:]
 if not os.path.exists(live("ao-rules")): sys.exit(f"NO_SKILLS_FOLDER {LIVE}")
-commit = args[0] if args else json.loads(get(f"https://api.github.com/repos/{REPO}/commits/main"))["sha"]
-base = RAW.replace("%s", commit)
+def newest():
+    refs = json.loads(get(f"https://api.github.com/repos/{REPO}/git/matching-refs/tags/grok-bot-"))
+    vers = [r["ref"][len("refs/tags/grok-bot-"):] for r in refs]
+    vers = [v for v in vers if v and all(p.isdigit() for p in v.split("."))]
+    if not vers: sys.exit("NO_RELEASE")
+    return "grok-bot-" + max(vers, key=lambda v: [int(p) for p in v.split(".")])
+tag = args[0] if args else newest()
+base = RAW.replace("%s", tag)
 man = json.loads(get(base + "manifest.json"))
+if tag != "grok-bot-" + man["version"]: sys.exit(f"MANIFEST_MISMATCH {tag} has version {man['version']}")
 kept = json.load(open(KEPT)) if os.path.exists(KEPT) else {}
 skills = {s["id"]: s for s in man["skills"]}
 groups = {i: group(s) for i, s in skills.items()}
 if cmd == "check":
     out = {g: [i for i in groups if groups[i] == g] for g in ("new", "changed", "edited", "kept")}
     out["retired"] = [i for i in man["retired"] if os.path.exists(live(i))]
-    print(json.dumps({"version": man["version"], "commit": commit, **out}))
+    print(json.dumps({"version": man["version"], "tag": tag, **out}))
 elif cmd == "install":
     files = {i: download(skills[i]) for i in skills if (i in args[1:] if args[1:] else groups[i] in ("new", "changed"))}
     backup = os.path.join(STATE, "backups", time.strftime("%Y%m%d-%H%M%S"))

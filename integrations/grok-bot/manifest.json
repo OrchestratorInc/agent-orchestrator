@@ -1,6 +1,6 @@
 {
  "name": "ao-grok-bot",
- "version": "2026.12.18.1",
+ "version": "2026.12.18.2",
  "skills": [
   {
    "id": "ao-actions",
@@ -77,10 +77,11 @@
   {
    "id": "ao-update",
    "path": "published/ao-update/SKILL.md",
-   "bytes": 6716,
-   "sha256": "0ba3916ba30f3ea9228d4608899482e522f74ec676aa11e4519361c32518000e",
+   "bytes": 7286,
+   "sha256": "1dfdffb83e6dff0a625a9d6c153831aab7cfae8c117a3f066ca097870f063cd5",
    "known": [
-    "ed0079c284cb910b3754821e3de9c023951b99e7b46c3ea536a6eea43ae8ea05"
+    "ed0079c284cb910b3754821e3de9c023951b99e7b46c3ea536a6eea43ae8ea05",
+    "53776884aabeecb014c6869bdff8df3d3bc4f4821c0ed18131d839fad768d083"
    ]
   },
   {

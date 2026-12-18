@@ -31,9 +31,9 @@ All bots of one Grok user share one skill folder. Installing or changing an `ao-
 
 ## Publish
 
-Installed bots read only `manifest.json` and `published/` on `main`. Editing `skills/` changes nothing for them.
+Installed bots read only `manifest.json` and `published/` at the newest `grok-bot-<version>` tag. Editing `skills/` or merging to `main` changes nothing for them.
 
-To publish, run `python3 make-manifest.py <version>` (for example `2026.12.18.1`, never a version that was published before) and merge the result. It copies `skills/` to `published/` and writes each file's sha256. Every bot then gets the release at its next update. Never edit `published/` by hand, and never delete it: a file there that doesn't match the manifest stops every update with `HASH_MISMATCH`.
+To publish, run `python3 make-manifest.py <version>` (for example `2026.12.18.1`, never a version that was published before) and merge the result. It copies `skills/` to `published/` and writes each file's sha256. Then tag the merge commit `grok-bot-<version>` and push the tag: every bot gets the release at its next update. Never edit `published/` by hand, and never delete it: a file there that doesn't match the manifest stops every update with `HASH_MISMATCH`.
 
 `ao-update` replaces a skill only if its text is one we published. A skill the user edited is shown to them first. A skill that a release removes is deleted only after their yes.
 
