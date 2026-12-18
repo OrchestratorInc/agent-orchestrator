@@ -1,6 +1,7 @@
 package orchestratorevent
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -418,5 +419,34 @@ func TestAHeldRoutinePausedBeforeUnpauseDoesNotKeepTheProjectUnpausing(t *testin
 	f.runDue()
 	if len(f.delivery.sent) == 0 {
 		t.Fatal("the idle wake never came: the project still counts as unpausing")
+	}
+}
+
+func TestABriefDueWhileTheProjectWasPausedDeliversTheDigestBeforeTheUnpauseWake(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_brief", "Morning brief", "0 9 * * *", "2h")
+	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].DeliversDigest = true })
+	h := f.routineLoop()
+	var sentBeforeDigest []int
+	h.SetDigestDelivery(func(_ context.Context, projectID domain.ProjectID, why string) error {
+		if projectID != "proj" || why != "brief routine" {
+			t.Errorf("digest for %s (%s)", projectID, why)
+		}
+		sentBeforeDigest = append(sentBeforeDigest, len(f.delivery.sent))
+		return nil
+	})
+	f.setPaused(true)
+	f.at(h, 14, 9, 0)
+	if len(sentBeforeDigest) != 0 {
+		t.Fatalf("digest sent while paused: %v", sentBeforeDigest)
+	}
+	f.setPaused(false)
+	f.at(h, 14, 15, 0)
+	f.at(h, 14, 15, 1)
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "Routine 'Morning brief' is due") {
+		t.Fatalf("unpause wakes = %+v, want the brief once", f.delivery.sent)
+	}
+	if len(sentBeforeDigest) != 1 || sentBeforeDigest[0] != 0 {
+		t.Fatalf("digest deliveries = %v, want one, before the unpause wake", sentBeforeDigest)
 	}
 }

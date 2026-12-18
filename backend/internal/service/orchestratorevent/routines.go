@@ -178,6 +178,14 @@ func (h *HealthLoop) recordRoutine(ctx context.Context, d dueRoutine, projectID 
 	return nil
 }
 
+// deliverBriefDigest sends the project's waiting digest before any routine about to run that is a brief (deliversDigest).
+func (h *HealthLoop) deliverBriefDigest(ctx context.Context, projectID domain.ProjectID, workers, wake []dueRoutine) error {
+	if h.digest == nil || !slices.ContainsFunc(append(slices.Clone(workers), wake...), func(d dueRoutine) bool { return d.routine.DeliversDigest }) {
+		return nil
+	}
+	return h.digest(ctx, projectID, "brief routine")
+}
+
 func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 	var errs []error
 	for _, project := range t.projects {
@@ -205,9 +213,7 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 				wake = append(wake, d)
 			}
 		}
-		if h.digest != nil && slices.ContainsFunc(append(slices.Clone(workers), wake...), func(d dueRoutine) bool { return d.routine.DeliversDigest }) {
-			errs = append(errs, h.digest(ctx, projectID, "brief routine"))
-		}
+		errs = append(errs, h.deliverBriefDigest(ctx, projectID, workers, wake))
 		if len(workers) > 0 {
 			errs = append(errs, h.startRoutineWorkers(ctx, projectID, workers, t))
 		}
