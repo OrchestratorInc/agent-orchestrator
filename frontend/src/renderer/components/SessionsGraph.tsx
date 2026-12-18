@@ -4,6 +4,8 @@ import { Maximize2, ZoomIn, ZoomOut } from "@/components/app-icons";
 import type { WorkspaceSession } from "../types/workspace";
 import { steppedZoom, wheelZoomFactor } from "../lib/artifact-zoom";
 import { blockerGraph, type BlockerEdge } from "../lib/session-graph";
+import { isBaseFailureNode, withBaseFailureNodes } from "../lib/base-ci";
+import { BaseCIFailureNode } from "./BaseCIFailure";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -21,12 +23,23 @@ const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
  * scroll or a pinch zooms around the pointer, and the controls step, reset or
  * fit the whole graph. CSS zoom changes layout, so the scroll area follows the
  * zoomed size. A search passes its matches as `sessions` and every session as
- * `context`: the blockers that keep a match in its group are dimmed.
+ * `context`: the blockers that keep a match in its group are dimmed. A check
+ * failing on the base branch is a node above the sessions it holds, or above
+ * the session fixing it once that one is shown.
  */
-export function SessionsGraph({ sessions, context = sessions, renderSessionCard }: { sessions: WorkspaceSession[]; context?: WorkspaceSession[]; renderSessionCard: RenderCard }) {
+export function SessionsGraph({ sessions, context = sessions, openSessionFor, renderSessionCard }: {
+	sessions: WorkspaceSession[];
+	context?: WorkspaceSession[];
+	/** Opens a session a base-failure node names. */
+	openSessionFor?: (sessionId: string) => (() => void) | undefined;
+	renderSessionCard: RenderCard;
+}) {
 	const { t } = useTranslation();
-	const graph = useMemo(() => blockerGraph(sessions, context), [sessions, context]);
-	const listed = useMemo(() => new Set(sessions.map((session) => session.id)), [sessions]);
+	const shown = useMemo(() => withBaseFailureNodes(sessions), [sessions]);
+	const known = useMemo(() => (context === sessions ? shown : withBaseFailureNodes(context)), [context, sessions, shown]);
+	const graph = useMemo(() => blockerGraph(shown, known), [shown, known]);
+	const listed = useMemo(() => new Set(shown.map((session) => session.id)), [shown]);
+	const renderNode = (session: WorkspaceSession) => (isBaseFailureNode(session) ? <BaseCIFailureNode node={session} openSessionFor={openSessionFor} /> : renderSessionCard(session));
 	const [pointed, setPointed] = useState<string | null>(null);
 	const lit = useMemo(() => (pointed ? chainThrough(graph.edges, pointed) : null), [graph, pointed]);
 	const scrollRef = useRef<HTMLDivElement>(null);
@@ -124,7 +137,7 @@ export function SessionsGraph({ sessions, context = sessions, renderSessionCard 
 							listed={listed}
 							lit={lit}
 							onPoint={setPointed}
-							renderSessionCard={renderSessionCard}
+							renderSessionCard={renderNode}
 						/>
 					))}
 				</ul>

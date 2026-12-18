@@ -111,58 +111,80 @@ describe("blockerGraph", () => {
 	});
 });
 
-describe("a loop of parent links", () => {
-	// The daemon refuses one, but older data may hold one: it still shows, cut once.
-	it("shows in the sidebar tree, cut at its first member", () => {
-		const loop = [
-			session("a", "2026-01-01T00:01:00Z", { parentSessionId: "b" }),
-			session("b", "2026-01-01T00:02:00Z", { parentSessionId: "a" }),
-			session("c", "2026-01-01T00:03:00Z", { parentSessionId: "b" }),
-		];
-		expect(nestInOrder(loop).map(({ session, depth }) => [session.id, depth])).toEqual([["a", 0], ["b", 1], ["c", 2]]);
-	});
-});
+// A link naming only a session: what `ao session set-blockers --session` declares.
+const waitsOn = (id: string) => ({ number: 0, url: "", session: id });
+const tree = (rows: { session: WorkspaceSession; depth: number }[]) => rows.map(({ session: one, depth }) => [one.id, depth]);
 
 describe("nestInOrder", () => {
-	it("puts each child after its parent and keeps the given order among siblings", () => {
+	it("puts each session after the session it waits on and keeps the given order among siblings", () => {
 		const rows = nestInOrder([
-			session("c", "2026-01-01T00:03:00Z", { parentSessionId: "a" }),
+			session("c", "2026-01-01T00:03:00Z", { blockedBy: [waitsOn("a")] }),
 			session("a", "2026-01-01T00:01:00Z"),
-			session("b", "2026-01-01T00:02:00Z", { parentSessionId: "a" }),
-			session("d", "2026-01-01T00:04:00Z", { parentSessionId: "b" }),
-			session("e", "2026-01-01T00:05:00Z", { parentSessionId: "not-listed" }),
+			session("b", "2026-01-01T00:02:00Z", { blockedBy: [waitsOn("a")] }),
+			session("d", "2026-01-01T00:04:00Z", { blockedBy: [waitsOn("b")] }),
+			session("e", "2026-01-01T00:05:00Z", { blockedBy: [waitsOn("not-listed")] }),
 		]);
-		expect(rows.map(({ session, depth }) => [session.id, depth])).toEqual([["a", 0], ["c", 1], ["b", 1], ["d", 2], ["e", 0]]);
+		expect(tree(rows)).toEqual([["a", 0], ["c", 1], ["b", 1], ["d", 2], ["e", 0]]);
+	});
+
+	it("reads a session the blocker says it blocks", () => {
+		const rows = nestInOrder([
+			session("waiting", "2026-01-01T00:02:00Z", { prs: [pr(2)] }),
+			session("blocker", "2026-01-01T00:01:00Z", { prs: [pr(1)], blocks: [{ number: 2, url: url(2) }, waitsOn("by-id")] }),
+			session("by-id", "2026-01-01T00:03:00Z"),
+		]);
+		expect(tree(rows)).toEqual([["blocker", 0], ["waiting", 1], ["by-id", 1]]);
 	});
 
 	it("puts a tree where its first listed member is, even when its root is listed last", () => {
-		// A pinned session leads the list; the session that started it comes last.
+		// A pinned session leads the list; the session it waits on comes last.
 		const rows = nestInOrder([
-			session("pinned", "2026-01-01T00:06:00Z", { parentSessionId: "u" }),
+			session("pinned", "2026-01-01T00:06:00Z", { blockedBy: [waitsOn("u")] }),
 			...["a", "b", "c", "d", "e"].map((id, index) => session(id, `2026-01-01T00:0${index}:00Z`)),
 			session("u", "2026-01-01T00:00:30Z"),
 		]);
-		expect(rows.map(({ session, depth }) => [session.id, depth])).toEqual([
-			["u", 0], ["pinned", 1], ["a", 0], ["b", 0], ["c", 0], ["d", 0], ["e", 0],
-		]);
+		expect(tree(rows)).toEqual([["u", 0], ["pinned", 1], ["a", 0], ["b", 0], ["c", 0], ["d", 0], ["e", 0]]);
 	});
 
-	it("nests listed sessions under ancestors only the context holds, each tree where its first member was", () => {
-		const orchestrator = session("orch", "2026-01-01T00:00:00Z", { kind: "orchestrator" });
-		const oldOrchestrator = session("old-orch", "2026-01-01T00:00:00Z", { kind: "orchestrator", isTerminated: true });
+	it("nests listed sessions under blockers only the context holds, each tree where its first member was", () => {
+		const archived = session("old", "2026-01-01T00:00:00Z", { prs: [pr(1)], isTerminated: true });
+		const unlisted = session("other", "2026-01-01T00:00:00Z");
 		const rows = nestInOrder(
 			[
-				session("needs-you", "2026-01-01T00:05:00Z", { parentSessionId: "old-orch" }),
+				session("needs-you", "2026-01-01T00:05:00Z", { blockedBy: [{ number: 1, url: url(1) }] }),
 				session("solo", "2026-01-01T00:04:00Z"),
-				session("w1", "2026-01-01T00:03:00Z", { parentSessionId: "orch" }),
-				session("w2", "2026-01-01T00:02:00Z", { parentSessionId: "old-orch" }),
+				session("w1", "2026-01-01T00:03:00Z", { blockedBy: [waitsOn("other")] }),
+				session("w2", "2026-01-01T00:02:00Z", { blockedBy: [{ number: 1, url: url(1), session: "old" }] }),
 			],
-			[orchestrator, oldOrchestrator],
+			[archived, unlisted],
 		);
-		expect(rows.map(({ session, depth }) => [session.id, depth])).toEqual([
-			["old-orch", 0], ["needs-you", 1], ["w2", 1],
-			["solo", 0],
-			["orch", 0], ["w1", 1],
+		expect(tree(rows)).toEqual([["old", 0], ["needs-you", 1], ["w2", 1], ["solo", 0], ["other", 0], ["w1", 1]]);
+	});
+
+	it("puts a session that waits on several under the nearest one, as the Gantt does", () => {
+		const rows = nestInOrder([
+			session("a", "2026-01-01T00:01:00Z"),
+			session("x", "2026-01-01T00:03:00Z", { blockedBy: [waitsOn("a"), waitsOn("b")] }),
+			session("b", "2026-01-01T00:02:00Z", { blockedBy: [waitsOn("a")] }),
 		]);
+		expect(tree(rows)).toEqual([["a", 0], ["b", 1], ["x", 2]]);
+	});
+
+	it("does not nest a session under the session that started it", () => {
+		const rows = nestInOrder([
+			session("orch", "2026-01-01T00:00:00Z", { kind: "orchestrator" }),
+			session("w", "2026-01-01T00:01:00Z", { parentSessionId: "orch" }),
+		]);
+		expect(tree(rows)).toEqual([["orch", 0], ["w", 0]]);
+	});
+
+	// Only stale facts make a loop: it still shows, cut once.
+	it("shows a loop of waits cut at the session that started first", () => {
+		const rows = nestInOrder([
+			session("a", "2026-01-01T00:01:00Z", { blockedBy: [waitsOn("b")] }),
+			session("b", "2026-01-01T00:02:00Z", { blockedBy: [waitsOn("a")] }),
+			session("c", "2026-01-01T00:03:00Z", { blockedBy: [waitsOn("b")] }),
+		]);
+		expect(tree(rows)).toEqual([["a", 0], ["b", 1], ["c", 2]]);
 	});
 });

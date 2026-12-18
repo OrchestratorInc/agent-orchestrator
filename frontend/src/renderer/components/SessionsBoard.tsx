@@ -68,6 +68,7 @@ import { useDiagnosticsEnabled, usePressureState, useSessionMemory } from "../ho
 import { AppMemoryIndicator, toSessionFacts } from "./SessionMemoryPanel";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { BaseCIBanner, WakeAgentAnyway } from "./BaseCIFailure";
 import { SessionsGantt } from "./SessionsGantt";
 import { SessionsGraph } from "./SessionsGraph";
 import { useViewPreferencesStore, type BoardView } from "../stores/view-preferences-store";
@@ -403,6 +404,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	// facts and the same actions.
 	const renderSessionCard = (session: WorkspaceSession) => (
 		<BoardSessionCardAdapter
+			backgroundTasks={!hostId || connected ? <WakeAgentAnyway hostId={hostId} session={session} /> : undefined}
 			participants={participantsBySession.get(session.id)}
 			me={cloudUserId}
 			memory={memoryBySession?.get(session.id)}
@@ -475,6 +477,10 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
 
+			{!showWelcome && (!hostId || connected) ? (
+				// Above the lanes, not in them: the lanes shrink to fit under it.
+				<BaseCIBanner hostId={hostId} openSessionFor={openSessionFor} sessions={boardSessions} workspaces={workspaces} />
+			) : null}
 			<div className={cn("min-h-0 flex-1 overflow-hidden", hostOffline && workspace && "opacity-75")} data-host-offline={hostOffline && workspace ? "" : undefined}>
 				{projectId && !guest && health.state !== "ok" && (!hostId || connected) ? (
 					<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground" data-telemetry-zone="board.notice">
@@ -538,7 +544,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 					</div>
 				) : boardView === "graph" ? (
 					// Every live session is a node, and an archived one whose open PR a live one waits on.
-					<SessionsGraph context={searching ? hierarchySessions : undefined} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />
+					<SessionsGraph context={searching ? hierarchySessions : undefined} openSessionFor={openSessionFor} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />
 				) : boardView === "gantt" ? (
 					<SessionsGantt context={searching ? hierarchySessions : undefined} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />
 				) : (
