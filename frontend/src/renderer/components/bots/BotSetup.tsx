@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Cloud, ExternalLink, FolderOpen, GitFork, Laptop, LoaderCircle, TriangleAlert } from "@/components/app-icons";
+import { ArrowLeft, Check, Cloud, ExternalLink, FolderOpen, GitFork, Laptop, LoaderCircle, Plus, TriangleAlert } from "@/components/app-icons";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
@@ -25,6 +25,7 @@ import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
@@ -203,20 +204,45 @@ function PageChoiceBody({ choice }: { choice: Choice }) {
 					</span>
 				) : null}
 			</span>
-			{choice.badge && !choice.warning ? <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{choice.badge}</span> : null}
-			{choice.checked && !choice.warning ? (
-				<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-full bg-(--setup-pick) text-(color:--account-badge-foreground)">
-					<Check className="size-icon-xs" strokeWidth={3} />
+			{choice.badge && !choice.warning ? <span className="shrink-0 text-xs text-muted-foreground">{choice.badge}</span> : null}
+			{choice.warning || choice.pending ? null : (
+				<span
+					aria-hidden="true"
+					className={cn(
+						"flex size-5 shrink-0 items-center justify-center rounded-md",
+						choice.checked ? "bg-(--setup-pick) text-(color:--account-badge-foreground)" : "ring-1 ring-inset ring-foreground/20",
+					)}
+				>
+					{choice.checked ? <Check className="size-icon-xs" strokeWidth={3} /> : null}
 				</span>
-			) : null}
+			)}
 		</>
+	);
+}
+
+type SetupAction = { id: string; icon: ReactNode; label: string; disabled: boolean; onClick: () => void };
+
+/** One way to add a repo on the onboarding's page: its icon in a tile, its words, and a plus. */
+function SetupActionTile({ action }: { action: SetupAction }) {
+	return (
+		<Pressable
+			disabled={action.disabled}
+			onClick={action.onClick}
+			className="flex min-h-14 items-center gap-3 rounded-xl border border-foreground/10 px-3 py-2.5 text-control font-medium text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50"
+		>
+			<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-icon-sm">
+				{action.icon}
+			</span>
+			<span className="min-w-0 flex-1 truncate">{action.label}</span>
+			<Plus aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+		</Pressable>
 	);
 }
 
 const pageChoiceClass = (active: boolean) =>
 	cn(
 		"flex min-h-14 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-xl px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
-		"aria-pressed:bg-(--setup-pick)/15 aria-pressed:hover:bg-(--setup-pick)/20",
+		"aria-pressed:bg-interactive-hover",
 		active && "bg-accent/50",
 	);
 
@@ -387,12 +413,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 				})}
 			</ul>
 			{error ? <p role="alert" className="px-3 pt-1 text-sm text-error">{error}</p> : null}
-			{page ? (
-				<div className="mt-2 flex flex-col gap-2 border-t border-border pt-2" data-setup-footer="">
-					<div className="grid grid-cols-2 [&>*]:justify-center">{footerStart}</div>
-					{footerEnd}
-				</div>
-			) : footerStart || footerEnd ? (
+			{page ? null : footerStart || footerEnd ? (
 				<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5" data-setup-footer="">
 					{footerStart}
 					<span className="flex-1" />
@@ -753,17 +774,40 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "ch
 		);
 		// A folder still uploading is not picked yet, so Continue waits for it.
 		const continueButton = nothingToPick ? null : (
-			<Button variant="primary" size={page ? "lg" : "sm"} className={page ? "w-full" : undefined} disabled={busy || Boolean(sources?.busy) || picked.length === 0 || pickedBlocked} onClick={() => void continueRepos(picked)}>
+			<Button variant="primary" size={page ? "lg" : "sm"} className={page ? "flex-1" : undefined} disabled={busy || Boolean(sources?.busy) || picked.length === 0 || pickedBlocked} onClick={() => void continueRepos(picked)}>
 				{t("bots.setup.continue")}
 			</Button>
 		);
 		if (page) {
-			// The page's card ends on Continue, with Add later full width under it.
-			footerEnd = continueButton;
+			// Under the page's card: its ways to add a repo as tiles, then Add later beside a wider Continue.
+			const actions: SetupAction[] = sources
+				? [
+						{ id: "folder", icon: <FolderOpen aria-hidden="true" />, label: t("bots.repos.openFolder"), disabled: busy || sources.busy, onClick: sources.openFolder },
+						{
+							id: "github",
+							icon: <GitHubIcon className="size-icon-sm" />,
+							label: sources.connected ? t("projectBots.cloudRepos.giveAccessMore") : t("projectBots.cloudRepos.connectGitHub"),
+							disabled: busy || sources.connecting,
+							onClick: sources.connect,
+						},
+					]
+				: [
+						{ id: "folder", icon: <FolderOpen aria-hidden="true" />, label: host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder"), disabled: busy, onClick: () => adding.openFolder() },
+						// A clone lands on this machine, so a self-hosted orchestrator has none.
+						...(host ? [] : [{ id: "clone", icon: <GitFork aria-hidden="true" />, label: t("bots.repos.clone"), disabled: busy, onClick: () => cloning.start() }]),
+					];
 			below = (
-				<Button variant="secondary" size="lg" className="w-full" disabled={busy} onClick={() => void reposLater()}>
-					{t("bots.setup.later")}
-				</Button>
+				<>
+					<div className={cn("grid gap-2", actions.length > 1 && "grid-cols-2")} data-setup-footer="">
+						{actions.map((action) => <SetupActionTile key={action.id} action={action} />)}
+					</div>
+					<div className="mt-1.5 flex gap-2">
+						<Button variant="outline" size="lg" className={nothingToPick ? "flex-1" : "w-1/3"} disabled={busy} onClick={() => void reposLater()}>
+							{t("bots.setup.later")}
+						</Button>
+						{continueButton}
+					</div>
+				</>
 			);
 		} else {
 			footerEnd = (
