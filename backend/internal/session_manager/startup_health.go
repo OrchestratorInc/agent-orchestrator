@@ -79,6 +79,10 @@ func (m *Manager) relaunchChangedOrchestrator(ctx context.Context, rec domain.Se
 	if err := m.recordAgentExited(ctx, rec); err != nil {
 		return err
 	}
+	if m.backgroundContext == nil {
+		// Nothing owns a background resume: the user resumes it.
+		return nil
+	}
 	m.logger.Info("reconcile: relaunching orchestrator whose launch changed", "sessionID", rec.ID)
 	go m.resumeAfterReconcile(m.backgroundContext, rec.ID)
 	return nil
@@ -87,9 +91,6 @@ func (m *Manager) relaunchChangedOrchestrator(ctx context.Context, rec domain.Se
 // resumeAfterReconcile resumes a session once the startup check that holds it
 // lets go, giving up after a bounded wait.
 func (m *Manager) resumeAfterReconcile(ctx context.Context, id domain.SessionID) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		_, err := m.ResumeAgentWithMode(ctx, id)

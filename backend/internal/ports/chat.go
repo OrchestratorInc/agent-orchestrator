@@ -59,11 +59,6 @@ var (
 	ErrChatRecoveryInconclusive = errors.New("chat conversation recovery is inconclusive")
 	// ErrChatHostNotRunning is a definitive observation that no provider host exists.
 	ErrChatHostNotRunning = errors.New("chat provider host is not running")
-	// ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
-	// provider itself because the launch it needs changed (an Orchestrator V2
-	// orchestrator's fixed permissions): the session should start again rather
-	// than wait for the user to resume it.
-	ErrChatLaunchChanged = errors.New("chat provider launch changed")
 	// ErrChatProviderSessionLost means the provider process is still running
 	// but answers for this conversation's session as if it does not exist.
 	// claude-agent-acp drops a session from memory when the Claude Code process
@@ -135,6 +130,12 @@ var (
 	// the next prompt would fail too.
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
+
+// ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
+// provider itself because the launch it needs changed (an Orchestrator V2
+// orchestrator's fixed permissions): the session should start again rather than
+// wait for the user to resume it.
+var ErrChatLaunchChanged = errors.New("chat provider launch changed")
 
 // ChatHistoryMismatchDimension identifies the exact durable checkpoint fact a
 // provider replay has not reached. Callers may offer provider-history recovery

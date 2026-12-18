@@ -1113,8 +1113,10 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if req.Method == codexproto.MethodItemCommandExecutionRequestApproval && c.noFileEdits {
 		// An orchestrator runs only ao and read-only commands, or writes into its
 		// artifacts or a temp folder; anything else is declined, not put to the user.
+		// A request whose command cannot be read is declined like a refused one.
 		var p approvalPayload
-		if err := json.Unmarshal(req.Params, &p); err != nil || p.Command == "" {
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Command == "" {
 			return map[string]any{"decision": "decline"}, nil
 		}
 		if allowed, _ := orchestratorshell.Allowed(p.Command, c.writableDir); !allowed {
