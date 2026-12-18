@@ -60,18 +60,36 @@ func (u *usageLimitTracker) observe(n notification, rootThread string, now time.
 		var wire capacityWireBucket
 		if json.Unmarshal(n.Params, &p) != nil || json.Unmarshal(p.RateLimits, &wire) != nil {
 			u.limits, u.resetAt = capacityWireBucket{}, time.Time{}
+			u.invalidateFailureReset()
 			return
 		}
 		if wire.LimitID != nil && *wire.LimitID != "codex" {
 			u.ambiguous = true
+			u.invalidateFailureReset()
 			return
 		}
 		if u.ambiguous {
 			return
 		}
-		u.limits = mergeCapacityBucket(u.limits, wire)
-		u.resetAt = codexUsageLimitResetAt(u.limits, now)
+		merged := mergeCapacityBucket(u.limits, wire)
+		reset, valid := codexUsageLimitReset(merged, now)
+		if !valid || capacityWindowDroppedReset(u.limits.Primary, merged.Primary, u.failureResetsAt) ||
+			capacityWindowDroppedReset(u.limits.Secondary, merged.Secondary, u.failureResetsAt) {
+			u.invalidateFailureReset()
+		}
+		u.limits, u.resetAt = merged, reset
 	}
+}
+
+func (u *usageLimitTracker) invalidateFailureReset() {
+	if u.failureTurnID == u.turnID {
+		u.failureResetsAt = time.Time{}
+	}
+}
+
+func capacityWindowDroppedReset(previous, merged *capacityWireWindow, reset time.Time) bool {
+	return !reset.IsZero() && previous != nil && previous.ResetsAt != nil && merged.ResetsAt == nil &&
+		*previous.ResetsAt == reset.Unix()
 }
 
 // mergeCapacityBucket folds a sparse rolling rate-limit update into this turn's
@@ -127,31 +145,41 @@ func mergeCapacityWindow(kept, update *capacityWireWindow) *capacityWireWindow {
 // codexUsageLimitResetAt is shared by turn notifications and account reads.
 // Display-normalized capacity alone cannot distinguish rolling and spend caps.
 func codexUsageLimitResetAt(wire capacityWireBucket, now time.Time) time.Time {
+	reset, _ := codexUsageLimitReset(wire, now)
+	return reset
+}
+
+func codexUsageLimitReset(wire capacityWireBucket, now time.Time) (reset time.Time, valid bool) {
 	if wire.LimitID == nil || *wire.LimitID != "codex" || !wire.primaryReported || !wire.secondaryReported ||
 		(wire.SpendControlReached != nil && *wire.SpendControlReached) ||
 		(wire.RateLimitReachedType != nil && *wire.RateLimitReachedType != "rate_limit_reached" && *wire.RateLimitReachedType != "") {
-		return time.Time{}
+		return time.Time{}, false
 	}
 	var latest time.Time
+	var elapsed bool
 	for _, window := range []*capacityWireWindow{wire.Primary, wire.Secondary} {
 		if window == nil {
 			continue
 		}
 		normalized := normalizeCapacityWindow(window)
 		if normalized == nil {
-			return time.Time{}
+			return time.Time{}, false
 		}
 		if normalized.UsedPercent < 100 {
 			continue
 		}
-		if normalized.ResetsAt == nil || !normalized.ResetsAt.After(now) {
-			return time.Time{}
+		if normalized.ResetsAt == nil {
+			return time.Time{}, false
 		}
+		elapsed = elapsed || !normalized.ResetsAt.After(now)
 		if normalized.ResetsAt.After(latest) {
 			latest = *normalized.ResetsAt
 		}
 	}
-	return latest
+	if elapsed {
+		return time.Time{}, true
+	}
+	return latest, true
 }
 
 func (u *usageLimitTracker) decorate(ev ports.ChatEvent, now time.Time) ports.ChatEvent {
