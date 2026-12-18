@@ -7,7 +7,7 @@ import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { answerText, enumOptions, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
+import { answerText, enumOptions, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
@@ -27,20 +27,29 @@ type CardQuestion = {
 	required: boolean;
 };
 
-/** The questions of a form, when every one is a choice a card can draw; otherwise the dock asks. */
-export function cardQuestions(activity: ConversationActivity, harness?: string): CardQuestion[] | undefined {
+/**
+ * The questions of a form, when every one is a choice a card can draw; otherwise the dock asks.
+ * To "ask" a field beside a question must be its typed answer; to "show" a finished form, any
+ * such field is drawn as written under the question.
+ */
+export function cardQuestions(activity: ConversationActivity, harness?: string, use: "ask" | "show" = "ask"): CardQuestion[] | undefined {
 	if (activity.detail?.inputMode === "url") return undefined;
 	const schema = activity.detail?.schema;
 	const properties = Object.entries(schema?.properties ?? {}) as PropertyEntry[];
 	const form = questionForm(properties, harness);
 	if (!form) return undefined;
 	const required = new Set(schema?.required ?? []);
+	const otherAnswers = otherAnswerFields(properties);
 	const questions: CardQuestion[] = [];
 	for (const group of form.groups) {
 		const [question, other] = group;
 		if (!question) return undefined;
 		const options = enumOptions(question[1]);
 		if (options.length === 0) return undefined;
+		// "Something else" stands in for the pick only when the field is marked as the
+		// question's typed answer, as the daemon reads it. A field asked alongside the
+		// question is an answer of its own, so the dock asks the whole form.
+		if (use === "ask" && other && (otherAnswers.get(question[0]) !== other[0] || other[1].type !== "string")) return undefined;
 		questions.push({
 			name: question[0],
 			prompt: questionFormPrompt(form, question, activity.detail?.message),
@@ -229,31 +238,40 @@ function OptionText({ label, description, tone }: { label: string; description?:
 	);
 }
 
-/** What was picked or written for one question, as the card shows it. */
-function cardPicks(question: CardQuestion, content: Record<string, unknown> | undefined): string[] {
+/** What was answered to one question: the options picked, by value, and any answer written instead. */
+type CardPicks = { picked: readonly string[]; written: readonly string[] };
+
+function cardPicks(question: CardQuestion, content: Record<string, unknown> | undefined): CardPicks {
 	const value = content?.[question.name];
+	const values = Array.isArray(value) ? value : blank(value) ? [] : [value];
 	const property = { type: question.multi ? "array" : "string", oneOf: question.options.map((option) => ({ const: option.value, title: option.label })) };
-	const picks = Array.isArray(value) ? value.map((item) => answerText(property, item)) : blank(value) ? [] : [answerText(property, value)];
-	const written = question.other ? content?.[question.other] : undefined;
-	return typeof written === "string" && written.trim() ? [...picks, written.trim()] : picks;
+	const picked: string[] = [];
+	const written: string[] = [];
+	for (const item of values) {
+		if (typeof item === "string" && question.options.some((option) => option.value === item)) picked.push(item);
+		else written.push(answerText(property, item));
+	}
+	const other = question.other ? content?.[question.other] : undefined;
+	if (typeof other === "string" && other.trim()) written.push(other.trim());
+	return { picked, written };
 }
 
 /**
  * A question once it is answered or closed: the same card, every option still
  * listed, the pick ticked and the rest dimmed; or, with no pick, how it ended.
  */
-export function AnsweredCard({ prompt, options, picks, ending }: { prompt: string; options: CardQuestion["options"]; picks: readonly string[]; ending?: string }) {
-	// A written answer is not one of the options: it gets a row of its own.
-	const written = picks.filter((pick) => !options.some((option) => option.label === pick));
+export function AnsweredCard({ prompt, options, picks, ending }: { prompt: string; options: CardQuestion["options"]; picks: CardPicks; ending?: string }) {
 	return (
 		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
 			<ChatMarkdown safeOrigin text={prompt} className="break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
-			{picks.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
+			{picks.picked.length === 0 && picks.written.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
 				<>
+					{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
 					{options.map((option) => (
-						<AnsweredRow key={option.value} label={option.label} picked={picks.includes(option.label)} />
+						<AnsweredRow key={option.value} label={option.label.replace(/\s*\(recommended\)\s*$/i, "")} picked={picks.picked.includes(option.value)} />
 					))}
-					{written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked />)}
+					{/* A written answer is not one of the options: it gets a row of its own. */}
+					{picks.written.map((pick, index) => <AnsweredRow key={`written-${index}`} label={pick} picked />)}
 				</>
 			)}
 		</div>
@@ -281,7 +299,7 @@ export function AnsweredQuestions({ activity, harness, content, ending }: {
 	ending: string;
 }) {
 	const { t } = useTranslation();
-	const questions = cardQuestions(activity, harness);
+	const questions = cardQuestions(activity, harness, "show");
 	if (!questions) return null;
 	const shown = content ? questions : questions.slice(0, 1);
 	return (

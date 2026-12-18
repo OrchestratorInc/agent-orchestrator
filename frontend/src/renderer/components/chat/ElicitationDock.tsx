@@ -101,7 +101,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
-	if (bubbles && cardQuestions(activity, harness)) {
+	if (bubbles && cardQuestions(activity, harness, "show")) {
 		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? "This question was not answered." : outcome} />;
 	}
 	if (bubbles) {
@@ -965,7 +965,7 @@ function questionGroups(properties: PropertyEntry[], pattern: RegExp): PropertyE
 const CUSTOM_ANSWER_META_KEY = "_askUserQuestionCustomAnswer";
 
 /** Each marked question mapped to the field that answers it in free text. */
-function otherAnswerFields(properties: PropertyEntry[]): Map<string, string> {
+export function otherAnswerFields(properties: PropertyEntry[]): Map<string, string> {
 	const names = new Set(properties.map(([name]) => name));
 	const fields = new Map<string, string>();
 	for (const [name, property] of properties) {

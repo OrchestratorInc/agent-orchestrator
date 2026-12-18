@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
-import { BotQuestionCard, cardQuestions } from "./BotQuestionCard";
+import { AnsweredQuestions, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 
 const custom = (questionId: string) => ({ _askUserQuestionCustomAnswer: { questionId, isCustomAnswer: true } });
 
@@ -24,6 +24,12 @@ describe("BotQuestionCard", () => {
 		const options = screen.getAllByRole("radio");
 		expect(options.map((option) => option.textContent)).toEqual(["alpha" + "The alpha repo", "ao-landing"]);
 		expect(screen.getByText("Something else")).toBeInTheDocument();
+	});
+
+	it("leaves a form to the dock when the field beside a question is an answer of its own", () => {
+		const note = { type: "string", title: "Note" };
+		expect(cardQuestions(asked({ question_0: repo, question_0_custom: note }, ["question_0", "question_0_custom"]))).toBeUndefined();
+		expect(cardQuestions(asked({ question_0: repo, question_0_custom: { ...note, _meta: custom("question_0") } }))).toHaveLength(1);
 	});
 
 	it("answers as soon as an option is picked, and shows it picked", () => {
@@ -64,6 +70,13 @@ describe("BotQuestionCard", () => {
 		expect(onResolve).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: ["alpha", "landing"] });
+	});
+
+	it("ticks a picked (Recommended) option in place, with no row of its own", () => {
+		const recommended = { ...repo, oneOf: [{ const: "alpha", title: "alpha (Recommended)" }, { const: "landing", title: "ao-landing" }] };
+		render(<AnsweredQuestions activity={asked({ question_0: recommended })} content={{ question_0: "alpha" }} ending="Cancelled" />);
+		const rows = [...document.querySelectorAll("[data-history-question] .chat-question-option")];
+		expect(rows.map((row) => [row.textContent, row.hasAttribute("data-checked")])).toEqual([["alpha", true], ["ao-landing", false]]);
 	});
 
 	it("cancels from its close button", () => {
