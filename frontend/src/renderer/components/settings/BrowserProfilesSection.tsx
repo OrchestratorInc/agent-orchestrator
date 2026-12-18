@@ -202,7 +202,7 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 					>
 						<input
 							aria-label={t("settings.browserProfiles.name")}
-							className="h-full min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted disabled:cursor-not-allowed disabled:opacity-50"
+							className="h-full min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted disabled:opacity-50"
 							disabled={!bridge || loading}
 							maxLength={64}
 							onChange={(event) => setName(event.target.value)}

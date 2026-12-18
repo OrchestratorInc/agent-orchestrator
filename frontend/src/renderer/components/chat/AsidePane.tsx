@@ -634,7 +634,7 @@ function AsideReplyBox({
 					ref={editor}
 				/>
 				{canSendToAgent && !disabled && !firstComment ? (
-					<label className="flex w-fit cursor-pointer items-center gap-2 px-1.5 pt-1 pb-1 text-xs text-foreground" htmlFor={checkboxId} data-comment-send-to-agent="">
+					<label className="flex w-fit items-center gap-2 px-1.5 pt-1 pb-1 text-xs text-foreground" htmlFor={checkboxId} data-comment-send-to-agent="">
 						<Checkbox
 							checked={sendToAgent}
 							id={checkboxId}

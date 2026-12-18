@@ -1,3 +1,4 @@
+import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -69,6 +70,7 @@ import { RoundedInterfaceIcon } from "./SessionInterfaceSwitch";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
 import { useCopyToClipboard, useSessionMenuEntries } from "./SessionContextMenuItems";
@@ -104,6 +106,7 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
@@ -266,6 +269,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	returnFocusRef: { current: Element | null };
 }) {
 	const { i18n, t } = useTranslation();
+	const orchestrators = useOrchestratorMode() === "v2";
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const cloud = useCloudCp();
@@ -280,6 +284,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const restartingProjectIds = useUiStore((s) => s.restartingProjectIds);
 	const developerMode = useUiStore((s) => s.developerMode);
 	const diagnostics = useUiStore((s) => s.developerMode && s.diagnostics);
+	const notificationsEnabled = useNotificationPreferencesStore((s) => s.enabled);
 	const splitPanes = useSplitPanesEnabled();
 	// The palette stays mounted to preserve its close animation and global
 	// shortcut. While closed, commands are invisible, so retain the cached
@@ -557,8 +562,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const locale = useLocaleStore((s) => s.locale);
 	const terminalClickMode = useUiStore((s) => s.terminalClickMode);
 	const chatSendKeyMode = useUiStore((s) => s.chatSendKeyMode);
+	const chatFollowUpMode = useUiStore((s) => s.chatFollowUpMode);
 	const windowTranslucency = useUiStore((s) => s.windowTranslucency);
-	const newDesktopUi = useUiStore((s) => s.newDesktopUi);
+	const pointerCursor = useUiStore((s) => s.pointerCursor);
 	const projectAvatars = useUiStore((s) => s.projectAvatars);
 	const renderMath = useUiStore((s) => s.renderMath);
 	const navigationGestures = useUiStore((s) => s.navigationGestures);
@@ -598,9 +604,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		locale,
 		terminalClickMode,
 		chatSendKeyMode,
+		chatFollowUpMode,
 		toggles: {
 			transparency: windowTranslucency,
-			"interface-v2": newDesktopUi,
+			"pointer-cursor": pointerCursor,
 			"project-avatars": projectAvatars,
 			"render-math": renderMath,
 			"open-orchestrator-on-project-click": openOrchestratorOnProjectClick,
@@ -610,7 +617,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			"developer-mode": developerMode,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, chatFollowUpMode, windowTranslucency, pointerCursor, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [
@@ -622,6 +629,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
 				cloudReady,
+				orchestrators,
 			}, t),
 			...buildShortcutCommands(t, {
 				splitPanes,
@@ -631,7 +639,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					? { session: currentSession && !currentSession.cloud && !currentSession.hostId && !params.hostId ? "local" as const : "elsewhere" as const }
 					: {}),
 			}),
-			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), prefs }),
+			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), notificationsEnabled, prefs }),
 			// The bell's panel and the footer's Connect mobile, which have no route.
 			{ id: "global-notifications", group: "global" as const, title: t("notify.title"), icon: <Bell aria-hidden="true" />, keywords: ["alerts", "inbox", "bell"], action: { kind: "run" as const, run: () => runAppMenuAction("toggle-notifications") } },
 			...(isMac && stayAwake.supported
@@ -645,7 +653,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					]
 				: []),
 		],
-		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, developerMode, diagnostics, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -788,8 +796,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			];
 			return buildChatSearchCommands(hits, t, (hit) => {
 				const workspace = findChatWorkspace(hit.sessionId);
+				const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
 				return {
-					title: workspace?.sessions.find((session) => session.id === hit.sessionId)?.title,
+					title: session?.title,
+					session,
 					// The project is named only when it is not the one on screen.
 					place: workspace && workspace.id !== currentProjectId ? workspace.name : undefined,
 				};
@@ -808,7 +818,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// typed. Read only while the palette is open on its root list; closed, the
 	// palette neither reads them nor re-renders on their updates.
 	const artifactsShown = isOpen && view.mode === "root";
-	const { groups: artifactGroups, hostLabels: artifactHostLabels } = useAllArtifacts({ enabled: artifactsShown });
+	const { groups: artifactGroups, hostLabels: artifactHostLabels, remote: remoteWorkspaceQuery } = useAllArtifacts({ enabled: artifactsShown });
 	// The opens are read again each time the palette opens.
 	const openedArtifacts = useMemo(() => (artifactsShown ? readOpenedArtifacts() : NO_OPENED_ARTIFACTS), [artifactsShown]);
 	const searchingArtifacts = artifactsShown && query.trim() !== "";
@@ -825,9 +835,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [searchingArtifacts, query, rankedArtifacts, artifactHostLabels]);
 	const sessionSearchItems = useMemo(() => {
 		if (!sessionSearchSettled) return [];
-		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t);
+		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data]);
 		return sessionRowsStale ? items.map((item) => ({ ...item, disabled: true })) : items;
-	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t]);
+	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data]);
 
 	const groups = useMemo(() => {
 		if (view.mode === "session-actions") {
@@ -849,7 +859,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			: rootItems;
 		// A message the session-text group already lists is not repeated as a chat row.
 		const settledChatItems = withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems);
-		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...settledChatItems], query, t);
+		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...settledChatItems], query, t)
+			// Orchestrator V2 shows projects as orchestrators.
+			.map((group) => (orchestrators && group.id === "projects" ? { ...group, label: t("shell.orchestrators") } : group));
 		// Recents are a jumping-off point, so they sit last, capped, and skip
 		// sessions Needs attention already lists. Once a query is typed, transcript
 		// matches follow the commands and sessions, ahead of files and chats.
@@ -870,7 +882,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		if (recents) return [...commandGroups, searchGroup];
 		const at = commandGroups.findIndex((group) => isSearchGroup(group.id as CommandItemModel["group"]));
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
-	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, t, i18n.resolvedLanguage]);
+	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
 
 	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	// Rows a search found for an earlier query stay visible while the next one
@@ -942,9 +954,14 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [createProjectFlowMounted, createProjectFlowPendingOpen]);
 	const openNewProject = useCallback(() => {
 		closePalette();
+		// In V2 the sidebar's New orchestrator dialog answers the same request as ⌘N.
+		if (orchestrators) {
+			useUiStore.getState().requestCreateProject();
+			return;
+		}
 		setCreateProjectFlowStatus("opening");
 		setCreateProjectFlowPendingOpen(true);
-	}, [closePalette]);
+	}, [closePalette, orchestrators]);
 	const handleCreateProjectFlowActiveChange = useCallback((active: boolean) => {
 		setCreateProjectFlowStatus((current) => {
 			if (active) return "open";
@@ -1596,7 +1613,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 										: view.mode === "root" ? (
 											<>
 												<span className="block text-foreground">{t("command.noResults")}</span>
-												<span className="mt-1 block text-caption">{t("command.noResultsHint")}</span>
+												<span className="mt-1 block text-caption">{orchestrators ? t("command.noResultsHintOrchestrators") : t("command.noResultsHint")}</span>
 											</>
 										) : t("command.noResults")}
 							</CommandEmpty>
@@ -1804,6 +1821,15 @@ function PaletteRow({
 				</span>
 				{item.snippet ? <HighlightedSnippet snippet={item.snippet} /> : null}
 			</span>
+			{item.lastInteractionAt ? (
+				<time
+					className="shrink-0 whitespace-nowrap text-caption tabular-nums text-passive"
+					dateTime={item.lastInteractionAt}
+					title={t("shell.lastMessageAt", { time: formatTimeCompact(item.lastInteractionAt) })}
+				>
+					{formatTimeTerse(item.lastInteractionAt)}
+				</time>
+			) : null}
 			{pending ? (
 				<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 			) : item.disabled && item.disabledReason ? (

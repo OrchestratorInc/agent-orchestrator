@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -24,7 +25,17 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 	if c.closed {
 		return nil, errConversationClosed
 	}
-	return cloneConfigOptions(c.configOptions), nil
+	options := cloneConfigOptions(c.configOptions)
+	if c.fixedAgentMode {
+		for i := range options {
+			if options[i].ID == "mode" {
+				// The composer already hides provider agent selectors. In
+				// particular, this must not replace AO's Approvals control.
+				options[i].Category = "agent"
+			}
+		}
+	}
+	return options, nil
 }
 
 // SetConfigOption applies exactly the type the provider advertised and replaces
@@ -46,6 +57,7 @@ func (c *conversation) SetConfigOption(
 	// new model's settings, such as Cursor's thinking and fast mode.
 	legacyModel := c.legacyModel && !c.modelConfigOption
 	legacyMode := c.legacyMode
+	fixedAgentMode := c.fixedAgentMode
 	var option *ports.ChatConfigOption
 	for i := range c.configOptions {
 		if c.configOptions[i].ID == id {
@@ -69,6 +81,12 @@ func (c *conversation) SetConfigOption(
 		if err := c.checkModelSwitch(ctx, value.Select); err != nil {
 			return nil, err
 		}
+	}
+	if id == "mode" && fixedAgentMode {
+		if value.Boolean == nil && value.Select == option.Current.Select {
+			return c.ListConfigOptions(ctx)
+		}
+		return nil, errors.Errorf("%w: changing the provider agent would discard AO's standing instructions; keep the launch-selected agent", ports.ErrChatConfigOptionInvalid)
 	}
 	if id == "model" && legacyModel {
 		if value.Boolean != nil || !choiceOffered(option.Choices, value.Select) {
@@ -152,19 +170,22 @@ func (c *conversation) SetConfigOption(
 // replaceConfigOptions installs an authoritative catalog. Callers reach this
 // with a replacement the agent stated outright — the session/update
 // notification and session setup — so an empty list means the session really
-// has no options and is applied as given.
-func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption) {
+// has no options and is applied as given. It reports whether the catalog
+// differs from the one it replaced.
+func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption) bool {
 	if c.suppressSessionModes {
 		options = withoutModeOptions(options)
 	}
 	normalized := normalizeConfigOptions(options)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	changed := !reflect.DeepEqual(c.configOptions, normalized)
 	c.configOptions = normalized
 	c.restoredFrom = nil // the provider has stated every current value
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
+	return changed
 }
 
 // applyAcceptedConfigOption records a value the agent accepted but did not echo

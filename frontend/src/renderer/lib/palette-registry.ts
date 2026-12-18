@@ -8,7 +8,7 @@ import { APP_LOCALES, type AppLocale } from "../i18n/locales";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
 import { captureRendererEvent } from "./telemetry";
-import { useUiStore, type ChatSendKeyMode } from "../stores/ui-store";
+import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../stores/ui-store";
 import type { ThemePreference, ThemeStyle } from "./theme";
 import { THEMES } from "./theme-palettes";
 import type { TerminalClickMode } from "./terminal-mouse";
@@ -79,7 +79,7 @@ type SettingsEntry = {
 	label: MessageKey;
 	keywords: string[];
 	/** Shown only where the settings page shows the row. */
-	when?: "developerMode" | "mac" | "notWindows";
+	when?: "developerMode" | "mac" | "notWindows" | "notificationsOn";
 };
 
 /**
@@ -89,6 +89,7 @@ type SettingsEntry = {
  */
 const SECTION_KEYWORDS: Partial<Record<GlobalSettingsSection, string[]>> = {
 	harness: ["agents", "agent cli", "install", "accounts", "codex", "claude", "subscriptions", "plan", "login"],
+	notifications: ["alerts", "bell", "mentions"],
 	remoteHosts: ["ssh", "remote", "machine", "server"],
 	mobile: ["phone", "ios", "android", "pair", "qr code"],
 	browserProfiles: ["browser", "profiles", "chrome"],
@@ -106,7 +107,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "theme", section: "general", label: "settings.theme", keywords: ["dark mode", "light mode", "system"] },
 	{ id: "color-theme", section: "general", label: "settings.colorTheme", keywords: ["colors", "accent", "palette", "scheme"] },
 	{ id: "transparency", section: "general", label: "settings.windowTranslucency", keywords: ["translucency", "vibrancy", "blur"], when: "mac" },
-	{ id: "interface-v2", section: "general", label: "settings.newDesktopUi", keywords: ["interface", "v2", "desktop ui", "layout"] },
+	{ id: "pointer-cursor", section: "general", label: "settings.pointerCursor", keywords: ["cursor", "pointer", "hand", "arrow", "mouse"] },
 	{ id: "project-avatars", section: "general", label: "settings.projectAvatars", keywords: ["repo icons", "project icons", "github avatars"] },
 	{ id: "language", section: "general", label: "settings.language", keywords: ["locale", "translation", "chinese", "japanese", "spanish"] },
 	{ id: "render-math", section: "general", label: "settings.renderMath", keywords: ["latex", "katex", "equations", "formulas", "tex"] },
@@ -115,18 +116,21 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "session-interface", section: "general", label: "settings.sessionInterface.label", keywords: ["chat or terminal", "default view"] },
 	{ id: "default-editor", section: "general", label: "settings.defaultEditor.label", keywords: ["preferred editor", "ide", "vscode"] },
 	{ id: "chat-send-key", section: "general", label: "settings.chatSendKey.label", keywords: ["enter to send", "newline", "submit"] },
+	{ id: "chat-follow-up", section: "general", label: "settings.chatFollowUp.label", keywords: ["steer", "queue", "follow up", "mid-turn", "running turn"] },
 	{ id: "version-refresh", section: "general", label: "settings.versionRefresh.label", keywords: ["auto upgrade sessions"] },
 	{ id: "session-retention", section: "general", label: "settings.sessionRetention.label", keywords: ["retention", "cleanup", "purge"] },
 	{ id: "terminal-shell", section: "general", label: "settings.terminalShell.label", keywords: ["zsh", "bash", "fish", "powershell", "shell path"] },
 	{ id: "copy-on-select", section: "general", label: "settings.terminalCopyOnSelect", keywords: ["terminal copy", "selection", "clipboard"] },
 	{ id: "terminal-clicks", section: "general", label: "settings.terminalClicks", keywords: ["terminal mouse", "mouse reporting", "select text", "option drag"] },
-	{ id: "sound", section: "general", label: "settings.soundNotifications", keywords: ["sounds", "chime", "alert sound"] },
 	{ id: "privacy", section: "general", label: "settings.privacy", keywords: ["data", "tracking"] },
 	{ id: "analytics", section: "general", label: "settings.analytics.label", keywords: ["telemetry", "tracking", "opt out", "posthog"] },
 	{ id: "error-events", section: "general", label: "settings.telemetryEvents.label", keywords: ["crash reports", "sentry", "telemetry"] },
 	{ id: "developer-mode", section: "general", label: "settings.developerMode", keywords: ["advanced", "debug", "experimental"] },
 	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "notWindows" },
 	{ id: "split-panes", section: "general", label: "settings.splitPanes", keywords: ["split", "side by side", "panes", "drag tabs"], when: "developerMode" },
+	{ id: "notifications", section: "notifications", label: "settings.notifications", keywords: [] },
+	{ id: "sound", section: "notifications", label: "settings.soundNotifications", keywords: ["sounds", "chime", "alert sound"], when: "notificationsOn" },
+	{ id: "manage-notifications", section: "notifications", label: "settings.notifications.manage", keywords: ["mute", "notification types", "machines"], when: "notificationsOn" },
 	{ id: "harness", section: "harness", label: "settings.harness", keywords: [] },
 	{ id: "harness-logins", section: "harness", label: "settings.harness.viewLabel", keywords: ["login", "agent login", "api key", "provider key", "environment variable", "anthropic", "openai", "openrouter"] },
 	{ id: "connectors", section: "connectors", label: "settings.connectors", keywords: ["mcp", "mcp servers", "tools", "integrations"], when: "developerMode" },
@@ -162,13 +166,14 @@ export type PalettePreferences = {
 	locale: AppLocale;
 	terminalClickMode: TerminalClickMode;
 	chatSendKeyMode: ChatSendKeyMode;
+	chatFollowUpMode: ChatFollowUpMode;
 	toggles: Partial<Record<ToggleId, boolean>>;
 };
 
 /** Switch rows: Enter flips them and the palette stays open to show the new state. */
 const TOGGLES = {
 	transparency: (on: boolean) => useUiStore.getState().setWindowTranslucency(on),
-	"interface-v2": (on: boolean) => useUiStore.getState().setNewDesktopUi(on),
+	"pointer-cursor": (on: boolean) => useUiStore.getState().setPointerCursor(on),
 	"project-avatars": (on: boolean) => useUiStore.getState().setProjectAvatars(on),
 	"render-math": (on: boolean) => useUiStore.getState().setRenderMath(on),
 	"open-orchestrator-on-project-click": (on: boolean) => {
@@ -215,6 +220,11 @@ const CHOICES: Record<string, { options: (t: TFunction) => Choice[]; current: (p
 		current: (prefs) => prefs.chatSendKeyMode,
 		apply: (value) => useUiStore.getState().setChatSendKeyMode(value as ChatSendKeyMode),
 	},
+	"chat-follow-up": {
+		options: (t) => [{ value: "queue", label: t("settings.chatFollowUp.queue") }, { value: "steer", label: t("settings.chatFollowUp.steer") }],
+		current: (prefs) => prefs.chatFollowUpMode,
+		apply: (value) => useUiStore.getState().setChatFollowUpMode(value as ChatFollowUpMode),
+	},
 };
 
 /** A choice list's rows, the current one checked. Picking one applies it and keeps the list open. */
@@ -237,14 +247,16 @@ export function choiceValue(itemId: string): string | undefined {
 	return itemId.startsWith("choice:") ? itemId.split(":").slice(2).join(":") : undefined;
 }
 
-type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; prefs?: PalettePreferences };
+type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; notificationsEnabled?: boolean; prefs?: PalettePreferences };
 
 /** Mirrors the settings catalog's and General page's visibility rules for the entries here. */
-function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false }: SettingsVisibility): boolean {
+function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false, notificationsEnabled = true }: SettingsVisibility): boolean {
 	if (entry.section === "diagnostics" && !(developerMode && diagnostics)) return false;
 	if (entry.when === "developerMode") return developerMode;
 	if (entry.when === "mac") return mac;
 	if (entry.when === "notWindows") return !windows;
+	// Sound and Manage notifications rest while notifications are off, as on their page.
+	if (entry.when === "notificationsOn") return notificationsEnabled;
 	return true;
 }
 

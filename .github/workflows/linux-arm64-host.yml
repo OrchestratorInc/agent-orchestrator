@@ -1,8 +1,9 @@
 name: Linux arm64 host package
 
 # There is no arm64 Linux desktop app, so arm64 hosts install this headless
-# package (daemon, Node ACP runtime, tmux) with setup-self-hosted.sh. Pull
-# requests that touch its inputs build it too, so a break shows before a release.
+# package (daemon, Node ACP runtime, tmux) with setup-self-hosted.sh. Release
+# and nightly builds include it; pull requests build it only when they change
+# how it is packaged or installed.
 
 on:
   workflow_call:
@@ -16,9 +17,6 @@ on:
   pull_request:
     paths:
       - ".github/workflows/linux-arm64-host.yml"
-      - "backend/**"
-      - "!backend/**/*_test.go"
-      - "frontend/package.json"
       - "frontend/acp-runtime/**"
       - "frontend/scripts/build-acp-runtime*.mjs"
       - "frontend/scripts/build-daemon.mjs"
@@ -133,9 +131,9 @@ jobs:
       - name: Test install.sh with this package
         working-directory: ${{ github.workspace }}
         run: bash scripts/install.test.sh frontend/dist-host/ao-host-linux-arm64.tar.gz
-      # glibc 2.34, the package's floor. PR runs only: a slow mirror must not hold up a release.
+      # glibc 2.34, the package's floor. PR and nightly runs only: a slow mirror must not hold up a stable release.
       - name: Install on Amazon Linux 2023
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || contains(inputs.version, '-nightly.')
         working-directory: ${{ github.workspace }}
         run: |
           script="$(cat <<'SH'

@@ -91,6 +91,26 @@ describe("ao app highlight in the renderer", () => {
 		expect(ring.style.top).toBe("196px");
 	});
 
+	it("scrolls a target its scroll container has scrolled away into view, then outlines it", () => {
+		const scroller = document.createElement("div");
+		const computed = window.getComputedStyle.bind(window);
+		const style = vi.spyOn(window, "getComputedStyle").mockImplementation((element) =>
+			element === scroller ? ({ overflowY: "auto", overflowX: "hidden" } as CSSStyleDeclaration) : computed(element));
+		Object.defineProperty(scroller, "clientHeight", { value: 100 });
+		Object.defineProperty(scroller, "scrollHeight", { value: 400 });
+		scroller.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100, right: 200, bottom: 100, x: 0, y: 0, toJSON: () => ({}) });
+		document.body.append(scroller);
+		const button = mark("add-project", { left: 10, top: 300, width: 20, height: 20 });
+		scroller.append(button);
+		document.elementFromPoint = vi.fn((_x: number, y: number) => (y < 100 ? button : document.body));
+		button.scrollIntoView = vi.fn(() => {
+			button.getBoundingClientRect = () => ({ left: 10, top: 40, width: 20, height: 20, right: 30, bottom: 60, x: 10, y: 40, toJSON: () => ({}) });
+		});
+		expect(highlight("add-project", "", "ao-1")).toBe("shown");
+		expect(button.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+		style.mockRestore();
+	});
+
 	it("does not count a target covered by something else", () => {
 		mark("settings-agents");
 		document.elementFromPoint = vi.fn(() => document.body);

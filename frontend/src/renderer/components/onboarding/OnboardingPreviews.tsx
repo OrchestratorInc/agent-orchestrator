@@ -6,7 +6,7 @@ import {
 	type KanbanColumn,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, ArrowUp, Bell, CalendarClock, ChevronRight, Coffee, Copy, EllipsisVertical, File, FlaskConical, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Plus, Route, ScanSearch, Search, Settings, ShieldCheck, Smartphone, Undo2, WandSparkles } from "@/components/app-icons";
+import { Archive, ArrowUp, Bell, CalendarClock, ChevronRight, Coffee, Copy, EllipsisVertical, File, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Plus, Search, Settings, ShieldCheck, Smartphone, Undo2 } from "@/components/app-icons";
 import { AnimatePresence, animate as animateElement, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
@@ -829,14 +829,16 @@ export function PreviewBoard({
 			<div ref={gridRef} className="onboarding-preview-board min-h-0 flex-1 overflow-hidden">
 				{sessions.length === 0 ? (
 					// A project with no work yet: SessionsBoard shows ProjectBoardEmpty
-					// with ProjectBoardActions' "empty" placement.
+					// with ProjectBoardActions' "empty" placement. The line drawing leaves out
+					// Ruto's sketch, which is shaded and would break the black-and-white style.
 					<ProjectBoardEmpty
+						illustration={false}
 						actions={
-							<div className="mt-5 flex items-center gap-2">
+							<>
 								<span className="inline-flex">
 									<Button type="button" size="sm" variant="primary" tabIndex={-1}>
 										<OrchestratorIcon className="size-icon-sm" aria-hidden="true" />
-										<span>{t("shell.orchestrator")}</span>
+										<span>{t("board.empty.startOrchestrator")}</span>
 									</Button>
 								</span>
 								<span className="inline-flex">
@@ -845,7 +847,7 @@ export function PreviewBoard({
 										<span>{t("shell.newTask")}</span>
 									</Button>
 								</span>
-							</div>
+							</>
 						}
 					/>
 				) : <SessionsBoardGridView
@@ -1151,7 +1153,6 @@ export function PreviewChat({
 								</div>
 							</div>
 							<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
-								<div className="chat-composer-fade" />
 								<div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
 									<div className="relative z-10">
 										<div className="relative mx-auto flex w-full max-w-3xl flex-col">
@@ -1184,7 +1185,7 @@ function composerAgent(provider: string, label?: string): { id: string; label: s
 }
 
 const MENU_ROW_CLASS = "relative isolate flex min-w-0 items-center rounded-none px-2 py-1.5 whitespace-nowrap before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-md data-highlighted:before:bg-interactive-hover data-highlighted:text-foreground text-xs text-foreground";
-const MENU_SURFACE_CLASS = "z-overlay settings-menu-surface rounded-(--radius-settings-panel) border border-(--color-border-overlay) bg-settings-menu shadow-(--shadow-popover) chat-settings-menu text-label!";
+const MENU_SURFACE_CLASS = "z-overlay settings-menu-surface rounded-(--radius-settings-panel) border border-(--color-border-overlay) bg-settings-menu shadow-(--shadow-popover) text-label!";
 
 /** Mirrors AgentSwitchPicker open on its Agent submenu (option-menu surface,
  * search field, Agent / Model / Effort rows, the agent list). */
@@ -1307,12 +1308,6 @@ export function PreviewNewChat({
 }) {
 	const { t } = useTranslation();
 	const selected = agents.find((agent) => agent.id === selectedId) ?? agents[0];
-	const chips: Array<[ReactNode, string]> = [
-		[<ScanSearch key="review" className="size-icon-sm shrink-0" aria-hidden="true" />, t("chat.welcome.chip.review")],
-		[<FlaskConical key="tests" className="size-icon-sm shrink-0" aria-hidden="true" />, t("chat.welcome.chip.tests")],
-		[<Route key="trace" className="size-icon-sm shrink-0" aria-hidden="true" />, t("chat.welcome.chip.trace")],
-		[<WandSparkles key="simplify" className="size-icon-sm shrink-0" aria-hidden="true" />, t("chat.welcome.chip.simplify")],
-	];
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<SessionTopbar />
@@ -1325,21 +1320,8 @@ export function PreviewNewChat({
 				<div className="relative flex min-h-0 flex-1 flex-col">
 					<div className="flex min-h-0 flex-1 flex-col justify-center pb-inspector-tabs" data-composer-placement="center">
 						<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
-							<div className="chat-composer-fade" />
 							<div className="mx-auto flex w-full max-w-3xl flex-col gap-2 data-[empty]:max-w-2xl" data-empty="true">
 								<h1 className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">{t("chat.welcome.heading")}</h1>
-								<div className="-mb-2 overflow-hidden">
-									<ul className="flex flex-wrap justify-center gap-2 pb-4">
-										{chips.map(([icon, label]) => (
-											<li key={label}>
-												<button type="button" tabIndex={-1} className="welcome-prompt-suggestion inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-control text-muted-foreground">
-													{icon}
-													<span className="whitespace-nowrap">{label}</span>
-												</button>
-											</li>
-										))}
-									</ul>
-								</div>
 								<div className="relative z-10" data-composer-tray="">
 									<div className="relative mx-auto flex w-full max-w-3xl flex-col">
 										<div className="cursor-chat-composer relative flex flex-col gap-1.5 px-3 pt-3 pb-3">

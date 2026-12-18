@@ -142,7 +142,8 @@ function mergeRecentNotification(queryClient: QueryClient, notification: Notific
 
 /**
  * AO resolved the issue behind a notification. Update the row in unread/all
- * caches; the seen state is a separate axis and is deliberately left untouched.
+ * caches. Resolving also reads it on the daemon, so the unread count follows
+ * the row's new status.
  */
 export function applyResolvedNotification(queryClient: QueryClient, notification: NotificationDTO): boolean {
 	let foundInEveryCache = true;
@@ -154,11 +155,13 @@ export function applyResolvedNotification(queryClient: QueryClient, notification
 			if (!existing) return current;
 			found = true;
 			const unresolvedDelta = Number(isUnresolved(notification)) - Number(isUnresolved(existing));
+			const unreadDelta = Number(notification.status === "unread") - Number(existing.status === "unread");
 			return {
 				...current,
 				pages: current.pages.map((page) => ({
 					...page,
 					notifications: page.notifications.map((item) => (item.id === notification.id ? notification : item)),
+					unreadCount: Math.max(0, page.unreadCount + unreadDelta),
 					unresolvedCount: Math.max(0, page.unresolvedCount + unresolvedDelta),
 				})),
 			};
@@ -506,6 +509,10 @@ export function createNotificationsTransport(
 	queryClient: QueryClient,
 	/** The session whose agent terminal is currently on screen, if any. */
 	getVisibleAgentSessionId: () => string | undefined = () => undefined,
+	/** Whether the person's notification preferences let this one alert. */
+	shouldAlert: (notification: NotificationDTO) => boolean = () => true,
+	/** Called once per notification that arrives live, after the OS has been told about it. */
+	onArrived?: (notification: NotificationDTO, watched: boolean) => void,
 ) {
 	return {
 		connect() {
@@ -547,7 +554,7 @@ export function createNotificationsTransport(
 				}
 				const inserted = mergeUnreadNotification(queryClient, event.notification);
 				mergeRecentNotification(queryClient, event.notification);
-				if (inserted) {
+				if (inserted && shouldAlert(event.notification)) {
 					const { id, type } = event.notification;
 					void aoBridge.notifications.show({
 						id,
@@ -562,6 +569,7 @@ export function createNotificationsTransport(
 							void captureRendererEvent("ao.notifications.sent", { type, channel: "desktop_os", notification_id: id, held_out: shown.heldOut });
 						}
 					}, () => undefined);
+					onArrived?.(event.notification, event.watched);
 				}
 			};
 

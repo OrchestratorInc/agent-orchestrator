@@ -30,6 +30,7 @@ import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from 
 import { formatFileChatReference } from "../../../shared/file-annotations";
 
 export type QueuedMessage = {
+	resetContext?: boolean;
 	turnId: string;
 	message: ConversationMessage;
 	/** Sent but not yet confirmed by the daemon: shown at once, with no actions until it has a turn id. */
@@ -698,7 +699,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		if (steerNextInFlight.current) return;
 
 		const next = displayMessages.find((message) => message.turnId === nextQueuedTurnId);
-		if (!next) {
+		if (!next || next.resetContext) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
@@ -791,11 +792,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			<Pressable
 				onClick={() => hasMore && setExpanded((open) => !open)}
 				disabled={!hasMore}
-				className={cn(
-					"queue-dock-toggle relative z-[1] flex w-full items-center gap-2 bg-surface px-3 py-2 text-left transition-none",
-					hasMore && "cursor-pointer",
-					!hasMore && "cursor-default",
-				)}
+				className="queue-dock-toggle relative z-[1] flex w-full items-center gap-2 bg-surface px-3 py-2 text-left transition-none"
 				aria-expanded={hasMore ? expanded : undefined}
 				data-testid="queued-message-toggle"
 			>
@@ -850,7 +847,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 									isOpen && count >= QUEUE_DOCK_VISIBLE_ROWS && "queue-dock-scroll-active",
 								)}
 							>
-								{displayMessages.map(({ turnId, message, pending }, index) => {
+								{displayMessages.map(({ turnId, message, pending, resetContext }, index) => {
 									const steering = steeringTurnIds?.has(turnId) ?? false;
 									const deleting = cancelPendingTurnId === turnId;
 									// A steering row keeps its Delete: deleting it withdraws the steer.
@@ -874,7 +871,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											sendNow={Boolean(canSendNow && isNextQueuedTurn)}
 											busy={busy}
 											steady={busy && !rowBusy}
-											dragSnapshot={dragSnapshot}
+											dragSnapshot={resetContext ? undefined : dragSnapshot}
 											error={errors[turnId] ?? steerErrors?.[turnId]}
 											status={deleting ? "Deleting…" : steering ? "Steering into the running turn…" : undefined}
 											isReordering={isReordering}
@@ -882,7 +879,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											showGrip={showGrip}
 											reorderEnabled={reorderEnabled && !busy && !pending}
 											{...rowProps}
-											{...(steering ? { onPromoteQueuedTurn: undefined, showPersistentSteer: false, sendNow: false, enterSteers: false } : null)}
+											{...(steering || resetContext ? { onPromoteQueuedTurn: undefined, canSteer: false, showPersistentSteer: false, sendNow: false, enterSteers: false } : null)}
 											// A send the daemon has not confirmed yet shows the same actions,
 											// held until it has a turn, so confirming it shifts nothing.
 											{...(pending ? { busy: true, steady: true } : null)}

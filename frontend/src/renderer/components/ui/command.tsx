@@ -8,13 +8,14 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Search } from "@/components/app-icons";
 
 import { cn } from "@/lib/utils";
+import { useDocumentFlag } from "@/hooks/useElementFlag";
 import { ShortcutCaps } from "./kbd";
 
 const commandClassName = "flex w-full flex-col overflow-hidden rounded-[var(--radius-command-palette)] text-foreground outline-none";
 
 /** The search field's look, shared by cmdk's input and a surface that runs its own list. */
 const commandInputClassName =
-	"flex h-control-sm min-w-0 flex-1 bg-transparent text-[length:var(--font-size-command-input)] leading-body text-foreground caret-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50";
+	"flex h-control-sm min-w-0 flex-1 bg-transparent text-[length:var(--font-size-command-input)] leading-body text-foreground caret-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50";
 
 function Command({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>) {
 	return (
@@ -34,6 +35,7 @@ function CommandDialog({
 	commandProps,
 	contentProps,
 	modal,
+	open,
 	plain = false,
 	telemetrySurface,
 	...props
@@ -45,7 +47,7 @@ function CommandDialog({
 	contentProps?: React.ComponentProps<typeof Dialog.Content>;
 	/**
 	 * The palette's surface without cmdk, for a body that owns its own list and
-	 * keys (the archive grid). Only `commandProps.className` applies.
+	 * keys (the archive list). Only `commandProps.className` applies.
 	 */
 	plain?: boolean;
 	/** The usage-telemetry surface clicks inside the dialog count against. */
@@ -53,6 +55,8 @@ function CommandDialog({
 }) {
 	const { className: bodyClassName, ...restCommandProps } = commandProps ?? {};
 	const nonModal = modal === false;
+	// Blurs #root in styles.css: a backdrop filter would re-blur the window on every palette repaint.
+	useDocumentFlag("data-command-dialog-open", open === true);
 	// No open or close animation: the palette is a keyboard tool opened
 	// many times a day, and motion on a shortcut reads as delay.
 	const content = (
@@ -87,7 +91,7 @@ function CommandDialog({
 		</Dialog.Content>
 	);
 	return (
-		<Dialog.Root data-slot="command-dialog" modal={modal} {...props}>
+		<Dialog.Root data-slot="command-dialog" modal={modal} open={open} {...props}>
 			<Dialog.Portal>
 				{nonModal ? (
 					<>
@@ -171,13 +175,15 @@ function CommandGroup({ className, ...props }: React.ComponentProps<typeof Comma
 	return <CommandPrimitive.Group data-slot="command-group" className={cn("overflow-hidden", className)} {...props} />;
 }
 
+const commandRowClassName =
+	"group/command-item relative mx-[var(--size-command-item-inset)] flex min-h-control-md select-none items-center gap-2.5 rounded-md py-1 pr-2.5 pl-2.5 text-sm leading-body-md text-foreground outline-none data-[selected=true]:bg-[var(--color-bg-command-item-active)]";
+
 function CommandItem({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Item>) {
 	return (
 		<CommandPrimitive.Item
 			data-slot="command-item"
 			className={cn(
-				"group/command-item relative mx-[var(--size-command-item-inset)] flex min-h-control-md cursor-default select-none items-center gap-2.5 rounded-md py-1 pr-2.5 pl-2.5 text-sm leading-body-md text-foreground outline-none",
-				"data-[selected=true]:bg-[var(--color-bg-command-item-active)]",
+				commandRowClassName,
 				"data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50",
 				"[&_svg]:size-icon-md [&_svg]:shrink-0 [&_svg]:text-muted-foreground data-[selected=true]:[&_svg]:text-foreground",
 				className,
@@ -221,6 +227,7 @@ function CommandFooter({ className, ...props }: React.ComponentProps<"div">) {
 
 export {
 	commandInputClassName,
+	commandRowClassName,
 	Command,
 	CommandDialog,
 	CommandBar,
