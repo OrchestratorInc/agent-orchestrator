@@ -241,6 +241,124 @@ func TestCodexSideReopenUsesConnectedNativeFork(t *testing.T) {
 	}
 }
 
+func TestSideFirstSendReconstructsWhenSnapshotFiltersNativeAnchor(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	main := newFakeConversation()
+	caps := productionCaps()
+	caps[ports.ChatCapabilityFork] = true
+	main.setCapabilities(caps)
+	var sideMu sync.Mutex
+	var sideConv *fakeConversation
+	driver := &connectedSideForkDriver{}
+	driver.start = func(cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+		if cfg.SessionID == testSession {
+			return main, nil
+		}
+		conv := newFakeConversation()
+		sideMu.Lock()
+		sideConv = conv
+		sideMu.Unlock()
+		return conv, nil
+	}
+	driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) {
+		return nil, fmt.Errorf("reconstructed side must start fresh")
+	}
+	var filterIDs atomic.Bool
+	reader := chatsvc.SnapshotReaderFunc(func(ctx context.Context, conversationID string) (chatsvc.ConversationRows, error) {
+		rows, err := st.LoadConversationSnapshot(ctx, conversationID)
+		if err != nil {
+			return chatsvc.ConversationRows{}, err
+		}
+		out := chatsvc.ConversationRows{
+			Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch, Turns: rows.Turns,
+			Messages: rows.Messages, Activities: rows.Activities,
+			BranchPoints: rows.BranchPoints, BranchedFromEarlierMessage: rows.BranchedFromEarlierMessage,
+		}
+		if filterIDs.Load() {
+			for i := range out.Turns {
+				out.Turns[i].ProviderTurnID = ""
+			}
+		}
+		return out, nil
+	})
+	var ids atomic.Int64
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: reader, Drivers: fakeRegistry{driver: driver},
+		AppRunID: "filtered-anchor-test", Log: slog.New(slog.DiscardHandler),
+		NewID: func() string { return fmt.Sprintf("filtered-%d", ids.Add(1)) },
+	})
+	t.Cleanup(func() { svc.StopAll(ctx) })
+	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), Model: "original", Effort: "low"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.InitializeSideChats(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{st: st, svc: svc, ctrl: ctrl, conv: main}
+	turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "main-question", ClientMessageID: "main-question", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, row := range s.Turns {
+			if row.ID == turn.ID {
+				return row.State == domain.TurnStateCompleted
+			}
+		}
+		return false
+	})
+	filterIDs.Store(true)
+	side, err := svc.CreateIndependentSideChat(ctx, testSession, chatsvc.SideCreateRequest{IdempotencyKey: "filtered-side"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "side-question", ClientMessageID: "side-question"}); err != nil {
+		t.Fatalf("first send with a snapshot-filtered native anchor: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		snapshot, err := svc.SideSnapshot(ctx, testSession, side.ID, time.Time{}, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.Side.State == "failed" {
+			t.Fatalf("side failed: %s", snapshot.Side.ErrorMessage)
+		}
+		sideMu.Lock()
+		conv := sideConv
+		sideMu.Unlock()
+		if snapshot.Side.State == "ready" && conv != nil && conv.sendCallCount() >= 1 {
+			if snapshot.Side.ContextMode != "reconstructed" {
+				t.Fatalf("context mode = %q, want reconstructed", snapshot.Side.ContextMode)
+			}
+			if snapshot.Side.AnchorTurnID != turn.ID || snapshot.Side.NativeAnchorID != "" {
+				t.Fatalf("anchors = (%q, %q), want (%q, \"\")", snapshot.Side.AnchorTurnID, snapshot.Side.NativeAnchorID, turn.ID)
+			}
+			if !strings.Contains(snapshot.Side.SeedHistory, "main-question") {
+				t.Fatalf("seed history missing main question: %q", snapshot.Side.SeedHistory)
+			}
+			got := conv.sentTexts()
+			if len(got) == 0 || !strings.HasSuffix(got[len(got)-1], "Current side-chat request:\nside-question") {
+				t.Fatalf("side received %v", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("side did not reach reconstructed ready state: %+v", snapshot.Side)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	driver.mu.Lock()
+	defer driver.mu.Unlock()
+	if len(driver.hosts) != 0 {
+		t.Fatalf("native fork used with a filtered anchor: anchors=%v", driver.anchors)
+	}
+}
+
 func TestSideRecoveryFailureRetryAndCloseFence(t *testing.T) {
 	for _, closeDuringRecovery := range []bool{false, true} {
 		t.Run(fmt.Sprintf("close-%v", closeDuringRecovery), func(t *testing.T) {

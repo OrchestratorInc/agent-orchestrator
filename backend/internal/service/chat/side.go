@@ -506,6 +506,13 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	}
 	_, isolatedFork := driver.(ports.ChatIsolatedForker)
 	nativeAtTurn := isolatedFork && caps.Has(ports.ChatCapabilityFork)
+	if resolver, ok := source.conv.(ports.ChatNativeTurnID); ok {
+		nativeAnchor = resolver.NativeTurnID(nativeAnchor)
+	}
+	if anchor != "" && nativeAtTurn && nativeAnchor == "" {
+		// Snapshot-filtered provider IDs (inactive branch scope) cannot native-fork; reconstruct from seed history.
+		nativeAtTurn = false
+	}
 	nativeCurrent := !nativeAtTurn && isolatedFork && caps.Has(ports.ChatCapabilityForkCurrent) &&
 		sideCurrentAnchor(rows, source, anchor)
 	seedHistory := ""
@@ -520,12 +527,6 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	settings := source.Settings()
 	if settings.ApprovalMode != "" {
 		cfg.Permissions = settings.ApprovalMode
-	}
-	if resolver, ok := source.conv.(ports.ChatNativeTurnID); ok {
-		nativeAnchor = resolver.NativeTurnID(nativeAnchor)
-	}
-	if anchor != "" && nativeAtTurn && nativeAnchor == "" {
-		return domain.SideConversation{}, ErrSideAnchorUnavailable
 	}
 	if !nativeAtTurn {
 		nativeAnchor = ""
