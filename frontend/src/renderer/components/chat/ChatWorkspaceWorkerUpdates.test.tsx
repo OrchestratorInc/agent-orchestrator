@@ -1416,10 +1416,14 @@ describe("agent messages in a worker chat", () => {
 		expect(within(message).getByRole("link", { name: "Sibling worker" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
 	});
 
-	it("leaves a message whose sender this chat cannot find as it was", () => {
+	it("leaves a message whose sender this chat cannot find as it was", async () => {
+		const user = userEvent.setup();
 		renderOrchestrator([sent("Rebased on main.", "proj-404"), reply("t1", 2, "Noted.")], vi.fn(), workspaces, "worker");
 
 		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+		const disclosure = document.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		expect(disclosure).not.toBeNull();
+		await user.click(disclosure!);
 		expect(screen.getByText("Rebased on main.")).toBeInTheDocument();
 	});
 });
@@ -1742,9 +1746,13 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
 	});
 
-	it("keeps today's view in V1", () => {
+	it("keeps today's view in V1", async () => {
+		const user = userEvent.setup();
 		renderInMode("v1");
 		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();
+		const disclosure = document.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		expect(disclosure).not.toBeNull();
+		await user.click(disclosure!);
 		expect(screen.getByText("Your follow-up fu_1 is due: check CI")).toBeInTheDocument();
 	});
 });

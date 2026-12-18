@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Disable motion animations so AnimatePresence unmounts children immediately
 // (no exit-animation timer keeps them alive after conditional removal).
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return {
@@ -11,7 +12,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -393,7 +394,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", folders: [], collapsedFolderIds: [], editingFolderId: null, orchestratorProjectIds: [], orchestratorDensity: "compact", orchestratorSort: "recent" });
+	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", orchestratorProjectIds: [], orchestratorDensity: "compact", orchestratorSort: "recent" });
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
 	dragOvers.clear();
@@ -481,7 +482,7 @@ afterEach(() => {
 });
 
 
-describe("Sessions view menu (group by, density, folders)", () => {
+describe("Sessions view menu (group by, density)", () => {
 	const adhoc: WorkspaceSummary = {
 		id: STANDALONE_WORKSPACE_ID,
 		name: "Sessions",
@@ -513,18 +514,13 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		});
 	});
 
-	it("keeps a new empty thread below pins and above streaming workers in flat and folder views", () => {
+	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {
 		const pin = { ...session, id: "pin", title: "pin", isPinned: true };
 		const busy = { ...session, id: "busy", title: "busy", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-05T00:00:00Z" };
 		const empty = { ...session, id: "new", title: "new", createdAt: "2026-06-03T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" };
-		useSidebarViewStore.setState({ groupBy: "none", folders: [{ id: "work", name: "Work", sessionKeys: ["pin", "busy", "new"] }] });
+		useSidebarViewStore.setState({ groupBy: "none" });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [busy, pin, empty] }, adhoc] });
 		expect(flatTitles()).toEqual(["Open pin", "Open new", "Open baby", "Open busy"]);
-
-		act(() => useSidebarViewStore.setState({ groupBy: "folders" }));
-		expect(flatTitles()).toEqual(["Open baby"]);
-		const folder = within(screen.getByTestId("session-list-folder-work"));
-		expect(folder.getAllByLabelText(/^Open /).map((row) => row.getAttribute("aria-label"))).toEqual(["Open pin", "Open new", "Open busy"]);
 	});
 
 	it("opens a project's board from the collapsed rail's Projects menu", async () => {
@@ -554,6 +550,32 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
+	it("names the collapsed rail's create controls New orchestrator in Orchestrator V2", async () => {
+		const user = userEvent.setup();
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
+			// The rail's + opens New orchestrator too, so it must not offer a project.
+			expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
+
+			await user.click(screen.getByRole("button", { name: "Orchestrators" }));
+			expect(await screen.findByRole("menuitem", { name: "New orchestrator" })).toBeInTheDocument();
+			expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
+		} finally {
+			settingsState.orchestratorMode = "v1";
+		}
+	});
+
+	it("opens Add Project from the Orchestrators ⋯ menu", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project, adhoc] });
+		const before = useUiStore.getState().createProjectNonce;
+
+		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
+		await user.click(await screen.findByRole("menuitem", { name: "New project" }));
+		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+	});
+
 	it("switches the grouping and density from the ⋯ menu without closing it, and saves them", async () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [project, adhoc] });
@@ -567,7 +589,9 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(screen.getByRole("menuitemradio", { name: "None" })).toHaveAttribute("aria-checked", "true");
 		// Each view choice is one segmented row: its options sit side by side in it.
 		const groupRow = screen.getByRole("menuitemradio", { name: "None" }).closest("[data-sessions-group-by]")!;
-		expect(within(groupRow as HTMLElement).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["None", "Projects", "Folders"]);
+		expect(within(groupRow as HTMLElement).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["None", "Projects"]);
+		// Projects are made from the Orchestrators section, not this list.
+		expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
 		expect(screen.getByRole("menuitemradio", { name: "Compact" }).closest("[data-sessions-density]")).not.toBeNull();
 		await user.click(screen.getByRole("menuitemradio", { name: "Detailed" }));
 		expect(useSidebarViewStore.getState().density).toBe("detailed");
@@ -577,58 +601,6 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(window.localStorage.getItem("ao.sidebar.group-by")).toBe(JSON.stringify("none"));
 		expect(await screen.findByTestId("session-list-flat")).toBeInTheDocument();
 		expect(screen.queryByTestId("sidebar-projects-scroller")).not.toBeInTheDocument();
-	});
-
-	it("files a session into a new folder from its menu, names it, and collapses it", async () => {
-		const user = userEvent.setup();
-		useSidebarViewStore.setState({ groupBy: "none" });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		await user.click(await screen.findByRole("menuitem", { name: "Move to folder" }));
-		fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
-
-		const view = useSidebarViewStore.getState();
-		expect(view.groupBy).toBe("folders");
-		const folder = view.folders[0]!;
-		expect(folder.sessionKeys).toEqual(["proj-1-1"]);
-
-		const input = await screen.findByRole("textbox", { name: "Folder name" });
-		await user.clear(input);
-		await user.type(input, "Launch{Enter}");
-		expect(useSidebarViewStore.getState().folders[0]?.name).toBe("Launch");
-
-		const group = document.querySelector<HTMLElement>(`[data-sidebar-folder="${folder.id}"]`)!;
-		expect(within(group).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
-		// Unfiled sessions stay above the folders.
-		expect(flatTitles()).toEqual(["Open baby"]);
-
-		await user.click(within(group).getByRole("button", { name: "Launch" }));
-		expect(within(group).queryByRole("button", { name: "Open fix login" })).not.toBeInTheDocument();
-		expect(useSidebarViewStore.getState().collapsedFolderIds).toEqual([folder.id]);
-	});
-
-	it("files a dragged session into the folder it is dropped on", () => {
-		useSidebarViewStore.setState({ groupBy: "folders", folders: [{ id: "f-1", name: "Launch", sessionKeys: [] }] });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		const row = screen.getByRole("button", { name: "Open baby" }).closest("li")!;
-		expect(row).toHaveAttribute("draggable", "true");
-		const data = new Map<string, string>();
-		const dataTransfer = {
-			types: ["application/x-ao-sidebar-session"],
-			setData: (type: string, value: string) => data.set(type, value),
-			getData: (type: string) => data.get(type) ?? "",
-			effectAllowed: "",
-			dropEffect: "",
-		};
-		fireEvent.dragStart(row, { dataTransfer });
-		const folder = document.querySelector<HTMLElement>('[data-sidebar-folder="f-1"]')!;
-		fireEvent.dragEnter(folder, { dataTransfer });
-		fireEvent.drop(folder, { dataTransfer });
-
-		expect(useSidebarViewStore.getState().folders[0]?.sessionKeys).toEqual(["adhoc-1"]);
-		expect(within(folder).getByRole("button", { name: "Open baby" })).toBeInTheDocument();
 	});
 
 	it("puts a detailed row's PRs where its branch or project would be", () => {
@@ -811,6 +783,11 @@ describe("Sessions view menu (group by, density, folders)", () => {
 			expect(section.querySelector("[data-orchestrator-starter]")).toBeNull();
 			// Every orchestrator is listed, so a row has no "Remove from list".
 			expect(section.querySelector("[data-orchestrator-menu]")).toBeNull();
+
+			await user.click(within(section).getByRole("button", { name: "Orchestrator options" }));
+			expect(await screen.findByRole("menuitemradio", { name: "Detailed" })).toBeInTheDocument();
+			expect(screen.queryByRole("menuitem")).toBeNull();
+			await user.keyboard("{Escape}");
 
 			const before = useUiStore.getState().createProjectNonce;
 			await user.click(within(section).getByRole("button", { name: "New orchestrator" }));
