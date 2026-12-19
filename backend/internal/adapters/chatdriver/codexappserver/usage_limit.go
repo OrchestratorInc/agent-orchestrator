@@ -25,9 +25,9 @@ type usageLimitTracker struct {
 	ambiguous bool
 	// Codex can report a terminal error separately, then complete without an
 	// attached error. Preserve that quota refusal on the durable failed turn.
-	failureTurnID   string
-	failure         error
-	failureResetsAt time.Time
+	failureTurnID string
+	failure       error
+	failureReset  usageLimitFailureReset
 	// quotaRefused is set while the root thread's latest error is a usage-limit
 	// refusal, systemErrorSent while a systemError status went out before that
 	// refusal was known, and systemErrorHidden while AO reports idle for a thread
@@ -36,6 +36,12 @@ type usageLimitTracker struct {
 	quotaRefused      bool
 	systemErrorSent   bool
 	systemErrorHidden bool
+}
+
+type usageLimitFailureReset struct {
+	at        time.Time
+	primary   bool
+	secondary bool
 }
 
 func (u *usageLimitTracker) observe(n notification, rootThread string, now time.Time) {
@@ -60,18 +66,40 @@ func (u *usageLimitTracker) observe(n notification, rootThread string, now time.
 		var wire capacityWireBucket
 		if json.Unmarshal(n.Params, &p) != nil || json.Unmarshal(p.RateLimits, &wire) != nil {
 			u.limits, u.resetAt = capacityWireBucket{}, time.Time{}
+			u.invalidateFailureReset()
 			return
 		}
 		if wire.LimitID != nil && *wire.LimitID != "codex" {
 			u.ambiguous = true
+			u.invalidateFailureReset()
 			return
 		}
 		if u.ambiguous {
 			return
 		}
-		u.limits = mergeCapacityBucket(u.limits, wire)
-		u.resetAt = codexUsageLimitResetAt(u.limits, now)
+		merged := mergeCapacityBucket(u.limits, wire)
+		reset, valid := codexUsageLimitReset(merged, now)
+		if !valid || (u.failureReset.primary && capacityWindowMissingReset(merged.Primary)) ||
+			(u.failureReset.secondary && capacityWindowMissingReset(merged.Secondary)) {
+			u.invalidateFailureReset()
+		}
+		u.limits, u.resetAt = merged, reset
 	}
+}
+
+func (u *usageLimitTracker) invalidateFailureReset() {
+	if u.failureTurnID == u.turnID {
+		u.failureReset = usageLimitFailureReset{}
+	}
+}
+
+func capacityWindowMissingReset(window *capacityWireWindow) bool {
+	return window == nil || window.ResetsAt == nil || *window.ResetsAt <= 0
+}
+
+func capacityWindowSuppliedReset(window *capacityWireWindow, reset time.Time) bool {
+	return !capacityWindowMissingReset(window) && window.UsedPercent != nil && *window.UsedPercent == 100 &&
+		*window.ResetsAt == reset.Unix()
 }
 
 // mergeCapacityBucket folds a sparse rolling rate-limit update into this turn's
@@ -127,31 +155,41 @@ func mergeCapacityWindow(kept, update *capacityWireWindow) *capacityWireWindow {
 // codexUsageLimitResetAt is shared by turn notifications and account reads.
 // Display-normalized capacity alone cannot distinguish rolling and spend caps.
 func codexUsageLimitResetAt(wire capacityWireBucket, now time.Time) time.Time {
+	reset, _ := codexUsageLimitReset(wire, now)
+	return reset
+}
+
+func codexUsageLimitReset(wire capacityWireBucket, now time.Time) (reset time.Time, valid bool) {
 	if wire.LimitID == nil || *wire.LimitID != "codex" || !wire.primaryReported || !wire.secondaryReported ||
 		(wire.SpendControlReached != nil && *wire.SpendControlReached) ||
 		(wire.RateLimitReachedType != nil && *wire.RateLimitReachedType != "rate_limit_reached" && *wire.RateLimitReachedType != "") {
-		return time.Time{}
+		return time.Time{}, false
 	}
 	var latest time.Time
+	var elapsed bool
 	for _, window := range []*capacityWireWindow{wire.Primary, wire.Secondary} {
 		if window == nil {
 			continue
 		}
 		normalized := normalizeCapacityWindow(window)
 		if normalized == nil {
-			return time.Time{}
+			return time.Time{}, false
 		}
 		if normalized.UsedPercent < 100 {
 			continue
 		}
-		if normalized.ResetsAt == nil || !normalized.ResetsAt.After(now) {
-			return time.Time{}
+		if normalized.ResetsAt == nil {
+			return time.Time{}, false
 		}
+		elapsed = elapsed || !normalized.ResetsAt.After(now)
 		if normalized.ResetsAt.After(latest) {
 			latest = *normalized.ResetsAt
 		}
 	}
-	return latest
+	if elapsed {
+		return time.Time{}, true
+	}
+	return latest, true
 }
 
 func (u *usageLimitTracker) decorate(ev ports.ChatEvent, now time.Time) ports.ChatEvent {
@@ -162,21 +200,28 @@ func (u *usageLimitTracker) decorate(ev ports.ChatEvent, now time.Time) ports.Ch
 		ev.UsageLimitResetsAt = u.resetAt
 	}
 	if ev.Kind == ports.ChatEventError {
-		u.failureTurnID, u.failure, u.failureResetsAt = "", nil, time.Time{}
+		u.failureTurnID, u.failure, u.failureReset = "", nil, usageLimitFailureReset{}
 		if errors.Is(ev.Err, errCodexUsageLimitExceeded) {
-			u.failureTurnID, u.failure, u.failureResetsAt = ev.ProviderTurnID, ev.Err, ev.UsageLimitResetsAt
+			u.failureTurnID, u.failure = ev.ProviderTurnID, ev.Err
+			if !ev.UsageLimitResetsAt.IsZero() {
+				u.failureReset = usageLimitFailureReset{
+					at:        ev.UsageLimitResetsAt,
+					primary:   capacityWindowSuppliedReset(u.limits.Primary, ev.UsageLimitResetsAt),
+					secondary: capacityWindowSuppliedReset(u.limits.Secondary, ev.UsageLimitResetsAt),
+				}
+			}
 		}
 	}
 	if ev.Kind == ports.ChatEventTurnCompleted {
 		if ev.Err == nil && ev.TurnState == domain.TurnStateFailed && ev.ProviderTurnID == u.failureTurnID {
-			ev.Err, ev.UsageLimitResetsAt = u.failure, u.failureResetsAt
+			ev.Err, ev.UsageLimitResetsAt = u.failure, u.failureReset.at
 		}
 		switch ev.ProviderTurnID {
 		case u.turnID:
 			*u = usageLimitTracker{threadID: u.threadID, quotaRefused: u.quotaRefused,
 				systemErrorSent: u.systemErrorSent, systemErrorHidden: u.systemErrorHidden}
 		case u.failureTurnID:
-			u.failureTurnID, u.failure, u.failureResetsAt = "", nil, time.Time{}
+			u.failureTurnID, u.failure, u.failureReset = "", nil, usageLimitFailureReset{}
 		}
 	}
 	return ev

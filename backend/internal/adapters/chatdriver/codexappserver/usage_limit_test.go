@@ -137,7 +137,16 @@ func TestCodexUsageLimitSparseUpdatesMergeWithinTurn(t *testing.T) {
 func TestCodexUsageLimitNotificationOrdering(t *testing.T) {
 	const reset = int64(4102444800) // 2100-01-01T00:00:00Z, safely future for pump's real clock.
 	const start = `{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}}`
-	const window = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":4102444800},"secondary":null}}}`
+	const window = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":4102444800},"secondary":null}}}`
+	const sharedReset = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":4102444800},"secondary":{"usedPercent":20,"windowDurationMins":10080,"resetsAt":4102444800}}}}`
+	const malformed = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":"invalid"}}}`
+	const changedDuration = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"windowDurationMins":10080}}}}`
+	const changedSecondaryDuration = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"secondary":{"windowDurationMins":20160}}}}`
+	const changedDurationBelowLimit = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":20,"windowDurationMins":10080}}}}`
+	const changedDurationWithZeroReset = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":20,"windowDurationMins":10080,"resetsAt":0}}}}`
+	const recovered = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":20,"windowDurationMins":300}}}}`
+	const recoveredWithNewReset = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":20,"resetsAt":4102444860}}}}`
+	const spendCap = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"spendControlReached":true}}}`
 	const sparse = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":4102444800}}}}`
 	const otherBucket = `{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex_other_model","primary":{"usedPercent":100,"resetsAt":4102444800},"secondary":null}}}`
 	const failure = `{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"` + codexQuotaCopy + `","codexErrorInfo":"usageLimitExceeded"}}}`
@@ -160,7 +169,16 @@ func TestCodexUsageLimitNotificationOrdering(t *testing.T) {
 		{"other bucket invalidates earlier codex observation", []string{start, window, otherBucket, failure, completed}, []int64{0, 0}},
 		{"later codex update cannot resolve bucket ambiguity", []string{start, otherBucket, window, failure, completed}, []int64{0, 0}},
 		{"partial update keeps earlier complete observation", []string{start, window, sparse, failure, completed}, []int64{reset, reset}},
-		{"malformed update invalidates earlier complete observation", []string{start, window, `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":"invalid"}}}`, failure, completed}, []int64{0, 0}},
+		{"malformed update invalidates earlier complete observation", []string{start, window, malformed, failure, completed}, []int64{0, 0}},
+		{"malformed update invalidates cached failure reset", []string{start, window, failure, malformed, completed}, []int64{reset, 0}},
+		{"changed window duration invalidates cached failure reset", []string{start, window, failure, changedDuration, completed}, []int64{reset, 0}},
+		{"changed duration below limit invalidates cached failure reset", []string{start, window, failure, changedDurationBelowLimit, completed}, []int64{reset, 0}},
+		{"zero reset on changed duration invalidates cached failure reset", []string{start, window, failure, changedDurationWithZeroReset, completed}, []int64{reset, 0}},
+		{"other bucket invalidates cached failure reset", []string{start, window, failure, otherBucket, completed}, []int64{reset, 0}},
+		{"spend cap invalidates cached failure reset", []string{start, window, failure, spendCap, completed}, []int64{reset, 0}},
+		{"same window recovery preserves cached failure reset", []string{start, window, failure, recovered, completed}, []int64{reset, reset}},
+		{"changed unrelated window preserves cached failure reset", []string{start, sharedReset, failure, recovered, changedSecondaryDuration, completed}, []int64{reset, reset}},
+		{"revised reset then changed duration invalidates cached failure reset", []string{start, window, failure, recoveredWithNewReset, changedDuration, completed}, []int64{reset, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conv, srv := openProviderFailureConversation(t)
