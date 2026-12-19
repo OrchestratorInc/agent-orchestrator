@@ -155,7 +155,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await start();
 		await next();
 		const objective = () => screen.getByRole("textbox", { name: "Objective" });
-		expect(objective()).toHaveValue(expect.stringContaining("Keep my PR review queue clear"));
+		expect(objective()).toHaveValue("Keep my PR review queue clear and tell me which reviews need me.");
 		await userEvent.clear(objective());
 		await userEvent.type(objective(), "Review only the API PRs");
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));

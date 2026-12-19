@@ -1,4 +1,4 @@
-import { Cloud, FolderOpen, GitFork, Laptop, LoaderCircle, Search, XIcon } from "@/components/app-icons";
+import { Cloud, CornerDownLeft, FolderOpen, GitFork, Laptop, LoaderCircle, Search, XIcon } from "@/components/app-icons";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -523,12 +523,12 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			</>
 		);
 		adds = adding && !busy ? (
-			<div className="flex animate-in fade-in-0 duration-moderate flex-col gap-2 px-1.5 pt-1.5 pb-1 motion-reduce:animate-none" data-repo-add-panel="">
-				<div className="flex h-control-lg items-center gap-1 rounded-(--radius-control) bg-input/50 pr-1 pl-3 ring-1 ring-inset ring-border focus-within:ring-border-strong">
-					<GitFork aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+			<div className="flex flex-col" data-repo-add-panel="">
+				<div className={cn(REPO_ROW_CLASS, "bg-interactive-hover py-0 pr-1")}>
+					<RepoSlot><GitFork className="size-icon-sm" /></RepoSlot>
 					<input
 						aria-label={t("createProject.cloneRepositoryUrl")}
-						placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
+						placeholder={t("projectBots.create.cloneFromUrl")}
 						value={url}
 						autoFocus
 						maxLength={4096}
@@ -541,27 +541,28 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							if (event.key === "Enter") {
 								event.preventDefault();
 								addClone();
+							} else if (event.key === "Escape" && !url) {
+								event.preventDefault();
+								setAdding(false);
 							}
 						}}
-						className="h-full min-w-0 flex-1 bg-transparent px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground"
+						onBlur={() => {
+							if (!url.trim()) setAdding(false);
+						}}
+						className="h-9 min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
 					/>
-					<Button variant="quiet" size="icon-sm" aria-label={t("createProject.cancel")} onClick={() => setAdding(false)}>
-						<XIcon aria-hidden="true" className="size-icon-sm" />
-					</Button>
-					<Button variant="secondary" size="sm" disabled={!url.trim()} onClick={addClone}>
-						{t("createProject.clone")}
+					<Button variant="quiet" size="icon-sm" aria-label={t("createProject.clone")} disabled={!url.trim()} onMouseDown={(event) => event.preventDefault()} onClick={addClone}>
+						<CornerDownLeft aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</div>
 				{repoName ? (
-					<div className="flex items-center gap-2.5 pr-1 pl-3" data-clone-destination="">
-						<FolderOpen aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
-						<span className="flex min-w-0 flex-1 flex-col">
-							<span className="text-caption text-muted-foreground">{t("createProject.cloneDestination")}</span>
-							<span className="truncate text-xs text-foreground">{joinCloneDestination(cloneParent, repoName)}</span>
-						</span>
+					<div className="flex items-center gap-1 pr-1 pl-11 text-xs text-muted-foreground" data-clone-destination="">
+						<span className="shrink-0">{t("createProject.cloneDestination")}</span>
+						<span className="min-w-0 truncate text-foreground">{joinCloneDestination(cloneParent, repoName)}</span>
 						<Button
-							variant="secondary"
+							variant="quiet"
 							size="sm"
+							onMouseDown={(event) => event.preventDefault()}
 							onClick={() => {
 								void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
 									if (chosen) setCloneParent(chosen);
@@ -572,6 +573,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						</Button>
 					</div>
 				) : null}
+				{folderRow(() => void openLocalFolder(), busy)}
 			</div>
 		) : (
 			<>
