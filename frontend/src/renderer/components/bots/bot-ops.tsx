@@ -174,9 +174,10 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
  * A project's orchestrator's operations: its look, name and objective through
  * PATCH /projects/{id}/identity, its repos through /projects/{id}/repos, and its
  * sessions from the project. On its daemon (target.hostId) or in Orchestrator
- * Cloud (target.cloudOrgId), with the same operations.
+ * Cloud (target.cloudOrgId), with the same operations. `routines: false` skips
+ * reading its routines, for a screen that only edits its repos (Settings).
  */
-export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string): BotOps {
+export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string, { routines: readRoutines = true }: { routines?: boolean } = {}): BotOps {
 	const projectId = workspace.id;
 	const hostId = target.hostId;
 	const cloudOrgId = target.cloudOrgId;
@@ -194,7 +195,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		},
 		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
 		retry: false,
-		enabled: !cloudOrgId,
+		enabled: !cloudOrgId && readRoutines,
 	});
 	const routinesKey = ["project-routines", hostId ?? "local", projectId];
 	// Every routine with a pause still saving: the mutation itself only names the latest.

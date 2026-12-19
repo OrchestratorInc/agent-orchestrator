@@ -304,10 +304,27 @@ export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: 
 	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
-/** Orchestrator V2: whether the user gets a "While you were away" summary in the chat. */
-export function OrchestratorDigestToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+/**
+ * Orchestrator V2: what the orchestrator posts in its chat. With a summary,
+ * what it handled without you waits under "While you were away"; otherwise
+ * only what needs you shows.
+ */
+export function OrchestratorChatUpdatesSelect({ summary, onChange }: { summary: boolean; onChange: (summary: boolean) => void }) {
 	const { t } = useTranslation();
-	return <ProjectToggleRow id="orchestrator-digest" label={t("settings.orchestrator.digestToggle")} description={t("settings.orchestrator.digestDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+	const label = t("settings.orchestrator.chatUpdates");
+	return (
+		<SettingsRow label={label} description={t(summary ? "settings.orchestrator.chatUpdatesSummaryDescription" : "settings.orchestrator.chatUpdatesNeedsYouDescription")}>
+			<SettingsOptionMenu
+				aria-label={label}
+				value={summary ? "summary" : "needsYou"}
+				options={[
+					{ value: "summary", label: t("settings.orchestrator.chatUpdatesSummary") },
+					{ value: "needsYou", label: t("settings.orchestrator.chatUpdatesNeedsYou") },
+				]}
+				onChange={(value) => onChange(value === "summary")}
+			/>
+		</SettingsRow>
+	);
 }
 
 /** Where this project's sessions start: the default browser profile or a temporary browser. */

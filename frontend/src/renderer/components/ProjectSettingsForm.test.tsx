@@ -429,7 +429,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("shop", undefined, undefined, true);
 
-		const name = await beginEdit("Project name");
+		const name = await beginEdit("Name");
 		expect(name).toHaveValue("Release Bot");
 		await userEvent.clear(name);
 		await userEvent.type(name, "Ops Bot");
@@ -443,7 +443,7 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("in Orchestrator V2 turns the digest on, off by default", async () => {
+	it("in Orchestrator V2 chooses what shows in the chat, only what needs you by default", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
 			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
@@ -451,9 +451,9 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("shop", undefined, undefined, true);
 
-		const toggle = await screen.findByRole("switch", { name: "Show a “While you were away” summary" });
-		expect(toggle).not.toBeChecked();
-		await userEvent.click(toggle);
+		const chat = await screen.findByRole("button", { name: "What shows in the chat" });
+		expect(chat).toHaveTextContent("Only what needs you");
+		await chooseOption(chat, "A summary when you're back");
 		submitSettings();
 
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
@@ -463,7 +463,67 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("does not show the digest switch in project settings", async () => {
+	it("in Orchestrator V2 names the orchestrator and leaves project-only rows off General", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "git@github.com:acme/shop.git", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("shop", undefined, "general", true);
+
+		await screen.findByRole("button", { name: "Edit Name" });
+		expect(screen.getByText("Orchestrator")).toBeInTheDocument();
+		for (const gone of ["Project details", "Project name", "Folder", "Project folder", "Default branch", "Session prefix", "Pull requests", "Sessions start in"]) {
+			expect(screen.queryByText(gone)).not.toBeInTheDocument();
+		}
+		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 lists the orchestrator's repositories on General", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		const projectGet = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/projects/{id}/repos"
+			? { data: { repos: [{ name: "shop", relativePath: ".", repo: "", gitStatus: "ready", sourcePath: "/repo/shop", origin: "project" }] }, error: undefined }
+			: projectGet(path, init));
+
+		renderSettings("shop", [{ id: "shop", name: "shop-web", path: "/repo/shop", sessions: [] } as unknown as WorkspaceSummary], "general", true);
+
+		expect(await screen.findByText("Repositories")).toBeInTheDocument();
+		expect(await screen.findByText("shop")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add repo" })).toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 saves pull request settings from their own page", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("shop", undefined, "pullRequests", true);
+
+		await userEvent.click(await screen.findByRole("switch", { name: "Auto review PRs" }));
+		submitSettings();
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0]?.[1]?.body.config.autoReview).toBe(true);
+	});
+
+	it("in Orchestrator V2 says an orchestrator with no repository has no pull request settings", async () => {
+		mockProject({
+			id: "notes", name: "notes", kind: "scratch", path: "/scratch/notes", repo: "",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("notes", undefined, "pullRequests", true);
+
+		expect(await screen.findByText("Add a repository on General to set up pull requests.")).toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
+	});
+
+	it("does not show the chat choice in project settings", async () => {
 		mockProject({
 			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
 			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
@@ -472,7 +532,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings();
 
 		await screen.findByText("Project One");
-		expect(screen.queryByRole("switch", { name: "Show a “While you were away” summary" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "What shows in the chat" })).not.toBeInTheDocument();
 	});
 
 	it("renders git scp-style remotes as clickable https links", async () => {
