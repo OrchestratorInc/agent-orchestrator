@@ -47,7 +47,8 @@ import "../chat/code-theme.css";
 import "github-markdown-css/github-markdown.css";
 import "./markdown-file.css";
 import { MarkdownFileContext } from "./markdown-file-context";
-import { MarkdownImage } from "./MarkdownImage";
+import { MarkdownImage, MarkdownImageLinkScope } from "./MarkdownImage";
+import { MediaGalleryProvider } from "../MediaViewer";
 import { MarkdownExternalLink } from "./MarkdownExternalLink";
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -178,12 +179,16 @@ export function MarkdownFileView({
 								onFragmentClick(href);
 							}}
 						>
-							{children}
+							<MarkdownImageLinkScope>{children}</MarkdownImageLinkScope>
 						</a>
 					);
 				}
 				if (isWebLink(href) || href.startsWith("mailto:")) {
-					return <MarkdownExternalLink href={href}>{children}</MarkdownExternalLink>;
+					return (
+						<MarkdownExternalLink href={href}>
+							<MarkdownImageLinkScope>{children}</MarkdownImageLinkScope>
+						</MarkdownExternalLink>
+					);
 				}
 				return <span>{children}</span>;
 			},
@@ -203,9 +208,17 @@ export function MarkdownFileView({
 				    must be wider than that or the scroll container clips the icon.
 				    Once the fonts are ready, inherit the surrounding pane's visibility. */}
 				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
-					<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-						{thumbnail ? body.slice(0, 4000) : body}
-					</Markdown>
+					{thumbnail ? (
+						<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+							{body.slice(0, 4000)}
+						</Markdown>
+					) : (
+						<MediaGalleryProvider>
+							<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+								{body}
+							</Markdown>
+						</MediaGalleryProvider>
+					)}
 				</div>
 			</div>
 		</MarkdownFileContext.Provider>

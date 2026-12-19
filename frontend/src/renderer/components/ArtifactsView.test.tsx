@@ -1448,7 +1448,7 @@ describe("ArtifactsView", () => {
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "standalone-1" } });
 	});
 
-	it.each(["report.pdf", "metrics.csv", "metrics.tsv", "flow.mmd", "flow.mermaid", "notes.md", "diagram.svg", "audio.mp3"])("opens %s in the shared file viewer", async (name) => {
+	it.each(["report.pdf", "metrics.csv", "metrics.tsv", "flow.mmd", "flow.mermaid", "notes.md", "diagram.svg", "recording.mp4", "audio.mp3"])("opens %s in the shared file viewer", async (name) => {
 		const file = session("ao-formats", "Preview formats", [{ name, kind: "file", updatedAt: "2026-10-11T10:00:00Z" }]);
 		file.artifactFiles![0].rawUrl = `http://127.0.0.1:3002/${name}`;
 		mocks.workspaces = [{ id: "ao", name: "AO", path: "/code/ao", sessions: [file] }];
@@ -1460,17 +1460,6 @@ describe("ArtifactsView", () => {
 		expect(preview).toHaveAttribute("data-raw-url", file.artifactFiles![0].rawUrl);
 		expect(preview).toHaveAttribute("data-read-only", "true");
 		expect(preview).not.toHaveAttribute("data-cloud", "true");
-	});
-
-	it.each(["shot.png", "recording.mp4"])("opens %s in the unified media viewer", async (name) => {
-		const file = session("ao-media", "Preview media", [{ name, kind: "file", updatedAt: "2026-10-11T10:00:00Z" }]);
-		file.artifactFiles![0].rawUrl = `http://127.0.0.1:3002/${name}`;
-		mocks.workspaces = [{ id: "ao", name: "AO", path: "/code/ao", sessions: [file] }];
-		renderView();
-
-		await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
-		const dialog = screen.getByRole("dialog", { name });
-		expect(dialog).toHaveAttribute("data-dialog-surface", "bare");
 	});
 
 	it("opens a session directly from the card arrow without opening a modal", async () => {

@@ -10542,13 +10542,18 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	}
 }
 
+.media-viewer-image-frame {
+	overflow: hidden;
+	border-radius: var(--radius-xl);
+	box-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.6);
+}
+
 .media-viewer-image {
 	display: block;
 	max-height: calc(100svh - 10rem);
 	max-width: calc(100vw - 8rem);
-	border-radius: var(--radius-xl);
 	object-fit: contain;
-	box-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.6);
+	transform-origin: center;
 }
 
 .media-viewer-video {

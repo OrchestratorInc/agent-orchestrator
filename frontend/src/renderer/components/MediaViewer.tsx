@@ -14,7 +14,10 @@ import {
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Download, FilePlus, Image, Play, X } from "@/components/app-icons";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
+import { MAX_ARTIFACT_ZOOM, steppedZoom, wheelZoomFactor } from "../lib/artifact-zoom";
 import { mediaCrossOrigin } from "../lib/file-media";
+import { claimSwipe } from "../lib/swipe-ownership";
+import { artifactZoomAction } from "../../shared/shortcuts";
 import { useUiStore } from "../stores/ui-store";
 import { saveChatImage } from "./chat/chat-image-actions";
 import { ProductExternalLink } from "./ProductExternalLink";
@@ -131,6 +134,178 @@ function isEditableTarget(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) return false;
 	const tag = target.tagName;
 	return tag === "INPUT" || tag === "TEXTAREA" || tag === "VIDEO" || target.isContentEditable;
+}
+
+function ZoomableViewerImage({
+	alt,
+	crossOrigin,
+	onError,
+	referrerPolicy,
+	src,
+}: {
+	alt: string;
+	crossOrigin: "anonymous" | "use-credentials" | undefined;
+	onError: () => void;
+	referrerPolicy?: HTMLAttributeReferrerPolicy;
+	src: string;
+}) {
+	const boxRef = useRef<HTMLDivElement>(null);
+	const imageRef = useRef<HTMLImageElement>(null);
+
+	useEffect(() => {
+		const box = boxRef.current;
+		const image = imageRef.current;
+		if (!box || !image) return;
+
+		let zoom = 1;
+		let x = 0;
+		let y = 0;
+
+		const room = () => {
+			const width = image.clientWidth;
+			const height = image.clientHeight;
+			return {
+				maxX: Math.max(0, (width * zoom - width) / 2),
+				maxY: Math.max(0, (height * zoom - height) / 2),
+			};
+		};
+
+		const pannable = () => {
+			const { maxX, maxY } = room();
+			return maxX > 0 || maxY > 0;
+		};
+
+		const clamp = () => {
+			const { maxX, maxY } = room();
+			x = Math.max(-maxX, Math.min(maxX, x));
+			y = Math.max(-maxY, Math.min(maxY, y));
+		};
+
+		const paint = () => {
+			image.style.transform = zoom === 1 && x === 0 && y === 0 ? "" : `translate3d(${x}px, ${y}px, 0) scale(${zoom})`;
+			box.style.cursor = pannable() ? "grab" : "";
+		};
+
+		const applyZoom = (nextRaw: number, clientX?: number, clientY?: number) => {
+			const next = Math.min(MAX_ARTIFACT_ZOOM, Math.max(1, nextRaw));
+			if (Math.abs(next - zoom) < 0.0005) return;
+			const rect = box.getBoundingClientRect();
+			const px = clientX === undefined ? 0 : clientX - rect.left - rect.width / 2;
+			const py = clientY === undefined ? 0 : clientY - rect.top - rect.height / 2;
+			const ratio = next / zoom;
+			x = px - ratio * (px - x);
+			y = py - ratio * (py - y);
+			zoom = next;
+			if (zoom <= 1.001) {
+				zoom = 1;
+				x = 0;
+				y = 0;
+			}
+			clamp();
+			paint();
+		};
+
+		const onWindowWheel = (event: WheelEvent) => {
+			if (!event.ctrlKey) return;
+			event.preventDefault();
+			applyZoom(zoom * wheelZoomFactor(event), event.clientX, event.clientY);
+		};
+
+		const onBoxWheel = (event: WheelEvent) => {
+			if (event.ctrlKey || !pannable()) return;
+			event.preventDefault();
+			claimSwipe();
+			x -= event.deltaX;
+			y -= event.deltaY;
+			clamp();
+			paint();
+		};
+
+		const onDoubleClick = (event: MouseEvent) => {
+			if (zoom > 1.01) {
+				applyZoom(1);
+			} else {
+				applyZoom(2, event.clientX, event.clientY);
+			}
+		};
+
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (isEditableTarget(event.target)) return;
+			const action = artifactZoomAction(event);
+			if (!action) return;
+			event.preventDefault();
+			if (action === "reset") applyZoom(1);
+			else if (action === "in") applyZoom(steppedZoom(zoom, 1));
+			else applyZoom(Math.max(1, steppedZoom(zoom, -1)));
+		};
+
+		let drag: { pointerId: number; x: number; y: number } | null = null;
+		const onPointerDown = (event: PointerEvent) => {
+			if (!pannable() || event.button !== 0) return;
+			event.preventDefault();
+			drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+			box.setPointerCapture(event.pointerId);
+			box.style.cursor = "grabbing";
+		};
+		const onPointerMove = (event: PointerEvent) => {
+			if (!drag || drag.pointerId !== event.pointerId) return;
+			x += event.clientX - drag.x;
+			y += event.clientY - drag.y;
+			drag = { ...drag, x: event.clientX, y: event.clientY };
+			clamp();
+			paint();
+		};
+		const onPointerUp = (event: PointerEvent) => {
+			if (!drag || drag.pointerId !== event.pointerId) return;
+			drag = null;
+			paint();
+		};
+
+		const refit = () => {
+			clamp();
+			paint();
+		};
+		const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refit);
+		resize?.observe(box);
+
+		window.addEventListener("wheel", onWindowWheel, { passive: false });
+		window.addEventListener("keydown", onKeyDown);
+		box.addEventListener("wheel", onBoxWheel, { passive: false });
+		box.addEventListener("dblclick", onDoubleClick);
+		box.addEventListener("pointerdown", onPointerDown);
+		box.addEventListener("pointermove", onPointerMove);
+		box.addEventListener("pointerup", onPointerUp);
+		box.addEventListener("pointercancel", onPointerUp);
+
+		return () => {
+			resize?.disconnect();
+			window.removeEventListener("wheel", onWindowWheel);
+			window.removeEventListener("keydown", onKeyDown);
+			box.removeEventListener("wheel", onBoxWheel);
+			box.removeEventListener("dblclick", onDoubleClick);
+			box.removeEventListener("pointerdown", onPointerDown);
+			box.removeEventListener("pointermove", onPointerMove);
+			box.removeEventListener("pointerup", onPointerUp);
+			box.removeEventListener("pointercancel", onPointerUp);
+			image.style.transform = "";
+			box.style.cursor = "";
+		};
+	}, []);
+
+	return (
+		<div className="media-viewer-image-frame" ref={boxRef}>
+			<img
+				alt={alt}
+				className="media-viewer-image"
+				crossOrigin={crossOrigin}
+				draggable={false}
+				onError={onError}
+				ref={imageRef}
+				referrerPolicy={referrerPolicy}
+				src={src}
+			/>
+		</div>
+	);
 }
 
 export function MediaViewer({
@@ -252,9 +427,8 @@ export function MediaViewer({
 		);
 	} else {
 		bare = (
-			<img
+			<ZoomableViewerImage
 				alt={item.name}
-				className="media-viewer-image"
 				crossOrigin={crossOrigin}
 				key={itemKey}
 				onError={handleError}
