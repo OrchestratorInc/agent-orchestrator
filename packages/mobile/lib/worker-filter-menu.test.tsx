@@ -56,6 +56,8 @@ it("keeps the existing board usable while choosing a project prepares its replac
 				selectedProjectId: "all",
 				onSelectProject: setSelected,
 				onSearch: () => {},
+				layout: "list",
+				onSelectLayout: () => {},
 				badgeColor: "#accent",
 			})}
 			<Board selected={selected} />

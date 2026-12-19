@@ -5,7 +5,7 @@ import { startTransition, type ReactElement } from "react";
 import { Choice } from "./model-controls.ios";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { iconSize, touchTarget } from "./tokens";
-import { ALL_WORKER_PROJECTS, workerProjectLabel, workerProjectOptions } from "./worker-controls";
+import { ALL_WORKER_PROJECTS, WORKER_LAYOUTS, workerProjectLabel, workerProjectOptions } from "./worker-controls";
 import type { WorkerFilterMenuOptions } from "./worker-filter-menu";
 import { InlineHost } from "./native-host";
 
@@ -30,7 +30,7 @@ export function workerFilterMenu(options: WorkerFilterMenuOptions): ReactElement
 	);
 }
 
-function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId, onSelectProject, onSearch }: WorkerFilterMenuOptions) {
+function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId, onSelectProject, onSearch, layout, onSelectLayout }: WorkerFilterMenuOptions) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId);
@@ -57,6 +57,11 @@ function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId
 				]}
 			>
 				<Button label="Search" systemImage="magnifyingglass" onPress={onSearch} />
+				<Section title="View">
+					{WORKER_LAYOUTS.map((choice) => (
+						<Choice key={choice.layout} label={choice.label} selected={choice.layout === layout} rechoose onChoose={() => startTransition(() => onSelectLayout(choice.layout))} />
+					))}
+				</Section>
 				{/* The projects themselves, under a title saying what they filter. */}
 				{projects.length > 1 ? <Section title="Project">
 					{workerProjectOptions(projects, selectedEnvironmentId).map((project) => (

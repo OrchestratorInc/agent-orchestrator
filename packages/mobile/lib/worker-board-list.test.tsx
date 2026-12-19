@@ -142,6 +142,29 @@ describe("WorkerBoardList's order", () => {
 	});
 });
 
+describe("WorkerBoardList's lanes layout", () => {
+	const inLane = (id: string, kanbanColumn: DashboardSession["kanbanColumn"], extra: Partial<DashboardSession> = {}) =>
+		({ ...worker(id, "2026-11-01T05:00:00Z"), kanbanColumn, ...extra }) as DashboardSession;
+	const headers = () => renderer.root.findAllByType("ListSectionHeader" as never);
+
+	it("groups the board under desktop's lanes instead of Pinned and Recent, a pinned worker staying in its lane", () => {
+		const sessions = [inLane("done", "ready"), inLane("pinned", "building", { isPinned: true }), inLane("review", "needs_review")];
+		act(() => { renderer = create(board(sessions, { layout: "lanes" })); });
+		expect(headers().map((node) => node.props.label)).toEqual(["Building", "In review", "Ready"]);
+		expect(shownOrder()).toEqual(["pinned", "review", "done"]);
+	});
+
+	it("folds a lane from its header", () => {
+		act(() => { renderer = create(board([inLane("a", "building"), inLane("b", "ready")], { layout: "lanes" })); });
+		try {
+			act(() => headers().find((node) => node.props.label === "Building")!.props.onToggle());
+			expect(shownOrder()).toEqual(["b"]);
+		} finally {
+			setSectionFolded("building", false);
+		}
+	});
+});
+
 describe("WorkerBoardList's Pinned section", () => {
 	const pinnedWorker = (id: string, at: string) => ({ ...worker(id, at), isPinned: true, pinnedAt: at }) as DashboardSession;
 	const pinA = pinnedWorker("pin-a", "2026-11-01T05:00:00Z");

@@ -5,7 +5,7 @@ import { BoardRowScope, createVisibleRows, VisibleRowsContext } from "./boardRow
 import { KeyboardControllerNative, KeyboardEvents, useKeyboardState, useWindowDimensions as useKeyboardWindowDimensions, type KeyboardEventData } from "react-native-keyboard-controller";
 import { LayoutAnimationConfig } from "react-native-reanimated";
 import { SafeAreaListener } from "react-native-safe-area-context";
-import { groupSessions, isArchived, type BoardSection } from "./agentsView";
+import { groupSessions, groupSessionsByLane, isArchived, type BoardLayout, type BoardSection } from "./agentsView";
 import type { DashboardSession } from "./api";
 import { AppSymbol } from "./AppSymbol";
 import { foldedSections, setSectionFolded, useFoldedSections } from "./boardSectionsStore";
@@ -132,8 +132,10 @@ function WorkerBoard({
 	onScroll,
 	onScrollEnd,
 	extraProjects = NO_EXTRA_PROJECTS,
+	layout = "list",
 }: {
 	sessions: DashboardSession[];
+	layout?: BoardLayout;
 	/**
 	 * Projects the rows may belong to that aren't the person's own: those of
 	 * sessions shared with them, so a shared row names its project too.
@@ -245,8 +247,9 @@ function WorkerBoard({
 			),
 		[sessions, query, projectNameFor, t],
 	);
-	const fresh = useMemo(() => groupSessions(t, sessions), [t, sessions]);
-	const filteredGroups = useMemo(() => query.trim() ? groupSessions(t, filteredSessions) : fresh, [t, filteredSessions, query, fresh]);
+	const group = layout === "lanes" ? groupSessionsByLane : groupSessions;
+	const fresh = useMemo(() => group(t, sessions), [group, t, sessions]);
+	const filteredGroups = useMemo(() => query.trim() ? group(t, filteredSessions) : fresh, [group, t, filteredSessions, query, fresh]);
 
 	const freshLive = useMemo(() => [...fresh.pinned, ...fresh.sections.flatMap((section) => section.data)], [fresh]);
 
@@ -662,6 +665,10 @@ const SECTION_ICONS: Record<string, AppSymbolProps["name"]> = {
 	needs_you: "notifications",
 	recent: "history",
 	search: "search",
+	building: "play",
+	validating: "timer",
+	needs_review: "inbox",
+	ready: "checkCircle",
 };
 
 type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
