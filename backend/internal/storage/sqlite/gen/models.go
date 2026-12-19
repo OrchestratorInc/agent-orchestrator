@@ -200,6 +200,7 @@ type AppSetting struct {
 	ClaudeInChrome       string
 	ArchiveOnMerge       bool
 	OrchestratorMode     string
+	NotificationsRevamp  bool
 }
 
 type Automation struct {
@@ -352,6 +353,7 @@ type Conversation struct {
 	AutoCompactWindow          string
 	QueueHeldTurnID            sql.NullString
 	ConfigOptionsRevision      int64
+	ReplacedApprovalMode       sql.NullString
 }
 
 type ConversationActivity struct {

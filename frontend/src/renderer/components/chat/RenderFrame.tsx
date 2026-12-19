@@ -168,7 +168,6 @@ function RenderDocument({
 			title={page.title}
 			allow="clipboard-write *"
 			sandbox="allow-scripts allow-forms"
-			loading="lazy"
 			onLoad={() => {
 				postTheme();
 				if (keepLoadedSrc) setLoadedSrc((current) => current ?? shownSrc);

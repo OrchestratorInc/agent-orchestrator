@@ -87,8 +87,17 @@ const APPROVAL_ORDER: ApprovalMode[] = [
 const AGY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description?: string }> = {
 	...APPROVAL_COPY,
 	default: { label: "Ask for approval" },
-	"bypass-permissions": { label: "Auto-approve" },
+	auto: { label: "Auto-approve", description: "Edits files and runs commands without asking" },
+	"bypass-permissions": { label: "Auto-approve", description: "Edits files and runs commands without asking" },
 };
+
+// agy runs AO's bypass exactly as its auto, so its menus list one Auto-approve tier.
+const AGY_APPROVAL_ORDER = APPROVAL_ORDER.filter((mode) => mode !== "bypass-permissions");
+
+/** The tier a menu shows as on: agy's bypass is its Auto-approve. */
+function shownApprovalMode(harness: string | undefined, mode: ApprovalMode): ApprovalMode {
+	return harness === "agy" && mode === "bypass-permissions" ? "auto" : mode;
+}
 
 // Hermes' default mode governs only its file-edit tool; ordinary shell commands
 // still run without asking, so the copy states what Default actually asks
@@ -149,6 +158,7 @@ export function TurnSettingsBar({
 	settings,
 	harness,
 	showApprovalMode = true,
+	permissionsFixed = false,
 	approvalModes,
 	approvalModeLimits,
 	reroute,
@@ -178,6 +188,8 @@ export function TurnSettingsBar({
 	harness?: string;
 	/** Cloud permissions are fixed for the session, not a per-turn setting. */
 	showApprovalMode?: boolean;
+	/** The chat always runs in one permission mode (a V2 orchestrator): no permission control at all. */
+	permissionsFixed?: boolean;
 	approvalModes?: ApprovalMode[];
 	/**
 	 * Modes shown disabled, with the reason, because the selected model cannot
@@ -267,8 +279,9 @@ export function TurnSettingsBar({
 		: harness === "agy" ? AGY_APPROVAL_COPY
 		: harness === "hermes" ? HERMES_APPROVAL_COPY
 		: APPROVAL_COPY;
-	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? APPROVAL_ORDER.filter((mode) => mode !== "bypass-permissions") : APPROVAL_ORDER;
-	const approvalLabel = approvalCopy[settings.approvalMode ?? "default"].label;
+	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
+	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
+	const approvalLabel = approvalCopy[activeApprovalMode].label;
 	const approvalUnavailable = (mode: ApprovalMode) =>
 		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
 	const approvalNote = approvalModeLimits?.requested
@@ -385,7 +398,7 @@ export function TurnSettingsBar({
 	) : null;
 	const unified = Boolean(agentSwitch && harness);
 	// The unified bar keeps the permission picker beside the Plan chip.
-	const showPermissions = unified || !planning;
+	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
 	const planOn = planning || Boolean(settings.planMode);
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;
@@ -409,7 +422,10 @@ export function TurnSettingsBar({
 		?? settings.approvalMode ?? "default";
 	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
-	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const : [APPROVAL_COPY, APPROVAL_ORDER] as const;
+	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
+		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
+		: [APPROVAL_COPY, APPROVAL_ORDER] as const;
+	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
 		: undefined;
@@ -608,10 +624,10 @@ export function TurnSettingsBar({
 						{children}
 						{showPermissions && pending && agentSwitch ? (
 							<Picker
-								label={pendingCopy[pendingMode].label}
+								label={pendingCopy[pendingShown].label}
 								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
 								disabled={optionDisabled}
-								leadIcon={permissionIcon(permissionLook(pending.harness, pendingMode))}
+								leadIcon={permissionIcon(permissionLook(pending.harness, pendingShown))}
 								showCaret
 								alert={Boolean(startsInNote)}
 							>
@@ -627,7 +643,7 @@ export function TurnSettingsBar({
 										mode={permissionLook(pending.harness, mode)}
 										title={pendingCopy[mode].label}
 										description={pendingRuns(mode) ? pendingCopy[mode].description : t("agentSwitch.modeUnsupported", { agent: pendingAgent })}
-										active={mode === pendingMode}
+										active={mode === pendingShown}
 										disabled={!pendingRuns(mode)}
 										onSelect={() => agentSwitch.onPendingChange({ ...pending, approvalMode: mode })}
 									/>
@@ -644,12 +660,12 @@ export function TurnSettingsBar({
 								leadIcon={unified ? modeChoiceIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)) : undefined}
 								showCaret
 							/>
-						) : showApprovalMode && onChange ? (
+						) : !permissionsFixed && showApprovalMode && onChange ? (
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"
 													disabled={optionDisabled}
-								leadIcon={unified ? permissionIcon(permissionLook(harness, settings.approvalMode ?? "default")) : undefined}
+								leadIcon={unified ? permissionIcon(permissionLook(harness, activeApprovalMode)) : undefined}
 								showCaret
 							>
 								{approvalNote ? (
@@ -662,14 +678,14 @@ export function TurnSettingsBar({
 											mode={permissionLook(harness, mode)}
 											title={approvalCopy[mode].label}
 											description={approvalUnavailable(mode) ?? approvalCopy[mode].description}
-											active={mode === (settings.approvalMode ?? "default")}
+											active={mode === activeApprovalMode}
 											disabled={Boolean(approvalUnavailable(mode))}
 											onSelect={() => pickApprovalMode(mode)}
 										/>
 									) : (
 									<OptionMenuItem
 										key={mode}
-										active={mode === (settings.approvalMode ?? "default")}
+										active={mode === activeApprovalMode}
 										radio
 										disabled={Boolean(approvalUnavailable(mode))}
 										onSelect={() => pickApprovalMode(mode)}
@@ -678,7 +694,7 @@ export function TurnSettingsBar({
 										<span
 											className={cn(
 														"text-xs",
-												mode === (settings.approvalMode ?? "default")
+												mode === activeApprovalMode
 													? "text-foreground"
 													: "text-muted-foreground",
 											)}

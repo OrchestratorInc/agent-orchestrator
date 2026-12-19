@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -16,8 +17,10 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -64,25 +67,58 @@ func (c *conversation) RequestPermission(
 	if len(params.Options) == 0 {
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
+	c.mu.Lock()
+	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
+	params.ToolCall = mergePermissionToolCall(c.tools[string(params.ToolCall.ToolCallId)], params.ToolCall)
+	c.mu.Unlock()
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}
-	c.mu.Lock()
-	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
-	c.mu.Unlock()
-	if noFileEdits && pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindEdit {
-		if !editsOnlyInside(params.ToolCall, writableDir) {
-			return refuseFileEdit(params), nil
-		}
-		// An edit of the orchestrator's own artifacts follows the user's mode:
-		// any mode that accepts edits accepts it; otherwise the user is asked.
-		if acceptsEdits(mode) {
-			if allow, ok := allowOnceOption(params); ok {
-				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+	skipAutoAllow := false
+	if noFileEdits {
+		switch {
+		case changesFiles(params.ToolCall.Kind):
+			if !editsOnlyInside(params.ToolCall, writableDir) {
+				return refuseFileEdit(params), nil
 			}
+			// An edit of the orchestrator's own artifacts follows the user's mode:
+			// any mode that accepts edits accepts it; otherwise the user is asked.
+			if acceptsEdits(mode) {
+				if allow, ok := allowOnceOption(params); ok {
+					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+				}
+			}
+		case pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindExecute:
+			// A shell could write anywhere, so only commands that run ao, read, or
+			// write into the artifacts or a temp folder run; the rest are refused
+			// rather than put to the user.
+			command, ok := executeCommand(params.ToolCall.RawInput)
+			if !ok {
+				return refuseFileEdit(params), nil
+			}
+			if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
+				return refuseFileEdit(params), nil
+			}
+			// The provider runs ask-first here, so an allowed command in auto
+			// mode (an agent without bypass) runs without asking the user.
+			if ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto {
+				if allow, ok := allowOnceOption(params); ok {
+					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+				}
+			}
+		case pointerValue(params.ToolCall.Kind) == "":
+			if editsOutside(params.ToolCall, writableDir) {
+				return refuseFileEdit(params), nil
+			}
+			if command, ok := executeCommand(params.ToolCall.RawInput); ok {
+				if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
+					return refuseFileEdit(params), nil
+				}
+			}
+			skipAutoAllow = true
 		}
 	}
-	if policy != nil {
+	if !skipAutoAllow && policy != nil {
 		if selected, handled := policy(mode, params); handled {
 			if selected == CancelPermission {
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
@@ -98,7 +134,7 @@ func (c *conversation) RequestPermission(
 				"provider permission policy selected unoffered option %q", selected)
 		}
 	}
-	if noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+	if !skipAutoAllow && noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
 		// The provider runs ask-first for a session that may not edit files (see
 		// askingPermission); AO keeps the user's bypass for everything but edits.
 		if allow, ok := allowOnceOption(params); ok {
@@ -130,6 +166,68 @@ func (c *conversation) RequestPermission(
 	}, nil
 }
 
+// executeCommand reads the shell command of an execute tool call: a string, or
+// an argv whose words are quoted back into one command.
+func executeCommand(raw any) (string, bool) {
+	input, ok := raw.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	switch command := input["command"].(type) {
+	case string:
+		return command, strings.TrimSpace(command) != ""
+	case []any:
+		words := make([]string, 0, len(command))
+		for _, word := range command {
+			text, ok := word.(string)
+			if !ok {
+				return "", false
+			}
+			quoted, err := syntax.Quote(text, syntax.LangBash)
+			if err != nil {
+				return "", false
+			}
+			words = append(words, quoted)
+		}
+		return strings.Join(words, " "), len(words) > 0
+	}
+	return "", false
+}
+
+func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acpsdk.ToolCallUpdate {
+	if stored == nil {
+		return call
+	}
+	if (call.Kind == nil || *call.Kind == "") && stored.kind != "" {
+		kind := stored.kind
+		call.Kind = &kind
+	}
+	if (call.Title == nil || strings.TrimSpace(*call.Title) == "") && stored.title != "" {
+		title := stored.title
+		call.Title = &title
+	}
+	if (call.Status == nil || *call.Status == "") && stored.status != "" {
+		status := stored.status
+		call.Status = &status
+	}
+	if len(call.Locations) == 0 && len(stored.locations) > 0 {
+		call.Locations = append([]acpsdk.ToolCallLocation(nil), stored.locations...)
+	}
+	if len(call.Content) == 0 && len(stored.content) > 0 {
+		call.Content = append([]acpsdk.ToolCallContent(nil), stored.content...)
+	}
+	if call.RawInput == nil && stored.rawInput != nil {
+		call.RawInput = stored.rawInput
+	}
+	if call.RawOutput == nil && stored.rawOutput != nil {
+		call.RawOutput = stored.rawOutput
+	}
+	if len(stored.meta) > 0 {
+		call.Meta = mergeMeta(stored.meta, call.Meta)
+	}
+	return call
+}
+
 // refuseFileEdit rejects an edit for a session that may not edit files: once
 // when the agent offers that, otherwise by cancelling the request.
 func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermissionResponse {
@@ -149,30 +247,60 @@ func acceptsEdits(mode ports.PermissionMode) bool {
 	return false
 }
 
-// editsOnlyInside reports an edit whose every target is inside dir. The targets
-// are the call's locations and the paths in its input; an edit naming none is
-// not inside.
-func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
+func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 	var paths []string
 	for _, location := range call.Locations {
 		paths = append(paths, location.Path)
 	}
 	if input, ok := call.RawInput.(map[string]any); ok {
-		for _, key := range []string{"file_path", "filePath", "path", "notebook_path", "notebookPath"} {
+		keys := []string{
+			"file_path", "filePath", "path", "notebook_path", "notebookPath",
+			"old_path", "oldPath", "new_path", "newPath",
+			"source_path", "sourcePath", "destination_path", "destinationPath",
+			"target_path", "targetPath", "source", "destination",
+		}
+		switch pointerValue(call.Kind) {
+		case acpsdk.ToolKindMove:
+			keys = append(keys, "from", "to", "target")
+		case "":
+			for _, key := range []string{"from", "to", "target"} {
+				if path, ok := input[key].(string); ok && filepath.IsAbs(path) {
+					paths = append(paths, path)
+				}
+			}
+		}
+		for _, key := range keys {
 			if path, ok := input[key].(string); ok {
 				paths = append(paths, path)
 			}
 		}
 	}
+	return paths
+}
+
+// editsOnlyInside reports an edit whose every target is inside dir. The targets
+// are the call's locations and the paths in its input; an edit naming none is
+// not inside.
+func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
+	paths := editTargetPaths(call)
 	if len(paths) == 0 {
 		return false
 	}
 	for _, path := range paths {
-		if !sessionartifacts.Contains(dir, path) {
+		if !sessionartifacts.Contains(dir, path) || orchestratorshell.GitConfigPath(path) {
 			return false
 		}
 	}
 	return true
+}
+
+func editsOutside(call acpsdk.ToolCallUpdate, dir string) bool {
+	for _, path := range editTargetPaths(call) {
+		if !sessionartifacts.Contains(dir, path) || orchestratorshell.GitConfigPath(path) {
+			return true
+		}
+	}
+	return false
 }
 
 func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
@@ -284,6 +412,8 @@ func (c *conversation) UnstableCreateElicitation(
 	ctx context.Context,
 	params acpsdk.UnstableCreateElicitationRequest,
 ) (acpsdk.UnstableCreateElicitationResponse, error) {
+	c.beginNativeElicitation()
+	defer c.endNativeElicitation()
 	request := ports.ChatInputRequest{}
 	switch {
 	case params.Form != nil:
@@ -329,16 +459,26 @@ func (c *conversation) requestInput(
 	requestID string,
 	request ports.ChatInputRequest,
 ) (ports.ChatInputResponse, error) {
+	return c.requestInputWithMode(ctx, requestID, request, false)
+}
+
+func (c *conversation) requestInputWithMode(
+	ctx context.Context,
+	requestID string,
+	request ports.ChatInputRequest,
+	localOnly bool,
+) (ports.ChatInputResponse, error) {
 	if requestID == "" {
 		requestID = uuid.NewString()
 	}
 	parked := &parkedInput{
 		request: request, result: make(chan ports.ChatInputResponse, 1), ready: make(chan struct{}),
+		localOnly: localOnly,
 	}
 	c.mu.Lock()
-	if c.closed {
+	if c.closed || (localOnly && (c.elicitationActive || ctx.Err() != nil)) {
 		c.mu.Unlock()
-		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
+		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, ctx.Err()
 	}
 	accepted, hasAccepted := c.accepted[requestID]
 	turnID := c.activeTurn
@@ -429,6 +569,11 @@ func (c *conversation) ResolveInput(
 	c.mu.Unlock()
 	command := persistentInteractionCommand{
 		RequestID: requestID, Kind: persistentInteractionInput, Input: &response,
+	}
+	if request.localOnly {
+		c.emit(persistentInteractionEvent(command))
+		request.result <- response
+		return nil
 	}
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
@@ -1141,7 +1286,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
-		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content)) {
+		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content), update.AgentMessageChunk.Meta) {
 			break
 		}
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
@@ -1269,6 +1414,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeStoredLaunch(tool, turnID, update.ToolCall.Content)
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
+		c.observePendingQuestion(turnID, tool)
 	case update.ToolCallUpdate != nil:
 		c.mu.Lock()
 		_, knownTool := c.tools[string(update.ToolCallUpdate.ToolCallId)]
@@ -1298,6 +1444,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeStoredLaunch(tool, turnID, update.ToolCallUpdate.Content)
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
+		c.observePendingQuestion(turnID, tool)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.Plan.Meta))...)

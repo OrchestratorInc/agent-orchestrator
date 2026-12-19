@@ -468,6 +468,7 @@ note of the work so far, on `--model` and `--effort` if given and on its
 defaults otherwise. Leave the agent out, or name the one already running, to
 change only `--model`, `--effort`, or `--permission`: a Chat agent takes them
 from its next turn, and a Terminal UI agent restarts on its own conversation.
+In Orchestrator V2, a session cannot give one `bypass-permissions`: ask the user.
 The daemon checks a model and effort against the agent's model list before
 anything stops. A model it does not list only warns on agents that take custom
 models (Claude Code, Codex). A running Chat agent only takes a model from its

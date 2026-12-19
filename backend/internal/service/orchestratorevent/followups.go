@@ -173,7 +173,8 @@ func (s *FollowUps) tellWorker(ctx context.Context, f domain.OrchestratorFollowU
 func WatchRequest(f domain.OrchestratorFollowUp) string {
 	return fmt.Sprintf("The orchestrator asked to be told when: %s\n\n"+
 		"When that is true, run:\nao report --done --follow-up %s --note \"<what happened>\"\n\n"+
-		"Use --follow-up only for this. The request expires in %s.",
+		"Use --follow-up only for this: it answers this request and nothing else, so when your assigned work is complete, "+
+		"also send your usual ao report --done without it. The request expires in %s.",
 		f.Instruction, f.ID, shortDuration(f.DueAt.Sub(f.CreatedAt)))
 }
 

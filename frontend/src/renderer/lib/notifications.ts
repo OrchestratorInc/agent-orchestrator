@@ -38,6 +38,9 @@ type LiveNotificationEvent =
 	| { kind: "deleted"; notification: NotificationDTO }
 	| { kind: "cleared"; clear: NotificationClear };
 
+/** A notification the daemon took away: every one (`cleared`) or one by id (`deleted`). */
+export type RemovedNotification = { kind: "cleared" } | { kind: "deleted"; id: string };
+
 const latestClearGeneration = new WeakMap<QueryClient, { epoch: string; sequence: number }>();
 const clearedNotificationSnapshots = new WeakMap<QueryClient, NotificationsCache>();
 const notificationReconcilers = new WeakMap<QueryClient, () => Promise<void>>();
@@ -492,15 +495,16 @@ export function keepLatestNotificationsPage(
  * reviewer tab hides the agent while the URL still names that session. The
  * caller resolves that, passing the session only while its agent pane shows.
  *
- * Only `needs_input` counts. PR outcomes (`ready_to_merge`, `pr_merged`,
- * `pr_closed_unmerged`) are not visible in the terminal pane, so they still
+ * Only `needs_input` and `turn_finished` count: the question and the reply are
+ * in front of the person. PR outcomes (`ready_to_merge`, `pr_merged`,
+ * `pr_closed_unmerged`) are not visible in the agent pane, so they still
  * deserve a toast even for the session in the foreground.
  */
-function isWatchingNeedsInputSession(
+function isWatchingSession(
 	notification: NotificationDTO,
 	visibleAgentSessionId: string | undefined,
 ): boolean {
-	if (notification.type !== "needs_input") return false;
+	if (notification.type !== "needs_input" && notification.type !== "turn_finished") return false;
 	if (!notification.sessionId || notification.sessionId !== visibleAgentSessionId) return false;
 	return document.visibilityState === "visible" && document.hasFocus();
 }
@@ -513,6 +517,8 @@ export function createNotificationsTransport(
 	shouldAlert: (notification: NotificationDTO) => boolean = () => true,
 	/** Called once per notification that arrives live, after the OS has been told about it. */
 	onArrived?: (notification: NotificationDTO, watched: boolean) => void,
+	/** Called when the daemon clears every notification or deletes one, from this window or elsewhere. */
+	onRemoved?: (removed: RemovedNotification) => void,
 ) {
 	return {
 		connect() {
@@ -535,7 +541,7 @@ export function createNotificationsTransport(
 						.cancelQueries({ queryKey: ["notifications", "history"] }, { revert: false })
 						.catch(() => undefined)
 						.then(() => {
-							applyNotificationsCleared(queryClient, event.clear);
+							if (applyNotificationsCleared(queryClient, event.clear)) onRemoved?.({ kind: "cleared" });
 						});
 				}
 				if (event.kind === "deleted") {
@@ -544,6 +550,7 @@ export function createNotificationsTransport(
 						.catch(() => undefined)
 						.then(() => {
 							applyNotificationDeleted(queryClient, event.notification);
+							onRemoved?.({ kind: "deleted", id: event.notification.id });
 						});
 				}
 				if (event.kind === "resolved") {
@@ -678,7 +685,7 @@ export function createNotificationsTransport(
 						receiveLiveNotificationEvent({
 							kind: "created",
 							notification,
-							watched: isWatchingNeedsInputSession(notification, getVisibleAgentSessionId()),
+							watched: isWatchingSession(notification, getVisibleAgentSessionId()),
 						});
 					});
 					// AO closed the underlying issue (the session got its input, the
