@@ -364,6 +364,7 @@ var shippedMigrations = map[int64]string{
 	20261219163000000: "20261219163000000_turn_finished_notifications.sql",
 	20261219170000000: "20261219170000000_notifications_revamp.sql",
 	20261219190000000: "20261219190000000_orchestrator_notifications.sql",
+	20261219191000000: "20261219191000000_allow_freebuff_harness.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -414,7 +415,11 @@ func burnedVersion(v int64) bool {
 		// 20261211201920090 was retire_browser_approval_notifications' draft
 		// number before main's 20261215102110633_orchestrator_wake_outcomes.sql
 		// landed above it and rebuilt the notifications table.
-		v == 20261211201920090
+		v == 20261211201920090 ||
+		// 20261216120000000, 20261217225826186 and 20261219171000000 were the
+		// Freebuff harness migration's draft numbers before main's
+		// 20261219170000000 and then 20261219190000000 landed above them.
+		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

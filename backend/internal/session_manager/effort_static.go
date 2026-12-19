@@ -14,7 +14,7 @@ import (
 func harnessTakesEffort(harness domain.AgentHarness) bool {
 	switch harness {
 	case domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessCommandCode, domain.HarnessHermes,
-		domain.HarnessKiro, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP, domain.HarnessOpenInterpreter:
+		domain.HarnessKiro, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP, domain.HarnessOpenInterpreter, domain.HarnessFreebuff:
 		return true
 	}
 	return false
@@ -32,7 +32,7 @@ func harnessTakesEffortInMode(harness domain.AgentHarness, mode domain.SessionMo
 }
 
 func harnessEffortUnsupportedError(harness domain.AgentHarness) error {
-	return errors.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter agents, or Grok Chat or OpenCode Chat", ports.ErrUnsupportedEffort, harness)
+	return errors.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, open-interpreter, and freebuff agents, or Grok Chat or OpenCode Chat", ports.ErrUnsupportedEffort, harness)
 }
 
 func kiroEffortLevelError(harness domain.AgentHarness, effort string) error {
