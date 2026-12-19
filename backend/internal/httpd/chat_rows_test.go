@@ -874,7 +874,10 @@ func TestChatRowsDropFramesReadAsTheCredentialIsRevoked(t *testing.T) {
 	armed.Store(true)
 	// A change the stream reads and would push.
 	rng := rand.New(rand.NewSource(1))
-	for op, conversation := pages.modelChat.step(rng); op == "" || !conversation; op, conversation = pages.modelChat.step(rng) {
+	for {
+		if op, conversation := pages.modelChat.step(rng); op != "" && conversation {
+			break
+		}
 	}
 	feed.publish(chatRowsTestSession, true)
 	for {
