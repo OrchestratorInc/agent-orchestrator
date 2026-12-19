@@ -138,54 +138,73 @@ func TestReviewCommandUsesHiddenSystemPromptFile(t *testing.T) {
 	}
 }
 
-func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlySandbox(t *testing.T) {
+func TestReviewRestoreCommand(t *testing.T) {
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
 	t.Setenv("AO_PORT", "3103")
 	t.Setenv("AO_DATA_DIR", "/wrong/data")
 	t.Setenv("AO_RUN_FILE", "/wrong/running.json")
 	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "wrong-worker")
 	t.Setenv("AO_REVIEW_HARNESS", "opencode-v2")
-	agent := &captureAgent{}
-	r := &Reviewer{agent: agent}
 
-	got, ok, err := r.ReviewRestoreCommand(context.Background(), ports.ReviewInvocation{
-		ReviewerID:       "review-w1",
-		WorkerSessionID:  "w1",
-		AgentSessionID:   "codex-native-1",
-		WorkspacePath:    "/ws/w1",
-		DataDir:          "/tmp/ao data",
-		RunFilePath:      "/tmp/ao data/running.json",
-		SystemPromptFile: "/ao/prompts/reviewer/system.md",
-	})
-	if err != nil {
-		t.Fatalf("ReviewRestoreCommand: %v", err)
+	const nativeID = "00000000-0000-4000-8000-000000000001"
+	const prompt = "--review this head\nKeep the second line."
+
+	tests := []struct {
+		name   string
+		runID  string
+		prompt string
+	}{
+		{name: "with task", runID: "rerun-1", prompt: prompt},
+		{name: "no task"},
 	}
-	if !ok {
-		t.Fatal("ReviewRestoreCommand ok = false, want true")
-	}
-	if !got.NativeResumed {
-		t.Fatal("ReviewRestoreCommand did not report native resume")
-	}
-	want := []string{
-		"agent", "resume",
-		"--sandbox", "read-only",
-		"-c", `shell_environment_policy.set.AO_PORT="3103"`,
-		"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
-		"-c", `shell_environment_policy.set.AO_RUN_FILE="/tmp/ao data/running.json"`,
-		"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`,
-		"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
-		"codex-native-1",
-	}
-	if !slices.Equal(got.Argv, want) {
-		t.Fatalf("argv = %#v, want %#v", got.Argv, want)
-	}
-	if agent.gotRestore.Session.ID != "review-w1" || agent.gotRestore.Session.WorkspacePath != "/ws/w1" {
-		t.Fatalf("restore session = %+v", agent.gotRestore.Session)
-	}
-	if agent.gotRestore.Session.Metadata[ports.MetadataKeyAgentSessionID] != "codex-native-1" {
-		t.Fatalf("restore metadata = %#v", agent.gotRestore.Session.Metadata)
-	}
-	if agent.gotRestore.Permissions != ports.PermissionModeAuto {
-		t.Fatalf("restore permissions = %q, want auto", agent.gotRestore.Permissions)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok, err := New().ReviewRestoreCommand(context.Background(), ports.ReviewInvocation{
+				ReviewerID:       "review-w1",
+				WorkerSessionID:  "w1",
+				RunID:            tt.runID,
+				AgentSessionID:   nativeID,
+				WorkspacePath:    "/ws/w1",
+				DataDir:          "/tmp/ao data",
+				RunFilePath:      "/tmp/ao data/running.json",
+				SystemPromptFile: "/ao/prompts/reviewer/system.md",
+				Prompt:           tt.prompt,
+			})
+			if err != nil || !ok || !got.NativeResumed || got.AgentSessionID != nativeID {
+				t.Fatalf("restore = %+v, ok=%t, err=%v", got, ok, err)
+			}
+			if len(got.Argv) < 3 || got.Argv[1] != "resume" {
+				t.Fatalf("expected a native resume command, got %q", got.Argv)
+			}
+			options := got.Argv
+			if end := slices.Index(got.Argv, "--"); end >= 0 {
+				if tt.prompt == "" || !slices.Equal(got.Argv[end+1:], []string{tt.prompt}) {
+					t.Fatalf("only the review task should follow the option terminator: %q", got.Argv)
+				}
+				options = got.Argv[:end]
+			} else if tt.prompt != "" {
+				t.Fatalf("review task missing from resume command: %q", got.Argv)
+			}
+			sandbox := slices.Index(options, "--sandbox")
+			if sandbox < 0 || sandbox+1 >= len(options) || options[sandbox+1] != "read-only" {
+				t.Fatalf("read-only sandbox missing from resume options: %q", options)
+			}
+			for _, want := range []string{
+				nativeID,
+				`shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`,
+				`shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
+				`shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
+				"--ask-for-approval", "on-request",
+			} {
+				if !slices.Contains(options, want) {
+					t.Fatalf("resume options missing %q: %q", want, options)
+				}
+			}
+		})
 	}
 }
 

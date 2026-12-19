@@ -70,7 +70,7 @@ func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInv
 	if err != nil || !ok {
 		return cmd, ok, err
 	}
-	cmd.Argv = insertBeforeLastArg(cmd.Argv, codexReadOnlyArgs(inv)...)
+	cmd.Argv = insertBeforePrompt(cmd.Argv, codexReadOnlyArgs(inv)...)
 	return cmd, true, nil
 }
 
@@ -90,6 +90,8 @@ func (r *Reviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error)
 }
 
 func insertBeforePrompt(argv []string, extra ...string) []string {
+	// Try to insert before "--" delimiter first (Codex CLI 0.173.0+
+	// rejects options placed after "--" as positional arguments).
 	for i, arg := range argv {
 		if arg == "--" {
 			out := make([]string, 0, len(argv)+len(extra))
@@ -98,10 +100,8 @@ func insertBeforePrompt(argv []string, extra ...string) []string {
 			return append(out, argv[i:]...)
 		}
 	}
-	return append(argv, extra...)
-}
-
-func insertBeforeLastArg(argv []string, extra ...string) []string {
+	// Fall back to inserting before the last arg if no "--" present
+	// (e.g., native resume without "--" separator).
 	if len(argv) == 0 {
 		return append([]string{}, extra...)
 	}
