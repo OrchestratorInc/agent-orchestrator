@@ -2595,16 +2595,49 @@ func workspaceFileDiff(ctx context.Context, root, base, rel string, status Works
 	return truncatedDiff, truncated, nil
 }
 
+func quoteDiffPath(name string) string {
+	needsQuote := strings.IndexFunc(name, func(r rune) bool {
+		return r < ' ' || r > '~' || r == '"' || r == '\\'
+	}) >= 0
+	if !needsQuote && !strings.HasSuffix(name, " ") {
+		return name
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, c := range []byte(name) {
+		switch c {
+		case '"', '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case '\t':
+			b.WriteString("\\t")
+		case '\n':
+			b.WriteString("\\n")
+		case '\r':
+			b.WriteString("\\r")
+		default:
+			if c < ' ' || c > '~' {
+				fmt.Fprintf(&b, "\\%03o", c)
+			} else {
+				b.WriteByte(c)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 func syntheticAddedFileDiff(rel, content string) string {
 	lines := strings.SplitAfter(content, "\n")
 	if len(lines) == 1 && lines[0] == "" {
 		lines = nil
 	}
+	before, after := quoteDiffPath("a/"+rel), quoteDiffPath("b/"+rel)
 	var b strings.Builder
-	fmt.Fprintf(&b, "diff --git a/%s b/%s\n", rel, rel)
+	fmt.Fprintf(&b, "diff --git %s %s\n", before, after)
 	b.WriteString("new file mode 100644\n")
 	b.WriteString("--- /dev/null\n")
-	fmt.Fprintf(&b, "+++ b/%s\n", rel)
+	fmt.Fprintf(&b, "+++ %s\n", after)
 	fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", len(lines))
 	for _, line := range lines {
 		b.WriteByte('+')
