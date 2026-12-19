@@ -202,6 +202,21 @@ type AppSetting struct {
 	OrchestratorMode     string
 }
 
+type AutoSpawnStreak struct {
+	ProjectID    string
+	AutomationID string
+	Harness      string
+	Model        string
+	Effort       string
+	Kind         string
+	Settings     string
+	ErrorCode    string
+	Message      string
+	Failures     int64
+	FailedAtMs   int64
+	PausedAtMs   sql.NullInt64
+}
+
 type Automation struct {
 	ID                  domain.AutomationID
 	ProjectID           *domain.ProjectID
