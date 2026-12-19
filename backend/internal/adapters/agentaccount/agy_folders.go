@@ -350,11 +350,27 @@ func unlinkSharedMarker(home, deviceHome string) error {
 	if !filepath.IsAbs(dest) {
 		dest = filepath.Join(home, dest)
 	}
-	if filepath.Clean(dest) != filepath.Join(filepath.Clean(deviceHome), agyUnifiedSessionMarker) {
+	deviceMarker := filepath.Join(filepath.Clean(deviceHome), agyUnifiedSessionMarker)
+	if !sameMarkerTarget(dest, deviceMarker) {
 		return nil
 	}
 	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
+}
+
+func sameMarkerTarget(dest, deviceMarker string) bool {
+	if filepath.Clean(dest) == deviceMarker {
+		return true
+	}
+	destInfo, err := os.Stat(dest)
+	if err != nil {
+		return false
+	}
+	deviceInfo, err := os.Stat(deviceMarker)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(destInfo, deviceInfo)
 }
