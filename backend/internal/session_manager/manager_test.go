@@ -12690,6 +12690,9 @@ func TestReconcileOrphanedPtyHosts_EmptyRegistryIsNoop(t *testing.T) {
 // or rows written by another identity-less instance — are not judged: the
 // sweep destroys nothing rather than guessing at ownership.
 func TestReconcileOrphanedPtyHosts_EmptyIdentitySkipsOwnerlessRows(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	ptyregistry.SetRunFilePath("")
 	t.Cleanup(func() { ptyregistry.SetRunFilePath("") })
 
