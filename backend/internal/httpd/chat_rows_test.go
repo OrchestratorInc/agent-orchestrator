@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 )
 
 const chatRowsTestSession = domain.SessionID("chat-1")
@@ -762,5 +764,56 @@ func TestChatRowsPassTurnSettingsNoticesThrough(t *testing.T) {
 			t.Fatalf("got %s id %d, want the turn-settings notice %d passed through", got.event, got.id, seq)
 		}
 		return
+	}
+}
+
+// countingChatPages counts the reads it passes to the chat model.
+type countingChatPages struct {
+	*modelChat
+	reads atomic.Int64
+}
+
+func (c *countingChatPages) ReadPage(ctx context.Context, session domain.SessionID, before, after, limit, outputLimit int64) (controllers.ConversationSnapshotResponse, error) {
+	c.reads.Add(1)
+	return c.modelChat.ReadPage(ctx, session, before, after, limit, outputLimit)
+}
+
+// A stream outlives the check that let it in. Once its credential is revoked
+// it must stop reading transcripts and end, whatever path carries it.
+func TestChatRowsEndOnceTheCredentialIsRevoked(t *testing.T) {
+	feed := &chatRowsTestFeed{}
+	pages := &countingChatPages{modelChat: newChatRowsModel()}
+	var revoked atomic.Bool
+	router := chi.NewRouter()
+	(&EventsController{Source: feed, Live: feed, ChatPages: pages, CredentialRevoked: func(requestscope.Credential) bool { return revoked.Load() }}).Register(router)
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	frames, stop := openChatRowsStream(t, ts, "after=latest&chatRows=1&chatSessions=chat-1")
+	defer stop()
+	if ready := nextChatRowsFrame(t, frames); ready.event != "chat_rows_ready" {
+		t.Fatalf("first frame %q, want chat_rows_ready", ready.event)
+	}
+	if sync := nextChatRowsFrame(t, frames); sync.event != "chat_rows" {
+		t.Fatalf("second frame %q, want the chat's sync", sync.event)
+	}
+	readsBefore := pages.reads.Load()
+	revoked.Store(true)
+	feed.publish(chatRowsTestSession, true)
+	for {
+		select {
+		case frame, ok := <-frames:
+			if !ok {
+				if got := pages.reads.Load(); got != readsBefore {
+					t.Fatalf("read the chat %d more times after revocation", got-readsBefore)
+				}
+				return
+			}
+			if frame.event == "chat_rows" {
+				t.Fatalf("pushed rows after revocation: %s", frame.data)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("stream stayed open after revocation")
+		}
 	}
 }
