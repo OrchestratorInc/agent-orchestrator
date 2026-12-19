@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/envfilter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -164,6 +166,16 @@ func interactiveTerminalEnv(base []string, configured map[string]string, assignm
 			if !explicit {
 				return
 			}
+		}
+		// base is os.Environ() at the call sites (spawn_darwin.go,
+		// spawn_windows.go). A daemon started from inside a Claude Code
+		// session carries that session's own identity markers — dropping
+		// them here keeps them from reaching the worker's terminal, where
+		// its own claude-code process would otherwise misidentify itself as
+		// a child of that unrelated parent session. Windows environment
+		// names are case-insensitive, so fold the lookup there.
+		if !explicit && envfilter.IsParentSessionMarkerFold(key, runtime.GOOS == "windows") {
+			return
 		}
 		env = append(env, entry)
 	}
