@@ -16,6 +16,10 @@ func TestProviderTitleDropsStandingInstructions(t *testing.T) {
 		{"<ao-stand", "", false},
 		{"<ao", "<ao", true},
 		{"Explain <ao-standing-instructions>", "Explain <ao-standing-instructions>", true},
+		{"Context handoff (full_thread_summary): Provider context", "", false},
+		{"context handoff (full_thread_summary): Provider context", "", false},
+		{"Context handoff (full_thread_summary) notes", "Context handoff (full_thread_summary) notes", true},
+		{"<ao-standing-instructions>\nrules\n</ao-standing-instructions>\nContext handoff (full_thread_summary): Provider context", "", false},
 	}
 	for _, c := range cases {
 		got, ok := providerTitle(c.in)
