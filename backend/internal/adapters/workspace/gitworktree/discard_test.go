@@ -108,6 +108,64 @@ func TestDestroyDiscardStillRefusesDirtyWorktree(t *testing.T) {
 	}
 }
 
+// Submodule content must be checked at the moved location. The rename breaks
+// each submodule's relative core.worktree, so the probe reads it through the
+// submodule's own gitdir and still sees a write that landed after the clean
+// pre-check.
+func TestDiscardRefusesWhenSubmoduleContentChangesAfterThePreCheck(t *testing.T) {
+	root := t.TempDir()
+	repo := t.TempDir()
+	ws, err := New(Options{ManagedRoot: root, RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	path := filepath.Join(ws.managedRoot, "proj", "sess")
+	if err := os.MkdirAll(path, 0o750); err != nil {
+		t.Fatalf("mkdir worktree: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(path, ".gitmodules"), []byte("[submodule \"sm\"]\n\tpath = sm\n"), 0o600); err != nil {
+		t.Fatalf("seed .gitmodules: %v", err)
+	}
+	const gitdir = "/repo/.git/worktrees/sess/modules/sm"
+	if err := os.MkdirAll(filepath.Join(path, "sm"), 0o750); err != nil {
+		t.Fatalf("mkdir submodule: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "sm", ".git"), []byte("gitdir: "+gitdir+"\n"), 0o600); err != nil {
+		t.Fatalf("seed submodule .git: %v", err)
+	}
+
+	ws.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "worktree list --porcelain"):
+			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
+		case strings.Contains(joined, "config --file"):
+			return []byte("submodule.sm.path\nsm\x00"), nil
+		case strings.Contains(joined, "--git-dir "+gitdir):
+			switch {
+			case strings.Contains(joined, "rev-parse HEAD"):
+				return []byte("abc\n"), nil
+			case strings.Contains(joined, "ls-files"):
+				return []byte("160000 abc 0\tsm\n"), nil
+			default:
+				return []byte(" M f\n"), nil
+			}
+		case strings.Contains(joined, "status --porcelain"):
+			return nil, nil
+		default:
+			return nil, nil
+		}
+	}
+
+	handled, err := ws.discardWorktree(context.Background(), repo, path)
+	if !handled || !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("discardWorktree = handled %v, err %v; want handled true and ErrWorkspaceDirty", handled, err)
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Fatalf("refused worktree was not restored: %v", statErr)
+	}
+}
+
 // ForceDestroy has no refusal to honour, so it discards unconditionally, but
 // it still owes the caller a path that is gone and a registration that is
 // pruned by the time it returns.
@@ -663,5 +721,39 @@ func TestRepoTeardownLockCanonicalizesRepositoryPath(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		close(releaseAlias)
 		t.Fatal("equivalent repository path did not acquire the released teardown lock")
+	}
+}
+
+func TestDiscardWorktreeFallsBackWhenSubmoduleProbeIsInconclusive(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-inconclusive", Branch: "feature/inconclusive"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Malformed .gitmodules makes populatedSubmodules fail after the rename;
+	// discardWorktree must undiscard and return (false, nil) so Destroy falls
+	// through to `git worktree remove` instead of hard-failing.
+	if err := os.WriteFile(filepath.Join(info.Path, ".gitmodules"), []byte("[broken\n"), 0o644); err != nil {
+		t.Fatalf("write malformed .gitmodules: %v", err)
+	}
+	runGit(t, git, info.Path, "add", ".gitmodules")
+	runGit(t, git, info.Path, "commit", "-m", "add malformed .gitmodules")
+
+	handled, err := ws.discardWorktree(ctx, repo, info.Path)
+	if err != nil {
+		t.Fatalf("discardWorktree err = %v, want nil (fallback to git worktree remove)", err)
+	}
+	if handled {
+		t.Fatal("discardWorktree handled = true, want false on inconclusive submodule probe")
+	}
+	if _, statErr := os.Stat(info.Path); statErr != nil {
+		t.Fatalf("worktree was not restored after inconclusive probe: %v", statErr)
 	}
 }

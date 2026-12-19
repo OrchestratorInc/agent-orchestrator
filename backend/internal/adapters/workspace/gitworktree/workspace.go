@@ -834,6 +834,296 @@ func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.Workspa
 	return nil
 }
 
+// preflightSubmodules refuses an already-dirty worktree before it is renamed
+// when the worktree has submodules. Submodule dirtiness is included, so
+// submodule.*.ignore cannot hide it. The worktree is left untouched.
+func (w *Workspace) preflightSubmodules(ctx context.Context, path string) error {
+	if _, err := os.Stat(filepath.Join(path, ".gitmodules")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return errors.Errorf("gitworktree: inspect submodules in %q: %w", path, err)
+	}
+	dirty, err := w.isDirtyWithSubmodules(ctx, path)
+	if err != nil {
+		return err
+	}
+	if dirty {
+		return errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+	}
+	return nil
+}
+
+// submoduleCheckout is one populated submodule working tree. parent is the
+// display path of the containing submodule (empty at the worktree root), and
+// path is the submodule path relative to that parent.
+type submoduleCheckout struct {
+	displayPath string
+	parent      string
+	path        string
+	gitdir      string
+}
+
+// populatedSubmodules discovers every populated submodule, including nested
+// ones, at the moved location. It reads the .gitmodules trees and checks for a
+// .git entry instead of running git submodule foreach, because the rename broke
+// each submodule's relative core.worktree and recursive git commands cannot
+// enter them. Discovering here, at probe time, covers a submodule that a
+// background writer populated after the pre-flight check.
+func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) ([]submoduleCheckout, error) {
+	type dir struct {
+		abs     string
+		display string
+		gitdir  string
+	}
+	queue := []dir{{abs: movedPath}}
+	seen := make(map[string]struct{})
+	var submodules []submoduleCheckout
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		clean := filepath.Clean(current.abs)
+		if _, ok := seen[clean]; ok {
+			continue
+		}
+		seen[clean] = struct{}{}
+		var paths []string
+		seenPaths := make(map[string]struct{})
+		gitmodules := filepath.Join(current.abs, ".gitmodules")
+		if _, err := os.Stat(gitmodules); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return nil, errors.Errorf("gitworktree: inspect %q: %w", gitmodules, err)
+			}
+		} else {
+			declared, err := w.submodulePaths(ctx, gitmodules)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range declared {
+				if _, ok := seenPaths[p]; !ok {
+					seenPaths[p] = struct{}{}
+					paths = append(paths, p)
+				}
+			}
+		}
+		gitlinks, err := w.gitlinkPaths(ctx, current.abs, current.gitdir)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range gitlinks {
+			if _, ok := seenPaths[p]; !ok {
+				seenPaths[p] = struct{}{}
+				paths = append(paths, p)
+			}
+		}
+		for _, subPath := range paths {
+			worktree := filepath.Join(current.abs, filepath.FromSlash(subPath))
+			if rel, err := filepath.Rel(movedPath, worktree); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return nil, errors.Errorf("gitworktree: submodule path %q escapes worktree %q", subPath, movedPath)
+			}
+			gitdir, populated, err := submoduleGitdir(worktree)
+			if err != nil {
+				return nil, errors.Errorf("gitworktree: resolve submodule %q in %q: %w", subPath, current.abs, err)
+			}
+			if !populated {
+				continue
+			}
+			display := subPath
+			if current.display != "" {
+				display = current.display + "/" + subPath
+			}
+			submodules = append(submodules, submoduleCheckout{
+				displayPath: display,
+				parent:      current.display,
+				path:        subPath,
+				gitdir:      gitdir,
+			})
+			queue = append(queue, dir{abs: worktree, display: display, gitdir: gitdir})
+		}
+	}
+	return submodules, nil
+}
+
+// gitlinkPaths lists mode 160000 gitlink paths in one repo's index using
+// NUL-delimited output so undeclared/embedded gitlinks are also discovered.
+func (w *Workspace) gitlinkPaths(ctx context.Context, worktree, gitdir string) ([]string, error) {
+	var out []byte
+	var err error
+	if gitdir == "" {
+		out, err = w.run(ctx, w.binary, "-C", worktree, "ls-files", "--stage", "-z")
+	} else {
+		out, err = w.run(ctx, w.binary, "--git-dir", gitdir, "--work-tree", worktree, "ls-files", "--stage", "-z")
+	}
+	if err != nil {
+		return nil, errors.Errorf("gitworktree: list gitlinks in %q: %w", worktree, err)
+	}
+	var paths []string
+	for _, record := range strings.Split(string(out), "\x00") {
+		if !strings.HasPrefix(record, "160000 ") {
+			continue
+		}
+		_, subPath, ok := strings.Cut(record, "\t")
+		if ok && subPath != "" {
+			paths = append(paths, subPath)
+		}
+	}
+	return paths, nil
+}
+
+// submodulePaths reads the submodule paths declared in one .gitmodules file.
+// Output is NUL-delimited, so paths containing spaces or newlines survive.
+func (w *Workspace) submodulePaths(ctx context.Context, gitmodules string) ([]string, error) {
+	out, err := w.run(ctx, w.binary, "config", "--file", gitmodules, "--null", "--get-regexp", `^submodule\..*\.path$`)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return nil, nil
+		}
+		return nil, errors.Errorf("gitworktree: read submodule paths in %q: %w", gitmodules, err)
+	}
+	var paths []string
+	for _, record := range strings.Split(string(out), "\x00") {
+		if record == "" {
+			continue
+		}
+		_, value, ok := strings.Cut(record, "\n")
+		if !ok {
+			return nil, errors.Errorf("gitworktree: malformed submodule path entry in %q", gitmodules)
+		}
+		paths = append(paths, value)
+	}
+	return paths, nil
+}
+
+// submoduleGitdir resolves a populated submodule's git directory from its .git
+// entry, preserving relative targets so the moved checkout still resolves.
+func submoduleGitdir(worktree string) (string, bool, error) {
+	dotGit := filepath.Join(worktree, ".git")
+	info, err := os.Lstat(dotGit)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if info.IsDir() {
+		return dotGit, true, nil
+	}
+	data, err := os.ReadFile(dotGit)
+	if err != nil {
+		return "", false, err
+	}
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	if !ok {
+		return "", false, errors.New("malformed .git file")
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(worktree, target)
+	}
+	return filepath.Clean(target), true, nil
+}
+
+// isDirtyIgnoringSubmodules probes only the worktree's own files. The rename
+// broke each submodule's relative core.worktree, so the superproject status
+// cannot recurse safely; submodule content is checked separately.
+func (w *Workspace) isDirtyIgnoringSubmodules(ctx context.Context, path string) (bool, error) {
+	out, err := w.run(ctx, w.binary, "-C", path, "status", "--porcelain", "--ignore-submodules=all")
+	if err != nil {
+		return false, errors.Errorf("gitworktree: status %q: %w", path, err)
+	}
+	if strings.TrimSpace(string(out)) != "" {
+		return true, nil
+	}
+	// --ignore-submodules=all also hides a staged gitlink change, and a
+	// background writer can stage one after the pre-flight probe. Compare the
+	// superproject index with HEAD without recursing into submodule worktrees.
+	staged, err := w.run(ctx, w.binary, "-C", path, "diff-index", "--cached", "--name-only", "--ignore-submodules=none", "HEAD", "--")
+	if err != nil {
+		return false, errors.Errorf("gitworktree: staged diff %q: %w", path, err)
+	}
+	return strings.TrimSpace(string(staged)) != "", nil
+}
+
+// submodulesDirty reports whether any populated submodule differs from the
+// superproject at movedPath, and whether the probe was conclusive. It runs at
+// the moved location with explicit gitdirs because the rename broke each
+// submodule's relative core.worktree. Each checkout is checked for working
+// tree, index, and untracked changes, and its HEAD is compared to the gitlink
+// in its parent's index, so a commit made after the pre-check is not silently
+// deleted.
+func (w *Workspace) submodulesDirty(ctx context.Context, movedPath string, submodules []submoduleCheckout) (dirty, conclusive bool) {
+	gitdirs := make(map[string]string, len(submodules))
+	for _, sm := range submodules {
+		gitdirs[sm.displayPath] = sm.gitdir
+	}
+	for _, sm := range submodules {
+		worktree := filepath.Join(movedPath, filepath.FromSlash(sm.displayPath))
+		out, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "status", "--porcelain", "--ignore-submodules=all")
+		if err != nil {
+			return false, false
+		}
+		if strings.TrimSpace(string(out)) != "" {
+			return true, true
+		}
+
+		// Pruning deletes .git/worktrees/<id>/modules/<name> along with the
+		// submodule's object store, local branches, reflogs, and stashes.
+		// Refuse when any commit is not reachable from a remote (including
+		// reflog-only commits left on a detached HEAD) or when a stash exists.
+		// A gitlink fetched directly by SHA and absent from every remote
+		// tracking branch is also refused; failing safe is fine.
+		unpushed, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-list", "--all", "--reflog", "--not", "--remotes")
+		if err != nil {
+			return false, false
+		}
+		if strings.TrimSpace(string(unpushed)) != "" {
+			return true, true
+		}
+		stashes, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "for-each-ref", "refs/stash")
+		if err != nil {
+			return false, false
+		}
+		if strings.TrimSpace(string(stashes)) != "" {
+			return true, true
+		}
+
+		head, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-parse", "HEAD")
+		if err != nil {
+			return false, false
+		}
+
+		var indexed []byte
+		if sm.parent == "" {
+			indexed, err = w.run(ctx, w.binary, "-C", movedPath, "ls-files", "--stage", "--", ":(literal)"+sm.path)
+		} else {
+			parentGitdir, ok := gitdirs[sm.parent]
+			if !ok {
+				return false, false
+			}
+			parentWT := filepath.Join(movedPath, filepath.FromSlash(sm.parent))
+			indexed, err = w.run(ctx, w.binary, "--git-dir", parentGitdir, "--work-tree", parentWT, "ls-files", "--stage", "--", ":(literal)"+sm.path)
+		}
+		if err != nil {
+			return false, false
+		}
+		lines := strings.Split(strings.TrimSpace(string(indexed)), "\n")
+		if len(lines) == 0 || lines[0] == "" {
+			return false, false
+		}
+		entry := strings.Fields(lines[0])
+		if len(entry) < 3 {
+			return false, false
+		}
+		if entry[2] != "0" || len(lines) > 1 {
+			return true, true
+		}
+		if strings.TrimSpace(string(head)) != entry[1] {
+			return true, true
+		}
+	}
+	return false, true
+}
+
 func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {
 	if info.Path == "" {
 		return ports.WorkspaceReclaimAlreadyAbsent, errors.Errorf("%w: empty path", ErrUnsafePath)
@@ -2378,7 +2668,15 @@ func (w *Workspace) refExists(ctx context.Context, repo, ref string) (bool, erro
 // untracked files — the same check `git worktree remove` performs before
 // refusing without --force.
 func (w *Workspace) isDirty(ctx context.Context, path string) (bool, error) {
-	out, err := w.run(ctx, w.binary, statusPorcelainArgs(path)...)
+	return w.isDirtyWithArgs(ctx, path, statusPorcelainArgs(path))
+}
+
+func (w *Workspace) isDirtyWithSubmodules(ctx context.Context, path string) (bool, error) {
+	return w.isDirtyWithArgs(ctx, path, statusPorcelainWithSubmodulesArgs(path))
+}
+
+func (w *Workspace) isDirtyWithArgs(ctx context.Context, path string, args []string) (bool, error) {
+	out, err := w.run(ctx, w.binary, args...)
 	if err != nil {
 		return false, errors.Errorf("gitworktree: status %q: %w", path, err)
 	}
