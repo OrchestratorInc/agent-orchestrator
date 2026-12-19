@@ -96,14 +96,11 @@ const INLINE_VIDEO_PRELOAD_BYTES = 8 * 1024 * 1024;
  * 16:9 frame until its metadata arrives. Without this the element sits at
  * Chromium's 300x150 default, a flat black strip.
  */
-function videoBoxStyle(media: MediaRef): { frame?: React.CSSProperties; video: React.CSSProperties } {
+function videoBox(media: MediaRef): { frameMaxWidth?: string; aspectRatio: string } {
 	const { width, height } = media;
-	if (!width || !height) return { video: { aspectRatio: "auto 16 / 9" } };
+	if (!width || !height) return { aspectRatio: "auto 16 / 9" };
 	const fit = Math.max(VIDEO_MIN_WIDTH_PX, Math.min(width, (width * VIDEO_MAX_HEIGHT_PX) / height));
-	return {
-		frame: { maxWidth: `min(42rem, ${fit}px)` },
-		video: { aspectRatio: `${width} / ${height}` },
-	};
+	return { frameMaxWidth: `min(42rem, ${fit}px)`, aspectRatio: `${width} / ${height}` };
 }
 
 /**
@@ -249,7 +246,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	);
 
 	const photoBox = loaded ? undefined : photoBoxStyle(media);
-	const videoBox = media.kind === "video" ? videoBoxStyle(media) : undefined;
+	const videoFrame = media.kind === "video" ? videoBox(media) : undefined;
 	const videoPreload = !remote && media.bytes > 0 && media.bytes <= INLINE_VIDEO_PRELOAD_BYTES ? "auto" : "metadata";
 
 	return (
@@ -290,7 +287,10 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					{actionBar}
 				</div>
 			) : (
-				<div className="group/media relative w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60" style={videoBox?.frame}>
+				<div
+					className={cn("group/media relative w-full overflow-hidden rounded-lg border border-border bg-surface/60", videoFrame?.frameMaxWidth ? "max-w-(--video-frame-max-width)" : "max-w-2xl")}
+					style={{ "--video-frame-max-width": videoFrame?.frameMaxWidth } as React.CSSProperties}
+				>
 					<VideoPlayer
 						key={attempt}
 						active={!expanded}
@@ -302,7 +302,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 						poster={poster}
 						preload={videoPreload}
 						src={src}
-						videoStyle={videoBox?.video}
+						aspectRatio={videoFrame?.aspectRatio}
 						className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
 						// The picture runs to the frame's top and sides; only the controls under it are inset.
 						videoClassName="max-h-[28rem] rounded-none bg-black focus-visible:-outline-offset-2 [:fullscreen_&]:rounded-md"

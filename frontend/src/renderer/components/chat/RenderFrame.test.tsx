@@ -1192,7 +1192,8 @@ describe("InlineMedia", () => {
 		render(<ActivityRow activity={mediaActivity({ id: "m5.mp4", kind: "video", mimeType: "video/mp4", title: "Small", bytes: 360_000, width: 1280, height: 800, path: "/api/v1/sessions/proj-1/media/m5.mp4" })} />);
 		const small = screen.getByLabelText("Small") as HTMLVideoElement;
 		// Its own 16:10 shape, not the element's 300x150 default.
-		expect(small.style.aspectRatio).toBe("1280 / 800");
+		expect(small.style.getPropertyValue("--video-aspect-ratio")).toBe("1280 / 800");
+		expect(small).toHaveClass("aspect-(--video-aspect-ratio)");
 		expect(small.getAttribute("preload")).toBe("auto");
 
 		render(<ActivityRow activity={mediaActivity({ id: "m6.mp4", kind: "video", mimeType: "video/mp4", title: "Large", bytes: 40_000_000, path: "/api/v1/sessions/proj-1/media/m6.mp4" })} />);

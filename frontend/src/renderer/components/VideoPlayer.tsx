@@ -81,7 +81,7 @@ export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLab
 }
 
 /** Plays a video with the app's own controls instead of Chromium's. */
-export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, videoStyle, controlsClassName, poster, placeholder = false, preload = "metadata" }: {
+export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, aspectRatio, controlsClassName, poster, placeholder = false, preload = "metadata" }: {
 	/**
 	 * False while the player is mounted in a hidden pane, such as an inactive file
 	 * tab. It then does not autoplay, and pauses if it was playing.
@@ -96,8 +96,8 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	onError?: () => void;
 	className?: string;
 	videoClassName?: string;
-	/** Inline style for the video element, such as an aspect ratio that holds its frame before the file loads. */
-	videoStyle?: CSSProperties;
+	/** The frame's aspect ratio (CSS `aspect-ratio`, such as "1280 / 800"), which holds its shape before the file loads. */
+	aspectRatio?: string;
 	/**
 	 * The video's first frame as an image, drawn over the frame until playback
 	 * starts or the person seeks. A <video> that has just mounted, or that a
@@ -328,7 +328,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					ref={videoRef}
 					aria-label={label}
 					autoPlay={visible && autoplay}
-					className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", videoClassName)}
+					className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", aspectRatio && "aspect-(--video-aspect-ratio)", videoClassName)}
 					crossOrigin={crossOrigin}
 					data-pointer-control=""
 					key={src}
@@ -389,7 +389,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					// A hidden pane only needs the length; it loads the rest once shown.
 					preload={visible ? preload : "metadata"}
 					src={src}
-					style={videoStyle}
+					style={{ "--video-aspect-ratio": aspectRatio } as CSSProperties}
 					tabIndex={0}
 				/>
 				{poster && !posterDone ? (
