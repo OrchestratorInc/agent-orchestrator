@@ -116,7 +116,9 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	);
 	const shownIndex = shownId ? comments.findIndex((comment) => comment.id === shownId) : -1;
 	const reveal = shownIndex >= 0 ? shownId : null;
-	const context = useMemo(() => ({ on: true, picking, accent: theme.accent, tint: theme.tint, marks, reveal }), [marks, picking, reveal, theme]);
+	// While a picked comment's box is open, the page keeps the text it was opened on tinted.
+	const pending = target !== undefined;
+	const context = useMemo(() => ({ on: true, picking, pending, accent: theme.accent, tint: theme.tint, marks, reveal }), [marks, pending, picking, reveal, theme]);
 	const contextRef = useRef(context);
 	contextRef.current = context;
 

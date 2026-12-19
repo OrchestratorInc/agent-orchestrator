@@ -118,10 +118,15 @@ describe("LocalArtifactPageComments", () => {
 			);
 		}
 		render(<Stateful />);
+		const post = vi.spyOn(document.querySelector("iframe")!.contentWindow!, "postMessage");
+		const pending = () => (post.mock.calls.at(-1)?.[0] as { params: { comments: { pending?: boolean } } }).params.comments.pending;
 		act(() => useArtifactCommentsStore.getState().setPicking(key));
+		expect(pending()).toBe(false);
 		const heading = { path: "page.html", side: "file" as const, surface: "focused" as const, quote: "What happened" };
 		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
 		expect(begin).toHaveBeenCalledTimes(1);
+		// The page keeps the picked text tinted while its box is open.
+		await waitFor(() => expect(pending()).toBe(true));
 		drafts[fileAnnotationKey(heading)] = "Rename it";
 		// The same element again: its written box stays open, not toggled shut.
 		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });

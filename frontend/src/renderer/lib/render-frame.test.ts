@@ -344,18 +344,64 @@ describe("render page bootstrap", () => {
 		const page = bootPage();
 		page.context({ comments: { on: true, picking: true, marks: [] } });
 		const event = () => ({ isTrusted: true, target: page.page.body, composedPath: () => [page.page.body, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
-		for (const type of ["pointerdown", "mousedown", "submit", "click"]) {
+		for (const type of ["pointerdown", "mousedown", "submit", "click", "dragstart"]) {
 			const pressed = event();
 			page.emitDocument(type, pressed);
 			expect(pressed.stopImmediatePropagation, type).toHaveBeenCalled();
-			expect(pressed.preventDefault, type).toHaveBeenCalled();
+			// A press on text keeps its default, so a drag can select.
+			if (type === "pointerdown" || type === "mousedown") expect(pressed.preventDefault, type).not.toHaveBeenCalled();
+			else expect(pressed.preventDefault, type).toHaveBeenCalled();
 		}
+		// A press on a control neither focuses nor opens it.
+		const select = page.page.createElement("select");
+		page.page.body.append(select);
+		const onControl = { ...event(), target: select };
+		page.emitDocument("mousedown", onControl);
+		expect(onControl.preventDefault).toHaveBeenCalled();
 		expect(page.postMessage.mock.calls.map(([message]) => (message as { method: string }).method)).not.toContain("ao/commentPick");
 		// Out of comment mode the page has its presses.
 		page.context({ comments: { on: true, picking: false, marks: [] } });
 		const press = event();
 		page.emitDocument("mousedown", press);
 		expect(press.preventDefault).not.toHaveBeenCalled();
+	});
+
+	it("in comment mode, a released selection opens a comment on its text, not on the element", () => {
+		const page = bootPage();
+		const paragraph = page.page.createElement("p");
+		paragraph.innerHTML = "Revenue grew <span hidden>quietly</span> by 12% <b>this</b> quarter";
+		page.page.body.append(paragraph);
+		const view = page.page.defaultView as unknown as { Range: typeof Range };
+		view.Range.prototype.getBoundingClientRect = () => new DOMRect(30, 40, 120, 18);
+		page.context({ comments: { on: true, picking: true, pending: false, marks: [] } });
+		const range = page.page.createRange();
+		range.setStart(paragraph.firstChild!, 8);
+		range.setEnd(paragraph.querySelector("b")!.firstChild!, 4);
+		page.page.getSelection()!.removeAllRanges();
+		page.page.getSelection()!.addRange(range);
+		const release = () => ({ isTrusted: true, target: paragraph, composedPath: () => [paragraph, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		page.emitDocument("mouseup", release());
+		// The click that ends the drag picks nothing.
+		page.emitDocument("click", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		const picks = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: object }).filter((message) => message.method === "ao/commentPick");
+		// The hidden text counts, as it does when an element is picked, so the pin finds it again.
+		expect(picks.map((pick) => pick.params)).toEqual([{ text: "grew quietly by 12% this", name: "", tag: "p", rect: { x: 30, y: 40, w: 120, h: 18 } }]);
+		expect(page.page.getSelection()!.isCollapsed).toBe(true);
+
+		// A whitespace-only selection opens nothing; out of comment mode a selection opens nothing either.
+		const blank = page.page.createElement("p");
+		blank.textContent = "   ";
+		page.page.body.append(blank);
+		page.page.getSelection()!.selectAllChildren(blank);
+		page.emitDocument("mouseup", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		page.context({ comments: { on: true, picking: false, marks: [] } });
+		page.page.getSelection()!.selectAllChildren(paragraph);
+		page.emitDocument("mouseup", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(page.postMessage.mock.calls.filter(([message]) => (message as { method: string }).method === "ao/commentPick")).toHaveLength(1);
+		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
 	});
 
 	it("puts the pins on the root, so a positioned body does not move them off their text", () => {
