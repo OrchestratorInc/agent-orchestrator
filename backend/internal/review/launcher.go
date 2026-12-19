@@ -37,6 +37,11 @@ const reviewerReadinessDeadlineReserve = 5 * time.Second
 // timeout. Past the budget the wait finishes in the background.
 var reviewerInlineReadinessBudget = 10 * time.Second
 
+const (
+	reviewerAliveRetryBudget   = 30 * time.Second
+	reviewerAliveRetryInterval = time.Second
+)
+
 // readinessOutputEscape strips CSI and OSC sequences so a marker drawn with
 // styling (rendered screens, colored footers) still matches as plain text. An
 // OSC payload stops at its first terminator, so text between two
@@ -193,6 +198,9 @@ type agentLauncher struct {
 	// never typed (empty means every run of the launch). Set once by the
 	// engine.
 	deliveryFailed func(ctx context.Context, workerID domain.SessionID, launchID string, runIDs []string, err error)
+
+	aliveRetryBudget   time.Duration
+	aliveRetryInterval time.Duration
 }
 
 // deliveryFailureReporter lets the engine fail the runs whose task a
@@ -256,7 +264,8 @@ func WithRunFilePath(path string) LauncherOption {
 
 // NewLauncher builds the production reviewer launcher.
 func NewLauncher(reviewers ports.ReviewerResolver, rt reviewerRuntime, dataDir string, opts ...LauncherOption) Launcher {
-	l := &agentLauncher{reviewers: reviewers, runtime: rt, dataDir: dataDir, executable: agentlaunch.Executable}
+	l := &agentLauncher{reviewers: reviewers, runtime: rt, dataDir: dataDir, executable: agentlaunch.Executable,
+		aliveRetryBudget: reviewerAliveRetryBudget, aliveRetryInterval: reviewerAliveRetryInterval}
 	for _, opt := range opts {
 		opt(l)
 	}
@@ -768,10 +777,17 @@ func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingD
 		}
 		return
 	}
-	alive, err := l.Alive(ctx, handle.ID, launchID)
+	alive, err := l.aliveAfterReady(ctx, handle.ID, launchID)
+	if err != nil && ctx.Err() == nil {
+		if unsent, held := l.pending.abandon(handle.ID, delivery); held && l.deliveryFailed != nil {
+			slog.Default().WarnContext(ctx, "reviewer liveness unknown; review task not delivered", "handle", handle.ID, "launch", launchID, "err", err)
+			l.deliveryFailed(ctx, workerID, launchID, unsent, errors.Errorf("reviewer liveness: %w", err))
+		}
+		return
+	}
 	if err != nil || !alive {
 		if ctx.Err() == nil {
-			slog.Default().WarnContext(ctx, "reviewer exited before its review task was delivered", "handle", handle.ID, "launch", launchID, "err", err)
+			slog.Default().WarnContext(ctx, "reviewer exited before its review task was delivered", "handle", handle.ID, "launch", launchID)
 		}
 		return
 	}
@@ -785,6 +801,19 @@ func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingD
 		// failure keep going.
 		if l.deliveryFailed != nil {
 			l.deliveryFailed(ctx, workerID, launchID, unsent, errors.Errorf("deliver reviewer review task: %w", err))
+		}
+	}
+}
+
+func (l *agentLauncher) aliveAfterReady(ctx context.Context, handleID, launchID string) (bool, error) {
+	deadline := time.Now().Add(l.aliveRetryBudget)
+	for {
+		alive, err := l.Alive(ctx, handleID, launchID)
+		if err == nil || !time.Now().Add(l.aliveRetryInterval).Before(deadline) {
+			return alive, err
+		}
+		if err := sleepContext(ctx, l.aliveRetryInterval); err != nil {
+			return false, err
 		}
 	}
 }

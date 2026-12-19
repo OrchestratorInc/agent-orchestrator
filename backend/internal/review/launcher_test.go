@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1691,6 +1692,74 @@ func TestLauncherReportsBackgroundTaskStillBlocked(t *testing.T) {
 	if got := rt.messages(); len(got) != 0 {
 		t.Fatalf("task typed into a blocked terminal: %q", got)
 	}
+}
+
+type flakyAliveRuntime struct {
+	*lateReadyRuntime
+	aliveErrs atomic.Int32
+}
+
+func (f *flakyAliveRuntime) IsUnsupervisedReviewerAlive(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
+	if f.aliveErrs.Add(-1) >= 0 {
+		return false, errors.New("runtime status timed out")
+	}
+	return f.lateReadyRuntime.IsUnsupervisedReviewerAlive(ctx, handle)
+}
+
+func TestLauncherRetriesInconclusiveLivenessBeforeBackgroundDelivery(t *testing.T) {
+	rt := &flakyAliveRuntime{lateReadyRuntime: &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}}
+	rt.aliveErrs.Store(2)
+	l := newTestLauncher(t, requireReadyReviewer(time.Minute), rt)
+	setReviewerAliveRetry(l, time.Millisecond, time.Second)
+	spec := launchSpec()
+	spec.LaunchID = "launch-1"
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	if _, err := l.Spawn(ctx, spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := rt.messages(); len(got) != 1 || got[0] != "task ref" {
+		t.Fatalf("messages = %q, want the task typed once liveness recovers", got)
+	}
+}
+
+func TestLauncherReportsTaskWhenLivenessStaysInconclusive(t *testing.T) {
+	rt := &flakyAliveRuntime{lateReadyRuntime: &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}}
+	rt.aliveErrs.Store(1 << 30)
+	l := newTestLauncher(t, requireReadyReviewer(time.Minute), rt)
+	setReviewerAliveRetry(l, time.Millisecond, 20*time.Millisecond)
+	failures := make(chan []string, 1)
+	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, _ domain.SessionID, _ string, runIDs []string, _ error) {
+		failures <- runIDs
+	})
+	spec := launchSpec()
+	spec.LaunchID = "launch-1"
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	if _, err := l.Spawn(ctx, spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	rt.setReady()
+	select {
+	case got := <-failures:
+		if len(got) != 1 || got[0] != spec.RunID {
+			t.Fatalf("failed runs = %q, want [%s]", got, spec.RunID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a task dropped after inconclusive liveness checks was not reported")
+	}
+	if got := rt.messages(); len(got) != 0 {
+		t.Fatalf("task typed without a liveness answer: %q", got)
+	}
+}
+
+func setReviewerAliveRetry(l Launcher, interval, budget time.Duration) {
+	l.(*agentLauncher).aliveRetryInterval, l.(*agentLauncher).aliveRetryBudget = interval, budget
 }
 
 func requireReadyReviewer(timeout time.Duration) *fakeReviewerWithLaunchSpec {
