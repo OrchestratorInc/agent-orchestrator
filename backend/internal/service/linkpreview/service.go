@@ -20,6 +20,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sync/singleflight"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -282,6 +284,7 @@ func (s *Service) fetch(ctx context.Context, pageURL *url.URL) (Preview, failure
 // nothing, and stops at maxBodyBytes for a page that never closes it. It stops
 // at </head only: parseHead would keep looking past a "<body" inside a script.
 func readHead(r io.Reader) ([]byte, error) {
+	r = transform.NewReader(io.LimitReader(r, maxBodyBytes), unicode.BOMOverride(transform.Nop))
 	var doc []byte
 	chunk := make([]byte, readChunkBytes)
 	for len(doc) < maxBodyBytes {
