@@ -24,6 +24,7 @@ describe("AgentSwitchCoachmark", () => {
 		resetAgentSwitchCoachmarkForTest();
 		// jsdom lays nothing out; the selector is on screen.
 		vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+		vi.spyOn(document, "hasFocus").mockReturnValue(true);
 	});
 	afterEach(() => vi.restoreAllMocks());
 
@@ -59,6 +60,28 @@ describe("AgentSwitchCoachmark", () => {
 		dialog.remove();
 		await tick();
 		await waitFor(() => expect(coachmark()).not.toBeNull());
+	});
+
+	it("hides at once when a menu opens over it, and comes back when it closes", async () => {
+		render(<Composer />);
+		await waitFor(() => expect(coachmark()).not.toBeNull());
+		const menu = document.createElement("div");
+		menu.setAttribute("role", "menu");
+		menu.setAttribute("data-state", "open");
+		document.body.append(menu);
+		// No active-time tick: the page change alone hides it.
+		await waitFor(() => expect(coachmark()).toBeNull());
+		menu.remove();
+		await waitFor(() => expect(coachmark()).not.toBeNull());
+		expect(useAgentSwitchCoachmarkStore.getState().done).toBe("shown");
+	});
+
+	it("is never claimed by a window that is not focused", async () => {
+		vi.mocked(document.hasFocus).mockReturnValue(false);
+		render(<Composer />);
+		await tick();
+		expect(coachmark()).toBeNull();
+		expect(useAgentSwitchCoachmarkStore.getState().done).toBeUndefined();
 	});
 
 	it("opening the selector dismisses it", async () => {

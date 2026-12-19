@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { switchEffort, type PendingAgentSwitch } from "../components/chat/AgentSwitchPicker";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
@@ -66,6 +66,14 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 	const running = agentSwitchTarget(transition) && interfaceTransitionIsActive(transition)
 		? transition as typeof transition & AgentSwitchTransition : undefined;
 	const switching = transitions.starting || Boolean(running);
+	// A switch counts once it commits: the session then runs another agent. Starting one
+	// only asks; a cancelled or failed switch stays on the agent it had.
+	const seen = useRef({ id: session?.id, provider });
+	useEffect(() => {
+		const before = seen.current;
+		if (session?.id && provider && before.id === session.id && before.provider && provider !== before.provider) markAgentSwitched(session.id);
+		seen.current = { id: session?.id, provider };
+	}, [provider, session?.id]);
 	return {
 		/** The session can switch to another agent here. */
 		available: Boolean(orgId && creator && session?.isTerminated !== true && agents.some((agent) => agent.id !== provider)),
@@ -81,14 +89,13 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 				...(pick.model ? { model: pick.model } : {}),
 				...(switchEffort(pick) ? { reasoningEffort: switchEffort(pick) } : {}),
 			};
-			const started = <T,>(result: T) => { markAgentSwitched(session?.id); return result; };
-			if (mode === "chat" || !orgId || !session) return transitions.start({ ...target, policy: "drain" }).then(started);
+			if (mode === "chat" || !orgId || !session) return transitions.start({ ...target, policy: "drain" });
 			const { session: latest } = await client.getSession(orgId, session.id);
 			if (["active", "waiting_input", "blocked"].includes(latest.activityState) ||
 				latest.status === "working" || latest.status === "needs_input") {
 				throw new Error(appI18n.t("agentSwitch.busy"));
 			}
-			return transitions.start({ ...target, policy: "interrupt" }).then(started);
+			return transitions.start({ ...target, policy: "interrupt" });
 		},
 	};
 }

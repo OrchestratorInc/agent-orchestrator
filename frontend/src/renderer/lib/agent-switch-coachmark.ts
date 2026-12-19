@@ -146,27 +146,39 @@ export function markAgentSwitched(sessionId?: string): void {
 }
 
 /**
- * Counts active time: each tick adds the time since the last one while this
- * window is visible, focused, and had input within IDLE_AFTER_MS. Only one
- * window has focus at a time, so windows never double count. Returns a stop.
+ * Counts active time: each tick credits the time since the window last became
+ * active (focused, visible, with input within IDLE_AFTER_MS) or since the last
+ * tick, whichever is later, so time spent unfocused or idle never counts. Only
+ * one window has focus at a time, so windows never double count. Returns a stop.
  */
 export function startActiveTimeTracker(target: Window = window): () => void {
 	let lastInput = Date.now();
 	let lastTick = Date.now();
-	const onInput = () => { lastInput = Date.now(); };
+	// When the window last became active: focused, shown, or used again after going idle.
+	let activeFrom = Date.now();
+	const onInput = () => {
+		const now = Date.now();
+		if (now - lastInput >= IDLE_AFTER_MS) activeFrom = now;
+		lastInput = now;
+	};
+	const onActive = () => { activeFrom = Date.now(); };
+	const onVisibility = () => { if (target.document.visibilityState === "visible") onActive(); };
 	const events = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
 	for (const name of events) target.addEventListener(name, onInput, { capture: true, passive: true });
+	target.addEventListener("focus", onActive);
+	target.document.addEventListener("visibilitychange", onVisibility);
 	const timer = target.setInterval(() => {
 		const now = Date.now();
-		const elapsed = Math.min(now - lastTick, ACTIVE_TICK_MS * 2);
+		const elapsed = Math.min(now - Math.max(lastTick, activeFrom), ACTIVE_TICK_MS * 2);
 		lastTick = now;
 		const doc = target.document;
 		const active = doc.visibilityState === "visible" && doc.hasFocus() && now - lastInput < IDLE_AFTER_MS;
 		const state = useAgentSwitchCoachmarkStore.getState();
 		// ponytail: counting stops at the coachmark's threshold, its only reader; raise it if another needs more.
 		if (active && elapsed > 0 && state.activeMs < COACHMARK_ACTIVE_MS) {
-			// From storage, so another window's time is added to, not written over.
-			const activeMs = readActiveMs() + elapsed;
+			// The larger of storage (another window's time) and this window's own count,
+			// so neither is written over and a failed write still keeps counting here.
+			const activeMs = Math.max(readActiveMs(), state.activeMs) + elapsed;
 			write(ACTIVE_KEY, String(activeMs));
 			useAgentSwitchCoachmarkStore.setState({ activeMs, tick: state.tick + 1 });
 			return;
@@ -176,6 +188,8 @@ export function startActiveTimeTracker(target: Window = window): () => void {
 	return () => {
 		target.clearInterval(timer);
 		for (const name of events) target.removeEventListener(name, onInput, { capture: true });
+		target.removeEventListener("focus", onActive);
+		target.document.removeEventListener("visibilitychange", onVisibility);
 	};
 }
 

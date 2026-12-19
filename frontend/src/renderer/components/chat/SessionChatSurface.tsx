@@ -806,11 +806,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		// switch can take the message; it shows at once.
 		try {
 			const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
-			markAgentSwitched(session.id);
 			const state = sent?.providerSwitchState;
 			// The agent was still working, so the message queued and the chat has not moved yet.
 			// The pick stands for the messages sent after it, until the chat runs the picked agent.
+			// A queued switch counts once the chat's history records it (ChatWorkspace), not here.
 			if (sent?.providerSwitchPending) return sent;
+			markAgentSwitched(session.id);
 			dropSentPick();
 			const readback = sent?.providerSwitchReadback;
 			// A duplicate confirms delivery of an earlier message. The agent may have changed since then.

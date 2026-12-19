@@ -11,16 +11,19 @@ import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from "../ui/popo
 
 /** The composer's agent/model selector (AgentModelPicker's trigger). */
 const PICKER_SELECTOR = '[data-telemetry-id="composer.model_picker"]';
-/** Another dialog, popover or the first-run onboarding is up: the coachmark waits. */
+/** Another dialog, popover, menu or the first-run onboarding is up: the coachmark waits. */
 const BLOCKING_SELECTOR = [
 	'[role="dialog"][data-state="open"]:not([data-agent-switch-coachmark])',
 	'[role="alertdialog"][data-state="open"]',
+	'[role="menu"][data-state="open"]',
 	".first-run-onboarding",
 ].join(", ");
 
 /** The page lets it show over this selector now: on screen, usable, and nothing else open. */
 export function coachmarkPageAllows(trigger: HTMLElement, doc: Document = document): boolean {
+	// Focused too: its one showing is never spent on a window the person is not using.
 	return doc.visibilityState === "visible"
+		&& doc.hasFocus()
 		&& trigger.getClientRects().length > 0
 		&& !trigger.closest("[inert]")
 		&& !(trigger as HTMLButtonElement).disabled
@@ -42,7 +45,27 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 	const [open, setOpen] = useState(false);
 	const tick = useAgentSwitchCoachmarkStore((state) => state.tick);
 	const may = useAgentSwitchCoachmarkStore((state) => coachmarkMayShow(state, owner));
-	// Gates read from the page are read again on every active-time tick.
+	// Another overlay opening or closing, or the window's focus changing, reads the page gates
+	// again at once rather than at the next tick. Watched only while it may show (once per install).
+	const [pageChange, setPageChange] = useState(0);
+	useEffect(() => {
+		if (!may) return;
+		let frame = 0;
+		const recheck = () => {
+			if (!frame) frame = requestAnimationFrame(() => { frame = 0; setPageChange((count) => count + 1); });
+		};
+		const observer = new MutationObserver(recheck);
+		observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state", "role"] });
+		window.addEventListener("focus", recheck);
+		window.addEventListener("blur", recheck);
+		return () => {
+			observer.disconnect();
+			cancelAnimationFrame(frame);
+			window.removeEventListener("focus", recheck);
+			window.removeEventListener("blur", recheck);
+		};
+	}, [may]);
+	// Gates read from the page are read again on every active-time tick and page change.
 	useEffect(() => {
 		const found = sentinel.current?.parentElement?.querySelector<HTMLElement>(PICKER_SELECTOR) ?? null;
 		setTrigger(found);
@@ -53,7 +76,7 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 		// Claimed here, so two chats on screen never both show it.
 		markCoachmarkShown(owner, sessionId);
 		setOpen(coachmarkMayShow(useAgentSwitchCoachmarkStore.getState(), owner));
-	}, [busy, may, owner, sessionId, tick]);
+	}, [busy, may, owner, pageChange, sessionId, tick]);
 	// Opening the selector, by click or shortcut, ends it.
 	useEffect(() => {
 		if (!open || !trigger) return;
