@@ -7568,6 +7568,7 @@
 	"projectBots.create.cloudUpgrade": "Orchestrator Cloud planınız orkestratörleri içermiyor.",
 	"projectBots.objectives.writeOwn": "Kendi hedefinizi yazın",
 	"projectBots.create.cloneFromUrl": "URL'den klonla",
+	"projectBots.create.changeFolder": "Klasörü değiştir",
 	"projectBots.create.willCoordinate": "Koordine edecek",
 	"projectBots.create.noReposYet": "Henüz depo seçilmedi",
 	"projectBots.create.moreRepos": "+{{n}} daha",

@@ -7588,6 +7588,7 @@
 	"projectBots.create.cloudUpgrade": "Dein Orchestrator-Cloud-Tarif enthält keine Orchestratoren.",
 	"projectBots.objectives.writeOwn": "Eigenes Ziel schreiben",
 	"projectBots.create.cloneFromUrl": "Von URL klonen",
+	"projectBots.create.changeFolder": "Ordner ändern",
 	"projectBots.create.willCoordinate": "Koordiniert",
 	"projectBots.create.noReposYet": "Noch keine Repos ausgewählt",
 	"projectBots.create.moreRepos": "+{{n}} weitere",

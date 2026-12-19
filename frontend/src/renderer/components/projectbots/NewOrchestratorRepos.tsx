@@ -512,19 +512,24 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					</Button>
 				</div>
 				{repoName ? (
-					<p className="px-0.5 text-xs text-muted-foreground">
-						{t("bots.setup.clone.folderHint", { path: joinCloneDestination(cloneParent, repoName) })}{" "}
-						<Pressable
-							className="font-medium text-foreground hover:underline"
+					<div className="flex items-center gap-2.5 pr-1 pl-3" data-clone-destination="">
+						<FolderOpen aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+						<span className="flex min-w-0 flex-1 flex-col">
+							<span className="text-caption text-muted-foreground">{t("createProject.cloneDestination")}</span>
+							<span className="truncate font-mono text-xs text-foreground">{joinCloneDestination(cloneParent, repoName)}</span>
+						</span>
+						<Button
+							variant="secondary"
+							size="sm"
 							onClick={() => {
 								void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
 									if (chosen) setCloneParent(chosen);
 								});
 							}}
 						>
-							{t("bots.setup.clone.otherFolder")}
-						</Pressable>
-					</p>
+							{t("projectBots.create.changeFolder")}
+						</Button>
+					</div>
 				) : null}
 			</div>
 		) : (
@@ -602,7 +607,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 								<span className="shrink-0 text-xs text-muted-foreground">{t("projectBots.create.reposSelected", { count: pickedLocalRows.length })}</span>
 							</div>
 						) : null}
-						<div className={cn("flex flex-col", long && (adding ? "max-h-37 overflow-y-auto" : "max-h-49 overflow-y-auto"))} data-repo-list="">
+						<div className={cn("flex flex-col", long && (adding ? "max-h-31 overflow-y-auto" : "max-h-49 overflow-y-auto"))} data-repo-list="">
 							{rows}
 						</div>
 						<div className={cn(long && !adding ? "mt-1 grid grid-cols-2 gap-1 border-t border-border pt-1" : "flex flex-col", long && adding && "mt-1 border-t border-border")}>

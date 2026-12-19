@@ -191,7 +191,9 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		await userEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
 		await userEvent.type(screen.getByRole("textbox", { name: "Repository URL" }), "https://github.com/OrchestratorInc/agent-orchestrator.git");
-		expect(screen.getByText("Repository will be created at ~/ao/projects/agent-orchestrator.")).toBeInTheDocument();
+		// Where it will be cloned shows in its own row, with a button to change the folder.
+		expect(screen.getByText("~/ao/projects/agent-orchestrator")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Change folder" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Clone" }));
 		expect(screen.getByRole("checkbox", { name: "agent-orchestrator" })).toBeChecked();
 		expect(prepare).not.toHaveBeenCalled();

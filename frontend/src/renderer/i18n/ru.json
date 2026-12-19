@@ -8082,6 +8082,7 @@
 	"projectBots.create.cloudUpgrade": "Ваш тариф Orchestrator Cloud не включает оркестраторы.",
 	"projectBots.objectives.writeOwn": "Напишите свою цель",
 	"projectBots.create.cloneFromUrl": "Клонировать по URL",
+	"projectBots.create.changeFolder": "Изменить папку",
 	"projectBots.create.willCoordinate": "Будет координировать",
 	"projectBots.create.noReposYet": "Репозитории пока не выбраны",
 	"projectBots.create.moreRepos": "+{{n}} ещё",
