@@ -492,3 +492,22 @@ func TestContextPositionReadsLastNotTotal(t *testing.T) {
 		t.Error("a non-usage notification was read as a context position")
 	}
 }
+
+func TestTurnPlanUpdatePreservesExplicitStepStatuses(t *testing.T) {
+	ev := normalizeOne(t, "turn/plan/updated", `{"threadId":"thread-1","turnId":"turn-1","plan":[{"step":"Alfa","status":"completed"},{"step":"Beta","status":"pending"},{"step":"Gama","status":"inProgress"},{"step":"Delta","status":"pending"}]}`)
+	if ev.Kind != ports.ChatEventPlanUpdated || ev.Plan == nil {
+		t.Fatalf("expected a structured plan, got %+v", ev)
+	}
+	if !ev.Plan.PreserveStepStatuses || ev.Plan.SpansTurns {
+		t.Fatalf("plan must preserve its statuses without spanning turns: %+v", ev.Plan)
+	}
+	want := []domain.PlanStepStatus{domain.PlanStepCompleted, domain.PlanStepPending, domain.PlanStepInProgress, domain.PlanStepPending}
+	if len(ev.Plan.Steps) != len(want) {
+		t.Fatalf("plan has %d steps, want %d", len(ev.Plan.Steps), len(want))
+	}
+	for i, s := range want {
+		if ev.Plan.Steps[i].Status != s {
+			t.Errorf("step %d status = %q, want %q", i, ev.Plan.Steps[i].Status, s)
+		}
+	}
+}
