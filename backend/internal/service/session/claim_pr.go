@@ -645,8 +645,8 @@ func parsePRURL(raw string) (host, owner, name string, number int, err error) {
 	host = u.Host
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 
-	// GitHub: /owner/repo/pull/N → 4 parts, parts[2] == "pull"
-	if providerKey(host) == "github" && len(parts) == 4 && parts[2] == "pull" {
+	// GitHub PR pages share the /owner/repo/pull/N prefix.
+	if providerKey(host) == "github" && len(parts) >= 4 && parts[2] == "pull" {
 		n, parseErr := strconv.Atoi(parts[3])
 		if parseErr != nil || n <= 0 {
 			return "", "", "", 0, ErrInvalidPRRef
