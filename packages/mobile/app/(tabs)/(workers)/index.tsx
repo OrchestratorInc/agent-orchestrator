@@ -191,6 +191,9 @@ export default function FleetScreen() {
 	const selectedProjectLabel = workerProjectLabel(allProjects, workerProjectId, workerEnvironmentId);
 	const selectedEnvironmentLabel = environments.find((environment) => environment.id === workerEnvironmentId)?.name;
 	const selectedHost = hostStates.find((host) => host.hostId === workerEnvironmentId);
+	// The only machine there is, on a board with nothing else on it: when it is
+	// down, the board is about that machine just as if it had been chosen.
+	const loneHost = !selectedHost && !cloud && workerEnvironmentId === ALL_WORKER_ENVIRONMENTS && hostStates.length === 1 ? hostStates[0] : undefined;
 	// The one machine every row is on: the one the board is filtered to, or the
 	// only one paired. The rows leave its name off, since it would say the same
 	// on every row; the filter names a chosen machine.
@@ -279,7 +282,7 @@ export default function FleetScreen() {
 	}, [unpaired, endSearch]);
 	const resolving = !configured && hostStates.length === 0 && !cloud && (!configResolved || cloudPending);
 	// Which empty state the board shows when it has no rows; only the idle one
-	// offers its own way to start a task (New agent).
+	// offers its own way to start a task (New task).
 	// Cloud's state counts where its rows can be on the board in view (all
 	// machines or Cloud alone, and no machine's project as the filter), judged
 	// by that board's rows: machine workers elsewhere don't make Cloud loaded.
@@ -290,6 +293,7 @@ export default function FleetScreen() {
 			: cloudInView && cloudFailed ? "cloud"
 			: selectedHost && selectedHost.reach.phase !== "connected" ? "machine"
 				: fleetError && !cloud ? "error"
+				: loneHost && loneHost.reach.phase !== "connected" ? "machine"
 					: workerProjectId !== ALL_WORKER_PROJECTS ? "project"
 						: workerEnvironmentId !== ALL_WORKER_ENVIRONMENTS ? "environment"
 							: "idle";
@@ -303,8 +307,9 @@ export default function FleetScreen() {
 	const failureKind = useBoardFailureKind();
 	// The selected machine's own state, classified as WorkerMachineState does;
 	// reconnecting is not shown as a failure.
-	const selectedLink = emptyView === "machine" && selectedHost
-		? classifyLink(selectedHost.linkTracker ?? EMPTY_LINK_TRACKER, phoneNetwork, Date.now())
+	const machineHost = emptyView === "machine" ? selectedHost ?? loneHost : undefined;
+	const selectedLink = machineHost
+		? classifyLink(machineHost.linkTracker ?? EMPTY_LINK_TRACKER, phoneNetwork, Date.now())
 		: null;
 	useErrorShown(!boardEmpty ? null
 		: emptyView === "cloud" ? "cloud_unavailable"
@@ -455,10 +460,10 @@ export default function FleetScreen() {
 							message={cloudSessionsError ?? undefined}
 							action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshCloudSessions()} />}
 						/>
-					) : emptyView === "machine" && selectedHost ? (
+					) : machineHost ? (
 						<WorkerMachineState
-							host={selectedHost}
-							linkHealth={classifyLink(selectedHost.linkTracker ?? EMPTY_LINK_TRACKER, phoneNetwork, Date.now())}
+							host={machineHost}
+							linkHealth={selectedLink ?? "ok"}
 							environments={environments}
 							onSelectEnvironment={selectEnvironment}
 							onRetry={retry}
@@ -485,13 +490,13 @@ export default function FleetScreen() {
 						<EmptyState
 							icon="folder"
 							title={`No workers in ${selectedProjectLabel}`}
-							message="Choose another project from the filter menu."
+							action={<Button title="Show all projects" variant="secondary" onPress={() => setWorkerProjectId(ALL_WORKER_PROJECTS)} />}
 						/>
 					) : emptyView === "environment" ? (
 						<EmptyState
 							icon="monitor"
 							title={`No workers on ${selectedEnvironmentLabel ?? "this machine"}`}
-							message="Choose another machine from the filter menu."
+							action={<Button title="Show all machines" variant="secondary" onPress={() => selectEnvironment(ALL_WORKER_ENVIRONMENTS)} />}
 						/>
 					) : (
 						<WorkersIdleState

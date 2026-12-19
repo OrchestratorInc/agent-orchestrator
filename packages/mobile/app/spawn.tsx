@@ -501,8 +501,11 @@ function SpawnPage() {
 			projectsKnown,
 			lastProject.projectId,
 		);
-		// A Cloud with no projects yet still starts a standalone agent.
-		const nextProjectId = resolved ?? (cloudStandaloneOffered && projectsKnown && projects.length === 0 ? STANDALONE_PROJECT : null);
+		// Nowhere to work in yet (a machine with no projects, or a Cloud that offers
+		// standalone agents): start a standalone agent. Left on "Choose project",
+		// a new user's first task met a Start that stayed off with no reason given.
+		const noProjects = projectsKnown && projects.length === 0;
+		const nextProjectId = resolved ?? (noProjects && (!cloudSelected || cloudStandaloneOffered) ? STANDALONE_PROJECT : null);
 		if (nextProjectId !== projectId) changeProject(nextProjectId);
 	}, [activeProjectId, cloudSelected, cloudStandaloneOffered, currentHostId, lastProject.loaded, lastProject.projectId, projects, projectsKnown, projectId, routeHostId, routeProjectId, selectedHostId]);
 

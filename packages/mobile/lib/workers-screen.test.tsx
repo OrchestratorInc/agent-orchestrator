@@ -28,6 +28,7 @@ const fixtures = vi.hoisted(() => {
 		connection: "open" as "open" | "closed",
 		cloudSessionsLoaded: false,
 		cloudSessionsError: null as string | null,
+		error: null as string | null,
 		cloud: null as null | { hostId: string; name: string; appearance: { symbol: string }; connection: "open"; projects: []; sessions: []; orchestrators: [] },
 		notificationsUnread: 0,
 		stripOrderLoaded: true,
@@ -91,7 +92,7 @@ vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
 }) }));
 vi.mock("./cloud/useSharedProjects", () => ({ useSharedProjects: () => ({ entries: fixtures.sharedEntries, loaded: true, error: null }) }));
 vi.mock("./store", () => ({ useApp: () => ({
-	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: null, cloud: fixtures.cloud,
+	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: fixtures.error, cloud: fixtures.cloud,
 	config: { hostId: "mac" },
 	refreshAll: fixtures.refreshAll, refreshHost: fixtures.refreshHost,
 	allSessions: fixtures.hostStates.flatMap((host) => host.sessions.map((session) => ({ ...session, hostId: host.hostId }))), allProjects: fixtures.projects,
@@ -232,6 +233,7 @@ beforeEach(() => {
 	fixtures.keyboardUp = false;
 	fixtures.configured = true;
 	fixtures.connection = "open";
+	fixtures.error = null;
 	fixtures.cloud = null;
 	fixtures.stripOrderLoaded = true;
 	fixtures.cloudSessionsLoaded = false;
@@ -746,6 +748,56 @@ describe("Workers board with every machine offline", () => {
 		selectWindows();
 		expect(renderer.root.findAllByProps({ testID: "worker-machine-status" })).toHaveLength(0);
 		expect(emptyState().props.title).toBe("No workers on Windows");
+	});
+});
+
+// One machine paired and it isn't answering at launch: the store has no error
+// of its own yet, and the board used to say the machine was merely idle.
+describe("Workers board with its only machine offline", () => {
+	beforeEach(() => {
+		fixtures.connection = "closed";
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...OFFLINE })];
+	});
+
+	it("says it can't reach the machine and offers Retry, with no machine to switch to", async () => {
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(emptyState().props.title).toBe("Can't reach Mac");
+		expect(renderer.root.findAllByType("WorkersIdleState" as never)).toHaveLength(0);
+		expect(renderer.root.findAllByType("EnvironmentPicker" as never)).toHaveLength(0);
+		const retry = renderer.root.findAllByType("Button" as never).find((node) => node.props.title === "Retry")!;
+		await act(async () => retry.props.onPress());
+		expect(fixtures.refreshAll).toHaveBeenCalledTimes(1);
+	});
+	it("keeps Scan beside Retry when the machine turned the phone away", () => {
+		fixtures.error = "Unauthorized";
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(renderer.root.findAllByType("Button" as never).map((node) => node.props.title)).toEqual(["Retry", "Scan"]);
+	});
+	it("leaves Cloud's board alone when signed in", () => {
+		fixtures.cloud = { hostId: "cloud", name: "Orchestrator Cloud", appearance: { symbol: "cloud" }, connection: "open", projects: [], sessions: [], orchestrators: [] };
+		fixtures.cloudSessionsLoaded = true;
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(renderer.root.findAllByProps({ testID: "worker-machine-status" })).toHaveLength(0);
+	});
+});
+
+describe("Workers filtered to nothing", () => {
+	it("shows every machine again from an empty machine's board", () => {
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, error: null });
+		selectWindows();
+		const showAll = renderer.root.findByType("EmptyState" as never).findByType("Button" as never);
+		expect(showAll.props.title).toBe("Show all machines");
+		act(() => showAll.props.onPress());
+		expect(selectedEnvironment()).toBe("All machines");
+	});
+	it("shows every project again from an empty project's board", () => {
+		fixtures.projects = [project("project-1", "Web", "mac", "Mac"), project("project-2", "Docs", "mac", "Mac")];
+		act(() => { renderer = create(<FleetScreen />); });
+		choose(filterMenu(), "Docs");
+		const empty = renderer.root.findByType("EmptyState" as never);
+		expect(empty.props.title).toBe("No workers in Docs");
+		act(() => empty.findByType("Button" as never).props.onPress());
+		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 	});
 });
 
