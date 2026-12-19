@@ -19,7 +19,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
-import { OnboardingBack, OnboardingDialog, type OnboardingStep, PreviewMascot, RadioDot } from "./OnboardingDialog";
+import { OnboardingBack, OnboardingDialog, type OnboardingStep, PreviewMascot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
 
 /** The order the daemon hands default colours out in (domain.ProjectBotDefaultColors), so new orchestrators continue it. */
@@ -82,7 +82,6 @@ function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective
 				<span className="truncate text-control font-medium text-foreground">{t(objective.title)}</span>
 				<span className="truncate text-label text-muted-foreground">{t(objective.subtitle)}</span>
 			</span>
-			<RadioDot checked={checked} />
 		</RadioGroupPrimitive.Item>
 	);
 }
@@ -96,7 +95,6 @@ function ScratchRow({ checked }: { checked: boolean }) {
 				<PencilLine className="size-icon-sm" />
 			</span>
 			<span className="min-w-0 flex-1 truncate text-control font-medium text-foreground">{t("projectBots.objectives.scratch")}</span>
-			<RadioDot checked={checked} />
 		</RadioGroupPrimitive.Item>
 	);
 }
