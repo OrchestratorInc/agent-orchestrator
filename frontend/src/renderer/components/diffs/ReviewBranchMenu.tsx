@@ -89,9 +89,11 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 	};
 
 	const searchable = state === "ready" && rows.length > SEARCH_THRESHOLD;
-	const query = searchable ? search.trim().toLocaleLowerCase() : "";
+	// Lowercasing writes a word-final Σ as ς, so either sigma finds the branch.
+	const fold = (text: string) => text.toLocaleLowerCase().replaceAll("ς", "σ");
+	const query = searchable ? fold(search.trim()) : "";
 	const visibleRows = query
-		? rows.filter((row) => `${rowLabel(row)} ${row.prNumber ? `#${row.prNumber}` : ""}`.toLocaleLowerCase().includes(query))
+		? rows.filter((row) => fold(`${rowLabel(row)} ${row.prNumber ? `#${row.prNumber}` : ""}`).includes(query))
 		: rows;
 	const selectedId = rows.find((row) => row.selected)?.id ?? "";
 	// A picked branch further down than the first page stays in reach without paging to it.

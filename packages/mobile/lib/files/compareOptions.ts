@@ -24,9 +24,11 @@ function totals({ files, additions, deletions }: { files: number; additions: num
 
 /** The branch sheet's rows, in the daemon's order (the checked-out branch first, then newest first), narrowed by `query`. */
 export function branchOptions(branches: readonly WorkspaceBranch[], query: string, now: number = Date.now()): PickerOption[] {
-	const needle = query.trim().toLowerCase();
+	// Lowercasing writes a word-final Σ as ς, so either sigma finds the branch.
+	const fold = (text: string) => text.toLowerCase().replaceAll("ς", "σ");
+	const needle = fold(query.trim());
 	const rows = needle
-		? branches.filter((row) => [row.name, row.prTitle ?? "", row.prNumber ? `#${row.prNumber}` : ""].some((text) => text.toLowerCase().includes(needle)))
+		? branches.filter((row) => [row.name, row.prTitle ?? "", row.prNumber ? `#${row.prNumber}` : ""].some((text) => fold(text).includes(needle)))
 		: branches;
 	return rows.map((row) => {
 		const title = row.kind === "pull_request"
