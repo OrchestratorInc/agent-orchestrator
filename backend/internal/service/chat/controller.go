@@ -95,6 +95,7 @@ type Store interface {
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
+	FixConversationApprovalMode(ctx context.Context, conversationID string, mode domain.PermissionMode, now time.Time) error
 	SetConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
 
 	// Usage and rate limits are current state, not timeline entries: each write

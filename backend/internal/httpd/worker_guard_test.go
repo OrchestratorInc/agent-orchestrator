@@ -59,6 +59,8 @@ func TestWorkerGuardRefusesProjectAdminFromV2Agents(t *testing.T) {
 		{http.MethodPost, "/api/v1/projects/p1/repos"},
 		{http.MethodPatch, "/api/v1/projects/p1/repos/api"},
 		{http.MethodDelete, "/api/v1/projects/p1/repos/api"},
+		{http.MethodPatch, "/api/v1/projects/p1/permissions"},
+		{http.MethodDelete, "/api/v1/projects/p1/permissions"},
 	}
 	v2 := guardedRouter(domain.OrchestratorModeV2, false)
 	for _, call := range calls {

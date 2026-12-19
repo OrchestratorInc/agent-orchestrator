@@ -666,6 +666,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if err != nil {
 		return nil, err
 	}
+	chosenPermissions := cfg.Permissions
 	if permissionsFixed {
 		cfg.Permissions = fixedPermissions
 	}
@@ -1100,8 +1101,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if cfg.ProviderConversationID != "" && cfg.ForkFirstStart && cfg.ProviderSwitch == nil {
 		conversation.Settings.Model = cfg.Model
 		conversation.Settings.ReasoningEffort = cfg.Effort
-		conversation.Settings.ApprovalMode = cfg.Permissions
-		if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+		if err := s.saveStartSettings(ctx, &conversation, chosenPermissions, cfg.Permissions); err != nil {
 			return nil, errors.Errorf("record initial conversation settings: %w", err)
 		}
 	}
@@ -1109,22 +1109,31 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// model when rebuilding a controller after a daemon restart; the caller's
 	// session default must not silently replace it.
 	if cfg.ProviderConversationID != "" {
+		modeChanged := !permissionsFixed && restoreReplacedMode(&conversation)
 		applyConversationSettings(&cfg, conversation.Settings)
-		// A V2 orchestrator's saved mode from before V2 (or a mode picked then)
-		// gives way to the fixed one, and is saved so every reader agrees.
+		// A V2 orchestrator's saved mode gives way to the fixed one, and is saved
+		// so every reader agrees. The user's own returns once nothing fixes it.
 		if permissionsFixed && conversation.Settings.ApprovalMode != fixedPermissions {
+			cfg.Permissions = fixedPermissions
+			modeChanged = true
+		}
+		if modeChanged {
 			// A provider still running from before was launched in the old mode,
 			// and some agents (Cursor, Grok) refuse to be adopted in another one.
-			// Stop it so this resume launches a fresh one in the fixed mode.
+			// Stop it so this resume launches a fresh one in the new mode.
 			if s.stopProviderHost != nil {
 				if err := s.stopProviderHost(ctx, cfg.SessionID); err != nil {
-					return nil, errors.Errorf("stop provider before fixing orchestrator permissions: %w", err)
+					return nil, errors.Errorf("stop provider before changing orchestrator permissions: %w", err)
 				}
 			}
-			cfg.Permissions = fixedPermissions
-			conversation.Settings.ApprovalMode = fixedPermissions
-			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
-				return nil, errors.Errorf("record fixed orchestrator permissions: %w", err)
+			if permissionsFixed {
+				conversation.Settings.ApprovalMode = fixedPermissions
+				err = s.store.FixConversationApprovalMode(ctx, conversation.ID, fixedPermissions, s.now())
+			} else {
+				err = s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now())
+			}
+			if err != nil {
+				return nil, errors.Errorf("record orchestrator permissions: %w", err)
 			}
 			if cfg.ReconnectOnly {
 				// The provider it would reconnect to is gone; the next start launches
@@ -1143,7 +1152,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		conversation.Settings.ApprovalMode = cfg.Permissions
 		// A switch target's settings are saved by the switch's commit.
 		if cfg.ProviderSwitch == nil && (cfg.Harness != domain.HarnessAgy || providerBoundaryID == "" || cfg.ControllerReady == nil) {
-			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+			if err := s.saveStartSettings(ctx, &conversation, chosenPermissions, cfg.Permissions); err != nil {
 				return nil, errors.Errorf("record initial conversation settings: %w", err)
 			}
 		}
@@ -3593,6 +3602,34 @@ func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartCon
 		return "", false, nil
 	}
 	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
+}
+
+// restoreReplacedMode puts back the user's mode that V2 replaced, and reports
+// whether there was one.
+func restoreReplacedMode(conversation *domain.ConversationRecord) bool {
+	if conversation.ReplacedApprovalMode == nil {
+		return false
+	}
+	conversation.Settings.ApprovalMode = *conversation.ReplacedApprovalMode
+	conversation.ReplacedApprovalMode = nil
+	return true
+}
+
+// saveStartSettings saves what a new provider conversation starts with. When
+// launched is not the mode chosen for it, the chosen one is kept to restore.
+func (s *Service) saveStartSettings(ctx context.Context, conversation *domain.ConversationRecord, chosen, launched ports.PermissionMode) error {
+	if chosen != launched && conversation.ReplacedApprovalMode != nil {
+		chosen = *conversation.ReplacedApprovalMode
+	}
+	conversation.Settings.ApprovalMode = chosen
+	if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+		return err
+	}
+	if chosen == launched {
+		return nil
+	}
+	conversation.Settings.ApprovalMode = launched
+	return s.store.FixConversationApprovalMode(ctx, conversation.ID, launched, s.now())
 }
 
 // orchestratorWritesOnlyArtifacts reports an Orchestrator V2 orchestrator's own

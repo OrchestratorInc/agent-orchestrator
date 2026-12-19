@@ -352,6 +352,7 @@ type Conversation struct {
 	AutoCompactWindow          string
 	QueueHeldTurnID            sql.NullString
 	ConfigOptionsRevision      int64
+	ReplacedApprovalMode       sql.NullString
 }
 
 type ConversationActivity struct {

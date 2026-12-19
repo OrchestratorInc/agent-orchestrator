@@ -406,3 +406,99 @@ func TestOrchestratorStartFailsWhenTheModeCannotBeRead(t *testing.T) {
 		t.Fatal("Start succeeded although the orchestrator mode could not be read")
 	}
 }
+
+// reconnectingDriver is a fakeDriver whose provider can outlive its controller.
+type reconnectingDriver struct{ fakeDriver }
+
+func (d reconnectingDriver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+	return d.Resume(ctx, cfg)
+}
+
+// V2 bypasses an orchestrator without losing the mode its user chose: V1 runs
+// in that mode again, whether the chat began before V2 or in it.
+func TestSwitchingV2BackToV1RestoresTheUsersMode(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		began bool // the chat has a saved mode from before V2
+		saved domain.PermissionMode
+		want  ports.PermissionMode
+	}{
+		{"saved accept-edits", true, domain.PermissionModeAcceptEdits, ports.PermissionModeAcceptEdits},
+		{"never chose a mode", true, "", ports.PermissionModeAuto},
+		{"chose bypass", true, domain.PermissionModeBypassPermissions, ports.PermissionModeBypassPermissions},
+		{"began in V2", false, "", ports.PermissionModeAuto},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := openStore(t)
+			now := time.Now()
+			created, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+				Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			threadID := ""
+			if tc.began {
+				threadID = "claude-thread"
+				conversation, err := st.CreateConversation(ctx, "c-"+string(created.ID), domain.ConversationScopeProject, testProject, created.ID, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{ApprovalMode: tc.saved}, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v2, stops := true, 0 // stops counts providers stopped during a start
+			start := func(threadID string, reconnectOnly bool) (ports.PermissionMode, error) {
+				conv := newFakeConversation()
+				conv.providerConversationID = "claude-thread"
+				var resumed ports.ChatResumeConfig
+				stopped := 0
+				svc := chatsvc.New(chatsvc.Options{
+					Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+					Drivers:                      fakeRegistry{driver: reconnectingDriver{fakeDriver{conv: conv, resumeCfg: &resumed, caps: orchestratorPermissionCaps}}},
+					Log:                          slog.New(slog.DiscardHandler),
+					NewID:                        uuid.NewString,
+					OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return v2, nil },
+					StopProviderHost:             func(context.Context, domain.SessionID) error { stopped++; return nil },
+				})
+				defer func() { _ = svc.Stop(context.Background(), created.ID) }()
+				_, err := svc.Start(ctx, chatsvc.StartConfig{
+					SessionID: created.ID, ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+					WorkspacePath: t.TempDir(), ProviderConversationID: threadID, Permissions: ports.PermissionModeAuto, ReconnectOnly: reconnectOnly,
+				})
+				stops = stopped
+				return resumed.Permissions, err
+			}
+			if _, err := start(threadID, false); err != nil {
+				t.Fatalf("V2 start: %v", err)
+			}
+			// A second V2 start must not take the fixed mode for the user's.
+			if got, err := start("claude-thread", false); err != nil || got != ports.PermissionModeBypassPermissions {
+				t.Fatalf("V2 resume = %q, %v; want bypass", got, err)
+			}
+			v2 = false
+			changes := tc.want != ports.PermissionModeBypassPermissions
+			if changes {
+				if _, err := start("claude-thread", true); !errors.Is(err, ports.ErrChatLaunchChanged) {
+					t.Fatalf("V1 reconnect = %v, want the bypassed provider replaced", err)
+				}
+				if stops != 1 {
+					t.Fatalf("stopped providers = %d, want 1", stops)
+				}
+			}
+			if got, err := start("claude-thread", false); err != nil || got != tc.want {
+				t.Fatalf("V1 resume = %q, %v; want %q", got, err, tc.want)
+			}
+			stored, err := st.ConversationForSession(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.ReplacedApprovalMode != nil {
+				t.Fatalf("replaced mode = %q after V1 restored it, want none", *stored.ReplacedApprovalMode)
+			}
+		})
+	}
+}

@@ -185,6 +185,15 @@ func (s *Service) coldSwitchProvider(
 		if err != nil {
 			return err
 		}
+		if conversation.ReplacedApprovalMode != nil {
+			_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, record.Harness)
+			if err != nil {
+				return err
+			}
+			if !fixed {
+				restoreReplacedMode(&conversation)
+			}
+		}
 		pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
 		if err != nil {
 			return err

@@ -1262,13 +1262,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
+		// A V2 orchestrator runs with permissions bypassed; the workers it or
+		// its subagents start run in Auto unless the project says otherwise.
+		// Unreal Agent runs only bypassed, so it keeps the spawner's ceiling.
+		v2Worker := false
+		if cfg.Kind == domain.KindWorker && resolvedHarness != domain.HarnessUnreal {
+			if v2Worker, err = m.actsForV2Orchestrator(ctx, cfg.ParentSessionID); err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+			}
+		}
 		if sameProject {
-			// A V2 orchestrator runs with permissions bypassed; the workers it
-			// starts run in Auto unless the project says otherwise, rather than
-			// taking its mode. Unreal Agent runs only bypassed, so it keeps the
-			// orchestrator's ceiling.
-			v2Worker := isOrchestrator && cfg.Kind == domain.KindWorker && resolvedHarness != domain.HarnessUnreal &&
-				m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 			// Compared by what each mode allows: Codex's default is full access.
 			ceiling := domain.PortablePermissionMode(resolvedHarness, projectPermission)
 			if ceiling == "" && v2Worker {
@@ -1289,6 +1292,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					requested = parentPermission
 				}
 			}
+			if isOrchestrator && v2Worker && requested == "" && projectPermission == "" && appPermissions != "" &&
+				permissionRank(domain.PortablePermissionMode(resolvedHarness, appPermissions)) < permissionRank(ceiling) {
+				cfg.AgentConfig.Permissions = appPermissions
+			}
 			if requested != "" && ceiling != "" {
 				mode := domain.PortablePermissionMode(resolvedHarness, requested)
 				if permissionRank(mode) > permissionRank(ceiling) {
@@ -1298,7 +1305,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		inheritsOrchestrator = sameProject && isOrchestrator
 		if !inheritsOrchestrator {
-			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions); err != nil {
+			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions, v2Worker && projectPermission == ""); err != nil {
 				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
 		}
@@ -2546,8 +2553,12 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
-	if conversation.Settings.ApprovalMode != "" {
-		return parent.Harness, conversation.Settings.ApprovalMode, true, true, nil
+	mode, err := m.savedApprovalMode(ctx, conversation)
+	if err != nil {
+		return "", "", false, false, err
+	}
+	if mode != "" {
+		return parent.Harness, mode, true, true, nil
 	}
 	return parent.Harness, parent.Metadata.Permissions, true, true, nil
 }

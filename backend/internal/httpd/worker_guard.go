@@ -32,6 +32,8 @@ var orchestratorOnlyRoutes = map[string]string{
 
 // projectAdminRoutes add, remove, move or re-wire projects and their repos. In
 // Orchestrator V2 the user does that in the app; no agent session does.
+// The config routes stay open for rules and routines: the project service
+// refuses an agent's change to permissions, env or hooks there.
 var projectAdminRoutes = map[string]string{
 	"POST /api/v1/projects":                      "ao project add",
 	"POST /api/v1/projects/clone":                "cloning a project",
@@ -43,6 +45,8 @@ var projectAdminRoutes = map[string]string{
 	"POST /api/v1/projects/{id}/repos":           "ao project repo add",
 	"PATCH /api/v1/projects/{id}/repos/{name}":   "changing a project repo",
 	"DELETE /api/v1/projects/{id}/repos/{name}":  "ao project repo rm",
+	"PATCH /api/v1/projects/{id}/permissions":    "changing the permission mode",
+	"DELETE /api/v1/projects/{id}/permissions":   "changing the permission mode",
 }
 
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:

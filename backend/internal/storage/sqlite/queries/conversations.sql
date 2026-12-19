@@ -629,10 +629,21 @@ WHERE conversation_id = sqlc.arg(conversation_id)
 -- so NULL keeps meaning "use whatever the conversation was started with".
 -- NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
 -- offset, so a multi-byte character here silently corrupts later queries.
+-- A changed approval mode also ends what Orchestrator V2 replaced.
 -- name: UpdateConversationTurnSettings :exec
 UPDATE conversations
-SET model = ?, reasoning_effort = ?, approval_mode = ?, opencode_mode = ?, auto_compact_window = ?, updated_at = ?
-WHERE id = ?;
+SET model = sqlc.arg(model), reasoning_effort = sqlc.arg(reasoning_effort),
+    replaced_approval_mode = CASE WHEN approval_mode IS sqlc.arg(approval_mode) THEN replaced_approval_mode END,
+    approval_mode = sqlc.arg(approval_mode), opencode_mode = sqlc.arg(opencode_mode),
+    auto_compact_window = sqlc.arg(auto_compact_window), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- Fixes the approval mode and keeps the user's own ('' when never chosen) to restore later.
+-- name: FixConversationApprovalMode :exec
+UPDATE conversations
+SET replaced_approval_mode = COALESCE(approval_mode, ''),
+    approval_mode = sqlc.arg(approval_mode), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND approval_mode IS NOT sqlc.arg(approval_mode);
 
 -- Token position for the conversation, latest wins.
 --

@@ -2327,6 +2327,19 @@ func (s *Store) ListVisibleRunningTurnProviderIDs(
 	return providerTurnIDs, nil
 }
 
+// FixConversationApprovalMode saves a mode the user did not choose and keeps
+// theirs in ReplacedApprovalMode. A conversation already in mode is unchanged.
+func (s *Store) FixConversationApprovalMode(ctx context.Context, conversationID string, mode domain.PermissionMode, now time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.FixConversationApprovalMode(ctx, gen.FixConversationApprovalModeParams{
+		ApprovalMode: nullableString(string(mode)), UpdatedAt: now, ID: conversationID,
+	}); err != nil {
+		return errors.Errorf("fix approval mode for %s: %w", conversationID, err)
+	}
+	return nil
+}
+
 // SetConversationSettings records the provider choices for the next turn.
 //
 // An empty field is stored as NULL rather than as an empty string, so "the user
@@ -5248,6 +5261,10 @@ func conversationToDomain(row gen.Conversation) domain.ConversationRecord {
 	}
 	if row.CurrentSessionID != nil {
 		rec.SessionID = *row.CurrentSessionID
+	}
+	if row.ReplacedApprovalMode.Valid {
+		replaced := domain.PermissionMode(row.ReplacedApprovalMode.String)
+		rec.ReplacedApprovalMode = &replaced
 	}
 	rec.Usage = usageFromRow(row)
 	rec.RateLimits = rateLimitsFromRow(row)

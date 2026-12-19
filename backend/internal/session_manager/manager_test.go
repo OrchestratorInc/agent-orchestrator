@@ -2066,7 +2066,7 @@ func TestSpawn_V2OrchestratorWorkersRunInAuto(t *testing.T) {
 			if tc.v2 {
 				mode = domain.OrchestratorModeV2
 			}
-			m.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+			m.SetOrchestratorMode(modeSetting(&mode))
 			project := st.projects["mer"]
 			project.Config.Worker.AgentConfig.Permissions = tc.project
 			st.projects["mer"] = project
