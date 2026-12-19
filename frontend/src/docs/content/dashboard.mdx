@@ -12,7 +12,7 @@ The project board is the home screen. The sidebar on the left stays on every scr
 <Annotated src="/docs/images/desktop/shell-board.jpg" alt="The project board, with the sidebar on the left and Building, Validating, In review and Ready columns" width={2160} height={1350}>
 	<Mark x={11.6} y={10.6} title="Search, Automations, Artifacts">Search opens the command palette (Cmd+K or Ctrl+K). Automations holds recurring work; Artifacts collects what agents produced.</Mark>
 	<Mark x={8.3} y={24.1} title="Projects">Each project lists its orchestrator and worker sessions. **+** adds a project; **Sessions** above holds agents outside any project.</Mark>
-	<Mark x={28.9} y={8.3} title="Board columns">**Building**, **Validating** (Orchestrator's own review loop is on the pull request), **In review** (a person's turn) and **Ready**.</Mark>
+	<Mark x={28.9} y={8.3} title="Board columns">**Building**, **Validating** (a draft, or Orchestrator is reviewing it, fixing CI, or addressing review comments), **In review** (a person's turn) and **Ready** (mergeable or approved, or merged or closed).</Mark>
 	<Mark x={49.4} y={43.3} title="Card status">What is happening inside a column, such as **Fixing CI failures**, **Addressing comments** or **Merge conflicts**.</Mark>
 	<Mark x={65.5} y={3.6} title="Search the board">Find a card on the board. Cmd+F (Ctrl+F).</Mark>
 	<Mark x={93.8} y={8.3} title="Orchestrator, Task, alerts">Open the project's orchestrator, start a task, or open the notification bell.</Mark>
@@ -99,6 +99,8 @@ Once a session has a linked pull request, the inspector's **Summary** shows a co
 - Reviewer information and unresolved-review counts.
 - Mergeability and reasons the pull request is not ready.
 
+To merge, use the green button at the bottom of the pull request card. It is labelled with the merge method (**Squash and merge** by default; Orchestrator remembers your choice per repository), and its menu offers **Create a merge commit** and **Rebase and merge**. A draft shows **Ready for review** instead, a repository with a merge queue shows **Add to merge queue**, and a blocked pull request shows the reason in the button's tooltip.
+
 Orchestrator can run configured reviewer agents, send review findings back to the worker, resolve review comments, and request a merge. Raw CI logs and full review bodies are not part of the concise desktop summary.
 
 <Annotated src="/docs/images/desktop/session-reviews.jpg" alt="The Reviews tab: the reviewer agent, Auto-review, Review now, and a review thread sent back to the worker" width={2160} height={1350}>
@@ -136,15 +138,15 @@ In **Settings → Browser**, manage named profiles, saved passwords, and downloa
 
 ## Archive and restore sessions
 
-Archive a session from the session tab's **⋮** menu, its sidebar row menu, or with Cmd+Shift+A (Ctrl+Shift+A). When the session has artifacts, the dialog offers **Also delete** them; leave it unchecked to keep them on the Artifacts page.
+Archive a session from the session tab's **⋮** menu, its sidebar row menu, or with Cmd+Shift+A (Ctrl+Shift+A). When the session has artifacts, the dialog offers **Also delete** them; leave it unchecked to keep them on the Artifacts page. Archiving stops the agent and removes the session's worktree; a worktree with uncommitted changes is kept.
 
-Open **Archived sessions** at the bottom of the **Sessions** list or from a project's row menu. The list is searchable; choose **Restore** to bring a session back, or **Delete permanently** to remove it. **Settings → General → Archive on merge** archives a worker once all its pull requests merge, and **Delete archived sessions** sets how long archived sessions are kept.
+Open **Archived sessions** at the bottom of the **Sessions** list or from a project's row menu. The list is searchable; choose **Restore** to bring a session back, or **Delete permanently** to remove it. **Settings → General → Archive on merge** (and the same switch in a session's inspector) archives a worker once all its pull requests merge; if you keep using it, it stays open until 7 days after your last message, and **Delete archived sessions** sets how long archived sessions are kept.
 
 Closing a terminal or switching views does not archive a session. Some detached terminal and Chat processes can survive a daemon restart; reconnecting depends on the computer and provider state. Stopping only its agent leaves a session you can resume. See [session commands](/cli#ao-session) for resume, restore, and cleanup.
 
 ## Notifications
 
-The bell in the sidebar footer keeps alerts such as an agent that needs you, a pull request that opened, a review that finished or asked for changes, a pull request ready to merge, and pull requests that merged or closed without merging. Open the bell to see the newest alerts first, then choose one to open its session or pull request.
+The bell at the top right of the board and session views keeps alerts such as an agent that needs you, a pull request that opened, a review that finished or asked for changes, a pull request ready to merge, and pull requests that merged or closed without merging. Open the bell to see the newest alerts first, then choose one to open its session or pull request. With **Developer mode** on, the experimental **Notifications revamp** switch in **Settings → General** moves the bell to the sidebar footer.
 
 Opening the panel marks loaded unread alerts as read, but leaves them in the feed. Use **Clear all** or an alert's clear control to remove records. Scroll down to load older alerts. Orchestrator also shows desktop alerts while it is running.
 
@@ -196,12 +198,12 @@ Press Cmd+/ (Ctrl+/) to list every shortcut. Change or add bindings in **Setting
 | Find in chat or board | Cmd+F | Ctrl+F or Ctrl+Shift+F |
 | Open settings | Cmd+, | Ctrl+, |
 | Toggle sidebar | Cmd+B | Ctrl+B or Ctrl+Shift+E |
-| Toggle inspector | Cmd+Shift+B | Ctrl+Shift+B |
+| Toggle inspector | Cmd+Shift+B or Cmd+Option+B | Ctrl+Shift+B |
 | Toggle terminal | Ctrl+\` or Cmd+J | Ctrl+\` |
 | New terminal | Cmd+T | Ctrl+T or Ctrl+Shift+\` |
 | Close tab | Cmd+W | Ctrl+W or Ctrl+Shift+W |
 | Reopen closed tab | Cmd+Shift+T | Ctrl+Shift+T |
-| Previous or next session | Cmd+Shift+\[ or Cmd+Shift+\] | Ctrl+PageUp or Ctrl+PageDown |
+| Previous or next session | Cmd+Shift+\[ or Cmd+Shift+\] | Ctrl+PageUp or Ctrl+PageDown, or Ctrl+Shift+\[ or Ctrl+Shift+\] |
 | Jump to session 1–9 | Cmd+1 to Cmd+9 | Ctrl+1 to Ctrl+9 |
 | Previous or next tab | Ctrl+Shift+Tab or Ctrl+Tab | Ctrl+Shift+Tab or Ctrl+Tab |
 | Choose model | Cmd+Shift+M | Ctrl+Shift+M |
