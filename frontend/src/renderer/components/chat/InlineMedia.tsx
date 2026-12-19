@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download, FilePlus, Maximize2 } from "@/components/app-icons";
-import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { apiClient, getApiBaseUrl, mediaBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { mediaFileName } from "../../lib/render-frame";
@@ -75,6 +75,36 @@ function photoBoxStyle(media: MediaRef): React.CSSProperties | undefined {
 	};
 }
 
+/** Matches the video's `max-h-[28rem]` cap. */
+const VIDEO_MAX_HEIGHT_PX = 448;
+/** The narrowest a sized video's frame gets, so its controls row still fits on one line. */
+const VIDEO_MIN_WIDTH_PX = 320;
+/**
+ * A local video up to this size loads whole as soon as it is shown: from the
+ * daemon on this machine that takes a moment, so pressing play starts at once,
+ * and the finished read gives its connection back. Larger ones, and any from a
+ * remote host, load only their metadata until played.
+ */
+const INLINE_VIDEO_PRELOAD_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The frame a video is drawn in before its file loads. With its pixel size
+ * (read from the file's header when it was posted) the frame is the video's
+ * own shape, no wider than the video itself or than fits the height cap; a
+ * video without one (WebM, or one posted before sizes were recorded) holds a
+ * 16:9 frame until its metadata arrives. Without this the element sits at
+ * Chromium's 300x150 default, a flat black strip.
+ */
+function videoBoxStyle(media: MediaRef): { frame?: React.CSSProperties; video: React.CSSProperties } {
+	const { width, height } = media;
+	if (!width || !height) return { video: { aspectRatio: "auto 16 / 9" } };
+	const fit = Math.max(VIDEO_MIN_WIDTH_PX, Math.min(width, (width * VIDEO_MAX_HEIGHT_PX) / height));
+	return {
+		frame: { maxWidth: `min(42rem, ${fit}px)` },
+		video: { aspectRatio: `${width} / ${height}` },
+	};
+}
+
 /**
  * An agent-posted photo or video (`media_post` / `ao media`) shown inline in
  * the chat thread. Photos open full-size in the lightbox on click and support
@@ -85,7 +115,8 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	const { t } = useTranslation();
 	const remote = useChatRemoteSession();
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
-	const baseUrl = remote ? remote.baseUrl : localBaseUrl;
+	// Local media loads from its own loopback host so it never queues behind API requests.
+	const baseUrl = remote ? remote.baseUrl : localBaseUrl ? mediaBaseUrl(localBaseUrl) : localBaseUrl;
 	const src = baseUrl ? `${baseUrl.replace(/\/+$/, "")}${media.path}` : null;
 	const fileName = mediaFileName(media);
 	const details = media.bytes > 0 ? formatAttachmentSize(media.bytes) : undefined;
@@ -209,6 +240,8 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	);
 
 	const photoBox = loaded ? undefined : photoBoxStyle(media);
+	const videoBox = media.kind === "video" ? videoBoxStyle(media) : undefined;
+	const videoPreload = !remote && media.bytes > 0 && media.bytes <= INLINE_VIDEO_PRELOAD_BYTES ? "auto" : "metadata";
 
 	return (
 		<figure className="my-1 min-w-0 max-w-full" data-inline-media={media.kind} aria-busy={media.kind === "image" && !loaded ? true : undefined}>
@@ -248,7 +281,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					{actionBar}
 				</div>
 			) : (
-				<div className="group/media relative w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60">
+				<div className="group/media relative w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60" style={videoBox?.frame}>
 					<VideoPlayer
 						key={attempt}
 						active={!expanded}
@@ -256,7 +289,9 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 						crossOrigin={mediaCrossOrigin(src)}
 						label={media.title}
 						onError={() => setFailedSrc(src)}
+						preload={videoPreload}
 						src={src}
+						videoStyle={videoBox?.video}
 						className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
 						// The picture runs to the frame's top and sides; only the controls under it are inset.
 						videoClassName="max-h-[28rem] rounded-none bg-black focus-visible:-outline-offset-2 [:fullscreen_&]:rounded-md"

@@ -14,6 +14,13 @@ export const SKIP_SECONDS = 5;
 export const VOLUME_STEP = 0.05;
 /** Videos start at half volume, so one with loud audio does not blast when it autoplays. */
 export const DEFAULT_VOLUME = 0.5;
+/**
+ * How long playback may wait for data before the spinner shows. Resuming after
+ * a pause, or a seek, often waits a moment while the decoder catches up from
+ * the last keyframe; showing the spinner for that read as constant buffering.
+ * The same 200 ms a busy button waits before showing it is working (DESIGN.md).
+ */
+export const WAITING_SPINNER_DELAY_MS = 200;
 /** Controls a narrow player leaves out; see the controls row. */
 export const COMPACT_HIDDEN = "@max-[26rem]:hidden";
 
@@ -73,7 +80,7 @@ export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLab
 }
 
 /** Plays a video with the app's own controls instead of Chromium's. */
-export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, controlsClassName, preload = "metadata" }: {
+export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, videoStyle, controlsClassName, preload = "metadata" }: {
 	/**
 	 * False while the player is mounted in a hidden pane, such as an inactive file
 	 * tab. It then does not autoplay, and pauses if it was playing.
@@ -88,12 +95,14 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	onError?: () => void;
 	className?: string;
 	videoClassName?: string;
+	/** Inline style for the video element, such as an aspect ratio that holds its frame before the file loads. */
+	videoStyle?: CSSProperties;
 	/** Extra classes for the seek bar and buttons under the video, such as an inset when the video runs edge to edge. */
 	controlsClassName?: string;
 	/**
 	 * "auto" for a file on this machine or the daemon, which loads fast and then
-	 * plays and seeks without waiting; chat threads with several videos keep
-	 * "metadata" so only the one played loads.
+	 * plays and seeks without waiting; chat threads keep "metadata" for large or
+	 * remote videos so only the one played loads (small local ones load whole).
 	 */
 	preload?: "auto" | "metadata";
 }) {
@@ -128,6 +137,16 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		setDuration(0);
 		setBuffered([]);
 	}
+	// The spinner shows only once a wait outlasts WAITING_SPINNER_DELAY_MS.
+	const [waitShown, setWaitShown] = useState(false);
+	useEffect(() => {
+		if (!waiting) return;
+		const timer = window.setTimeout(() => setWaitShown(true), WAITING_SPINNER_DELAY_MS);
+		return () => {
+			window.clearTimeout(timer);
+			setWaitShown(false);
+		};
+	}, [waiting]);
 	const seekable = Number.isFinite(duration) && duration > 0;
 	// Whether an event comes from the element showing the current file version.
 	// Compared by its source, not videoRef: a hidden <Activity> detaches refs, and
@@ -348,10 +367,11 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					// A hidden pane only needs the length; it loads the rest once shown.
 					preload={visible ? preload : "metadata"}
 					src={src}
+					style={videoStyle}
 					tabIndex={0}
 				/>
 				{/* A video about to autoplay shows no mark before it starts. */}
-				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting && waitShown} />
 			</div>
 			<TooltipProvider>
 				<div className={cn("flex shrink-0 flex-col gap-1 pt-2", controlsClassName)}>
