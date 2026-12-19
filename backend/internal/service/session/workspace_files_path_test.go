@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -56,15 +57,16 @@ func TestCleanWorkspaceRelativePathKeepsBoundarySpaces(t *testing.T) {
 	}
 }
 
-func TestWorkspaceFilesListAndOpenNamesThatDifferOnlyBySpaces(t *testing.T) {
+func TestWorkspaceFilesListAndOpenPOSIXNames(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows strips trailing spaces from file names")
 	}
 	names := map[string]string{
-		"notes.txt":  "plain\n",
-		"notes.txt ": "trailing\n",
-		" notes.txt": "leading\n",
-		"dir /a.txt": "spaced dir\n",
+		"notes.txt":        "plain\n",
+		"notes.txt ":       "trailing\n",
+		" notes.txt":       "leading\n",
+		"dir /a.txt":       "spaced dir\n",
+		"valid-\ufffd.txt": "literal replacement character\n",
 	}
 	for _, kind := range []string{"git", "scratch"} {
 		t.Run(kind, func(t *testing.T) {
@@ -81,6 +83,15 @@ func TestWorkspaceFilesListAndOpenNamesThatDifferOnlyBySpaces(t *testing.T) {
 			for name, content := range names {
 				writeWorkspaceFile(t, root, name, content)
 			}
+			const invalidName = "broken-\xff.txt"
+			const invalidStaged = "staged-\xff.txt"
+			if runtime.GOOS == "linux" {
+				writeWorkspaceFile(t, root, invalidName, "invalid UTF-8 filename\n")
+				if kind == "git" {
+					writeWorkspaceFile(t, root, invalidStaged, "invalid UTF-8 staged filename\n")
+					runGit(t, root, "add", "--", invalidStaged)
+				}
+			}
 			svc := &Service{store: st}
 			listed, err := svc.ListWorkspaceFiles(context.Background(), "ao-1")
 			if err != nil {
@@ -90,8 +101,23 @@ func TestWorkspaceFilesListAndOpenNamesThatDifferOnlyBySpaces(t *testing.T) {
 			for _, f := range listed.Files {
 				seen[f.Path] = true
 			}
+			picker, err := svc.ListWorkspaceFilePaths(context.Background(), "ao-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sections := [][]WorkspaceFileSummary{listed.Sections.Untracked, listed.Sections.Staged, listed.Sections.Uncommitted}
+			for _, name := range []string{invalidName, "broken-\ufffd.txt", invalidStaged, "staged-\ufffd.txt"} {
+				if seen[name] || slices.Contains(picker.Paths, name) {
+					t.Errorf("unrepresentable filename was listed as %q", name)
+				}
+				for _, section := range sections {
+					if slices.ContainsFunc(section, func(file WorkspaceFileSummary) bool { return file.Path == name }) {
+						t.Errorf("unrepresentable filename was listed in a change section as %q", name)
+					}
+				}
+			}
 			for name, content := range names {
-				if !seen[name] {
+				if !seen[name] || !slices.Contains(picker.Paths, name) {
 					t.Errorf("listing is missing %q", name)
 				}
 				got, err := svc.GetWorkspaceFile(context.Background(), "ao-1", name, "")
