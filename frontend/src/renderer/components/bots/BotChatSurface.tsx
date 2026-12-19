@@ -123,6 +123,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 								// as the chat opens; afterwards its answers stay there.
 								timelineStart={setupActive && setupRecord ? (
 									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+								) : setupRecord?.done && setupRecord.page ? (
+									// Asked in the onboarding's pop-up: the chat opens on a plain hello, no record of the answer.
+									<BotSetupStack>
+										<BotSetupGreeting bot={bot} plain />
+										<BotSetupReady bot={bot} />
+									</BotSetupStack>
 								) : setupRecord?.done ? (
 									<BotSetupStack>
 										<BotSetupGreeting bot={bot} />

@@ -392,13 +392,13 @@ export function BotSetupStack({ children, ...rest }: { children: ReactNode; "dat
 	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} {...rest}>{children}</div>;
 }
 
-/** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello. */
-export function BotSetupGreeting({ bot }: { bot: BotView }) {
+/** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello (`plain`: the hello alone, once the onboarding asked its repos). */
+export function BotSetupGreeting({ bot, plain }: { bot: BotView; plain?: boolean }) {
 	const { t, i18n } = useTranslation();
 	return (
 		<>
 			<p className="self-center text-xs tabular-nums text-muted-foreground">{bot.createdAt ? createdLabel(bot.createdAt, i18n.language) : null}</p>
-			<BotLine bot={bot}>{t("bots.setup.intro", { name: bot.name })}</BotLine>
+			<BotLine bot={bot}>{plain ? t("bots.setup.hello", { name: bot.name }) : t("bots.setup.intro", { name: bot.name })}</BotLine>
 		</>
 	);
 }

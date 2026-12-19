@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
-import { apiClient } from "../lib/api-client";
+import { apiClient, apiErrorCode } from "../lib/api-client";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
+import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
+import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
@@ -160,6 +162,9 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 	});
 }
 
+/** A new orchestrator's name, look token and, when one was picked or written, its objective. */
+export type NewOrchestratorInput = { name: string; color: string; objective?: string };
+
 /**
  * Creates a project for a new orchestrator: an Orchestrator-owned root with no
  * repos yet, and its identity already set up in the chosen look. Resolves to the
@@ -168,9 +173,9 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 export function useCreateOrchestratorProject() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async ({ name, color }: { name: string; color: string }) => {
+		mutationFn: async ({ name, color, objective }: NewOrchestratorInput) => {
 			const { data, error } = await apiClient.POST("/api/v1/projects", {
-				body: { path: "", name, repos: [], config: { identity: { color, setUp: true } } },
+				body: { path: "", name, repos: [], config: { identity: { color, setUp: true, ...(objective ? { objective } : {}) } } },
 			});
 			if (error) throw error;
 			return data.project.id;
@@ -188,11 +193,45 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(orgId));
 	return useMutation({
-		mutationFn: async ({ name, color }: { name: string; color: string }) => {
+		mutationFn: async ({ name, color, objective }: NewOrchestratorInput) => {
 			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
-			const { project } = await client.createOrchestrator(orgId, { name, color });
+			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective } : {}) });
 			return project.id;
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
 	});
+}
+
+/**
+ * Adds the repos picked in the New orchestrator pop-up to the orchestrator it
+ * just made: folders on this computer by path, or, in Cloud, repositories the
+ * organization's GitHub App grants, by URL.
+ */
+export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined) {
+	const queryClient = useQueryClient();
+	const { client } = useCloudCp(Boolean(cloudOrgId));
+	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
+	return async (projectId: string, cloud: boolean, paths: readonly string[]) => {
+		// A retry after some joined adds only the rest: one already in the project is not an error.
+		if (!cloud) {
+			for (const path of paths) {
+				const { error } = await apiClient.POST("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } }, body: { path } });
+				if (error && apiErrorCode(error) !== "PROJECT_REPO_ALREADY_ADDED") throw error;
+			}
+			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
+			return;
+		}
+		if (!paths.length) return;
+		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
+		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
+		const grants = (await granted.refetch()).data ?? [];
+		const { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
+		for (const url of paths) {
+			const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+			if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
+			if (attached.some((repo) => repo.githubRepositoryId === grant.githubRepositoryId)) continue;
+			await client.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+		}
+		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+	};
 }
