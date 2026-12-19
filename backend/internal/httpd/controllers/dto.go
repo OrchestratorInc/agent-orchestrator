@@ -64,6 +64,9 @@ type CreateReportRequest struct {
 	Outputs    []ReportOutputRequest `json:"outputs,omitempty"`
 	FollowUpID string                `json:"followUpId,omitempty" description:"Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition."`
 	WaitingFor string                `json:"waitingFor,omitempty" description:"With state waiting in Orchestrator V2: how long the wait is expected to last, as a Go duration from 1m to 24h. Orchestrator flags the worker when it is still quiet after that."`
+	// For is who a needs_input, stuck or blocked report asks. Omitted, it asks
+	// the project's live orchestrator unless the note names the user.
+	For string `json:"for,omitempty" enum:"user,orchestrator"`
 }
 
 // ReportOutputRequest is one ordered structured output reference.
@@ -1501,6 +1504,13 @@ type SetSessionAutoInjectReviewResponse struct {
 	Session          SessionView      `json:"session"`
 }
 
+// SetSessionParentRequest records which session started this one, for a
+// session created before spawns recorded it. An empty parentSessionId clears
+// the link.
+type SetSessionParentRequest struct {
+	ParentSessionID domain.SessionID `json:"parentSessionId"`
+}
+
 // SetSessionAutoInjectCIRequest updates automatic CI delivery for a session
 // and every PR currently owned by it.
 type SetSessionAutoInjectCIRequest struct {
@@ -1613,6 +1623,11 @@ type InterfaceTransitionNoticeAckResponse struct {
 // terminated. Only the archive dialog sets it; the CLI and the reaper never do.
 type KillSessionRequest struct {
 	DeleteArtifacts bool `json:"deleteArtifacts,omitempty"`
+	// Children says what happens to the live sessions this one started:
+	// "reparent" moves them up to its parent (a session with no parent keeps
+	// them), "archive" archives every live descendant too. Omitted leaves them
+	// linked to it.
+	Children string `json:"children,omitempty" enum:"reparent,archive"`
 	// CallerSessionID is supplied by `ao session kill` inside an AO session.
 	// The session that spawned the killed one shows the termination in its
 	// chat only when it is the caller.
@@ -1626,6 +1641,10 @@ type KillSessionResponse struct {
 	Freed            bool             `json:"freed,omitempty"`
 	CleanupPending   bool             `json:"cleanupPending,omitempty"`
 	ArtifactsDeleted bool             `json:"artifactsDeleted,omitempty"`
+	// ChildrenError is set when the session was archived but some of the live
+	// sessions it started could not be archived or moved up as asked: why. Those
+	// sessions stay as they were.
+	ChildrenError string `json:"childrenError,omitempty" description:"Set when the session was archived but some of the live sessions it started could not be archived or moved up as asked; those stay as they were."`
 }
 
 // RollbackSessionResponse is the body of POST /api/v1/sessions/{sessionId}/rollback.
@@ -1713,7 +1732,12 @@ type SendSessionMessageResponse struct {
 	SessionID domain.SessionID `json:"sessionId"`
 	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
+	Status    string           `json:"status,omitempty" description:"Set when the session's agent was not running: \"queued; waking the agent\". The message is delivered once the agent is up."`
 }
+
+// MessageQueuedStatus is the send reply's status for a message that waits for
+// its agent to be woken.
+const MessageQueuedStatus = "queued; waking the agent"
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
@@ -1782,6 +1806,10 @@ type SessionPRFacts struct {
 	// Absent when the PR's base branch has no open PR in a live session, e.g.
 	// the default branch.
 	StackParent int `json:"stackParent,omitempty"`
+	// Additions and Deletions are the PR's size from the SCM poller's last
+	// observation, so lists can size a PR without asking the provider.
+	Additions int `json:"additions,omitempty"`
+	Deletions int `json:"deletions,omitempty"`
 }
 
 // SessionPRSummary is the concise desktop SCM read model returned by GET
@@ -2166,6 +2194,20 @@ func newSessionPRMergeabilitySummary(in sessionsvc.PRMergeabilitySummary) Sessio
 	// No reasons is an empty array, never null: clients read it as a list.
 	reasons := append([]string{}, in.Reasons...)
 	return SessionPRMergeabilitySummary{State: in.State, Reasons: reasons, PRURL: in.PRURL, ConflictFiles: files}
+}
+
+// SetBlockersRequest is the body of PUT /sessions/{sessionId}/blockers: the
+// open PRs (URLs, or "#N" in the repository of the session's own PR) and live
+// sessions the session waits on. Empty lists clear them.
+type SetBlockersRequest struct {
+	PRs      []string `json:"prs" description:"Open PRs the session waits on to merge: URLs, or #N for a PR in the repository of the session's own PR. AO must track each."`
+	Sessions []string `json:"sessions" description:"Live sessions the session waits on, by id."`
+}
+
+// SetBlockersResponse is the body of PUT /sessions/{sessionId}/blockers.
+type SetBlockersResponse struct {
+	SessionID domain.SessionID     `json:"sessionId"`
+	Blockers  []domain.PRBlockLink `json:"blockers" description:"What the session now waits on: each PR with the session that owns it, or a session alone. Each clears itself once its PR merges or closes, or its session ends; the daemon keeps them in memory only, so a restart forgets them."`
 }
 
 // ClaimPRRequest is the body of POST /sessions/{sessionId}/pr/claim.

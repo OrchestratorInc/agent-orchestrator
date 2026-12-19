@@ -48,8 +48,8 @@ func newReviewFixture(t *testing.T) *reviewFixture {
 			return
 		}
 		for _, field := range []string{"updatedAt", "lastEditedAt", "isMinimized"} {
-			if strings.Count(req.Query, field) != 2 {
-				t.Errorf("missing %s on a review or comment", field)
+			if strings.Count(req.Query, field) != 3 {
+				t.Errorf("missing %s on a review, a thread's comments or its latest comment", field)
 			}
 		}
 		review := maps.Clone(f.review)
@@ -57,14 +57,23 @@ func newReviewFixture(t *testing.T) *reviewFixture {
 		if !strings.Contains(req.Query, "submittedAt body") {
 			delete(review, "body")
 		}
+		// GitHub answers latestComment with the thread's last comment.
+		comments, _ := thread["comments"].(map[string]any)
+		last := []any{}
+		if items := nodes(comments["nodes"]); len(items) > 0 {
+			last = append(last, items[len(items)-1])
+		}
+		thread["latestComment"] = map[string]any{"nodes": last}
 		if !strings.Contains(req.Query, "id body url") {
-			comments, _ := thread["comments"].(map[string]any)
-			items := nodes(comments["nodes"])
-			for i, item := range items {
-				items[i] = maps.Clone(item)
-				delete(items[i], "body")
+			for _, key := range []string{"comments", "latestComment"} {
+				conn, _ := thread[key].(map[string]any)
+				items := nodes(conn["nodes"])
+				for i, item := range items {
+					items[i] = maps.Clone(item)
+					delete(items[i], "body")
+				}
+				thread[key] = map[string]any{"nodes": items}
 			}
-			thread["comments"] = map[string]any{"nodes": items}
 		}
 		pr := map[string]any{"id": "pr", "reviewDecision": f.decision,
 			"reviewSummaries": map[string]any{"nodes": []any{review}},

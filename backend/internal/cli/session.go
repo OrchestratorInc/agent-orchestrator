@@ -103,7 +103,8 @@ type sessionDTO struct {
 	ProvisionState  string `json:"provisionState,omitempty"`
 	ProvisionError  string `json:"provisionError,omitempty"`
 	StatusReadiness string `json:"statusReadiness,omitempty"`
-	// BotID and ParentSessionID are set on a bot's sessions.
+	// BotID is set on a bot's sessions. ParentSessionID is the session that
+	// started this one, a bot's or one that ran `ao spawn`.
 	BotID           string `json:"botId,omitempty"`
 	ParentSessionID string `json:"parentSessionId,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
@@ -178,12 +179,14 @@ type deleteSessionResponse struct {
 // that spawned the killed one shows the termination only when it asked for it.
 type killSessionRequest struct {
 	CallerSessionID string `json:"callerSessionId,omitempty"`
+	Children        string `json:"children,omitempty"`
 }
 
 type killSessionResponse struct {
 	SessionID      string `json:"sessionId"`
 	Freed          bool   `json:"freed"`
 	CleanupPending bool   `json:"cleanupPending"`
+	ChildrenError  string `json:"childrenError,omitempty"`
 }
 
 type restoreSessionResponse struct {
@@ -266,9 +269,10 @@ type sessionListEntry struct {
 	CreatedAt      time.Time       `json:"createdAt"`
 	UpdatedAt      time.Time       `json:"updatedAt"`
 	// ProvisionState is "failed" when the session never started.
-	ProvisionState string `json:"provisionState,omitempty"`
-	ProvisionError string `json:"provisionError,omitempty"`
-	LastTurnError  string `json:"lastTurnError,omitempty"`
+	ProvisionState  string `json:"provisionState,omitempty"`
+	ProvisionError  string `json:"provisionError,omitempty"`
+	LastTurnError   string `json:"lastTurnError,omitempty"`
+	ParentSessionID string `json:"parentSessionId,omitempty"`
 }
 
 type sessionListPR struct {
@@ -297,9 +301,14 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.AddCommand(newSessionListCommand(ctx))
 	cmd.AddCommand(newSessionTopCommand(ctx))
+	cmd.AddCommand(newSessionTreeCommand(ctx))
+	cmd.AddCommand(newSessionSetParentCommand(ctx))
+	cmd.AddCommand(newSessionSetChildrenCommand(ctx))
 	cmd.AddCommand(newSessionGetCommand(ctx))
 	cmd.AddCommand(newSessionKillCommand(ctx))
 	cmd.AddCommand(newSessionInterruptCommand(ctx))
+	cmd.AddCommand(newSessionEscalateCommand(ctx))
+	cmd.AddCommand(newSessionSetBlockersCommand(ctx))
 	cmd.AddCommand(newSessionRestoreCommand(ctx))
 	cmd.AddCommand(newSessionExitAgentCommand(ctx))
 	cmd.AddCommand(newSessionResumeAgentCommand(ctx))
@@ -380,20 +389,31 @@ Unicode characters. The middle is omitted and the head and tail are kept.
 
 func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
+	var children string
 	cmd := &cobra.Command{
 		Use:   "kill <id>",
 		Short: "Terminate a session",
-		Args:  oneSessionIDArg,
+		Long: `Terminate (archive) a session.
+
+--children decides what happens to the live sessions it started: "reparent"
+moves them up to its parent (a session with no parent keeps them), "archive"
+archives every live descendant too. Without it they stay linked to the
+archived session.`,
+		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if children != "" && children != "reparent" && children != "archive" {
+				return usageError{fmt.Errorf("--children must be reparent or archive, got %q", children)}
+			}
 			id, err := normalizeSessionID(args[0])
 			if err != nil {
 				return err
 			}
-			return ctx.killSession(cmd.Context(), cmd, id, opts)
+			return ctx.killSession(cmd.Context(), cmd, id, children, opts)
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	ctx.bindJSON(cmd, &opts.json)
+	cmd.Flags().StringVar(&children, "children", "", "What happens to the live sessions it started: reparent or archive")
 	return cmd
 }
 
@@ -409,6 +429,121 @@ func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			return ctx.interruptSession(cmd.Context(), cmd, id, opts)
+		},
+	}
+	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	ctx.bindJSON(cmd, &opts.json)
+	return cmd
+}
+
+// blockerLink is one blocker as the API returns it.
+type blockerLink struct {
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	Session string `json:"session,omitempty"`
+}
+
+func newSessionSetBlockersCommand(ctx *commandContext) *cobra.Command {
+	var opts sessionOptions
+	var prs, sessions []string
+	var clearAll bool
+	cmd := &cobra.Command{
+		Use:   "set-blockers [id]",
+		Short: "Say which PRs and sessions a session waits on",
+		Long: "Replace what the session (default: this one) waits on with the given open PRs and live sessions. " +
+			"The board shows them as Waiting on and Blocks, and AO does not follow up its PRs meanwhile. " +
+			"Each clears itself once its PR merges or closes, or its session ends. The daemon keeps them in memory only: " +
+			"after a restart, set them again if the session still waits. Use this instead of writing \"waiting on #N\" in a report.",
+		Example: "  ao session set-blockers --pr 11855\n  ao session set-blockers --pr https://github.com/org/repo/pull/7 --session immybot-12\n  ao session set-blockers --clear",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+			if len(args) == 1 {
+				id = args[0]
+			}
+			id, err := normalizeSessionID(id)
+			if err != nil {
+				return err
+			}
+			if len(prs)+len(sessions) == 0 && !clearAll {
+				return errors.New("name a blocker with --pr or --session, or pass --clear to clear them")
+			}
+			if clearAll && len(prs)+len(sessions) > 0 {
+				return errors.New("--clear takes no --pr or --session")
+			}
+			if opts.project != "" {
+				if _, err := ctx.fetchScopedSession(cmd.Context(), id, opts.project); err != nil {
+					return err
+				}
+			}
+			body := struct {
+				PRs      []string `json:"prs"`
+				Sessions []string `json:"sessions"`
+			}{PRs: append([]string{}, prs...), Sessions: append([]string{}, sessions...)}
+			var out struct {
+				SessionID string        `json:"sessionId"`
+				Blockers  []blockerLink `json:"blockers"`
+			}
+			if err := ctx.putJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/blockers", body, &out); err != nil {
+				return err
+			}
+			if opts.json {
+				return writeJSON(cmd.OutOrStdout(), out)
+			}
+			if len(out.Blockers) == 0 {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "session %s waits on nothing\n", id)
+				return err
+			}
+			names := make([]string, len(out.Blockers))
+			for i, b := range out.Blockers {
+				names[i] = b.Session
+				if b.Number > 0 {
+					names[i] = fmt.Sprintf("#%d", b.Number)
+					if b.Session != "" {
+						names[i] += " (" + b.Session + ")"
+					}
+				}
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "session %s waits on %s\n", id, strings.Join(names, ", "))
+			return err
+		},
+	}
+	cmd.Flags().StringArrayVar(&prs, "pr", nil, "An open PR the session waits on to merge: its URL, or #N in the repository of the session's own PR (repeatable)")
+	cmd.Flags().StringArrayVar(&sessions, "session", nil, "A live session the session waits on, by id (repeatable)")
+	cmd.Flags().BoolVar(&clearAll, "clear", false, "Clear every blocker")
+	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	ctx.bindJSON(cmd, &opts.json)
+	return cmd
+}
+
+func newSessionEscalateCommand(ctx *commandContext) *cobra.Command {
+	var opts sessionOptions
+	cmd := &cobra.Command{
+		Use:   "escalate <id>",
+		Short: "Hand a worker's open question to the user",
+		Long: "Hand the worker's newest question or stuck report, which asked this orchestrator, to the user. " +
+			"The session shows the user's question mark at once instead of waiting on the orchestrator.",
+		Args: oneSessionIDArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := normalizeSessionID(args[0])
+			if err != nil {
+				return err
+			}
+			if opts.project != "" {
+				if _, err := ctx.fetchScopedSession(cmd.Context(), id, opts.project); err != nil {
+					return err
+				}
+			}
+			if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/escalate", struct{}{}, nil); err != nil {
+				return err
+			}
+			if opts.json {
+				return writeJSON(cmd.OutOrStdout(), struct {
+					SessionID string `json:"sessionId"`
+				}{id})
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "question from session %s handed to the user\n", id)
+			return err
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
@@ -990,19 +1125,24 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	return err
 }
 
-func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
+func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id, children string, opts sessionOptions) error {
 	if opts.project != "" {
 		if _, err := c.fetchScopedSession(ctx, id, opts.project); err != nil {
 			return err
 		}
 	}
 	var res killSessionResponse
-	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID"))}
+	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), Children: children}
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/kill", req, &res); err != nil {
 		return err
 	}
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)
+	}
+	if res.ChildrenError != "" {
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "the sessions %s started were not all settled (--children %s): %s\n", res.SessionID, children, res.ChildrenError); err != nil {
+			return err
+		}
 	}
 	if res.CleanupPending {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "session %s killed (workspace cleanup pending)\n", res.SessionID)
@@ -1387,27 +1527,28 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			last = &activity
 		}
 		entries = append(entries, sessionListEntry{
-			ID:             sess.ID,
-			ProjectID:      sess.ProjectID,
-			URL:            sess.URL,
-			Role:           sessionRole(sess),
-			DisplayName:    sess.DisplayName,
-			Status:         sess.Status,
-			Activity:       sess.Activity.State,
-			IssueID:        sess.IssueID,
-			Harness:        sess.Harness,
-			Model:          sess.Model,
-			ModelPending:   sess.ModelPending,
-			Effort:         sess.Effort,
-			Branch:         sess.Branch,
-			PRs:            listPRsForSession(sess, summaries[sess.ID]),
-			IsTerminated:   sess.IsTerminated,
-			LastActivityAt: last,
-			CreatedAt:      sess.CreatedAt,
-			UpdatedAt:      sess.UpdatedAt,
-			ProvisionState: sess.ProvisionState,
-			ProvisionError: sess.ProvisionError,
-			LastTurnError:  sess.LastTurnError,
+			ID:              sess.ID,
+			ProjectID:       sess.ProjectID,
+			URL:             sess.URL,
+			Role:            sessionRole(sess),
+			DisplayName:     sess.DisplayName,
+			Status:          sess.Status,
+			Activity:        sess.Activity.State,
+			IssueID:         sess.IssueID,
+			Harness:         sess.Harness,
+			Model:           sess.Model,
+			ModelPending:    sess.ModelPending,
+			Effort:          sess.Effort,
+			Branch:          sess.Branch,
+			PRs:             listPRsForSession(sess, summaries[sess.ID]),
+			IsTerminated:    sess.IsTerminated,
+			LastActivityAt:  last,
+			CreatedAt:       sess.CreatedAt,
+			UpdatedAt:       sess.UpdatedAt,
+			ProvisionState:  sess.ProvisionState,
+			ProvisionError:  sess.ProvisionError,
+			LastTurnError:   sess.LastTurnError,
+			ParentSessionID: sess.ParentSessionID,
 		})
 	}
 	return entries
@@ -1484,12 +1625,12 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 				if _, err := fmt.Fprintf(table, "%s:\n", currentProject); err != nil {
 					return err
 				}
-				if _, err := fmt.Fprintln(table, "  SESSION\tROLE\tBRANCH\tPR\tCI\tREVIEW\tTHREADS\tACTIVITY\tAGE"); err != nil {
+				if _, err := fmt.Fprintln(table, "  SESSION\tROLE\tPARENT\tBRANCH\tPR\tCI\tREVIEW\tTHREADS\tACTIVITY\tAGE"); err != nil {
 					return err
 				}
 			}
 			pr, ci, review, threads := sessionPRColumns(sess, summaries[sess.ID])
-			if _, err := fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", sess.ID, sessionRole(sess), emptyDash(sess.Branch), pr, ci, review, threads, sessionActivityLabel(sess), sessionAge(now, sess.Activity.LastActivityAt)); err != nil {
+			if _, err := fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", sess.ID, sessionRole(sess), emptyDash(sess.ParentSessionID), emptyDash(sess.Branch), pr, ci, review, threads, sessionActivityLabel(sess), sessionAge(now, sess.Activity.LastActivityAt)); err != nil {
 				return err
 			}
 		}
@@ -1632,6 +1773,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		{"project", sess.ProjectID},
 		{"name", sess.DisplayName},
 		{"role", sessionRole(sess)},
+		{"parent", sess.ParentSessionID},
 		{"status", sess.Status},
 		{"activity", sess.Activity.State},
 		{"start failed", startFailure},

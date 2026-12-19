@@ -1,7 +1,10 @@
 package daemon
 
 import (
+	"bytes"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -65,5 +68,19 @@ func TestStartupStepKeysMatchTheTelemetryAllowlist(t *testing.T) {
 	reconciled := []string{"chat_hosts_ms", "sessions_ms", "reviewer_recovery_ms", "runtime_ms", "reconcile_ms"}
 	if got := keys(daemonReconcileSteps, daemonReconcileTotal); !slices.Equal(got, reconciled) {
 		t.Errorf("ao.daemon.startup_reconciled keys = %v, want %v", got, reconciled)
+	}
+}
+
+// The step timings reach daemon.log as well as telemetry: a 4 s reconcile was
+// once read as 6 minutes because the log could not say when it ended.
+func TestStartupStepTimingsAreLogged(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	logStartupSteps(log, daemonStartupReconciledEvent, map[string]any{"sessions_ms": int64(3967), "chat_hosts_ms": int64(359), "reconcile_ms": int64(4354)})
+	got := buf.String()
+	for _, want := range []string{`msg="daemon startup timings"`, "event=ao.daemon.startup_reconciled", "chat_hosts_ms=359 reconcile_ms=4354 sessions_ms=3967"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("log line lacks %q:\n%s", want, got)
+		}
 	}
 }

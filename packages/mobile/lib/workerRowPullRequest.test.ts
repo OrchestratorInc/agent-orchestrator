@@ -48,6 +48,14 @@ describe("workerRowAccessibilityLabel", () => {
 		expect(workerRowAccessibilityLabel({ ...base, indicator: null })).toContain(". PR open.");
 	});
 
+	// The row's last line says what happens next; a screen reader hears the row's
+	// label instead of its lines, so the label says it too.
+	it("says what happens next, and nothing more without it", () => {
+		expect(workerRowAccessibilityLabel({ ...base, indicator: "attention", nextStep: "Auto-address comments is off, needs you." }))
+			.toBe("Fix login. Needs you. web. Updated 5 minutes ago. Auto-address comments is off, needs you.");
+		expect(workerRowAccessibilityLabel({ ...base, indicator: "review", nextStep: null })).toBe("Fix login. Review next. web. Updated 5 minutes ago.");
+	});
+
 	it("names the pull request, the machine and an unreachable machine", () => {
 		const label = workerRowAccessibilityLabel({
 			...base,

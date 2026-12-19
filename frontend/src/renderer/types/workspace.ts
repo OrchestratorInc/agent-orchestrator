@@ -59,6 +59,9 @@ export type PullRequestFacts = {
 	updatedAt: string;
 	/** The open PR whose branch this PR targets; absent when its base has no open PR. */
 	stackParent?: number;
+	/** Lines added and removed, as the daemon's PR poller last saw them. */
+	additions?: number;
+	deletions?: number;
 };
 
 /** What kind of durable output a session has produced, when known. */
@@ -143,6 +146,28 @@ export type SessionBranchState = {
 /** The session's current launch still runs a harness release an update has replaced. */
 export type SessionStaleBinary = { version: string; since: string; switchFailedAt?: string };
 
+/**
+ * The other end of a blocking relation: a PR (its number and URL, and the
+ * session that owns it when known), or a session alone (number 0, no URL),
+ * which an agent declared it waits on.
+ */
+export type PRBlockLink = { number: number; url: string; session?: string };
+
+/** A check failing on a session's PR that fails on its base branch's head too: the base's to fix. */
+export type BaseCIFailure = {
+	pr: number;
+	/** host/owner/repo. */
+	repo: string;
+	branch: string;
+	baseHead: string;
+	check: string;
+	/** The base's failing run. */
+	url?: string;
+	fixPr?: number;
+	fixUrl?: string;
+	fixSession?: string;
+};
+
 export type WorkspaceSession = {
 	workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
@@ -200,9 +225,10 @@ export type WorkspaceSession = {
 	scmStatus?: SessionStatus;
 	/**
 	 * Board lane derived by the daemon from durable delivery facts (PR
-	 * lifecycle, review runs, review ownership). `validating` and
-	 * `needs_review` are the same review-feedback loop seen from either side:
-	 * AO turning it, or a person taking the next turn. The board groups by this
+	 * lifecycle, CI, review threads, review runs): `validating` while a PR is
+	 * on its way, `needs_attention` for failing CI or conflicts nobody is
+	 * fixing, `ready` once only approval and the merge are left, `finished`
+	 * once every PR merged or closed. The board groups by this
 	 * and never re-derives a lane from {@link status}. For a daemon too old to
 	 * send one, {@link toKanbanColumn} keeps the placement the status already
 	 * implied rather than inventing a new one.
@@ -210,12 +236,31 @@ export type WorkspaceSession = {
 	kanbanColumn?: KanbanColumn;
 	/**
 	 * Phrase the daemon derived for what is happening inside
-	 * {@link kanbanColumn} — "Reviewing", "Fixing CI failures", "Needs human
-	 * review". It arrives renderable, so the UI prints it rather than mapping it.
+	 * {@link kanbanColumn} — "Reviewing", "Fixing CI failures", "Needs
+	 * approval". It arrives renderable, so the UI prints it rather than mapping it.
 	 * Absent from a daemon too old to send one, which keeps the label
 	 * {@link status} already produced.
 	 */
 	displayStatus?: string;
+	/**
+	 * What happens next to the session's open PR work while its agent is not
+	 * working, and when ("Follow-up due 11:16", "Waiting on CI since 10:52",
+	 * "Reminded 3 times, needs you"). Daemon-derived and renderable as-is.
+	 */
+	nextStep?: string;
+	/** The PRs {@link nextStep} names by number ("#11855"), each with its URL. */
+	nextStepLinks?: { text: string; url?: string; session?: string }[];
+	/**
+	 * What this session waits on: the PRs and sessions it declared, the PRs
+	 * its PR bodies name, the PR each is stacked on, and the open PR fixing a
+	 * check that fails on their base, each PR with the session that owns it
+	 * when known. Never the session's own PRs.
+	 */
+	blockedBy?: PRBlockLink[];
+	/** The open PRs and sessions waiting on this session or its PRs. */
+	blocks?: PRBlockLink[];
+	/** A check failing on one of its open PRs that fails on the base branch too. */
+	baseFailure?: BaseCIFailure;
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * How far this session's start-up got. A Chat spawn answers as soon as the
@@ -799,30 +844,50 @@ export type NextSessionNavigation =
 	| { target: "project" };
 
 /**
+ * The sessions an archive takes: the session itself, and with
+ * `archivesDescendants` every session under it, through archived ones too, as
+ * the daemon walks them. `sessions` is one project's: the daemon settles only
+ * the archived session's own project.
+ */
+export function sessionsArchivedWith(sessions: readonly WorkspaceSession[], id: string, archivesDescendants: boolean): Set<string> {
+	const gone = new Set([id]);
+	for (let grew = archivesDescendants; grew;) {
+		grew = false;
+		for (const s of sessions) {
+			if (s.parentSessionId && gone.has(s.parentSessionId) && !gone.has(s.id)) {
+				gone.add(s.id);
+				grew = true;
+			}
+		}
+	}
+	return gone;
+}
+
+/**
  * Resolves where to navigate after an active session is killed.
  * Prioritizes:
  * 1. Adjacent remaining worker session (previous if available, else first remaining).
  * 2. Active non-terminated orchestrator if no worker sessions remain.
  * 3. Project board if no alive sessions remain.
+ * With `archivesDescendants`, the sessions it started go with it and are
+ * skipped too.
  */
 export function resolveNextNavigationAfterSessionKill(
 	workspace: WorkspaceSummary | undefined,
 	killedSessionId: string,
 	sessionsInDisplayOrder?: WorkspaceSession[],
+	archivesDescendants = false,
 ): NextSessionNavigation {
 	if (!workspace) return { target: "project" };
 
+	const gone = sessionsArchivedWith(workspace.sessions, killedSessionId, archivesDescendants);
 	const workerList = (sessionsInDisplayOrder ?? sortedWorkerSessions(workspace.sessions)).filter(
 		(s) => s.isTerminated !== true,
 	);
 	const currentIndex = workerList.findIndex((s) => s.id === killedSessionId);
-	const remaining = workerList.filter((s) => s.id !== killedSessionId);
-
-	if (remaining.length > 0) {
-		const nextIndex = currentIndex > 0 ? currentIndex - 1 : 0;
-		const nextSession = remaining[nextIndex] ?? remaining[0];
-		return { target: "session", sessionId: nextSession.id };
-	}
+	const previous = workerList.slice(0, Math.max(currentIndex, 0)).findLast((s) => !gone.has(s.id));
+	const nextSession = previous ?? workerList.find((s) => !gone.has(s.id));
+	if (nextSession) return { target: "session", sessionId: nextSession.id };
 
 	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	if (orchestrator && orchestrator.id !== killedSessionId && orchestrator.isTerminated !== true) {

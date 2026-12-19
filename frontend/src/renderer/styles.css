@@ -1138,6 +1138,24 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	);
 }
 
+/* Project row clearance for its hover actions: size tokens only, set by
+ * data-project-action-count (one to five actions) on the row's menu button. */
+[data-project-action-count="1"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-single);
+}
+[data-project-action-count="2"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions);
+}
+[data-project-action-count="3"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-pinned);
+}
+[data-project-action-count="4"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-four);
+}
+[data-project-action-count="5"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-five);
+}
+
 /* Sidebar chrome clearance: size tokens only — set by data-topbar-offset on the
  * fixed sidebar container so top/height/overlay pad share one offset. */
 [data-topbar-offset="toolbar"] {
@@ -2529,6 +2547,58 @@ textarea,
 	padding-left: var(--tree-indent);
 }
 
+/* A session nested under the session that started it sits 12px further in per
+   level (--session-depth), on top of its row's usual inset. */
+li[data-session-depth] {
+	padding-left: calc(var(--session-indent, 0px) + var(--session-depth) * 12px);
+}
+
+li.sidebar-tree-item[data-session-depth] {
+	padding-left: calc(var(--tree-indent) + var(--session-depth) * 12px);
+}
+
+/* A blocker and the sessions waiting on it, framed together in the session
+   tree. In a project's list the frame starts where the rail's arms end, so
+   each row's arm runs into it. */
+.sidebar-blocker-group {
+	position: relative;
+}
+
+.sidebar-blocker-frame {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.sidebar-tree .sidebar-blocker-frame {
+	left: calc(var(--tree-x) + var(--tree-arm));
+}
+
+/* "Blocking N sessions" starts where the rows it heads start their status
+   dot. */
+.sidebar-blocker-heading {
+	padding-left: calc(var(--session-indent, 0px) + var(--session-depth) * 12px + 6px);
+}
+
+.sidebar-tree .sidebar-blocker-heading {
+	padding-left: calc(var(--tree-indent) + var(--session-depth) * 12px + 2px);
+}
+
+/* A frame that ends the list keeps its last row 2px (its inset) higher. */
+.sidebar-tree:not([data-tree-more]):has([data-slot="sidebar-menu-sub"] > .sidebar-blocker-group:last-child) {
+	--tree-tail: calc(var(--spacing) * 5.5);
+}
+
+/* An archived session the tree shows for the live sessions it started. */
+li[data-session-archived] {
+	opacity: 0.6;
+}
+
+/* The session graph's zoom, set from its controls. */
+.session-graph-zoom {
+	zoom: var(--graph-zoom, 1);
+}
+
 .sidebar-tree::before,
 .sidebar-tree-item::before,
 .sidebar-tree-item::after {
@@ -2570,11 +2640,13 @@ textarea,
 /* The last child (Show more when the list is capped): the spine turns into its
    arm through one rounded elbow and stops there. */
 .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::before,
+.sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-blocker-group:last-child > ul > .sidebar-tree-item:last-child::before,
 .sidebar-tree-item[data-tree-more]::before {
 	display: none;
 }
 
 .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after,
+.sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-blocker-group:last-child > ul > .sidebar-tree-item:last-child::after,
 .sidebar-tree-item[data-tree-more]::after {
 	display: block;
 	top: calc(50% - var(--tree-elbow));

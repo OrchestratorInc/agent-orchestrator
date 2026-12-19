@@ -16,10 +16,24 @@ type reportActivityObserver interface {
 func startReportCoordinator(ctx context.Context, broadcaster *cdc.Broadcaster, coordinator interface {
 	reportActivityObserver
 	Start(context.Context) <-chan struct{}
-}) (<-chan struct{}, func()) {
+}, startupComplete <-chan struct{}) (<-chan struct{}, func()) {
 	// Start scans immediately, so worker stops must already reach the coordinator.
 	unsubscribe := broadcaster.Subscribe(forwardReportActivity(coordinator))
-	return coordinator.Start(ctx), unsubscribe
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Delivery can wake an orchestrator, and a woken Codex agent holds the
+		// operation gate startup takes exclusively: none before startup ends.
+		select {
+		case <-startupComplete:
+		case <-ctx.Done():
+			return
+		}
+		if started := coordinator.Start(ctx); started != nil {
+			<-started
+		}
+	}()
+	return done, unsubscribe
 }
 
 // forwardReportActivity relays session activity and termination changes from

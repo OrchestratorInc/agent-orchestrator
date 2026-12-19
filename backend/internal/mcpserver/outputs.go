@@ -76,7 +76,7 @@ var toolOutputs = map[string]map[string]any{
 	"automation_runs":   object(map[string]any{"runs": anyOut, "nextCursor": textOut}),
 	"session_spawn":     sessionOut,
 	"subagent_start":    object(map[string]any{"id": textOut, "title": textOut, "harness": textOut, "model": textOut, "status": textOut, "next": textOut}),
-	"session_send":      object(map[string]any{"ok": boolOut, "sessionId": textOut, "message": textOut}),
+	"session_send":      object(map[string]any{"ok": boolOut, "sessionId": textOut, "message": textOut, "status": textOut}),
 	"session_interrupt": object(map[string]any{"ok": boolOut}),
 	"session_stop": object(map[string]any{
 		"ok": boolOut, "sessionId": textOut, "freed": boolOut, "cleanupPending": boolOut, "artifactsDeleted": boolOut,
@@ -100,4 +100,6 @@ var toolOutputs = map[string]map[string]any{
 	}),
 	"connector_propose": object(map[string]any{"state": textOut, "key": textOut, "connectorKey": textOut, "next": textOut}),
 	"actions":           object(map[string]any{"actions": anyOut, "action": anyOut}),
+
+	"session_set_blockers": object(map[string]any{"sessionId": textOut, "blockers": listOf(object(map[string]any{"number": intOut, "url": textOut, "session": textOut}))}),
 }

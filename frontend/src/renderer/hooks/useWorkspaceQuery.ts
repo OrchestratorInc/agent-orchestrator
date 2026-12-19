@@ -90,6 +90,8 @@ function toPullRequestFacts(pr: components["schemas"]["SessionPRFacts"]): PullRe
 		reviewComments: pr.reviewComments,
 		updatedAt: pr.updatedAt,
 		...(pr.stackParent ? { stackParent: pr.stackParent } : {}),
+		...(pr.additions ? { additions: pr.additions } : {}),
+		...(pr.deletions ? { deletions: pr.deletions } : {}),
 	};
 }
 
@@ -150,7 +152,7 @@ export function toWorkspaceSession(
 	const statusReadiness = session.statusReadiness ?? "ready";
 	const status = statusReadiness === "ready" ? toSessionStatus(session.status, session.isTerminated) : "unknown";
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
-	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status);
+	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status, session.displayStatus);
 	const activity = statusReadiness === "ready" ? toSessionActivity(session.activity) : undefined;
 	if (statusReadiness === "ready" && status === "unknown") reportUnknownSessionField("status", session.status);
 	if (statusReadiness === "ready" && (!activity || activity.state === "unknown")) {
@@ -185,6 +187,11 @@ export function toWorkspaceSession(
 		scmStatus,
 		kanbanColumn,
 		displayStatus: session.displayStatus || undefined,
+		nextStep: session.nextStep || undefined,
+		nextStepLinks: session.nextStepLinks?.length ? session.nextStepLinks : undefined,
+		blockedBy: session.blockedBy?.length ? session.blockedBy : undefined,
+		blocks: session.blocks?.length ? session.blocks : undefined,
+		baseFailure: session.baseFailure ?? undefined,
 		statusReadiness,
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
@@ -270,7 +277,7 @@ export function toLocalWorkspaceSession(
 ): WorkspaceSession {
 	const status = toSessionStatus(session.status, session.isTerminated);
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
-	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status);
+	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status, session.displayStatus);
 	const activity = toSessionActivity(session.activity);
 	if (status === "unknown") reportUnknownSessionField("status", session.status);
 	if (!activity || activity.state === "unknown") reportUnknownSessionField("activity", session.activity?.state);
@@ -305,6 +312,7 @@ export function toLocalWorkspaceSession(
 		scmStatus,
 		kanbanColumn,
 		displayStatus: session.displayStatus || undefined,
+		nextStep: session.nextStep || undefined,
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
 		provisionError: session.provisionError || undefined,

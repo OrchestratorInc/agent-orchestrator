@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"sort"
 	"time"
 
@@ -28,7 +29,8 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 			SettlementDeadline: nullTime(rec.SettlementDeadline), RepeatCount: rec.RepeatCount,
 			TargetSessionID: string(rec.TargetSessionID),
 			DeliveryState:   string(rec.DeliveryState),
-			FollowUpID:      rec.FollowUpID,
+			Audience:        string(rec.Audience), AudienceSessionID: string(rec.AudienceSessionID),
+			FollowUpID: rec.FollowUpID,
 		})
 		if err != nil {
 			return err
@@ -83,6 +85,41 @@ func (s *Store) ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]
 		return nil, errors.Errorf("list reported PR URLs for %s: %w", id, err)
 	}
 	return urls, nil
+}
+
+// ListReportClaims returns, for each listed session that made one, its newest
+// report claim (done, needs input, stuck, a checkpoint) and its newest
+// question or stuck report: the state, the note and when. The board and the
+// PR follow-up sweep read them to tell what a stopped agent left a person.
+// Sessions with no claim are absent.
+func (s *Store) ListReportClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error) {
+	out := make(map[domain.SessionID]domain.ReportClaims)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, errors.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.ListReportClaimsBySessions(ctx, string(encoded))
+	if err != nil {
+		return nil, errors.Errorf("list report claims: %w", err)
+	}
+	for _, r := range rows {
+		id := domain.SessionID(r.SessionID)
+		report := domain.ReportRecord{SessionID: id, State: domain.ReportState(r.State), Note: r.Note, CreatedAt: r.CreatedAt,
+			Audience: domain.ReportAudience(r.Audience), AudienceSessionID: domain.SessionID(r.AudienceSessionID), EscalatedAt: timeFromNull(r.EscalatedAt)}
+		claims := out[id]
+		if r.IsLatest != 0 {
+			claims.Latest = report
+		}
+		if report.State.Blocking() {
+			claims.Hold = report
+			claims.Answered = r.Answered != 0
+		}
+		out[id] = claims
+	}
+	return out, nil
 }
 
 // ListReportsByProject is the read-only persisted report projection. Consumers
@@ -397,7 +434,9 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
 		DeliveryBatchID: r.DeliveryBatchID, TargetSessionID: domain.SessionID(r.TargetSessionID),
 		DeliveredTurnID: r.DeliveredTurnID,
-		FilterDecision:  domain.ReportFilterDecision(r.FilterDecision.String), FilterReason: r.FilterReason.String,
+		Audience:        domain.ReportAudience(r.Audience), AudienceSessionID: domain.SessionID(r.AudienceSessionID),
+		EscalatedAt:    timeFromNull(r.EscalatedAt),
+		FilterDecision: domain.ReportFilterDecision(r.FilterDecision.String), FilterReason: r.FilterReason.String,
 		FollowUpID: r.FollowUpID, WakeKey: r.WakeKey.String,
 	}
 }
@@ -673,4 +712,16 @@ func (s *Store) PendingInteractions(ctx context.Context, id domain.SessionID) ([
 		out = append(out, domain.PendingInteraction{ID: row.ID, Kind: row.Kind, Summary: row.Summary})
 	}
 	return out, nil
+}
+
+// EscalateQuestion hands the session's newest question or stuck report on to
+// the user. False when the session never asked one.
+func (s *Store) EscalateQuestion(ctx context.Context, id domain.SessionID, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.EscalateNewestQuestion(ctx, gen.EscalateNewestQuestionParams{EscalatedAt: sql.NullTime{Time: at, Valid: true}, SessionID: string(id)})
+	if err != nil {
+		return false, errors.Errorf("escalate question: %w", err)
+	}
+	return n > 0, nil
 }

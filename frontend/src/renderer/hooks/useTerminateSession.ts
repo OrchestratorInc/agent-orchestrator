@@ -36,11 +36,13 @@ export const terminateSessionMutationKey = ["terminate-session"] as const;
  * plane for a cloud session, to also delete the session's artifact files; only
  * the archive dialog sets it.
  */
-export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean };
+export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean; children?: "reparent" | "archive" };
 
 type TerminateResult = {
 	/** Whether the daemon or control plane confirmed it deleted the artifacts. */
 	artifactsDeleted: boolean;
+	/** Why some of the sessions it started were left as they were, when the daemon says. */
+	childrenError?: string;
 	/** How many of the deleted artifacts' public links could not be unpublished. */
 	linksLive: number;
 };
@@ -55,13 +57,16 @@ async function terminateSession(queryClient: QueryClient, session: TerminateSess
 	const links = session.deleteArtifacts
 		? await prepareUnpublish(baseUrl, await sessionDeleteTargets(baseUrl, session), { deleting: [{ hostId: session.hostId, sessionId: session.id }] })
 		: undefined;
-	const artifactsDeleted = await archiveSession(queryClient, session);
+	const { artifactsDeleted, childrenError } = await archiveSession(queryClient, session);
 	evictArtifactFramesForSession(session.id, session.hostId);
-	return { artifactsDeleted, linksLive: artifactsDeleted && links ? await links.unpublish() : 0 };
+	return { artifactsDeleted, childrenError, linksLive: artifactsDeleted && links ? await links.unpublish() : 0 };
 }
 
-/** Resolves to whether the daemon or control plane confirmed it deleted the artifacts. */
-async function archiveSession(queryClient: QueryClient, session: TerminateSessionRequest): Promise<boolean> {
+/**
+ * Resolves to whether the daemon or control plane confirmed it deleted the
+ * artifacts, and why any of the sessions it started were left as they were.
+ */
+async function archiveSession(queryClient: QueryClient, session: TerminateSessionRequest): Promise<Omit<TerminateResult, "linksLive">> {
 	if (session.cloud) {
 		const settings = queryClient.getQueryData<Settings>(settingsQueryKey);
 		const baseUrl = settings?.cloudControlPlaneUrl ?? "";
@@ -69,21 +74,23 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 		const client = createRendererCloudCpClient(baseUrl);
 		if (!session.deleteArtifacts) {
 			await client.deleteSession(session.cloud.orgId, session.id);
-			return false;
+			return { artifactsDeleted: false };
 		}
 		const deleted = await client.deleteSession(session.cloud.orgId, session.id, { deleteArtifacts: true });
-		return deleted.artifactsDeleted === true;
+		return { artifactsDeleted: deleted.artifactsDeleted === true };
 	}
 
 	const { data, error, response } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/kill", {
 		params: { path: { sessionId: session.id } },
-		body: session.deleteArtifacts ? { deleteArtifacts: true } : undefined,
+		body: session.deleteArtifacts || session.children
+			? { ...(session.deleteArtifacts ? { deleteArtifacts: true } : {}), ...(session.children ? { children: session.children } : {}) }
+			: undefined,
 	});
 	if (error) {
 		const fallback = response ? `Failed to terminate session (${response.status})` : "Failed to terminate session";
 		throw apiErrorException(error, fallback);
 	}
-	return data?.artifactsDeleted === true;
+	return { artifactsDeleted: data?.artifactsDeleted === true, childrenError: data?.childrenError || undefined };
 }
 
 // The merged board recomputes cloud cards from cloudSessionsQueryKey, NOT from
@@ -188,7 +195,7 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 			}
 			return { workspace, cloud };
 		},
-		onSuccess: async ({ artifactsDeleted, linksLive }, session) => {
+		onSuccess: async ({ artifactsDeleted, childrenError, linksLive }, session) => {
 			useUiStore.getState().resetFilesSelection(sessionUiKey(session.id, session.hostId));
 			void captureRendererEvent("ao.sessions.killed", { project_id: session.workspaceId });
 			// The archive stands either way. A failed delete, or a host whose daemon
@@ -197,6 +204,9 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 				useUiStore.getState().showGlobalToast(t("archive.artifactsNotDeleted"), t("archive.artifactsNotDeletedBody"), "error");
 			}
 			warnLinksStillLive(t, linksLive);
+			// The archive stands; the sessions it started that could not be archived
+			// or moved up are still where they were, which the refresh below shows.
+			if (childrenError) useUiStore.getState().showGlobalToast(t("archive.childrenNotSettled"), childrenError, "error");
 			// Reinforce before refresh; keep the optimistic id until this refetch finishes.
 			const queryKey = workspaceQueryKeyForHost(session.hostId);
 			queryClient.setQueryData<WorkspaceSummary[]>(queryKey, (workspaces) =>
@@ -217,6 +227,9 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 			const ctx = context as TerminateMutationContext | undefined;
 			if (ctx?.workspace) queryClient.setQueryData(ctx.workspace[0], ctx.workspace[1]);
 			for (const [key, sessions] of ctx?.cloud ?? []) queryClient.setQueryData(key, sessions);
+			// The daemon may have archived or moved some of the sessions it
+			// started before the archive itself failed, which the snapshot predates.
+			if (session.children) void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
 		},
 		onSettled: (_data, error, session) => {
 			if (!error) clearOptimisticSessionKill(session.id, session.hostId);

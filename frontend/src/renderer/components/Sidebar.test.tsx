@@ -47,6 +47,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
 
 type DragOverTestEvent = {
 	active: {
@@ -1728,18 +1729,20 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("dialog", { name: "New project" })).toBeInTheDocument();
 	});
 
-	it("reveals board and kebab buttons on the project row by default (no orchestrator button)", async () => {
+	it("reveals graph and kebab buttons on the project row by default (no orchestrator button)", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		const boardButton = screen.getByLabelText("Open Project One board");
-		expect(boardButton).toBeInTheDocument();
+		const graphButton = screen.getByLabelText("Open the Project One graph");
+		expect(graphButton).toBeInTheDocument();
 		expect(document.querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-label", "Spawn Project One orchestrator");
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 
-		await user.click(boardButton);
+		await user.click(graphButton);
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		expect(useViewPreferencesStore.getState().boardView).toBe("graph");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("exposes orchestrator reply state in local project row aria-label when project click opens orchestrator", () => {
@@ -1759,13 +1762,14 @@ describe("Sidebar", () => {
 		);
 	});
 
-	it("marks the inline board button aria-current when on the board and the project row when on the orchestrator", () => {
+	it("marks the inline graph button aria-current when on the graph and the project row when on the orchestrator", () => {
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orc", kind: "orchestrator", title: "Orchestrator" };
+		act(() => useViewPreferencesStore.getState().setBoardView("graph"));
 		mockParams.projectId = "proj-1";
 		mockParams.sessionId = undefined;
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
-		expect(screen.getByRole("button", { name: "Open Project One board" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).toHaveAttribute("aria-current", "page");
 		expect(screen.getByText("Project One").closest("button")).not.toHaveAttribute("aria-current");
 
 		cleanup();
@@ -1774,7 +1778,8 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("button", { name: "Open Project One board" })).not.toHaveAttribute("aria-current");
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).not.toHaveAttribute("aria-current");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("reveals orchestrator and kebab buttons on the project row when openOrchestratorOnProjectClick is off", () => {
@@ -1793,7 +1798,7 @@ describe("Sidebar", () => {
 		expect(disclosure.tagName).toBe("BUTTON");
 		// The overlay folder button duplicates the project row's tab stop.
 		expect(disclosure).toHaveProperty("tabIndex", -1);
-		expect(screen.getByLabelText("Open Project One board")).toHaveProperty("tabIndex", 0);
+		expect(screen.getByLabelText("Open the Project One graph")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Project actions for Project One")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Pin session")).toHaveProperty("tabIndex", 0);
 		expect(screen.queryByRole("button", { name: "Rename fix login" })).not.toBeInTheDocument();
@@ -2089,9 +2094,10 @@ describe("Sidebar", () => {
 			params: { projectId: "proj-1", sessionId: "shared-orc" },
 		});
 		expect(screen.queryByRole("button", { name: "Project actions for Project One" })).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "Open Project One board" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open the Project One graph" }));
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 		expect(spawnMock).not.toHaveBeenCalled();
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("never offers a guest to start an orchestrator in a shared project", () => {
@@ -2232,7 +2238,7 @@ describe("Sidebar", () => {
 	it("keeps the owner's project actions on a project of their own", () => {
 		renderSidebar({ workspaces: [{ ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] }], expandedProjectIds: ["proj-1"] });
 		expect(screen.getByRole("button", { name: "Project actions for Project One" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Open Project One board" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).toBeTruthy();
 	});
 
 	it("returns to the project board from an orchestrator session without collapsing", async () => {
@@ -2257,6 +2263,25 @@ describe("Sidebar", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 		expect(screen.getByLabelText("Open fix login")).toBeInTheDocument();
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("opens the board on the lanes or the Gantt from the buttons beside the graph glyph", async () => {
+		const user = userEvent.setup();
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orc", title: "Orchestrator", kind: "orchestrator" };
+		// On the project's board, so the button for the view showing is the current page.
+		mockParams.projectId = "proj-1";
+		mockParams.sessionId = undefined;
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
+
+		await user.click(screen.getByRole("button", { name: "Open the Project One Gantt" }));
+		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		expect(useViewPreferencesStore.getState().boardView).toBe("gantt");
+		expect(screen.getByRole("button", { name: "Open the Project One Gantt" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Open the Project One lanes" })).not.toHaveAttribute("aria-current");
+
+		await user.click(screen.getByRole("button", { name: "Open the Project One lanes" }));
+		expect(useViewPreferencesStore.getState().boardView).toBe("lanes");
+		expect(screen.getByRole("button", { name: "Open the Project One lanes" })).toHaveAttribute("aria-current", "page");
 	});
 
 	it("collapses an expanded project when its board is already active", async () => {
@@ -3194,6 +3219,7 @@ describe("Sidebar", () => {
 			["Fork session", "F"],
 			["Move to cloud…", null],
 			["Copy session link", null],
+			["Copy session ID", "I"],
 			["Archive session", "A"],
 		]);
 		expect(label(renameItem)).toBe("Rename");
@@ -3344,10 +3370,11 @@ describe("Sidebar", () => {
 		const actionCluster = screen.getByLabelText("Project actions for Project One").parentElement;
 
 		if (!projectRow) throw new Error("Project row button not found");
-		expect(projectRow).toHaveClass("pr-sidebar-project-actions");
+		expect(projectRow).toHaveAttribute("data-project-action-count", "4");
 		expect(actionCluster).toHaveAttribute("data-project-actions");
 		expect(actionCluster).toHaveClass("right-1", "gap-0.5");
-		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(2);
+		// Lanes, graph, Gantt and the menu.
+		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(4);
 		expect(screen.getByLabelText("Project actions for Project One")).not.toHaveClass("opacity-0");
 	});
 
@@ -3378,15 +3405,16 @@ describe("Sidebar", () => {
 		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions");
 		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-single");
 		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-pinned");
+		expect(noActionRow).not.toHaveAttribute("data-project-action-count");
 		expect(noActionItem.querySelector("[data-project-actions]")).toBeNull();
 
-		const oneActionItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
-		const oneActionRow = within(oneActionItem).getByText("Shared Project").closest('button, [role="button"]');
-		expect(oneActionRow).toHaveClass("pr-sidebar-project-actions-single");
-		expect(oneActionRow).not.toHaveClass("pr-sidebar-project-actions");
-		const actionCluster = oneActionItem.querySelector("[data-project-actions]") as HTMLElement;
+		// A guest has no menu, but keeps the lanes, graph and Gantt buttons.
+		const viewsItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
+		const viewsRow = within(viewsItem).getByText("Shared Project").closest('button, [role="button"]');
+		expect(viewsRow).toHaveAttribute("data-project-action-count", "3");
+		const actionCluster = viewsItem.querySelector("[data-project-actions]") as HTMLElement;
 		expect(actionCluster).not.toBeNull();
-		expect(within(actionCluster).getAllByRole("button")).toHaveLength(1);
+		expect(within(actionCluster).getAllByRole("button")).toHaveLength(3);
 	});
 
 	it("optically aligns the project folder and label with its action icons", () => {
@@ -3686,127 +3714,87 @@ describe("Sidebar", () => {
 		}
 	});
 
-	it("shows a quiet dot when idle, the spinner while working, and markers once the agent stops", () => {
+	// A row shows its session's board lane, as the board does: one glyph per
+	// lane, each its own shape. A working agent spins, whatever its PRs say.
+	it("shows each session's board lane glyph, spinning only while its agent works", () => {
+		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
+		const active = { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
 		renderSidebar({
-			workspaces: [
-				{
-					...workspace,
-					sessions: [
-						{
-							...session,
-							id: "proj-1-idle",
-							title: "idle task",
-							status: "idle",
-							activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" },
-						},
-						{
-							...session,
-							id: "proj-1-work",
-							title: "working task",
-							status: "working",
-							activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
-						},
-						{
-							...session,
-							id: "proj-1-ci",
-							title: "ci failed task",
-							status: "working",
-							scmStatus: "ci_failed",
-							kanbanColumn: "validating",
-							displayStatus: "Fixing CI failures",
-							activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
-							prs: [sidebarPR({ ci: "failing" })],
-						},
-						{
-							...session,
-							id: "proj-1-review",
-							title: "review task",
-							status: "idle",
-							scmStatus: "pr_open",
-							kanbanColumn: "needs_review",
-							activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" },
-							prs: [sidebarPR()],
-						},
-						{
-							...session,
-							id: "proj-1-ready",
-							title: "ready task",
-							status: "idle",
-							scmStatus: "mergeable",
-							activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" },
-							prs: [sidebarPR({ mergeability: "mergeable" })],
-						},
-						{
-							...session,
-							id: "proj-1-merged",
-							title: "merged task",
-							status: "idle",
-							scmStatus: "merged",
-							activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" },
-							prs: [sidebarPR({ state: "merged" })],
-						},
-					],
-				},
-			],
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-work", title: "working task", status: "working", kanbanColumn: "building", activity: active },
+					{ ...session, id: "proj-1-ci", title: "ci failed task", status: "working", kanbanColumn: "validating", displayStatus: "Fixing CI failures", activity: active, prs: [sidebarPR({ ci: "failing" })] },
+					{ ...session, id: "proj-1-validating", title: "validating task", status: "idle", kanbanColumn: "validating", displayStatus: "Merge conflicts", nextStep: "Follow-up due 11:16 (reminded 1 of 3)", activity: idle, prs: [sidebarPR()] },
+					{ ...session, id: "proj-1-attention", title: "attention task", status: "idle", kanbanColumn: "needs_attention", displayStatus: "CI failing", activity: idle, prs: [sidebarPR({ ci: "failing" })] },
+					{ ...session, id: "proj-1-ready", title: "ready task", status: "idle", kanbanColumn: "ready", displayStatus: "Needs approval", activity: idle, prs: [sidebarPR()] },
+					{ ...session, id: "proj-1-merged", title: "merged task", status: "idle", scmStatus: "merged", kanbanColumn: "finished", displayStatus: "Merged", activity: idle, prs: [sidebarPR({ state: "merged" })] },
+				],
+			}],
 		});
-		const sessionDot = (title: string) =>
-			screen.getByLabelText(`Open ${title}`).querySelector<HTMLElement>("[data-session-status]");
+		const glyph = (title: string) => screen.getByLabelText(`Open ${title}`).querySelector<HTMLElement>("[data-kanban-glyph]");
 
-		expect(sessionDot("idle task")).toHaveAttribute("data-session-idle", "idle");
-
-		const workingDot = sessionDot("working task");
-		expect(workingDot).toHaveAttribute("data-session-spinner");
-		expect(workingDot).toHaveClass("session-spinner", "text-status-working");
-		expect(workingDot).not.toHaveClass("animate-spin");
-
-		const fixingCiDot = sessionDot("ci failed task");
-		expect(fixingCiDot).toHaveAttribute("data-session-spinner");
-		expect(fixingCiDot).toHaveClass("session-spinner", "text-status-validating");
-		expect(sessionDot("review task")).toHaveAttribute("data-session-marker", "review");
-		expect(sessionDot("review task")).toHaveClass("icon-circle-alert", "text-status-in-review");
-		expect(sessionDot("ready task")).toHaveAttribute("data-session-marker", "ready");
-		expect(sessionDot("merged task")).toHaveAttribute("data-session-marker", "merged");
-		expect(sessionDot("merged task")).not.toHaveAttribute("data-session-spinner");
+		// Working keeps the sidebar's spoke spinner, rose while the agent fixes CI.
+		const spinner = (title: string) => glyph(title)?.querySelector<HTMLElement>("[data-session-spinner]");
+		expect(glyph("working task")).toHaveAttribute("data-kanban-glyph", "building");
+		expect(glyph("working task")).toHaveAccessibleName("Working");
+		expect(spinner("working task")).toHaveClass("session-spinner", "text-status-working");
+		expect(spinner("working task")).not.toHaveClass("animate-spin");
+		expect(glyph("ci failed task")).toHaveAttribute("data-kanban-glyph", "building");
+		expect(spinner("ci failed task")).toHaveClass("session-spinner", "text-status-validating");
+		expect(glyph("validating task")).toHaveAttribute("data-kanban-glyph", "validating");
+		expect(glyph("validating task")).toHaveAttribute("title", "Validating · Follow-up due 11:16 (reminded 1 of 3)");
+		expect(glyph("validating task")).toHaveAccessibleName("Validating · Follow-up due 11:16 (reminded 1 of 3)");
+		expect(glyph("attention task")).toHaveAttribute("data-kanban-glyph", "needs_attention");
+		expect(glyph("attention task")).toHaveClass("text-status-needs-you");
+		expect(glyph("ready task")).toHaveAttribute("data-kanban-glyph", "ready");
+		expect(glyph("ready task")).toHaveClass("text-status-ready");
+		expect(glyph("merged task")).toHaveAttribute("data-kanban-glyph", "finished");
+		expect(glyph("merged task")?.querySelector(".animate-spin")).toBeNull();
 	});
 
-	it("shows a red alert icon instead of a dot when a session needs input", () => {
+	// A research or local task reported done lands in Finished with no PR; it
+	// must not read as a merged PR.
+	it("draws the merge only for a finished session whose PR merged", () => {
+		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
 		renderSidebar({
-			workspaces: [
-				{
-					...workspace,
-					sessions: [
-						{
-							...session,
-							id: "proj-1-input",
-							title: "input task",
-							status: "needs_input",
-							activity: { state: "waiting_input", lastActivityAt: "2026-06-30T00:00:00Z" },
-						},
-						{
-							...session,
-							id: "proj-1-ci",
-							title: "ci task",
-							status: "ci_failed",
-							displayStatus: "CI failing",
-							activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" },
-						},
-					],
-				},
-			],
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-merged", title: "merged task", status: "idle", scmStatus: "merged", kanbanColumn: "finished", displayStatus: "Merged", activity: idle, prs: [sidebarPR({ state: "merged" })] },
+					{ ...session, id: "proj-1-done", title: "done task", status: "idle", kanbanColumn: "finished", displayStatus: "Done", activity: idle, prs: [] },
+				],
+			}],
 		});
-
-		const marker = (title: string) =>
-			screen.getByLabelText(`Open ${title}`).querySelector<SVGElement | HTMLElement>("[data-session-status]");
-
-		expect(marker("input task")).toHaveAttribute("data-session-marker", "input");
-		expect(marker("input task")).toHaveClass("icon-question-mark", "text-status-in-review");
-		expect(marker("input task")).not.toHaveClass("text-destructive");
-		expect(marker("input task")).not.toHaveClass("rounded-full");
-		expect(marker("ci task")).toHaveAttribute("data-session-marker", "attention");
-		expect(marker("ci task")).toHaveClass("icon-circle-alert", "text-destructive");
+		const glyph = (title: string) => screen.getByLabelText(`Open ${title}`).querySelector<HTMLElement>("[data-kanban-glyph]");
+		expect(glyph("merged task")).toHaveAttribute("data-kanban-glyph", "finished");
+		expect(glyph("merged task")?.querySelector("svg")).toHaveClass("icon-git-merge");
+		expect(glyph("done task")).toHaveAttribute("data-kanban-glyph", "finished");
+		expect(glyph("done task")?.querySelector("svg")).toHaveClass("icon-circle-check");
 	});
 
-	it("gives Scratchpad rows the same status icons and age as project rows", () => {
+	// A session waiting on its person sits in its lane like any other; the
+	// tooltip says it waits on them.
+	// A decision for the user outranks the lane: the row shows the question
+	// mark (and sorts first), with the next step in its label and tooltip.
+	it("shows a session waiting on the user the question mark, with the next step in the tooltip", () => {
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [{
+					...session, id: "proj-1-input", title: "input task", status: "needs_input", kanbanColumn: "needs_attention", displayStatus: "Needs input",
+					nextStep: "Waiting on your answer to the agent", activity: { state: "waiting_input", lastActivityAt: "2026-06-30T00:00:00Z" },
+				}],
+			}],
+		});
+		const row = screen.getByLabelText("Open input task");
+		expect(row.querySelector("[data-kanban-glyph]")).toBeNull();
+		expect(row.querySelector('[data-session-marker="input"]')).not.toBeNull();
+		const mark = within(row.closest("li")!).getByRole("img", { name: "Needs input · Waiting on your answer to the agent" });
+		expect(mark).toHaveAttribute("title", "Needs input · Waiting on your answer to the agent");
+	});
+
+	it("gives Scratchpad rows the same lane glyphs and age as project rows", () => {
 		const adhoc = { ...session, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad", lastUserMessageAt: "2026-06-29T23:55:00Z" };
 		renderSidebar({
 			workspaces: [{
@@ -3815,23 +3803,21 @@ describe("Sidebar", () => {
 				kind: STANDALONE_PROJECT_KIND,
 				path: "",
 				sessions: [
-					{ ...adhoc, id: "adhoc-idle", title: "idle chat", activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } },
-					{ ...adhoc, id: "adhoc-working", title: "working chat", activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" } },
-					{ ...adhoc, id: "adhoc-input", title: "input chat", status: "needs_input", activity: { state: "waiting_input", lastActivityAt: "2026-06-30T00:00:00Z" } },
+					{ ...adhoc, id: "adhoc-idle", title: "idle chat", kanbanColumn: "needs_attention", activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } },
+					{ ...adhoc, id: "adhoc-working", title: "working chat", kanbanColumn: "building", activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" } },
 				],
 			}],
 		});
 		const row = (title: string) => screen.getByLabelText(`Open ${title}`);
-		const dot = (title: string) => row(title).querySelector<HTMLElement>("[data-session-status]");
+		const glyph = (title: string) => row(title).querySelector<HTMLElement>("[data-kanban-glyph]");
 
-		expect(dot("idle chat")).toHaveAttribute("data-session-idle", "idle");
-		expect(dot("working chat")).toHaveAttribute("data-session-spinner");
-		expect(dot("input chat")).toHaveAttribute("data-session-marker", "input");
+		expect(glyph("idle chat")).toHaveAttribute("data-kanban-glyph", "needs_attention");
+		expect(glyph("working chat")).toHaveAttribute("data-kanban-glyph", "building");
 		expect(row("idle chat").closest("[data-session-row]")?.querySelector("[data-session-message-age]")).toBeInTheDocument();
 		expect(document.querySelector("[data-scratchpad-section] img")).toBeNull();
 	});
 
-	it("keeps AO's pending review quiet on the session and its project folder", async () => {
+	it("shows AO's pending review as Validating on the session, and keeps its project folder quiet", async () => {
 		useUiStore.setState({ projectAvatars: false });
 		const user = userEvent.setup();
 		renderSidebar({
@@ -3840,7 +3826,7 @@ describe("Sidebar", () => {
 				sessions: [{ ...session, status: "commented", scmStatus: "commented", kanbanColumn: "validating", displayStatus: "Review scheduled" }],
 			}],
 		});
-		expect(screen.getByLabelText("Open fix login").querySelector("[data-session-marker]")).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Open fix login").querySelector("[data-kanban-glyph]")).toHaveAttribute("data-kanban-glyph", "validating");
 		expect(document.querySelector("[data-project-folder-icon] .icon-folder-open")).toBeInTheDocument();
 		await user.click(screen.getByLabelText("Toggle Project One sessions"));
 		expect(screen.queryByLabelText("Open fix login")).not.toBeInTheDocument();
@@ -3858,25 +3844,30 @@ describe("Sidebar", () => {
 		expect(document.querySelector("[data-project-folder-icon] .icon-folder")).not.toBeInTheDocument();
 	});
 
-	it("fills the dot for a session the user has not opened since it changed, and leaves a hollow ring once read", () => {
+	// The glyph keeps every lane's colour at full strength, so its contrast
+	// holds in both themes; whether the user has opened the session since it
+	// changed shows in the title's brightness.
+	it("brightens the title of a session the user has not opened since it changed, and leaves the glyph at full strength", () => {
 		useSessionReadStore.setState({ baseline: 0, readAt: { [sessionReadKey({ id: "proj-1-read" })]: Date.parse("2026-07-01T00:00:00Z") } });
 		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
 		renderSidebar({
 			workspaces: [{
 				...workspace,
 				sessions: [
-					{ ...session, id: "proj-1-unread", title: "unread task", status: "idle", activity: idle },
-					{ ...session, id: "proj-1-read", title: "read task", status: "idle", activity: idle },
+					{ ...session, id: "proj-1-unread", title: "unread task", status: "idle", kanbanColumn: "needs_attention", activity: idle },
+					{ ...session, id: "proj-1-read", title: "read task", status: "idle", kanbanColumn: "needs_attention", activity: idle },
 				],
 			}],
 		});
-		const dot = (title: string) => screen.getByLabelText(`Open ${title}`).querySelector("[data-session-idle] > span");
+		const row = (title: string) => screen.getByLabelText(`Open ${title}`);
+		const glyph = (title: string) => row(title).querySelector("[data-kanban-glyph]");
+		const name = (title: string) => row(title).querySelector("[data-session-name]");
 
-		expect(dot("unread task")).toHaveAttribute("data-session-unread");
-		expect(dot("unread task")).toHaveClass("bg-muted-foreground/60");
-		expect(dot("read task")).not.toHaveAttribute("data-session-unread");
-		expect(dot("read task")).toHaveClass("border");
-		expect(dot("read task")).not.toHaveClass("bg-muted-foreground/60");
+		expect(glyph("unread task")).toHaveAttribute("data-session-unread");
+		expect(glyph("read task")).not.toHaveAttribute("data-session-unread");
+		expect(glyph("read task")).not.toHaveClass("opacity-60");
+		expect(name("unread task")).toHaveClass("text-foreground");
+		expect(name("read task")).toHaveClass("text-muted-foreground");
 	});
 
 	it("badges a collapsed project's icon like the orchestrator button: a question, then working, then an unread finished turn", () => {
@@ -4259,67 +4250,37 @@ describe("Sidebar", () => {
 		expect(titles).toEqual(["Open older input task", "Open newest calm task", "Open middle calm task"]);
 	});
 
-	it("shows a spinner when an idle-section session has working activity", () => {
+	it("spins Working's glyph for a session whose agent works, whatever its lane says yet", () => {
 		renderSidebar({
-			workspaces: [
-				{
-					...workspace,
-					sessions: [
-						{
-							...session,
-							id: "proj-1-idle-working",
-							title: "idle task receiving work",
-							status: "idle",
-							activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
-						},
-					],
-				},
-			],
+			workspaces: [{
+				...workspace,
+				sessions: [{
+					...session, id: "proj-1-idle-working", title: "idle task receiving work", status: "idle", kanbanColumn: "needs_attention",
+					activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
+				}],
+			}],
 		});
-
-		const dot = screen
-			.getByLabelText("Open idle task receiving work")
-			.querySelector<HTMLElement>("[data-session-status]");
-		expect(dot).toHaveAttribute("data-session-spinner");
-		expect(dot).toHaveClass("session-spinner");
+		const glyph = screen.getByLabelText("Open idle task receiving work").querySelector<HTMLElement>("[data-kanban-glyph]");
+		expect(glyph).toHaveAttribute("data-kanban-glyph", "building");
+		expect(glyph?.querySelector("[data-session-spinner]")).toHaveClass("session-spinner");
 	});
 
-	it("keeps idle sessions quiet and shows a review marker without motion", async () => {
+	it("never spins an idle row, whatever its lane", () => {
+		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
 		renderSidebar({
-			workspaces: [
-				{
-					...workspace,
-					sessions: [
-						{
-							...session,
-							id: "proj-1-idle-activity",
-							title: "idle activity task",
-							status: "idle",
-							activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" },
-						},
-						{
-							...session,
-							id: "proj-1-idle-draft",
-							title: "idle draft task",
-							status: "draft",
-							scmStatus: "draft",
-							kanbanColumn: "needs_review",
-							activity: { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" },
-							prs: [sidebarPR({ state: "draft" })],
-						},
-					],
-				},
-			],
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-idle-activity", title: "idle activity task", status: "idle", kanbanColumn: "needs_attention", activity: idle },
+					{ ...session, id: "proj-1-idle-draft", title: "idle draft task", status: "draft", scmStatus: "draft", kanbanColumn: "needs_attention", displayStatus: "Draft", activity: idle, prs: [sidebarPR({ state: "draft" })] },
+				],
+			}],
 		});
-
-
-		const idleActivityDot = screen.getByLabelText("Open idle activity task").querySelector("[data-session-idle]");
-		const idleDraft = screen.getByLabelText("Open idle draft task");
-
-		expect(idleActivityDot).toHaveAttribute("data-session-idle", "idle");
-		// A draft is still the author's, so it gets the quiet dot, not a review marker.
-		expect(idleDraft.querySelector("[data-session-marker]")).not.toBeInTheDocument();
-		expect(idleDraft.querySelector("[data-session-idle]")).toBeInTheDocument();
+		for (const title of ["idle activity task", "idle draft task"]) {
+			const glyph = screen.getByLabelText(`Open ${title}`).querySelector("[data-kanban-glyph]");
+			expect(glyph).toHaveAttribute("data-kanban-glyph", "needs_attention");
+			expect(glyph?.querySelector(".animate-spin")).toBeNull();
+		}
 	});
 
 	it("shows sessions on load and hides them once collapsed", async () => {
@@ -5174,6 +5135,21 @@ describe("resolveNextNavigationAfterSessionKill", () => {
 		expect(route).toEqual({ target: "project" });
 	});
 
+	it("skips the sessions it started when they are archived with it, through archived ones too", () => {
+		const tree: WorkspaceSummary = {
+			...workspace,
+			sessions: [
+				{ ...session, id: "p", title: "Lead" },
+				{ ...session, id: "t", title: "Done", parentSessionId: "p", isTerminated: true },
+				{ ...session, id: "g", title: "Late", parentSessionId: "t" },
+				{ ...session, id: "c", title: "Child", parentSessionId: "p" },
+				{ ...session, id: "x", title: "Other" },
+			],
+		};
+		expect(resolveNextNavigationAfterSessionKill(tree, "p", tree.sessions)).toEqual({ target: "session", sessionId: "g" });
+		expect(resolveNextNavigationAfterSessionKill(tree, "p", tree.sessions, true)).toEqual({ target: "session", sessionId: "x" });
+	});
+
 	it("falls back to project board if workspace is undefined", () => {
 		const route = resolveNextNavigationAfterSessionKill(undefined, "s-1");
 		expect(route).toEqual({ target: "project" });
@@ -5723,6 +5699,8 @@ describe("Sidebar pins in their home group", () => {
 		}
 	});
 
+	// The question (Needs input) leads the older alerts: a decision for the
+	// user comes first, below new arrivals.
 	it("places new workers above old alerts without moving the current selection or promoting stream updates", () => {
 		const pin = worker("pin", "pin", 1, 1);
 		const question = { ...worker("ask", "question", 2), status: "needs_input" as const };
@@ -5735,15 +5713,15 @@ describe("Sidebar pins in their home group", () => {
 		const spawned = { ...worker("auto", "spawned", 6), createdAt: "2026-06-30T00:05:00Z" };
 		const empty = { ...session, id: "blank", title: "empty", createdAt: "2026-06-30T00:07:00Z" };
 		view.rerender([alpha(running, spawned)]);
-		expect(titlesIn("session-list-alpha")).toEqual(["pin", "spawned", "alert", "question", "busy"]);
+		expect(titlesIn("session-list-alpha")).toEqual(["pin", "spawned", "question", "alert", "busy"]);
 		view.rerender([alpha(empty, spawned, { ...running, updatedAt: "2026-06-30T00:09:00Z" })]);
-		expect(titlesIn("session-list-alpha")).toEqual(["pin", "empty", "spawned", "alert", "question", "busy"]);
-		expect(useSidebarOrderStore.getState().sessionOrders.alpha).toEqual(["pin", "blank", "auto", "alert", "ask", "busy"]);
+		expect(titlesIn("session-list-alpha")).toEqual(["pin", "empty", "spawned", "question", "alert", "busy"]);
+		expect(useSidebarOrderStore.getState().sessionOrders.alpha).toEqual(["pin", "blank", "auto", "ask", "alert", "busy"]);
 		expect(open).toHaveFocus();
 		expect(navigateMock).not.toHaveBeenCalled();
 
 		view.rerender([alpha(empty, spawned, worker("busy", "busy", 10))]);
-		expect(titlesIn("session-list-alpha")).toEqual(["pin", "alert", "question", "busy", "empty", "spawned"]);
+		expect(titlesIn("session-list-alpha")).toEqual(["pin", "question", "alert", "busy", "empty", "spawned"]);
 	});
 
 	it("keeps normal attention and recency when Cloud history loads after local sessions", () => {
@@ -5937,4 +5915,172 @@ describe("Sidebar pins in their home group", () => {
 		expect(screen.queryByTestId(`session-list-${STANDALONE_WORKSPACE_ID}`)).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
 	});
+
+	it("lists a project's sessions as a tree, each under the session it waits on, from the Projects header", async () => {
+		const user = userEvent.setup();
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-1", title: "parent task", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "child task", blockedBy: [{ number: 0, url: "", session: "proj-1-1" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+				],
+			}],
+		});
+		const rowNames = () => within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		expect(rowNames()).toEqual(["Open child task", "Open parent task"]);
+
+		await user.click(screen.getByRole("button", { name: "View as tree" }));
+		expect(rowNames()).toEqual(["Open parent task", "Open child task"]);
+		const childRow = screen.getByRole("button", { name: "Open child task" }).closest("li")!;
+		expect(childRow).toHaveAttribute("data-session-depth");
+		expect(childRow.style.getPropertyValue("--session-depth")).toBe("1");
+		expect(useViewPreferencesStore.getState().sessionTree).toBe(true);
+
+		await user.click(screen.getByRole("button", { name: "View as list" }));
+		expect(rowNames()).toEqual(["Open child task", "Open parent task"]);
+		expect(useViewPreferencesStore.getState().sessionTree).toBe(false);
+	});
+
+	// Indentation alone did not say which way a block runs, so a blocker and
+	// everything waiting on it share a frame headed "Blocking N sessions", a
+	// blocker deeper in the chain says how many it holds too, and each blocked
+	// row's mark says what it waits on. Sessions nothing waits on stay outside.
+	it("frames a blocker with the sessions waiting on it and says how many it holds", () => {
+		act(() => useViewPreferencesStore.getState().setSessionTree(true));
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-a", title: "blocker", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-b", title: "waits on blocker", blockedBy: [{ number: 0, url: "", session: "proj-1-a" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+					{ ...session, id: "proj-1-c", title: "waits on the waiter", blockedBy: [{ number: 12, url: "https://github.com/o/r/pull/12", session: "proj-1-b" }], createdAt: "2026-06-03T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
+					{ ...session, id: "proj-1-d", title: "on its own", createdAt: "2026-06-04T00:00:00Z", updatedAt: "2026-06-04T00:00:00Z" },
+				],
+			}],
+		});
+		const frame = screen.getByTestId("sidebar-blocker-group");
+		expect(within(frame).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label")))
+			.toEqual(["Open blocker", "Open waits on blocker", "Open waits on the waiter"]);
+		expect(within(frame).getAllByTestId("sidebar-blocker-heading").map((heading) => heading.textContent))
+			.toEqual(["Blocking 2 sessions", "Blocking 1 session"]);
+		expect(screen.getByRole("button", { name: "Open on its own" }).closest("[data-testid='sidebar-blocker-group']")).toBeNull();
+
+		const waiter = screen.getByRole("button", { name: "Open waits on blocker" });
+		expect(waiter).toHaveAttribute("aria-description", "Blocked by blocker");
+		expect(within(waiter.closest("li")!).getByTestId("sidebar-blocked-by")).toHaveAttribute("title", "Blocked by blocker");
+		expect(screen.getByRole("button", { name: "Open waits on the waiter" })).toHaveAttribute("aria-description", "Blocked by #12");
+		expect(screen.getByRole("button", { name: "Open blocker" })).not.toHaveAttribute("aria-description");
+	});
+
+	// A person's review is next on a Ready to merge session, so the tree lifts
+	// it: first among its siblings, and its whole tree above trees without one.
+	// Pins still lead, and keyboard navigation and the numbered shortcuts walk
+	// the order the group publishes, which is this one.
+	it("lifts Ready to merge sessions and their trees to the top, under the pins, in the order navigation walks", () => {
+		act(() => useViewPreferencesStore.getState().setSessionTree(true));
+		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-a", title: "plain lead", kanbanColumn: "needs_attention", activity: idle, updatedAt: "2026-06-05T00:00:00Z" },
+					{ ...session, id: "proj-1-a1", title: "plain child", blockedBy: [{ number: 0, url: "", session: "proj-1-a" }], kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-04T00:00:00Z" },
+					{ ...session, id: "proj-1-b", title: "lead with a ready child", kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-03T00:00:00Z" },
+					{ ...session, id: "proj-1-b1", title: "busy child", blockedBy: [{ number: 0, url: "", session: "proj-1-b" }], kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-02T00:00:00Z" },
+					{ ...session, id: "proj-1-b2", title: "ready child", blockedBy: [{ number: 0, url: "", session: "proj-1-b" }], kanbanColumn: "ready", activity: idle, updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-p", title: "pinned task", isPinned: true, pinnedAt: "2026-06-06T00:00:00Z", kanbanColumn: "needs_attention", activity: idle, updatedAt: "2026-05-01T00:00:00Z" },
+				],
+			}],
+		});
+		const rows = within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label")!.slice("Open ".length));
+		const at = (title: string) => rows.indexOf(title);
+		expect(at("pinned task")).toBe(0);
+		expect(at("lead with a ready child")).toBe(1);
+		expect(at("ready child")).toBe(2);
+		expect(at("busy child")).toBe(3);
+		expect(at("plain lead")).toBeGreaterThan(at("busy child"));
+		const titles = new Map([["proj-1-a", "plain lead"], ["proj-1-a1", "plain child"], ["proj-1-b", "lead with a ready child"], ["proj-1-b1", "busy child"], ["proj-1-b2", "ready child"], ["proj-1-p", "pinned task"]]);
+		const published = Object.values(useSidebarOrderStore.getState().sessionOrders).find((order) => order.includes("proj-1-p"));
+		expect(published?.map((id) => titles.get(id))).toEqual(rows);
+		act(() => useViewPreferencesStore.getState().setSessionTree(false));
+	});
+
+	it("lists Ready to merge sessions first in the default list order, under the pins", () => {
+		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-new", title: "newer task", kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-05T00:00:00Z" },
+					{ ...session, id: "proj-1-ready", title: "ready task", kanbanColumn: "ready", activity: idle, updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-p", title: "pinned task", isPinned: true, pinnedAt: "2026-06-06T00:00:00Z", kanbanColumn: "needs_attention", activity: idle, updatedAt: "2026-05-01T00:00:00Z" },
+				],
+			}],
+		});
+		const rows = within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		expect(rows).toEqual(["Open pinned task", "Open ready task", "Open newer task"]);
+	});
+
+	// A session waiting on the user's decision shows the question mark and
+	// leads its group, under the pins and ahead of Ready to merge; keyboard
+	// navigation and the numbered shortcuts walk the order the group publishes.
+	it("lists sessions that ask for a decision first, with the question mark, ahead of Ready to merge", () => {
+		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-new", title: "newer task", kanbanColumn: "validating", activity: idle, updatedAt: "2026-06-05T00:00:00Z" },
+					{ ...session, id: "proj-1-ready", title: "ready task", kanbanColumn: "ready", activity: idle, updatedAt: "2026-06-04T00:00:00Z" },
+					{ ...session, id: "proj-1-ask", title: "asking task", status: "needs_input", displayStatus: "Needs input", nextStep: "Waiting on your answer: A or B?", kanbanColumn: "needs_attention", activity: { state: "waiting_input", lastActivityAt: "2026-06-30T00:00:00Z" }, updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-p", title: "pinned task", isPinned: true, pinnedAt: "2026-06-06T00:00:00Z", kanbanColumn: "needs_attention", activity: idle, updatedAt: "2026-05-01T00:00:00Z" },
+				],
+			}],
+		});
+		const rows = within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		expect(rows).toEqual(["Open pinned task", "Open asking task", "Open ready task", "Open newer task"]);
+		const askingRow = screen.getByRole("button", { name: "Open asking task" }).closest("li")!;
+		expect(askingRow.querySelector('[data-session-marker="input"]')).not.toBeNull();
+		expect(within(askingRow).getByRole("img", { name: "Needs input · Waiting on your answer: A or B?" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open ready task" }).closest("li")!.querySelector('[data-session-marker="input"]')).toBeNull();
+		const titles = new Map([["proj-1-new", "newer task"], ["proj-1-ready", "ready task"], ["proj-1-ask", "asking task"], ["proj-1-p", "pinned task"]]);
+		const published = Object.values(useSidebarOrderStore.getState().sessionOrders).find((order) => order.includes("proj-1-ask"));
+		expect(published?.map((id) => `Open ${titles.get(id)}`)).toEqual(rows);
+	});
+
+	it("shows a tree under the project row, which stands for its live orchestrator, with archived blockers dimmed", async () => {
+		act(() => useViewPreferencesStore.getState().setSessionTree(true));
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-orch", kind: "orchestrator", title: "live orchestrator", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-old", kind: "orchestrator", title: "old orchestrator", status: "terminated", isTerminated: true, createdAt: "2026-05-01T00:00:00Z", updatedAt: "2026-05-01T00:00:00Z" },
+					{ ...session, id: "proj-1-lead", title: "archived lead", status: "terminated", isTerminated: true, blockedBy: [{ number: 0, url: "", session: "proj-1-orch" }], createdAt: "2026-06-01T01:00:00Z", updatedAt: "2026-06-01T01:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "orchestrator task", blockedBy: [{ number: 0, url: "", session: "proj-1-orch" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-04T00:00:00Z" },
+					{ ...session, id: "proj-1-3", title: "older generation task", blockedBy: [{ number: 0, url: "", session: "proj-1-old" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
+					{ ...session, id: "proj-1-4", title: "lead's task", blockedBy: [{ number: 0, url: "", session: "proj-1-lead" }], createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+				],
+			}],
+		});
+		const list = screen.getByTestId("session-list-proj-1");
+		const rowNames = within(list).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		// No row for the live orchestrator: sessions that wait on nothing sit
+		// directly under the project. An archived session another waits on is a
+		// parent row, an archived orchestrator included.
+		expect(rowNames).toEqual(["Open orchestrator task", "Open old orchestrator", "Open older generation task", "Open archived lead", "Open lead's task"]);
+		expect(screen.getByRole("button", { name: "Open orchestrator task" }).closest("li")).not.toHaveAttribute("data-session-depth");
+		expect(screen.getByRole("button", { name: "Open older generation task" }).closest("li")).toHaveAttribute("data-session-depth");
+		expect(screen.getByRole("button", { name: "Open lead's task" }).closest("li")).toHaveAttribute("data-session-depth");
+		// The archived blocker is shown for the live session waiting on it, with nothing to pin or archive.
+		const leadRow = screen.getByRole("button", { name: "Open archived lead" }).closest("li")!;
+		expect(within(leadRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
+		// The daemon does not rename an orchestrator, so its archived row offers no rename.
+		fireEvent.contextMenu(screen.getByRole("button", { name: "Open old orchestrator" }));
+		expect(await screen.findByRole("menuitem", { name: /^Rename/ })).toHaveAttribute("aria-disabled", "true");
+		fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+		act(() => useViewPreferencesStore.getState().setSessionTree(false));
+	});
 });
+
