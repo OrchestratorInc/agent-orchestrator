@@ -301,7 +301,7 @@ export function ChatSelectionActions({
 							event.preventDefault();
 							event.stopPropagation();
 							onInvalid();
-						} else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+						} else if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
 							event.preventDefault();
 							void activate(false);
 						}
