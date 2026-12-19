@@ -543,7 +543,7 @@ func TestSendTurnForwardsImageContent(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SendTurn: %v", err)
 	}
-	sent := srv.waitForMethod(t, "turn/start")
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
 	var params struct {
 		Input []struct {
 			Type string `json:"type"`

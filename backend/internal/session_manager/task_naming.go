@@ -112,11 +112,11 @@ func (m *Manager) taskNamingAttachments(ctx context.Context, id domain.SessionID
 		if len(data) == 0 {
 			continue
 		}
+		total += len(data)
 		mimeType := taskNamingImageMIME(data)
 		if mimeType == "" {
 			continue
 		}
-		total += len(data)
 		content = append(content, ports.ChatContent{
 			Type:     "image",
 			Data:     base64.StdEncoding.EncodeToString(data),
