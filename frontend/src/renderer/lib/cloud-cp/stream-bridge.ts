@@ -10,7 +10,7 @@ import type { CloudCpProxyRequestInit, CloudCpStreamEvent } from "../../../main/
 import { aoBridge } from "../bridge";
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser, type CloudCpSseFrame } from "./sse";
-import type { CloudCpClientEvent, CloudCpNotificationEvent, CloudCpSessionLive } from "./types";
+import type { CloudCpClientEvent, CloudCpNotificationEvent, CloudCpOrgSessionsEvent, CloudCpSessionLive } from "./types";
 
 /** The slice of the preload cloudCp bridge this adapter needs. */
 export interface CloudCpStreamBridge {
@@ -293,6 +293,67 @@ export async function subscribeSessionLiveBridged(options: SubscribeSessionLiveB
 			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame); finish(); return; }
 			fail(new CloudCpError(event.message, { status: 0 })); finish();
 		});
+		if (signal !== undefined) signal.addEventListener("abort", abort, { once: true });
+	});
+}
+
+export interface SubscribeOrgSessionEventsBridgedOptions {
+	baseUrl: string;
+	orgId: string;
+	/** Invoked with each `sessions` event's data, in stream order. */
+	onEvent: (event: CloudCpOrgSessionsEvent) => void;
+	/** Invoked once the control plane accepted the stream, before any event. */
+	onOpen?: () => void;
+	/** Setup or mid-stream failure; a control plane without the route reports 404 or 501 here. */
+	onError?: (error: CloudCpError) => void;
+	signal?: AbortSignal;
+	bridge?: CloudCpStreamBridge;
+}
+
+/**
+ * Follows when the organization's session list changes. Each `sessions` event
+ * carries an opaque version; any other event is ignored. Resolves when the
+ * stream ends; failures go to onError.
+ */
+export async function subscribeOrgSessionEventsBridged(options: SubscribeOrgSessionEventsBridgedOptions): Promise<void> {
+	const { baseUrl, orgId, onEvent, onOpen, onError, signal } = options;
+	const bridge = options.bridge ?? aoBridge.cloudCp;
+	if (isAborted(signal)) return;
+	const fail = (error: CloudCpError): void => { if (!isAborted(signal)) onError?.(error); };
+	const path = `/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/session-events`;
+	let streamId: string;
+	try {
+		({ streamId } = await bridge.openStream({ baseUrl: baseUrl.replace(/\/+$/, ""), path, method: "GET", headers: { Accept: "text/event-stream" } }));
+	} catch (error) { fail(errorFromOpenFailure(error)); return; }
+	if (isAborted(signal)) { bridge.closeStream(streamId); return; }
+	const parser = createSseFrameParser();
+	await new Promise<void>((resolve) => {
+		let settled = false;
+		let unsubscribe: () => void = () => undefined;
+		const finish = () => { if (settled) return; settled = true; unsubscribe(); signal?.removeEventListener("abort", abort); resolve(); };
+		const abort = () => { bridge.closeStream(streamId); finish(); };
+		function deliver(frame: CloudCpSseFrame): void {
+			if (settled || frame.event !== "sessions") return;
+			let event: CloudCpOrgSessionsEvent;
+			try {
+				event = JSON.parse(frame.data) as CloudCpOrgSessionsEvent;
+			} catch {
+				fail(new CloudCpError("The session list stream sent a frame with malformed JSON.", { status: 200 }));
+				return;
+			}
+			if (typeof event?.version !== "string") {
+				fail(new CloudCpError("The session list stream sent an event without a version.", { status: 200 }));
+				return;
+			}
+			onEvent(event);
+		}
+		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
+			if (settled) return;
+			if (event.type === "chunk") { for (const frame of parser.push(event.data)) deliver(frame); return; }
+			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame); finish(); return; }
+			fail(new CloudCpError(event.message, { status: 0 })); finish();
+		});
+		onOpen?.();
 		if (signal !== undefined) signal.addEventListener("abort", abort, { once: true });
 	});
 }

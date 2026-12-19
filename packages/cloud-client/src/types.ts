@@ -150,6 +150,7 @@ export type SessionAgentUsageLimit = Schemas["SessionAgentUsageLimit"];
 export type SessionAgentUsageLimitResponse =
   Schemas["SessionAgentUsageLimitResponse"];
 export type SessionPage = Schemas["SessionPage"];
+export type OrgSessionsEvent = Schemas["OrgSessionsEvent"];
 export type SessionInterfaceMode = Schemas["SessionInterfaceMode"];
 export type SessionInterfaceTransitionPolicy =
   Schemas["SessionInterfaceTransitionPolicy"];

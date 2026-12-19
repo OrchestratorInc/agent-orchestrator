@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
-import { subscribeMyNotificationEventsBridged, subscribeNotificationEventsBridged, type CloudCpStreamBridge } from "./stream-bridge";
-import type { CloudCpNotificationEvent } from "./types";
+import { subscribeMyNotificationEventsBridged, subscribeNotificationEventsBridged, subscribeOrgSessionEventsBridged, type CloudCpStreamBridge } from "./stream-bridge";
+import type { CloudCpNotificationEvent, CloudCpOrgSessionsEvent } from "./types";
 
 function fakeBridge() {
 	let listener: ((event: CloudCpStreamEvent) => void) | undefined;
@@ -80,5 +80,31 @@ describe("the caller's notification stream", () => {
 		expect(bridge.openStream).toHaveBeenCalledWith(expect.objectContaining({ path: "/api/cloud/v1/orgs/org%201/notification-events" }));
 		bridge.emit({ type: "end" });
 		await done;
+	});
+});
+
+describe("the organization's session list stream", () => {
+	it("delivers each sessions event's version and ignores other events", async () => {
+		const bridge = fakeBridge();
+		const received: CloudCpOrgSessionsEvent[] = [];
+		const onOpen = vi.fn();
+		const done = subscribeOrgSessionEventsBridged({ baseUrl: "https://cp.test/", orgId: "org 1", bridge, onOpen, onEvent: (next) => received.push(next) });
+		await vi.waitFor(() => expect(onOpen).toHaveBeenCalled());
+		expect(bridge.openStream).toHaveBeenCalledWith({ baseUrl: "https://cp.test", path: "/api/cloud/v1/orgs/org%201/session-events", method: "GET", headers: { Accept: "text/event-stream" } });
+		bridge.emit({ type: "chunk", data: 'retry: 5000\n\n: keepalive\n\nid: v1\nevent: sessions\ndata: {"version":"v1"}\n\nevent: other\ndata: {"version":"x"}\n\n' });
+		bridge.emit({ type: "chunk", data: 'id: v2\nevent: sessions\ndata: {"version":"v2","sessionIds":["s-1"]}\n\n' });
+		bridge.emit({ type: "end" });
+		await done;
+		expect(received).toEqual([{ version: "v1" }, { version: "v2", sessionIds: ["s-1"] }]);
+	});
+
+	it("reports a control plane without the route through onError", async () => {
+		const bridge = fakeBridge();
+		bridge.openStream = vi.fn(async () => { throw new Error("CLOUD_CP_STREAM_ERROR 404 not found"); });
+		const onError = vi.fn();
+		const onOpen = vi.fn();
+		await subscribeOrgSessionEventsBridged({ baseUrl: "https://cp.test", orgId: "o", bridge, onOpen, onError, onEvent: vi.fn() });
+		expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 404 }));
+		expect(onOpen).not.toHaveBeenCalled();
 	});
 });

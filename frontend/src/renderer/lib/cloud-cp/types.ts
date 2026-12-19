@@ -602,7 +602,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
 import type { AddAgentAccountInput, BillingNudgeSignals, RenameAgentAccountInput, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
-import type { SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
+import type { OrgSessionsEvent, SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
 import type { CreateCustomModelConnectionInput, CustomModelCheck, CustomModelCheckResult, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput, VerifyCustomModelInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
@@ -1575,6 +1575,18 @@ export interface CloudCpSessionListResponse {
 	items: CloudCpSession[];
 	page: CloudCpPageInfo;
 }
+
+/**
+ * listSessionsIfChanged: the page with the ETag to send next time, or
+ * notModified when the If-None-Match ETag still matches (HTTP 304).
+ * pollIntervalSeconds is the control plane's X-AO-Poll-Interval, unclamped.
+ */
+export type CloudCpSessionListConditionalResult =
+	| { notModified: true; etag: string; pollIntervalSeconds?: number }
+	| { notModified: false; etag: string | null; pollIntervalSeconds?: number; page: CloudCpSessionListResponse };
+
+/** The data of a GET /orgs/{orgId}/session-events `sessions` event. */
+export type CloudCpOrgSessionsEvent = OrgSessionsEvent;
 
 // ---------------------------------------------------------------------------
 // Docker workspace review (`workspace_handlers.go`)

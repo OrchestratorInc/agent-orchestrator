@@ -5,6 +5,7 @@ import { cloudMeQueryKey } from "../cloud-offering";
 import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
 import { takeUpgradeSource } from "../cloud-telemetry";
 import { queryClient } from "../query-client";
+import { createCloudCpClient } from "./client";
 import { cloudCpFetch, handlePlanRefusal, openUpgradeAfterPlanRefusal } from "./renderer-client";
 
 function seedBillingMode(billingMode: "self_serve" | "contract" | "off") {
@@ -119,6 +120,20 @@ describe("cloudCpFetch", () => {
 			const pending = cloudCpFetch("https://cp.test/api/cloud/v1/me/hosts", { method: "DELETE", signal: AbortSignal.abort(new Error("gone")) });
 			await expect(pending).rejects.toThrow("gone");
 			expect(request).not.toHaveBeenCalled();
+		} finally {
+			w.ao = before;
+		}
+	});
+
+	it("carries a 304's ETag and poll hint to the client, which reports the list unchanged", async () => {
+		const w = window as unknown as { ao?: { cloudCp?: { request: (init: { headers?: Record<string, string> }) => Promise<unknown> } } };
+		const before = w.ao;
+		const request = vi.fn(async () => ({ status: 304, headers: { etag: 'W/"v7"', "x-ao-poll-interval": "90" }, body: "" }));
+		w.ao = { ...before, cloudCp: { request } };
+		try {
+			const client = createCloudCpClient({ baseUrl: "https://cp.test", getToken: async () => "token", fetchImpl: cloudCpFetch });
+			await expect(client.listSessionsIfChanged("o", { limit: 100 }, { etag: 'W/"v7"' })).resolves.toEqual({ notModified: true, etag: 'W/"v7"', pollIntervalSeconds: 90 });
+			expect(request).toHaveBeenCalledWith(expect.objectContaining({ path: "/api/cloud/v1/orgs/o/sessions?limit=100", headers: expect.objectContaining({ "if-none-match": 'W/"v7"' }) }));
 		} finally {
 			w.ao = before;
 		}
