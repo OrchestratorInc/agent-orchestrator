@@ -1289,7 +1289,7 @@ above.
 
 - `surface` is one of `sidebar`, `topbar` (the top bar and its tabs), `chat`
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
-  `inspector_summary`, `inspector_reviews`, `inspector_browser`,
+  `inspector_summary`, `inspector_reviews`, `inspector_browser`, `inspector_desktop`,
   `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_side_chat`,
   `inspector_subagents`, `inspector_background_tasks`, `inspector_pull_requests`, `cmdk`,
   `notifications_panel`, `archive_modal`,
@@ -1309,7 +1309,7 @@ above.
   `attachment`, `steer`, `queue`, `keyboard_send`, `split_pane`,
   `terminal_tab`, `side_chat`, `board`, `pin_session`, `archive_modal`,
   `dictation`, `swipe_navigation`, `notifications_panel`, `inspector_summary`,
-  `inspector_reviews`, `inspector_browser`, `inspector_device`, `inspector_computer_use`,
+  `inspector_reviews`, `inspector_browser`, `inspector_desktop`, `inspector_device`, `inspector_computer_use`,
   `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_subagents`, or
   `inspector_background_tasks`. Opening a surface counts as
   using its feature only when you opened it (`opened_by` is not `restore` or

@@ -29,6 +29,14 @@ export function inspectorSizing(view: InspectorView, modularSidebar = false): In
 		mode: "browser",
 		storageKey: "ao.workspace.browser.canvasWidthPx",
 	};
+	if (view === "desktop") return {
+		chatMinWidth: 440,
+		defaultWidth: 820,
+		minWidth: 460,
+		maxPercent: 68,
+		mode: "browser",
+		storageKey: "ao.workspace.desktop.canvasWidthPx",
+	};
 	return {
 		chatMinWidth: 560,
 		defaultWidth: 500,

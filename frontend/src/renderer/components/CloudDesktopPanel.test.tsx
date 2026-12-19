@@ -1,0 +1,486 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aoBridge } from "../lib/bridge";
+import { subscribeChatComposerDesktopAnnotation, type ChatDesktopAnnotation } from "../lib/chat-context-bus";
+import { TooltipProvider } from "./ui/tooltip";
+import { CloudDesktopPanel, formatCloudDesktopAnnotation } from "./CloudDesktopPanel";
+import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
+
+class FakeWebSocket {
+	static OPEN = 1;
+	static instances: FakeWebSocket[] = [];
+	readyState = FakeWebSocket.OPEN;
+	binaryType = "blob";
+	sent: string[] = [];
+	onopen: (() => void) | null = null;
+	onmessage: ((ev: { data: unknown }) => void) | null = null;
+	onerror: (() => void) | null = null;
+	onclose: (() => void) | null = null;
+
+	constructor(public url: string) {
+		FakeWebSocket.instances.push(this);
+		queueMicrotask(() => this.onopen?.());
+	}
+
+	send(data: string) {
+		this.sent.push(data);
+	}
+
+	close() {
+		this.readyState = 3;
+	}
+}
+
+describe("CloudDesktopPanel", () => {
+	const origWebSocket = globalThis.WebSocket;
+	const origFetch = globalThis.fetch;
+
+	beforeEach(() => {
+		FakeWebSocket.instances = [];
+		vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+		vi.spyOn(aoBridge.cloudCp, "desktopEndpoint").mockResolvedValue({
+			httpUrl: "http://127.0.0.1:45555/sec/key",
+			wsUrl: "ws://127.0.0.1:45555/sec/key/ws/desktop",
+		});
+	});
+
+	afterEach(() => {
+		vi.stubGlobal("WebSocket", origWebSocket);
+		vi.stubGlobal("fetch", origFetch);
+		vi.restoreAllMocks();
+	});
+
+	it("shows dormant start state when desktop is not running yet, then starts and connects", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: false, available: true }) })
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		render(
+			<TooltipProvider>
+				<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-1" />
+			</TooltipProvider>,
+		);
+
+		const startBtn = await screen.findByTestId("cloud-desktop-start-btn");
+		fireEvent.click(startBtn);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("cloud-desktop-canvas")).toBeInTheDocument();
+		});
+		expect(FakeWebSocket.instances).toHaveLength(1);
+
+		const ws = FakeWebSocket.instances[0];
+		ws.onmessage?.({
+			data: JSON.stringify({ type: "state", canControl: true, owner: "none", holding: false, width: 1280, height: 800 }),
+		});
+
+		const controlBtn = await screen.findByTestId("cloud-desktop-control-btn");
+		expect(controlBtn).toHaveTextContent("Take control");
+		fireEvent.click(controlBtn);
+		expect(ws.sent.some((msg) => msg.includes('"action":"take"'))).toBe(true);
+
+		// Live HUD renders FPS & Ping sparkline cards and popover toggles.
+		expect(screen.getByTestId("cloud-desktop-live-pill")).toBeInTheDocument();
+		expect(screen.getByTestId("cloud-desktop-fps-card")).toBeInTheDocument();
+		expect(screen.getByTestId("cloud-desktop-ping-card")).toBeInTheDocument();
+
+		ws.onmessage?.({ data: JSON.stringify({ type: "pong", ts: performance.now() - 42 }) });
+		await waitFor(() => {
+			expect(screen.getByTestId("cloud-desktop-ping-value")).toHaveTextContent(/ms/);
+		});
+
+		fireEvent.click(screen.getByTestId("cloud-desktop-controls-btn"));
+		const statsSwitch = await screen.findByTestId("cloud-desktop-show-stats-switch");
+		fireEvent.click(statsSwitch);
+		await waitFor(() => {
+			expect(screen.queryByTestId("cloud-desktop-fps-card")).not.toBeInTheDocument();
+		});
+	});
+
+	it("lets the user drag a selector box, write a comment, and attach the region reference to chat", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const received: ChatDesktopAnnotation[] = [];
+		const unsubscribe = subscribeChatComposerDesktopAnnotation("ses-2", (annotation) => {
+			received.push(annotation);
+			return true;
+		});
+
+		try {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-2" />
+				</TooltipProvider>,
+			);
+
+			const canvas = await screen.findByTestId("cloud-desktop-canvas");
+			vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+				left: 0,
+				top: 0,
+				width: 640,
+				height: 400,
+				right: 640,
+				bottom: 400,
+				x: 0,
+				y: 0,
+				toJSON: () => ({}),
+			});
+
+			fireEvent.click(screen.getByTestId("cloud-desktop-select-btn"));
+			expect(screen.getByTestId("cloud-desktop-select-hint")).toBeInTheDocument();
+
+			fireEvent.pointerDown(canvas, { clientX: 50, clientY: 40, pointerId: 1 });
+			fireEvent.pointerMove(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+			fireEvent.pointerUp(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+
+			const input = await screen.findByTestId("cloud-desktop-comment-input");
+			expect(screen.getByTestId("cloud-desktop-selection-coords")).toHaveTextContent("100, 80 · 400×200");
+
+			fireEvent.change(input, { target: { value: "Fix button alignment here" } });
+			fireEvent.click(screen.getByTestId("cloud-desktop-attach-btn"));
+
+			await waitFor(() => {
+				expect(received).toHaveLength(1);
+			});
+			expect(received[0].text).toBe(
+				formatCloudDesktopAnnotation({ x: 100, y: 80, width: 400, height: 200 }, { width: 1280, height: 800 }, "Fix button alignment here"),
+			);
+			expect(received[0].text).toContain("x=100, y=80, 400×200 on 1280×800");
+			expect(received[0].text).toContain("Fix button alignment here");
+		} finally {
+			unsubscribe();
+		}
+	});
+
+	it("auto-reveals the Desktop tab when the agent transitions desktop from dormant to running", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: false, available: true }) })
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onReveal = vi.fn();
+
+		render(
+			<QueryClientProvider client={client}>
+				<CloudDesktopRevealWatcher
+					baseUrl="https://cloud.example.test"
+					enabled
+					onReveal={onReveal}
+					orgId="org-1"
+					sessionId="ses-reveal"
+					terminated={false}
+					uiSessionId="ses-reveal"
+				/>
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		expect(onReveal).not.toHaveBeenCalled();
+
+		await client.invalidateQueries({ queryKey: ["cloud-desktop-stats"] });
+		await waitFor(() => expect(onReveal).toHaveBeenCalledTimes(1));
+	});
+
+	it("does not re-reveal Desktop after a transient failed stats probe", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) })
+			.mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({}) })
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onReveal = vi.fn();
+
+		render(
+			<QueryClientProvider client={client}>
+				<CloudDesktopRevealWatcher
+					baseUrl="https://cloud.example.test"
+					enabled
+					onReveal={onReveal}
+					orgId="org-1"
+					sessionId="ses-transient"
+					terminated={false}
+					uiSessionId="ses-transient"
+				/>
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		await client.invalidateQueries({ queryKey: ["cloud-desktop-stats"] });
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+		await client.invalidateQueries({ queryKey: ["cloud-desktop-stats"] });
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+		expect(onReveal).not.toHaveBeenCalled();
+	});
+
+	it("serializes dirty-rect frame draws in arrival order even when decodes finish out of order", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const drawn: number[] = [];
+		const resolvers: Array<(bmp: ImageBitmap) => void> = [];
+		const origCreateImageBitmap = globalThis.createImageBitmap;
+		vi.stubGlobal("createImageBitmap", vi.fn(() => new Promise<ImageBitmap>((resolve) => {
+			resolvers.push(resolve);
+		})));
+
+		const makeFrame = (seq: number, x: number) => {
+			const buf = new ArrayBuffer(24);
+			const view = new DataView(buf);
+			view.setUint32(4, seq, false);
+			view.setUint16(8, x, false);
+			view.setUint16(10, 0, false);
+			view.setUint16(12, 100, false);
+			view.setUint16(14, 100, false);
+			view.setUint16(16, 1280, false);
+			view.setUint16(18, 800, false);
+			return buf;
+		};
+
+		try {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-order" />
+				</TooltipProvider>,
+			);
+
+			const canvas = await screen.findByTestId("cloud-desktop-canvas") as HTMLCanvasElement;
+			vi.spyOn(canvas, "getContext").mockReturnValue({
+				drawImage: (_bmp: unknown, x: number) => { drawn.push(x); },
+			} as unknown as CanvasRenderingContext2D);
+
+			const ws = FakeWebSocket.instances[0];
+			ws.onmessage?.({ data: makeFrame(1, 10) });
+			ws.onmessage?.({ data: makeFrame(2, 20) });
+			expect(resolvers).toHaveLength(2);
+
+			// Resolve second frame before first frame.
+			resolvers[1]({ close: vi.fn() } as unknown as ImageBitmap);
+			await Promise.resolve();
+			expect(drawn).toEqual([]);
+
+			resolvers[0]({ close: vi.fn() } as unknown as ImageBitmap);
+			await waitFor(() => expect(drawn).toEqual([10, 20]));
+		} finally {
+			vi.stubGlobal("createImageBitmap", origCreateImageBitmap);
+		}
+	});
+
+	it("hands control back when the Desktop tab is hidden", async () => {
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ running: true, available: true }) }));
+		const panel = (isActive: boolean) => (
+			<TooltipProvider>
+				<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive={isActive} orgId="org-1" sessionId="ses-hide" />
+			</TooltipProvider>
+		);
+		const { rerender } = render(panel(true));
+		await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+		const ws = FakeWebSocket.instances[0]!;
+		ws.onmessage?.({ data: JSON.stringify({ type: "state", canControl: true, owner: "person", holding: true, width: 1280, height: 800 }) });
+		await waitFor(() => expect(screen.getByTestId("cloud-desktop-control-btn")).toHaveTextContent("Give back"));
+
+		rerender(panel(false));
+		await waitFor(() => {
+			const sent = ws.sent.map((raw) => JSON.parse(raw) as { type: string; action?: string; hidden?: boolean });
+			expect(sent).toContainEqual({ type: "visibility", hidden: true });
+			expect(sent).toContainEqual({ type: "control", action: "release" });
+		});
+	});
+
+	it("connects an already-mounted idle panel when detectedRunning flips to true", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: false, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const { rerender } = render(
+			<TooltipProvider>
+				<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning={false} isActive orgId="org-1" sessionId="ses-already-open" />
+			</TooltipProvider>,
+		);
+
+		await screen.findByTestId("cloud-desktop-start-btn");
+		expect(FakeWebSocket.instances).toHaveLength(0);
+
+		rerender(
+			<TooltipProvider>
+				<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning isActive orgId="org-1" sessionId="ses-already-open" />
+			</TooltipProvider>,
+		);
+
+		await waitFor(() => expect(screen.getByTestId("cloud-desktop-canvas")).toBeInTheDocument());
+		expect(FakeWebSocket.instances).toHaveLength(1);
+	});
+
+	it("shows rejection feedback and preserves the crop when the composer is at attachment capacity", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const unsubscribe = subscribeChatComposerDesktopAnnotation("ses-full", () => ({
+			accepted: false,
+			reason: "attachment_limit",
+		}));
+
+		try {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-full" />
+				</TooltipProvider>,
+			);
+
+			const canvas = await screen.findByTestId("cloud-desktop-canvas");
+			vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+				left: 0,
+				top: 0,
+				width: 640,
+				height: 400,
+				right: 640,
+				bottom: 400,
+				x: 0,
+				y: 0,
+				toJSON: () => ({}),
+			});
+
+			fireEvent.click(screen.getByTestId("cloud-desktop-select-btn"));
+			fireEvent.pointerDown(canvas, { clientX: 50, clientY: 40, pointerId: 1 });
+			fireEvent.pointerMove(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+			fireEvent.pointerUp(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+
+			await screen.findByTestId("cloud-desktop-comment-input");
+			fireEvent.click(screen.getByTestId("cloud-desktop-attach-btn"));
+
+			const err = await screen.findByTestId("cloud-desktop-attach-error");
+			expect(err).toHaveTextContent("Remove an attachment in Chat first");
+			expect(screen.getByTestId("cloud-desktop-comment-composer")).toBeInTheDocument();
+		} finally {
+			unsubscribe();
+		}
+	});
+
+	// The control plane's error envelope (writeError): its code, not the 409, says why.
+	const cpError = (status: number, code: string, message: string) => ({
+		ok: false,
+		status,
+		json: async () => ({ error: "Conflict", code, message, requestId: "req-1" }),
+	});
+	const dormantStats = { ok: true, status: 200, json: async () => ({ running: false, available: true }) };
+	const editorsOnly = "Only people who can edit this session can start its cloud desktop.";
+	const paused = "This session is paused. Send it a message to wake it, then retry.";
+	const tryAgain = "The cloud desktop isn’t available right now. Try again in a moment.";
+
+	const renderPanel = (sessionId: string) => render(
+		<TooltipProvider>
+			<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId={sessionId} />
+		</TooltipProvider>,
+	);
+
+	it("tells an editor whose session is paused to wake it when start answers 409 SESSION_PAUSED", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(dormantStats)
+			.mockResolvedValueOnce(cpError(409, "SESSION_PAUSED", "The session is paused. Open it, or send it a message, to wake it.")));
+		renderPanel("ses-start-paused");
+
+		fireEvent.click(await screen.findByTestId("cloud-desktop-start-btn"));
+
+		expect(await screen.findByText(paused)).toBeInTheDocument();
+		expect(screen.queryByText(editorsOnly)).not.toBeInTheDocument();
+		expect(FakeWebSocket.instances).toHaveLength(0);
+	});
+
+	it("asks an editor to try again when start answers 409 CLOUD_DESKTOP_UNAVAILABLE", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(dormantStats)
+			.mockResolvedValueOnce(cpError(409, "CLOUD_DESKTOP_UNAVAILABLE", "The session's cloud desktop is not connected.")));
+		renderPanel("ses-start-relay");
+
+		fireEvent.click(await screen.findByTestId("cloud-desktop-start-btn"));
+
+		expect(await screen.findByText(tryAgain)).toBeInTheDocument();
+		expect(screen.queryByText(editorsOnly)).not.toBeInTheDocument();
+		expect(FakeWebSocket.instances).toHaveLength(0);
+	});
+
+	it("tells a viewer only editors can start when start answers 403", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(dormantStats)
+			.mockResolvedValueOnce(cpError(403, "FORBIDDEN", "Only session editors can start the cloud desktop.")));
+		renderPanel("ses-start-viewer");
+
+		fireEvent.click(await screen.findByTestId("cloud-desktop-start-btn"));
+
+		expect(await screen.findByText(editorsOnly)).toBeInTheDocument();
+		expect(FakeWebSocket.instances).toHaveLength(0);
+	});
+
+	it("says the session is paused, not that the desktop isn't connected, when stats answers 409 SESSION_PAUSED", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(cpError(409, "SESSION_PAUSED", "The session is paused. Open it, or send it a message, to wake it.")));
+		renderPanel("ses-probe-paused");
+
+		expect(await screen.findByText(paused)).toBeInTheDocument();
+		expect(screen.queryByText("This sandbox’s cloud desktop isn’t connected yet.")).not.toBeInTheDocument();
+	});
+
+	it("says the desktop isn't connected yet when stats answers 409 CLOUD_DESKTOP_UNAVAILABLE", async () => {
+		vi.stubGlobal("fetch", vi.fn()
+			.mockResolvedValueOnce(cpError(409, "CLOUD_DESKTOP_UNAVAILABLE", "The session's cloud desktop is not connected.")));
+		renderPanel("ses-probe-relay");
+
+		expect(await screen.findByText("This sandbox’s cloud desktop isn’t connected yet.")).toBeInTheDocument();
+	});
+
+	it("requests a refresh when the initial keyframe arrives before the canvas mounts", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		const makeKeyframe = () => {
+			const buf = new ArrayBuffer(24);
+			const view = new DataView(buf);
+			view.setUint32(0, 0x414f4446, false);
+			view.setUint32(4, 1, false);
+			view.setUint16(8, 0, false);
+			view.setUint16(10, 0, false);
+			view.setUint16(12, 1280, false);
+			view.setUint16(14, 800, false);
+			view.setUint16(16, 1280, false);
+			view.setUint16(18, 800, false);
+			return buf;
+		};
+
+		class EarlyFrameWebSocket extends FakeWebSocket {
+			constructor(url: string) {
+				super(url);
+				queueMicrotask(() => {
+					this.onmessage?.({ data: makeKeyframe() });
+				});
+			}
+		}
+
+		const origCreateImageBitmap = globalThis.createImageBitmap;
+		vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ close: vi.fn() } as unknown as ImageBitmap)));
+		vi.stubGlobal("WebSocket", EarlyFrameWebSocket as unknown as typeof WebSocket);
+
+		try {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId="ses-early-frame" />
+				</TooltipProvider>,
+			);
+
+			await screen.findByTestId("cloud-desktop-canvas");
+			const ws = FakeWebSocket.instances[0]!;
+			await waitFor(() => {
+				expect(ws.sent.some((raw) => JSON.parse(raw).type === "refresh")).toBe(true);
+			});
+		} finally {
+			vi.stubGlobal("createImageBitmap", origCreateImageBitmap);
+		}
+	});
+});
