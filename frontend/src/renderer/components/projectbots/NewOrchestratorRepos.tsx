@@ -397,6 +397,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			<Button
 				variant="primary"
 				onClick={() => {
+					// One already made is finished first, with no repos, so leaving for billing can't strand it.
+					if (made) {
+						void onCreate(cloud, []).then(() => openCloudUpgrade("plan_refusal"));
+						return;
+					}
 					onClose();
 					openCloudUpgrade("plan_refusal");
 				}}
@@ -588,7 +593,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
-					<Button variant="secondary" size="lg" disabled={busy || !canMake} onClick={() => void onCreate(cloud, [])}>
+					<Button variant="secondary" size="lg" disabled={busy || (!canMake && !made)} onClick={() => void onCreate(cloud, [])}>
 						{t("bots.setup.later")}
 					</Button>
 					{canMake ? (
