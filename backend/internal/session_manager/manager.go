@@ -2194,8 +2194,10 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 			m.logger.Warn("spawn: requested effort is not supported; using the model's default",
 				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
 		}
+		// Keep the override flagged with an empty level, so the retry does not
+		// pick up the project's or role's effort in its place.
 		cfg.AgentConfig.Effort = ""
-		cfg.EffortOverride = false
+		cfg.EffortOverride = true
 		return m.resolveAgentConfigOnce(ctx, cfg, project)
 	}
 	return resolved, err

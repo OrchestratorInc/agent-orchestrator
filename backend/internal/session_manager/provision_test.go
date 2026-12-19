@@ -632,6 +632,21 @@ func TestResolveAgentConfigUnattendedEffortFallsBack(t *testing.T) {
 		if err != nil || resolved.Effort != "" {
 			t.Fatalf("%+v: effort for a harness without levels = %#v, %v; want a start without effort", base, resolved, err)
 		}
+
+		// The fallback starts on the model's default, not on the project's or
+		// role's level (supported or not) in place of the refused one.
+		cfg.Harness = domain.HarnessPi
+		for _, projectEffort := range []string{"max", "high"} {
+			cfg.AgentConfig = ports.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: "max"}
+			project := domain.ProjectConfig{
+				AgentConfig: domain.AgentConfig{Effort: projectEffort},
+				Worker:      domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: projectEffort}},
+			}
+			resolved, err = m.resolveAgentConfig(context.Background(), cfg, project)
+			if err != nil || resolved.Effort != "" {
+				t.Fatalf("%+v: fallback with project effort %q = %#v, %v; want the model's default level", base, projectEffort, resolved, err)
+			}
+		}
 	}
 
 	// A person (and an automation's Run now) still gets the refusal.
