@@ -21,6 +21,7 @@ var (
 func TestInspectTerminalSurface(t *testing.T) {
 	p := New()
 	styledIdle := "\x1b[90m" + agyTestRule + "\n\x1b[94m>\x1b[39m\n\x1b[90m" + agyTestRule + "\n? for shortcuts\x1b[39m      \x1b[2mGemini 3.8 Flash · medium"
+	statusRows := "\n\x1b[32mWorkspace: Demo\x1b[0m\nChecks: Ready\nStatus: Local"
 	for name, tc := range map[string]struct {
 		frame    string
 		work     ports.TerminalSurfaceWorkState
@@ -33,6 +34,15 @@ func TestInspectTerminalSurface(t *testing.T) {
 		"approval": {agyApproval, ports.TerminalSurfaceWorkWaitingInput, ports.TerminalComposerUnknown},
 		"trust":    {agyTrust, ports.TerminalSurfaceWorkWaitingInput, ports.TerminalComposerUnknown},
 		"raw":      {"\n\n\n\n", ports.TerminalSurfaceWorkUnknown, ports.TerminalComposerUnknown},
+
+		"stacked idle":   {styledIdle + statusRows + "\n\n", ports.TerminalSurfaceWorkIdle, ports.TerminalComposerEmpty},
+		"stacked draft":  {agyDraftFrame + "\nWorkspace: Demo\n? for shortcuts\nStatus: Local", ports.TerminalSurfaceWorkUnknown, ports.TerminalComposerDraft},
+		"stacked busy":   {agyWorking + statusRows, ports.TerminalSurfaceWorkActive, ports.TerminalComposerEmpty},
+		"stacked dialog": {agyIdleFrame + "\n↑/↓ Navigate\nStatus: Local", ports.TerminalSurfaceWorkWaitingInput, ports.TerminalComposerUnknown},
+		"too many rows":  {agyIdleFrame + statusRows + "\nExtra", ports.TerminalSurfaceWorkUnknown, ports.TerminalComposerUnknown},
+		"newer draft":    {agyIdleFrame + "\n" + agyDraftFrame + "\nStatus: Local", ports.TerminalSurfaceWorkUnknown, ports.TerminalComposerDraft},
+		"missing footer": {agyIdleFrame + "\n" + agyTestRule + "\n> New input\n" + agyTestRule, ports.TerminalSurfaceWorkUnknown, ports.TerminalComposerUnknown},
+		"partial redraw": {agyIdleFrame + "\n" + agyTestRule + "\n> New input", ports.TerminalSurfaceWorkUnknown, ports.TerminalComposerUnknown},
 	} {
 		got := p.InspectTerminalSurface(tc.frame)
 		if got.Work != tc.work || got.Composer != tc.composer {
