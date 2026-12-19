@@ -1783,6 +1783,8 @@ function ChatWorkspaceContent({
 	const stableInterrupt = useStableCallback(onInterrupt);
 	const stableContinueTurn = useStableCallback(onContinueTurn);
 	const stableSteer = useStableCallback(onSteer);
+	const onSteerRef = useRef(onSteer);
+	onSteerRef.current = onSteer;
 	const beginQueuedEdit = useCallback(
 		(turnId: string, text: string) => {
 			if (newWorkDisabled || queueEditRef.current?.clientMessageId) return;
@@ -1869,7 +1871,10 @@ function ChatWorkspaceContent({
 			// A steer that recovers an earlier one asks again; it does not cancel anything.
 			let openQuestion = recoverOnly ? undefined : openQuestionRequestId();
 			try {
-				let outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
+				// No steer handler means no turn is running (a Retry after it ended): never read that as accepted.
+				let outcome: ChatSteerOutcome | void = onSteerRef.current
+					? await stableSteer(steerText, attachments, id, recoverOnly, mentions)
+					: { status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "CHAT_NO_ACTIVE_TURN" };
 				// An agent that takes a steer only between steps (Qwen) can't take one while it waits on a
 				// question: end the question, then steer once more, under a new id (the refusal is kept by id).
 				if (outcome?.status === "not-accepted" && outcome.code === "CHAT_TURN_NOT_STEERABLE" && openQuestion) {
