@@ -319,6 +319,334 @@ func TestSpawnReviewTurnsSwitchesOffBeforeClaim(t *testing.T) {
 	}
 }
 
+func TestSpawnReviewSelectsReviewerLaunchSettingsAndDefaultsToWorkerKind(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"harness":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"sonnet","effort":"high"}}]}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("claude-code"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&spawnReq)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/demo-10/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/sessions/demo-10/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-10/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-10","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Kind != "worker" {
+		t.Fatalf("spawnReq.Kind = %q, want worker", spawnReq.Kind)
+	}
+	if spawnReq.Harness != "claude-code" {
+		t.Fatalf("spawnReq.Harness = %q, want claude-code", spawnReq.Harness)
+	}
+	if spawnReq.Model != "sonnet" {
+		t.Fatalf("spawnReq.Model = %q, want sonnet", spawnReq.Model)
+	}
+	if spawnReq.Effort != "high" {
+		t.Fatalf("spawnReq.Effort = %q, want high", spawnReq.Effort)
+	}
+	if spawnReq.EffortOverride == nil || *spawnReq.EffortOverride != false {
+		t.Fatalf("spawnReq.EffortOverride = %v, want false (inherited)", spawnReq.EffortOverride)
+	}
+}
+
+func TestSpawnReviewPreservesExplicitWorkerKind(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"harness":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"sonnet","effort":"high"}}]}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("claude-code"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&spawnReq)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/demo-10/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/sessions/demo-10/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-10/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-10","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--kind", "worker", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Kind != "worker" {
+		t.Fatalf("spawnReq.Kind = %q, want worker", spawnReq.Kind)
+	}
+	if spawnReq.Harness != "claude-code" {
+		t.Fatalf("spawnReq.Harness = %q, want claude-code", spawnReq.Harness)
+	}
+	if spawnReq.Effort != "high" {
+		t.Fatalf("spawnReq.Effort = %q, want high", spawnReq.Effort)
+	}
+	if spawnReq.EffortOverride == nil || *spawnReq.EffortOverride != false {
+		t.Fatalf("spawnReq.EffortOverride = %v, want false (inherited)", spawnReq.EffortOverride)
+	}
+}
+
+func TestSpawnReviewGrokTUIInheritsEffortWithoutExplicitOverride(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"harness":"grok"},"reviewers":[{"harness":"grok","agentConfig":{"model":"grok-4.7","effort":"high"}}]}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("grok"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&spawnReq)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/demo-10/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/sessions/demo-10/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-10/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-10","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--mode", "tui", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Kind != "worker" {
+		t.Fatalf("spawnReq.Kind = %q, want worker", spawnReq.Kind)
+	}
+	if spawnReq.Harness != "grok" {
+		t.Fatalf("spawnReq.Harness = %q, want grok", spawnReq.Harness)
+	}
+	if spawnReq.Mode != "tui" {
+		t.Fatalf("spawnReq.Mode = %q, want tui", spawnReq.Mode)
+	}
+	if spawnReq.Effort != "high" {
+		t.Fatalf("spawnReq.Effort = %q, want high", spawnReq.Effort)
+	}
+	if spawnReq.EffortOverride == nil || *spawnReq.EffortOverride != false {
+		t.Fatalf("spawnReq.EffortOverride = %v, want false (inherited)", spawnReq.EffortOverride)
+	}
+}
+
+func TestSpawnReviewOpencodeInheritsEffortWithoutExplicitOverride(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"harness":"opencode"},"reviewers":[{"harness":"opencode","agentConfig":{"model":"default","effort":"high"}}]}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("opencode"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&spawnReq)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/demo-10/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/sessions/demo-10/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-10/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-10","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Kind != "worker" {
+		t.Fatalf("spawnReq.Kind = %q, want worker", spawnReq.Kind)
+	}
+	if spawnReq.Harness != "opencode" {
+		t.Fatalf("spawnReq.Harness = %q, want opencode", spawnReq.Harness)
+	}
+	if spawnReq.Effort != "high" {
+		t.Fatalf("spawnReq.Effort = %q, want high", spawnReq.Effort)
+	}
+	if spawnReq.EffortOverride == nil || *spawnReq.EffortOverride != false {
+		t.Fatalf("spawnReq.EffortOverride = %v, want false (inherited)", spawnReq.EffortOverride)
+	}
+}
+
+func TestSpawnReviewExplicitEffortSentToDaemon(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"harness":"opencode"},"reviewers":[{"harness":"opencode","agentConfig":{"model":"default"}}]}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("opencode"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&spawnReq)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/demo-10/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/sessions/demo-10/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-10/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-10","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review", "--effort", "high")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Effort != "high" {
+		t.Fatalf("spawnReq.Effort = %q, want high", spawnReq.Effort)
+	}
+	if spawnReq.EffortOverride == nil || *spawnReq.EffortOverride != true {
+		t.Fatalf("spawnReq.EffortOverride = %v, want true (explicit)", spawnReq.EffortOverride)
+	}
+}
+
+func TestSpawnReviewDoesNotCopyModelWhenHarnessMismatches(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"harness":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"sonnet","effort":"high"}}]}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("codex"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&spawnReq)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/demo-10/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/sessions/demo-10/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-10/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-10","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--agent", "codex", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Kind != "worker" {
+		t.Fatalf("spawnReq.Kind = %q, want worker", spawnReq.Kind)
+	}
+	if spawnReq.Harness != "codex" {
+		t.Fatalf("spawnReq.Harness = %q, want codex", spawnReq.Harness)
+	}
+	if spawnReq.Model != "" {
+		t.Fatalf("spawnReq.Model = %q, want empty (not copied from claude-code reviewer)", spawnReq.Model)
+	}
+	if spawnReq.Effort != "" {
+		t.Fatalf("spawnReq.Effort = %q, want empty (not copied from claude-code reviewer)", spawnReq.Effort)
+	}
+}
+
+// TestSpawnReviewExplicitModelWithoutEffort: a caller-picked model must not
+// carry the reviewer's effort, which was tuned for the reviewer's own model.
+// The effort is left empty and effortOverride is omitted so the daemon applies
+// the selected model's default.
+func TestSpawnReviewExplicitModelWithoutEffort(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"sonnet","effort":"high"}}]}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("claude-code"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&spawnReq)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/demo-10/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/sessions/demo-10/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-10","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-10/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-10","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review", "--model", "haiku")
+	if err != nil {
+		t.Fatalf("spawn --review --model failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Model != "haiku" {
+		t.Fatalf("spawnReq.Model = %q, want haiku", spawnReq.Model)
+	}
+	if spawnReq.Effort != "" {
+		t.Fatalf("spawnReq.Effort = %q, want empty for a caller-picked model", spawnReq.Effort)
+	}
+	if spawnReq.EffortOverride != nil {
+		t.Fatalf("spawnReq.EffortOverride = %v, want omitted", *spawnReq.EffortOverride)
+	}
+}
+
+func TestSpawnReviewDelegatesPermissionToDaemon(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"claude-code","agentConfig":{"permissions":"bypass-permissions"}},"reviewers":[{"harness":"cursor","agentConfig":{"permissions":"bypass-permissions"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("cursor"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Harness != "cursor" || !spawnReq.Review || spawnReq.ApprovalMode != "" || !spawnReq.DefaultModel {
+		t.Fatalf("spawnReq = %+v, want harness=cursor review=true approvalMode=\"\" defaultModel=true", spawnReq)
+	}
+}
+
 // TestSpawnClaimPR_Draft covers #4171: `ao spawn --claim-pr` on a draft PR must
 // keep the spawned session instead of rolling it back with PR_NOT_OPEN.
 func TestSpawnClaimPR_Draft(t *testing.T) {
@@ -773,6 +1101,46 @@ func TestSpawnOutputRejectsInvalidUse(t *testing.T) {
 				t.Fatalf("err=%v exit=%d, want %q", err, ExitCode(err), tc.want)
 			}
 		})
+	}
+}
+
+// TestSpawnReviewAllowsArtifactOutput: a review-only worker may still ask the
+// agent to write an artifact report instead of opening a PR.
+func TestSpawnReviewAllowsArtifactOutput(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"},"reviewers":[{"harness":"claude-code"}]}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("claude-code"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&spawnReq)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-99","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/demo-99/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/sessions/demo-99/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-99","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-99/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-99","prs":[{"url":"https://github.com/o/r/pull/123","number":123}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--name", "review-pr-123", "--claim-pr", "123", "--review", "--output", "artifact")
+	if err != nil {
+		t.Fatalf("spawn --review --output artifact failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Kind != "worker" {
+		t.Fatalf("spawnReq.Kind = %q, want worker", spawnReq.Kind)
+	}
+	if spawnReq.RequestedOutput != "artifact" {
+		t.Fatalf("spawnReq.RequestedOutput = %q, want artifact", spawnReq.RequestedOutput)
 	}
 }
 
@@ -1231,6 +1599,56 @@ func TestSpawnCommand_RejectsInvalidKind(t *testing.T) {
 	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), `--kind must be "worker" or "orchestrator"`) {
 		t.Fatalf("err=%v exit=%d, want --kind validation error", err, ExitCode(err))
 	}
+	_, _, err = executeCLI(t, Deps{}, "spawn", "--project", "demo", "--name", "rev", "--kind", "reviewer")
+	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), `--kind must be "worker" or "orchestrator"`) {
+		t.Fatalf("err=%v exit=%d, want --kind validation error for reviewer", err, ExitCode(err))
+	}
+}
+
+// TestResolveSpawnHarness_ReviewerDefault asserts the reviewer role falls back
+// to the project's reviewer agent, falling back to the worker agent if unconfigured.
+func TestResolveSpawnHarness_ReviewerDefault(t *testing.T) {
+	project := projectDetails{
+		ID: "demo",
+		Config: &projectConfig{
+			Worker:    roleOverride{Agent: "codex"},
+			Reviewers: []reviewerConfig{{Harness: "claude-code"}},
+		},
+	}
+	if got := resolveSpawnHarness("", "reviewer", project); got != "claude-code" {
+		t.Fatalf("reviewer default: got %q, want claude-code", got)
+	}
+	if got := resolveSpawnHarness("aider", "reviewer", project); got != "aider" {
+		t.Fatalf("explicit reviewer agent: got %q, want aider", got)
+	}
+	// With no reviewers configured, falls back to worker.agent.
+	noReviewer := projectDetails{
+		ID: "demo",
+		Config: &projectConfig{
+			Worker: roleOverride{Agent: "codex"},
+		},
+	}
+	if got := resolveSpawnHarness("", "reviewer", noReviewer); got != "codex" {
+		t.Fatalf("reviewer fallback to worker: got %q, want codex", got)
+	}
+	// When worker agent is not an unattended-safe reviewer (e.g. aider), falls back to claude-code.
+	unattendedUnsafeWorker := projectDetails{
+		ID: "demo",
+		Config: &projectConfig{
+			Worker: roleOverride{Agent: "aider"},
+		},
+	}
+	if got := resolveSpawnHarness("", "reviewer", unattendedUnsafeWorker); got != "claude-code" {
+		t.Fatalf("reviewer fallback for unsafe worker: got %q, want claude-code", got)
+	}
+	noAgent := projectDetails{ID: "demo", Config: &projectConfig{}}
+	if got := resolveSpawnHarness("", "reviewer", noAgent); got != "claude-code" {
+		t.Fatalf("missing reviewer agent: got %q, want fallback claude-code", got)
+	}
+	nilConfig := projectDetails{ID: "demo"}
+	if got := resolveSpawnHarness("", "reviewer", nilConfig); got != "claude-code" {
+		t.Fatalf("nil project config reviewer: got %q, want fallback claude-code", got)
+	}
 }
 
 // TestResolveSpawnHarness_OrchestratorDefault asserts the orchestrator role falls
@@ -1415,6 +1833,64 @@ func TestSpawnEffortSurfacesDaemonUnsupportedEffort(t *testing.T) {
 	}
 }
 
+// reviewSpawnServerOpts configures a reviewSpawnServer for a single test scenario.
+type reviewSpawnServerOpts struct {
+	// projectJSON is the full JSON for the project response body (required).
+	projectJSON string
+	// sessionID is the ID the server returns for spawned sessions (default: "demo-10").
+	sessionID string
+	// agentJSON is the readiness JSON (default: authorizedAgentsJSON("claude-code")).
+	agentJSON string
+	// captureSpawn receives the decoded spawnRequest (may be nil).
+	captureSpawn *spawnRequest
+}
+
+// newReviewSpawnServer builds an httptest.Server that handles the standard
+// review-spawn route sequence: GET project, POST readiness, POST sessions,
+// PATCH auto-inject-*, PUT auto-review, POST pr/claim.  Routes outside this
+// set answer 404.
+//
+// Tests that care about individual auto-inject bodies (e.g.
+// TestSpawnReviewTurnsSwitchesOffBeforeClaim) must keep their own server
+// because they assert on the request bodies of those routes. This helper is
+// for tests that only care about the spawn request or the top-level outcome.
+func newReviewSpawnServer(t *testing.T, opts reviewSpawnServerOpts) *httptest.Server {
+	t.Helper()
+	if opts.sessionID == "" {
+		opts.sessionID = "demo-10"
+	}
+	if opts.agentJSON == "" {
+		opts.agentJSON = authorizedAgentsJSON("claude-code")
+	}
+	sid := opts.sessionID
+	projectPath := "/api/v1/projects/demo"
+	sessionPath := "/api/v1/sessions/" + sid
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == projectPath:
+			_, _ = io.WriteString(w, opts.projectJSON)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, opts.agentJSON)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			if opts.captureSpawn != nil {
+				_ = json.NewDecoder(r.Body).Decode(opts.captureSpawn)
+			}
+			_, _ = io.WriteString(w, `{"session":{"id":"`+sid+`","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, sessionPath+"/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == sessionPath+"/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"`+sid+`","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == sessionPath+"/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"`+sid+`","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // spawnStartServer answers a project spawn as provisioning, then reports the
 // given provision states one GET at a time.
 func spawnStartServer(t *testing.T, states []string, requests *[]string, spawnBody *map[string]any) *httptest.Server {
@@ -1491,5 +1967,128 @@ func TestSpawnReportsBackgroundStartFailure(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "ao session resume-agent demo-9") {
 		t.Fatalf("err = %v, want the retry command", err)
+	}
+}
+
+// TestSpawnReviewKindOrchestratorRejected: --review --kind orchestrator must be
+// rejected before hitting the network because review sessions must be workers
+// (the reviewer harness runs as a worker-kind session that claims the PR).
+func TestSpawnReviewKindOrchestratorRejected(t *testing.T) {
+	_, _, err := executeCLI(t, Deps{}, "spawn", "--project", "demo", "--name", "rev", "--claim-pr", "42", "--review", "--kind", "orchestrator")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err=%v exit=%d, want usage error exit 2", err, ExitCode(err))
+	}
+	if !strings.Contains(err.Error(), "--review sessions must be workers") {
+		t.Fatalf("err=%v, want --review-must-be-workers message", err)
+	}
+}
+
+func TestSpawnReviewRejectsPermissionFlag(t *testing.T) {
+	_, _, err := executeCLI(t, Deps{}, "spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review", "--permission", "auto")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err=%v exit=%d, want usage error exit 2", err, ExitCode(err))
+	}
+	if !strings.Contains(err.Error(), "--permission cannot be used with --review") {
+		t.Fatalf("err=%v, want --permission/--review rejection", err)
+	}
+}
+
+func TestSpawnReviewNoReviewersConfigured(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"}}}}`,
+		agentJSON:    authorizedAgentsJSON("codex"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review without reviewers config failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Kind != "worker" || spawnReq.Harness != "codex" || !spawnReq.Review || spawnReq.ApprovalMode != "" || !spawnReq.DefaultModel {
+		t.Fatalf("spawnReq = %+v, want worker codex review=true approvalMode=\"\" defaultModel=true", spawnReq)
+	}
+}
+
+func TestSpawnReviewModelEqualsReviewerModel(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"sonnet","effort":"high"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("claude-code"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review", "--model", "sonnet")
+	if err != nil {
+		t.Fatalf("spawn failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Model != "sonnet" || spawnReq.DefaultModel || spawnReq.Effort != "high" || spawnReq.EffortOverride == nil || *spawnReq.EffortOverride {
+		t.Fatalf("spawnReq = %+v, want model=sonnet defaultModel=false effort=high effortOverride=false", spawnReq)
+	}
+}
+
+func TestSpawnReviewClaudeCodeInheritsEffortWithoutExplicitOverride(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"claude-code"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"opus","effort":"medium"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("claude-code"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Harness != "claude-code" || spawnReq.Effort != "medium" || spawnReq.EffortOverride == nil || *spawnReq.EffortOverride {
+		t.Fatalf("spawnReq = %+v, want claude-code effort=medium effortOverride=false", spawnReq)
+	}
+}
+
+func TestSpawnReviewCopiesReviewerMode(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"},"reviewers":[{"harness":"amp","agentConfig":{"mode":"ultra"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("amp"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Harness != "amp" || spawnReq.AgentMode != "ultra" || !spawnReq.DefaultModel || !spawnReq.Review || spawnReq.ApprovalMode != "" {
+		t.Fatalf("spawnReq = %+v, want amp agentMode=ultra defaultModel=true review=true approvalMode=\"\"", spawnReq)
+	}
+}
+
+func TestSpawnReviewExplicitModelDoesNotInheritUnmatchedEffort(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"high"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("claude-code"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review", "--model", "opus")
+	if err != nil {
+		t.Fatalf("spawn --review --model opus failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Model != "opus" || spawnReq.DefaultModel || spawnReq.Effort != "" {
+		t.Fatalf("spawnReq = %+v, want model=opus defaultModel=false effort=\"\"", spawnReq)
 	}
 }

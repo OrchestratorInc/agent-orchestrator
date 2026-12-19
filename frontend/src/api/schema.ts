@@ -14193,6 +14193,8 @@ export interface components {
         SpawnSessionRequest: {
             accountId?: string;
             /** @enum {string} */
+            agentMode?: "low" | "medium" | "high" | "ultra";
+            /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             async?: boolean;
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -14202,9 +14204,11 @@ export interface components {
             baseBranch?: string;
             branch?: string;
             clientRequestId?: string;
+            defaultModel?: boolean;
             displayName?: string;
             displayNameExplicit?: boolean;
             effort?: string;
+            effortOverride?: null | boolean;
             fastMode?: boolean;
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau";
@@ -14221,6 +14225,7 @@ export interface components {
             prompt?: string;
             /** @enum {string} */
             requestedOutput?: "artifact" | "onboarding";
+            review?: boolean;
             senderSessionId?: string;
             terminateOnPrMerge?: null | boolean;
             /** @enum {string} */

@@ -74,6 +74,11 @@ type SpawnConfig struct {
 	// EffortOverride preserves the distinction between an omitted task override
 	// and an explicit empty value meaning provider default.
 	EffortOverride bool
+	// EffortInherited marks effort explicitly passed with effortOverride: false
+	// so unsupported levels clear silently everywhere instead of failing launch.
+	EffortInherited bool
+	// Review marks a PR review worker whose permission mode is fixed by AO.
+	Review bool
 	// AgentConfigResolved means AgentConfig already contains the fully merged
 	// project/role/task settings and may intentionally clear inherited values.
 	AgentConfigResolved bool
