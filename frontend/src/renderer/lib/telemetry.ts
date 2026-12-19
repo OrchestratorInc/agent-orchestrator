@@ -18,7 +18,6 @@ import {
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
-import { APP_HIGHLIGHT_TARGETS } from "../../shared/app-highlight";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
 import { isUiControl, isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
@@ -1418,11 +1417,6 @@ export async function sanitizeRendererProperties(
 			if (source) safe.source = source;
 			break;
 		}
-		case "ao.app.highlight_shown":
-			if (typeof properties?.target === "string" && (APP_HIGHLIGHT_TARGETS as readonly string[]).includes(properties.target)) safe.target = properties.target;
-			if (properties?.source === "onboarding_chat" || properties?.source === "session") safe.source = properties.source;
-			if (properties?.outcome === "clicked" || properties?.outcome === "timed_out" || properties?.outcome === "not_visible") safe.outcome = properties.outcome;
-			break;
 		case "ao.exit_feedback.shown":
 		case "ao.exit_feedback.answered":
 		case "ao.exit_feedback.dismissed":
