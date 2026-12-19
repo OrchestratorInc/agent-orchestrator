@@ -154,11 +154,13 @@ const cancellablePhases = new Set<SessionInterfaceTransition["phase"]>([
 const liveTransitionPoll = 250;
 
 // A missing or not-yet-current native identity is transient while the
-// terminal's session-start hook is arriving, and a missing workspace clears
-// once Retry start sets it up. Only those readiness states are rechecked.
+// terminal's session-start hook is arriving, a starting workspace clears
+// once provisioned, and a missing workspace clears once Retry start sets
+// it up. Only those readiness states are rechecked.
 const readinessReasonCodes = new Set([
 	"NATIVE_SESSION_MISSING",
 	"NATIVE_SESSION_UNVERIFIED",
+	"WORKSPACE_PROVISIONING",
 	"WORKSPACE_UNAVAILABLE",
 ]);
 

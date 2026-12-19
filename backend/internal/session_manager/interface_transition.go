@@ -110,6 +110,9 @@ func (m *Manager) InterfaceTransitionStatus(
 	} else if rec.IsTerminated {
 		status.ReasonCode = "SESSION_TERMINATED"
 		status.Reason = "Terminated sessions must be restored before switching interfaces."
+	} else if rec.ProvisionState.IsProvisioning() {
+		status.ReasonCode = "WORKSPACE_PROVISIONING"
+		status.Reason = "This session is still starting. Switch interfaces once setup finishes."
 	} else if interfaceWorkspaceUnavailable(rec) {
 		status.ReasonCode = "WORKSPACE_UNAVAILABLE"
 		status.Reason = "This session's workspace was never set up. Retry start before switching interfaces."
@@ -167,10 +170,25 @@ func (m *Manager) InterfaceTransitionStatus(
 
 // interfaceWorkspaceUnavailable reports a session whose start failed before
 // its workspace existed. Neither controller can launch without one, so a switch
-// would only fail and leave both stopped. A session still provisioning is not
-// refused: its workspace is on the way.
+// would only fail and leave both stopped. A session still provisioning is
+// refused separately by interfaceWorkspaceNotReady.
 func interfaceWorkspaceUnavailable(rec domain.SessionRecord) bool {
 	return strings.TrimSpace(rec.Metadata.WorkspacePath) == "" && !rec.ProvisionState.IsProvisioning()
+}
+
+// interfaceWorkspaceNotReady refuses a switch the session's workspace cannot
+// carry yet. While provisioning (fetch, worktree, setup commands) the workspace
+// path is not recorded and the start will launch the source controller itself,
+// so nothing would wait for it: the target and the rollback would both launch
+// without a workspace and leave the switch in recovery.
+func interfaceWorkspaceNotReady(rec domain.SessionRecord, id domain.SessionID) error {
+	if rec.ProvisionState.IsProvisioning() {
+		return errors.Errorf("%w: session %s", ErrInterfaceWorkspaceProvisioning, id)
+	}
+	if interfaceWorkspaceUnavailable(rec) {
+		return errors.Errorf("%w: session %s", ErrInterfaceWorkspaceUnavailable, id)
+	}
+	return nil
 }
 
 // StartInterfaceTransition durably claims the session and starts the handoff in
@@ -221,8 +239,8 @@ func (m *Manager) StartInterfaceTransition(
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: session %s is already in %s mode",
 			ErrInterfaceAlreadySelected, id, source)
 	}
-	if interfaceWorkspaceUnavailable(rec) {
-		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: session %s", ErrInterfaceWorkspaceUnavailable, id)
+	if err := interfaceWorkspaceNotReady(rec, id); err != nil {
+		return domain.SessionInterfaceTransition{}, err
 	}
 	// An import is copied into AO and checked for an outside owner on its first
 	// open. A switch would launch without either step.
@@ -274,19 +292,7 @@ func (m *Manager) StartInterfaceTransition(
 		Policy: policy, HistoryPolicy: historyPolicy, Phase: domain.SessionInterfaceTransitionRequested,
 		NativeConversationID: nativeID, DegradedKind: degradedKind, CreatedAt: now, UpdatedAt: now,
 	}
-	var transition domain.SessionInterfaceTransition
-	var created bool
-	if expectedPredecessorID != "" {
-		var predecessorMatched bool
-		transition, created, predecessorMatched, err = store.CreateSessionInterfaceTransitionAfter(
-			ctx, pending, expectedPredecessorID,
-		)
-		if err == nil && !predecessorMatched {
-			return domain.SessionInterfaceTransition{}, ErrInterfaceProviderHistoryRecoveryUnavailable
-		}
-	} else {
-		transition, created, err = store.CreateSessionInterfaceTransition(ctx, pending)
-	}
+	transition, created, err := m.claimInterfaceTransition(ctx, store, pending, expectedPredecessorID)
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
@@ -297,6 +303,34 @@ func (m *Manager) StartInterfaceTransition(
 		return domain.SessionInterfaceTransition{}, err
 	}
 	return transition, nil
+}
+
+func (m *Manager) claimInterfaceTransition(ctx context.Context, store interfaceTransitionStore, pending domain.SessionInterfaceTransition, expectedPredecessorID string) (domain.SessionInterfaceTransition, bool, error) {
+	// Serialize the durable claim with admission of Retry start.
+	m.agentOpMu.Lock()
+	defer m.agentOpMu.Unlock()
+	id := pending.SessionID
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return domain.SessionInterfaceTransition{}, false, err
+	}
+	if !found {
+		return domain.SessionInterfaceTransition{}, false, ErrNotFound
+	}
+	if rec.ProvisionState == domain.SessionProvisionFailed && m.agentOperations[id] == agentOperationResume {
+		return domain.SessionInterfaceTransition{}, false, errors.Errorf("%w: session %s", ErrInterfaceWorkspaceProvisioning, id)
+	}
+	if err := interfaceWorkspaceNotReady(rec, id); err != nil {
+		return domain.SessionInterfaceTransition{}, false, err
+	}
+	if expectedPredecessorID == "" {
+		return store.CreateSessionInterfaceTransition(ctx, pending)
+	}
+	transition, created, predecessorMatched, err := store.CreateSessionInterfaceTransitionAfter(ctx, pending, expectedPredecessorID)
+	if err == nil && !predecessorMatched {
+		return domain.SessionInterfaceTransition{}, false, ErrInterfaceProviderHistoryRecoveryUnavailable
+	}
+	return transition, created, err
 }
 
 // launchInterfaceTransition fences a Chat source and starts the handoff worker
