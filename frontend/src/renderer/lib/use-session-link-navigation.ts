@@ -7,6 +7,7 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
 import { LOCAL_HOST } from "./hosts";
 import { appI18n } from "../i18n/instance";
+import type { CloudCpProject } from "./cloud-cp";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { anchorSpells, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
@@ -129,7 +130,8 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	}, [navigateToSession, openAppLink, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
 }
 
-type KnownProjects = { find: (id: string) => AppLinkProject | undefined; complete: boolean };
+type KnownProject = AppLinkProject & { cloudOrgId?: string };
+type KnownProjects = { find: (id: string) => KnownProject | undefined; complete: boolean };
 
 /**
  * The projects a link may name, read from the caches when it is clicked, so
@@ -151,14 +153,20 @@ function knownProjects(queryClient: QueryClient, remoteHostId: string | undefine
 	// A Cloud list that never ran (signed out, Cloud off) is no list; one still
 	// loading or failed leaves the answer open, so the link is trusted.
 	const cloudSettled = [...cloud, ...shared].every((query) => query.state.status === "success" || (query.state.status === "pending" && query.state.fetchStatus === "idle"));
-	const ids = (queries: typeof cloud) => queries.flatMap((query) => ((query.state.data ?? []) as Array<{ id: string }>).map((project) => project.id));
-	const cloudIds = new Set([...ids(cloud), ...ids(shared)]);
 	const localProjects = local?.data ?? [];
 	return {
 		find: (id) => {
 			const project = localProjects.find((workspace) => workspace.id === id);
 			if (project) return { cloud: project.kind === CLOUD_PROJECT_KIND };
-			return cloudIds.has(id) ? { cloud: true } : undefined;
+			for (const query of cloud) {
+				const project = (query.state.data as CloudCpProject[] | undefined)?.find((item) => item.id === id);
+				if (project) return { cloud: true, cloudOrgId: project.orgId };
+			}
+			for (const query of shared) {
+				const workspace = (query.state.data as WorkspaceSummary[] | undefined)?.find((item) => item.id === id);
+				if (workspace) return { cloud: true, cloudOrgId: workspace.cloudOrgId };
+			}
+			return undefined;
 		},
 		complete: local?.status === "success" && cloudSettled,
 	};
@@ -185,8 +193,8 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 		const request = ++latest.current;
 		const notify = (title: string) => showGlobalToast(title, undefined, { tone: "info", placement: "top-center", dismissible: true, dedupeKey: "app-link:notice" });
 		const projects = knownProjects(queryClient, remoteHostId);
-		const listed = "projectId" in target && projects.find(target.projectId) !== undefined;
-		const plan = planAppLink(target, projects.complete || listed ? projects.find : undefined, Boolean(remoteHostId));
+		const project = "projectId" in target ? projects.find(target.projectId) : undefined;
+		const plan = planAppLink(target, projects.complete || project ? () => project : undefined, Boolean(remoteHostId));
 		if ("notice" in plan && plan.notice) notify(plan.notice);
 		const anchor = "anchor" in plan ? plan.anchor : undefined;
 		// Scroll to the section once its page is on screen, and only while it stays there
@@ -210,7 +218,7 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 			openGlobalSettings(plan.section);
 			reveal();
 		} else if (plan.open === "projectSettings") {
-			openProjectSettings(plan.projectId, { ...(plan.section ? { section: plan.section } : {}), ...(remoteHostId ? { hostId: remoteHostId } : {}) });
+			openProjectSettings(plan.projectId, { section: plan.section, cloudOrgId: project?.cloudOrgId, hostId: remoteHostId });
 			reveal();
 		} else {
 			const to = plan.open === "project" ? projectNavigateTarget(plan.projectId, remoteHostId) : { to: plan.open };
