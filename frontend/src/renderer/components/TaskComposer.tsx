@@ -1645,28 +1645,39 @@ export function useTaskLaunch({ projectId, hostId }: {
 			? [{ id: unlistedProjectModel, displayName: unlistedProjectModel, default: false, hint: pinnedNote }]
 			: []),
 	], [catalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
+	// A model the daemon folded is listed once with its efforts: the bar shows it at the picked variant's effort.
+	const foldedChoice = cursorChoice && cursorChoice.variant.source !== cursorChoice.variant.id ? cursorChoice : undefined;
 	const turnSettings: TurnSettings = {
-		model: (selectedModel || selectedMode) || undefined,
-		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
+		model: foldedChoice?.variant.source ?? ((selectedModel || selectedMode) || undefined),
+		reasoningEffort: foldedChoice ? foldedChoice.variant.effort : showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
 		// Display the inherited policy even when the daemon applies it at launch.
 		approvalMode: effectiveApproval,
 		...(requestedFast ? { fastMode: true } : {}),
 	};
 	const chooseTurnSettings = (next: TurnSettings) => {
-		if ((next.model ?? "") !== (turnSettings.model ?? "")) {
+		const modelChanged = (next.model ?? "") !== (turnSettings.model ?? "");
+		const effortChanged = (next.reasoningEffort ?? "") !== (turnSettings.reasoningEffort ?? "");
+		// A folded model's effort is in the variant id sent as its model, so a new
+		// model takes the update's effort with it.
+		const nextFolded = modelChanged && next.reasoningEffort && cursorFamilies && next.model
+			? findModelVariant(cursorFamilies, next.model) : undefined;
+		if (modelChanged) {
 			if (catalogUsesModes) {
 				setMode(next.model ?? "");
 				setModel("");
 				setEffort("");
 			} else {
-				setModel(next.model ?? "");
+				setModel(nextFolded ? pickModelVariant(nextFolded.family, { ...nextFolded.variant, effort: next.reasoningEffort }).id : next.model ?? "");
 				setMode("");
 			}
 			setModelTouched(true);
 		}
-		if ((next.reasoningEffort ?? "") !== (turnSettings.reasoningEffort ?? "")) {
-			setEffort(next.reasoningEffort ?? "");
-			setEffortTouched(true);
+		if (effortChanged && !nextFolded) {
+			if (foldedChoice && !modelChanged) pickCursorVariant({ effort: next.reasoningEffort || foldedChoice.family.defaultVariant.effort });
+			else if (!foldedChoice) {
+				setEffort(next.reasoningEffort ?? "");
+				setEffortTouched(true);
+			}
 		}
 		if (next.approvalMode && next.approvalMode !== turnSettings.approvalMode) setApprovalMode(next.approvalMode);
 		if (Boolean(next.fastMode) !== Boolean(turnSettings.fastMode)) setFastMode(Boolean(next.fastMode));

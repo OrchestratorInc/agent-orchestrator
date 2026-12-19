@@ -219,6 +219,7 @@ func TestReconnectWithoutTakeoverLosesToATakeoverThatFinishedFirst(t *testing.T)
 	if code, _ := proClosed(); code != CloseMoved {
 		t.Fatalf("pro closed with %d; want moved", code)
 	}
+	waitConnected(t, l)
 
 	lateClosed := late.closeStatusAsync(t)
 	_ = late.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{KindBrowser}})

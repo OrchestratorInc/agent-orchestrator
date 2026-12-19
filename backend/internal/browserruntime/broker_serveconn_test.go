@@ -94,6 +94,12 @@ func TestServeConnReplacesPreviousConn(t *testing.T) {
 	defer firstClient.Close()
 	go broker.ServeConn(context.Background(), firstServer)
 	_, firstDec := lentHello(t, firstClient, []string{"browser"})
+	// hello-ok goes out before the conn is published; a later publish would replace the second conn.
+	for deadline := time.Now().Add(5 * time.Second); !broker.Status().Connected; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("first conn never connected")
+		}
+	}
 
 	secondServer, secondClient := net.Pipe()
 	defer secondClient.Close()
