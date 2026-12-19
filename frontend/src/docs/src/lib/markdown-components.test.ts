@@ -139,6 +139,63 @@ describe("expandComponents", () => {
     );
   });
 
+  it("turns an annotated screenshot into the image and a numbered list", () => {
+    const input = [
+      '<Annotated src="/docs/images/desktop/board.jpg" alt="The board" width="2160" height="1350">',
+      '  <Mark x="11.6" y="10.6" title="Search">',
+      "    Opens the command palette.",
+      "  </Mark>",
+      "",
+      '  <Mark x="8.3" y="24.1" title="Projects">',
+      "    Each project lists its sessions. ",
+      "",
+      "    **+**",
+      "",
+      "     adds a project.",
+      "  </Mark>",
+      "</Annotated>",
+      "",
+      "Next paragraph.",
+    ].join("\n");
+    expect(expandComponents(input)).toBe(
+      [
+        "![The board](https://docs.orchestrator.inc/docs/images/desktop/board.jpg)",
+        "",
+        "1. **Search**: Opens the command palette.",
+        "2. **Projects**: Each project lists its sessions. **+** adds a project.",
+        "",
+        "Next paragraph.",
+      ].join("\n"),
+    );
+    expect(expandComponents('<Annotated src="/a.jpg" alt="Settings" width="10" height="10" />')).toBe("![Settings](https://docs.orchestrator.inc/a.jpg)");
+  });
+
+  it("turns a diagram into its label, one item per column and its caption", () => {
+    const input = [
+      '<Diagram label="How it connects" caption="Only the daemon opens SQLite.">',
+      '  <DiagramColumn title="Clients">',
+      '    <DiagramNode icon="dashboard" title="Desktop app" detail="Electron and React" />',
+      "",
+      '    <DiagramNode icon="terminal" title="ao CLI" />',
+      "  </DiagramColumn>",
+      "",
+      '  <DiagramColumn title="Daemon">',
+      '    <DiagramNode icon="server" title="Go daemon" detail="HTTP API" parts="[&#x22;SSE events&#x22;, &#x22;Terminal mux&#x22;]" />',
+      "  </DiagramColumn>",
+      "</Diagram>",
+    ].join("\n");
+    expect(expandComponents(input)).toBe(
+      [
+        "How it connects:",
+        "",
+        "1. **Clients**: Desktop app (Electron and React); ao CLI",
+        "2. **Daemon**: Go daemon (HTTP API, SSE events, Terminal mux)",
+        "",
+        "Only the daemon opens SQLite.",
+      ].join("\n"),
+    );
+  });
+
   it("keeps other Markdown and components unchanged", () => {
     const input = '## Heading\n\n<Steps>\n  <Step>\n    Do it.\n  </Step>\n</Steps>\n\n- a\n\n- b';
     expect(expandComponents(input)).toBe(input);

@@ -7,6 +7,19 @@ Orchestrator supports two complementary review loops: observing feedback already
 
 Start with a worker session that has a linked PR and a current head. Open that worker, then use the inspector's **Reviews** section. The reviewer runs against the worker's PR; it is not the worker agent and does not own the worker's branch. Use the [Dashboard review controls](/dashboard#pull-requests-and-reviews) to find the PR summary, review status, and Files view.
 
+<Diagram label="A worker's pull request gets feedback from the repository host and from Orchestrator's reviewer, and lifecycle sends it back to the worker" caption="Lifecycle sends the unresolved feedback back to the worker, which pushes the fix to the same pull request.">
+	<DiagramColumn title="Worker">
+		<DiagramNode icon="bot" title="Worker session" detail="Opens or claims the PR" primary />
+	</DiagramColumn>
+	<DiagramColumn title="Pull request">
+		<DiagramNode icon="pull-request" title="GitHub or GitLab" parts={["Checks", "Reviews", "Comments"]} />
+	</DiagramColumn>
+	<DiagramColumn title="Feedback">
+		<DiagramNode icon="globe" title="SCM observer" detail="Reviews people post" />
+		<DiagramNode icon="chat" title="Reviewer agent" detail="Orchestrator's own review" />
+	</DiagramColumn>
+</Diagram>
+
 ## GitHub feedback
 
 The SCM observer records review state and unresolved comments. When changes are requested or unresolved feedback changes, lifecycle sends the focused unresolved comments to the owning worker. Resolved threads drop out of the next message.

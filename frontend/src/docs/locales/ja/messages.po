@@ -81,7 +81,7 @@ msgstr "このページを編集"
 
 msgctxt "sidebar section"
 msgid "Getting started"
-msgstr "はじめに"
+msgstr "入門"
 
 msgctxt "sidebar section"
 msgid "Guides"

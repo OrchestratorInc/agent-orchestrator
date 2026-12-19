@@ -5,6 +5,19 @@ description: Pair your phone with Orchestrator and connect from home or through 
 
 Use **Connect mobile** to pair the native phone app with your desktop.
 
+<Diagram label="The phone reaches the computer's Orchestrator over the home network or, away from home, through a tunnel" caption="Both routes end at an authenticated listener separate from the desktop's own local API.">
+	<DiagramColumn title="Phone">
+		<DiagramNode icon="smartphone" title="Orchestrator Mobile" detail="Paired with a code or QR" />
+	</DiagramColumn>
+	<DiagramColumn title="Route">
+		<DiagramNode icon="globe" title="Same network" detail="LAN or Tailscale address" />
+		<DiagramNode icon="globe" title="Away from home" detail="cloudflared tunnel" />
+	</DiagramColumn>
+	<DiagramColumn title="Your computer">
+		<DiagramNode icon="server" title="Orchestrator" detail="Mobile listener, port 3011 by default" primary />
+	</DiagramColumn>
+</Diagram>
+
 ## Pair on the same network
 
 1. Install [Orchestrator Mobile from the App Store](https://apps.apple.com/app/ao-mobile/id6792552173) or [Google Play](https://play.google.com/store/apps/details?id=aoagents.dev). Open the desktop app and go to **Settings → Mobile**.

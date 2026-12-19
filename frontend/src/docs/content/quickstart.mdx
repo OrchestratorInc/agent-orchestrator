@@ -31,12 +31,16 @@ Choose a repository where you can create a branch and pull request. Good first t
 
 Open Orchestrator, choose **New project**, then **Open a local folder**, and select the local repository. To start from a remote repository, choose **Import a repo** and Orchestrator clones it first. The desktop app registers the project and keeps the original checkout intact.
 
+<Annotated src="/docs/images/desktop/new-project.jpg" alt="The New project dialog: Import a repo, Open a local folder, Open a workspace, or Start a standalone agent" width={1280} height={800} />
+
 </Step>
 <Step>
 
 ### Create a worker
 
 Click **New task** in the project to open a new chat, select an available coding agent, and send a specific prompt. The session starts when you send it. External agents appear after installation; Unreal Agent is built into Orchestrator for Chat on supported macOS and Linux. Orchestrator lists agents under **Agents** in Settings.
+
+<Annotated src="/docs/images/desktop/new-task.jpg" alt="A new task: a prompt typed into the composer, with the project chosen below it" width={1900} height={600} />
 
 New sessions open in the interface set by **Default session interface** under **Settings → General**; agents without Chat support start in their Terminal UI:
 
@@ -52,6 +56,8 @@ Orchestrator creates an isolated git worktree and branch for the session before 
 
 Select the session in the sidebar or board. The main pane shows its Chat conversation or live terminal. The inspector shows session details, pull-request state, reviews, changed files, and browser preview.
 
+<Annotated src="/docs/images/desktop/session-chat.jpg" alt="A finished Chat turn: the prompt, a folded Worked for row and the agent's reply" width={2160} height={1350} />
+
 Orchestrator combines activity such as active, idle, waiting for input, blocked, or exited with pull-request facts to show the session's status.
 
 </Step>
@@ -61,7 +67,7 @@ Orchestrator combines activity such as active, idle, waiting for input, blocked,
 
 Use the Chat composer or session message controls for follow-up instructions. Keep corrections concrete:
 
-```text
+```text title="Prompt"
 Keep this change limited to the API route. Do not refactor the shared client.
 ```
 
@@ -73,6 +79,8 @@ For a TUI session, the terminal remains available when direct interaction is nee
 ### Review the pull request
 
 After the worker opens or claims a pull request, Orchestrator shows a concise summary of CI, reviewers, unresolved review comments, and mergeability. You can run a reviewer agent, send requested changes back to the worker, resolve comments, or merge when appropriate.
+
+<Annotated src="/docs/images/desktop/session-summary.jpg" alt="The inspector's Summary tab: the pull request with checks passing, changes requested and not mergeable yet" width={2160} height={1350} />
 
 Orchestrator never force-deletes a dirty worktree. Cleanup preserves user work when it cannot safely remove a session workspace.
 
@@ -88,6 +96,8 @@ ao preview http://127.0.0.1:5173
 ```
 
 If the repository includes `.ao/launch.json`, `ao preview start` can start a configured development server. The Browser tab then displays the selected target. Orchestrator does not guess a preview target merely because a worker exists.
+
+<Annotated src="/docs/images/desktop/session-browser.jpg" alt="The Browser tab showing a worker's local app next to its terminal" width={2160} height={1350} />
 
 ## Try switching interfaces
 

@@ -11,15 +11,23 @@ Orchestrator is a local, single-user system built around a long-running Go daemo
 
 ## System overview
 
-```text
-Electron + React desktop ─┐
-ao CLI ──────────────────┼─> Go daemon ─> services/managers ─> SQLite
-Expo mobile (opt-in)     ┘       │                 │
-                                │                 ├─> agent/runtime/workspace adapters
-                                ├─> SSE events    ├─> native Chat drivers
-                                ├─> terminal mux  └─> GitHub/GitLab SCM observer
-                                └─> browser bridge to Electron
-```
+<Diagram label="Clients talk to the Go daemon, which owns storage, agents and pull-request data" caption="Every client is an HTTP client of the daemon. Only the daemon opens SQLite or starts agents.">
+	<DiagramColumn title="Clients">
+		<DiagramNode icon="dashboard" title="Desktop app" detail="Electron and React" />
+		<DiagramNode icon="terminal" title="ao CLI" detail="Optional" />
+		<DiagramNode icon="smartphone" title="Mobile app" detail="Expo, opt-in" />
+	</DiagramColumn>
+	<DiagramColumn title="Local daemon">
+		<DiagramNode icon="server" title="Go daemon" detail="HTTP API" parts={["SSE events", "Terminal mux", "Browser bridge"]} primary />
+		<DiagramNode icon="layers" title="Services and managers" detail="Sessions, projects, reactions" />
+	</DiagramColumn>
+	<DiagramColumn title="Owned by the daemon">
+		<DiagramNode icon="archive" title="SQLite" detail="Under ~/.ao/data" />
+		<DiagramNode icon="plug" title="Adapters" detail="Agent, runtime, workspace" />
+		<DiagramNode icon="chat" title="Native Chat drivers" />
+		<DiagramNode icon="pull-request" title="SCM observer" detail="GitHub and GitLab" />
+	</DiagramColumn>
+</Diagram>
 
 The desktop app finds, starts, and supervises the daemon. Its renderer uses a generated typed client to call the API. The CLI is also an HTTP client; it does not open SQLite or launch agent adapters directly.
 

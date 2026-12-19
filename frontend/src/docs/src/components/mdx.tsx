@@ -5,6 +5,8 @@ import type { MDXComponents } from "mdx/types";
 import type { CodeBlockProps } from "fumadocs-ui/components/codeblock";
 import { ArrowRight, Bot, ChevronDown, CircleAlert, Download, Info, Play, SquareTerminal, TriangleAlert } from "./icons";
 import { LocalizedCodeBlock } from "./code-block";
+import { Diagram, DiagramColumn, DiagramNode } from "./diagram";
+import { Annotated, Mark } from "./annotated";
 import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
 import { Tab, Tabs } from "./docs-tabs";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "@/lib/downloads";
@@ -317,6 +319,11 @@ export function getMDXComponents(components?: MDXComponents) {
     AgentColumns,
     FeatureCard,
     FeatureGrid,
+    Annotated,
+    Mark,
+    Diagram,
+    DiagramColumn,
+    DiagramNode,
     Flow,
     Hero,
     InDepth,

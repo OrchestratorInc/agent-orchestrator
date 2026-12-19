@@ -460,8 +460,15 @@ body {
 
 .docs-page {
   display: flex;
+  min-height: calc(100dvh - var(--header-height));
   gap: 48px;
   padding: 40px 20px 24px;
+}
+
+@media (min-width: 64rem) {
+  .docs-page {
+    min-height: calc(100dvh - var(--header-height) - var(--panel-inset));
+  }
 }
 
 @media (min-width: 40rem) {
@@ -782,13 +789,19 @@ li[data-depth="3"] > .docs-toc-link {
  * the theme, and the pages before and after this one. A popover surface
  * with a hairline, 12px corners and 8px controls, as everywhere else. */
 
+/* The page is at least the window's height and the bar takes the room left
+ * over, so on a short page it still sits at the window's foot. */
 .docs-dock-wrap {
   position: sticky;
   bottom: 16px;
   z-index: 30;
   width: 100%;
   max-width: 32rem;
-  margin: 96px auto 0;
+  margin: auto auto 0;
+}
+
+.docs-article > :nth-last-child(2) {
+  margin-bottom: 96px;
 }
 
 .docs-dock-wrap::before {
@@ -1640,4 +1653,258 @@ a.docs-feature-card:hover .docs-art-card {
 
 .docs-page[data-full] .docs-prose > ol.docs-flow-steps {
   max-width: none;
+}
+
+/* Diagrams: columns of boxes joined by arrows, stacked on a phone. */
+.docs-diagram {
+  margin: 24px 0 32px;
+  padding: 20px;
+  border-radius: var(--radius-card);
+  background: var(--secondary);
+}
+
+.docs-diagram-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 40rem) {
+  .docs-diagram-grid {
+    grid-template-columns: minmax(0, 1fr) repeat(calc(var(--diagram-columns) - 1), 20px minmax(0, 1fr));
+    gap: 0 8px;
+    align-items: stretch;
+  }
+}
+
+.docs-diagram-column {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.docs-diagram-column-title {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.docs-diagram-nodes,
+.docs-diagram-parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-diagram-nodes {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+
+.docs-diagram-node {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--card);
+}
+
+.docs-diagram-node[data-primary] {
+  border-color: var(--border-strong);
+}
+
+.docs-diagram-node-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.docs-diagram-node-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.docs-diagram-node-title {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.docs-diagram-node-detail {
+  margin-top: 2px;
+  padding-left: 24px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.docs-diagram-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.docs-diagram-parts li {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--secondary);
+  color: var(--body);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.docs-diagram-link {
+  display: grid;
+  place-items: center;
+  color: var(--passive);
+}
+
+.docs-diagram-link svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+}
+
+@media (min-width: 40rem) {
+  .docs-diagram-link {
+    padding-top: 24px;
+  }
+
+  .docs-diagram-link svg {
+    transform: none;
+  }
+}
+
+.docs-diagram-caption {
+  margin-top: 16px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Annotated screenshots: numbered pins on the image, explained in a list under it. */
+.docs-annotated {
+  margin: 28px 0 32px;
+}
+
+.docs-annotated-frame {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: #141414;
+}
+
+.docs-annotated-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* The screenshots are dark in either theme, so the pins keep one look. */
+.docs-annotated-pin {
+  position: absolute;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: #fafafa;
+  box-shadow: 0 0 0 3px rgb(0 0 0 / 0.45);
+  color: #0a0a0a;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+  transform: translate(-50%, -50%);
+  transition: box-shadow var(--duration-moderate, 150ms) ease;
+}
+
+.docs-annotated:has(li[data-n="1"]:hover) .docs-annotated-pin[data-n="1"],
+.docs-annotated:has(li[data-n="2"]:hover) .docs-annotated-pin[data-n="2"],
+.docs-annotated:has(li[data-n="3"]:hover) .docs-annotated-pin[data-n="3"],
+.docs-annotated:has(li[data-n="4"]:hover) .docs-annotated-pin[data-n="4"],
+.docs-annotated:has(li[data-n="5"]:hover) .docs-annotated-pin[data-n="5"],
+.docs-annotated:has(li[data-n="6"]:hover) .docs-annotated-pin[data-n="6"],
+.docs-annotated:has(li[data-n="7"]:hover) .docs-annotated-pin[data-n="7"],
+.docs-annotated:has(li[data-n="8"]:hover) .docs-annotated-pin[data-n="8"],
+.docs-annotated:has(li[data-n="9"]:hover) .docs-annotated-pin[data-n="9"] {
+  box-shadow: 0 0 0 3px rgb(0 0 0 / 0.45), 0 0 0 6px rgb(250 250 250 / 0.55);
+}
+
+@media (max-width: 39.99rem) {
+  .docs-annotated-pin {
+    width: 16px;
+    height: 16px;
+    box-shadow: 0 0 0 2px rgb(0 0 0 / 0.45);
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .docs-annotated-pin {
+    transition: none;
+  }
+}
+
+.docs-annotated-caption {
+  margin-top: 12px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.docs-annotated-legend {
+  display: grid;
+  gap: 12px 24px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 40rem) {
+  .docs-annotated-legend {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.docs-annotated-legend li {
+  display: flex;
+  gap: 10px;
+  color: var(--body);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.docs-annotated-number {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  place-items: center;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.docs-annotated-title {
+  display: block;
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.docs-annotated-text code {
+  font-size: 0.9em;
 }

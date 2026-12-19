@@ -30,9 +30,7 @@ Orchestrator が最も力を発揮するのは、各ワーカーに明確でレ�
 <span id="the-basic-loop" />
 ## 基本の流れ
 
-```text
-add project -> start session -> isolated worktree -> pull request -> CI/review -> merge -> cleanup
-```
+<Flow steps={["プロジェクトを追加", "セッションを開始", "分離されたワークツリー", "プルリクエスト", "CI とレビュー", "マージ", "後片付け"]} />
 
 セッションは、デスクトップアプリまたは任意の CLI から作成します。Orchestrator は選択したエージェントのインターフェースを起動し、保存されたアクティビティとプルリクエストのデータを組み合わせて、セッションの状態を表示します。
 

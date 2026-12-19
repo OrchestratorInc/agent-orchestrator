@@ -115,6 +115,73 @@ function decodeEntities(text: string): string {
   return text.replace(/&#x22;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
 }
 
+/** Reads a tag that may span several lines, starting at lines[index]; returns it and its last line's index. */
+function readTag(lines: string[], index: number): { tag: string; end: number } {
+  let tag = lines[index]!.trim();
+  let end = index;
+  while (!tagComplete(tag) && !openingComplete(tag) && end + 1 < lines.length) tag += `\n${lines[++end]!.trim()}`;
+  return { tag, end };
+}
+
+function imageMarkdown(attrs: Record<string, string>): string {
+  const src = attrs.src ?? "";
+  return `![${decodeEntities(attrs.alt ?? "")}](${src.startsWith("/") ? `${COMPANY.DOCS_URL}${src}` : src})`;
+}
+
+/** An annotated screenshot: the image, then its numbered points as a numbered list. */
+function annotatedMarkdown(lines: string[], index: number): { markdown: string; end: number } {
+  const opening = readTag(lines, index);
+  const image = imageMarkdown(attributes(opening.tag));
+  if (tagComplete(opening.tag)) return { markdown: image, end: opening.end };
+  const items: string[] = [];
+  let end = opening.end + 1;
+  for (; end < lines.length && lines[end]!.trim() !== "</Annotated>"; end++) {
+    if (!/^<Mark\b/.test(lines[end]!.trim())) continue;
+    const contentIndent = (/^\s*/.exec(lines[end]!)?.[0].length ?? 0) + 2;
+    const mark = readTag(lines, end);
+    end = mark.end;
+    const parts: string[] = [];
+    if (!tagComplete(mark.tag)) {
+      while (end + 1 < lines.length && lines[end + 1]!.trim() !== "</Mark>") {
+        const line = lines[++end]!;
+        if (line.trim()) parts.push(line.slice(Math.min(contentIndent, /^\s*/.exec(line)?.[0].length ?? 0)));
+      }
+      end++;
+    }
+    const text = parts.join("").replace(/\s+/g, " ").trim();
+    const title = decodeEntities(attributes(mark.tag).title ?? "");
+    items.push(`${items.length + 1}. **${title}**${text ? `: ${text}` : ""}`);
+  }
+  return { markdown: [image, ...(items.length > 0 ? ["", ...items] : [])].join("\n"), end };
+}
+
+/** A diagram: its label, one list item per column naming its boxes, then its caption. */
+function diagramMarkdown(lines: string[], index: number): { markdown: string; end: number } {
+  const opening = readTag(lines, index);
+  const { label, caption } = attributes(opening.tag);
+  const columns: { title: string; nodes: string[] }[] = [];
+  let end = opening.end + 1;
+  for (; end < lines.length && lines[end]!.trim() !== "</Diagram>"; end++) {
+    const trimmed = lines[end]!.trim();
+    if (/^<DiagramColumn\b/.test(trimmed)) columns.push({ title: decodeEntities(attributes(trimmed).title ?? ""), nodes: [] });
+    else if (/^<DiagramNode\b/.test(trimmed)) {
+      const node = readTag(lines, end);
+      end = node.end;
+      const decoded = decodeEntities(node.tag);
+      const attrs = attributes(node.tag);
+      const parts = [...(/parts=["{]?\[([^\]]*)\]/.exec(decoded)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
+      const details = [attrs.detail ? decodeEntities(attrs.detail) : "", ...parts].filter(Boolean);
+      columns.at(-1)?.nodes.push(`${decodeEntities(attrs.title ?? "")}${details.length > 0 ? ` (${details.join(", ")})` : ""}`);
+    }
+  }
+  const markdown = [
+    ...(label ? [`${decodeEntities(label)}:`, ""] : []),
+    ...columns.map((column, i) => `${i + 1}. **${column.title}**: ${column.nodes.join("; ")}`),
+    ...(caption ? ["", decodeEntities(caption)] : []),
+  ].join("\n");
+  return { markdown, end };
+}
+
 /** Components whose whole tag is converted. A tag may span several lines. */
 const TAG_START = /^<(PlatformSupport|Card|FeatureCard|Screenshot|SectionHeader|AgentColumns|InDepth|Flow)\b/;
 
@@ -130,7 +197,7 @@ function convertTag(name: string, tag: string): string | null {
     case "PlatformSupport":
       return platformSupportMarkdown(tag);
     case "Screenshot":
-      return `![${attrs.alt ?? ""}](${attrs.src?.startsWith("/") ? `${COMPANY.DOCS_URL}${attrs.src}` : (attrs.src ?? "")})`;
+      return imageMarkdown(attrs);
     case "SectionHeader":
       return attrs.title ? `## ${attrs.title}` : null;
     case "Flow": {
@@ -191,6 +258,14 @@ export function expandComponents(markdown: string): string {
       const href = attributes(tag).href;
       out.push(href ? `- [${text}](${docsHref(href)})` : text);
       index = end;
+      continue;
+    }
+
+    const block = /^<Annotated\b/.test(trimmed) ? annotatedMarkdown : /^<Diagram\b/.test(trimmed) ? diagramMarkdown : undefined;
+    if (block) {
+      const converted = block(lines, index);
+      out.push(converted.markdown);
+      index = converted.end;
       continue;
     }
 

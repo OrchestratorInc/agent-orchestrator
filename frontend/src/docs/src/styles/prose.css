@@ -362,3 +362,13 @@ figure.shiki button[aria-label]:hover {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+
+/* Prompts are prose to paste: they wrap instead of scrolling. */
+figure.shiki[data-wrap] pre {
+  width: auto;
+}
+
+figure.shiki[data-wrap] :is(pre, code, .line) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

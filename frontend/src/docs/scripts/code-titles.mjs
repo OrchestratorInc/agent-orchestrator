@@ -52,3 +52,21 @@ export function rehypeCodeTitles() {
     visit(tree);
   };
 }
+
+/**
+ * A block titled "Prompt" is prose to paste into an agent, not code: after
+ * highlighting, mark it so its lines wrap instead of scrolling sideways.
+ */
+export function rehypePromptWrap() {
+  /** @param {import("hast").Root} tree */
+  return (tree) => {
+    /** @param {any} node */
+    const visit = (node) => {
+      if (node.type === "element" && node.tagName === "pre" && node.properties?.title === "Prompt") {
+        node.properties["data-wrap"] = "";
+      }
+      node.children?.forEach(visit);
+    };
+    visit(tree);
+  };
+}

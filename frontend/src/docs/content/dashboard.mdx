@@ -7,12 +7,28 @@ The Orchestrator desktop app is where you manage projects and sessions. Open a w
 
 ## The app shell
 
-| Area | What it contains |
-| --- | --- |
-| **Left sidebar** | **Search** (opens the command palette), **Automations**, and **Artifacts** at the top. **Sessions** lists agents outside any project. **Projects** lists each project with its orchestrator and worker sessions; **+** next to **Projects** adds one. Pin a session or project to keep it at the top. The footer holds your account, **Usage**, **Mobile** (**Connect mobile** on Windows and Linux), the notification bell, and **Settings**. |
-| **Board** | A project's sessions grouped into **Building**, **Validating**, **In review**, and **Ready**. **Validating** means Orchestrator's own review loop is working on the pull request; **In review** means it is a person's turn. Press Cmd+F (Ctrl+F) to search the board. |
-| **Center pane** | The session's Chat or Terminal UI in its own tab, with more tabs for terminals, open files, and reviewers. Right-click a tab, or click **⋮** on the session tab, for its actions. |
-| **Inspector** (right sidebar) | **Summary**, **Files**, and **Browser**; **Reviews** for a worker until its pull requests are merged or closed; **Artifacts**, **Side chat**, **Subagents**, **Background tasks**, and **Computer use** when the session has them. With Developer mode on, local workers also get a **Device** tab for an iOS Simulator or Android Emulator. |
+The project board is the home screen. The sidebar on the left stays on every screen; the board fills the rest.
+
+<Annotated src="/docs/images/desktop/shell-board.jpg" alt="The project board, with the sidebar on the left and Building, Validating, In review and Ready columns" width={2160} height={1350}>
+	<Mark x={11.6} y={10.6} title="Search, Automations, Artifacts">Search opens the command palette (Cmd+K or Ctrl+K). Automations holds recurring work; Artifacts collects what agents produced.</Mark>
+	<Mark x={8.3} y={24.1} title="Projects">Each project lists its orchestrator and worker sessions. **+** adds a project; **Sessions** above holds agents outside any project.</Mark>
+	<Mark x={28.9} y={8.3} title="Board columns">**Building**, **Validating** (Orchestrator's own review loop is on the pull request), **In review** (a person's turn) and **Ready**.</Mark>
+	<Mark x={49.4} y={43.3} title="Card status">What is happening inside a column, such as **Fixing CI failures**, **Addressing comments** or **Merge conflicts**.</Mark>
+	<Mark x={65.5} y={3.6} title="Search the board">Find a card on the board. Cmd+F (Ctrl+F).</Mark>
+	<Mark x={93.8} y={8.3} title="Orchestrator, Task, alerts">Open the project's orchestrator, start a task, or open the notification bell.</Mark>
+	<Mark x={7.6} y={97.1} title="Sidebar footer">Your account, **Usage**, **Mobile** (**Connect mobile** on Windows and Linux) and **Settings**.</Mark>
+</Annotated>
+
+Select a session in the sidebar or on the board to open it. The center pane holds the agent; the inspector on the right holds everything about its work.
+
+<Annotated src="/docs/images/desktop/session-summary.jpg" alt="A session with the agent's terminal in the center and the inspector's Summary tab on the right, showing its pull request" width={2160} height={1350}>
+	<Mark x={53.7} y={3.6} title="Session tabs">The agent, reviewers, extra terminals and open files each get a tab. Right-click a tab, or click **⋮** on the session tab, for its actions.</Mark>
+	<Mark x={41.3} y={39.7} title="Agent pane">The session's Chat or Terminal UI. Orchestrator reopens the interface the session last used.</Mark>
+	<Mark x={75.0} y={3.6} title="Inspector tabs">**Summary**, **Files**, **Reviews** and **Browser**. **Artifacts**, **Side chat**, **Subagents**, **Background tasks** and **Computer use** appear when the session has them.</Mark>
+	<Mark x={78.5} y={19.4} title="Pull request">Checks, review status and mergeability for each linked pull request, with links to GitHub or GitLab.</Mark>
+	<Mark x={76.4} y={40.9} title="Session controls">Whether this session's agent fixes failing checks and review comments on its own.</Mark>
+	<Mark x={90.9} y={7.6} title="Toggle the inspector">Cmd+Shift+B (Ctrl+Shift+B). With Developer mode on, local workers also get a **Device** tab for an iOS Simulator or Android Emulator.</Mark>
+</Annotated>
 
 Orchestrator remembers the session's committed interface mode. Opening a Chat session restores its paged conversation timeline; opening a TUI session reconnects to its terminal through the daemon mux.
 
@@ -39,6 +55,16 @@ Board cards also show what is happening inside a column, such as **Fixing CI fai
 A failed or unknown runtime probe alone is not proof that a session is dead.
 
 ## Work in Chat
+
+<Annotated src="/docs/images/desktop/session-chat.jpg" alt="A Chat session: the prompt, a folded Worked for row with the agent's steps, its reply, and the composer" width={2160} height={1350}>
+	<Mark x={43.8} y={11.1} title="Your prompt">Each message you send starts a turn.</Mark>
+	<Mark x={41.0} y={21.4} title="Worked for">A settled turn folds its tool calls here. Open it to see each step.</Mark>
+	<Mark x={49.0} y={32.3} title="Steps">Commands, searches and file edits, grouped. Open a group to see its output and changed files.</Mark>
+	<Mark x={36.1} y={52.9} title="Copy and Fork">Copy the reply, or [fork the session](/guides/session-forks) from this turn.</Mark>
+	<Mark x={52.8} y={87.4} title="Composer">Type `/` for skills and commands, `@` to add files as context. Attach images and files with **+**.</Mark>
+	<Mark x={43.1} y={94.3} title="Agent and model">Choose the agent, model and reasoning effort where the provider supports it (Cmd+Shift+M).</Mark>
+	<Mark x={67.0} y={94.3} title="Permissions">How much the agent may do without asking you first.</Mark>
+</Annotated>
 
 Chat sessions show durable messages, provider activities, commands, plans, changed files, approvals, structured questions, usage, and compaction state. A settled turn folds its tool calls behind a **Worked for** row; open it to see each step. History loads in bounded pages so long-running sessions remain responsive. Press Cmd+F (Ctrl+F) to search the whole conversation.
 
@@ -75,6 +101,15 @@ Once a session has a linked pull request, the inspector's **Summary** shows a co
 
 Orchestrator can run configured reviewer agents, send review findings back to the worker, resolve review comments, and request a merge. Raw CI logs and full review bodies are not part of the concise desktop summary.
 
+<Annotated src="/docs/images/desktop/session-reviews.jpg" alt="The Reviews tab: the reviewer agent, Auto-review, Review now, and a review thread sent back to the worker" width={2160} height={1350}>
+	<Mark x={72.7} y={7.3} title="Reviews tab">Present for a worker until its pull requests are merged or closed.</Mark>
+	<Mark x={42.6} y={3.6} title="Reviewer tab">A reviewer agent runs in its own tab beside the worker.</Mark>
+	<Mark x={93.0} y={15.9} title="Auto-review">Start a review on its own whenever the pull request is eligible and the worker is idle.</Mark>
+	<Mark x={84.7} y={23.6} title="Review now">Run the reviewer once, and see when it last ran.</Mark>
+	<Mark x={80.6} y={32.7} title="Review threads">Open and resolved comments for each pull request.</Mark>
+	<Mark x={78.5} y={42.1} title="Sent to agent">Findings Orchestrator handed back to the worker to fix.</Mark>
+</Annotated>
+
 Turn on **Auto-review** in the **Reviews** tab for one session, or turn on **Auto review PRs** in the project settings for new sessions. Orchestrator starts a review only when the pull request is eligible and the worker is idle. This does not enable automatic merge.
 
 In **Files**, choose which changes to review: uncommitted changes, all commits, or selected commits. Looking at local changes does not publish a review to the repository.
@@ -82,6 +117,14 @@ In **Files**, choose which changes to review: uncommitted changes, all commits, 
 ## Browser preview
 
 The Browser tab shows the page selected for the session with `ao preview`, `ao preview <url>`, or `ao preview start`, and any tabs you or the agent open in it. Orchestrator does not pick a preview target on its own when a worker starts.
+
+<Annotated src="/docs/images/desktop/session-browser.jpg" alt="The Browser tab showing a worker's local app next to its terminal" width={2160} height={1350}>
+	<Mark x={43.0} y={19.8} title="Pick the page">`ao preview <url>` in the session selects what the Browser tab shows.</Mark>
+	<Mark x={65.3} y={3.6} title="Address bar">Copy the address or open it in your own browser.</Mark>
+	<Mark x={57.9} y={8.1} title="Tabs and navigation">Back, forward, reload, and **+** for another tab.</Mark>
+	<Mark x={90.9} y={8.1} title="Tools">**Annotate page** to send feedback to Chat, pop the view out, take a screenshot, open DevTools, or switch profile.</Mark>
+	<Mark x={72.3} y={59.5} title="The page">You and the agent drive the same page: the agent can click, type and take snapshots here.</Mark>
+</Annotated>
 
 Sessions that have not chosen a profile use the default browser profile, or a temporary browser when no default is set. A temporary browser starts signed out and is discarded when the session ends. Named profiles keep cookies and storage and can be reused across sessions; sessions using the same named profile deliberately share that browser state. In project settings, **Sessions start in** picks the default profile or a temporary browser for that project's new sessions.
 
@@ -119,6 +162,8 @@ Paired phones can receive push notifications when they have permission and the d
 
 ## Settings
 
+<Annotated src="/docs/images/desktop/settings.jpg" alt="Settings, General page, with Appearance, Navigation and Sessions groups" width={2160} height={1350} />
+
 The desktop app writes settings through the daemon API; it does not directly edit the database or run session logic in the renderer.
 
 **App settings** (the gear in the sidebar footer, or Cmd+,):
@@ -136,6 +181,10 @@ The desktop app writes settings through the daemon API; it does not directly edi
 Cloud projects add pages such as **Repositories**, **Instructions**, and **Sharing**. Worker and orchestrator rules for a local project are set with [`ao project set-config`](/configuration/projects#update-from-the-cli). GitHub and GitLab provide pull-request and issue data.
 
 ## Keyboard shortcuts
+
+The command palette (Cmd+K or Ctrl+K) reaches every session, chat, file and command by name, and lists sessions that need you first.
+
+<Annotated src="/docs/images/desktop/command-palette.jpg" alt="The command palette with New task, Open orchestrator and Project settings, and sessions that need attention" width={1680} height={1100} />
 
 Press Cmd+/ (Ctrl+/) to list every shortcut. Change or add bindings in **Settings → Shortcuts**. Common defaults:
 

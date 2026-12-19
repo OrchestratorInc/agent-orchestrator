@@ -48,7 +48,9 @@ export function articleRoute(locale: SupportedLocale) {
     const githubUrl = sourceUrl(page);
     const full = Boolean(page.data.full);
     const components = getMDXComponents({
-      a: ({ href, ...rest }: ComponentProps<"a">) => <RelativeLink href={localizeHref(href, locale)} {...rest} />,
+      // A file such as /agent-setup.md is not a route: a plain anchor, so Next does not prefetch it and log a 404.
+      a: ({ href, ...rest }: ComponentProps<"a">) =>
+        href && /^\/[^?#]*\.[a-z]+(?:[?#]|$)/i.test(href) ? <a href={href} {...rest} /> : <RelativeLink href={localizeHref(href, locale)} {...rest} />,
       Card: ({ href, ...rest }: ComponentProps<typeof Card>) => <Card href={localizeHref(href, locale)} {...rest} />,
     });
 

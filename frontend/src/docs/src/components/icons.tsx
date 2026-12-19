@@ -199,3 +199,86 @@ export const Bot = icon(
     <path d="M8.1 13.3C8.7 13.8 11.3 13.8 11.9 13.3" />
   </>,
 );
+
+export const LayoutDashboard = icon(
+  "layout-dashboard",
+  <>
+    <rect x="3.0" y="3.2" width="5.8" height="7.6" rx="1.7" />
+    <rect x="11.2" y="3.2" width="5.8" height="4.8" rx="1.7" />
+    <rect x="3.0" y="13.0" width="5.8" height="3.8" rx="1.5" />
+    <rect x="11.2" y="10.2" width="5.8" height="6.6" rx="1.7" />
+  </>,
+);
+
+export const Smartphone = icon(
+  "smartphone",
+  <>
+    <rect x="5.25" y="2.6" width="9.5" height="14.8" rx="2.5" />
+    <path d="M8.75 14.75H11.25" />
+  </>,
+);
+
+export const Server = icon(
+  "server",
+  <>
+    <rect x="3.0" y="3.4" width="14.0" height="5.4" rx="1.8" />
+    <rect x="3.0" y="11.2" width="14.0" height="5.4" rx="1.8" />
+    <path d="M6.0 6.1H6.02" strokeWidth="2.0" />
+    <path d="M6.0 13.9H6.02" strokeWidth="2.0" />
+  </>,
+);
+
+export const Layers = icon(
+  "layers",
+  <>
+    <path d="M10 3.2L16.6 6.8L10 10.4L3.4 6.8L10 3.2Z" />
+    <path d="M3.4 10.2L10 13.8L16.6 10.2" />
+    <path d="M3.4 13.4L10 17.0L16.6 13.4" />
+  </>,
+);
+
+export const Archive = icon(
+  "archive",
+  <>
+    <rect x="2.9" y="3.6" width="14.2" height="3.6" rx="1.2" />
+    <path d="M4.2 7.2V14.2C4.2 15.4 5.15 16.35 6.35 16.35H13.65C14.85 16.35 15.8 15.4 15.8 14.2V7.2" />
+    <path d="M8.3 10.6H11.7" />
+  </>,
+);
+
+export const Plug = icon(
+  "plug",
+  <>
+    <path d="M11.8 5.2L14.2 2.8" />
+    <path d="M14.8 8.2L17.2 5.8" />
+    <path d="M10.2 3.8L16.2 9.8L13.5 12.5C12.0 14.0 9.55 14.0 8.05 12.5L7.5 11.95C6.0 10.45 6.0 8.0 7.5 6.5L10.2 3.8Z" />
+    <path d="M7.6 12.4L3.6 16.4" />
+  </>,
+);
+
+export const Chat = icon(
+  "chat",
+  <path d="M16.7 9.6C16.7 13.15 13.7 16.0 10.0 16.0C8.85 16.0 7.75 15.72 6.8 15.22L3.55 16.15L4.5 13.1C3.75 12.1 3.3 10.9 3.3 9.6C3.3 6.05 6.3 3.2 10.0 3.2C13.7 3.2 16.7 6.05 16.7 9.6Z" />,
+);
+
+export const GitPullRequest = icon(
+  "git-pull-request",
+  <>
+    <circle cx="5.6" cy="5.2" r="1.85" />
+    <circle cx="5.6" cy="14.8" r="1.85" />
+    <circle cx="14.4" cy="14.8" r="1.85" />
+    <path d="M5.6 7.05V12.95" />
+    <path d="M14.4 12.95V7.8C14.4 6.35 13.25 5.2 11.8 5.2H10.2" />
+    <path d="M11.9 3.45L10.05 5.2L11.9 6.95" />
+  </>,
+);
+
+export const Globe = icon(
+  "globe",
+  <>
+    <circle cx="10" cy="10" r="6.8" />
+    <ellipse cx="10" cy="10" rx="3.1" ry="6.8" />
+    <path d="M3.55 7.75H16.45" />
+    <path d="M3.55 12.25H16.45" />
+  </>,
+);

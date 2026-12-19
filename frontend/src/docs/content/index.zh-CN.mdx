@@ -30,9 +30,7 @@ Orchestrator 是一款用于监督 AI 编程代理的桌面应用。它为每个
 <span id="the-basic-loop" />
 ## 基本流程
 
-```text
-add project -> start session -> isolated worktree -> pull request -> CI/review -> merge -> cleanup
-```
+<Flow steps={["添加项目", "启动会话", "隔离的工作树", "拉取请求", "CI 与审查", "合并", "清理"]} />
 
 你可以在桌面应用或可选的 CLI 中创建会话。Orchestrator 会启动所选代理的界面，并结合已保存的活动和拉取请求数据来显示会话状态。
 
