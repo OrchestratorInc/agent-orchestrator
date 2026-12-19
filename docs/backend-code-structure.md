@@ -706,6 +706,9 @@ graph LR
 - `AO_DATA_DIR` — SQLite data directory (default: ~/.ao/data)
 - `AO_AGENT` — Compatibility agent adapter (default: claude-code)
 - `GITHUB_TOKEN` — GitHub authentication
+- `AO_GITLAB_TOKEN` / `GITLAB_TOKEN` — GitLab authentication. gitlab.com uses these first, then the credential `glab` stores for gitlab.com. A self-managed host uses its `AO_GITLAB_HOST_TOKENS` entry first, then the credential `glab` stores for that host, then these.
+- `AO_GITLAB_ALLOWED_HOSTS` — Comma-separated self-managed GitLab hosts, each optionally with a port (gitlab.com is always allowed)
+- `AO_GITLAB_HOST_TOKENS` — `host=token,host=token` per-host token overrides for self-managed GitLab
 
 ---
 
