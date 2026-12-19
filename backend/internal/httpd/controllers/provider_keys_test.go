@@ -12,12 +12,12 @@ import (
 
 type fakeProviderKeyService struct {
 	fakeAgentAuthService
-	name, secret     string
-	device           bool
-	removed          string
-	removedRevision  string
-	removeErr        error
-	options          agentauth.LoginOptions
+	name, secret    string
+	device          bool
+	removed         string
+	removedRevision string
+	removeErr       error
+	options         agentauth.LoginOptions
 }
 
 func (f *fakeProviderKeyService) ProviderKeys(context.Context) ([]agentauth.ProviderKey, error) {
