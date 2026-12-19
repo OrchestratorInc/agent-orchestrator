@@ -26,7 +26,7 @@ vi.mock("./agent-viewer", async (importOriginal) => {
 	};
 });
 
-import { createCloudAgentProxy, retryAfterMs, type CloudAgentProxy } from "./cloud-agent-proxy";
+import { createCloudAgentProxy, reconnectBackoffMs, retryAfterMs, type CloudAgentProxy } from "./cloud-agent-proxy";
 
 type Seen = { method: string; url: string; auth?: string; cookie?: string; origin?: string; body: string };
 
@@ -155,6 +155,70 @@ describe("cloud agent proxy", () => {
 		now += 2_000;
 		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 		expect(seen).toHaveLength(2);
+	});
+
+	it("asks again after 1, 2, then 5 seconds while the worker is reconnecting, and starts over once it is back", async () => {
+		let reconnecting = true;
+		const { baseUrl, seen } = await startCp();
+		// A 409 the CP sends while the worker is reconnecting, stats once it is back.
+		cp?.removeAllListeners("request");
+		cp?.on("request", (req: IncomingMessage, res) => {
+			seen.push({ method: req.method ?? "", url: req.url ?? "", body: "" });
+			req.resume();
+			if (reconnecting) {
+				res.writeHead(409, { "content-type": "application/json", "retry-after": "1" });
+				res.end(`{"code":"AGENT_BROWSER_UNAVAILABLE","details":{"reason":"worker_reconnecting"}}`);
+			} else {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(`{"running":true}`);
+			}
+		});
+		proxy = createCloudAgentProxy(() => dataDir);
+		let now = 1_000_000;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		const ask = () => proxy!.agentBrowserUrl(baseUrl, "org-1", "ses-1");
+
+		expect(await ask()).toBe("");
+		expect(seen).toHaveLength(1);
+		// Waits 1 s, then 2 s, then 5 s, and stays at 5 s.
+		for (const wait of [1_000, 2_000, 5_000, 5_000]) {
+			const asked = seen.length;
+			now += wait - 1;
+			expect(await ask()).toBe("");
+			// Not yet: no request before the wait is over.
+			expect(seen).toHaveLength(asked);
+			now += 1;
+			expect(await ask()).toBe("");
+			expect(seen).toHaveLength(asked + 1);
+		}
+		reconnecting = false;
+		now += 5_000;
+		expect(await ask()).not.toBe("");
+		// Back to 1 s for the next reconnect.
+		reconnecting = true;
+		expect(await ask()).toBe("");
+		const asked = seen.length;
+		now += 1_000;
+		expect(await ask()).toBe("");
+		expect(seen).toHaveLength(asked + 1);
+	});
+
+	it("keeps the Retry-After wait for a 409 that does not say the worker is reconnecting", async () => {
+		const { baseUrl, seen } = await startCp(() => 409, `{"code":"AGENT_BROWSER_UNAVAILABLE","details":{"reason":"other"}}`, { "retry-after": "1" });
+		proxy = createCloudAgentProxy(() => dataDir);
+		let now = 1_000_000;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		now += 4_999;
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		expect(seen).toHaveLength(1);
+		now += 1;
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		expect(seen).toHaveLength(2);
+	});
+
+	it("reads the reconnect backoff", () => {
+		expect([0, 1, 2, 3, 10, -1].map(reconnectBackoffMs)).toEqual([1_000, 2_000, 5_000, 5_000, 5_000, 1_000]);
 	});
 
 	it("reads Retry-After within bounds", () => {
