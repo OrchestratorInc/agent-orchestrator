@@ -17,14 +17,6 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Ajanlar"
 
-msgctxt "ask box"
-msgid "Ask"
-msgstr "Sor"
-
-msgctxt "ask box"
-msgid "Ask about this page"
-msgstr "Bu sayfa hakkında sor"
-
 msgid "Back to the docs home"
 msgstr "Belgelerin ana sayfasına dön"
 
@@ -110,7 +102,7 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Sonraki"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Next page"
 msgstr "Sonraki sayfa"
 
@@ -129,10 +121,6 @@ msgstr "Bildirimler"
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "Bu sayfada"
-
-#. placeholder {0}: claude.name
-msgid "Open in {0}"
-msgstr "{0} içinde aç"
 
 msgid "Open in {name}"
 msgstr "{name} ile aç"
@@ -156,7 +144,7 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Önceki"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Previous page"
 msgstr "Önceki sayfa"
 
@@ -170,10 +158,6 @@ msgstr "Başvuru"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Çalışma ortamları"
-
-msgctxt "ask box"
-msgid "Search"
-msgstr "Ara"
 
 msgctxt "search"
 msgid "Search"

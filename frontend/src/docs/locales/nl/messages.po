@@ -17,14 +17,6 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agents"
 
-msgctxt "ask box"
-msgid "Ask"
-msgstr "Vragen"
-
-msgctxt "ask box"
-msgid "Ask about this page"
-msgstr "Vraag over deze pagina"
-
 msgid "Back to the docs home"
 msgstr "Terug naar de startpagina van de documentatie"
 
@@ -110,7 +102,7 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Volgende"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Next page"
 msgstr "Volgende pagina"
 
@@ -129,10 +121,6 @@ msgstr "Meldingen"
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "Op deze pagina"
-
-#. placeholder {0}: claude.name
-msgid "Open in {0}"
-msgstr "Openen in {0}"
 
 msgid "Open in {name}"
 msgstr "Openen in {name}"
@@ -156,7 +144,7 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Vorige"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Previous page"
 msgstr "Vorige pagina"
 
@@ -170,10 +158,6 @@ msgstr "Naslag"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Runtimes"
-
-msgctxt "ask box"
-msgid "Search"
-msgstr "Zoeken"
 
 msgctxt "search"
 msgid "Search"

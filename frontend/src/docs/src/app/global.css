@@ -42,7 +42,6 @@ body {
 :is(
     .docs-icon-button,
     .docs-cta,
-    .docs-search-pill,
     .docs-pill,
     .docs-button,
     .docs-tab,
@@ -55,9 +54,7 @@ body {
     .docs-tile,
     .docs-card,
     .docs-feature-card,
-    .docs-dock-send,
     .docs-dock-field,
-    .docs-dock-ask,
     .docs-dock-icon
   ):focus-visible {
   outline: 2px solid var(--ring);
@@ -137,26 +134,6 @@ body {
 }
 
 .docs-tab[aria-current="page"] {
-  color: var(--foreground);
-}
-
-.docs-search-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: 220px;
-  height: 32px;
-  padding-inline: 10px 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--secondary);
-  color: var(--muted-foreground);
-  font-size: 14px;
-  transition: border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-
-.docs-search-pill:hover {
-  border-color: var(--border-strong);
   color: var(--foreground);
 }
 
@@ -632,16 +609,15 @@ li[data-depth="3"] > .docs-toc-link {
 
 /* ── Bottom bar ───────────────────────────────────────────────────────────
  * Pinned under the reading column, over a fade of the page: a search field,
- * Ask (which turns the field into a question for Claude), the theme, and
- * the pages before and after this one. A popover surface with a hairline,
- * 12px corners and 8px controls, as everywhere else. */
+ * the theme, and the pages before and after this one. A popover surface
+ * with a hairline, 12px corners and 8px controls, as everywhere else. */
 
 .docs-dock-wrap {
   position: sticky;
   bottom: 16px;
   z-index: 30;
   width: 100%;
-  max-width: 40rem;
+  max-width: 32rem;
   margin: 96px auto 0;
 }
 
@@ -700,42 +676,6 @@ button.docs-dock-field:hover {
   margin-inline-end: 4px;
 }
 
-.docs-dock-input {
-  min-width: 0;
-  flex: 1 1 auto;
-  border: 0;
-  background: transparent;
-  color: var(--foreground);
-  font-size: 14px;
-  outline: none;
-}
-
-.docs-dock-input::placeholder {
-  color: var(--muted-foreground);
-}
-
-.docs-dock-send {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
-
-.docs-dock-send svg {
-  width: 16px;
-  height: 16px;
-}
-
-.docs-dock-send:disabled {
-  background: var(--secondary);
-  color: var(--passive);
-  cursor: default;
-}
-
 .docs-dock-divider {
   width: 1px;
   height: 20px;
@@ -744,9 +684,9 @@ button.docs-dock-field:hover {
   background: var(--border);
 }
 
-.docs-dock-ask,
 .docs-dock-icon {
   display: inline-flex;
+  width: 36px;
   height: 36px;
   flex-shrink: 0;
   align-items: center;
@@ -756,33 +696,13 @@ button.docs-dock-field:hover {
   transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.docs-dock-ask {
-  gap: 8px;
-  padding-inline: 10px;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.docs-dock-ask .docs-glyph {
-  background-color: currentColor;
-}
-
-.docs-dock-icon {
-  width: 36px;
-}
-
 .docs-dock-icon svg {
   width: 16px;
   height: 16px;
 }
 
-:is(.docs-dock-ask, a.docs-dock-icon, button.docs-dock-icon):hover {
+:is(a.docs-dock-icon, button.docs-dock-icon):hover {
   background: var(--hover);
-  color: var(--foreground);
-}
-
-.docs-dock-ask[aria-pressed="true"] {
-  background: var(--selected);
   color: var(--foreground);
 }
 

@@ -17,14 +17,6 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agen"
 
-msgctxt "ask box"
-msgid "Ask"
-msgstr "Tanya"
-
-msgctxt "ask box"
-msgid "Ask about this page"
-msgstr "Tanyakan tentang halaman ini"
-
 msgid "Back to the docs home"
 msgstr "Kembali ke beranda dokumentasi"
 
@@ -110,7 +102,7 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Berikutnya"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Next page"
 msgstr "Halaman berikutnya"
 
@@ -129,10 +121,6 @@ msgstr "Notifikasi"
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "Di halaman ini"
-
-#. placeholder {0}: claude.name
-msgid "Open in {0}"
-msgstr "Buka di {0}"
 
 msgid "Open in {name}"
 msgstr "Buka di {name}"
@@ -156,7 +144,7 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Sebelumnya"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Previous page"
 msgstr "Halaman sebelumnya"
 
@@ -170,10 +158,6 @@ msgstr "Referensi"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Runtime"
-
-msgctxt "ask box"
-msgid "Search"
-msgstr "Cari"
 
 msgctxt "search"
 msgid "Search"

@@ -17,14 +17,6 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "エージェント"
 
-msgctxt "ask box"
-msgid "Ask"
-msgstr "質問"
-
-msgctxt "ask box"
-msgid "Ask about this page"
-msgstr "このページについて質問"
-
 msgid "Back to the docs home"
 msgstr "ドキュメントのトップへ戻る"
 
@@ -110,7 +102,7 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "次へ"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Next page"
 msgstr "次のページ"
 
@@ -129,10 +121,6 @@ msgstr "通知"
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "このページの内容"
-
-#. placeholder {0}: claude.name
-msgid "Open in {0}"
-msgstr "{0} で開く"
 
 msgid "Open in {name}"
 msgstr "{name} で開く"
@@ -156,7 +144,7 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "前へ"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Previous page"
 msgstr "前のページ"
 
@@ -170,10 +158,6 @@ msgstr "リファレンス"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "ランタイム"
-
-msgctxt "ask box"
-msgid "Search"
-msgstr "検索"
 
 msgctxt "search"
 msgid "Search"

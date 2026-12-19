@@ -17,14 +17,6 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agenti"
 
-msgctxt "ask box"
-msgid "Ask"
-msgstr "Zeptat se"
-
-msgctxt "ask box"
-msgid "Ask about this page"
-msgstr "Zeptat se na tuto stránku"
-
 msgid "Back to the docs home"
 msgstr "Zpět na úvod dokumentace"
 
@@ -110,7 +102,7 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Další"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Next page"
 msgstr "Další stránka"
 
@@ -129,10 +121,6 @@ msgstr "Oznámení"
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "Na této stránce"
-
-#. placeholder {0}: claude.name
-msgid "Open in {0}"
-msgstr "Otevřít v {0}"
 
 msgid "Open in {name}"
 msgstr "Otevřít v {name}"
@@ -156,7 +144,7 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Předchozí"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Previous page"
 msgstr "Předchozí stránka"
 
@@ -170,10 +158,6 @@ msgstr "Reference"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Běhová prostředí"
-
-msgctxt "ask box"
-msgid "Search"
-msgstr "Hledat"
 
 msgctxt "search"
 msgid "Search"

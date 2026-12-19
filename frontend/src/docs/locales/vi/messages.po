@@ -17,14 +17,6 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agent"
 
-msgctxt "ask box"
-msgid "Ask"
-msgstr "Hỏi"
-
-msgctxt "ask box"
-msgid "Ask about this page"
-msgstr "Hỏi về trang này"
-
 msgid "Back to the docs home"
 msgstr "Quay lại trang chủ tài liệu"
 
@@ -110,7 +102,7 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Tiếp theo"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Next page"
 msgstr "Trang tiếp theo"
 
@@ -129,10 +121,6 @@ msgstr "Thông báo"
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "Trên trang này"
-
-#. placeholder {0}: claude.name
-msgid "Open in {0}"
-msgstr "Mở trong {0}"
 
 msgid "Open in {name}"
 msgstr "Mở trong {name}"
@@ -156,7 +144,7 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Trước"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Previous page"
 msgstr "Trang trước"
 
@@ -170,10 +158,6 @@ msgstr "Tham khảo"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Môi trường chạy"
-
-msgctxt "ask box"
-msgid "Search"
-msgstr "Tìm kiếm"
 
 msgctxt "search"
 msgid "Search"

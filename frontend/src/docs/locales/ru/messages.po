@@ -17,14 +17,6 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Агенты"
 
-msgctxt "ask box"
-msgid "Ask"
-msgstr "Спросить"
-
-msgctxt "ask box"
-msgid "Ask about this page"
-msgstr "Спросить об этой странице"
-
 msgid "Back to the docs home"
 msgstr "Вернуться на главную страницу документации"
 
@@ -110,7 +102,7 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Далее"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Next page"
 msgstr "Следующая страница"
 
@@ -129,10 +121,6 @@ msgstr "Уведомления"
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "На этой странице"
-
-#. placeholder {0}: claude.name
-msgid "Open in {0}"
-msgstr "Открыть в {0}"
 
 msgid "Open in {name}"
 msgstr "Открыть в {name}"
@@ -156,7 +144,7 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Назад"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Previous page"
 msgstr "Предыдущая страница"
 
@@ -170,10 +158,6 @@ msgstr "Справочник"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Среды выполнения"
-
-msgctxt "ask box"
-msgid "Search"
-msgstr "Поиск"
 
 msgctxt "search"
 msgid "Search"

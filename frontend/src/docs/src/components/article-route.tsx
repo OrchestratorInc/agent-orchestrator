@@ -15,7 +15,7 @@ import { source } from "@/lib/source";
 import { articleLocales, articlePath, localizeHref } from "@/lib/translations";
 import { Card, getMDXComponents } from "./mdx";
 import { PageEyebrow } from "./docs-shell";
-import { AskDock, PageToc, TitleActions } from "./page-actions";
+import { BottomBar, PageToc, TitleActions } from "./page-actions";
 import { EnglishArticleNotice, LocalizedTitle } from "./page-locale";
 
 type Props = { params: Promise<{ slug?: string[] }> };
@@ -76,7 +76,7 @@ export function articleRoute(locale: SupportedLocale) {
               </div>
             </>
           )}
-          <AskDock markdownPath={markdown} />
+          <BottomBar />
         </article>
         {!full && <PageToc toc={page.data.toc} markdownPath={markdown} sourceUrl={githubUrl} />}
         <JsonLd data={articleStructuredData({ title: page.data.title, description: page.data.description, slugs: page.slugs, url: page.url, locale, path: page.path })} />

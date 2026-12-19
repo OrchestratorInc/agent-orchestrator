@@ -17,14 +17,6 @@ msgctxt "sidebar section"
 msgid "Agents"
 msgstr "Agentes"
 
-msgctxt "ask box"
-msgid "Ask"
-msgstr "Preguntar"
-
-msgctxt "ask box"
-msgid "Ask about this page"
-msgstr "Pregunta sobre esta página"
-
 msgid "Back to the docs home"
 msgstr "Volver al inicio de la documentación"
 
@@ -110,7 +102,7 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Siguiente"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Next page"
 msgstr "Página siguiente"
 
@@ -129,10 +121,6 @@ msgstr "Notificaciones"
 msgctxt "table of contents"
 msgid "On this page"
 msgstr "En esta página"
-
-#. placeholder {0}: claude.name
-msgid "Open in {0}"
-msgstr "Abrir en {0}"
 
 msgid "Open in {name}"
 msgstr "Abrir en {name}"
@@ -156,7 +144,7 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Anterior"
 
-msgctxt "ask box"
+msgctxt "bottom bar"
 msgid "Previous page"
 msgstr "Página anterior"
 
@@ -170,10 +158,6 @@ msgstr "Referencia"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Entornos de ejecución"
-
-msgctxt "ask box"
-msgid "Search"
-msgstr "Buscar"
 
 msgctxt "search"
 msgid "Search"

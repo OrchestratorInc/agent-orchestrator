@@ -5,7 +5,6 @@ import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react";
 import type * as PageTree from "fumadocs-core/page-tree";
 import { Popover, PopoverContent, PopoverTrigger } from "fumadocs-ui/components/ui/popover";
-import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -13,7 +12,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useState
 import { navLabel } from "@/i18n/ui-messages";
 import { COMPANY } from "@/lib/constants";
 import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavPage, type NavTab, type TabId } from "@/lib/nav";
-import { ArrowUpRight, ChevronDown, ChevronRight, Close, Ellipsis, Menu, Moon, Search, Sun } from "./icons";
+import { ArrowUpRight, ChevronDown, ChevronRight, Close, Ellipsis, Menu, Moon, Sun } from "./icons";
 import { LanguageSelect, LanguageSelectText } from "./language-select";
 
 type NavContextValue = { tabs: NavTab[]; pathname: string };
@@ -65,18 +64,6 @@ export function PageEyebrow() {
   const { tab, group, category } = locate(tabs, pathname);
   const label = category ? labelOf(i18n, category.name) : group ? groupTitle(i18n, group.title) : tabLabel(i18n, tab.id);
   return <p className="docs-eyebrow">{label}</p>;
-}
-
-function SearchPill() {
-  const { setOpenSearch, hotKey } = useSearchContext();
-  const { i18n } = useLingui();
-  return (
-    <button type="button" className="docs-search-pill" onClick={() => setOpenSearch(true)} aria-label={i18n._(msg({ message: "Open search", context: "search" }))}>
-      <Search className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-start">{i18n._(msg({ message: "Search docs", context: "search" }))}</span>
-      <kbd className="docs-kbd">{hotKey.map((key, index) => <span key={index}>{key.display}</span>)}</kbd>
-    </button>
-  );
 }
 
 export function ThemeToggle({ className = "docs-icon-button" }: { className?: string }) {
@@ -140,7 +127,6 @@ function Header({ homeUrl, onMenu }: { homeUrl: string; onMenu: () => void }) {
   const { i18n } = useLingui();
   const { tabs, pathname } = useNav();
   const active = locate(tabs, pathname).tab;
-  const { setOpenSearch } = useSearchContext();
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
@@ -162,17 +148,12 @@ function Header({ homeUrl, onMenu }: { homeUrl: string; onMenu: () => void }) {
           ))}
         </nav>
         <div className="docs-header-actions">
-          <SearchPill />
-          <ThemeToggle />
           <Link href="/installation" className="docs-cta">
             {i18n._(msg({ message: "Download", context: "header" }))}
           </Link>
           <MoreMenu />
         </div>
         <div className="docs-header-mobile">
-          <button type="button" className="docs-icon-button" onClick={() => setOpenSearch(true)} aria-label={i18n._(msg({ message: "Open search", context: "search" }))}>
-            <Search className="size-[18px]" />
-          </button>
           <button type="button" className="docs-icon-button" onClick={onMenu} aria-label={i18n._(msg({ message: "Toggle menu", context: "mobile menu" }))}>
             <Menu className="size-5" />
           </button>
