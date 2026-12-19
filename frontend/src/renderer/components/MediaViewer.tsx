@@ -14,10 +14,9 @@ import {
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Download, FilePlus, Image, Play, X } from "@/components/app-icons";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
-import { MAX_ARTIFACT_ZOOM, steppedZoom, wheelZoomFactor } from "../lib/artifact-zoom";
+import { MAX_ARTIFACT_ZOOM, steppedZoom, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { claimSwipe } from "../lib/swipe-ownership";
-import { artifactZoomAction } from "../../shared/shortcuts";
 import { useUiStore } from "../stores/ui-store";
 import { saveChatImage } from "./chat/chat-image-actions";
 import { ProductExternalLink } from "./ProductExternalLink";
@@ -229,9 +228,10 @@ function ZoomableViewerImage({
 			}
 		};
 
+		const isMac = /Mac/i.test(navigator.platform || navigator.userAgent || "");
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (isEditableTarget(event.target)) return;
-			const action = artifactZoomAction(event);
+			const action = zoomShortcut(event, isMac);
 			if (!action) return;
 			event.preventDefault();
 			if (action === "reset") applyZoom(1);
