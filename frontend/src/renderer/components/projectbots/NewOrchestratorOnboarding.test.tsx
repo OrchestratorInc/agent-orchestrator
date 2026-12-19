@@ -122,7 +122,6 @@ describe("NewOrchestratorOnboarding", () => {
 		// Named after the template until the name is edited, with its objective ready to edit.
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("QA Engineer");
 		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue(expect.stringContaining(QA_TEXT));
-		expect(screen.getByText("Hi, I'm QA Engineer.")).toBeInTheDocument();
 		await next();
 
 		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();

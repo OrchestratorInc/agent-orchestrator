@@ -13,7 +13,6 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { BotColorPicker } from "../bots/BotColorPicker";
 import { BotMascot } from "../bots/BotMascot";
-import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
@@ -60,12 +59,11 @@ function ObjectivePreview({ title, description, look }: { title: string; descrip
 	);
 }
 
-/** The identity step's preview: the orchestrator saying hello, with its name edited in place underneath, where step one shows the template's. */
+/** The identity step's preview: the orchestrator, with its name edited in place underneath, where step one shows the template's. */
 function CharacterPreview({ name, look, onName, onEnter }: { name: string; look: string; onName: (name: string) => void; onEnter: () => void }) {
 	const { t } = useTranslation();
 	return (
 		<>
-			<p className={cn(REPLY_BUBBLE_CLASS, "mb-5 max-w-full text-control")} aria-live="polite">{t("bots.setup.hello", { name: name.trim() || "…" })}</p>
 			<PreviewMascot look={look} />
 			<input
 				aria-label={t("bots.name")}
