@@ -55,7 +55,7 @@ describe("retained-stack host routes", () => {
 	it("reloads or mounts the app preview with its credential only on a verified connection", () => {
 		const preview = source("../app/preview/[id].tsx");
 		expect(preview).toContain("const appWaits = showingApp && !config && !appMounted.current;");
-		expect(preview).toContain(": appWaits ? <View style={styles.center}>{machine === \"rejected\" ? <MachineRejectedState /> : <EmptyState busy title=\"Connecting to this machine…\" />}</View> : <View style={styles.appPane}>");
+		expect(preview).toContain(": appWaits ? <View style={styles.center}>{machine === \"rejected\" ? <MachineRejectedState /> : <EmptyState busy title=\"Connecting to this machine…\" />}</View> : <KeyboardAvoidingView behavior=\"padding\" automaticOffset collapsable={false} enabled={avoidingKeyboard} style={styles.appPane}>");
 		const reload = between(preview, "const reloadApp = useCallback", "}, [config]);");
 		expectBefore(reload, "if (!currentConfig.current) {", "web.current?.reload();");
 		expect(reload).toContain("if (!config || !reloadWhenVerified.current) return;");

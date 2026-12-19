@@ -671,11 +671,14 @@ describe("mobile Chat API boundaries", () => {
 			entry: "README.md",
 			url: "http://ao.test:3011/api/v1/sessions/w-1/preview/files/README.md",
 			authenticated: true,
+			source: "file",
 		});
 		vi.mocked(fetch).mockResolvedValueOnce(response({ previewUrl: "https://example.com/demo" }));
 		expect(await getPreview(cfg, "w-1")).toMatchObject({
 			url: "https://example.com/demo",
 			authenticated: false,
+			source: "url",
+			sourceUrl: "https://example.com/demo",
 		});
 		expect(mobileReachablePreviewURL("http://127.0.0.1:5173", "ao.test")?.href).toBe("http://ao.test:5173/");
 		expect(mobileReachablePreviewURL("http://localhost:5173", "2001:db8::5")?.href).toBe("http://[2001:db8::5]:5173/");
@@ -689,6 +692,7 @@ describe("mobile Chat API boundaries", () => {
 			entry: "pages/test page.html",
 			url: "https://ao.example.com:443/api/v1/sessions/w-1/preview/artifacts/pages/test%20page.html",
 			authenticated: true,
+			source: "artifact",
 		});
 	});
 
