@@ -66,8 +66,9 @@ describe("connectedCredentialType", () => {
 });
 
 describe("cloudAgentInfos", () => {
-	it("offers Claude Code, Codex, Cursor, OpenCode, and Antigravity on cloud", () => {
-		expect(cloudAgentInfos([]).map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode", "agy"]);
+	// Antigravity (agy) is hidden from the Cloud UI for now (HIDDEN_CLOUD_AGENTS).
+	it("offers Claude Code, Codex, Cursor, and OpenCode on cloud, not Antigravity", () => {
+		expect(cloudAgentInfos([]).map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode"]);
 	});
 
 	it("marks an agent ready only when its connection is valid", () => {
@@ -81,7 +82,6 @@ describe("cloudAgentInfos", () => {
 			["codex", "not_ready"],
 			["cursor", "not_ready"],
 			["opencode", "not_ready"],
-			["agy", "not_ready"],
 		]);
 	});
 });
