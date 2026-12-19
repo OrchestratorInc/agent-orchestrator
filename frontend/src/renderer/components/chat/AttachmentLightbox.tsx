@@ -64,7 +64,7 @@ export function AttachmentLightbox({
 	const { t } = useTranslation();
 	// Nothing here is a Radix trigger, so focus goes back to whatever opened the preview.
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
-	const pressStartedOutside = useRef(false);
+	const backdropPress = useRef(false);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const save = () => {
 		void saveChatImage(src, name).catch((error: unknown) =>
@@ -95,11 +95,17 @@ export function AttachmentLightbox({
 				// The content fills the window, so a press on its empty part is outside the picture.
 				// Only a press that starts and ends there closes: dragging off the video's scrubber doesn't.
 				onMouseDown={(event) => {
-					pressStartedOutside.current = event.target === event.currentTarget;
+					backdropPress.current = event.target === event.currentTarget;
+				}}
+				onMouseUp={(event) => {
+					backdropPress.current &&= event.target === event.currentTarget;
+				}}
+				onMouseLeave={() => {
+					backdropPress.current = false;
 				}}
 				onClick={(event) => {
-					if (pressStartedOutside.current && event.target === event.currentTarget) onOpenChange(false);
-					pressStartedOutside.current = false;
+					if (backdropPress.current && event.target === event.currentTarget) onOpenChange(false);
+					backdropPress.current = false;
 				}}
 				className="flex flex-col items-center justify-center gap-3 data-[state=open]:animate-lightbox-in"
 			>
