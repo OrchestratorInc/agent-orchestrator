@@ -71,8 +71,9 @@ type runtimeInterrupter interface {
 }
 
 type interfaceTransitionRun struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	cancel  context.CancelFunc
+	release func()
+	done    chan struct{}
 }
 
 // InterfaceTransitionStatus is the controller-facing view used by desktop and
@@ -333,8 +334,12 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		}
 	}
 
-	runCtx, cancel := context.WithCancel(m.transitionBackgroundContext())
-	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{})}
+	runCtx, cancelRun, releaseShutdown := m.newTransitionRunContext()
+	run := &interfaceTransitionRun{
+		cancel:  func() { cancelRun(context.Canceled) },
+		release: releaseShutdown,
+		done:    make(chan struct{}),
+	}
 	m.transitionMu.Lock()
 	m.transitions[transition.SessionID] = run
 	m.transitionMu.Unlock()
@@ -487,6 +492,12 @@ func (m *Manager) runInterfaceTransition(
 	defer m.settleTransitionMessages(transition)
 	defer close(run.done)
 	defer func() {
+		if run.release != nil {
+			run.release()
+		}
+		if run.cancel != nil {
+			run.cancel()
+		}
 		m.transitionMu.Lock()
 		if current := m.transitions[transition.SessionID]; current == run {
 			delete(m.transitions, transition.SessionID)
@@ -1707,6 +1718,19 @@ func (m *Manager) transitionBackgroundContext() context.Context {
 		return m.backgroundContext
 	}
 	return context.Background()
+}
+
+func (m *Manager) newTransitionRunContext() (context.Context, context.CancelCauseFunc, func()) {
+	bgCtx := m.transitionBackgroundContext()
+	runCtx, cancel := context.WithCancelCause(context.Background())
+	if bgCtx.Err() != nil {
+		cancel(ports.ErrChatHandoffPreserveFence)
+		return runCtx, cancel, func() {}
+	}
+	stop := context.AfterFunc(bgCtx, func() {
+		cancel(ports.ErrChatHandoffPreserveFence)
+	})
+	return runCtx, cancel, func() { stop() }
 }
 
 func (m *Manager) cancelOnShutdown(ctx context.Context) (context.Context, context.CancelFunc) {
