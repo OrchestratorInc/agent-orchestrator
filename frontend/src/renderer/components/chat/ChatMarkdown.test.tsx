@@ -1179,6 +1179,43 @@ describe("ChatMarkdown", () => {
 		}
 	});
 
+	it.each([
+		["a plain chat", () => render(<ChatMarkdown text={"Hosting runs `~\\$235/mo` today."} />)],
+		["a chat that opens session links", () => renderWithSessionLinkHandler("Hosting runs `~\\$235/mo` today.", vi.fn())],
+		["a workspace holding a file named like its tail", () => renderWithLinkHandler("Hosting runs `~\\$235/mo` today.", vi.fn(), ["billing/mo"], vi.fn())],
+	])("offers no path actions for an escaped amount in inline code in %s", async (_, renderAmount) => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			renderAmount();
+			const amount = screen.getByText("~\\$235/mo");
+			expect(amount.tagName).toBe("CODE");
+			expect(screen.queryByRole("link")).not.toBeInTheDocument();
+			expect(screen.queryByRole("button")).not.toBeInTheDocument();
+			fireEvent.contextMenu(amount);
+			expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+			expect(copy).not.toHaveBeenCalled();
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
+	it.each([
+		["`C:\\$Recycle.Bin\\S-1\\notes.txt`", "C:\\$Recycle.Bin\\S-1\\notes.txt", "C:/$Recycle.Bin/S-1/notes.txt"],
+		["`src/routes/$id.tsx`", "src/routes/$id.tsx", "src/routes/$id.tsx"],
+		["`docs\\$2024\\report.md`", "docs\\$2024\\report.md", "docs/$2024/report.md"],
+		["`C:/build\\$2\\out.txt`", "C:/build\\$2\\out.txt", "C:/build/$2/out.txt"],
+	])("still offers Copy path for a path that names a $ file: %s", async (text, shown, copied) => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(<ChatMarkdown text={text} />);
+			fireEvent.contextMenu(screen.getByText(shown));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+			expect(copy).toHaveBeenCalledExactlyOnceWith(copied);
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
 	it("leaves malformed session-like text inert", () => {
 		renderWithSessionLinkHandler("ao://sessions/project/session/kill", vi.fn());
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
