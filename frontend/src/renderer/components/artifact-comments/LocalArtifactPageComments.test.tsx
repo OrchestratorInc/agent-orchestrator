@@ -154,6 +154,23 @@ describe("LocalArtifactPageComments", () => {
 		expect(begin).toHaveBeenCalledTimes(calls);
 		await waitFor(() => expect(pending()).toBe("Next steps"));
 		expect(drafts[fileAnnotationKey({ ...heading, quote: "Open questions" })]).toBe("Who decides?");
+		// The box brought back takes the caret.
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+
+		// An image's box shown again after another image's box closes stays put: the page still follows the other image.
+		await userEvent.keyboard("{Escape}");
+		fromPage("ao/commentPick", { text: "", name: "Chart A", tag: "img", rect: { x: 10, y: 600, w: 200, h: 100 } });
+		await waitFor(() => expect(screen.getAllByRole("textbox")).toHaveLength(1));
+		await userEvent.type(screen.getByRole("textbox"), "Axis");
+		act(() => screen.getByRole("textbox").blur());
+		fromPage("ao/commentPick", { text: "", name: "Chart B", tag: "img", rect: { x: 10, y: 900, w: 200, h: 100 } });
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+		expect(screen.getByRole("textbox")).toHaveValue("");
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Axis"));
+		const shown = box().style.top;
+		fromPage("ao/commentPickRect", { rect: { x: 10, y: 50, w: 200, h: 100 } });
+		expect(box().style.top).toBe(shown);
 	});
 });
 

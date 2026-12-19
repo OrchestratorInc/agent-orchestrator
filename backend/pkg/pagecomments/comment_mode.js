@@ -184,14 +184,18 @@ function createCommentMode(notify, zoomOf) {
     // The host's open box is on `quote`: its text is tinted and its place followed.
     function applyPending(quote) {
       var target = quote === null ? undefined : picks.get(quote);
+      if (quote !== null && !target && (target = findQuote(quote))) remember(quote, target);
+      var was = picked;
       if (target && !target.nodeType) {
         pendingRange = target;
         picked = target;
         paintPending();
-        return;
+      } else {
+        clearPending();
+        if (target) picked = target;
+        else if (quote !== null) picked = null;
       }
-      clearPending();
-      if (target) picked = target;
+      if (picked !== was) schedulePicked();
     }
     function scheduleSelectionPick() {
       if (selectionScheduled) return;

@@ -142,8 +142,10 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 
 	const annotationRef = useRef(annotation);
 	annotationRef.current = annotation;
-	const stateRef = useRef({ shownId, targetKey });
-	stateRef.current = { shownId, targetKey };
+	// The page follows the box it last picked, or the text of the box shown: another box shown can't take its place.
+	const followedKey = target && (targetKey === activeKey || target.quote) ? targetKey : null;
+	const stateRef = useRef({ shownId, targetKey, followedKey });
+	stateRef.current = { shownId, targetKey, followedKey };
 	useEffect(() => {
 		if (!frame) return;
 		const onMessage = (event: MessageEvent) => {
@@ -170,7 +172,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 				// Picking the same element again brings its open box back, with what it holds (begin would close it).
 				if (!model.targets.some((open) => fileAnnotationKey(open) === nextKey)) model.begin(next);
 			} else if (method === "ao/commentPickRect") {
-				const pickKey = stateRef.current.targetKey;
+				const pickKey = stateRef.current.followedKey;
 				if (pickKey && isBox(params.rect)) {
 					const box = params.rect;
 					setPickedBoxes((boxes) => (pickKey in boxes ? { ...boxes, [pickKey]: box } : boxes));
@@ -207,7 +209,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 						ref={composerRef}
 						style={{ left: 0, position: "fixed", top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
 					>
-						<FileAnnotationComposer annotation={annotation} key={targetKey} target={target} />
+						<FileAnnotationComposer annotation={annotation} autoFocus key={targetKey} target={target} />
 					</div>,
 					document.body,
 				)

@@ -132,8 +132,13 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 		expect(tinted()).toEqual(["Costs down"]);
 		cloud.context({ comments: { on: true, picking: false, pending: "Costs down", marks: [] } });
 		expect(tinted()).toEqual(["Costs down"]);
+		cloud.postMessage.mockClear();
 		cloud.context({ comments: { on: true, picking: false, pending: "Revenue up", marks: [] } });
 		expect(tinted()).toEqual(["Revenue up"]);
+		// A box back in view tells the host where its text is now, and one the page has no pick for is found by its text.
+		expect(cloud.postMessage).toHaveBeenCalledWith(expect.objectContaining({ method: "ao/commentPickRect" }), "*");
+		cloud.context({ comments: { on: true, picking: false, pending: "Revenue", marks: [] } });
+		expect(tinted()).toEqual(["Revenue"]);
 		cloud.context({ comments: { on: true, picking: false, pending: null, marks: [] } });
 		expect(highlights.has("ao-comment-pending")).toBe(false);
 	});
