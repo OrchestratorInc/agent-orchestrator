@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { switchEffort, type PendingAgentSwitch } from "../components/chat/AgentSwitchPicker";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
+import { markAgentSwitched } from "../lib/agent-switch-coachmark";
 import { isCloudHarnessConnected } from "../lib/cloud-agents";
 import type { WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
@@ -80,13 +81,14 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 				...(pick.model ? { model: pick.model } : {}),
 				...(switchEffort(pick) ? { reasoningEffort: switchEffort(pick) } : {}),
 			};
-			if (mode === "chat" || !orgId || !session) return transitions.start({ ...target, policy: "drain" });
+			const started = <T,>(result: T) => { markAgentSwitched(session?.id); return result; };
+			if (mode === "chat" || !orgId || !session) return transitions.start({ ...target, policy: "drain" }).then(started);
 			const { session: latest } = await client.getSession(orgId, session.id);
 			if (["active", "waiting_input", "blocked"].includes(latest.activityState) ||
 				latest.status === "working" || latest.status === "needs_input") {
 				throw new Error(appI18n.t("agentSwitch.busy"));
 			}
-			return transitions.start({ ...target, policy: "interrupt" });
+			return transitions.start({ ...target, policy: "interrupt" }).then(started);
 		},
 	};
 }
