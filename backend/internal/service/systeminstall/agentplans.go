@@ -170,7 +170,11 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			}
 			plans = []Plan{plan}
 		case "darwin", "linux":
-			plans = []Plan{s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")}
+			plan := s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")
+			if plan.Script != nil {
+				plan.Script.Env = []string{"CONFIGURE=false"}
+			}
+			plans = []Plan{plan}
 		default:
 			plans = []Plan{manualPlan(target, "Goose publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
 		}

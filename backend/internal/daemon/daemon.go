@@ -1102,7 +1102,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	followUpSvc.OnCreated(healthLoop.Poke)
 	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
-		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.NotifyRecord,
+		Store: store, Mode: settingsSvc.OrchestratorMode,
 		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
 		ArtifactDir: func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
 	})
@@ -2075,6 +2075,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	computerUseStopCancel()
 	if startupReconcileDone != nil {
 		<-startupReconcileDone
+	}
+	if closer, ok := prActions.(interface{ Close(context.Context) error }); ok {
+		prStopCtx, prStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		if err := closer.Close(prStopCtx); err != nil {
+			log.Error("pr action shutdown", "err", err)
+		}
+		prStopCancel()
 	}
 	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {

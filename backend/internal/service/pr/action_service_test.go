@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,15 +102,16 @@ func (f *fakeActionWriter) MarkPRReviewThreadResolved(_ context.Context, _ strin
 }
 
 type fakeSCMAction struct {
-	observation     ports.SCMObservation
-	review          ports.SCMReviewObservation
-	mergeErr        error
-	request         ports.SCMMergeRequest
-	mergeCalls      int
-	resolveErr      error
-	resolveErrs     []error
-	resolveCalls    int
-	resolveRequests []ports.SCMReviewResolveRequest
+	observation      ports.SCMObservation
+	review           ports.SCMReviewObservation
+	reviewFetchCalls atomic.Int32
+	mergeErr         error
+	request          ports.SCMMergeRequest
+	mergeCalls       int
+	resolveErr       error
+	resolveErrs      []error
+	resolveCalls     int
+	resolveRequests  []ports.SCMReviewResolveRequest
 }
 
 type fakeActionLifecycle struct {
@@ -117,9 +119,13 @@ type fakeActionLifecycle struct {
 	sessionID domain.SessionID
 	obs       ports.SCMObservation
 	err       error
+	onApply   func(context.Context)
 }
 
-func (f *fakeActionLifecycle) ApplySCMObservation(_ context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error {
+func (f *fakeActionLifecycle) ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error {
+	if f.onApply != nil {
+		f.onApply(ctx)
+	}
 	f.calls++
 	f.sessionID = sessionID
 	f.obs = obs
@@ -131,6 +137,7 @@ func (f *fakeSCMAction) FetchPullRequests(context.Context, []ports.SCMPRRef) ([]
 }
 
 func (f *fakeSCMAction) FetchReviewThreads(context.Context, ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+	f.reviewFetchCalls.Add(1)
 	return f.review, nil
 }
 
@@ -203,6 +210,9 @@ func TestActionServiceMerge_PersistsMergedStateImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if writer.writeCalls != 1 {
 		t.Fatalf("writes=%d, want one merged-state write", writer.writeCalls)
 	}
@@ -235,11 +245,54 @@ func TestActionServiceMerge_LocalWriteFailureStillReturnsRemoteSuccess(t *testin
 	if err != nil || result.State != domain.PRStateMerged {
 		t.Fatalf("result=%+v err=%v, want authoritative merge success", result, err)
 	}
+	if err := svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(logs.String(), "local state persistence failed") || !strings.Contains(logs.String(), pr.URL) {
 		t.Fatalf("missing persistence diagnostic: %s", logs.String())
 	}
 	if lifecycle.calls != 0 {
 		t.Fatalf("lifecycle calls=%d, want 0 without a durable merge state", lifecycle.calls)
+	}
+}
+
+func TestActionServiceMerge_ReturnsBeforeLifecycleTeardownCompletes(t *testing.T) {
+	pr, scm := mergeableActionFixture()
+	pr.SessionID = "session-1"
+	writer := &fakeActionWriter{}
+	release := make(chan struct{})
+	var notifyCtxErr error
+	lifecycle := &fakeActionLifecycle{
+		onApply: func(ctx context.Context) {
+			<-release
+			notifyCtxErr = ctx.Err()
+		},
+	}
+	svc := NewActionService(ActionDeps{
+		Store:       &fakeActionStore{pr: pr, ok: true},
+		Reader:      scm,
+		Merger:      scm,
+		MergeWriter: writer,
+		Lifecycle:   lifecycle,
+	})
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	result, err := svc.Merge(reqCtx, MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, Admin: true})
+	cancel()
+	if err != nil || result.State != domain.PRStateMerged {
+		close(release)
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	if writer.writeCalls != 1 {
+		close(release)
+		t.Fatalf("writes=%d, want 1 before Merge returns", writer.writeCalls)
+	}
+	close(release)
+	if err := svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if lifecycle.calls != 1 || notifyCtxErr != nil {
+		t.Fatalf("lifecycle calls=%d ctxErr=%v", lifecycle.calls, notifyCtxErr)
 	}
 }
 
