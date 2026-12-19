@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 
 	"time"
 )
@@ -40,6 +41,11 @@ type EventsController struct {
 	// ChatPages reads conversation pages for streams that ask for chat rows.
 	// Nil leaves rows off: no stream is told it can have them.
 	ChatPages chatPageReader
+	// CredentialRevoked reports whether the credential a stream opened with has
+	// since been revoked. A stream that pushes chat rows reads transcripts long
+	// after it was authenticated, so it asks before each read and ends once the
+	// answer is yes. Nil never revokes.
+	CredentialRevoked func(requestscope.Credential) bool
 }
 
 // Register mounts the CDC SSE stream route.
@@ -118,6 +124,10 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 	var rows *chatRowsPusher
 	if req := parseChatRowsRequest(r); req != nil && c.ChatPages != nil {
 		rows = newChatRowsPusher(c.ChatPages, req)
+		if revoked := c.CredentialRevoked; revoked != nil {
+			credential := requestscope.CredentialFrom(r.Context())
+			rows.revoked = func() bool { return revoked(credential) }
+		}
 		ready, err := json.Marshal(rows.ready())
 		if err != nil {
 			return
