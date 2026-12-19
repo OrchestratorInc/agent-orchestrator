@@ -19,6 +19,9 @@ var taskBearerCredential = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/
 var taskURLCredential = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s@?#]+@`)
 var taskUserCredential = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)(?:[ \t]+|=))(?:"[^"]*:[^"]*"|'[^']*:[^']*'|[^\s;&|"']*:[^\s;&|"']*)`)
 
+// GitHubTokenPattern matches GitHub's prefixed tokens even with no flag or name around them.
+var GitHubTokenPattern = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`)
+
 // SanitizeTaskDescription bounds untrusted provider labels for compact UI and
 // tooltips. Redaction covers obvious credential forms, not arbitrary secrets.
 func SanitizeTaskDescription(text string) string {
@@ -76,5 +79,6 @@ func redactTaskCredentials(text string) string {
 	text = taskBasicOrTokenCredential.ReplaceAllString(text, "${1}[redacted]")
 	text = taskBearerCredential.ReplaceAllString(text, "Bearer [redacted]")
 	text = taskURLCredential.ReplaceAllString(text, "${1}[redacted]@")
-	return taskUserCredential.ReplaceAllString(text, "${1}[redacted]")
+	text = taskUserCredential.ReplaceAllString(text, "${1}[redacted]")
+	return GitHubTokenPattern.ReplaceAllString(text, "[redacted]")
 }

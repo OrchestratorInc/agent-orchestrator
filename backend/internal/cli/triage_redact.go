@@ -3,6 +3,8 @@ package cli
 import (
 	"regexp"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const triageSensitiveFieldPattern = `(?:client_?secret|refresh_?token|access_?token|id_?token|private_?key|pairing[_ -]?(?:code|password)|session[_ -]?secret|[A-Z0-9_-]*(?:TOKEN|SECRET|PASSWORD|API[_-]?KEY)[A-Z0-9_-]*|passwd|authorization|auth)`
@@ -23,7 +25,7 @@ var triageRedactions = []struct {
 	{regexp.MustCompile(`(?i)(\b(?:pairing(?:[_ -]?code)?|code)\s*[:= -]?\s*)[0-9]{6,8}\b`), `${1}[redacted-secret]`},
 	{regexp.MustCompile(`(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+`), `${1}[redacted-secret]`},
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]+`), `[redacted-secret]`},
-	{regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`), `[redacted-secret]`},
+	{domain.GitHubTokenPattern, `[redacted-secret]`},
 	{regexp.MustCompile(`(?i)(?:\b[a-z]:[/\\]+users[/\\]+|/(?:users|home)/)[^/\\\s"'<>),;]+`), `~`},
 	{regexp.MustCompile(`(?i)\$HOME\b`), `~`},
 }
