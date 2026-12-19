@@ -430,9 +430,13 @@ describe("render page bootstrap", () => {
 		expect(secondary.preventDefault).toHaveBeenCalled();
 
 		link.blur = vi.fn();
+		Object.defineProperty(page.page, "activeElement", { configurable: true, get: () => link });
 		const focusin = { isTrusted: true, target: link, stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() };
 		page.emitDocument("focusin", focusin);
 		expect(focusin.stopImmediatePropagation).toHaveBeenCalled();
+		// Blurred once the press has had its default, which a blur inside it would cancel.
+		expect(link.blur).not.toHaveBeenCalled();
+		page.timeouts.splice(0).forEach((timeout) => timeout());
 		expect(link.blur).toHaveBeenCalled();
 	});
 
@@ -455,6 +459,7 @@ describe("render page bootstrap", () => {
 		page.emitDocument("click", { isTrusted: true, target: heading, composedPath: () => [heading, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
 		top = -80;
 		page.emitDocument("scroll", {});
+		page.frames.splice(0).forEach((frame) => frame());
 		expect(page.postMessage).toHaveBeenCalledWith(expect.objectContaining({
 			method: "ao/commentPickRect",
 			params: { rect: { x: 10, y: -80, w: 200, h: 24 } },

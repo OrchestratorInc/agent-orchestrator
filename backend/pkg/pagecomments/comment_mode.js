@@ -15,8 +15,8 @@ function createCommentMode(notify, zoomOf) {
     // through host-context-changed). In comment mode the element under the
     // pointer is outlined and a click on it is reported (ao/commentPick)
     // instead of acting on the page; released selected text is reported the
-    // same way, and stays tinted while the host's pending quote is its text. Unsent comments' text is tinted with a
-    // numbered pin beside it; a pin click is reported (ao/commentMark). The
+    // same way, tinted while the host's pending quote is its text. Unsent
+    // comments' text is tinted with a numbered pin beside it; a pin click is reported (ao/commentMark). The
     // host can ask to bring one comment's text into view; its place is then
     // reported (ao/commentRect) until the host lets it go. Escape is reported
     // (ao/commentEscape) while the host has comments on, as the page has focus.
@@ -229,6 +229,15 @@ function createCommentMode(notify, zoomOf) {
         reportPicked();
       });
     }
+    var pickedScheduled = false;
+    function schedulePicked() {
+      if (pickedScheduled || !picked) return;
+      pickedScheduled = true;
+      window.requestAnimationFrame(function () {
+        pickedScheduled = false;
+        reportPicked();
+      });
+    }
     // The new comment's box follows the element it was opened on.
     function reportPicked() {
       if (picked && (picked === pendingRange ? !picked.collapsed && picked.startContainer.isConnected : picked.isConnected)) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
@@ -320,9 +329,12 @@ function createCommentMode(notify, zoomOf) {
       var el = elementOf(e.target);
       return !el || !el.closest || !el.closest(CONTROLS);
     }
-    ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "submit", "selectstart", "dragstart"].forEach(function (type) {
+    ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "auxclick", "submit", "selectstart", "dragstart"].forEach(function (type) {
       document.addEventListener(type, function (e) {
-        if (!picking || !e.isTrusted || commentUi(e.target)) return;
+        if (!picking || !e.isTrusted) return;
+        // A drag may end on a pin.
+        if ((type === "pointerup" || type === "mouseup") && primary(e)) scheduleSelectionPick();
+        if (commentUi(e.target)) return;
         if (type === "selectstart") {
           e.stopPropagation();
           e.stopImmediatePropagation();
@@ -335,7 +347,6 @@ function createCommentMode(notify, zoomOf) {
           block(e);
           if (type === "mousedown" || type === "pointerdown") clearSelection();
         }
-        if ((type === "pointerup" || type === "mouseup") && primary(e)) scheduleSelectionPick();
       }, true);
     });
     // A press keeps its default, so the page must not see focus move or the selection change.
@@ -345,7 +356,12 @@ function createCommentMode(notify, zoomOf) {
         e.stopPropagation();
         e.stopImmediatePropagation();
         var el = e.target;
-        if (type === "focusin" && el && el !== document.body && el.blur && !(el.closest && el.closest(CONTROLS))) el.blur();
+        // After the press's default, or Chromium drops the selection it starts.
+        if (type === "focusin" && el && el !== document.body && el.blur && !(el.closest && el.closest(CONTROLS))) {
+          window.setTimeout(function () {
+            if (document.activeElement === el) el.blur();
+          }, 0);
+        }
       }, true);
     });
     document.addEventListener("keyup", function (e) {
@@ -372,7 +388,7 @@ function createCommentMode(notify, zoomOf) {
       if (picking && hovered) showPickBox(hovered);
       // Any scroller may move the commented text, the page's or one inside it.
       if (revealId || marks.length) scheduleMarks();
-      reportPicked();
+      schedulePicked();
     }, { passive: true, capture: true });
     window.addEventListener("resize", scheduleMarks);
     // A page that changes all the time (a counter, an animation) redraws the
