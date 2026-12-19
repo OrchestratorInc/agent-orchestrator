@@ -58,6 +58,16 @@ function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; s
 	);
 }
 
+// GitHub writes a pasted video as its bare asset URL and plays it in place.
+const githubAssetUrl = /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/i;
+
+/** A bare GitHub asset link as a player; an asset that is not a video stays a link. */
+function InlineVideo({ href }: { href: string }) {
+	const [failed, setFailed] = useState(false);
+	if (failed) return <AppLink href={href} rel="noopener noreferrer" target="_blank">{href}</AppLink>;
+	return <video className="my-1 block max-h-[32rem] max-w-full rounded-md border border-border" controls onError={() => setFailed(true)} preload="metadata" src={href} />;
+}
+
 /**
  * A PR's whole description, in its tab: the body at a readable width, images
  * full size (each opens the gallery). Says why when there is no body to show.
@@ -76,7 +86,11 @@ export function PRDescriptionBody({ detailsFailed, detailsUnsupported, narrow = 
 	const markdown = descriptionMarkdown(pr);
 	const { images } = useMemo(() => descriptionMedia(markdown), [markdown]);
 	const components = useMemo<Components>(() => ({
-		a: ({ node, href, children }) => linksOnlyImages(node) ? <>{children}</> : <AppLink href={href} rel="noopener noreferrer" target="_blank">{children}</AppLink>,
+		a: ({ node, href, children }) => {
+			if (linksOnlyImages(node)) return <>{children}</>;
+			if (href && githubAssetUrl.test(href) && children === href) return <InlineVideo href={href} />;
+			return <AppLink href={href} rel="noopener noreferrer" target="_blank">{children}</AppLink>;
+		},
 		img: ({ alt, src }) => {
 			const url = typeof src === "string" ? src : undefined;
 			const index = images.findIndex((image) => image.src === url);

@@ -45,6 +45,14 @@ describe("PRDescriptionBody", () => {
     expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
   });
 
+  it("plays a bare GitHub video attachment in place and leaves a named link to one as a link", () => {
+    const asset = "https://github.com/user-attachments/assets/42f5a134-69e9-41f9-9166-331959f7879f";
+    const { container } = renderDescription(loaded({ description: `Before:\n\n${asset}\n\nSee [the recording](${asset}).` }));
+    expect(container.querySelector("video")?.getAttribute("src")).toBe(asset);
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "the recording" })).toHaveAttribute("href", asset);
+  });
+
   it("drops an opening heading that only repeats the Description title, and keeps the rest", () => {
     renderDescription(loaded({ description: "## Summary\n\nAdds the docs.\n\n## Testing\n\nBuild passes." }));
     expect(screen.queryByRole("heading", { name: "Summary" })).not.toBeInTheDocument();
