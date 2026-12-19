@@ -360,6 +360,7 @@ type conversation struct {
 	pendingQuestionDelay    time.Duration
 	pendingQuestion         *pendingQuestionState
 	questionContinuation    *questionContinuation
+	continuationCancel      context.CancelFunc
 	elicitationActive       bool
 	// cycle is work the agent is running on its own between AO's turns; see
 	// providerCycle. providerReportsState records that the agent reports its
@@ -2218,8 +2219,13 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	attempt := &interruptAttempt{turnID: active, done: make(chan struct{})}
 	c.interrupt = attempt
 	staleQuestion := c.cancelPendingQuestionLocked()
+	contCancel := c.continuationCancel
+	c.continuationCancel = nil
 	c.mu.Unlock()
 	stopPendingQuestion(staleQuestion)
+	if contCancel != nil {
+		contCancel()
+	}
 
 	err := c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
 	c.mu.Lock()
@@ -2436,8 +2442,13 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 		cancel := c.turnCancel
 		sessionID := c.sessionID
 		staleQuestion := c.cancelPendingQuestionLocked()
+		contCancel := c.continuationCancel
+		c.continuationCancel = nil
 		c.mu.Unlock()
 		stopPendingQuestion(staleQuestion)
+		if contCancel != nil {
+			contCancel()
+		}
 		if persistent && !terminate {
 			closeErr = c.proc.stop()
 			return

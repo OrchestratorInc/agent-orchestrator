@@ -80,6 +80,8 @@ const (
 	// (acp.SteerPrompt). The host admits it while the turn's prompt is active,
 	// and the turn's result is the answer of the last of its prompts to return.
 	ACPSteerPromptMetaKey = "ao.steerPrompt"
+	// ACPReplacePendingResultMetaKey atomically replaces a matching pending result receipt on continuation.
+	ACPReplacePendingResultMetaKey = "ao.replacePendingResultEventId"
 	// ACPSteerKeepsTurnMetaKey also marks a steer prompt that the agent answers
 	// at once while the turn's earlier prompt keeps the work, as Hermes'
 	// `/steer` command is. Its answer is never the turn's result: the turn

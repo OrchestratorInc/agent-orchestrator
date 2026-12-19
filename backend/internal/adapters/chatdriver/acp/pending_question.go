@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -41,8 +40,7 @@ type questionContinuation struct {
 func (c *conversation) beginNativeElicitation() {
 	c.mu.Lock()
 	c.elicitationActive = true
-	pending := c.pendingQuestion
-	c.pendingQuestion = nil
+	pending := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()
 	stopPendingQuestion(pending)
 }
@@ -76,7 +74,7 @@ func (c *conversation) observePendingQuestion(turnID string, tool *toolState) {
 	if !c.pendingQuestionFallback || tool == nil || turnID == "" {
 		return
 	}
-	if toolTerminal(tool.status) {
+	if tool.status != acpsdk.ToolCallStatusPending {
 		c.mu.Lock()
 		var toStop *pendingQuestionState
 		if c.pendingQuestion != nil && c.pendingQuestion.toolCallID == tool.id {
@@ -87,11 +85,7 @@ func (c *conversation) observePendingQuestion(turnID string, tool *toolState) {
 		stopPendingQuestion(toStop)
 		return
 	}
-	if tool.status != acpsdk.ToolCallStatusPending {
-		return
-	}
-	questions := extractPendingQuestions(tool)
-	if len(questions) == 0 {
+	if len(extractPendingQuestions(tool)) == 0 {
 		return
 	}
 
@@ -117,7 +111,7 @@ func (c *conversation) observePendingQuestion(turnID string, tool *toolState) {
 		cancel:     cancel,
 	}
 	state.timer = time.AfterFunc(delay, func() {
-		c.runPendingQuestionFallback(ctx, turnID, tool.id, questions)
+		c.runPendingQuestionFallback(ctx, turnID, tool.id)
 	})
 	c.pendingQuestion = state
 	c.mu.Unlock()
@@ -128,18 +122,19 @@ func (c *conversation) runPendingQuestionFallback(
 	ctx context.Context,
 	turnID string,
 	toolCallID string,
-	questions []pendingQuestion,
 ) {
 	c.mu.Lock()
 	active := !c.closed && !c.detaching && c.activeTurn == turnID && !c.elicitationActive &&
 		c.pendingQuestion != nil && c.pendingQuestion.toolCallID == toolCallID &&
 		(c.interrupt == nil || c.interrupt.turnID != turnID)
-	stillPending := false
-	if tool := c.tools[toolCallID]; tool != nil {
-		stillPending = tool.status == acpsdk.ToolCallStatusPending
+	var questions []pendingQuestion
+	if active {
+		if tool := c.tools[toolCallID]; tool != nil && tool.status == acpsdk.ToolCallStatusPending {
+			questions = extractPendingQuestions(tool)
+		}
 	}
 	c.mu.Unlock()
-	if !active || !stillPending {
+	if !active || len(questions) == 0 {
 		return
 	}
 
@@ -147,11 +142,11 @@ func (c *conversation) runPendingQuestionFallback(
 	response, err := c.requestInputWithMode(ctx, "", inputReq, true)
 
 	c.mu.Lock()
-	if c.pendingQuestion != nil && c.pendingQuestion.toolCallID == toolCallID {
-		c.pendingQuestion = nil
-	}
-	if c.closed || c.detaching || c.activeTurn != turnID ||
+	if c.closed || c.detaching || c.elicitationActive || c.activeTurn != turnID ||
 		(c.interrupt != nil && c.interrupt.turnID == turnID) || ctx.Err() != nil {
+		if c.pendingQuestion != nil && c.pendingQuestion.toolCallID == toolCallID {
+			c.pendingQuestion = nil
+		}
 		c.mu.Unlock()
 		return
 	}
@@ -170,12 +165,17 @@ func (c *conversation) runPendingQuestionFallback(
 
 	cancelCtx, cancelTimeout := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelTimeout()
-	if cancelErr := c.conn.Cancel(cancelCtx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)}); cancelErr != nil {
-		c.mu.Lock()
-		if c.questionContinuation != nil && c.questionContinuation.turnID == turnID {
-			c.questionContinuation = nil
-		}
-		c.mu.Unlock()
+	cancelErr := c.conn.Cancel(cancelCtx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
+
+	c.mu.Lock()
+	if c.pendingQuestion != nil && c.pendingQuestion.toolCallID == toolCallID {
+		c.pendingQuestion = nil
+	}
+	if cancelErr != nil && c.questionContinuation != nil && c.questionContinuation.turnID == turnID {
+		c.questionContinuation = nil
+	}
+	c.mu.Unlock()
+	if cancelErr != nil {
 		c.log.Warn("ACP pending question fallback failed to cancel hung prompt", "turn", turnID, "err", cancelErr)
 	}
 }
@@ -190,20 +190,15 @@ func (c *conversation) runQuestionContinuation(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if eventID != "" && c.proc != nil && c.proc.terminate != nil {
-		ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := c.conn.NotifyExtension(ackCtx, persistenthost.ACPPromptAckMethod, map[string]string{
-			"eventId": eventID,
-		})
-		ackCancel()
-		if err != nil {
-			c.finishTurnPrompt(turnID, 0, acpsdk.PromptResponse{}, errors.Errorf("acknowledge cancelled question prompt: %w", err))
-			return
-		}
-	}
+	promptCtx, promptCancel := context.WithCancel(ctx)
+	defer promptCancel()
+
 	c.mu.Lock()
-	interrupted := c.closed || c.detaching || c.activeTurn != turnID ||
+	interrupted := c.closed || c.detaching || c.elicitationActive || c.activeTurn != turnID ||
 		(c.interrupt != nil && c.interrupt.turnID == turnID)
+	if !interrupted {
+		c.continuationCancel = promptCancel
+	}
 	c.mu.Unlock()
 	if interrupted {
 		c.finishTurnPrompt(turnID, 0, acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil)
@@ -211,11 +206,25 @@ func (c *conversation) runQuestionContinuation(
 	}
 
 	messageID := uuid.NewString()
-	resp, err := c.conn.Prompt(ctx, acpsdk.PromptRequest{
+	req := acpsdk.PromptRequest{
 		SessionId: acpsdk.SessionId(sessionID),
 		MessageId: &messageID,
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock(promptText)},
-	})
+	}
+	if eventID != "" && c.proc != nil && c.proc.terminate != nil {
+		req.Meta = map[string]any{persistenthost.ACPReplacePendingResultMetaKey: eventID}
+	}
+	resp, err := c.conn.Prompt(promptCtx, req)
+
+	c.mu.Lock()
+	c.continuationCancel = nil
+	stopped := c.interrupt != nil && c.interrupt.turnID == turnID
+	c.mu.Unlock()
+	if stopped && promptCtx.Err() != nil {
+		cancelCtx, cancelTimeout := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = c.conn.Cancel(cancelCtx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
+		cancelTimeout()
+	}
 	if c.promptReturned != nil {
 		c.promptReturned(0)
 	}

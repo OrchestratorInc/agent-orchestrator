@@ -764,7 +764,7 @@ func (c *conversation) finishTurnPrompt(turnID string, seq int, resp acpsdk.Prom
 	var contEventID string
 	var contCtx context.Context
 	if done && c.questionContinuation != nil && c.questionContinuation.turnID == turnID &&
-		!c.closed && !c.detaching && (c.interrupt == nil || c.interrupt.turnID != turnID) {
+		!c.closed && !c.detaching && !c.elicitationActive && (c.interrupt == nil || c.interrupt.turnID != turnID) {
 		cont = c.questionContinuation
 		c.questionContinuation = nil
 		contSessionID = c.sessionID

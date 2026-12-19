@@ -361,12 +361,15 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 		// steers: the agent would run one as fresh work once the cancel lands.
 		live := r.state.ActivePrompt && r.state.PendingResultEventID == "" &&
 			!r.cancelRequested && r.stallCancelledAt.IsZero()
+		replacingPending := !steer && !r.state.ActivePrompt &&
+			r.state.PendingResultEventID != "" &&
+			replacePendingResultEventID(envelope["params"]) == r.state.PendingResultEventID
 		switch {
 		case steer && !live:
 			// The turn this steer was meant for has ended or is ending. Forwarded,
 			// the agent would start a turn of its own that AO has no row for.
 			return acpClientFrames{client: steerTurnEndedFrame(id)}, nil
-		case !steer && (r.state.ActivePrompt || r.state.PendingResultEventID != ""):
+		case !steer && (r.state.ActivePrompt || (r.state.PendingResultEventID != "" && !replacingPending)):
 			return acpClientFrames{client: rpcErrorFrame(id, -32602, "previous ACP prompt is active or not acknowledged", nil)}, nil
 		}
 	}
@@ -911,6 +914,17 @@ func isSteerPrompt(params json.RawMessage) bool {
 	}
 	steer, _ := prompt.Meta[ACPSteerPromptMetaKey].(bool)
 	return steer
+}
+
+func replacePendingResultEventID(params json.RawMessage) string {
+	var prompt struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	if json.Unmarshal(params, &prompt) != nil {
+		return ""
+	}
+	id, _ := prompt.Meta[ACPReplacePendingResultMetaKey].(string)
+	return id
 }
 
 func (r *acpRelay) newEventID() string {

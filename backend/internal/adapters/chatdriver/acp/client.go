@@ -423,9 +423,9 @@ func (c *conversation) requestInputWithMode(
 		localOnly: localOnly,
 	}
 	c.mu.Lock()
-	if c.closed {
+	if c.closed || (localOnly && (c.elicitationActive || ctx.Err() != nil)) {
 		c.mu.Unlock()
-		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
+		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, ctx.Err()
 	}
 	accepted, hasAccepted := c.accepted[requestID]
 	turnID := c.activeTurn
