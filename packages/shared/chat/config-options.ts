@@ -268,7 +268,8 @@ export function executionModeLabel(option: ConfigOption): string {
 }
 
 export function isPlanMode(option: ConfigOption | undefined): boolean {
-	return Boolean(option?.currentValue && isPlanChoice({ value: option.currentValue, name: option.currentValue }));
+	const currentChoice = option?.choices.find((choice) => choice.value === option.currentValue);
+	return currentChoice !== undefined && isPlanChoice(currentChoice);
 }
 
 export function isPlanChoice(choice: Pick<ConfigChoice, "name" | "value">): boolean {
