@@ -111,7 +111,10 @@ WHERE id > ?1 AND id <= ?2 AND received_at >= ?3`, cursor, last.Int64, settledBe
 			last.Int64 = recent.Int64 - 1
 			out.Done = true
 		}
-		out.Scanned = last.Int64 - cursor
+		if err := db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM conversation_provider_events WHERE id > ?1 AND id <= ?2`, cursor, last.Int64).Scan(&out.Scanned); err != nil {
+			return errors.Errorf("count archive batch: %w", err)
+		}
 		if _, err := db.ExecContext(ctx, sweepQueries[0], cursor, last.Int64); err != nil {
 			return errors.Errorf("keep compacted archive keys: %w", err)
 		}

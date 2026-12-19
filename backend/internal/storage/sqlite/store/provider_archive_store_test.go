@@ -189,14 +189,19 @@ func TestProviderArchiveSweepCrossesCompactedGaps(t *testing.T) {
 	}
 	archiveTurnEvent(t, s, conversation, session, "after-gap", "message.delta", "t2", "m2", histClock, nil)
 
+	var scanned int64
 	for range 5 {
 		batch, err := s.SweepProviderArchive(ctx, histClock.Add(time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
+		scanned += batch.Scanned
 		if batch.Done {
 			break
 		}
+	}
+	if scanned != 2 {
+		t.Fatalf("scanned = %d, want the 2 rows that exist, not the ids they span", scanned)
 	}
 	if archive, total := archiveByEventID(t, s, conversation); total != 1 || archive["after-gap"].method != "" {
 		t.Fatalf("archive = %+v, want the row after the gap compacted", archive)
