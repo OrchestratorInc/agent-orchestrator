@@ -21,7 +21,7 @@ For a step-by-step pull-request workflow, see [Handle CI and review feedback](/g
 
 Messages are signature-deduplicated, so an unchanged set of failures or comments is not sent on every poll. A changed failure set or changed unresolved feedback can produce a fresh nudge.
 
-Recurring **Automations** are separate from these event rules. In the sidebar, create an automation with a project, prompt, agent, role, time zone, and schedule. You can inspect its run history, edit it, pause or resume it, and delete it. The CLI supports the same saved definitions:
+Recurring **Automations** are separate from these event rules. In the sidebar, create an automation with a project, prompt, agent, role, time zone, and schedule. You can inspect its run history, edit it, pause or resume it, and delete it. For a project-free worker automation under **Sessions** (Scratchpad), use `--scratchpad` instead of `--project` and specify `--harness`. This works with scheduled and **When called** automations. The CLI supports the same saved definitions:
 
 ```bash
 ao automation create --project my-app --name "Daily checks" \
