@@ -1,6 +1,8 @@
 package modelcatalog
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -129,6 +131,93 @@ func openCodeDirLayer(dir string, certain bool, names ...string) openCodeLayer {
 		layer.model = model
 	}
 	return layer
+}
+
+// openCodeDiscoveryFingerprint digests every config layer OpenCode's ACP
+// discovery probe reads when started in workingDir, so editing a provider's
+// models (not only the default) invalidates the cached catalog. Only the
+// digest leaves this function; raw config and keys are never kept.
+func openCodeDiscoveryFingerprint(major int, workingDir string, env map[string]string) string {
+	home, _ := os.UserHomeDir()
+	fingerprint := fingerprintConfigPaths(openCodeDiscoveryConfigPaths(major, home, workingDir, env))
+	// The probe derives its inline config from the request's own value, not the
+	// daemon's: the ACP driver replaces OPENCODE_CONFIG_CONTENT for the child.
+	if content := strings.TrimSpace(env["OPENCODE_CONFIG_CONTENT"]); content != "" {
+		sum := sha256.Sum256([]byte(content))
+		fingerprint += ";inline=" + hex.EncodeToString(sum[:8])
+	}
+	return fingerprint
+}
+
+// openCodeDiscoveryConfigPaths lists the config files a probe started in
+// workingDir may read, in the layer order resolveOpenCodeModel documents. Unlike
+// default resolution, discovery runs in one fixed directory, so its project
+// layers are known: v1 searches from workingDir up to the nearest git root, or
+// the filesystem root outside a repository; v2 always continues to the
+// filesystem root.
+func openCodeDiscoveryConfigPaths(major int, home, workingDir string, env map[string]string) []string {
+	var paths []string
+	if configHome := xdgDir(home, env, "XDG_CONFIG_HOME", ".config"); configHome != "" {
+		paths = appendConfigNames(paths, filepath.Join(configHome, "opencode"), "config.json", "opencode.json", "opencode.jsonc")
+	}
+	if custom := envValue(env, "OPENCODE_CONFIG"); custom != "" {
+		paths = append(paths, custom)
+	}
+	dirs := openCodeProjectDirs(major, workingDir)
+	for _, dir := range dirs {
+		paths = appendConfigNames(paths, dir, "opencode.json", "opencode.jsonc")
+	}
+	for _, dir := range dirs {
+		paths = appendConfigNames(paths, filepath.Join(dir, ".opencode"), "opencode.json", "opencode.jsonc")
+	}
+	if home != "" {
+		paths = appendConfigNames(paths, filepath.Join(home, ".opencode"), "opencode.json", "opencode.jsonc")
+	}
+	if configDir := envValue(env, "OPENCODE_CONFIG_DIR"); configDir != "" {
+		paths = appendConfigNames(paths, configDir, "opencode.json", "opencode.jsonc")
+	}
+	for _, dir := range openCodeManagedConfigDirs() {
+		paths = appendConfigNames(paths, dir, "opencode.json", "opencode.jsonc")
+	}
+	return paths
+}
+
+// openCodeProjectDirs returns workingDir and the ancestors OpenCode searches
+// for project config, outermost first. v1 stops at the directory holding .git,
+// matching how it bounds the search by the worktree.
+func openCodeProjectDirs(major int, workingDir string) []string {
+	if strings.TrimSpace(workingDir) == "" {
+		return nil
+	}
+	dir, err := filepath.Abs(workingDir)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for {
+		dirs = append(dirs, dir)
+		if major < 2 {
+			if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+				break
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	for i, j := 0, len(dirs)-1; i < j; i, j = i+1, j-1 {
+		dirs[i], dirs[j] = dirs[j], dirs[i]
+	}
+	return dirs
+}
+
+func appendConfigNames(paths []string, dir string, names ...string) []string {
+	for _, name := range names {
+		paths = append(paths, filepath.Join(dir, name))
+	}
+	return paths
 }
 
 func openCodeFileLayer(path string, certain bool) openCodeLayer {
