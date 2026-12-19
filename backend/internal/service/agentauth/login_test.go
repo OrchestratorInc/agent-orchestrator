@@ -234,6 +234,7 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nPaste your API key:\n", "terminal_required"},
 		// Answered, then progress: nothing to choose, and old words don't count.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nSelected OpenAI\nWaiting for authorization...\n", "waiting"},
+		{"Paste your API key:\nValidating key\nWaiting for authorization...\nStill working\n", "waiting"},
 		// Typed but not yet submitted: still the prompt, so Enter stays on offer.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\n", "menu"},
 		{"Select a provider\n1) Anthropic\n2) OpenAI\n(Use number keys, Enter to confirm)\n", "menu"},
@@ -289,6 +290,10 @@ func TestNativePromptRecognizesArrowPrefixedProviderPickers(t *testing.T) {
 		"nonPiCheckmarkCustom": "Select provider:\n> OpenAI ✓ Enterprise\n  Anthropic\n",
 		"piCheckmarkCustom": "Select provider to configure:\n\n" +
 			"→ OpenAI ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piEmbeddedTagCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI [subscription] ✓ Enterprise [API key] • not configured\n" +
 			"  GitHub Copilot [subscription] • not configured\n" +
 			"  (1/8)\n",
 		"piApiKeyFollowUp": "Select provider to configure:\n\n" +
