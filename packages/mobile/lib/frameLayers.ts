@@ -124,14 +124,14 @@ function loadPending(layers: FrameLayers) {
 	layers.pending = null;
 }
 
-/** A layer's Image failed to load: a frame behind is dropped; the front stays. */
+/** A layer's Image failed to load: drop the failed frame, never a decoded picture. */
 export function frameFailed(layers: FrameLayers, layer: 0 | 1, uri?: string): FrameLayers {
 	const held = layers.uris[layer];
-	if (held === null || layer === layers.front || (uri !== undefined && uri !== held)) return layers;
+	if (held === null || layers.decoded[layer] || (uri !== undefined && uri !== held)) return layers;
 	const next = copy(layers);
 	next.uris[layer] = null;
-	next.decoded[layer] = false;
 	next.gens[layer] = -1;
+	if (layer === layers.front && layers.uris[other(layer)] !== null) next.front = other(layer);
 	loadPending(next);
 	return next;
 }
@@ -141,9 +141,9 @@ export function reconnected(layers: FrameLayers): FrameLayers {
 	return { ...layers, gen: layers.gen + 1, latest: null, pending: null };
 }
 
-/** Whether the frame in front was received on this generation, so input may go to the page. */
+/** Whether the decoded frame in front belongs to this generation, so input may go to the page. */
 export function isLive(layers: FrameLayers): boolean {
-	return layers.uris[layers.front] !== null && layers.gens[layers.front] === layers.gen;
+	return layers.decoded[layers.front] && layers.gens[layers.front] === layers.gen;
 }
 
 /**
