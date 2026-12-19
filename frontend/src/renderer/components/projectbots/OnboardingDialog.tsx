@@ -42,7 +42,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 					<div className="flex w-82.5 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-7 py-8 text-center" data-onboarding-preview="">
 						{preview}
 					</div>
-					<div className="flex min-w-0 flex-1 flex-col pt-1 pr-1 pb-6 pl-7">
+					<div className="flex min-w-0 flex-1 flex-col pt-1 pr-1 pl-7">
 						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}
 						<div className="flex items-center gap-3">
 							<h2 className="min-w-0 flex-1 text-heading font-semibold text-foreground">{heading}</h2>
