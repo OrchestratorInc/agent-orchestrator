@@ -655,7 +655,9 @@ func TestResolveAgentConfigUnattendedEffortFallsBack(t *testing.T) {
 	claude := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "claude-opus-5", IsDefault: true, Efforts: []string{"low", "medium", "high"}},
 	}}}}
-	inherits := domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "max"}}}
+	// The role names the same model, so this is not a model switch (which
+	// clears inherited effort on its own) and reaches the fallback.
+	inherits := domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "claude-opus-5", Effort: "max"}}}
 	intake := ports.SpawnConfig{CreatedBy: domain.SessionCreatedByAutomation}
 	for _, cfg := range []ports.SpawnConfig{intake, {}} {
 		cfg.ProjectID, cfg.Kind, cfg.Harness = "p", domain.KindWorker, domain.HarnessClaudeCode
