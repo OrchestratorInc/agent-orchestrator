@@ -74,7 +74,8 @@ const cursorSnapshot = { id: "cursor", label: "Cursor", installation: { state: "
 vi.mock("../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [mocks.fallbackAmp ? { ...codexSnapshot, effectiveReadiness: "not_ready" } : codexSnapshot, cursorSnapshot, ampSnapshot] } }) }));
 vi.mock("../hooks/useProjectDefaultWorker", () => ({ useProjectWorkerDefaults: (projectId: string) => (mocks.lookupProjects.push(projectId), { loaded: mocks.defaultsLoaded, harness: mocks.defaultWorker, agentConfig: mocks.baseTuning, worker: { agent: mocks.defaultWorker, agentConfig: mocks.workerTuning } }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }), useCloudProjectsQuery: () => ({ data: mocks.cloudProjects ?? (mocks.cloudProjectsLoaded ? [] : undefined) }) }));
-vi.mock("../hooks/useAgentModelsQuery", () => ({
+vi.mock("../hooks/useAgentModelsQuery", async (importOriginal) => ({
+	...await importOriginal<typeof import("../hooks/useAgentModelsQuery")>(),
 	agentModelsQueryKey: (agentId: string, projectId: string) => ["agent-models", agentId, projectId],
 	agentModelsQueryOptions: (agentId: string, projectId: string) => (mocks.lookupProjects.push(projectId), {
 		queryKey: ["agent-models", agentId, projectId],
