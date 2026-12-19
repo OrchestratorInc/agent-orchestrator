@@ -258,6 +258,7 @@ async function syncHarnessUpdateToHost(queryClient: QueryClient, agentId: AgentI
 		if (apiErrorCode(error) === "INSTALL_ACTIVE") return { ...base, outcome: "started", version: advisory.latestVersion ?? "" };
 		if (harnessInUseFromError(error)) return { ...base, outcome: "skipped", reason: "busy" };
 		if (error || !data) return { ...base, outcome: "skipped", reason: "failed", detail: apiErrorMessage(error, appI18n.t("settings.harness.updateFailed")) };
+		if (isFailedInstallJob(data)) return { ...base, outcome: "skipped", reason: "failed", detail: data.error || appI18n.t("settings.harness.updateFailed") };
 		queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(host.hostId), (current) => upsertInstallJob(current, data));
 		return { ...base, outcome: "started", version: advisory.latestVersion ?? "" };
 	} catch (error) {
