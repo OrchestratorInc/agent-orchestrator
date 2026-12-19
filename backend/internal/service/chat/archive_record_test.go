@@ -118,7 +118,7 @@ func archiveCorpus() []ports.ChatEvent {
 		{Kind: ports.ChatEventTurnStarted, ProviderEventID: "ev-started", ProviderTurnID: "pt-1", ProviderConversationID: "thread-1"},
 		{Kind: ports.ChatEventUserMessageCompleted, ProviderEventID: "ev-user", ProviderTurnID: "pt-1",
 			ProviderItemID: "user-1", ClientMessageID: "client-1", Text: "run the tests"},
-		{Kind: ports.ChatEventMessageDelta, ProviderEventID: "ev-delta", ProviderTurnID: "pt-1",
+		{Kind: ports.ChatEventMessageDelta, ProviderEventID: "ev-delta", ProviderTurnID: "pt-streaming",
 			ProviderItemID: "msg-1", Delta: "Running"},
 		{Kind: ports.ChatEventMessageCompleted, ProviderEventID: "ev-message", ProviderTurnID: "pt-1",
 			ProviderItemID: "msg-1", Text: "Running the tests"},

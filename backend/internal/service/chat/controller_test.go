@@ -4767,8 +4767,14 @@ func TestProviderEventsAreArchived(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read archive: %v", err)
 	}
-	if len(events) < 3 {
-		t.Fatalf("archived %d events, want at least the 3 emitted", len(events))
+	var methods []string
+	for _, event := range events {
+		methods = append(methods, event.Method)
+	}
+	if !slices.Contains(methods, string(ports.ChatEventTurnStarted)) ||
+		!slices.Contains(methods, string(ports.ChatEventTurnCompleted)) ||
+		slices.Contains(methods, string(ports.ChatEventMessageDelta)) {
+		t.Fatalf("archived methods = %v, want the turn kept and its settled delta dropped", methods)
 	}
 }
 
