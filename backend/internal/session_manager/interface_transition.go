@@ -22,6 +22,7 @@ const (
 	interfaceInterruptSettle              = 2 * time.Second
 	interfaceTransitionStopLimit          = 15 * time.Second
 	interfaceTransitionStepLimit          = 45 * time.Second
+	interfaceTransitionHistoryStartLimit  = ports.ChatStartLimit + ports.ChatNativeHistorySettleLimit
 	interfaceDeliveryRetry                = 2 * time.Second
 	interfaceDeliveryIdlePoll             = 30 * time.Second
 )
@@ -681,8 +682,13 @@ func (m *Manager) runInterfaceTransition(
 	fresh := transition.NativeConversationID == "" &&
 		(modeChanged || transition.SourceMode != domain.SessionModeChat ||
 			!m.chatHoldsProviderConversation(ctx, rec.ID))
-	err = m.startTransitionTarget(ctx, rec.ID, fresh, replayHistory, transition.HistoryPolicy)
-	if errors.Is(err, ports.ErrChatHistoryUnsettled) &&
+	targetCtx, cancelTarget := context.WithTimeout(ctx, transitionTargetStartLimit(fresh, replayHistory))
+	defer cancelTarget()
+	err = m.startTransitionTarget(targetCtx, rec.ID, fresh, replayHistory, transition.HistoryPolicy)
+	retryable := targetCtx.Err() == nil &&
+		(errors.Is(err, ports.ErrChatHistoryUnsettled) || errors.Is(err, ports.ErrChatHistoryLoadDeadline)) &&
+		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)
+	if retryable &&
 		!errors.Is(err, ports.ErrChatRecoveryInconclusive) &&
 		!errors.Is(err, ports.ErrChatHistoryLoadFailed) &&
 		len(ports.ChatHistoryMismatchDimensions(err)) == 0 && transition.TargetMode == domain.SessionModeChat {
@@ -692,15 +698,18 @@ func (m *Manager) runInterfaceTransition(
 		// starting the target once more obtains a fresh provider observation. Keep
 		// the retry inside this durable transition, after the source was stopped,
 		// so the source is not relaunched and two target controllers never overlap.
-		// A provider that rejected the load outright is not retried: a second
-		// target would spend another full settle budget on the same refusal.
 		if stopErr := m.stopTransitionTargetConclusive(ctx, transition); stopErr != nil {
 			_ = m.retainUnconfirmedTransitionTarget(transition, errors.Join(err, stopErr))
 			return
 		}
-		err = m.startTransitionTarget(ctx, rec.ID, fresh, replayHistory, transition.HistoryPolicy)
+		if targetCtx.Err() == nil {
+			err = m.startTransitionTarget(targetCtx, rec.ID, fresh, replayHistory, transition.HistoryPolicy)
+		}
 	}
 	if err != nil {
+		if targetErr := targetCtx.Err(); targetErr != nil && !errors.Is(err, targetErr) {
+			err = errors.Join(err, targetErr)
+		}
 		code := "TARGET_RESUME_FAILED"
 		switch {
 		case errors.Is(err, ports.ErrChatHistoryLoadFailed):
@@ -1499,14 +1508,20 @@ func (m *Manager) stopSourceControllerConclusive(rec domain.SessionRecord) error
 	return errors.Errorf("could not prove the source controller stopped after retry: %w", errors.Join(failures...))
 }
 
+// transitionTargetStartLimit allocates one startup budget, including any retry.
+func transitionTargetStartLimit(fresh, requireNativeHistory bool) time.Duration {
+	if requireNativeHistory && !fresh {
+		return interfaceTransitionHistoryStartLimit
+	}
+	return ports.ChatStartLimit
+}
+
 func (m *Manager) startTransitionTarget(
 	ctx context.Context,
 	id domain.SessionID,
 	fresh, requireNativeHistory bool,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
-	defer cancel()
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return err
@@ -1622,8 +1637,10 @@ func (m *Manager) rollbackInterfaceTransition(
 	fresh := transition.NativeConversationID == "" &&
 		(modeChanged || transition.SourceMode != domain.SessionModeChat ||
 			!m.chatHoldsProviderConversation(ctx, transition.SessionID))
+	restoreCtx, cancelRestore := context.WithTimeout(context.WithoutCancel(ctx), ports.ChatStartLimit)
+	defer cancelRestore()
 	if err := m.startTransitionTarget(
-		context.WithoutCancel(ctx),
+		restoreCtx,
 		transition.SessionID,
 		fresh,
 		false,
