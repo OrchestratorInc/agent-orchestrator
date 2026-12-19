@@ -24,11 +24,21 @@ import {
 	type CloudShareLinks,
 	type CloudSharePageFiles,
 	type CloudSharePublishResult,
+	type CloudCanvasShareFile,
 	type CloudSessionShareFile,
 	type CloudHostShareFile,
 	type CloudShareLink,
 	type HostShareLink,
 } from "../shared/cloud-share";
+import {
+	buildSharedCanvasManifest,
+	CANVAS_SHARE_NAME,
+	CANVAS_SHARE_PATH,
+	canvasFrameScanHtml,
+	readCanvasForShare,
+	resolveCanvasFrameFiles,
+	writeCanvasManifestSnapshot,
+} from "./cloud-share-canvas";
 import {
 	CloudShareError,
 	type CloudShareApi,
@@ -388,6 +398,10 @@ function shareFileArgument(value: unknown): CloudShareFile {
 	}
 	// A local or remote-host file's project names the document: an empty one
 	// would make a second document, and link, for a file already published.
+	if (source === "canvas") {
+		if (typeof projectId !== "string" || projectId === "") throw new CloudShareError("invalid_request", "Not a file to share.");
+		return { source, baseUrl, sessionId, path: filePath, projectId, shareId, fingerprint, ...startsWith } satisfies CloudCanvasShareFile;
+	}
 	if (source !== undefined && source !== "local" && source !== "host") throw new CloudShareError("invalid_request", "Not a file to share.");
 	if (typeof projectId !== "string" || projectId === "") throw new CloudShareError("invalid_request", "Not a file to share.");
 	if (source === "host") {
@@ -428,6 +442,14 @@ function cloudRecordKey(records: ShareLinkRecordStore, baseUrl: string, file: Cl
 
 function isHostFile(file: CloudShareFile): file is CloudHostShareFile {
 	return file.source === "host" && typeof file.hostId === "string";
+}
+
+function isCanvasFile(file: CloudShareFile): file is CloudCanvasShareFile {
+	return file.source === "canvas";
+}
+
+function canvasRecordKey(baseUrl: string, sessionId: string): string {
+	return shareRecordKey(baseUrl, `canvas:${sessionId}`, CANVAS_SHARE_PATH);
 }
 
 /**
@@ -976,6 +998,171 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		}
 	};
 
+	const inspectCanvas = async (file: CloudCanvasShareFile, linkOnly = false): Promise<CloudShareInspection> => {
+		const key = canvasRecordKey(file.baseUrl, file.sessionId);
+		const shareId = await deps.records.get(key);
+		if (linkOnly) {
+			return {
+				name: CANVAS_SHARE_NAME,
+				unsupported: false,
+				fingerprint: "",
+				...(shareId ? { shareId } : {}),
+			};
+		}
+		const doc = await readCanvasForShare(deps.daemonDataDir(), file.sessionId);
+		const publishedFingerprint = shareId ? await deps.records.publishedFingerprint(key) : undefined;
+		return {
+			name: CANVAS_SHARE_NAME,
+			unsupported: false,
+			fingerprint: doc.fingerprint,
+			...(shareId ? { shareId } : {}),
+			...(publishedFingerprint ? { publishedFingerprint } : {}),
+		};
+	};
+
+	const publishCanvas = async (file: CloudCanvasShareFile, sender: IpcMainInvokeEvent["sender"], controller: AbortController): Promise<CloudSharePublishResult> => {
+		if (!(await deps.getToken())) return { status: "signed_out" };
+		const key = canvasRecordKey(file.baseUrl, file.sessionId);
+		const shareId = await deps.records.get(key);
+		const progress = (sentBytes: number, totalBytes: number) => {
+			if (!sender.isDestroyed()) sender.send(CLOUD_SHARE_PROGRESS_CHANNEL, { sessionId: file.sessionId, path: file.path, sentBytes, totalBytes });
+		};
+		const changed = async (): Promise<CloudSharePublishResult> => {
+			const now = await readCanvasForShare(deps.daemonDataDir(), file.sessionId);
+			return {
+				status: "changed",
+				inspection: {
+					name: CANVAS_SHARE_NAME,
+					unsupported: false,
+					fingerprint: now.fingerprint,
+					...(shareId ? { shareId } : {}),
+				},
+			};
+		};
+		const doc = await readCanvasForShare(deps.daemonDataDir(), file.sessionId);
+		if (!file.fingerprint || !sameShareFingerprint(doc.fingerprint, file.fingerprint)) return await changed();
+		const frameFiles = await resolveCanvasFrameFiles(doc);
+		const manifest = buildSharedCanvasManifest(doc);
+		const scanHtml = canvasFrameScanHtml(doc.frames);
+		const manifestBytes = Buffer.byteLength(JSON.stringify(manifest), "utf8");
+		const framesBytes = frameFiles.reduce((sum, entry) => sum + entry.file.size, 0);
+		await ensureSnapshotRoom(deps.snapshotDir(), manifestBytes + framesBytes);
+		let snapshot: ShareSnapshot | undefined;
+		const fileSnapshots: ShareSnapshot[] = [];
+		try {
+			snapshot = await writeCanvasManifestSnapshot(manifest, deps.snapshotDir(), doc.fingerprint);
+			if (controller.signal.aborted) return { status: "cancelled" };
+			let copied = snapshot.size;
+			let total = (snapshot.size + framesBytes) * 2;
+			const copiedBytes = new Array<number>(frameFiles.length).fill(0);
+			const snapshots = new Array<ShareSnapshot | undefined>(frameFiles.length);
+			const base = copied;
+			const report = () => progress(base + copiedBytes.reduce((sum, bytes) => sum + bytes, 0), total);
+			let next = 0;
+			let sourceChanged = false;
+			let failed = false;
+			const worker = async () => {
+				while (!failed && !sourceChanged && !controller.signal.aborted && next < frameFiles.length) {
+					const index = next++;
+					const entry = frameFiles[index];
+					try {
+						const copy = await snapshotShareFile(entry.file, deps.snapshotDir(), {
+							signal: controller.signal,
+							onProgress: (bytes) => { copiedBytes[index] = Math.min(bytes, entry.file.size); report(); },
+						});
+						fileSnapshots.push(copy);
+						snapshots[index] = copy;
+					} catch (error) {
+						if (sourceFileGone(error, entry.file.realPath)) {
+							sourceChanged = true;
+							return;
+						}
+						failed = true;
+						throw error;
+					}
+					copiedBytes[index] = entry.file.size;
+				}
+			};
+			const settled = await Promise.allSettled(Array.from({ length: Math.min(PAGE_FILE_SNAPSHOTS, frameFiles.length) }, worker));
+			const failure = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
+			if (failure) throw failure.reason;
+			if (controller.signal.aborted) return { status: "cancelled" };
+			if (sourceChanged) return await changed();
+
+			const byRelativePath = new Map(frameFiles.map((entry) => [entry.file.relativePath, entry.file]));
+			const snapshotByRelativePath = new Map<string, ShareSnapshot>();
+			frameFiles.forEach((entry, index) => {
+				const copy = snapshots[index];
+				if (copy) snapshotByRelativePath.set(entry.file.relativePath, copy);
+			});
+
+			const features = pageFeaturesOnce(deps, file.baseUrl, controller.signal);
+			const found = await findPageFiles(
+				CANVAS_SHARE_PATH,
+				scanHtml,
+				async (relative) => {
+					const resolved = byRelativePath.get(relative);
+					if (!resolved) throw new CloudShareError("file_missing", "The file is no longer available.");
+					return resolved;
+				},
+				async (entry, limit) => {
+					const copy = snapshotByRelativePath.get(entry.relativePath);
+					if (!copy || copy.size > limit) return null;
+					return { text: await fs.readFile(copy.path, "utf8") };
+				},
+				pageFileOptions(features, controller.signal),
+			);
+			if (controller.signal.aborted) return { status: "cancelled" };
+
+			const files: PageFileSnapshot[] = [];
+			const referenced = new Map<string, string>();
+			for (const used of found.files) {
+				const copy = snapshotByRelativePath.get(used.referencedPath);
+				if (!copy) continue;
+				files.push({ path: used.path, snapshot: copy });
+				referenced.set(used.path, used.referencedPath);
+			}
+
+			const pageFiles: PageFilesTaken = {
+				files,
+				skipped: [...found.skipped],
+				referenced,
+			};
+			const libraries = await copyPageLibraries(
+				{ relativePath: CANVAS_SHARE_PATH, html: scanHtml, snapshot, external: found.external, importMaps: found.importMaps },
+				pageFiles,
+				features,
+				{ snapshotDir: deps.snapshotDir(), ...(deps.fetchLibrary ? { fetcher: deps.fetchLibrary } : {}), signal: controller.signal, made: fileSnapshots },
+			);
+			if (controller.signal.aborted) return { status: "cancelled" };
+
+			const upload = libraries.page;
+			copied = base + files.reduce((sum, used) => sum + used.snapshot.size, 0) + libraries.bytes;
+			total = copied + upload.size + pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
+			const result = await uploadShare(deps, {
+				baseUrl: file.baseUrl,
+				snapshot: upload,
+				name: CANVAS_SHARE_NAME,
+				project: file.projectId,
+				feature: `${file.sessionId}/canvas`,
+				shareId: file.shareId,
+				access: file.access,
+				emails: file.emails,
+				page: {
+					files: pageFiles.files,
+					batches: await pageFilesInBatches(features, pageFiles.files.length, Boolean(file.shareId)),
+				},
+			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
+			const outcome = pageFilesOutcome(pageFiles, result.pageFiles);
+			await deps.records.set(key, result.share.id, doc.fingerprint, artifactShareUrl(result.share), shareAccess(result.share));
+			return { status: "published", share: result.share, replaced: result.replaced, ...(outcome ? { pageFiles: outcome } : {}) };
+		} finally {
+			for (const copy of [snapshot, ...fileSnapshots]) {
+				if (copy) await fs.rm(copy.path, { force: true }).catch(() => undefined);
+			}
+		}
+	};
+
 	// What the panel and the Publish button show: the file's link, whether the
 	// file changed since it was published there, and the fingerprint a publish
 	// names. Read from this computer's record and the file's metadata (a cloud
@@ -988,6 +1175,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		const linkOnly = (options as { linkOnly?: unknown } | undefined)?.linkOnly === true;
 		if (isCloudFile(file)) return inspectCloudFile(file, false, linkOnly);
 		if (isHostFile(file)) return inspectHostFile(file, linkOnly);
+		if (isCanvasFile(file)) return inspectCanvas(file, linkOnly);
 		const resolved = await resolveShareFile(deps.daemonDataDir(), file.sessionId, file.path);
 		const key = await recordKey(deps.records, file.baseUrl, file.sessionId, resolved.relativePath, file.artifactId);
 		const shareId = await deps.records.get(key);
@@ -1084,6 +1272,16 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		if (isHostFile(file)) {
 			try {
 				return await publishHostFile(file, sender, controller);
+			} catch (error) {
+				if (controller.signal.aborted) return { status: "cancelled" };
+				return refusal(error);
+			} finally {
+				inFlight.delete(sender.id);
+			}
+		}
+		if (isCanvasFile(file)) {
+			try {
+				return await publishCanvas(file, sender, controller);
 			} catch (error) {
 				if (controller.signal.aborted) return { status: "cancelled" };
 				return refusal(error);

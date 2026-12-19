@@ -1740,3 +1740,107 @@ describe("cloudShare IPC for a remote host's file", () => {
 		await expect(invoke("cloudShare:inspect", hostFile)).rejects.toThrow("no longer available");
 	});
 });
+
+describe("canvas sharing", () => {
+	const canvasFile = { source: "canvas", baseUrl: "https://cp.test", sessionId: "sess-1", path: "canvas.json", projectId: "proj-9" };
+
+	async function writeCanvas(
+		doc: { revision: number; frames: Array<{ id: string; title: string; x: number; y: number; width: number; height: number; revision: number; page?: string }>; comments?: unknown[] },
+		pages: Record<string, string>,
+	) {
+		const dir = path.join(dataDir, "canvas", "sess-1");
+		await fs.mkdir(path.join(dir, "frames"), { recursive: true });
+		await fs.writeFile(path.join(dir, "canvas.json"), JSON.stringify({ comments: [], ...doc }));
+		for (const [name, html] of Object.entries(pages)) {
+			await fs.writeFile(path.join(dir, "frames", name), html);
+		}
+	}
+
+	it("publishes a canvas manifest with its frames, records the link separately from artifacts, and cleans up snapshots", async () => {
+		await writeCanvas(
+			{
+				revision: 2,
+				frames: [
+					{ id: "hero", title: "Hero <Landing>", x: 0, y: 0, width: 1440, height: 900, revision: 1, page: "hero.r1.html" },
+					{ id: "card", title: "Pricing Card", x: 1520, y: 0, width: 400, height: 600, revision: 1, page: "card.r1.html" },
+				],
+			},
+			{
+				"hero.r1.html": "<!doctype html><h1>Hero</h1>",
+				"card.r1.html": "<!doctype html><p>Card</p>",
+			},
+		);
+		const { publish, bodies, records, uploaded } = setup({ files: true });
+		const result = await publish(canvasFile);
+		expect(result).toMatchObject({ status: "published", share: { id: SHARE_ID }, pageFiles: { included: 2, skipped: 0 } });
+		expect(bodies.get("/api/cloud/v1/me/artifact-shares/uploads")).toMatchObject({
+			name: "Canvas.json",
+			project: "proj-9",
+			feature: "sess-1/canvas",
+		});
+		const manifest = JSON.parse(uploaded.get("tok") ?? "{}") as { format: string; version: number; revision: number; frames: Array<Record<string, unknown>> };
+		expect(manifest).toEqual({
+			format: "orchestrator-canvas",
+			version: 1,
+			revision: 2,
+			frames: [
+				{ id: "hero", title: "Hero <Landing>", x: 0, y: 0, width: 1440, height: 900, revision: 1, path: "frames/hero.html" },
+				{ id: "card", title: "Pricing Card", x: 1520, y: 0, width: 400, height: 600, revision: 1, path: "frames/card.html" },
+			],
+		});
+		expect(await records.get(shareRecordKey("https://cp.test", "canvas:sess-1", "canvas.json"))).toBe(SHARE_ID);
+		expect(await records.get(shareRecordKey("https://cp.test", "sess-1", "canvas.json"))).toBeUndefined();
+		expect(await snapshots()).toEqual([]);
+	});
+
+	it("detects frame changes for republishing, ignores local comments, and refuses stale fingerprints", async () => {
+		const frame = { id: "hero", title: "Hero", x: 0, y: 0, width: 800, height: 600, revision: 1, page: "hero.r1.html" };
+		await writeCanvas({ revision: 1, frames: [frame] }, { "hero.r1.html": "<h1>v1</h1>" });
+		const { invoke, publish } = setup({ files: true });
+		const initial = (await invoke("cloudShare:inspect", canvasFile)) as { fingerprint: string };
+		await expect(publish(canvasFile)).resolves.toMatchObject({ status: "published" });
+
+		await writeCanvas(
+			{ revision: 2, frames: [frame], comments: [{ id: "c1", frameId: "hero", x: 10, y: 10, text: "tighten" }] },
+			{ "hero.r1.html": "<h1>v1</h1>" },
+		);
+		const afterComment = (await invoke("cloudShare:inspect", canvasFile)) as { fingerprint: string; publishedFingerprint?: string };
+		expect(afterComment.fingerprint).toBe(afterComment.publishedFingerprint);
+
+		await writeCanvas(
+			{ revision: 3, frames: [{ ...frame, revision: 2, page: "hero.r2.html" }] },
+			{ "hero.r2.html": "<h1>v2</h1>" },
+		);
+		const afterEdit = (await invoke("cloudShare:inspect", canvasFile)) as { fingerprint: string; publishedFingerprint?: string };
+		expect(afterEdit.fingerprint).not.toBe(afterEdit.publishedFingerprint);
+		await expect(invoke("cloudShare:publish", { ...canvasFile, fingerprint: initial.fingerprint })).resolves.toMatchObject({
+			status: "changed",
+			inspection: { fingerprint: afterEdit.fingerprint, shareId: SHARE_ID },
+		});
+	});
+
+	it("copies CDN libraries referenced inside canvas frames", async () => {
+		const fontCss = "https://fonts.googleapis.com/css2?family=Inter";
+		await writeCanvas(
+			{ revision: 1, frames: [{ id: "hero", title: "Hero", x: 0, y: 0, width: 800, height: 600, revision: 1, page: "hero.r1.html" }] },
+			{ "hero.r1.html": `<!doctype html><link rel="stylesheet" href="${fontCss}"><h1>Hi</h1>` },
+		);
+		const { publish, libraryRequests } = setup({
+			files: true,
+			pageLibraries: true,
+			libraries: { [fontCss]: { type: "text/css", body: "body{font-family:Inter}" } },
+		});
+		const result = await publish(canvasFile);
+		expect(result).toMatchObject({ status: "published", pageFiles: { included: 2, libraries: { count: 1 } } });
+		expect(libraryRequests).toContain(fontCss);
+	});
+
+	it("returns no link on linkOnly inspect when a session has no canvas", async () => {
+		const { invoke } = setup();
+		await expect(invoke("cloudShare:inspect", canvasFile, { linkOnly: true })).resolves.toEqual({
+			name: "Canvas.json",
+			unsupported: false,
+			fingerprint: "",
+		});
+	});
+});
