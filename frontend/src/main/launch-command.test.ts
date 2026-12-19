@@ -2,13 +2,29 @@
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { launchCommand } from "./launch-command";
+import { editorHandoffEnv, launchCommand } from "./launch-command";
 
 function childProcessDouble() {
 	const child = new EventEmitter() as ChildProcess;
 	child.unref = vi.fn(() => child);
 	return child;
 }
+
+it("keeps the host PATH and shell settings when handing off from a Linux AppImage", () => {
+	const env = {
+		APPIMAGE: "/apps/AO.AppImage",
+		APPDIR: "/tmp/.mount_ao",
+		ARGV0: "AO.AppImage",
+		OWD: "/projects",
+		PATH: "/tmp/.mount_ao/usr/bin:/local/bin:/tmp/.mount_ao:/tmp/.mount_ao-tools:/usr/bin",
+		SHELL: "/bin/zsh",
+	};
+	expect(editorHandoffEnv("linux", env)).toEqual({
+		PATH: "/local/bin:/tmp/.mount_ao-tools:/usr/bin",
+		SHELL: "/bin/zsh",
+	});
+	expect(env.ARGV0).toBe("AO.AppImage");
+});
 
 describe("launchCommand", () => {
 	it("rejects a process that spawns but immediately exits non-zero", async () => {

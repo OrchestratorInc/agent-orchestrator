@@ -1,7 +1,20 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import path from "node:path";
+import { systemToolEnv } from "./linux-url-handler";
 
 type SpawnProcess = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+
+export function editorHandoffEnv(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	if (platform !== "linux" || !env.APPIMAGE) return env;
+	const { APPIMAGE, APPDIR, OWD, ARGV0, ...clean } = systemToolEnv(env);
+	const mount = APPDIR?.replace(/\/+$/, "");
+	if (mount && clean.PATH) {
+		clean.PATH = clean.PATH.split(":")
+			.filter((dir) => dir !== mount && !dir.startsWith(`${mount}/`))
+			.join(":");
+	}
+	return clean;
+}
 
 function windowsBatchArg(value: string): string {
 	return `"${value.replaceAll('"', '""')}"`;
