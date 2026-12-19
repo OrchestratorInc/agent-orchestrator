@@ -2,10 +2,18 @@ package gitlab
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -168,45 +176,195 @@ func (s *GLabTokenSource) ttl() time.Duration {
 //
 //	✓ Token found: glpat-xxxxxxxxxxxxxxxx
 //
-// If glab is not installed, not authenticated, or exits non-zero for any other
-// reason, ErrNoToken is returned so the GitLab provider is silently disabled
-// rather than erroring on every poll.
+// If glab is not installed or explicitly reports no configured credentials,
+// ErrNoToken is returned so the GitLab provider is silently disabled.
+// Transient failures (timeouts, network/CLI errors) fall back to a bounded
+// local glab config lookup and otherwise return a non-ErrNoToken error so the
+// observer retries instead of permanently disabling.
+func normalizeGLabHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") {
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			return strings.ToLower(u.Host)
+		}
+	}
+	host, _, _ := strings.Cut(raw, "/")
+	return strings.ToLower(strings.TrimSpace(host))
+}
+
+func glabTargetHost() string {
+	for _, envKey := range []string{"GITLAB_HOST", "GLAB_HOST"} {
+		if host := normalizeGLabHost(os.Getenv(envKey)); host != "" {
+			return host
+		}
+	}
+	return "gitlab.com"
+}
+
 func glabAuthToken(ctx context.Context) (string, error) {
-	// glab writes auth status output to stderr, not stdout — use CombinedOutput
-	// to capture both streams so the token is not lost.
-	out, err := aoprocess.CommandContext(ctx, "glab", "auth", "status", "--show-token").CombinedOutput()
+	host := glabTargetHost()
+	return glabAuthTokenWith(ctx, func(ctx context.Context) ([]byte, error) {
+		// glab writes auth status output to stderr, not stdout — use CombinedOutput
+		// to capture both streams so the token is not lost.
+		return aoprocess.CommandContext(ctx, "glab", "auth", "status", "--show-token", "--hostname", host).CombinedOutput()
+	}, glabConfigToken)
+}
+
+func glabAuthTokenWith(
+	ctx context.Context,
+	run func(context.Context) ([]byte, error),
+	localFallback func() string,
+) (string, error) {
+	out, err := run(ctx)
+	token := parseGLabTokenLineForHost(string(out), glabTargetHost())
+	if token != "" {
+		return token, nil
+	}
+	if err == nil {
+		return "", ErrNoToken
+	}
+	if isGLabConfirmedNoToken(ctx, out, err) {
+		return "", ErrNoToken
+	}
+	if localFallback != nil {
+		if fallbackToken := strings.TrimSpace(localFallback()); fallbackToken != "" {
+			return fallbackToken, nil
+		}
+	}
+	return "", fmt.Errorf("gitlab scm: glab auth status probe failed: %w", err)
+}
+
+func isGLabConfirmedNoToken(ctx context.Context, out []byte, err error) bool {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	lower := strings.ToLower(string(out))
+	for _, marker := range []string{
+		"not logged in",
+		"no token",
+		"no accounts",
+		"no hosts",
+		"no gitlab instances",
+		"none of the git hosts",
+		"not authenticated",
+		"has not been authenticated",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+const maxGLabConfigBytes = 64 * 1024
+
+func glabConfigToken() string {
+	path := effectiveGLabConfigPath()
+	if path == "" {
+		return ""
+	}
+	return readGLabConfigToken(path)
+}
+
+func effectiveGLabConfigPath() string {
+	if dir := strings.TrimSpace(os.Getenv("GLAB_CONFIG_DIR")); dir != "" {
+		return filepath.Join(dir, "config.yml")
+	}
+	var candidates []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".config", "glab-cli", "config.yml"))
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		candidates = append(candidates, filepath.Join(xdg, "glab-cli", "config.yml"))
+	}
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		candidates = append(candidates, filepath.Join(cfgDir, "glab-cli", "config.yml"))
+	}
+	for _, p := range candidates {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+func readGLabConfigToken(path string) string {
+	f, err := os.Open(path)
 	if err != nil {
-		return "", ErrNoToken
+		return ""
 	}
-	token := parseGLabTokenLine(string(out))
-	if token == "" {
-		return "", ErrNoToken
+	defer func() { _ = f.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxGLabConfigBytes+1))
+	if err != nil || len(data) > maxGLabConfigBytes {
+		return ""
 	}
-	return token, nil
+	var cfg struct {
+		Hosts map[string]struct {
+			Token      string `yaml:"token"`
+			OAuthToken string `yaml:"oauth_token"`
+		} `yaml:"hosts"`
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil || len(cfg.Hosts) == 0 {
+		return ""
+	}
+
+	pick := func(host string) string {
+		entry, ok := cfg.Hosts[host]
+		if !ok {
+			return ""
+		}
+		if tok := strings.TrimSpace(entry.Token); tok != "" {
+			return tok
+		}
+		return strings.TrimSpace(entry.OAuthToken)
+	}
+
+	return pick(glabTargetHost())
 }
 
 // parseGLabTokenLine extracts the token value from `glab auth status --show-token`
-// output. The token appears on a line containing "Token" followed by a colon
-// and the token value (e.g. "✓ Token found: glpat-xxx"). The function scans
-// all lines so it is robust against reordering of fields or checkmark prefixes
-// in future glab versions.
+// output. The token appears on a line whose label is "Token:" or "Token found:"
+// (e.g. "✓ Token found: glpat-xxx").
 func parseGLabTokenLine(output string) string {
+	return parseGLabTokenLineForHost(output, "")
+}
+
+func parseGLabTokenLineForHost(output, targetHost string) string {
+	currentHost := ""
 	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		// Match any line containing "Token" — handles both "Token: xxx"
-		// and "✓ Token found: xxx" formats across glab versions.
-		tokenIdx := strings.Index(line, "Token")
-		if tokenIdx < 0 {
+		trimmed := strings.TrimLeftFunc(strings.TrimSpace(line), func(r rune) bool {
+			return !unicode.IsLetter(r)
+		})
+		if rest, ok := strings.CutPrefix(trimmed, "Hostname:"); ok {
+			currentHost = strings.TrimSpace(rest)
 			continue
 		}
-		// Find the colon after "Token" and take everything after it.
-		colonIdx := strings.Index(line[tokenIdx:], ":")
-		if colonIdx < 0 {
+		if rest, ok := strings.CutPrefix(trimmed, "Logged in to "); ok {
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				currentHost = fields[0]
+			}
 			continue
 		}
-		val := strings.TrimSpace(line[tokenIdx+colonIdx+1:])
-		if val != "" {
-			return val
+		if trimmed != "" && !strings.ContainsAny(trimmed, " \t:") && strings.Contains(trimmed, ".") {
+			currentHost = trimmed
+			continue
+		}
+		for _, prefix := range []string{"Token found:", "Token:"} {
+			if rest, ok := strings.CutPrefix(trimmed, prefix); ok {
+				if targetHost != "" && currentHost != "" && !strings.EqualFold(currentHost, targetHost) {
+					continue
+				}
+				if val := strings.TrimSpace(rest); val != "" {
+					return val
+				}
+			}
 		}
 	}
 	return ""

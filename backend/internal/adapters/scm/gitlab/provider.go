@@ -289,6 +289,7 @@ func (p *Provider) AuthenticatedIdentityForHost(ctx context.Context, host string
 // not disabled when a user configures only self-managed host tokens without
 // a default token.
 func (p *Provider) SCMCredentialsAvailable(ctx context.Context) (bool, error) {
+	var firstErr error
 	// Check the default token source first.
 	if p.client != nil && p.client.tokens != nil {
 		_, err := p.client.tokens.Token(ctx)
@@ -296,7 +297,7 @@ func (p *Provider) SCMCredentialsAvailable(ctx context.Context) (bool, error) {
 			return true, nil
 		}
 		if !errors.Is(err, ErrNoToken) {
-			return false, err
+			firstErr = err
 		}
 	}
 
@@ -312,10 +313,13 @@ func (p *Provider) SCMCredentialsAvailable(ctx context.Context) (bool, error) {
 		// If a host token source returns a non-ErrNoToken error (e.g. glab
 		// command failed), propagate it so the caller knows credentials exist
 		// but are misconfigured.
-		if !errors.Is(err, ErrNoToken) {
-			return false, err
+		if !errors.Is(err, ErrNoToken) && firstErr == nil {
+			firstErr = err
 		}
 	}
 
+	if firstErr != nil {
+		return false, firstErr
+	}
 	return false, nil
 }
