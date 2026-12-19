@@ -875,6 +875,7 @@ type fakeAgent struct {
 	promptStarted       chan struct{}
 	cancelErr           error
 	cancelCalls         int
+	onCancel            func()
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
 	// agentInfo, when set, is reported as the handshake's agentInfo.
 	agentInfo           *acpsdk.Implementation
@@ -1137,7 +1138,11 @@ func (a *fakeAgent) Cancel(context.Context, acpsdk.CancelNotification) error {
 	a.mu.Lock()
 	a.cancelCalls++
 	err := a.cancelErr
+	onCancel := a.onCancel
 	a.mu.Unlock()
+	if onCancel != nil {
+		onCancel()
+	}
 	return err
 }
 func (a *fakeAgent) CloseSession(context.Context, acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
@@ -8325,5 +8330,319 @@ func TestPersistentHostLaunchAuthRejectionIsNotDriverUnavailable(t *testing.T) {
 		if !errors.Is(err, authErr) || errors.Is(err, ports.ErrChatDriverUnavailable) {
 			t.Fatalf("Start error = %v, want %v without %v", err, authErr, ports.ErrChatDriverUnavailable)
 		}
+	}
+}
+
+func TestACPPendingQuestionFallbackSurfacesAndContinuesTurn(t *testing.T) {
+	cancelled := make(chan struct{}, 1)
+	var prompts []string
+	var promptsMu sync.Mutex
+	var agent *fakeAgent
+	agent = &fakeAgent{
+		onCancel: func() {
+			select {
+			case cancelled <- struct{}{}:
+			default:
+			}
+		},
+		customPrompt: func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+			var text strings.Builder
+			for _, block := range params.Prompt {
+				if block.Text != nil {
+					text.WriteString(block.Text.Text)
+				}
+			}
+			promptsMu.Lock()
+			prompts = append(prompts, text.String())
+			callNum := len(prompts)
+			promptsMu.Unlock()
+
+			if callNum == 1 {
+				rawInput := map[string]any{
+					"questions": []any{
+						map[string]any{
+							"question":        "Pick a direction",
+							"options":         []any{"Option A", "Option B"},
+							"is_multi_select": false,
+						},
+					},
+				}
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+					SessionId: params.SessionId,
+					Update: acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+						ToolCallId: "call-q1",
+						Title:      "Run ask_question",
+						Kind:       acpsdk.ToolKindOther,
+						Status:     acpsdk.ToolCallStatusInProgress,
+						RawInput:   rawInput,
+					}},
+				})
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+					SessionId: params.SessionId,
+					Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+						ToolCallId: "call-q1",
+						Title:      acpsdk.Ptr("Run ask_question"),
+						Kind:       acpsdk.Ptr(acpsdk.ToolKindOther),
+						Status:     acpsdk.Ptr(acpsdk.ToolCallStatusPending),
+						RawInput:   rawInput,
+					}},
+				})
+				select {
+				case <-cancelled:
+					return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+				case <-ctx.Done():
+					return acpsdk.PromptResponse{}, ctx.Err()
+				}
+			}
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: params.SessionId,
+				Update:    acpsdk.UpdateAgentMessageText("Continuing with Option B"),
+			})
+			return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+		},
+	}
+
+	driver := New(Config{
+		Harness:                 domain.HarnessAgy,
+		Capabilities:            ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:                   func(context.Context) error { return nil },
+		Launch:                  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PendingQuestionFallback: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	conv.pendingQuestionDelay = 15 * time.Millisecond
+	_ = nextEvent(t, conv.Events())
+
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "ask me"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+
+	var requestID string
+	for requestID == "" {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventInputRequested {
+			requestID = event.RequestID
+			if event.Input == nil || event.Input.Mode != ports.ChatInputModeForm || event.Input.Message != "The agent has a question." {
+				t.Fatalf("input request = %#v", event.Input)
+			}
+			props, _ := event.Input.Schema["properties"].(map[string]any)
+			if props["q1"] == nil || props["q1_other"] == nil {
+				t.Fatalf("schema properties = %#v, want q1 and q1_other", props)
+			}
+		}
+	}
+
+	if err := conv.ResolveInput(context.Background(), requestID, ports.ChatInputResponse{
+		Action:  ports.ChatInputActionAccept,
+		Content: map[string]any{"q1": "2"},
+	}); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+
+	var completed ports.ChatEvent
+	for {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventTurnCompleted {
+			completed = event
+			break
+		}
+	}
+	if completed.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("turn state = %q, want completed", completed.TurnState)
+	}
+	promptsMu.Lock()
+	gotPrompts := append([]string(nil), prompts...)
+	promptsMu.Unlock()
+	if len(gotPrompts) != 2 {
+		t.Fatalf("prompt count = %d, want 2 (%v)", len(gotPrompts), gotPrompts)
+	}
+	if !strings.Contains(gotPrompts[1], "- Pick a direction: Option B") {
+		t.Fatalf("continuation prompt = %q, want formatted answer", gotPrompts[1])
+	}
+}
+
+func TestACPPendingQuestionFallbackSuppressedByNativeElicitation(t *testing.T) {
+	var agent *fakeAgent
+	agent = &fakeAgent{
+		customPrompt: func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+			rawInput := map[string]any{
+				"questions": []any{
+					map[string]any{"question": "Pick one", "options": []any{"A", "B"}},
+				},
+			}
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: params.SessionId,
+				Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					ToolCallId: "call-native",
+					Title:      acpsdk.Ptr("Run ask_question"),
+					Kind:       acpsdk.Ptr(acpsdk.ToolKindOther),
+					Status:     acpsdk.Ptr(acpsdk.ToolCallStatusPending),
+					RawInput:   rawInput,
+				}},
+			})
+			req := acpsdk.NewUnstableCreateElicitationRequestForm(acpsdk.UnstableElicitationSchema{
+				Type:       acpsdk.UnstableElicitationSchemaTypeObject,
+				Properties: map[string]any{"q1": map[string]any{"type": "string"}},
+			})
+			req.Form.Message = "Native elicitation"
+			resp, err := agent.conn.UnstableCreateElicitation(ctx, req)
+			if err != nil {
+				return acpsdk.PromptResponse{}, err
+			}
+			agent.mu.Lock()
+			agent.elicitationResponse = resp
+			agent.mu.Unlock()
+			return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+		},
+	}
+
+	driver := New(Config{
+		Harness:                 domain.HarnessAgy,
+		Capabilities:            ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:                   func(context.Context) error { return nil },
+		Launch:                  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PendingQuestionFallback: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	conv.pendingQuestionDelay = 25 * time.Millisecond
+	_ = nextEvent(t, conv.Events())
+
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "ask me"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+
+	var requestID string
+	for requestID == "" {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventInputRequested {
+			requestID = event.RequestID
+			if event.Input == nil || event.Input.Message != "Native elicitation" {
+				t.Fatalf("input request = %#v, want native elicitation", event.Input)
+			}
+		}
+	}
+	time.Sleep(40 * time.Millisecond)
+	if err := conv.ResolveInput(context.Background(), requestID, ports.ChatInputResponse{
+		Action:  ports.ChatInputActionAccept,
+		Content: map[string]any{"q1": "A"},
+	}); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+	for {
+		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventTurnCompleted {
+			break
+		}
+	}
+	agent.mu.Lock()
+	cancelCalls := agent.cancelCalls
+	agent.mu.Unlock()
+	if cancelCalls != 0 {
+		t.Fatalf("cancelCalls = %d, want 0 when native elicitation handled question", cancelCalls)
+	}
+}
+
+func TestACPPendingQuestionFallbackCancelEndsTurn(t *testing.T) {
+	cancelled := make(chan struct{}, 1)
+	var agent *fakeAgent
+	agent = &fakeAgent{
+		onCancel: func() {
+			select {
+			case cancelled <- struct{}{}:
+			default:
+			}
+		},
+		customPrompt: func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+			rawInput := map[string]any{
+				"questions": []any{
+					map[string]any{"question": "Pick one", "options": []any{"A", "B"}},
+				},
+			}
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: params.SessionId,
+				Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					ToolCallId: "call-cancel",
+					Title:      acpsdk.Ptr("Run ask_question"),
+					Kind:       acpsdk.Ptr(acpsdk.ToolKindOther),
+					Status:     acpsdk.Ptr(acpsdk.ToolCallStatusPending),
+					RawInput:   rawInput,
+				}},
+			})
+			select {
+			case <-cancelled:
+				return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+			case <-ctx.Done():
+				return acpsdk.PromptResponse{}, ctx.Err()
+			}
+		},
+	}
+
+	driver := New(Config{
+		Harness:                 domain.HarnessAgy,
+		Capabilities:            ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:                   func(context.Context) error { return nil },
+		Launch:                  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PendingQuestionFallback: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	conv.pendingQuestionDelay = 15 * time.Millisecond
+	_ = nextEvent(t, conv.Events())
+
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "ask me"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+
+	var requestID string
+	for requestID == "" {
+		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventInputRequested {
+			requestID = event.RequestID
+		}
+	}
+	if err := conv.ResolveInput(context.Background(), requestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionCancel,
+	}); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+	var completed ports.ChatEvent
+	for {
+		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventTurnCompleted {
+			completed = event
+			break
+		}
+	}
+	if completed.TurnState != domain.TurnStateInterrupted {
+		t.Fatalf("turn state = %q, want interrupted", completed.TurnState)
 	}
 }
