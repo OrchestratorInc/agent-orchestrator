@@ -14,7 +14,7 @@ import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
-import { autoAttemptedReleases, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
+import { autoAttemptedReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
 import { useUiStore } from "../stores/ui-store";
 import { AgentAvatar } from "./AgentAvatar";
@@ -57,12 +57,25 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const startingRef = useRef(new Set<AgentId>());
 	const updateAllInFlight = useRef(false);
 	const [startingAll, setStartingAll] = useState(false);
-	const [errors, setErrors] = useState<Partial<Record<AgentId, string>>>({});
+	const [errors, setErrorState] = useState<Partial<Record<AgentId, string>>>(() =>
+		Object.fromEntries([...refusedHarnessStarts].map(([agentId, refusal]) => [agentId, refusal.error])));
 	const [updateAllSummary, setUpdateAllSummary] = useState<string | null>(null);
 	// AO Cloud saves a release without a job, so its success shows here instead of the sidebar.
 	const [updated, setUpdated] = useState<ReadonlyMap<AgentId, string>>(new Map());
 	// Keeps a refused start explained after a refresh stops reporting the newer release.
-	const startedUpdates = useRef(new Map<AgentId, AgentUpdateAdvisory>());
+	const startedUpdates = useRef(new Map<AgentId, AgentUpdateAdvisory>(
+		[...refusedHarnessStarts].map(([agentId, refusal]) => [agentId, refusal.advisory])));
+	const setErrors = (update: (current: Partial<Record<AgentId, string>>) => Partial<Record<AgentId, string>>) => setErrorState((current) => {
+		const next = update(current);
+		for (const agentId of AGENT_OPTIONS) {
+			if (next[agentId] === current[agentId]) continue;
+			const error = next[agentId];
+			const advisory = startedUpdates.current.get(agentId);
+			if (error && advisory) refusedHarnessStarts.set(agentId, { error, advisory });
+			else refusedHarnessStarts.delete(agentId);
+		}
+		return next;
+	});
 	const failedOutcomes = useHarnessUpdateActivityStore((state) => state.outcomes);
 	const observeActivity = useHarnessUpdateActivityStore((state) => state.observe);
 	const autoUpdate = useHarnessAutoUpdateStore((state) => state.enabled);

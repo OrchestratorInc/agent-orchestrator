@@ -10,7 +10,7 @@ import { appI18n } from "../i18n";
 import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey, trackInstallRequest } from "../hooks/useHarnessUpdates";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
-import { autoAttemptedReleases, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
+import { autoAttemptedReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
 import type { AgentId } from "../lib/agent-options";
@@ -64,6 +64,7 @@ describe("startup harness update notice", () => {
 		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		autoAttemptedReleases.clear();
+		refusedHarnessStarts.clear();
 		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		const readiness = { agents: [agentReadiness("claude-code", "Claude Code")] };
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
@@ -615,6 +616,7 @@ describe("harness updates while sessions run", () => {
 		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		autoAttemptedReleases.clear();
+		refusedHarnessStarts.clear();
 		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		advisories = { "claude-code": claudeAdvisory };
 		installs = [];
@@ -819,6 +821,18 @@ describe("harness updates while sessions run", () => {
 		await pending;
 		act(() => client.setQueryData(installJobsQueryKey, [{ target: "tmux", status: "succeeded" }]));
 		await waitFor(() => expect(installs).toHaveLength(1));
+	});
+
+	it("still explains a refused automatic update after the notice remounts, without trying it again", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
+		const first = mountNotice();
+		expect(await screen.findByRole("alert")).toHaveTextContent("not writable");
+		first.unmount();
+		advisories["claude-code"] = { ...claudeAdvisory, status: "current", currentVersion: "2.1.291", latestVersion: "2.1.291" };
+		mountNotice();
+		expect(await screen.findByRole("alert")).toHaveTextContent("The npm prefix that owns Claude Code is not writable.");
+		expect(installs).toHaveLength(1);
 	});
 
 	it("explains on the card an update the daemon turned down without running it", async () => {
