@@ -50,7 +50,7 @@ body {
     .docs-side-link,
     .docs-toc-link,
     .docs-quiet-action,
-    .docs-showcase-tab,
+    .docs-stage-tab,
     .docs-chip,
     .docs-tile,
     .docs-card,
@@ -308,8 +308,8 @@ body {
 
 /* ── Frame and sidebar ────────────────────────────────────────────────────
  * The sidebar sits on the page colour with no edge. Groups are separated by
- * space, not rules: a quiet group label, categories that open in place, and
- * 32px rows that take a soft fill on hover and a stronger one when current. */
+ * space, not rules: a short group label, then 32px rows that take a soft
+ * fill on hover and a stronger one when current. A folder opens in place. */
 
 .docs-frame {
   display: flex;
@@ -345,7 +345,7 @@ body {
 }
 
 .docs-side-group {
-  margin-top: 28px;
+  margin-top: 24px;
 }
 
 .docs-side-group[data-first] {
@@ -353,9 +353,9 @@ body {
 }
 
 .docs-side-title {
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   padding-inline: 10px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
@@ -635,15 +635,15 @@ li[data-depth="3"] > .docs-toc-link {
   bottom: 16px;
   z-index: 30;
   width: 100%;
-  max-width: var(--article-width);
+  max-width: 30rem;
   margin: 96px auto 0;
 }
 
 .docs-dock-wrap::before {
   position: absolute;
-  inset: -56px -100vw -16px;
+  inset: -40px -100vw -16px;
   z-index: -1;
-  background: linear-gradient(to bottom, transparent, var(--background) 62%);
+  background: linear-gradient(to bottom, transparent, var(--background) 70%);
   content: "";
   pointer-events: none;
 }
@@ -652,8 +652,8 @@ li[data-depth="3"] > .docs-toc-link {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 44px;
-  padding-inline: 14px 6px;
+  height: 40px;
+  padding-inline: 14px 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--popover);
@@ -682,8 +682,8 @@ li[data-depth="3"] > .docs-toc-link {
 .docs-dock-send {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-control);
   background: var(--primary);
   color: var(--primary-foreground);
@@ -755,13 +755,6 @@ li[data-depth="3"] > .docs-toc-link {
   height: 14px;
 }
 
-.docs-pill[data-size="lg"] {
-  height: 44px;
-  padding-inline: 20px;
-  font-size: 16px;
-  font-weight: 600;
-}
-
 .docs-button {
   display: inline-flex;
   flex-shrink: 0;
@@ -799,9 +792,8 @@ li[data-depth="3"] > .docs-toc-link {
 }
 
 /* ── Panels and card groups ───────────────────────────────────────────────
- * A panel is a 12px container with a faint hairline. Link cards that belong
- * together share one panel and are split by hairlines, the way the landing
- * page lays out its plans, rather than floating as separate tiles. */
+ * A panel is a 12px container with a faint hairline. Link cards sit in a
+ * grid as separate panels; a card's edge firms up on hover. */
 
 .docs-tile {
   border: 1px solid var(--border);
@@ -819,12 +811,8 @@ a.docs-tile:hover {
 
 .docs-card-grid {
   display: grid;
-  gap: 1px;
-  margin-block: 32px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--border);
+  gap: 12px;
+  margin-block: 28px;
 }
 
 @media (min-width: 40rem) {
@@ -832,34 +820,25 @@ a.docs-tile:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .docs-card-grid > :last-child:nth-child(odd) {
-    grid-column: span 2;
-  }
-
   .docs-card-grid[data-cols="3"] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .docs-card-grid[data-cols="3"] > :last-child:nth-child(odd) {
-    grid-column: auto;
   }
 }
 
 .docs-card {
   display: block;
-  padding: 20px 22px;
-  background: var(--background);
+  padding: 18px 20px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--card);
   color: inherit;
   text-decoration: none;
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 
 a.docs-card:hover {
+  border-color: var(--border-strong);
   background: var(--inset-hover);
-}
-
-.docs-card:focus-visible {
-  outline-offset: -2px;
 }
 
 /* Breakpoint switches for the header and the mobile menu. Fumadocs ships
@@ -892,34 +871,38 @@ a.docs-card:hover {
 }
 
 /* ── Overview ─────────────────────────────────────────────────────────────
- * The hero: the agents it works with, a large light-weight title whose
- * second line is dimmed, a lead and the actions. Below it a panel holds the
- * product, and each section opens on a small label and a two-tone title. */
+ * A docs home, not a landing page: a modest title and lead, the product on
+ * the landing page's Golden Gate wallpaper, the four ways in, then short
+ * sections whose cards carry crops of the same photograph. */
+
+.docs-home-hero {
+  max-width: 44rem;
+}
 
 .docs-works-with {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 28px;
+  gap: 8px 10px;
+  margin-bottom: 20px;
   color: var(--muted-foreground);
   font-size: 14px;
   line-height: 20px;
 }
 
 .docs-works-with-logos {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .docs-glyph {
-  display: block;
-  width: 18px;
-  height: 18px;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
   background-color: var(--foreground);
-  -webkit-mask: var(--glyph) center / contain no-repeat;
   mask: var(--glyph) center / contain no-repeat;
+  -webkit-mask: var(--glyph) center / contain no-repeat;
 }
 
 .docs-works-with-more {
@@ -927,204 +910,249 @@ a.docs-card:hover {
   text-decoration: underline;
   text-decoration-color: var(--border-strong);
   text-underline-offset: 4px;
+  transition: text-decoration-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-works-with-more:hover {
-  text-decoration-color: var(--foreground);
+  text-decoration-color: currentColor;
 }
 
-.docs-hero-title {
-  max-width: 52rem;
+.docs-home-title {
   color: var(--foreground);
-  font-size: 44px;
-  font-weight: 400;
-  line-height: 1.05;
+  font-size: 36px;
+  font-weight: 500;
   letter-spacing: -0.03em;
+  line-height: 1.1;
   text-wrap: balance;
 }
 
 @media (min-width: 48rem) {
-  .docs-hero-title {
-    font-size: 56px;
+  .docs-home-title {
+    font-size: 44px;
   }
 }
 
-.docs-dim {
-  display: block;
-  color: var(--dimmed);
-}
-
-.docs-hero-lead {
-  max-width: 40rem;
-  margin-top: 28px;
+.docs-home-lead {
+  margin-top: 16px;
   color: var(--muted-foreground);
-  font-size: 18px;
-  line-height: 30px;
+  font-size: 17px;
+  line-height: 28px;
+  text-wrap: pretty;
 }
 
-@media (min-width: 48rem) {
-  .docs-hero-lead {
-    font-size: 20px;
-    line-height: 32px;
-  }
-}
-
-.docs-hero-lead p {
+.docs-home-lead p {
   margin: 0;
-}
-
-.docs-hero-lead strong {
-  color: var(--foreground);
-  font-weight: 400;
 }
 
 .docs-hero-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: 36px;
+  gap: 8px;
+  margin-top: 28px;
 }
 
-.docs-showcase {
-  margin-top: 64px;
+/* The stage: the dawn wallpaper under the landing page's dark wash, with a
+   window floating 40px in from the edges and cut off by the bottom. */
+.docs-stage {
+  position: relative;
+  margin-top: 48px;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(rgb(10 12 14 / 0.08), rgb(10 12 14 / 0.3)),
+    url("/docs/images/golden-gate-dawn-1920.webp") center 38% / cover no-repeat,
+    #3a4a66;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  aspect-ratio: 16 / 10;
+  max-height: 600px;
+  width: 100%;
 }
 
-.docs-showcase-tabs {
+.docs-stage-tabs {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 2;
   display: inline-flex;
   gap: 2px;
-  margin-bottom: 16px;
   padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-control);
+  background: rgb(10 12 14 / 0.42);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transform: translateX(-50%);
 }
 
-.docs-showcase-tab {
-  height: 30px;
-  padding-inline: 14px;
-  border-radius: 9999px;
-  color: var(--muted-foreground);
-  font-size: 14px;
+.docs-stage-tab {
+  height: 26px;
+  padding-inline: 12px;
+  border-radius: 6px;
+  color: rgb(250 251 253 / 0.86);
+  font-size: 13px;
   font-weight: 500;
-  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.docs-showcase-tab:hover {
-  color: var(--foreground);
+.docs-stage-tab:hover {
+  color: #fafbfd;
 }
 
-.docs-showcase-tab[aria-selected="true"] {
-  background: var(--primary);
-  color: var(--primary-foreground);
+.docs-stage-tab[aria-selected="true"] {
+  background: #fafbfd;
+  color: #0a0c0e;
 }
 
-.docs-tray {
-  padding: 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  background: var(--inset);
+.docs-stage-panel {
+  position: absolute;
+  inset: 60px 16px 0;
 }
 
-@media (min-width: 40rem) {
-  .docs-tray {
-    padding: 24px;
+@media (max-width: 39.99rem) {
+  .docs-stage {
+    aspect-ratio: 5 / 4;
   }
 }
 
-.docs-tray-panel > figure.shiki {
-  margin: 0;
+@media (min-width: 40rem) {
+  .docs-stage-panel {
+    inset: 64px 48px 0;
+  }
 }
 
-.docs-tray-panel > figure.shiki [role="region"] {
-  min-height: 260px;
+.docs-stage-panel[hidden] {
+  display: none;
 }
 
 .docs-screenshot {
   display: block;
   width: 100%;
   height: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 10px 10px 0 0;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 24px 64px -16px rgb(0 0 0 / 0.6);
 }
 
+/* The CLI tab: the code card as a terminal window on the photograph. */
+.docs-stage-panel > figure.shiki {
+  max-width: 44rem;
+  margin: 24px auto 0;
+  border: 0;
+  background: #0e1114;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 24px 64px -16px rgb(0 0 0 / 0.6);
+}
+
+.docs-stage-panel > figure.shiki :is(div, pre, code) {
+  --shiki-light: var(--shiki-dark);
+}
+
+/* The four ways in, as separate cards with an icon tile. */
+.docs-card-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--foreground);
+}
+
+.docs-card-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.docs-card:has(> .docs-card-icon) {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 14px;
+  align-content: start;
+  align-items: start;
+}
+
+.docs-card:has(> .docs-card-icon) > .docs-card-icon {
+  grid-row: span 2;
+  margin-bottom: 0;
+}
+
+.docs-card:has(> .docs-card-icon) > :not(.docs-card-icon) {
+  grid-column: 2;
+}
+
+.docs-page[data-full] .docs-card-grid {
+  margin-block: 24px 0;
+}
+
+/* Sections */
 .docs-section-header {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 16px 32px;
-  margin-top: 120px;
-  margin-bottom: 32px;
-}
-
-.docs-section-header > div {
-  flex: 1 1 36rem;
-}
-
-.docs-section-label {
-  margin-bottom: 12px;
-  color: var(--muted-foreground);
-  font-size: 14px;
-  line-height: 20px;
+  gap: 12px 24px;
+  margin-top: 80px;
+  margin-bottom: 24px;
 }
 
 .docs-section-title {
-  max-width: 52rem;
   color: var(--foreground);
-  font-size: 32px;
-  font-weight: 400;
-  line-height: 1.12;
-  letter-spacing: -0.025em;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 32px;
   scroll-margin-top: calc(var(--header-height) + 24px);
-  text-wrap: balance;
 }
 
-@media (min-width: 48rem) {
-  .docs-section-title {
-    font-size: 40px;
-  }
+.docs-section-subtitle {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 15px;
+  line-height: 24px;
 }
 
 .docs-section-link,
 .docs-column-link {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   color: var(--foreground);
   font-size: 14px;
   font-weight: 500;
+  line-height: 20px;
   text-decoration: none;
-  white-space: nowrap;
 }
 
 .docs-section-link svg,
 .docs-column-link svg {
   width: 14px;
   height: 14px;
+  color: var(--passive);
+  transition: transform var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.docs-section-link:hover,
-.docs-column-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
+.docs-section-link:hover svg,
+.docs-column-link:hover svg {
+  color: var(--foreground);
+  transform: translateX(2px);
 }
 
 .docs-section-lead {
-  max-width: 42rem;
+  max-width: var(--article-width);
   margin-bottom: 24px;
   color: var(--muted-foreground);
   font-size: 16px;
   line-height: 26px;
 }
 
+/* Feature cards: a photograph crop on top with the product floating on it,
+   the title and a line below. */
 .docs-feature-grid {
   display: grid;
-  gap: 1px;
-  margin-block: 0 40px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--border);
+  gap: 12px;
+  margin-bottom: 32px;
 }
 
 @media (min-width: 48rem) {
@@ -1135,123 +1163,203 @@ a.docs-card:hover {
 
 .docs-feature-card {
   display: flex;
-  min-height: 400px;
   flex-direction: column;
   overflow: hidden;
-  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--card);
   color: inherit;
   text-decoration: none;
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: border-color var(--duration-fast) var(--ease-out);
 }
 
 a.docs-feature-card:hover {
-  background: var(--inset-hover);
+  border-color: var(--border-strong);
 }
 
 a.docs-feature-card:focus-visible {
-  outline-offset: -2px;
+  outline-offset: 2px;
+}
+
+.docs-feature-art {
+  position: relative;
+  height: 220px;
+  overflow: hidden;
+  padding: 28px 0 0 28px;
+  background:
+    linear-gradient(rgb(10 12 14 / 0.06), rgb(10 12 14 / 0.32)),
+    url("/docs/images/golden-gate-dawn-1080.webp") 30% 45% / 260% auto no-repeat,
+    #3a4a66;
+}
+
+.docs-feature-card:nth-child(3n + 2) .docs-feature-art {
+  background-position: 0 0, 72% 40%, 0 0;
+}
+
+.docs-feature-card:nth-child(3n + 3) .docs-feature-art {
+  background-position: 0 0, 98% 60%, 0 0;
+}
+
+.docs-feature-art[data-align="center"] {
+  display: flex;
+  justify-content: center;
+  padding: 28px 28px 0;
+}
+
+.docs-feature-image {
+  display: block;
+  width: 150%;
+  max-width: none;
+  height: auto;
+  border-radius: 8px 0 0 0;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 16px 40px -12px rgb(0 0 0 / 0.6);
+  transition: transform var(--duration-slow) var(--ease-out);
+}
+
+.docs-feature-image[src*="feat-review"],
+.docs-feature-image[src*="feat-preview"] {
+  width: 115%;
+}
+
+.docs-feature-art[data-align="center"] .docs-feature-image {
+  width: 62%;
+  border-radius: 24px 24px 0 0;
+  box-shadow: 0 16px 40px -12px rgb(0 0 0 / 0.6);
+}
+
+a.docs-feature-card:hover .docs-feature-image {
+  transform: translateY(-4px);
 }
 
 .docs-feature-text {
-  padding: 24px 24px 0;
+  padding: 16px 20px 20px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .docs-feature-title {
   color: var(--foreground);
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 500;
-  line-height: 24px;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
+  line-height: 22px;
 }
 
 .docs-feature-description {
-  margin-top: 6px;
+  margin-top: 4px;
   color: var(--muted-foreground);
   font-size: 14px;
   line-height: 22px;
 }
 
-.docs-feature-art {
-  position: relative;
-  display: flex;
-  margin-top: auto;
-  padding: 28px 0 0 24px;
-}
-
-.docs-feature-art[data-align="center"] {
-  justify-content: center;
-  padding-inline: 24px;
-}
-
-.docs-feature-image {
-  display: block;
-  width: calc(100% + 40px);
-  max-width: none;
-  height: 220px;
-  border: 1px solid var(--border);
-  border-bottom: 0;
-  border-radius: var(--radius-md) 0 0;
-  object-fit: cover;
-  object-position: left top;
-}
-
-.docs-feature-art[data-align="center"] .docs-feature-image {
-  width: 78%;
-  border-radius: 20px 20px 0 0;
-  object-position: center top;
-}
-
+/* Drawn art for cards without a screenshot: a small dark window. */
 .docs-art-card {
-  width: calc(100% + 24px);
-  padding: 14px 16px 16px;
-  border: 1px solid var(--border);
-  border-bottom: 0;
-  border-radius: var(--radius-md) 0 0;
-  background: var(--card);
+  width: calc(100% + 28px);
+  min-height: 100%;
+  border-radius: 8px 0 0 0;
+  background: #0e1114;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 16px 40px -12px rgb(0 0 0 / 0.6);
+  color: #d3d8df;
+  transition: transform var(--duration-slow) var(--ease-out);
+}
+
+a.docs-feature-card:hover .docs-art-card {
+  transform: translateY(-4px);
 }
 
 .docs-art-caption {
-  margin-bottom: 10px;
-  color: var(--muted-foreground);
+  padding: 10px 14px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+  color: #a2abb7;
   font-size: 12px;
+  line-height: 16px;
 }
 
 .docs-art-code {
-  color: var(--foreground);
+  margin: 0;
+  padding: 12px 14px;
+  overflow: hidden;
+  color: #fafbfd;
   font-family: var(--font-mono);
   font-size: 12px;
-  line-height: 24px;
+  line-height: 22px;
   white-space: pre;
-  overflow: hidden;
+}
+
+.docs-art-code .text-muted-foreground {
+  color: #7d8796;
 }
 
 .docs-art-logos {
-  display: flex;
-  flex-direction: column;
+  margin: 0;
+  padding: 4px 14px;
+  list-style: none;
 }
 
 .docs-art-logos li {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-block: 10px;
-  border-top: 1px solid var(--border-subtle);
-  color: var(--foreground);
-  font-size: 14px;
+  gap: 10px;
+  padding-block: 8px;
+  border-top: 1px solid rgb(255 255 255 / 0.06);
+  color: #fafbfd;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .docs-art-logos li:first-child {
   border-top: 0;
 }
 
+.docs-art-logos .docs-glyph {
+  background-color: #fafbfd;
+}
+
+/* The basic loop: one row of stages joined by arrows. */
+.docs-flow-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 0;
+  margin: 20px 0 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-flow-steps li {
+  display: inline-flex;
+  align-items: center;
+}
+
+.docs-flow-step {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.docs-flow-steps li:first-child .docs-flow-step,
+.docs-flow-steps li:last-child .docs-flow-step {
+  border-color: var(--border-strong);
+}
+
+.docs-flow-arrow {
+  width: 14px;
+  height: 14px;
+  margin-inline: 4px;
+  color: var(--passive);
+}
+
+/* Agent support columns. */
 .docs-columns {
   display: grid;
-  gap: 1px;
-  margin-block: 0 40px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--border);
+  gap: 12px;
+  margin-bottom: 32px;
 }
 
 @media (min-width: 48rem) {
@@ -1263,18 +1371,20 @@ a.docs-feature-card:focus-visible {
 .docs-column {
   display: flex;
   flex-direction: column;
-  padding: 24px;
-  background: var(--background);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--card);
 }
 
 .docs-column-head {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  margin-bottom: 16px;
-  font-size: 17px;
+  margin-bottom: 12px;
+  font-size: 15px;
   font-weight: 500;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
 }
 
 .docs-column-id {
@@ -1291,7 +1401,7 @@ a.docs-feature-card:focus-visible {
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  padding-block: 10px;
+  padding-block: 9px;
   border-top: 1px solid var(--border-subtle);
   font-size: 14px;
 }
@@ -1310,7 +1420,7 @@ a.docs-feature-card:focus-visible {
 
 .docs-column-link {
   margin-top: auto;
-  padding-top: 20px;
+  padding-top: 16px;
 }
 
 .docs-in-depth {
@@ -1334,6 +1444,10 @@ a.docs-feature-card:focus-visible {
   text-underline-offset: 4px;
 }
 
-.docs-page[data-full] .docs-prose > :is(p, ul, ol, table, figure, h2, h3, pre) {
+.docs-page[data-full] .docs-prose > :is(p, ul, ol, table, figure, h2, h3, pre, div:has(> table)) {
   max-width: var(--article-width);
+}
+
+.docs-page[data-full] .docs-prose > ol.docs-flow-steps {
+  max-width: none;
 }

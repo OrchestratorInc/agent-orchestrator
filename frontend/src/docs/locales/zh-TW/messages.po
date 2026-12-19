@@ -80,7 +80,7 @@ msgid "Download"
 msgstr "下載"
 
 msgctxt "sidebar section"
-msgid "Getting Started"
+msgid "Getting started"
 msgstr "入門"
 
 msgctxt "sidebar section"

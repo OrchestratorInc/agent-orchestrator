@@ -11,7 +11,7 @@ export type TabId = "docs" | "guides" | "capabilities";
 export type NavTab = { id: TabId; url: string; groups: NavGroup[] };
 
 // The header's tabs. Docs holds the manual, with each sidebar section as a
-// collapsible category, and the reference pages as a second group. Guides
+// labelled group of pages, and the reference pages as the last group. Guides
 // and Capabilities each open one folder of the manual.
 const GUIDES_FOLDER = "/guides";
 const CAPABILITIES_SECTION = "Built-in capabilities";
@@ -44,7 +44,7 @@ export function buildNav(tree: PageTree.Root, overview: string): NavTab[] {
     else sections[sections.length - 1].nodes.push(node);
   }
 
-  const categories: NavEntry[] = [];
+  const sectionGroups: NavGroup[] = [];
   const reference: NavEntry[] = [];
   const guides: NavEntry[] = [];
   const capabilities: NavEntry[] = [];
@@ -80,7 +80,7 @@ export function buildNav(tree: PageTree.Root, overview: string): NavTab[] {
       }
       pages.push(...pagesOf(node, overview));
     }
-    if (pages.length > 0) categories.push({ type: "folder", name: section.name, children: pages });
+    if (pages.length > 0) sectionGroups.push({ title: section.name, entries: pages });
   }
 
   const firstUrl = (entries: NavEntry[]) => {
@@ -94,7 +94,7 @@ export function buildNav(tree: PageTree.Root, overview: string): NavTab[] {
       id: "docs",
       url: "/",
       groups: [
-        { title: "Docs", entries: categories },
+        ...sectionGroups,
         ...(reference.length > 0 ? [{ title: REFERENCE_SECTION, entries: reference }] : []),
       ],
     },

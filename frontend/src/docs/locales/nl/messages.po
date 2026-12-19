@@ -80,7 +80,7 @@ msgid "Download"
 msgstr "Downloaden"
 
 msgctxt "sidebar section"
-msgid "Getting Started"
+msgid "Getting started"
 msgstr "Aan de slag"
 
 msgctxt "sidebar section"

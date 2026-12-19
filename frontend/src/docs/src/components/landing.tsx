@@ -9,7 +9,7 @@ function isExternal(href: string) {
   return /^https?:\/\//.test(href);
 }
 
-type SmartLinkProps = { href: string; className?: string; children: ReactNode; "data-variant"?: string; "data-size"?: string };
+type SmartLinkProps = { href: string; className?: string; children: ReactNode; "data-variant"?: string };
 
 function SmartLink({ href, children, ...rest }: SmartLinkProps) {
   if (isExternal(href)) {
@@ -35,23 +35,19 @@ const WORKS_WITH = [
 
 /** An agent's mark as a one-colour glyph, the way the landing page lists them. */
 function Glyph({ src, name }: { src: string; name: string }) {
+  if (!name) return <span aria-hidden="true" className="docs-glyph" style={{ "--glyph": `url(${src})` } as CSSProperties} />;
   return <span role="img" aria-label={name} className="docs-glyph" style={{ "--glyph": `url(${src})` } as CSSProperties} />;
 }
 
-/**
- * The overview's opening: the agents it works with, a large title whose
- * optional second line is dimmed, a lead and the actions.
- */
+/** The overview's opening: the agents it works with, the title and a lead. */
 export function Hero({
   title,
-  subtitle,
   worksWith = "Works with",
   more = "more",
   agentsHref = "/plugins/agents",
   children,
 }: {
   title: string;
-  subtitle?: string;
   worksWith?: string;
   more?: string;
   agentsHref?: string;
@@ -59,7 +55,7 @@ export function Hero({
 }) {
   const others = Math.max(HARNESSES.size - WORKS_WITH.length, 0);
   return (
-    <div className="docs-hero not-prose">
+    <div className="docs-home-hero not-prose">
       <div className="docs-works-with">
         <span>{worksWith}</span>
         <span className="docs-works-with-logos">
@@ -73,11 +69,8 @@ export function Hero({
           </SmartLink>
         )}
       </div>
-      <h1 className="docs-hero-title">
-        {title}
-        {subtitle && <span className="docs-dim">{subtitle}</span>}
-      </h1>
-      <div className="docs-hero-lead">{children}</div>
+      <h1 className="docs-home-title">{title}</h1>
+      <div className="docs-home-lead">{children}</div>
     </div>
   );
 }
@@ -90,7 +83,7 @@ export function Actions({ children }: { children: ReactNode }) {
 export function Pill({ href, variant, children }: { href: string; variant?: "primary" | "text"; children: ReactNode }) {
   const external = isExternal(href);
   return (
-    <SmartLink href={href} className="docs-pill" data-size="lg" data-variant={variant}>
+    <SmartLink href={href} className="docs-pill" data-variant={variant}>
       {children}
       {variant === "text" && (external ? <ArrowUpRight /> : <ArrowRight />)}
     </SmartLink>
@@ -101,21 +94,24 @@ export function ShowcaseItem({ children }: { label: string; children: ReactNode 
   return <>{children}</>;
 }
 
-/** A tray with tabs above it, holding a screenshot or a code card per tab. */
+/**
+ * The product on the landing page's wallpaper: a window per tab, floating
+ * on the photograph and cut off by the frame's bottom edge.
+ */
 export function Showcase({ children }: { children: ReactNode }) {
   const items = Children.toArray(children).filter(isValidElement) as ReactElement<{ label: string; children: ReactNode }>[];
   const [active, setActive] = useState(0);
   return (
-    <div className="docs-showcase not-prose">
+    <div className="docs-stage not-prose">
       {items.length > 1 && (
-        <div className="docs-showcase-tabs" role="tablist">
+        <div className="docs-stage-tabs" role="tablist">
           {items.map((item, index) => (
             <button
               key={item.props.label}
               type="button"
               role="tab"
               aria-selected={index === active}
-              className="docs-showcase-tab"
+              className="docs-stage-tab"
               onClick={() => setActive(index)}
             >
               {item.props.label}
@@ -123,18 +119,16 @@ export function Showcase({ children }: { children: ReactNode }) {
           ))}
         </div>
       )}
-      <div className="docs-tray">
-        {items.map((item, index) => (
-          <div key={item.props.label} role="tabpanel" hidden={index !== active} className="docs-tray-panel">
-            {item.props.children}
-          </div>
-        ))}
-      </div>
+      {items.map((item, index) => (
+        <div key={item.props.label} role="tabpanel" hidden={index !== active} className="docs-stage-panel">
+          {item.props.children}
+        </div>
+      ))}
     </div>
   );
 }
 
-/** A product screenshot in a framed card. */
+/** A product screenshot drawn as an app window. */
 export function Screenshot({ src, alt, width, height }: { src: string; alt: string; width?: number; height?: number }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element
@@ -142,33 +136,27 @@ export function Screenshot({ src, alt, width, height }: { src: string; alt: stri
   );
 }
 
-/**
- * A section's opening: a small label, a title whose optional second line is
- * dimmed, and a link on the right.
- */
+/** A section's opening: a title, an optional line under it and a link on the right. */
 export function SectionHeader({
   title,
   subtitle,
-  eyebrow,
   id,
   href,
   label,
 }: {
   title: string;
   subtitle?: string;
-  eyebrow?: string;
   id?: string;
   href?: string;
   label?: string;
 }) {
   return (
     <div className="docs-section-header not-prose">
-      <div>
-        {eyebrow && <p className="docs-section-label">{eyebrow}</p>}
+      <div className="min-w-0">
         <h2 id={id} className="docs-section-title">
           {title}
-          {subtitle && <span className="docs-dim">{subtitle}</span>}
         </h2>
+        {subtitle && <p className="docs-section-subtitle">{subtitle}</p>}
       </div>
       {href && label && (
         <SmartLink href={href} className="docs-section-link">
@@ -189,8 +177,8 @@ export function FeatureGrid({ children }: { children: ReactNode }) {
 }
 
 /**
- * A card with a title, a line of description and an illustration that runs
- * off its bottom-right corner.
+ * A card whose top is a crop of the landing page's wallpaper with a piece of
+ * the product floating on it, and whose bottom holds the title and a line.
  */
 export function FeatureCard({
   title,
@@ -211,10 +199,6 @@ export function FeatureCard({
 }) {
   const body = (
     <>
-      <div className="docs-feature-text">
-        <h3 className="docs-feature-title">{title}</h3>
-        <p className="docs-feature-description">{description}</p>
-      </div>
       <div className="docs-feature-art" data-align={align}>
         {image ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -222,6 +206,10 @@ export function FeatureCard({
         ) : (
           children
         )}
+      </div>
+      <div className="docs-feature-text">
+        <h3 className="docs-feature-title">{title}</h3>
+        <p className="docs-feature-description">{description}</p>
       </div>
     </>
   );
@@ -265,8 +253,7 @@ export function LogoArt({ title, logos }: { title: string; logos: { name: string
       <ul className="docs-art-logos">
         {logos.map((logo) => (
           <li key={logo.name}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={logo.src} alt="" width={20} height={20} className="size-5" />
+            <Glyph src={logo.src} name="" />
             <span>{logo.name}</span>
           </li>
         ))}
@@ -322,6 +309,20 @@ export function AgentColumns({
         );
       })}
     </div>
+  );
+}
+
+/** The stages of a piece of work, left to right, wrapping on narrow screens. */
+export function Flow({ steps }: { steps: string[] }) {
+  return (
+    <ol className="docs-flow-steps not-prose">
+      {steps.map((step, index) => (
+        <li key={step}>
+          <span className="docs-flow-step">{step}</span>
+          {index < steps.length - 1 && <ArrowRight className="docs-flow-arrow" />}
+        </li>
+      ))}
+    </ol>
   );
 }
 

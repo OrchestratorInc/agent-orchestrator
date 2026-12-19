@@ -213,7 +213,7 @@ function SidebarTree({ tab }: { tab: NavTab }) {
     <div className="flex flex-col">
       {tab.groups.map((group, index) => (
         <section key={group.title} className="docs-side-group" data-first={index === 0 || undefined}>
-          <h2 className="docs-side-title">{groupTitle(i18n, group.title)}</h2>
+          <h2 className={tab.groups.length === 1 ? "sr-only" : "docs-side-title"}>{groupTitle(i18n, group.title)}</h2>
           <ul className="docs-side-list">
             {group.entries.map((entry) =>
               entry.type === "folder" ? (

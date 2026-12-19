@@ -3,12 +3,12 @@ import defaultMdxComponents from "fumadocs-ui/mdx";
 import { Children, cloneElement, isValidElement, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import type { MDXComponents } from "mdx/types";
 import type { CodeBlockProps } from "fumadocs-ui/components/codeblock";
-import { ArrowRight, ChevronDown, CircleAlert, Download, Info, TriangleAlert } from "./icons";
+import { ArrowRight, Bot, ChevronDown, CircleAlert, Download, Info, Play, SquareTerminal, TriangleAlert } from "./icons";
 import { LocalizedCodeBlock } from "./code-block";
 import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
 import { Tab, Tabs } from "./docs-tabs";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "@/lib/downloads";
-import { Actions, AgentColumns, FeatureCard, FeatureGrid, Hero, InDepth, LogoArt, Pill, Screenshot, SectionHeader, SectionLead, Showcase, ShowcaseItem, TerminalArt } from "./landing";
+import { Actions, AgentColumns, FeatureCard, FeatureGrid, Flow, Hero, InDepth, LogoArt, Pill, Screenshot, SectionHeader, SectionLead, Showcase, ShowcaseItem, TerminalArt } from "./landing";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -139,21 +139,31 @@ export function Cards({ children }: { children: ReactNode }) {
   return <div className="docs-card-grid not-prose">{children}</div>;
 }
 
+const CARD_ICONS = { download: Download, play: Play, bot: Bot, terminal: SquareTerminal };
+
 export function Card({
   title,
   href,
   description,
+  icon,
   children,
 }: {
   title: string;
   href?: string;
   description?: ReactNode;
+  icon?: keyof typeof CARD_ICONS;
   children?: ReactNode;
 }) {
+  const Icon = icon ? CARD_ICONS[icon] : undefined;
   const body = (
     <>
+      {Icon && (
+        <span className="docs-card-icon">
+          <Icon />
+        </span>
+      )}
       <span className="flex items-start gap-3">
-        <span className="min-w-0 flex-1 text-[16px] font-medium leading-6 tracking-[-0.015em] text-foreground">{title}</span>
+        <span className="min-w-0 flex-1 text-[15px] font-medium leading-6 tracking-[-0.01em] text-foreground">{title}</span>
         {href && <ArrowRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-passive transition-transform duration-[var(--duration-fast)] group-hover:translate-x-0.5 group-hover:text-foreground" />}
       </span>
       <span className="mt-1 block text-[14px] leading-[22px] text-muted-foreground">{description ?? children}</span>
@@ -306,6 +316,7 @@ export function getMDXComponents(components?: MDXComponents) {
     AgentColumns,
     FeatureCard,
     FeatureGrid,
+    Flow,
     Hero,
     InDepth,
     LogoArt,

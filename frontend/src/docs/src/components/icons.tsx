@@ -171,3 +171,29 @@ export const Moon = icon(
   MYNA_VIEWBOX,
   MYNA_STROKE,
 );
+
+export const Play = icon(
+  "play",
+  <path d="M6.4 4.85C6.4 3.95 7.38 3.4 8.15 3.86L15.6 8.35C16.34 8.8 16.34 9.88 15.6 10.33L8.15 14.82C7.38 15.28 6.4 14.73 6.4 13.83V4.85Z" />,
+);
+
+export const SquareTerminal = icon(
+  "square-terminal",
+  <>
+    <rect x="2.8" y="3.4" width="14.4" height="13.2" rx="2.7" />
+    <path d="M6.4 8.0L8.8 10.1L6.4 12.2" />
+    <path d="M10.5 12.4H13.5" />
+  </>,
+);
+
+export const Bot = icon(
+  "bot",
+  <>
+    <path d="M10 3.0V5.6" />
+    <circle cx="10" cy="2.6" r="0.8" fill="currentColor" stroke="none" />
+    <rect x="3.4" y="5.7" width="13.2" height="10.6" rx="3.4" />
+    <path d="M7.6 10.5H7.62" strokeWidth="2.2" />
+    <path d="M12.4 10.5H12.42" strokeWidth="2.2" />
+    <path d="M8.1 13.3C8.7 13.8 11.3 13.8 11.9 13.3" />
+  </>,
+);

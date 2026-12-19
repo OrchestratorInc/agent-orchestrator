@@ -116,7 +116,7 @@ function decodeEntities(text: string): string {
 }
 
 /** Components whose whole tag is converted. A tag may span several lines. */
-const TAG_START = /^<(PlatformSupport|Card|FeatureCard|Screenshot|SectionHeader|AgentColumns|InDepth)\b/;
+const TAG_START = /^<(PlatformSupport|Card|FeatureCard|Screenshot|SectionHeader|AgentColumns|InDepth|Flow)\b/;
 
 /** Layout wrappers: the tags go and their content stays, dedented. */
 const WRAPPER = /^<\/?(Hero|Actions|Showcase|ShowcaseItem|FeatureGrid)\b[^]*>$/;
@@ -133,6 +133,11 @@ function convertTag(name: string, tag: string): string | null {
       return `![${attrs.alt ?? ""}](${attrs.src?.startsWith("/") ? `${COMPANY.DOCS_URL}${attrs.src}` : (attrs.src ?? "")})`;
     case "SectionHeader":
       return attrs.title ? `## ${attrs.title}` : null;
+    case "Flow": {
+      const list = /steps=["{]?\[([^]*)\][}"]?/.exec(decodeEntities(tag))?.[1] ?? "";
+      const steps = [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+      return steps.length > 0 ? steps.join(" → ") : null;
+    }
     case "InDepth": {
       const links = [...decodeEntities(tag).matchAll(/\[\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\]/g)];
       return links.length > 0 ? ["In depth:", "", ...links.map(([, text, href]) => `- [${text}](${docsHref(href!)})`)].join("\n") : null;
