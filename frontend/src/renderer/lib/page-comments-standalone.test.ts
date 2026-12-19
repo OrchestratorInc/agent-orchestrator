@@ -35,7 +35,7 @@ function bootCloudPage({ framed = true } = {}) {
 	const rangeBox = (rect: DOMRect) => {
 		(frame.contentWindow as unknown as { Range: typeof Range }).Range.prototype.getBoundingClientRect = () => rect;
 	};
-	return { page, postMessage, windowEvents, context, click, rangeBox, emitDocument };
+	return { page, view, postMessage, windowEvents, context, click, rangeBox, emitDocument };
 }
 
 afterEach(() => document.body.replaceChildren());
@@ -119,6 +119,17 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 			method: "ao/commentPick",
 			params: { text: "Revenue up Costs down", name: "", tag: "section", rect: { x: 5, y: 6, w: 70, h: 40 } },
 		}, "*");
+		// Its tint lasts while the host's open box is on this text, and goes when that box closes.
+		const highlights = new Map<string, unknown>();
+		Object.assign(cloud.view, { CSS: { highlights }, Highlight: class {} });
+		cloud.page.getSelection()!.selectAllChildren(section);
+		cloud.emitDocument("mouseup", { isTrusted: true, target: section, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		expect(highlights.has("ao-comment-pending")).toBe(true);
+		cloud.context({ comments: { on: true, picking: true, pending: "An earlier box", marks: [] } });
+		cloud.context({ comments: { on: true, picking: false, pending: "Revenue up Costs down", marks: [] } });
+		expect(highlights.has("ao-comment-pending")).toBe(true);
+		cloud.context({ comments: { on: true, picking: false, pending: null, marks: [] } });
+		expect(highlights.has("ao-comment-pending")).toBe(false);
 	});
 
 	it("scrolls a reveal into view once its text appears, and not again for the same reveal", () => {

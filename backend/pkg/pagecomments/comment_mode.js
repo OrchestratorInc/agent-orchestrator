@@ -3,7 +3,7 @@
 // and the control plane adds it, through standalone.js, to a cloud session's
 // HTML file framed in the desktop app. The host turns it on and off with the
 // MCP Apps message ui/notifications/host-context-changed, params.comments
-// ({ on, picking, accent, tint, marks, reveal }); LocalArtifactPageComments.tsx
+// ({ on, picking, pending, accent, tint, marks, reveal }); LocalArtifactPageComments.tsx
 // in the desktop app is the host. It never contains a closing script tag: it
 // is served inline.
 //
@@ -14,15 +14,15 @@ function createCommentMode(notify, zoomOf) {
     // Comments on a local artifact page, for the artifact viewer only (it asks
     // through host-context-changed). In comment mode the element under the
     // pointer is outlined and a click on it is reported (ao/commentPick)
-    // instead of acting on the page. Unsent comments' text is tinted with a
+    // instead of acting on the page; released selected text is reported the
+    // same way, and stays tinted while the host's pending quote is its text. Unsent comments' text is tinted with a
     // numbered pin beside it; a pin click is reported (ao/commentMark). The
     // host can ask to bring one comment's text into view; its place is then
     // reported (ao/commentRect) until the host lets it go. Escape is reported
     // (ao/commentEscape) while the host has comments on, as the page has focus.
     var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
     var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
-    // Text selected in comment mode, tinted while the host has its comment box open (pending).
-    var pendingRange = null, hostPending = false, selectionScheduled = false;
+    var pendingRange = null, pendingText = null, hostPending = null, selectionScheduled = false;
     // A new reveal scrolls its text into view once, when that text is first found: it may render after the reveal.
     var scrollPending = false;
     function commentUi(node) {
@@ -109,19 +109,25 @@ function createCommentMode(notify, zoomOf) {
       eachPageText(el, function (node) { text += node.data; });
       return text;
     }
-    // The selected part of the page's text, by the same rule, so findQuote finds it again.
-    // Blocks are kept apart by a space, which findQuote ignores, so the quote reads as the page does.
-    function rangeText(range) {
-      var text = "", block = null;
+    // The selected page text by findQuote's rule, up to `limit` visible characters; blocks are kept apart by a space.
+    function rangeText(range, limit) {
+      var text = "", block = null, visible = 0, blocks = new Map();
       eachPageText(range.commonAncestorContainer, function (node) {
-        if (!range.intersectsNode(node)) return;
+        if (visible >= limit || !range.intersectsNode(node)) return;
         var start = node === range.startContainer ? range.startOffset : 0;
         var end = node === range.endContainer ? range.endOffset : node.data.length;
         var part = node.data.slice(start, end);
-        var nodeBlock = blockOf(node.parentElement);
-        if (block && nodeBlock !== block && /\S$/.test(text) && /^\S/.test(part)) text += " ";
-        if (part) block = nodeBlock;
+        if (!/\S/.test(part)) {
+          text += part;
+          return;
+        }
+        var parent = node.parentElement;
+        if (!blocks.has(parent)) blocks.set(parent, blockOf(parent));
+        var nodeBlock = blocks.get(parent);
+        if (block && nodeBlock !== block && /\S/.test(text.charAt(text.length - 1)) && /\S/.test(part.charAt(0))) text += " ";
+        block = nodeBlock;
         text += part;
+        visible += part.replace(/\s+/g, "").length;
       });
       return text;
     }
@@ -129,9 +135,13 @@ function createCommentMode(notify, zoomOf) {
       var view = document.defaultView || window;
       for (; el && el !== document.body; el = el.parentElement) {
         var display = view.getComputedStyle ? view.getComputedStyle(el).display : "";
-        if (display && display.indexOf("inline") !== 0 && display !== "contents" && display !== "none") return el;
+        if (display && display !== "inline" && display !== "contents" && display !== "none") return el;
       }
       return document.body;
+    }
+    function clearSelection() {
+      var selection = document.getSelection && document.getSelection();
+      if (selection && selection.rangeCount) selection.removeAllRanges();
     }
     function elementOf(node) {
       return node && (node.nodeType === 1 ? node : node.parentElement);
@@ -155,6 +165,7 @@ function createCommentMode(notify, zoomOf) {
       if (picked && picked === pendingRange) picked = null;
       if (!pendingRange) return;
       pendingRange = null;
+      pendingText = null;
       paintPending();
     }
     function scheduleSelectionPick() {
@@ -165,19 +176,22 @@ function createCommentMode(notify, zoomOf) {
         pickSelection();
       });
     }
-    // A released selection in comment mode opens a comment on its text, as a click does on an element.
     function pickSelection() {
       if (!picking) return;
       var range = pageSelection();
       if (!range) return;
-      var text = rangeText(range).replace(/\s+/g, " ").trim();
-      if (!text) return;
+      var text = rangeText(range, 5000).replace(/\s+/g, " ").trim().slice(0, 5000);
+      if (!text) {
+        clearSelection();
+        return;
+      }
       pendingRange = range.cloneRange();
+      pendingText = text;
       picked = pendingRange;
-      document.getSelection().removeAllRanges();
+      clearSelection();
       paintPending();
       var el = elementOf(range.commonAncestorContainer);
-      notify("ao/commentPick", { text: text.slice(0, 5000), name: "", tag: el ? el.localName : "body", rect: boxOf(pendingRange.getBoundingClientRect()) });
+      notify("ao/commentPick", { text: text, name: "", tag: el ? el.localName : "body", rect: boxOf(pendingRange.getBoundingClientRect()) });
     }
     function textIndex() {
       var text = "", at = [];
@@ -217,7 +231,7 @@ function createCommentMode(notify, zoomOf) {
     }
     // The new comment's box follows the element it was opened on.
     function reportPicked() {
-      if (picked && (picked === pendingRange ? picked.startContainer.isConnected : picked.isConnected)) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
+      if (picked && (picked === pendingRange ? !picked.collapsed && picked.startContainer.isConnected : picked.isConnected)) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
     }
     function drawMarks() {
       if (!markLayer) return;
@@ -261,10 +275,13 @@ function createCommentMode(notify, zoomOf) {
       commentOn = c.on === true;
       if (!commentOn && !commentStyle) return;
       ensureCommentUi();
+      var wasPicking = picking;
       picking = commentOn && c.picking === true;
+      // A selection made before comment mode is not one to comment on.
+      if (picking && !wasPicking) clearSelection();
       if (!commentOn) picked = null;
-      var nextPending = commentOn && c.pending === true;
-      if (!picking || (hostPending && !nextPending)) clearPending();
+      var nextPending = commentOn && typeof c.pending === "string" ? c.pending : null;
+      if (!commentOn || (pendingText !== null && hostPending === pendingText && nextPending !== pendingText)) clearPending();
       hostPending = nextPending;
       if (typeof c.accent === "string") accent = c.accent;
       if (typeof c.tint === "string") tint = c.tint;
@@ -293,10 +310,13 @@ function createCommentMode(notify, zoomOf) {
       e.stopPropagation();
       e.stopImmediatePropagation();
     }
-    // A press on text keeps its default, so a drag selects; a press on a control does not, so nothing focuses or opens.
+    // A primary press on text keeps its default, so a drag selects; on a control it does not, so nothing opens.
     var CONTROLS = "input,textarea,select,option,button,[contenteditable]:not([contenteditable=false]),video,audio,iframe,embed,object";
+    function primary(e) {
+      return e.button === undefined || e.button === 0;
+    }
     function selects(type, e) {
-      if (type !== "mousedown" && type !== "pointerdown") return false;
+      if ((type !== "mousedown" && type !== "pointerdown") || !primary(e)) return false;
       var el = elementOf(e.target);
       return !el || !el.closest || !el.closest(CONTROLS);
     }
@@ -311,8 +331,21 @@ function createCommentMode(notify, zoomOf) {
         if (selects(type, e)) {
           e.stopPropagation();
           e.stopImmediatePropagation();
-        } else block(e);
-        if (type === "pointerup" || type === "mouseup") scheduleSelectionPick();
+        } else {
+          block(e);
+          if (type === "mousedown" || type === "pointerdown") clearSelection();
+        }
+        if ((type === "pointerup" || type === "mouseup") && primary(e)) scheduleSelectionPick();
+      }, true);
+    });
+    // A press keeps its default, so the page must not see focus move or the selection change.
+    ["focus", "focusin", "blur", "focusout", "selectionchange"].forEach(function (type) {
+      document.addEventListener(type, function (e) {
+        if (!picking || commentUi(e.target)) return;
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        var el = e.target;
+        if (type === "focusin" && el && el !== document.body && el.blur && !(el.closest && el.closest(CONTROLS))) el.blur();
       }, true);
     });
     document.addEventListener("keyup", function (e) {
@@ -321,7 +354,6 @@ function createCommentMode(notify, zoomOf) {
     document.addEventListener("click", function (e) {
       if (!picking || !e.isTrusted || commentUi(e.target)) return;
       block(e);
-      // The click that ends a drag-select: the comment is on the selected text, not the element.
       if (pageSelection()) return;
       var el = pickable(e.target);
       if (!el) return;

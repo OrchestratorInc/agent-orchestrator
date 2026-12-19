@@ -77,7 +77,8 @@ function usePlaceBeside(popoverRef: RefObject<HTMLElement | null>, frame: HTMLIF
 /**
  * Comments on a local HTML artifact's page, through the page's bootstrap: in
  * comment mode (the header's Comments button) the page outlines the element
- * under the pointer and a click opens a comment on it, beside it; unsent
+ * under the pointer and a click opens a comment on it, beside it (released
+ * selected text opens one on that text); unsent
  * comments show tinted with numbered pins, and a pin, or the comment in the
  * file's list, opens its popover beside its text. Esc closes the open comment,
  * then leaves comment mode.
@@ -116,8 +117,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	);
 	const shownIndex = shownId ? comments.findIndex((comment) => comment.id === shownId) : -1;
 	const reveal = shownIndex >= 0 ? shownId : null;
-	// While a picked comment's box is open, the page keeps the text it was opened on tinted.
-	const pending = target !== undefined;
+	const pending = target?.quote ?? null;
 	const context = useMemo(() => ({ on: true, picking, pending, accent: theme.accent, tint: theme.tint, marks, reveal }), [marks, pending, picking, reveal, theme]);
 	const contextRef = useRef(context);
 	contextRef.current = context;
