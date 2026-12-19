@@ -29,7 +29,7 @@ func TestLiveHarnessReleaseFeeds(t *testing.T) {
 			continue
 		}
 		t.Run("official/"+string(target), func(t *testing.T) {
-			latest, err := official(ctx, target)
+			latest, err := retryFeed(func() (string, error) { return official(ctx, target) })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -69,7 +69,7 @@ func TestLiveHarnessReleaseFeeds(t *testing.T) {
 					continue
 				}
 				t.Run("package/"+name, func(t *testing.T) {
-					latest, err := lookup()
+					latest, err := retryFeed(lookup)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -81,4 +81,24 @@ func TestLiveHarnessReleaseFeeds(t *testing.T) {
 			}
 		}
 	}
+}
+
+// retryFeed retries a lookup that failed to return a version. Vendor CDNs
+// (Kimi's from GitHub's runners, for one) can be slow enough to miss the
+// client timeout once while still serving the feed; a broken feed fails every
+// attempt. A version that comes back but cannot be compared still fails the
+// test at once.
+func retryFeed(lookup func() (string, error)) (string, error) {
+	const attempts = 3
+	var latest string
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if latest, err = lookup(); err == nil {
+			return latest, nil
+		}
+		if attempt < attempts {
+			time.Sleep(time.Duration(attempt) * 2 * time.Second)
+		}
+	}
+	return latest, err
 }
