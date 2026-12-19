@@ -8,6 +8,7 @@ import { parseClass } from "./classes.mjs";
 import { motionTokenMessage } from "./rules/motion-tokens.mjs";
 import { gradientMessage } from "./rules/no-decorative-gradient.mjs";
 import { hoverMotionMessage } from "./rules/no-hover-motion.mjs";
+import { chipAlignOverrideMessage, inlineBaselineAlignMessage } from "./rules/no-misaligned-inline-chip.mjs";
 import { findUnscopedHasVariants } from "./rules/no-unscoped-has.mjs";
 import { uppercaseMessage } from "./rules/no-uppercase-labels.mjs";
 import { suppressionMessage } from "./rules/require-suppression-reason.mjs";
@@ -74,6 +75,21 @@ describe("ao/no-unscoped-has", () => {
 	});
 });
 
+describe("ao/no-misaligned-inline-chip", () => {
+	it("reports align-middle paired with items-baseline", () => {
+		expect(inlineBaselineAlignMessage("inline-flex h-5 items-baseline align-middle leading-5")).toMatch(/vertical-align: baseline/);
+	});
+	it.each(["inline-flex h-5 items-baseline leading-5", "inline-flex items-center align-middle", "inline-flex items-baseline align-bottom"])("leaves %s alone", (classes) => {
+		expect(inlineBaselineAlignMessage(classes)).toBeNull();
+	});
+	it.each(["align-middle select-none", "mx-0.5 align-top", "align-[0.1em]"])("reports chip align override %s", (classes) => {
+		expect(chipAlignOverrideMessage(classes)).toMatch(/vertical-align: baseline/);
+	});
+	it.each(["mx-0.5 select-none", "align-baseline select-none"])("leaves chip class %s alone", (classes) => {
+		expect(chipAlignOverrideMessage(classes)).toBeNull();
+	});
+});
+
 describe("ao/require-suppression-reason", () => {
 	it.each([" oxlint-disable-next-line shadcn/no-restyle", " oxlint-disable ao/no-raw-button --  ", " @ts-expect-error", " @ts-ignore: ", " eslint-disable-next-line ao/no-raw-button", " eslint-disable", " eslint-disable-next-line eslint/no-restricted-imports", " eslint-disable-line react-hooks/exhaustive-deps, shadcn/no-restyle"])("reports %j", (comment) => {
 		expect(suppressionMessage(comment)).not.toBeNull();
@@ -102,6 +118,7 @@ describe("the plugin under Oxlint", () => {
 				categories: { correctness: "off" },
 				rules: {
 					"ao/no-hover-motion": "error",
+					"ao/no-misaligned-inline-chip": "error",
 					"ao/no-decorative-gradient": "error",
 					"ao/motion-tokens": "error",
 					"ao/no-uppercase-labels": "error",
@@ -117,6 +134,10 @@ describe("the plugin under Oxlint", () => {
 				"export function Fixture() {",
 				"\treturn (",
 				'\t\t<div className="hover:scale-105 bg-linear-to-b duration-150 uppercase [body:has([data-open])_&]:hidden">',
+				'\t\t\t<span className="inline-flex h-5 items-baseline align-middle leading-5" />',
+				'\t\t\t<span className={cn(cond ? "items-baseline" : "items-center align-middle")} />',
+				'\t\t\t<MentionChip className="align-middle select-none" />',
+				'\t\t\t<a className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle")} />',
 				"\t\t\t<button type=\"button\">x</button>",
 				"\t\t\t{/* oxlint-disable-next-line ao/no-raw-button -- fixture: a reasoned disable is honoured */}",
 				"\t\t\t<button type=\"button\">y</button>",
@@ -136,6 +157,9 @@ describe("the plugin under Oxlint", () => {
 			"ao(motion-tokens)",
 			"ao(no-decorative-gradient)",
 			"ao(no-hover-motion)",
+			"ao(no-misaligned-inline-chip)",
+			"ao(no-misaligned-inline-chip)",
+			"ao(no-misaligned-inline-chip)",
 			"ao(no-raw-button)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
