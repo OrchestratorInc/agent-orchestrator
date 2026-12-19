@@ -1808,12 +1808,15 @@ func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
 		version    string
 		output     string
 		cleanup    bool
+		latest     string
 		wantStatus Status
 	}{
-		{name: "CLI updated", version: "0.30.6", output: relink, wantStatus: StatusSucceeded},
-		{name: "CLI unchanged", version: "0.26.4", output: relink, wantStatus: StatusFailed},
-		{name: "other failure", version: "0.30.6", output: "Error: qwen-code: no bottle available\n", wantStatus: StatusFailed},
-		{name: "cleanup failed", version: "0.30.6", output: relink, cleanup: true, wantStatus: StatusFailed},
+		{name: "CLI updated", version: "0.30.6", output: relink, latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "CLI updated without known latest", version: "0.30.6", output: relink, wantStatus: StatusSucceeded},
+		{name: "CLI unchanged without known latest", version: "0.26.4", output: relink, wantStatus: StatusFailed},
+		{name: "CLI unchanged", version: "0.26.4", output: relink, latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "other failure", version: "0.30.6", output: "Error: qwen-code: no bottle available\n", latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "cleanup failed", version: "0.30.6", output: relink, cleanup: true, latest: "0.30.6", wantStatus: StatusFailed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := newTestService("darwin", "bash")
@@ -1832,7 +1835,7 @@ func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
 			if test.cleanup {
 				plan.Cleanup = [][]string{{"brew", "link", "qwen-code"}}
 			}
-			baseline := &installedBaseline{version: "0.26.4", latest: "0.30.6", scheme: versionSchemeFor(TargetQwen)}
+			baseline := &installedBaseline{version: "0.26.4", latest: test.latest, scheme: versionSchemeFor(TargetQwen)}
 			s.runAgentOperation(context.Background(), plan, AgentOperationUpdate, job, baseline)
 			if job.Status != test.wantStatus {
 				t.Fatalf("status = %s, error = %q, output = %q; want %s", job.Status, job.Error, job.Output, test.wantStatus)

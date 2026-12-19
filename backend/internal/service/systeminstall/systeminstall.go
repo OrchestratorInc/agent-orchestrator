@@ -1523,6 +1523,9 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	homebrewBuilt := runErr != nil && !cleanupFailed && plan.Method == "homebrew" &&
 		strings.Contains(out.String(), "The formula built, but you may encounter issues using it")
 	if homebrewBuilt {
+		if baseline != nil {
+			baseline.commandFailed = true
+		}
 		_, _ = io.WriteString(out, "\nHomebrew built the formula but could not finish relinking it; the installed CLI will be verified.\n")
 	}
 	if runErr != nil && !installConfirmed && !autohandCLIInstalled && !homebrewBuilt {
