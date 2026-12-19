@@ -239,7 +239,10 @@ For macOS or another service manager, use the
 select the nightly channel. On macOS it installs
 a LaunchAgent that runs only while the user is logged in; for a container,
 use `--install-only` and supervise `ao daemon` yourself. Windows is not a
-native host. Projects still need their own build dependencies on the host.
+native host; on a Windows PC, run the host inside WSL2 and pair it with the
+Windows desktop app, as described in [Running Orchestrator with WSL2 on
+Windows](wsl2.md). Projects still need their own build dependencies on the
+host.
 
 Removing a saved connection on desktop/mobile does not stop the host or its
 sessions.
