@@ -5010,6 +5010,8 @@
 	"chat.promptSuggestion.description": "Suggested next message: {{prompt}}. Press Tab to use it, or Escape to dismiss.",
 	"chat.dictation.placeholder": "Start speaking",
 	"chat.dictation.transcribing": "Transcribing…",
+	"chat.dictation.added": "Dictation added.",
+	"chat.dictation.undo": "Undo",
 	"chat.edit.abandonRecovery": "Abandon edit recovery",
 	"chat.welcome.heading": "What do you want to work on?",
 	"chat.welcome.heading.2": "What are we working on?",

@@ -4410,7 +4410,7 @@ describe("sending a dictated message", () => {
 		});
 		return () => chooser.mockRestore();
 	});
-	it("shows dictated words only when each recording finishes, in order across restarts", async () => {
+	it("streams dictated words and keeps each recording's words in order across restarts", async () => {
 		const listeners = new Set<(event: DictationEvent) => void>();
 		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
@@ -4424,15 +4424,15 @@ describe("sending a dictated message", () => {
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
 			emit({ type: "listening" });
 			emit({ type: "text", text: "First sentence." });
-			expect(composerWireText(field)).toBe("");
+			expect(composerWireText(field)).toBe("First sentence.");
 			emit({ type: "text", text: "First sentence. Second sentence." });
-			expect(composerWireText(field)).toBe("");
+			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
 			emit({ type: "end", text: "First sentence. Second sentence." });
 			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
 			emit({ type: "listening" });
 			emit({ type: "text", text: "Third sentence." });
-			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
+			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");
 			emit({ type: "end", text: "Third sentence." });
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); });
 			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");

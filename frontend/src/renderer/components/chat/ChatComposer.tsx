@@ -781,6 +781,9 @@ export const ChatComposer = memo(function ChatComposer({
 	const readSavedMentions = useCallback(() => (draftScopeKey ? readDraftMentions(draftScopeKey) : draftSeed?.mentions ?? []), [draftScopeKey, draftSeed?.mentions]);
 	const formRef = useRef<HTMLFormElement>(null);
 	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
+	// A run that ended with its words kept can be taken back as one step; the count
+	// restarts the window on every run.
+	const [dictationUndo, setDictationUndo] = useState(0);
 	const dictation = useDictation({
 		ownerKey: attachmentScopeKey,
 		onSubmit: (event) => {
@@ -795,8 +798,16 @@ export const ChatComposer = memo(function ChatComposer({
 			return true;
 		},
 		onText: (text) => editor.current?.dictate(text),
-		onEnd: (keep) => editor.current?.endDictation(keep),
+		onEnd: (keep) => {
+			editor.current?.endDictation(keep);
+			if (keep) setDictationUndo((value) => value + 1);
+		},
 	});
+	useEffect(() => {
+		if (!dictationUndo) return;
+		const timer = window.setTimeout(() => setDictationUndo(0), 6000);
+		return () => window.clearTimeout(timer);
+	}, [dictationUndo]);
 	const dictating = dictation.phase !== "idle";
 	// A locked box takes no dictating either: a lock that comes while the user
 	// speaks stops listening, keeping the words so far.
@@ -3798,6 +3809,22 @@ export const ChatComposer = memo(function ChatComposer({
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
 						{dictation.error}
 					</p>
+				) : null}
+				{dictationUndo ? (
+					<div role="status" className="flex items-center gap-2 px-1.5 text-xs leading-snug text-muted-foreground">
+						<span>{t("chat.dictation.added")}</span>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							onClick={() => {
+								setDictationUndo(0);
+								editor.current?.undo();
+							}}
+						>
+							{t("chat.dictation.undo")}
+						</Button>
+					</div>
 				) : null}
 				{steerRefusal ?? steerOutcomeNotice ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
