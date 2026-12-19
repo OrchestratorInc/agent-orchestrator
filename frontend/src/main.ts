@@ -230,6 +230,7 @@ import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
+import { registerCloudConnectorsIpc } from "./main/cloud-connectors";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
@@ -5379,6 +5380,17 @@ registerCloudSigninsIpc(ipcMain, {
 	},
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
+});
+registerCloudConnectorsIpc(ipcMain, {
+	daemonUrl: () => (daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null),
+	controlPlaneUrl: cloudControlPlaneUrl,
+	getToken: () => getCloudAccessToken(cloudDataDir()),
+	accountId: async () => (await readAuthStore(cloudDataDir())).session?.user.id,
+	stateFile: path.join(desktopDataDir, "cloud-connectors.json"),
 	trustedSender: (sender) => {
 		const contents = sender as WebContents;
 		return trustedShellWebContents.get(contents?.id) === contents;

@@ -3406,6 +3406,27 @@ type SessionConnectorResponse struct {
 	Origin    string `json:"origin,omitempty" description:"Scheme and host of a server URL connector."`
 }
 
+// CloudConnectorExport is one enabled connector Electron main sends to AO Cloud, with its secret values.
+type CloudConnectorExport struct {
+	Key           string            `json:"key"`
+	Name          string            `json:"name"`
+	Transport     string            `json:"transport" enum:"http,stdio"`
+	URL           string            `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	Command       string            `json:"command,omitempty"`
+	Args          []string          `json:"args,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	ExpiresAt     *time.Time        `json:"expiresAt,omitempty"`
+	ProjectScoped bool              `json:"projectScoped,omitempty"`
+	SignInMissing bool              `json:"signInMissing,omitempty"`
+	TooLarge      bool              `json:"tooLarge,omitempty" description:"Over AO Cloud's connector limits, or past the first 64 connectors with values; sent without values."`
+}
+
+// CloudConnectorsExportResponse is the body of GET /api/v1/desktop/connectors/cloud.
+type CloudConnectorsExportResponse struct {
+	Connectors []CloudConnectorExport `json:"connectors"`
+}
+
 // ListSessionConnectorsResponse is the body of GET /api/v1/sessions/{sessionId}/connectors.
 type ListSessionConnectorsResponse struct {
 	Connectors []SessionConnectorResponse `json:"connectors"`

@@ -591,6 +591,10 @@ export const aoBridge: AoBridge =
 			sendBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
 			discardBrowserSignins: async () => undefined,
 			clearBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
+			cloudConnectorsStatus: async () => { throw new AoError("DESKTOP_ONLY", "Cloud connectors require the desktop app."); },
+			syncCloudConnectors: async () => { throw new AoError("DESKTOP_ONLY", "Cloud connectors require the desktop app."); },
+			stopCloudConnectors: async () => { throw new AoError("DESKTOP_ONLY", "Cloud connectors require the desktop app."); },
+			resyncCloudConnectors: async () => false,
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

@@ -576,6 +576,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 					discardBrowserSignins: async () => undefined,
 					clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+					cloudConnectorsStatus: async () => ({ sending: false, removalPending: false }),
+					syncCloudConnectors: async () => ({ saved: true, connectors: [] }),
+					stopCloudConnectors: async () => ({ saved: false, connectors: [] }),
+					resyncCloudConnectors: async () => false,
 					takePendingSignIn: async () => null,
 					localRegister: async () => {
 						throw new Error("local auth is unavailable in e2e");
@@ -1676,6 +1680,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 					discardBrowserSignins: async () => undefined,
 					clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+					cloudConnectorsStatus: async () => ({ sending: false, removalPending: false }),
+					syncCloudConnectors: async () => ({ saved: true, connectors: [] }),
+					stopCloudConnectors: async () => ({ saved: false, connectors: [] }),
+					resyncCloudConnectors: async () => false,
 					takePendingSignIn: async () => null,
 					localRegister: async () => {
 						throw new Error("local auth is unavailable in e2e");

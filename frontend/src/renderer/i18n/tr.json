@@ -7615,5 +7615,19 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Bu depo {{account}} dışında başka bir GitHub hesabında. Bir orkestratörün tüm depoları tek bir hesaptan gelir.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Deneysel. Her projeyi bir orkestratör olarak gösterir. İstediğiniz zaman V1'e dönebilirsiniz; hiçbir şey kaybolmaz.",
-	"settings.orchestratorModeSaveFailed": "Orchestrator modu değiştirilemedi. Tekrar deneyin."
+	"settings.orchestratorModeSaveFailed": "Orchestrator modu değiştirilemedi. Tekrar deneyin.",
+	"settings.connectors.cloud.title": "Bulut oturumları",
+	"settings.connectors.cloud.use": "Bulut oturumlarında kullan",
+	"settings.connectors.cloud.useBody": "Bu bağlayıcıları oturum açma bilgileri ve değerleriyle birlikte, bu çalışma alanında başlattığınız oturumlar için Orchestrator Cloud'a gönderir. Değerleri Orchestrator Cloud'da kalır: bu oturumlardan birine komut verebilen herkes ajanına bu bağlayıcıları kullandırabilir, ancak değerlerini okuyamaz. Bir komut bağlayıcısının argümanları oturumda okunabilir, bu yüzden içlerine gizli bilgi koymayın.",
+	"settings.connectors.cloud.unavailable.local_command": "Bulutta yok: bu bilgisayardan bir program çalıştırır; bulutta yalnızca npx paketleri çalışır",
+	"settings.connectors.cloud.unavailable.command_values": "Bulutta yok: oturumda okunabilecek ortam değerleri var",
+	"settings.connectors.cloud.unavailable.local_address": "Bulutta yok: adresi bu bilgisayarda veya yerel ağda",
+	"settings.connectors.cloud.unavailable.project_scoped": "Bulutta yok: tek bir yerel projeyle sınırlı",
+	"settings.connectors.cloud.unavailable.signin_missing": "Bulutta yok: önce oturum aç",
+	"settings.connectors.cloud.unavailable.signin_expired": "Cloud'da yok: oturum açmanın süresi doldu; AO açıkken mümkünse yeniler, aksi halde yeniden oturum açın",
+	"settings.connectors.cloud.unavailable.too_large": "Cloud'da yok: değerleri çok büyük veya ilk 64 bağlayıcıdan sonra geliyor",
+	"settings.connectors.cloud.removalPending": "Henüz Cloud'dan kaldırılmadı. AO denemeye devam ediyor; şimdi yeniden denemek için bunu kapatın.",
+	"chat.connectors.cloudOwner": "Bu oturumu başlatan kişinin bağlayıcıları",
+	"chat.connectors.cloudInUse": "Kullanımda",
+	"chat.connectors.cloudUnavailable": "Bulutta yok"
 }

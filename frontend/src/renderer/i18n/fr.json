@@ -7886,5 +7886,19 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Ce dépôt est dans un autre compte GitHub que {{account}}. Tous les dépôts d'un orchestrateur viennent d'un seul compte.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Expérimental. Affiche chaque projet comme un orchestrateur. Revenez à V1 à tout moment ; rien n'est perdu.",
-	"settings.orchestratorModeSaveFailed": "Impossible de changer le mode d'Orchestrator. Réessayez."
+	"settings.orchestratorModeSaveFailed": "Impossible de changer le mode d'Orchestrator. Réessayez.",
+	"settings.connectors.cloud.title": "Sessions Cloud",
+	"settings.connectors.cloud.use": "Utiliser dans les sessions Cloud",
+	"settings.connectors.cloud.useBody": "Envoie ces connecteurs avec leurs connexions et leurs valeurs à Orchestrator Cloud pour les sessions que vous démarrez dans cet espace de travail. Leurs valeurs restent dans Orchestrator Cloud : toute personne pouvant donner des instructions à l’une de ces sessions peut amener son agent à utiliser ces connecteurs, mais pas à lire leurs valeurs. Les arguments d’un connecteur de commande sont lisibles dans la session : n’y mettez pas de secrets.",
+	"settings.connectors.cloud.unavailable.local_command": "Pas dans le Cloud : lance un programme de cet ordinateur ; seuls les paquets npx tournent dans le Cloud",
+	"settings.connectors.cloud.unavailable.command_values": "Pas dans le Cloud : il a des valeurs d’environnement, qui seraient lisibles dans la session",
+	"settings.connectors.cloud.unavailable.local_address": "Pas dans le Cloud : son adresse est sur cet ordinateur ou ce réseau",
+	"settings.connectors.cloud.unavailable.project_scoped": "Pas dans le Cloud : limité à un projet local",
+	"settings.connectors.cloud.unavailable.signin_missing": "Pas dans le Cloud : connectez-vous d'abord",
+	"settings.connectors.cloud.unavailable.signin_expired": "Pas dans Cloud : la connexion a expiré ; AO la renouvelle tant qu’il est ouvert s’il le peut, sinon reconnectez-vous",
+	"settings.connectors.cloud.unavailable.too_large": "Pas dans Cloud : ses valeurs sont trop grandes, ou il vient après les 64 premiers connecteurs",
+	"settings.connectors.cloud.removalPending": "Pas encore supprimé de Cloud. AO continue de réessayer ; désactivez ceci pour réessayer maintenant.",
+	"chat.connectors.cloudOwner": "Connecteurs de la personne qui a lancé cette session",
+	"chat.connectors.cloudInUse": "Utilisé",
+	"chat.connectors.cloudUnavailable": "Pas dans le Cloud"
 }
