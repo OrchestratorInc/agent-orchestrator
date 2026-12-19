@@ -115,7 +115,8 @@ function usePublishing(key: string): boolean {
 	return useSyncExternalStore(subscribePending, () => pendingShares.has(key));
 }
 
-function pendingKey(baseUrl: string, file: Pick<CloudShareFile, "sessionId" | "path" | "hostId">): string {
+function pendingKey(baseUrl: string, file: Pick<CloudShareFile, "source" | "sessionId" | "path" | "hostId">): string {
+	if (file.source === "canvas") return JSON.stringify([baseUrl, "canvas", file.sessionId, file.path]);
 	// A remote host's session ID can equal one on this computer.
 	return JSON.stringify(file.hostId ? [baseUrl, file.sessionId, file.path, file.hostId] : [baseUrl, file.sessionId, file.path]);
 }

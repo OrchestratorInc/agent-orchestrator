@@ -21,6 +21,7 @@ import {
 } from "../hooks/useSessionCanvas";
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
 import { EmptyState } from "./EmptyState";
+import { ShareArtifactButton } from "./ShareArtifactPopover";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
 import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, frameElementAtPoint, renderFrameDocument } from "../lib/canvas-frame-document";
@@ -132,11 +133,13 @@ function frameAtPoint(clientX: number, clientY: number): { id: string | null; ti
  */
 export const SessionCanvasView = memo(function SessionCanvasView({
 	sessionId,
+	projectId,
 	hostId,
 	canvas,
 	onOpenArtifacts,
 }: {
 	sessionId: string;
+	projectId?: string;
 	hostId?: string;
 	canvas: SessionCanvas | undefined;
 	onOpenArtifacts?: () => void;
@@ -848,11 +851,20 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								<CanvasDesignBar element={selectedMark.element} onChange={editSelection} />
 							</>
 						) : null}
-						{designError ? (
-							<span className="ml-auto min-w-0 truncate pl-2 text-xs text-destructive" role="status">
-								{designError}
-							</span>
-						) : null}
+						<div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
+							{designError ? (
+								<span className="min-w-0 truncate pl-2 text-xs text-destructive" role="status">
+									{designError}
+								</span>
+							) : null}
+							{!hostId && projectId ? (
+								<ShareArtifactButton
+									file={{ source: "canvas", sessionId, projectId, path: "canvas.html" }}
+									name="Canvas.html"
+									revision={String(canvas?.revision ?? 0)}
+								/>
+							) : null}
+						</div>
 					</div>
 				) : null}
 				<div

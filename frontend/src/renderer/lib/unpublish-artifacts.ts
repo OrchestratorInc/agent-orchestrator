@@ -54,8 +54,8 @@ const publishes = new Map<string, { baseUrl: string; target: UnpublishTarget; do
 /** How many publishes are kept; past it, the oldest go first. */
 const MAX_TRACKED_PUBLISHES = 200;
 
-function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "hostId" | "sessionId" | "path">): string {
-	return JSON.stringify([baseUrl, target.hostId ?? null, target.sessionId, target.path]);
+function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "source" | "hostId" | "sessionId" | "path">): string {
+	return JSON.stringify([baseUrl, target.source ?? "local", target.hostId ?? null, target.sessionId, target.path]);
 }
 
 /**
@@ -84,7 +84,7 @@ async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[
 		entry.baseUrl === baseUrl
 		&& deleting.some((scope) => (scope.hostId ?? null) === (entry.target.hostId ?? null)
 			&& scope.sessionId === entry.target.sessionId
-			&& (scope.path === undefined || scope.path === entry.target.path)));
+			&& (scope.path === undefined || (entry.target.source !== "canvas" && scope.path === entry.target.path))));
 	await Promise.allSettled(running.map(({ done }) => done));
 	return running.map(({ target }) => target);
 }
