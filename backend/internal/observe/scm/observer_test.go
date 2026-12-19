@@ -191,6 +191,35 @@ type fakeProvider struct {
 	identity         ports.SCMIdentity
 	identityErr      error
 	identityCalls    int
+
+	guardDelay        time.Duration
+	repoGuardErr      error
+	guardsInFlight    int
+	maxGuardsInFlight int
+}
+
+func (p *fakeProvider) simulateGuardLatency(ctx context.Context) error {
+	p.mu.Lock()
+	delay := p.guardDelay
+	p.guardsInFlight++
+	p.maxGuardsInFlight = max(p.maxGuardsInFlight, p.guardsInFlight)
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.guardsInFlight--
+		p.mu.Unlock()
+	}()
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 type fakeIdentityResolver struct {
@@ -235,10 +264,16 @@ func (p *fakeProvider) ParseRepository(remote string) (ports.SCMRepo, bool) {
 	}
 	return ports.SCMRepo{Provider: "github", Host: "github.com", Owner: parts[0], Name: parts[1], Repo: parts[0] + "/" + parts[1]}, true
 }
-func (p *fakeProvider) RepoPRListGuard(_ context.Context, repo ports.SCMRepo, _ string) (ports.SCMGuardResult, error) {
+func (p *fakeProvider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, _ string) (ports.SCMGuardResult, error) {
+	if err := p.simulateGuardLatency(ctx); err != nil {
+		return ports.SCMGuardResult{}, err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.repoGuardCalls++
+	if p.repoGuardErr != nil {
+		return ports.SCMGuardResult{}, p.repoGuardErr
+	}
 	return p.repoGuards[prKey(repo, 0)], nil
 }
 func (p *fakeProvider) ListPRsByRepo(_ context.Context, repo ports.SCMRepo, _ time.Time) ([]ports.SCMPRObservation, error) {
@@ -251,7 +286,10 @@ func (p *fakeProvider) ListPRsByRepo(_ context.Context, repo ports.SCMRepo, _ ti
 	}
 	return p.openPRs[prKey(repo, 0)], nil
 }
-func (p *fakeProvider) CommitChecksGuard(_ context.Context, repo ports.SCMRepo, sha, _ string) (ports.SCMGuardResult, error) {
+func (p *fakeProvider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, sha, _ string) (ports.SCMGuardResult, error) {
+	if err := p.simulateGuardLatency(ctx); err != nil {
+		return ports.SCMGuardResult{}, err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.checkGuardCalls++
@@ -4494,5 +4532,112 @@ func TestReviewHashUnchangedForThreadsWithoutASide(t *testing.T) {
 	left.Side = "LEFT"
 	if threadSemanticHash(left) == threadSemanticHash(plain) {
 		t.Fatal("a thread on the old file keeps the hash it had without a side, so its stored row is never corrected")
+	}
+}
+
+// guardFleetStore has one origin per project and one open tracked PR per session.
+func guardFleetStore(repos, prs int) *fakeStore {
+	store := &fakeStore{
+		projects: map[string]domain.ProjectRecord{},
+		prs:      map[domain.SessionID][]domain.PullRequest{},
+		checks:   map[string][]domain.PullRequestCheck{},
+	}
+	for r := range repos {
+		id := fmt.Sprintf("p%d", r)
+		store.projects[id] = domain.ProjectRecord{ID: id, RepoOriginURL: fmt.Sprintf("https://github.com/o%d/r.git", r)}
+	}
+	for i := range prs {
+		r := i % repos
+		sid := domain.SessionID(fmt.Sprintf("s-%d", i))
+		branch := fmt.Sprintf("feat-%d", i)
+		store.sessions = append(store.sessions, domain.SessionRecord{ID: sid, ProjectID: domain.ProjectID(fmt.Sprintf("p%d", r)), Metadata: domain.SessionMetadata{Branch: branch}})
+		store.prs[sid] = []domain.PullRequest{{
+			URL: fmt.Sprintf("https://github.com/o%d/r/pull/%d", r, i+1), Number: i + 1, SessionID: sid,
+			SourceBranch: branch, HeadSHA: fmt.Sprintf("sha%d", i), Provider: "github", Host: "github.com", Repo: fmt.Sprintf("o%d/r", r),
+		}}
+	}
+	return store
+}
+
+func TestPoll_GuardsRunConcurrentlyWithinLimit(t *testing.T) {
+	const repos, prs = 5, 20
+	delay := 40 * time.Millisecond
+	provider := &fakeProvider{guardDelay: delay}
+	obs := newTestObserver(guardFleetStore(repos, prs), provider, &fakeLifecycle{}, time.Unix(1, 0).UTC())
+
+	started := time.Now()
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(started)
+
+	if provider.repoGuardCalls != repos || provider.checkGuardCalls != prs {
+		t.Fatalf("guard calls = %d repo / %d commit, want %d / %d", provider.repoGuardCalls, provider.checkGuardCalls, repos, prs)
+	}
+	if provider.maxGuardsInFlight < 2 {
+		t.Fatalf("max guards in flight = %d, want overlapping requests", provider.maxGuardsInFlight)
+	}
+	if provider.maxGuardsInFlight > guardConcurrency {
+		t.Fatalf("max guards in flight = %d, want at most %d", provider.maxGuardsInFlight, guardConcurrency)
+	}
+	sequential := time.Duration(repos+prs) * delay
+	if elapsed >= sequential/2 {
+		t.Fatalf("poll took %v, want well under the sequential %v", elapsed, sequential)
+	}
+}
+
+func TestPoll_GuardRequestTimeoutBoundsSlowRequests(t *testing.T) {
+	store := testStoreWithSession()
+	store.prs["p-1"] = []domain.PullRequest{{URL: "https://github.com/o/r/pull/1", Number: 1, SessionID: "p-1", SourceBranch: "feat", HeadSHA: "sha1", Provider: "github", Host: "github.com", Repo: "o/r"}}
+	provider := &fakeProvider{
+		guardDelay:   time.Hour,
+		repoGuards:   map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "v1"}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(1, 0).UTC())
+	obs.guardTimeout = 20 * time.Millisecond
+
+	done := make(chan error, 1)
+	go func() { done <- obs.Poll(context.Background()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("poll did not finish; guard requests were not bounded by the per-request timeout")
+	}
+	if provider.listCalls != 0 {
+		t.Fatalf("list calls = %d, want 0: a timed-out repo guard must not be treated as changed", provider.listCalls)
+	}
+	if _, ok := obs.Cache.RepoPRListETag[prKey(testRepo, 0)]; ok {
+		t.Fatal("repo ETag advanced after a timed-out guard")
+	}
+}
+
+func TestPoll_RateLimitedGuardStopsFurtherGuards(t *testing.T) {
+	store := guardFleetStore(2, 4)
+	provider := &fakeProvider{repoGuardErr: &testRateLimitError{retryAfter: time.Minute}}
+	now := time.Unix(1, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !obs.inRateLimitCooldown(now, "github") {
+		t.Fatal("a rate-limited guard must put the provider in cooldown")
+	}
+	if provider.checkGuardCalls != 0 {
+		t.Fatalf("commit guard calls = %d, want 0 while the provider is cooling down", provider.checkGuardCalls)
+	}
+	if len(provider.fetchBatches) != 0 {
+		t.Fatalf("fetch batches = %d, want 0 while the provider is cooling down", len(provider.fetchBatches))
+	}
+	repoCalls := provider.repoGuardCalls
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.repoGuardCalls != repoCalls {
+		t.Fatalf("repo guard calls grew from %d to %d during cooldown", repoCalls, provider.repoGuardCalls)
 	}
 }
