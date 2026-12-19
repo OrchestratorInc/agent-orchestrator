@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -2436,6 +2437,67 @@ func TestHooks_AgySessionStartInjectsSystemPromptContext(t *testing.T) {
 	}
 	if capture.hits != 0 {
 		t.Errorf("Agy session-start should only inject context, got %d daemon calls", capture.hits)
+	}
+}
+
+func TestHooks_AutohandSessionStartEmitsContextOnlyOnResume(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-8")
+	cfg := setConfigEnv(t)
+	promptDir := filepath.Join(cfg.dataDir, "prompts", "ao-8")
+	if err := os.MkdirAll(promptDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(promptDir, "system.md"), []byte("follow AO standing instructions\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		sessionType string
+		want        string
+	}{
+		{sessionType: "startup"},
+		{sessionType: "resume", want: `{"additionalContext":"follow AO standing instructions"}` + "\n"},
+	} {
+		t.Run(tc.sessionType, func(t *testing.T) {
+			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+			writeRunFileFor(t, cfg, srv)
+			payload := fmt.Sprintf(`{"session_id":"native-8","cwd":"/workspace","hook_event_name":"session-start","session_type":%q}`, tc.sessionType)
+			out, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(payload),
+				ProcessAlive: func(int) bool { return true },
+			}, "hooks", "autohand", "session-start")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out != tc.want {
+				t.Errorf("hook stdout = %q, want %q", out, tc.want)
+			}
+			if got := capturedState(t, capture); got != "active" {
+				t.Errorf("state = %q, want active", got)
+			}
+		})
+	}
+}
+
+// A session-start hook with no system.md on disk must stay silent rather than
+// emitting an empty context block.
+func TestHooks_AutohandSessionStartWithoutSystemPromptFileStaysSilent(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-9")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"native-9","cwd":"/workspace","hook_event_name":"session-start","session_type":"resume"}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "autohand", "session-start")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out != "" {
+		t.Fatalf("expected no stdout without system.md, got %q", out)
+	}
+	if got := capturedState(t, capture); got != "active" {
+		t.Errorf("state = %q, want active", got)
 	}
 }
 
