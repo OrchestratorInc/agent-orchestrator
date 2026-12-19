@@ -1809,8 +1809,10 @@ func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
 		output     string
 		cleanup    bool
 		latest     string
+		operation  AgentOperation
 		wantStatus Status
 	}{
+		{name: "install", version: "0.30.6", output: relink, operation: AgentOperationInstall, wantStatus: StatusFailed},
 		{name: "CLI updated", version: "0.30.6", output: relink, latest: "0.30.6", wantStatus: StatusSucceeded},
 		{name: "CLI updated without known latest", version: "0.30.6", output: relink, wantStatus: StatusSucceeded},
 		{name: "CLI unchanged without known latest", version: "0.26.4", output: relink, wantStatus: StatusFailed},
@@ -1836,7 +1838,11 @@ func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
 				plan.Cleanup = [][]string{{"brew", "link", "qwen-code"}}
 			}
 			baseline := &installedBaseline{version: "0.26.4", latest: test.latest, scheme: versionSchemeFor(TargetQwen)}
-			s.runAgentOperation(context.Background(), plan, AgentOperationUpdate, job, baseline)
+			operation := AgentOperationUpdate
+			if test.operation != "" {
+				operation, baseline = test.operation, nil
+			}
+			s.runAgentOperation(context.Background(), plan, operation, job, baseline)
 			if job.Status != test.wantStatus {
 				t.Fatalf("status = %s, error = %q, output = %q; want %s", job.Status, job.Error, job.Output, test.wantStatus)
 			}
