@@ -13,26 +13,34 @@ func (r *outcomeRig) setDigest(on bool) {
 }
 
 func TestDigestOffKeepsNothingForTheUser(t *testing.T) {
-	t.Run("a digest outcome is not kept", func(t *testing.T) {
+	t.Run("a digest line is not kept", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.setDigest(false)
-		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "progress", Message: "A merged the schema"})
-		if res.DigestItemID != "" || len(r.pendingDigestTexts()) != 0 {
-			t.Fatalf("digest while off = %+v, pending %v", res, r.pendingDigestTexts())
+		r.queueDigest("A merged the schema")
+		if len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("digest while off: pending %v", r.pendingDigestTexts())
 		}
 	})
-	t.Run("a tell downgraded by a pause is dropped", func(t *testing.T) {
+	t.Run("a tell while paused waits for the unpause", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.setDigest(false)
 		r.setPaused(true)
-		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "done"})
-		if res.DowngradedBy != string(domain.WakeDowngradePaused) || len(r.notes) != 0 || len(r.pendingDigestTexts()) != 0 {
-			t.Fatalf("paused tell while off = %+v, notes %+v, pending %v", res, r.notes, r.pendingDigestTexts())
+		res := r.endWith("done")
+		r.now = r.now.Add(time.Hour)
+		r.tick(r.h)
+		if res.DowngradedBy != domain.WakeDowngradePaused || !res.Held || len(r.notes) != 0 {
+			t.Fatalf("paused tell while off = %+v, notes %+v, want it held", res, r.notes)
+		}
+		r.setPaused(false)
+		r.tick(r.h)
+		r.tick(r.h)
+		if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("after the unpause: notes %+v, pending %v, want it sent once", r.notes, r.pendingDigestTexts())
 		}
 	})
 	t.Run("lines kept while on are dropped, not shown, once it is off", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "docs merged"})
+		r.queueDigest("docs merged")
 		r.setDigest(false)
 		if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err != nil {
 			t.Fatal(err)
@@ -51,29 +59,11 @@ func TestDigestOffKeepsNothingForTheUser(t *testing.T) {
 	})
 }
 
-func TestDigestOffWakeResultSaysUndelivered(t *testing.T) {
-	r := newOutcomeRig(t)
-	r.setDigest(false)
-	r.setPaused(true)
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "PR #42 is ready to merge, shall I?"}); !res.Undelivered {
-		t.Fatalf("paused tell with the digest off = %+v, want undelivered", res)
-	}
-	r.setPaused(false)
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "Release is ready."}); res.Undelivered || res.NotificationID == "" {
-		t.Fatalf("sent tell = %+v", res)
-	}
-	r.setDigest(true)
-	r.setPaused(true)
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "done"}); res.Undelivered || res.DigestItemID == "" {
-		t.Fatalf("paused tell with the digest on = %+v", res)
-	}
-}
-
 func TestDigestOffHeldTellSurvivesARestart(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.setDigest(false)
 	r.userWrites()
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."}); !res.Held {
+	if res := r.endWith("B needs you."); !res.Held {
 		t.Fatalf("tell while the user writes = %+v", res)
 	}
 	// A restart forgets what the daemon held in memory; its stand-in row is all that is left.
@@ -96,7 +86,7 @@ func TestDigestOffHeldTellReleasedNormallyIsSentOnce(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.setDigest(false)
 	r.userWrites()
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."})
+	r.endWith("B needs you.")
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
 	r.tick(r.h)
@@ -105,19 +95,29 @@ func TestDigestOffHeldTellReleasedNormallyIsSentOnce(t *testing.T) {
 	}
 }
 
-func TestDigestOffHeldTellPausedIsDroppedNotSentLater(t *testing.T) {
+func TestDigestOffHeldTellWaitsOutAPauseAndARestart(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.setDigest(false)
 	r.userWrites()
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."})
+	r.endWith("B needs you.")
 	r.setPaused(true)
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
+	if len(r.notes) != 0 || r.held() != 1 {
+		t.Fatalf("while paused: notes %+v, held %d, want it still held", r.notes, r.held())
+	}
+	r.o.mu.Lock()
+	r.o.held = nil
+	r.o.mu.Unlock()
+	r.tick(r.h)
+	if len(r.notes) != 0 || len(r.pendingDigestTexts()) != 1 {
+		t.Fatalf("restarted while paused: notes %+v, pending %v, want its stand-in kept", r.notes, r.pendingDigestTexts())
+	}
 	r.setPaused(false)
 	r.now = r.now.Add(time.Minute)
 	r.tick(r.h)
-	if len(r.notes) != 0 || len(r.pendingDigestTexts()) != 0 {
-		t.Fatalf("paused release: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
+	if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("after the unpause: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
 	}
 }
 
@@ -131,8 +131,8 @@ func TestHeldRoutineTellKeepsItsResultAcrossARestart(t *testing.T) {
 	r.reportAs(workers.started[0], domain.ReportDone, "PR #9107 for #3687 is failing CI.")
 	r.runDue()
 	r.userWrites()
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in."}); !res.Held {
-		t.Fatalf("tell while the user writes = %+v", res)
+	if r.endWakeTurn("Brief is in."); r.held() != 1 {
+		t.Fatalf("held tells = %d, want the routine's tell held while the user writes", r.held())
 	}
 	r.o.mu.Lock()
 	r.o.held = nil
@@ -155,8 +155,8 @@ func TestHeldRoutineTellIsNotSwallowedByTheDigest(t *testing.T) {
 		r.reportAs(workers.started[0], domain.ReportDone, "PR #9107 for #3687 is failing CI.")
 		r.runDue()
 		r.userWrites()
-		if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in."}); !res.Held {
-			t.Fatalf("tell while the user writes = %+v", res)
+		if r.endWakeTurn("Brief is in."); r.held() != 1 {
+			t.Fatalf("held tells = %d, want the routine's tell held while the user writes", r.held())
 		}
 		if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err != nil {
 			t.Fatal(err)
@@ -196,7 +196,7 @@ func TestOrphanedHeldTellWaitsWhileTheUserWrites(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.setDigest(false)
 	r.userWrites()
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."})
+	r.endWith("B needs you.")
 	r.o.mu.Lock()
 	r.o.held = nil
 	r.o.mu.Unlock()

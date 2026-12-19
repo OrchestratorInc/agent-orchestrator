@@ -195,8 +195,8 @@ func (f OrchestratorFollowUp) TimerMatches(rec ReportRecord) bool {
 	if f.Kind != FollowUpTimer || f.ForUser() || f.TargetSessionID == "" || f.TargetSessionID != rec.SessionID {
 		return false
 	}
-	if rec.FollowUpID == f.ID {
-		return rec.State.AnswersFollowUp()
+	if rec.FollowUpID != "" {
+		return rec.FollowUpID == f.ID && rec.State.AnswersFollowUp()
 	}
 	if f.MatchState == "" {
 		return rec.State == ReportDone
@@ -205,9 +205,10 @@ func (f OrchestratorFollowUp) TimerMatches(rec ReportRecord) bool {
 }
 
 // Matches reports whether an event watch fires for a report: a conditional
-// watch only for a report that names it, any other watch for its state.
+// watch only for a report that names it, any other watch for its state. A report
+// that names a follow-up answers only that one.
 func (f OrchestratorFollowUp) Matches(rec ReportRecord) bool {
-	if f.Conditional() || rec.FollowUpID == f.ID {
+	if f.Conditional() || rec.FollowUpID != "" {
 		return rec.FollowUpID == f.ID && rec.State.AnswersFollowUp()
 	}
 	return stateMatches(f.MatchState, rec.State)

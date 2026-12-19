@@ -148,8 +148,8 @@ func TestDoneWithFollowUpClosesTheRelatedFollowUp(t *testing.T) {
 	}
 }
 
-// A blocked report that names a timer closes it even when a watch on the same worker matches too.
-func TestNamedTimerClosesAlongsideAMatchingWatch(t *testing.T) {
+// A blocked report that names a timer closes only that timer, not another watch on the same worker.
+func TestNamedTimerClosesAndLeavesAMatchingWatchOpen(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	timer, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, Delay: time.Hour, State: string(domain.ReportBlocked), Instruction: "check the deploy"})
@@ -164,11 +164,11 @@ func TestNamedTimerClosesAlongsideAMatchingWatch(t *testing.T) {
 	if fu := f.followUp(timer.ID); fu.Status != domain.FollowUpFired {
 		t.Fatalf("named timer = %s, want fired", fu.Status)
 	}
-	if fu := f.followUp(watch.ID); fu.Status != domain.FollowUpFired {
-		t.Fatalf("matching watch = %s, want fired", fu.Status)
+	if fu := f.followUp(watch.ID); fu.Status != domain.FollowUpOpen {
+		t.Fatalf("other watch = %s, want open", fu.Status)
 	}
-	if got.FilterDecision != domain.ReportFilterWake || got.FilterReason != domain.ReportReasonWatchFired {
-		t.Fatalf("report = %s (%s), want a watch wake", got.FilterDecision, got.FilterReason)
+	if got.FilterDecision != domain.ReportFilterWake || got.FilterReason != domain.ReportReasonTimerSatisfied {
+		t.Fatalf("report = %s (%s), want a timer wake", got.FilterDecision, got.FilterReason)
 	}
 }
 

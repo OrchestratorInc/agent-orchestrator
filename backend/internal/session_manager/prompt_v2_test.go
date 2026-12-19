@@ -64,13 +64,13 @@ func TestOrchestratorV1PromptKeepsProjectCommands(t *testing.T) {
 	}
 }
 
-func TestV2WorkersStopTheirOwnMonitorsAndWakeTextStaysPrivate(t *testing.T) {
+func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2 := orchestratorV2SystemPrompt(project)
 	if strings.Contains(v2, "to stop its monitors and background tasks") {
 		t.Error("V2 orchestrator is still told to message finished workers to stop their monitors")
 	}
-	for _, want := range []string{"don't message it to do so", "In a wake, the user never sees the text you write"} {
+	for _, want := range []string{"don't message it to do so", "Text you write before or between commands is not sent."} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
 		}
@@ -102,6 +102,20 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 		v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
 		if !strings.Contains(v1, "ao report --checkpoint") || strings.Contains(v1, "ao report --blocked") {
 			t.Errorf("chat=%v: V1 worker prompt changed", chat)
+		}
+	}
+}
+
+func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
+	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury", Path: "/repo"})
+	for _, want := range []string{
+		"Before adding a routine, list the existing ones (`ao orchestrator routine list <id>`).",
+		"If one already does the same or a related job, change that one instead of adding another",
+		"when the user asks to edit a routine, change only that one and never add a second beside it",
+		"remove it and add the updated one under the same name",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt missing %q", want)
 		}
 	}
 }

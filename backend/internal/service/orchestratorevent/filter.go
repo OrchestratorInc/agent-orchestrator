@@ -402,8 +402,8 @@ func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord
 	return self, earlier
 }
 
-// fireFollowUps fires every open follow-up a report answers in one step: the watches it
-// matches and the timers it satisfies, so a matching watch never leaves a named timer open.
+// fireFollowUps fires every open follow-up a report answers in one step: only the one it names,
+// or, when it names none, every watch it matches and timer it satisfies.
 func (f *Filter) fireFollowUps(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
 	watches, err := f.store.ListOpenOrchestratorWatches(ctx, self.SessionID)
 	if err != nil {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +21,12 @@ type outcomeRig struct {
 	notes    []ports.NotificationIntent
 	shown    []domain.OrchestratorMessage
 	attended bool
-	// replies is the orchestrator's last reply in each turn, by turn id.
+	// replies is what the orchestrator ended each turn by saying, by turn id.
 	replies map[string]string
+	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
+	turnOver *bool
+	// turnState is how those turns ended; empty means completed.
+	turnState *domain.TurnState
 	// notifyErr fails the next notification; recordErr the next chat message.
 	notifyErr error
 	recordErr error
@@ -31,21 +34,29 @@ type outcomeRig struct {
 
 type replyStore struct {
 	OutcomeStore
-	replies map[string]string
+	replies   map[string]string
+	turnOver  *bool
+	turnState *domain.TurnState
 }
 
-func (s replyStore) LatestAssistantText(_ context.Context, turnID string) (string, error) {
-	return s.replies[turnID], nil
+func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.TurnState, string, error) {
+	if !*s.turnOver {
+		return "", "", nil
+	}
+	if *s.turnState != "" {
+		return *s.turnState, "", nil
+	}
+	return domain.TurnStateCompleted, s.replies[turnID], nil
 }
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState)}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
-		Store:       replyStore{OutcomeStore: r.store, replies: r.replies}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Notify: func(_ context.Context, in ports.NotificationIntent) (domain.NotificationRecord, bool, error) {
 			if err := r.notifyErr; err != nil {
 				r.notifyErr = nil
@@ -73,13 +84,41 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 	return r
 }
 
-func (r *outcomeRig) done(in domain.WakeDoneInput) WakeResult {
+func (r *outcomeRig) endWith(reply string) wakeResult {
 	r.t.Helper()
-	res, err := r.o.Done(r.ctx, r.orchestratorID(), in)
+	w := openWake{Key: r.o.d.NewKey(), ProjectID: "proj", SessionID: r.orchestratorID(), StartedAt: r.now}
+	res, err := r.o.endWake(r.ctx, w, reply, "final reply")
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	return res
+}
+
+// endWakeTurn ends the latest wake's turn with reply, as the orchestrator's turn end does.
+func (r *outcomeRig) endWakeTurn(reply string) {
+	r.t.Helper()
+	*r.turnOver = true
+	r.replies[fmt.Sprintf("turn-%d", len(r.delivery.sent))] = reply
+	rec, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.o.TurnEnded(r.ctx, rec)
+}
+
+// held is how many tells wait for the user to stop writing.
+func (r *outcomeRig) held() int {
+	r.o.mu.Lock()
+	defer r.o.mu.Unlock()
+	return len(r.o.held)
+}
+
+// queueDigest adds a line to the user's digest, as a paused tell or an old done report would.
+func (r *outcomeRig) queueDigest(text string) {
+	r.t.Helper()
+	if _, err := r.o.queue(r.ctx, "proj", r.o.d.NewKey(), text); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 func (r *outcomeRig) pendingDigestTexts() []string {
@@ -137,7 +176,7 @@ func TestDoneWithAWatchWakesNowSayingTheWatchFired(t *testing.T) {
 		t.Fatalf("submissions = %+v", r.delivery.sent)
 	}
 	msg := r.delivery.sent[0].message
-	for _, want := range []string{"Why you woke:", "Your watch on", "What's new:", "PR ready", "Status:", "ao wake done"} {
+	for _, want := range []string{"Why you woke:", "Your watch on", "What's new:", "PR ready", "Status:", "after your last command"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("wake is missing %q:\n%s", want, msg)
 		}
@@ -255,70 +294,79 @@ func TestSweepNeverRetiresADoneReport(t *testing.T) {
 	}
 }
 
-func TestWakeDoneValidatesEachOutcome(t *testing.T) {
-	r := newOutcomeRig(t)
-	for name, in := range map[string]domain.WakeDoneInput{
-		"no reason":          {Outcome: domain.WakeOutcomeSilent},
-		"unknown outcome":    {Outcome: "shout", Reason: "x"},
-		"digest, no message": {Outcome: domain.WakeOutcomeDigest, Reason: "x"},
-		"tell, no message":   {Outcome: domain.WakeOutcomeTell, Reason: "x"},
-		"act, no message":    {Outcome: domain.WakeOutcomeAct, Reason: "x"},
-		"act, two lines":     {Outcome: domain.WakeOutcomeAct, Reason: "x", Message: "started B\nstopped C"},
-	} {
-		if _, err := r.o.Done(r.ctx, r.orchestratorID(), in); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	worker := r.session(domain.KindWorker)
-	if _, err := r.o.Done(r.ctx, worker, domain.WakeDoneInput{Outcome: domain.WakeOutcomeSilent, Reason: "x"}); err == nil {
-		t.Error("a worker ended a wake")
-	}
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeSilent, Reason: "only checkpoints"}); res.Outcome != domain.WakeOutcomeSilent || len(r.notes) != 0 {
-		t.Fatalf("silent = %+v, notes %+v", res, r.notes)
-	}
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "progress", Message: "A merged the schema"}); res.DigestItemID == "" {
-		t.Fatalf("digest = %+v", res)
-	}
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeAct, Reason: "next step", Message: "started C on the API"}); res.DigestItemID == "" {
-		t.Fatalf("act = %+v", res)
-	}
-	if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "decision", Message: "B needs a database choice."}); res.NotificationID == "" || len(r.shown) != 1 {
-		t.Fatalf("tell = %+v, chat %+v", res, r.shown)
-	}
-	if texts := r.pendingDigestTexts(); len(texts) != 2 || !slices.Contains(texts, "On my own: started C on the API") || !slices.Contains(texts, "A merged the schema") {
-		t.Fatalf("digest = %v", texts)
-	}
-	if _, err := r.o.Done(r.ctx, r.orchestratorID(), domain.WakeDoneInput{Outcome: domain.WakeOutcomeSilent, Reason: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	r.mode = domain.OrchestratorModeV1
-	if _, err := r.o.Done(r.ctx, r.orchestratorID(), domain.WakeDoneInput{Outcome: domain.WakeOutcomeSilent, Reason: "x"}); err == nil {
-		t.Fatal("V1 accepted a wake outcome")
-	}
-}
-
 func (r *outcomeRig) endTurn() {
 	r.t.Helper()
+	*r.turnOver = true
 	r.now = r.now.Add(WakeSettle + time.Second)
 	r.setActivity(r.orchestratorID(), domain.ActivityIdle)
 	r.tick(r.h)
 }
 
-func TestWakeWithoutOutcomeSendsAFactsOnlyTellForNeedsInput(t *testing.T) {
+func TestWakeEndedWithNoReplyIsSilentEvenForABlockedWorker(t *testing.T) {
 	r := newOutcomeRig(t)
 	worker := r.session(domain.KindWorker)
-	r.report(worker, domain.ReportNeedsInput, "Which region should I deploy to?")
+	r.report(worker, domain.ReportBlocked, "Which region should I deploy to?")
 	r.afterGather()
 	if len(r.delivery.sent) != 1 {
 		t.Fatalf("submissions = %+v", r.delivery.sent)
 	}
+	// The orchestrator answered the worker itself and wrote nothing for the user.
 	r.endTurn()
-	if len(r.notes) != 1 || !strings.Contains(r.notes[0].Title, "needs your input: Which region should I deploy to?") {
-		t.Fatalf("fallback tell = %+v", r.notes)
+	if len(r.notes) != 0 || len(r.pendingDigestTexts()) != 0 || len(r.o.open) != 0 {
+		t.Fatalf("notes = %+v digest = %v open = %+v, want the wake ended silently", r.notes, r.pendingDigestTexts(), r.o.open)
 	}
 }
 
-func TestWakeWithoutOutcomeAndNothingMustActIsOnlyLogged(t *testing.T) {
+// A wake whose turn gave no answer tells the user what the worker needs, in plain facts.
+func TestWakeWithoutAnAnswerTellsTheFacts(t *testing.T) {
+	for _, state := range []domain.TurnState{domain.TurnStateFailed, domain.TurnStateInterrupted, domain.TurnStateRecovered} {
+		t.Run(string(state), func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region?")
+			r.afterGather()
+			*r.turnState = state
+			r.endWakeTurn("Let me check B's PR.")
+			if len(r.notes) != 1 || !strings.HasSuffix(r.notes[0].Title, "needs your input: Which region?") {
+				t.Fatalf("notes = %+v, want the blocked worker's question", r.notes)
+			}
+		})
+	}
+	t.Run("no turn recorded, as in a terminal", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region?")
+		r.afterGather()
+		r.o.mu.Lock()
+		for _, wakes := range r.o.open {
+			for _, w := range wakes {
+				w.TurnID = ""
+			}
+		}
+		r.o.mu.Unlock()
+		r.endTurn()
+		if len(r.notes) != 1 || len(r.o.open) != 0 {
+			t.Fatalf("notes = %+v open = %+v, want the facts told once", r.notes, r.o.open)
+		}
+	})
+	t.Run("nothing needs the user", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		worker := r.session(domain.KindWorker)
+		if _, err := r.followUps().Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), WorkerID: worker, State: string(domain.ReportDone), Instruction: "start C"}); err != nil {
+			t.Fatal(err)
+		}
+		r.report(worker, domain.ReportDone, "merged")
+		r.afterGather()
+		if len(r.o.open) != 1 {
+			t.Fatalf("open = %+v, want the watched done to wake", r.o.open)
+		}
+		*r.turnState = domain.TurnStateFailed
+		r.endWakeTurn("")
+		if len(r.notes) != 0 || len(r.o.open) != 0 {
+			t.Fatalf("notes = %+v open = %+v, want it silent", r.notes, r.o.open)
+		}
+	})
+}
+
+func TestTimerWakeEndedWithNoReplyIsOnlyLogged(t *testing.T) {
 	r := newOutcomeRig(t)
 	if _, err := r.followUps().Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), Delay: 10 * time.Minute, Instruction: "check CI"}); err != nil {
 		t.Fatal(err)
@@ -334,14 +382,14 @@ func TestWakeWithoutOutcomeAndNothingMustActIsOnlyLogged(t *testing.T) {
 	}
 }
 
-func TestWakeWithoutOutcomeStillSendsWhatTheOrchestratorWrote(t *testing.T) {
+func TestWakeEndingTellsTheUserTheFinalReply(t *testing.T) {
 	cases := map[string]struct {
-		reply        string
-		tell, digest bool
+		reply string
+		tell  bool
 	}{
-		"a question is told":        {reply: "PR is ready. Should I release it?", tell: true},
-		"anything else is digested": {reply: "Merged the docs PR.", digest: true},
-		"no reply sends nothing":    {},
+		"a question is told":     {reply: "PR is ready. Should I release it?", tell: true},
+		"a statement is told":    {reply: "Merged the docs PR.", tell: true},
+		"no reply sends nothing": {},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -357,17 +405,71 @@ func TestWakeWithoutOutcomeStillSendsWhatTheOrchestratorWrote(t *testing.T) {
 			}
 			r.replies["turn-1"] = tc.reply
 			r.endTurn()
-			if got := len(r.notes) == 1 && r.notes[0].Title == tc.reply; got != tc.tell {
-				t.Fatalf("notifications = %+v, want tell=%v", r.notes, tc.tell)
+			if got := len(r.notes) == 1 && r.notes[0].Title == tc.reply && len(r.shown) == 1; got != tc.tell {
+				t.Fatalf("notifications = %+v chat = %+v, want tell=%v", r.notes, r.shown, tc.tell)
 			}
-			digest := r.pendingDigestTexts()
-			if got := len(digest) == 1 && digest[0] == tc.reply; got != tc.digest {
-				t.Fatalf("digest = %v, want digest=%v", digest, tc.digest)
+			if !tc.tell && (len(r.notes) != 0 || len(r.shown) != 0) {
+				t.Fatalf("sent with no reply: notes %+v chat %+v", r.notes, r.shown)
 			}
-			if !tc.tell && len(r.notes) != 0 || !tc.digest && len(digest) != 0 {
-				t.Fatalf("sent more than asked: notes %+v digest %v", r.notes, digest)
+			if digest := r.pendingDigestTexts(); len(digest) != 0 {
+				t.Fatalf("digest = %v, want nothing digested", digest)
 			}
 		})
+	}
+}
+
+func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		r := newOutcomeRig(t)
+		r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = on })
+		res := r.endWith("[Digest]  A merged the schema change.")
+		if len(r.notes) != 0 || len(r.shown) != 0 {
+			t.Fatalf("digest on=%v: notes %+v chat %+v, want no notification", on, r.notes, r.shown)
+		}
+		digest := r.pendingDigestTexts()
+		if on && (len(digest) != 1 || digest[0] != "A merged the schema change." || res.Outcome != domain.WakeOutcomeDigest) {
+			t.Fatalf("digest on: pending %v result %+v, want the line without its marker", digest, res)
+		}
+		if !on && len(digest) != 0 {
+			t.Fatalf("digest off: pending %v, want it dropped", digest)
+		}
+	}
+	r := newOutcomeRig(t)
+	if res := r.endWith("[digest]"); res.Outcome != domain.WakeOutcomeSilent || len(r.pendingDigestTexts()) != 0 || len(r.notes) != 0 {
+		t.Fatalf("a bare marker = %+v, want silent", res)
+	}
+	if r.endWith("See [digest] below."); len(r.notes) != 1 {
+		t.Fatalf("notes = %+v, want a marker mid-reply told as written", r.notes)
+	}
+}
+
+func TestTurnEndEndsTheWakeAtOnceAndOnlyOnce(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportBlocked, "Which region?")
+	r.afterGather()
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Its turn is still running: neither the turn end of another turn nor the sweep ends it.
+	r.setActivity(r.orchestratorID(), domain.ActivityIdle)
+	r.now = r.now.Add(WakeSettle + time.Minute)
+	r.o.TurnEnded(r.ctx, orchestrator)
+	r.tick(r.h)
+	if len(r.o.open) != 1 || len(r.notes) != 0 {
+		t.Fatalf("open = %+v notes = %+v, want the wake still open while its turn runs", r.o.open, r.notes)
+	}
+	*r.turnOver = true
+	r.replies["turn-1"] = "B needs a region. I recommend us-east-1; OK?"
+	r.o.TurnEnded(r.ctx, orchestrator)
+	if len(r.notes) != 1 || r.notes[0].Title != "B needs a region. I recommend us-east-1; OK?" {
+		t.Fatalf("notes = %+v, want the reply told at the turn's end", r.notes)
+	}
+	r.tick(r.h)
+	r.o.TurnEnded(r.ctx, orchestrator)
+	if len(r.notes) != 1 || len(r.o.open) != 0 {
+		t.Fatalf("notes = %+v open = %+v, want it told once", r.notes, r.o.open)
 	}
 }
 
@@ -375,8 +477,8 @@ func TestTellGuardrails(t *testing.T) {
 	t.Run("no hourly cap", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		for i := range 10 {
-			res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "ping"})
-			if res.Outcome != domain.WakeOutcomeTell || res.DowngradedBy != "" && res.DowngradedBy != string(domain.WakeDowngradeNone) {
+			res := r.endWith("ping")
+			if res.Outcome != domain.WakeOutcomeTell || res.DowngradedBy != domain.WakeDowngradeNone {
 				t.Fatalf("tell %d in the same hour = %+v", i+1, res)
 			}
 		}
@@ -387,8 +489,8 @@ func TestTellGuardrails(t *testing.T) {
 	t.Run("quiet window", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.userWrites()
-		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B needs you."})
-		if !res.Held || res.DowngradedBy != string(domain.WakeDowngradeQuietWindow) || len(r.notes) != 0 {
+		res := r.endWith("B needs you.")
+		if !res.Held || res.DowngradedBy != domain.WakeDowngradeQuietWindow || len(r.notes) != 0 {
 			t.Fatalf("tell while the user writes = %+v", res)
 		}
 		r.now = r.now.Add(30 * time.Second)
@@ -405,20 +507,16 @@ func TestTellGuardrails(t *testing.T) {
 	t.Run("paused", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.setPaused(true)
-		res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "done"})
-		if res.Outcome != domain.WakeOutcomeDigest || res.DowngradedBy != string(domain.WakeDowngradePaused) || len(r.notes) != 0 {
+		res := r.endWith("done")
+		if res.Outcome != domain.WakeOutcomeDigest || res.DowngradedBy != domain.WakeDowngradePaused || len(r.notes) != 0 {
 			t.Fatalf("tell while paused = %+v", res)
 		}
 	})
-	t.Run("a long tell is refused so the orchestrator shortens it", func(t *testing.T) {
+	t.Run("a long reply is folded under its first two sentences", func(t *testing.T) {
 		r := newOutcomeRig(t)
-		_, err := r.o.Done(r.ctx, r.orchestratorID(), domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x",
-			Message: "B is blocked. I recommend Postgres. Details: the schema needs JSON columns and we already run it."})
-		if err == nil || !strings.Contains(err.Error(), "one short line") || len(r.notes) != 0 {
-			t.Fatalf("long tell = %v, notes %+v", err, r.notes)
-		}
-		if res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "x", Message: "B is blocked. I recommend Postgres; OK?"}); res.NotificationID == "" {
-			t.Fatalf("short tell = %+v", res)
+		r.endWith("B is blocked. I recommend Postgres. Details: the schema needs JSON columns and we already run it.")
+		if len(r.notes) != 1 || r.notes[0].Title != "B is blocked. I recommend Postgres." || !strings.Contains(r.notes[0].Body, "JSON columns") {
+			t.Fatalf("notes = %+v", r.notes)
 		}
 	})
 }
@@ -426,7 +524,7 @@ func TestTellGuardrails(t *testing.T) {
 func TestDigestDeliveryTriggers(t *testing.T) {
 	queue := func(r *outcomeRig, n int) {
 		for i := range n {
-			r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: fmt.Sprintf("item %d", i)})
+			r.queueDigest(fmt.Sprintf("item %d", i))
 		}
 	}
 	t.Run("user returns", func(t *testing.T) {
@@ -651,7 +749,7 @@ func TestUserTurnCarriesReportsWithoutTheStatusSnapshot(t *testing.T) {
 	}
 }
 
-func TestUnpauseWakeWithoutOutcomeTellsAboutAStuckWorker(t *testing.T) {
+func TestUnpauseWakeTellsWhatTheOrchestratorReplied(t *testing.T) {
 	r := newOutcomeRig(t)
 	worker := r.session(domain.KindWorker)
 	r.setPaused(true)
@@ -662,9 +760,10 @@ func TestUnpauseWakeWithoutOutcomeTellsAboutAStuckWorker(t *testing.T) {
 	if len(r.delivery.sent) != 1 || !strings.Contains(r.delivery.sent[0].message, "unpaused") {
 		t.Fatalf("submissions = %+v, want the unpause wake", r.delivery.sent)
 	}
+	r.replies["turn-1"] = "The deploy worker is stuck; retry it?"
 	r.endTurn()
-	if len(r.notes) != 1 || !strings.Contains(r.notes[0].Title, "is stuck") {
-		t.Fatalf("notifications = %+v, want a fallback tell about the stuck worker", r.notes)
+	if len(r.notes) != 1 || r.notes[0].Title != "The deploy worker is stuck; retry it?" {
+		t.Fatalf("notifications = %+v, want the orchestrator's reply", r.notes)
 	}
 }
 
@@ -705,7 +804,7 @@ func TestUserMessageCountsOnlyOnceAccepted(t *testing.T) {
 func TestHeldTellSurvivesAFailedSendAndHasADigestStandIn(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.userWrites()
-	res := r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Release is ready.", Reason: "user should know"})
+	res := r.endWith("Release is ready.")
 	if !res.Held || len(r.notes) != 0 {
 		t.Fatalf("result = %+v notes = %+v, want the tell held", res, r.notes)
 	}
@@ -728,24 +827,52 @@ func TestHeldTellSurvivesAFailedSendAndHasADigestStandIn(t *testing.T) {
 	}
 }
 
-func TestFailedWakeDoneLeavesTheWakeOpenForItsFallback(t *testing.T) {
+func TestFailedTellLeavesTheWakeOpenToRetry(t *testing.T) {
 	r := newOutcomeRig(t)
 	worker := r.session(domain.KindWorker)
-	r.report(worker, domain.ReportNeedsInput, "Which region?")
+	r.report(worker, domain.ReportBlocked, "Which region?")
 	r.afterGather()
+	r.replies["turn-1"] = "Worker needs a region."
 	r.notifyErr = errors.New("notifications down")
-	if _, err := r.o.Done(r.ctx, r.orchestratorID(), domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Worker needs a region.", Reason: "blocked"}); err == nil {
-		t.Fatal("ao wake done succeeded with notifications down")
+	*r.turnOver = true
+	r.setActivity(r.orchestratorID(), domain.ActivityIdle)
+	_ = r.h.Tick(r.ctx)
+	if len(r.notes) != 0 || len(r.o.open) != 1 {
+		t.Fatalf("notes = %+v open = %+v, want the wake kept after the failed send", r.notes, r.o.open)
 	}
-	r.endTurn()
-	if len(r.notes) != 1 || !strings.Contains(r.notes[0].Title, "needs your input") {
-		t.Fatalf("notes = %+v, want the needs-input fallback after the failed outcome", r.notes)
+	r.tick(r.h)
+	if len(r.notes) != 1 || r.notes[0].Title != "Worker needs a region." || len(r.o.open) != 0 {
+		t.Fatalf("notes = %+v open = %+v, want the reply sent on retry", r.notes, r.o.open)
+	}
+}
+
+func TestFailedChatWriteRetriesOnlyTheCardOnTheWakesTurn(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportBlocked, "Which region?")
+	r.afterGather()
+	r.replies["turn-1"] = "Worker needs a region."
+	r.recordErr = errors.New("no conversation yet")
+	*r.turnOver = true
+	r.setActivity(r.orchestratorID(), domain.ActivityIdle)
+	_ = r.h.Tick(r.ctx)
+	if len(r.notes) != 1 || len(r.shown) != 0 || len(r.o.open) != 1 {
+		t.Fatalf("notes = %+v chat = %+v open = %+v, want notified and the wake kept for its card", r.notes, r.shown, r.o.open)
+	}
+	// A pause after the notification went out does not turn the missing card into a digest line.
+	r.setPaused(true)
+	r.tick(r.h)
+	if len(r.notes) != 1 {
+		t.Fatalf("notes = %+v, want no second notification on retry", r.notes)
+	}
+	if len(r.shown) != 1 || r.shown[0].NotificationID != "ntf_1" || r.shown[0].TurnID != "turn-1" || len(r.o.open) != 0 {
+		t.Fatalf("chat = %+v open = %+v, want the card written once on the wake's turn", r.shown, r.o.open)
 	}
 }
 
 func TestDigestStaysPendingWhenTheChatWriteFails(t *testing.T) {
 	r := newOutcomeRig(t)
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "docs merged"})
+	r.queueDigest("docs merged")
 	r.recordErr = errors.New("no conversation yet")
 	if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err == nil {
 		t.Fatal("digest delivery reported success after the chat write failed")
@@ -765,7 +892,7 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 	t.Run("paused meanwhile", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.userWrites()
-		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Release is ready.", Reason: "x"})
+		r.endWith("Release is ready.")
 		r.setPaused(true)
 		r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
 		r.tick(r.h)
@@ -779,8 +906,8 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 	t.Run("every held tell is released", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.userWrites()
-		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "First is ready.", Reason: "x"})
-		r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Message: "Second is ready.", Reason: "x"})
+		r.endWith("First is ready.")
+		r.endWith("Second is ready.")
 		r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
 		r.tick(r.h)
 		if len(r.notes) != 2 || r.notes[0].Title != "First is ready." || r.notes[1].Title != "Second is ready." {
@@ -790,6 +917,53 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 			t.Fatalf("digest = %v, want nothing left to the digest", texts)
 		}
 	})
+}
+
+// A released held tell that notified but failed its chat card retries only the card, even if the user is back
+// and the project paused before the retry.
+func TestNotifiedHeldTellRetriesItsCardPastTheReleaseGuards(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.userWrites()
+	r.endWith("Release is ready.")
+	r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
+	r.recordErr = errors.New("no conversation yet")
+	_ = r.h.Tick(r.ctx)
+	if len(r.notes) != 1 || len(r.shown) != 0 || r.held() != 1 {
+		t.Fatalf("notes = %+v chat = %+v held = %d, want notified and the card kept to retry", r.notes, r.shown, r.held())
+	}
+	r.setPaused(true)
+	r.userWrites()
+	r.tick(r.h)
+	if len(r.notes) != 1 {
+		t.Fatalf("notes = %+v, want no second notification", r.notes)
+	}
+	if len(r.shown) != 1 || r.shown[0].NotificationID != "ntf_1" || r.held() != 0 {
+		t.Fatalf("chat = %+v held = %d, want the card written once", r.shown, r.held())
+	}
+	if texts := r.pendingDigestTexts(); len(texts) != 0 {
+		t.Fatalf("digest = %v, want no digest line for a tell already sent", texts)
+	}
+}
+
+// A held tell that notified but could not retire its stand-in keeps the stand-in out of the digest: the user
+// was already told.
+func TestDigestSkipsTheStandInOfANotifiedHeldTell(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.userWrites()
+	r.endWith("Release is ready.")
+	if r.held() != 1 || len(r.pendingDigestTexts()) != 1 {
+		t.Fatalf("held = %d digest = %v, want a held tell with its stand-in", r.held(), r.pendingDigestTexts())
+	}
+	r.o.mu.Lock()
+	r.o.held[0].wake.NotificationID = "ntf_1"
+	r.o.mu.Unlock()
+	r.queueDigest("docs merged")
+	if err := r.o.DeliverDigest(r.ctx, "proj", "user message"); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.digests(); len(d) != 1 || len(d[0].Items) != 1 || d[0].Items[0] != "docs merged" {
+		t.Fatalf("digests = %+v, want only the other line", d)
+	}
 }
 
 func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
@@ -805,7 +979,7 @@ func TestTellShowsTheRoutinesFullResultUnderIt(t *testing.T) {
 	if len(r.delivery.sent) != 1 {
 		t.Fatalf("wakes = %+v, want the routine's result", r.delivery.sent)
 	}
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in: one PR is failing CI."})
+	r.endWakeTurn("Brief is in: one PR is failing CI.")
 	if len(r.shown) != 1 {
 		t.Fatalf("shown = %+v, want the tell", r.shown)
 	}
@@ -831,7 +1005,7 @@ func TestTellLinksTheFileARoutineHandedOver(t *testing.T) {
 	}
 	r.reportAs(worker, domain.ReportDone, "Brief written.", domain.ReportOutput{Kind: domain.ReportOutputArtifact, Reference: brief})
 	r.runDue()
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeTell, Reason: "asked for every run", Message: "Brief is in."})
+	r.endWakeTurn("Brief is in.")
 	want := "- File: [brief.md](ao://sessions/proj/" + string(r.orchestratorID()) + "/artifacts/brief.md)"
 	if len(r.shown) != 1 || !strings.Contains(r.shown[0].Detail, want) {
 		t.Fatalf("tell = %+v, want the file linked as %q", r.shown, want)
