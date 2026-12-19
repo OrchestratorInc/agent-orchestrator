@@ -53,13 +53,18 @@ export interface CloudUsage {
 	requestsWithoutUsage: number;
 }
 
-/** The control plane's hourly rows as the daemon's Cloud report reads them. */
+/**
+ * The control plane's hourly rows as the daemon's Cloud report reads them:
+ * an hour counts under the agent whose account made the requests, and its
+ * session under the session's agent now, which an agent switch changes.
+ */
 export function cloudReportHours(hours: readonly CloudCpTokenUsageHour[]) {
 	return hours.map((hour) => ({
 		hour: hour.hour,
 		sessionId: hour.sessionId,
 		sessionTitle: hour.sessionTitle,
 		harness: hour.harness || hour.agent,
+		agent: hour.agent,
 		projectId: hour.projectId,
 		upstream: hour.upstream,
 		model: hour.model,

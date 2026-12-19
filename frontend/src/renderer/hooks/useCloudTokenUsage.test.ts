@@ -35,10 +35,20 @@ describe("cloudReportHours", () => {
 
 	it("hands the daemon each hour's session, model and counts, the account's agent when the session is gone", () => {
 		expect(cloudReportHours([hour])).toEqual([{
-			hour: "2026-12-03T10:00:00Z", sessionId: "s-1", sessionTitle: "Fix the build", harness: "claude-code", projectId: "p-1",
-			upstream: "anthropic", model: "claude-opus-5-5", requests: 3, inputTokens: 10, cacheCreationInputTokens: 1000,
+			hour: "2026-12-03T10:00:00Z", sessionId: "s-1", sessionTitle: "Fix the build", harness: "claude-code", agent: "claude-code",
+			projectId: "p-1", upstream: "anthropic", model: "claude-opus-5-5", requests: 3, inputTokens: 10, cacheCreationInputTokens: 1000,
 			cacheReadInputTokens: 2000, outputTokens: 100,
 		}]);
-		expect(cloudReportHours([{ ...hour, harness: "codex" }])[0]?.harness).toBe("codex");
+	});
+
+	it("keeps each hour's agent apart from the session's agent now after a switch", () => {
+		const switched = cloudReportHours([
+			{ ...hour, harness: "codex" },
+			{ ...hour, hour: "2026-12-03T11:00:00Z", harness: "codex", agent: "codex", upstream: "chatgpt", model: "gpt-5.5" },
+		]);
+		expect(switched.map(({ sessionId, harness, agent, model }) => ({ sessionId, harness, agent, model }))).toEqual([
+			{ sessionId: "s-1", harness: "codex", agent: "claude-code", model: "claude-opus-5-5" },
+			{ sessionId: "s-1", harness: "codex", agent: "codex", model: "gpt-5.5" },
+		]);
 	});
 });

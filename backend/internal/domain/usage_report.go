@@ -17,6 +17,10 @@ type UsageReportEvent struct {
 	SessionID          SessionID
 	ProjectID          ProjectID
 	SessionTitle       string
+	// SessionHarness is the agent the session is listed under when it is not
+	// Harness: a Cloud session that switched agents keeps its earlier hours
+	// under the agent that used them. Empty means Harness.
+	SessionHarness AgentHarness
 	// Requests is how many model responses the event adds up, for an event
 	// that sums several (an hour of Cloud usage); 0 means one.
 	Requests int64
@@ -70,12 +74,15 @@ type UsageReportSession struct {
 
 // CloudUsageHour is one hour of one Cloud session's usage of one model, as
 // the control plane counts it: InputTokens is uncached input, so it, the
-// cache counts and OutputTokens do not overlap.
+// cache counts and OutputTokens do not overlap. Harness is the session's
+// agent now; Agent is the agent of the account that made the requests, the
+// one the hour counts under.
 type CloudUsageHour struct {
 	Hour                     time.Time
 	SessionID                SessionID
 	SessionTitle             string
 	Harness                  AgentHarness
+	Agent                    AgentHarness
 	ProjectID                ProjectID
 	Upstream                 string
 	Model                    string

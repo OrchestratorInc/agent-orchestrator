@@ -112,3 +112,52 @@ func TestCloudReportPricesAgyGoogleHoursFromTheGeminiCatalog(t *testing.T) {
 		t.Fatalf("agy claude row = %+v", row)
 	}
 }
+
+func TestCloudReportKeepsUsageUnderTheAgentThatUsedItAfterASwitch(t *testing.T) {
+	now := time.Date(2026, 12, 3, 15, 40, 0, 0, time.UTC)
+	reader := NewReportReader(nil, snapshotStub{testCatalog(t)})
+	reader.now = func() time.Time { return now }
+	at := func(hour int) time.Time { return time.Date(2026, 12, 3, hour, 0, 0, 0, time.UTC) }
+
+	// The session switched from Claude Code to Codex: every hour carries its
+	// harness now, and the agent whose account made the requests.
+	report, err := reader.CloudReport(1, 0, "UTC", []domain.CloudUsageHour{
+		{Hour: at(13), SessionID: "s-1", Harness: "codex", Agent: "claude-code",
+			Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 2, InputTokens: 10, OutputTokens: 100},
+		{Hour: at(15), SessionID: "s-1", Harness: "codex", Agent: "codex",
+			Upstream: "chatgpt", Model: "gpt-5.5", Requests: 1, InputTokens: 20},
+		// A session the caller can no longer see has no harness: its account's agent names it.
+		{Hour: at(14), SessionID: "s-2", Agent: "claude-code",
+			Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 1, InputTokens: 5},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]domain.AgentHarness{}
+	for _, row := range report.Rows {
+		rows[row.Period+" "+row.ModelID] = row.Harness
+	}
+	want := map[string]domain.AgentHarness{
+		"2026-12-03T13:00 claude-opus-5-5": domain.HarnessClaudeCode,
+		"2026-12-03T14:00 claude-opus-5-5": domain.HarnessClaudeCode,
+		"2026-12-03T15:00 gpt-5.5":         domain.HarnessCodex,
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("rows = %+v", report.Rows)
+	}
+	for key, harness := range want {
+		if rows[key] != harness {
+			t.Fatalf("row %s under %q, want %q (rows %+v)", key, rows[key], harness, report.Rows)
+		}
+	}
+	sessions := map[domain.SessionID]domain.UsageReportSession{}
+	for _, session := range report.Sessions {
+		sessions[session.SessionID] = session
+	}
+	if s := sessions["s-1"]; len(sessions) != 2 || s.Harness != domain.HarnessCodex || s.Events != 3 {
+		t.Fatalf("sessions = %+v", report.Sessions)
+	}
+	if s := sessions["s-2"]; s.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("unseen session = %+v", s)
+	}
+}

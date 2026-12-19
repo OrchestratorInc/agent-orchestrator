@@ -59,6 +59,11 @@ func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.U
 		Harness: hour.Harness, SessionID: hour.SessionID, ProjectID: hour.ProjectID, SessionTitle: hour.SessionTitle,
 		Requests: max(hour.Requests, 1),
 	}
+	// The hour counts under the agent that used it; after an agent switch the
+	// session's harness is already the replacement.
+	if hour.Agent != "" && hour.Agent != hour.Harness {
+		event.Harness, event.SessionHarness = hour.Agent, hour.Harness
+	}
 	if snapshot == nil {
 		return event
 	}
