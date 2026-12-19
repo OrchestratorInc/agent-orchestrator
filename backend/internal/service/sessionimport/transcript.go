@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -151,10 +152,20 @@ func blockText(blocks []textBlock) string {
 	return strings.Join(parts, "\n")
 }
 
+func trimMessage(text string) string {
+	for line := range strings.Lines(text) {
+		if strings.TrimSpace(line) != "" {
+			return strings.TrimRightFunc(text, unicode.IsSpace)
+		}
+		text = text[len(line):]
+	}
+	return ""
+}
+
 // codexPrompt removes Codex Desktop's ambient wrapper and drops injected context.
 func codexPrompt(text string) string {
 	if i := strings.LastIndex(text, "## My request:"); i >= 0 {
-		return strings.TrimSpace(text[i+len("## My request:"):])
+		return trimMessage(text[i+len("## My request:"):])
 	}
 	trimmed := strings.TrimSpace(text)
 	for _, prefix := range codexContextPrefixes {

@@ -57,14 +57,14 @@ func TestCodexDesktopRolloutShowsOnlyTypedPrompts(t *testing.T) {
 {"timestamp":"2026-10-07T22:39:40Z","type":"response_item","payload":{"type":"function_call","name":"exec","arguments":"{}"}}
 {"timestamp":"2026-10-07T22:39:51Z","type":"response_item","payload":{"type":"message","role":"assistant","id":"msg_1","content":[{"type":"output_text","text":"Implemented and tested; not merged."}]}}
 {"timestamp":"2026-10-07T22:39:51Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"msg_1","content":[{"type":"Text","text":"Implemented and tested; not merged."}]}}}
-{"timestamp":"2026-10-08T13:36:25Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u2","content":[{"type":"text","text":"\n# Files mentioned by the user:\n\n## shot.png: /tmp/shot.png\nImage attachment: true\n\n## My request:\nFix the conflicts.\n"}]}}}
+{"timestamp":"2026-10-08T13:36:25Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u2","content":[{"type":"text","text":"\n# Files mentioned by the user:\n\n## shot.png: /tmp/shot.png\nImage attachment: true\n\n## My request:\n    const value = 1;\n    return value;\n"}]}}}
 {"timestamp":"2026-10-08T13:59:15Z","type":"response_item","payload":{"type":"message","role":"assistant","id":"msg_2","content":[{"type":"output_text","text":"Fixed and pushed."}]}}
 `)
 	got, err := readTranscript(context.Background(), domain.HarnessCodex, root, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantTexts(t, got.messages, "user: overall status of session import?", "assistant: Implemented and tested; not merged.", "user: Fix the conflicts.", "assistant: Fixed and pushed.")
+	wantTexts(t, got.messages, "user: overall status of session import?", "assistant: Implemented and tested; not merged.", "user:     const value = 1;\n    return value;", "assistant: Fixed and pushed.")
 	if got.title != "overall status of session import?" || got.cwd != "/work/repo" || got.nativeID != codexThread {
 		t.Fatalf("title=%q cwd=%q id=%q", got.title, got.cwd, got.nativeID)
 	}

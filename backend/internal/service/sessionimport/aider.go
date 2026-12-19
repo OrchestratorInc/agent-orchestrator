@@ -94,7 +94,7 @@ func readAiderTranscript(ctx context.Context, root string, paths ...string) (tra
 	t.nativeID, t.last = aider.NativeHistoryID(t.root), info.ModTime()
 	var user, assistant strings.Builder
 	appendMessage := func(role domain.MessageRole, text *strings.Builder) {
-		value := strings.TrimSpace(text.String())
+		value := trimMessage(text.String())
 		text.Reset()
 		if value == "" {
 			return
