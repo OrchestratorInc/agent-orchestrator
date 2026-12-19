@@ -18,6 +18,47 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func TestResolveQwenBinaryWindowsStandalone(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows standalone launcher")
+	}
+	home := t.TempDir()
+	localAppData := filepath.Join(home, "Redirected Local AppData")
+	pathDir := t.TempDir()
+	standaloneShim := filepath.Join(localAppData, "qwen-code", "bin", "qwen.cmd")
+	profileShim := filepath.Join(home, "AppData", "Local", "qwen-code", "bin", "qwen.cmd")
+	pathShim := filepath.Join(pathDir, "qwen.cmd")
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", "")
+	t.Setenv("PATHEXT", ".CMD")
+	t.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
+
+	for _, shim := range []string{standaloneShim, profileShim, pathShim} {
+		if err := os.MkdirAll(filepath.Dir(shim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(shim, []byte("@exit /b 0\r\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tt := range []struct {
+		name, localAppData, path, want string
+	}{
+		{"Local AppData", localAppData, "", standaloneShim},
+		{"profile default", "", "", profileShim},
+		{"PATH wins", localAppData, pathDir, pathShim},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("LOCALAPPDATA", tt.localAppData)
+			t.Setenv("PATH", tt.path)
+			if got, err := ResolveQwenBinary(context.Background()); err != nil || got != tt.want {
+				t.Fatalf("ResolveQwenBinary = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "qwen"}
 

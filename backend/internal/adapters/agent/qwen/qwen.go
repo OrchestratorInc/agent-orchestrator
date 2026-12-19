@@ -304,6 +304,8 @@ var qwenBinarySpec = binaryutil.BinarySpec{
 	WinPaths: []binaryutil.WinPath{
 		{Base: binaryutil.WinAppData, Parts: []string{"npm", "qwen.cmd"}},
 		{Base: binaryutil.WinAppData, Parts: []string{"npm", "qwen.exe"}},
+		{Base: binaryutil.WinLocalAppData, Parts: []string{"qwen-code", "bin", "qwen.cmd"}},
+		{Base: binaryutil.WinHome, Parts: []string{"AppData", "Local", "qwen-code", "bin", "qwen.cmd"}},
 	},
 }
 
