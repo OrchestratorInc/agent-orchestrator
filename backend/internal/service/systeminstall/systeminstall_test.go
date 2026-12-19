@@ -1801,6 +1801,55 @@ func TestAutohandWindowsInstallerVerifiesCLIAfterComputerControlFailure(t *testi
 	}
 }
 
+func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
+	relink := "Error: Failed changing dylib ID of libopentui.dylib\nThe formula built, but you may encounter issues using it or linking other\nformulae against it.\n==> Upgraded 1 requested outdated package\nqwen-code 0.26.4 -> 0.30.6\n"
+	for _, test := range []struct {
+		name       string
+		version    string
+		output     string
+		cleanup    bool
+		latest     string
+		operation  AgentOperation
+		wantStatus Status
+	}{
+		{name: "install", version: "0.30.6", output: relink, operation: AgentOperationInstall, wantStatus: StatusFailed},
+		{name: "CLI updated", version: "0.30.6", output: relink, latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "CLI updated without known latest", version: "0.30.6", output: relink, wantStatus: StatusSucceeded},
+		{name: "CLI unchanged without known latest", version: "0.26.4", output: relink, wantStatus: StatusFailed},
+		{name: "CLI unchanged", version: "0.26.4", output: relink, latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "other failure", version: "0.30.6", output: "Error: qwen-code: no bottle available\n", latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "cleanup failed", version: "0.30.6", output: relink, cleanup: true, latest: "0.30.6", wantStatus: StatusFailed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newTestService("darwin", "bash")
+			s.commands = commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
+				if argv[1] == "link" {
+					return errors.New("exit status 1")
+				}
+				_, _ = io.WriteString(stdout, test.output)
+				return errors.New("exit status 1")
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/opt/homebrew/bin/qwen", Output: test.version}, nil
+			})
+			job := &Job{Target: TargetQwen, Method: "homebrew", Status: StatusInstalling}
+			plan := Plan{Target: TargetQwen, Method: "homebrew", Package: "qwen-code", Command: []string{"brew", "upgrade", "qwen-code"}}
+			if test.cleanup {
+				plan.Cleanup = [][]string{{"brew", "link", "qwen-code"}}
+			}
+			baseline := &installedBaseline{version: "0.26.4", latest: test.latest, scheme: versionSchemeFor(TargetQwen)}
+			operation := AgentOperationUpdate
+			if test.operation != "" {
+				operation, baseline = test.operation, nil
+			}
+			s.runAgentOperation(context.Background(), plan, operation, job, baseline)
+			if job.Status != test.wantStatus {
+				t.Fatalf("status = %s, error = %q, output = %q; want %s", job.Status, job.Error, job.Output, test.wantStatus)
+			}
+		})
+	}
+}
+
 func TestKimiUpdateReinstallsAdvisoryReleaseIntoConfirmedDirectory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
