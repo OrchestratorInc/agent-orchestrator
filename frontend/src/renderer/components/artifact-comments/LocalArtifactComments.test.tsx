@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { registerPdfDocumentText } from "../../lib/pdf-document-text";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
+import { TableFileView } from "../TableFileView";
 import { TooltipProvider } from "../ui/tooltip";
 import { LocalArtifactCommentMarks, revealRange, useDismissShown } from "./LocalArtifactComments";
 
@@ -42,6 +43,17 @@ function TextView({ code = false, pdfText, shown }: { code?: boolean; pdfText?: 
 	);
 }
 
+function SortedTable() {
+	const ref = useRef<HTMLDivElement>(null);
+	const queue = useArtifactCommentQueue({ name: "report.pdf", path: "report.pdf", sessionId: "sess-pdf" });
+	return (
+		<TooltipProvider>
+			<div ref={ref}><TableFileView content={"name,count\nb,2\na,1\n"} path="report.csv" /></div>
+			<LocalArtifactCommentMarks containerRef={ref} queue={queue} />
+		</TooltipProvider>
+	);
+}
+
 const outdatedIds = () => useArtifactCommentsStore.getState().outdated[KEY] ?? [];
 
 describe("LocalArtifactCommentMarks", () => {
@@ -68,6 +80,24 @@ describe("LocalArtifactCommentMarks", () => {
 		render(<TextView code shown="" />);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
 		expect(outdatedIds()).toEqual([]);
+	});
+
+	it("does not mark a thread outdated because its table is sorted", async () => {
+		useArtifactCommentsStore.getState().addThread(KEY, { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" }, { place: { kind: "selection", quote: "b2 a1" }, body: "Check both" });
+		render(<SortedTable />);
+		await userEvent.click(screen.getByRole("button", { name: "name" }));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+		expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["a", "1", "b", "2"]);
+		expect(outdatedIds()).toEqual([]);
+	});
+
+	it("opens the delete dialog over the thread's card", async () => {
+		const id = useArtifactCommentsStore.getState().addThread(KEY, { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" }, { place: { kind: "selection", quote: "Ship on Friday." }, body: "Which Friday?" });
+		render(<PdfLikeView />);
+		act(() => useArtifactCommentsStore.getState().setShown({ key: KEY, id }));
+		const card = await screen.findByTestId("local-thread-card");
+		// The same layer as dialogs, which come later in the page.
+		expect((card.closest(".fixed") as HTMLElement).style.zIndex).toBe("var(--z-overlay)");
 	});
 
 	it("tells a PDF thread on a page not drawn from one on text the PDF no longer has", async () => {

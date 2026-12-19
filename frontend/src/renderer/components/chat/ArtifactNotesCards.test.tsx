@@ -96,6 +96,18 @@ describe("ArtifactNotesCards", () => {
 		expect(useArtifactCommentsStore.getState().shown).toEqual({ key: PLAN, id: "tp1" });
 	});
 
+	it("asks the file's thread list for a note whose thread is resolved, leaving no card open", () => {
+		useUiStore.setState({ requestWorkspaceFileOpen: vi.fn() });
+		useArtifactCommentsStore.setState({ pending: {}, sending: [], shown: null, listed: null });
+		const store = useArtifactCommentsStore.getState();
+		const id = store.addThread(PLAN, { sessionId: "sess-1", path: "docs/plan.md", name: "plan.md" }, { place: { kind: "file" }, body: "Tighten it" });
+		store.addThreadToChat(PLAN, id);
+		store.setThreadResolved(PLAN, id, true);
+		const [entry] = sessionArtifactNotes(useArtifactCommentsStore.getState(), "sess-1");
+		openArtifactNote(entry!, entry!.notes[0]!.id);
+		expect(useArtifactCommentsStore.getState()).toMatchObject({ shown: null, listed: { key: entry!.key, id } });
+	});
+
 	it("opens a remote session's note on that host", () => {
 		seed();
 		const requestWorkspaceFileOpen = vi.fn();

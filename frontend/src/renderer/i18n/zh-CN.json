@@ -4731,6 +4731,8 @@
 	"artifacts.share.keepThreadsHint_other": "将 {{count}} 个未解决的讨论放到发布的页面",
 	"artifacts.share.keepThreadsFailed_one": "有 {{count}} 个讨论无法放到发布的页面，仍保留在这台电脑上。",
 	"artifacts.share.keepThreadsFailed_other": "有 {{count}} 个讨论无法放到发布的页面，仍保留在这台电脑上。",
+	"artifacts.share.keepThreadsPartly_one": "有 {{count}} 个讨论只有一部分在发布的页面上，完整的讨论仍保留在这台电脑上。",
+	"artifacts.share.keepThreadsPartly_other": "有 {{count}} 个讨论只有一部分在发布的页面上，完整的讨论仍保留在这台电脑上。",
 	"artifacts.share.moveThreads": "移到页面",
 	"artifacts.share.moveThreadsHint_one": "{{count}} 个未解决的讨论仍只在这台电脑上",
 	"artifacts.share.moveThreadsHint_other": "{{count}} 个未解决的讨论仍只在这台电脑上",

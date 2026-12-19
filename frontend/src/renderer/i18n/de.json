@@ -4749,6 +4749,8 @@
 	"artifacts.share.keepThreadsHint_other": "Übernimmt die {{count}} offenen Threads auf die veröffentlichte Seite",
 	"artifacts.share.keepThreadsFailed_one": "{{count}} Thread konnte nicht auf die veröffentlichte Seite. Er bleibt auf diesem Computer.",
 	"artifacts.share.keepThreadsFailed_other": "{{count}} Threads konnten nicht auf die veröffentlichte Seite. Sie bleiben auf diesem Computer.",
+	"artifacts.share.keepThreadsPartly_one": "{{count}} Thread ist nur teilweise auf der veröffentlichten Seite. Der ganze Thread ist noch auf diesem Computer.",
+	"artifacts.share.keepThreadsPartly_other": "{{count}} Threads sind nur teilweise auf der veröffentlichten Seite. Die ganzen Threads sind noch auf diesem Computer.",
 	"artifacts.share.moveThreads": "Auf die Seite verschieben",
 	"artifacts.share.moveThreadsHint_one": "{{count}} offener Thread ist noch nur auf diesem Computer",
 	"artifacts.share.moveThreadsHint_other": "{{count}} offene Threads sind noch nur auf diesem Computer",

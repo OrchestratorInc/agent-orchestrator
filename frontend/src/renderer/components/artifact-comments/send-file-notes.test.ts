@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { sendFileNotes } from "./send-file-notes";
 
@@ -31,13 +32,47 @@ describe("sendFileNotes", () => {
 		expect(useArtifactCommentsStore.getState().pending[key]!.comments).toEqual([]);
 	});
 
-	it("sends the file's other notes when one is too long for any message, which stays in the chat box", async () => {
+	const sentFeedback = () => daemonSend.mock.calls.flatMap(([text]) => parseArtifactCommentBatch(text)!.comments.map((comment) => comment.feedback));
+	const bytes = (text: string) => new TextEncoder().encode(text).length;
+
+	it("sends a note too long for one message as several, each within the limit, after the others", async () => {
 		daemonSend.mockResolvedValue(undefined);
-		const ids = queued(["長".repeat(1500), "Tighten it"]);
-		expect(await sendFileNotes(key, owner, undefined, "failed", ids)).toEqual({ sent: 1, left: 1, held: 0 });
-		expect(daemonSend).toHaveBeenCalledOnce();
-		expect(daemonSend.mock.calls[0]![0]).toContain("Tighten it");
-		expect(useArtifactCommentsStore.getState().pending[key]!.comments.map((note) => note.feedback)).toEqual(["長".repeat(1500)]);
+		const long = "長い😀".repeat(1000);
+		const ids = queued([long, "Tighten it"]);
+		const onSent = vi.fn();
+		expect(await sendFileNotes(key, owner, undefined, "failed", ids, onSent)).toEqual({ sent: 2, left: 0, held: 0 });
+		expect(daemonSend.mock.calls.every(([text]) => bytes(text) <= 4096)).toBe(true);
+		const [first, ...parts] = sentFeedback();
+		expect(first).toBe("Tighten it");
+		expect(parts.length).toBeGreaterThan(1);
+		expect(parts.slice(1).every((part) => part.startsWith("(continued) "))).toBe(true);
+		expect(parts.map((part) => part.replace("(continued) ", "")).join("")).toBe(long);
+		expect(onSent.mock.calls.flatMap(([sent]) => sent)).toHaveLength(2);
+		expect(useArtifactCommentsStore.getState().pending[key]!.comments).toEqual([]);
+	});
+
+	it("goes on from the message that failed when a long note is sent again", async () => {
+		daemonSend.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+		const long = Array.from({ length: 900 }, (_, index) => `line ${index}`).join(" ");
+		const ids = queued([long]);
+		await expect(sendFileNotes(key, owner, undefined, "failed", ids)).rejects.toThrow("offline");
+		expect(useArtifactCommentsStore.getState().sending).toEqual([]);
+		expect(useArtifactCommentsStore.getState().pending[key]!.comments).toHaveLength(1);
+		const [delivered, failed] = daemonSend.mock.calls.map(([text]) => text);
+		expect(await sendFileNotes(key, owner, undefined, "failed", ids)).toEqual({ sent: 1, left: 0, held: 0 });
+		const retried = daemonSend.mock.calls.slice(2).map(([text]) => text);
+		expect(retried[0]).toBe(failed);
+		expect(retried).not.toContain(delivered);
+	});
+
+	it("keeps a note whose file and place alone fill a message", async () => {
+		const path = `${"長".repeat(500)}.md`;
+		const store = useArtifactCommentsStore.getState();
+		const wide = artifactCommentsKey("sess-s", path);
+		store.addThreadToChat(wide, store.addThread(wide, { sessionId: "sess-s", path, name: "長".repeat(200) }, { place: { kind: "selection", quote: "長".repeat(600) }, body: "Fix it. ".repeat(50) }));
+		const ids = new Set(useArtifactCommentsStore.getState().pending[wide]!.comments.map((note) => note.id));
+		expect(await sendFileNotes(wide, { sessionId: "sess-s" }, undefined, "failed", ids)).toEqual({ sent: 0, left: 1, held: 0 });
+		expect(daemonSend).not.toHaveBeenCalled();
 	});
 
 	it("keeps the notes of a message that failed in the chat box, and those sent before it sent", async () => {

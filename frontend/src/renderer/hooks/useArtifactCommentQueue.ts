@@ -6,7 +6,7 @@ import type { ActiveFileAnnotationTarget, FileAnnotationModel } from "../compone
 import { sendErrorMessage, type SessionMessageSender } from "../components/artifact-comments/ArtifactChatDock";
 import { sendFileNotes } from "../components/artifact-comments/send-file-notes";
 import { heldArtifactNoteIds } from "../components/chat/ArtifactNotesCards";
-import { artifactCommentsKey, useArtifactCommentsStore, useArtifactThreads, type PendingArtifactComment } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, threadNoteText, useArtifactCommentsStore, useArtifactThreads, type PendingArtifactComment } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
 
 /** An artifact beyond its path, as the views that list it know it. */
@@ -39,6 +39,9 @@ function artifactCommentPlace(target: FileAnnotationTarget): ArtifactCommentPlac
 	return { kind: "file" };
 }
 
+/** Threads a Send N that did not finish got to the agent, with the text it has: the next one skips them. */
+const deliveredThreads = new Map<string, string>();
+
 /** The comment threads on one unpublished artifact; `comments` is each open thread's place and first comment. */
 export function useArtifactCommentQueue({ artifact, canSend = true, hostId, name, onSent, path, sendMessage, sessionId }: {
 	/** Who the file is beyond its path: its identity, which a rename keeps, and its version. */
@@ -47,7 +50,7 @@ export function useArtifactCommentQueue({ artifact, canSend = true, hostId, name
 	canSend?: boolean;
 	hostId?: string;
 	name: string;
-	/** Runs once comments were sent, as the Artifacts page opens the session. */
+	/** Runs once every comment asked for was sent, as the Artifacts page opens the session. */
 	onSent?: () => void;
 	path: string;
 	/** A cloud session's send; unset, the daemon's. */
@@ -78,12 +81,19 @@ export function useArtifactCommentQueue({ artifact, canSend = true, hostId, name
 		// A thread a chat message carries now, or holds for its retry, is not added again: it would reach the agent twice.
 		const held = heldArtifactNoteIds(sessionId, hostId);
 		const going = new Set((store.pending[key]?.comments ?? []).filter((note) => note.threadId && (store.sending.includes(note.id) || held.has(note.id))).map((note) => note.threadId));
-		for (const thread of open) if (!going.has(thread.id)) store.addThreadToChat(key, thread.id, undefined, held);
+		const idle = open.filter((thread) => !going.has(thread.id));
+		const unsent = threadIds ? idle : idle.filter((thread) => deliveredThreads.get(thread.id) !== threadNoteText(thread));
+		// With every thread delivered, sending again means all of them.
+		for (const thread of unsent.length > 0 || going.size > 0 ? unsent : idle) store.addThreadToChat(key, thread.id, undefined, held);
 		// Only the open threads' notes: one put in the chat box before its thread was resolved stays there.
 		const openIds = new Set(open.map((thread) => thread.id));
-		const notes = new Set((useArtifactCommentsStore.getState().pending[key]?.comments ?? []).filter((note) => note.threadId && openIds.has(note.threadId)).map((note) => note.id));
-		const outcome = await sendFileNotes(key, owner, sendMessage, t("remote.sendFailed"), notes);
-		if (outcome.sent > 0) onSent?.();
+		const notes = new Map((useArtifactCommentsStore.getState().pending[key]?.comments ?? []).filter((note) => note.threadId && openIds.has(note.threadId)).map((note) => [note.id, note]));
+		const outcome = await sendFileNotes(key, owner, sendMessage, t("remote.sendFailed"), new Set(notes.keys()), threadIds ? undefined : (ids) => {
+			for (const id of ids) deliveredThreads.set(notes.get(id)!.threadId!, notes.get(id)!.feedback);
+		});
+		const finished = outcome.left === 0 && outcome.held === 0;
+		if (finished && !threadIds) for (const id of openIds) deliveredThreads.delete(id);
+		if (finished && outcome.sent > 0) onSent?.();
 		return outcome.left > 0 ? "tooLong" : outcome.held > 0 ? "waiting" : outcome.sent > 0 ? "sent" : "tooLong";
 	}, [hostId, key, onSent, owner, sendMessage, sessionId, t]);
 

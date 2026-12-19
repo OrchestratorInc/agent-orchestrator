@@ -4749,6 +4749,8 @@
 	"artifacts.share.keepThreadsHint_other": "未解決の {{count}} 件のスレッドを公開ページに移します",
 	"artifacts.share.keepThreadsFailed_one": "{{count}} 件のスレッドを公開ページに移せませんでした。このコンピューターに残ります。",
 	"artifacts.share.keepThreadsFailed_other": "{{count}} 件のスレッドを公開ページに移せませんでした。このコンピューターに残ります。",
+	"artifacts.share.keepThreadsPartly_one": "{{count}} 件のスレッドは一部だけが公開ページにあります。スレッド全体はこのコンピューターに残っています。",
+	"artifacts.share.keepThreadsPartly_other": "{{count}} 件のスレッドは一部だけが公開ページにあります。スレッド全体はこのコンピューターに残っています。",
 	"artifacts.share.moveThreads": "ページに移動",
 	"artifacts.share.moveThreadsHint_one": "{{count}} 件の未解決スレッドがまだこのコンピューターにだけあります",
 	"artifacts.share.moveThreadsHint_other": "{{count}} 件の未解決スレッドがまだこのコンピューターにだけあります",

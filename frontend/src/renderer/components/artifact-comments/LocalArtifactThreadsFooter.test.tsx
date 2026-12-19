@@ -16,6 +16,11 @@ function Footer({ canSend, onSent, send }: { canSend?: boolean; onSent?: () => v
 	return <TooltipProvider><LocalArtifactThreadsFooter queue={queue} /></TooltipProvider>;
 }
 
+function WideFooter({ path }: { path: string }) {
+	const queue = useArtifactCommentQueue({ name: "長".repeat(200), path, sessionId: "sess-1" });
+	return <TooltipProvider><LocalArtifactThreadsFooter queue={queue} /></TooltipProvider>;
+}
+
 describe("LocalArtifactThreadsFooter", () => {
 	afterEach(() => useArtifactCommentsStore.setState({ pending: {}, sending: [], outdated: {} }));
 
@@ -40,15 +45,27 @@ describe("LocalArtifactThreadsFooter", () => {
 		expect(onSent).toHaveBeenCalledOnce();
 	});
 
-	it("says a thread too long for one message to a session on this computer is too long, and keeps it", async () => {
+	it("opens the list at a resolved thread a chat note asks for", async () => {
 		const store = useArtifactCommentsStore.getState();
-		const id = store.addThread(key, owner, { place: { kind: "file" }, body: "a".repeat(2500) });
-		store.replyThread(key, id, "b".repeat(2500));
+		const id = store.addThread(key, owner, { place: { kind: "file" }, body: "Done already" });
+		store.setThreadResolved(key, id, true);
 		render(<Footer />);
+		expect(screen.queryByText("Done already")).not.toBeInTheDocument();
+		act(() => useArtifactCommentsStore.getState().setListed({ key, id }));
+		expect((await screen.findByText("Done already")).closest("[data-marked-thread]")).not.toBeNull();
+		expect(useArtifactCommentsStore.getState().listed).toBeNull();
+	});
+
+	it("says a thread whose place leaves no room in a message is too long, and keeps it", async () => {
+		const store = useArtifactCommentsStore.getState();
+		const path = "長".repeat(500);
+		const wide = artifactCommentsKey("sess-1", path);
+		store.addThread(wide, { sessionId: "sess-1", path, name: "長".repeat(200) }, { place: { kind: "selection", quote: "長".repeat(600) }, body: "Fix it. ".repeat(50) });
+		render(<WideFooter path={path} />);
 
 		await userEvent.click(screen.getByRole("button", { name: "Send 1 in chat" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("These notes are too long to send from here. Send them from the session's chat.");
-		expect(useArtifactCommentsStore.getState().pending[key]?.threads).toHaveLength(1);
+		expect(useArtifactCommentsStore.getState().pending[wide]?.threads).toHaveLength(1);
 	});
 
 	it("does not send again a thread a chat message is carrying now, and says it waits for that message", async () => {

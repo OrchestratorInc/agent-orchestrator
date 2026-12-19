@@ -4614,6 +4614,8 @@
 	"artifacts.share.keepThreadsHint_other": "{{count}} açık konuyu yayınlanan sayfaya taşır",
 	"artifacts.share.keepThreadsFailed_one": "{{count}} konu yayınlanan sayfaya taşınamadı. Bu bilgisayarda kalıyor.",
 	"artifacts.share.keepThreadsFailed_other": "{{count}} konu yayınlanan sayfaya taşınamadı. Bu bilgisayarda kalıyor.",
+	"artifacts.share.keepThreadsPartly_one": "{{count}} konunun yalnızca bir kısmı yayınlanan sayfada. Konunun tamamı hâlâ bu bilgisayarda.",
+	"artifacts.share.keepThreadsPartly_other": "{{count}} konunun yalnızca bir kısmı yayınlanan sayfada. Konunun tamamı hâlâ bu bilgisayarda.",
 	"artifacts.share.moveThreads": "Sayfaya taşı",
 	"artifacts.share.moveThreadsHint_one": "{{count}} açık konu hâlâ yalnızca bu bilgisayarda",
 	"artifacts.share.moveThreadsHint_other": "{{count}} açık konu hâlâ yalnızca bu bilgisayarda",

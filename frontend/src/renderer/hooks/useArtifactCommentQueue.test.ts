@@ -63,6 +63,50 @@ describe("useArtifactCommentQueue", () => {
 		expect(artifact()!.comments.map((note) => note.feedback)).toEqual(["Resolved one"]);
 	});
 
+	it("sends only what the agent lacks after a Send N that failed part way, then everything again", async () => {
+		const sendMessage = vi.fn<(message: string) => Promise<void>>().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+		const onSent = vi.fn();
+		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", onSent, path: "plan.md", sendMessage, sessionId: "sess-q" }));
+		// Together past a cloud message's 64 KB.
+		const bodies = ["a", "b", "c"].map((letter) => letter.repeat(30_000));
+		for (const body of bodies) act(() => result.current.addAt({ kind: "file" }, body));
+		await act(async () => { await expect(result.current.send()).rejects.toThrow("offline"); });
+		expect(onSent).not.toHaveBeenCalled();
+		expect(sendMessage.mock.calls[0]![0]).toContain("aaa");
+
+		await act(async () => { expect(await result.current.send()).toBe("sent"); });
+		const retried = sendMessage.mock.calls.slice(2).map(([text]) => text).join();
+		expect(retried).not.toContain("aaa");
+		expect(retried).toContain("ccc");
+		expect(onSent).toHaveBeenCalledOnce();
+
+		const before = sendMessage.mock.calls.length;
+		await act(async () => { expect(await result.current.send()).toBe("sent"); });
+		expect(sendMessage.mock.calls.slice(before).map(([text]) => text).join()).toContain("aaa");
+	});
+
+	it("sends a delivered thread again once it has changed", async () => {
+		const sendMessage = vi.fn<(message: string) => Promise<void>>().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", path: "plan.md", sendMessage, sessionId: "sess-q" }));
+		for (const letter of ["a", "b", "c"]) act(() => result.current.addAt({ kind: "file" }, letter.repeat(30_000)));
+		await act(async () => { await expect(result.current.send()).rejects.toThrow("offline"); });
+		act(() => useArtifactCommentsStore.getState().replyThread(key, artifact()!.threads![0]!.id, "One more thing"));
+		await act(async () => { await result.current.send(); });
+		expect(sendMessage.mock.calls.slice(2).map(([text]) => text).join()).toContain("One more thing");
+	});
+
+	it("does not say it sent everything while a thread waits for an earlier message", async () => {
+		const sendMessage = vi.fn().mockResolvedValue(undefined);
+		const onSent = vi.fn();
+		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", onSent, path: "plan.md", sendMessage, sessionId: "sess-q" }));
+		act(() => result.current.addAt({ kind: "file" }, "Carried", "chat"));
+		act(() => result.current.addAt({ kind: "file" }, "Free"));
+		act(() => useArtifactCommentsStore.getState().markSending([artifact()!.comments[0]!.id]));
+		await act(async () => { expect(await result.current.send()).toBe("waiting"); });
+		expect(sendMessage).toHaveBeenCalledOnce();
+		expect(onSent).not.toHaveBeenCalled();
+	});
+
 	it("puts a comment in the chat box with Add to chat, sending nothing", () => {
 		const sendMessage = vi.fn();
 		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", path: "plan.md", sendMessage, sessionId: "sess-q" }));

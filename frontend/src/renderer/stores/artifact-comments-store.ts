@@ -275,6 +275,9 @@ type ArtifactCommentsState = {
 	/** The comment whose popover is open, beside where it is. Not saved. */
 	shown: { key: string; id: string } | null;
 	setShown: (shown: { key: string; id: string } | null) => void;
+	/** A resolved thread for the file's thread list to open at. Not saved. */
+	listed: { key: string; id: string } | null;
+	setListed: (listed: { key: string; id: string } | null) => void;
 	/** A pin's click: opens its thread, or closes it when it is the one open. */
 	toggleShown: (key: string, id: string) => void;
 	/** Saves a comment on the artifact's list; returns its id. */
@@ -334,7 +337,12 @@ function changeThreads(state: ArtifactCommentsState, key: string, change: (threa
 	const before = artifact.threads ?? [];
 	const threads = change(before);
 	if (threads === before) return state;
-	return { pending: withComments(state.pending, key, artifact, freshNotes(artifact.comments, threads, state.sending), threads) };
+	return { pending: withComments(state.pending, key, artifact, freshNotes(artifact.comments, threads, state.sending), threads), shown: shownAmong(state, key, threads) };
+}
+
+/** What is shown, or nothing once its thread is resolved or gone: an Escape would close a card that is not there. */
+function shownAmong({ shown }: ArtifactCommentsState, key: string, threads: readonly LocalArtifactThread[]): ArtifactCommentsState["shown"] {
+	return shown?.key === key && !threads.some((thread) => thread.id === shown.id && !thread.resolvedAt) ? null : shown;
 }
 
 /** Thread notes not on their way, with their thread's current text; a note whose thread or comment is gone is dropped. */
@@ -379,6 +387,7 @@ function pruned(state: ArtifactCommentsState, gone: (entry: PendingArtifact) => 
 		sending: state.sending.filter((id) => !goneIds.has(id)),
 		pickingFor: state.pickingFor && goneKeys.has(state.pickingFor) ? null : state.pickingFor,
 		shown: state.shown && goneKeys.has(state.shown.key) ? null : state.shown,
+		listed: state.listed && goneKeys.has(state.listed.key) ? null : state.listed,
 	};
 }
 
@@ -396,6 +405,8 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => (
 	}),
 	shown: null,
 	setShown: (shown) => set({ shown }),
+	listed: null,
+	setListed: (listed) => set({ listed }),
 	toggleShown: (key, id) => set((state) => ({ shown: state.shown?.key === key && state.shown.id === id ? null : { key, id } })),
 	add: (key, owner, comment) => {
 		const id = crypto.randomUUID();
@@ -439,6 +450,7 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => (
 		// What pointed at a moved list points at its new place.
 		if (state.pickingFor && sources.includes(state.pickingFor)) moved.pickingFor = key;
 		if (state.shown && sources.includes(state.shown.key)) moved.shown = { key, id: state.shown.id };
+		if (state.listed && sources.includes(state.listed.key)) moved.listed = { key, id: state.listed.id };
 		return moved;
 	}),
 	follow: (sessionId, hostId, artifacts) => set((state) => {
@@ -529,7 +541,8 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => (
 			const { threadId: _thread, commentId: _comment, ...plain } = note;
 			return plain;
 		});
-		return { pending: withComments(state.pending, key, artifact, comments, artifact.threads.filter((thread) => thread.id !== threadId)) };
+		const threads = artifact.threads.filter((thread) => thread.id !== threadId);
+		return { pending: withComments(state.pending, key, artifact, comments, threads), shown: shownAmong(state, key, threads) };
 	}),
 	addThreadToChat: (key, threadId, commentId, held) => set((state) => {
 		const artifact = state.pending[key];

@@ -226,7 +226,8 @@ function ShownCommentPopover({ comment, queue, range }: { comment: PendingArtifa
 			className="fixed flex flex-col"
 			data-artifact-comment-ui=""
 			ref={cardRef}
-			style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
+			// No higher: its "Delete this thread?" dialog opens over it.
+			style={{ left: 0, top: 0, zIndex: "var(--z-overlay)" }}
 		>
 			<ShownLocalNote comment={comment} queue={queue} />
 		</div>,
@@ -291,8 +292,8 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote, index) : null;
 				return range ? [{ id: comment.id, number, range }] : [];
 			});
-			// Code view draws in a shadow tree this search does not read: outdated is decided on the rendered view.
-			if (container.querySelector("diffs-container")) window.clearTimeout(settle);
+			// Code view (a shadow tree this search does not read) and a sorted table (rows out of order) decide nothing.
+			if (container.querySelector("diffs-container, [data-table-sorted]")) window.clearTimeout(settle);
 			// Once shown (not loading or an error), a quote the file no longer has makes its thread outdated.
 			else if (!container.querySelector("[data-file-panel-message]")) {
 				const placed = new Set(found.map(({ id }) => id));

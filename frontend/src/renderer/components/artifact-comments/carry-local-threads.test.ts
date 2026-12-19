@@ -52,7 +52,7 @@ describe("carryLocalThreads", () => {
 		store.setThreadResolved(key, resolved, true);
 		const { client, createArtifactShareThread, replyArtifactShareThread } = fakeClient();
 
-		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 0 });
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 0, partial: 0 });
 		expect(createArtifactShareThread).toHaveBeenCalledExactlyOnceWith("link-1", expect.objectContaining({ version: 4, body: "Tighten it", clientId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) }));
 		expect(replyArtifactShareThread).toHaveBeenCalledExactlyOnceWith("link-1", "t1", expect.objectContaining({ body: "And the intro" }));
 		expect(useArtifactCommentsStore.getState().pending[key]?.threads?.map((thread) => thread.id)).toEqual([resolved]);
@@ -77,7 +77,7 @@ describe("carryLocalThreads", () => {
 		const id = useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "file" }, body: "Tighten it" });
 		const { client, createArtifactShareThread } = fakeClient(undefined, 2);
 		createArtifactShareThread.mockResolvedValueOnce({ id: "old", version: 1, comments: [{ id: "c", body: "Tighten it" }] } as never);
-		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 1 });
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 1, partial: 0 });
 		expect(useArtifactCommentsStore.getState().pending[key]?.threads?.map((thread) => thread.id)).toEqual([id]);
 	});
 
@@ -85,7 +85,7 @@ describe("carryLocalThreads", () => {
 		const store = useArtifactCommentsStore.getState();
 		const id = store.addThread(key, owner, { place: { kind: "file" }, body: "Tighten it" });
 		store.addThreadToChat(key, id);
-		expect(await carryLocalThreads(fakeClient().client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 0 });
+		expect(await carryLocalThreads(fakeClient().client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 0, partial: 0 });
 		const left = useArtifactCommentsStore.getState().pending[key];
 		expect(left?.threads ?? []).toEqual([]);
 		expect(left?.comments.map((note) => [note.feedback, note.threadId])).toEqual([["Tighten it", undefined]]);
@@ -95,8 +95,19 @@ describe("carryLocalThreads", () => {
 		const store = useArtifactCommentsStore.getState();
 		store.addThread(key, owner, { place: { kind: "file" }, body: "Keeps" });
 		const kept = store.addThread(key, owner, { place: { kind: "file" }, body: "Refused" });
-		expect(await carryLocalThreads(fakeClient("Refused").client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 1 });
+		expect(await carryLocalThreads(fakeClient("Refused").client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 1, partial: 0 });
 		expect(useArtifactCommentsStore.getState().pending[key]?.threads?.map((thread) => thread.id)).toEqual([kept]);
+	});
+
+	it("tells a thread left partly on the page from one not there at all", async () => {
+		const store = useArtifactCommentsStore.getState();
+		const partly = store.addThread(key, owner, { place: { kind: "file" }, body: "Partly" });
+		store.replyThread(key, partly, "And the intro");
+		store.addThread(key, owner, { place: { kind: "file" }, body: "Refused" });
+		const { client, replyArtifactShareThread } = fakeClient("Refused");
+		replyArtifactShareThread.mockRejectedValueOnce(new Error("offline"));
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 2, partial: 1 });
+		expect(useArtifactCommentsStore.getState().pending[key]?.threads).toHaveLength(2);
 	});
 
 	it("shortens the quote, never the comment, to fit the body limit", () => {
@@ -118,7 +129,7 @@ describe("carryLocalThreads", () => {
 			useArtifactCommentsStore.getState().replyThread(key, id, "Late reply");
 			return { id: "t1", version: 4, comments: [{ id: "c1", body: "Tighten it" }] };
 		});
-		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 1 });
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 1, partial: 1 });
 		expect(useArtifactCommentsStore.getState().pending[key]?.threads?.[0]?.comments.map((comment) => comment.body)).toEqual(["Tighten it", "Late reply"]);
 	});
 
@@ -130,7 +141,7 @@ describe("carryLocalThreads", () => {
 		createArtifactShareThread.mockResolvedValueOnce({ id: "t1", version: 4, comments: [{ id: "c1", body: "Tighten" }] } as never);
 		replyArtifactShareThread.mockResolvedValueOnce({ id: "r1", body: "Short intro" } as never);
 
-		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 0 });
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 0, partial: 0 });
 		expect(editArtifactShareComment).toHaveBeenCalledWith("link-1", "c1", { body: "Tighten it" });
 		expect(editArtifactShareComment).toHaveBeenCalledWith("link-1", "r1", { body: "Shorter intro" });
 		expect(useArtifactCommentsStore.getState().pending[key]?.threads ?? []).toEqual([]);
@@ -147,7 +158,7 @@ describe("carryLocalThreads", () => {
 			useArtifactCommentsStore.getState().setThreadResolved(key, resolved, true);
 			return { id: "t1", version: 4, comments: [{ id: "c1", body: "First" }] };
 		});
-		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 0 });
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 1, failed: 0, partial: 0 });
 		expect(createArtifactShareThread).toHaveBeenCalledOnce();
 		expect(useArtifactCommentsStore.getState().pending[key]?.threads?.map((thread) => thread.id)).toEqual([resolved]);
 	});
@@ -161,7 +172,7 @@ describe("carryLocalThreads", () => {
 			useArtifactCommentsStore.getState().deleteThread(key, id);
 			return { id: "r1", body: "And the intro" };
 		});
-		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 0 });
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 0, partial: 0 });
 		expect(deleteArtifactShareComment.mock.calls.map(([, comment]) => comment)).toEqual(["r1", "c1"]);
 	});
 
@@ -179,12 +190,12 @@ describe("carryLocalThreads", () => {
 		await vi.waitFor(() => expect(createArtifactShareThread).toHaveBeenCalledOnce());
 		const second = carryLocalThreads(client, "link-1", key, EMPTY);
 		post();
-		expect(await Promise.all([first, second])).toEqual([{ carried: 2, failed: 0 }, { carried: 2, failed: 0 }]);
+		expect(await Promise.all([first, second])).toEqual([{ carried: 2, failed: 0, partial: 0 }, { carried: 2, failed: 0, partial: 0 }]);
 		expect(createArtifactShareThread).toHaveBeenCalledTimes(2);
 		expect(deleteArtifactShareComment).not.toHaveBeenCalled();
 		expect(useArtifactCommentsStore.getState().pending[key]?.threads ?? []).toEqual([]);
 		// A later move runs afresh.
-		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 0 });
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 0, partial: 0 });
 	});
 
 	it("edits nothing when the link already has the same text", async () => {

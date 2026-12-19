@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { apiErrorMessage } from "../../lib/api-client";
+import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { cn } from "../../lib/utils";
 import { artifactCommentsHost } from "../../stores/artifact-comments-store";
@@ -18,6 +19,7 @@ import {
 } from "../chat/ArtifactNotesCards";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { sendLongArtifactNotes } from "./send-long-notes";
 
 /** Sends one message to a session's agent. */
 export type SessionMessageSender = (message: string) => Promise<void>;
@@ -46,9 +48,14 @@ export function daemonSessionSender(sessionId: string, hostId: string | undefine
 	};
 }
 
+/** Cloud answers a message it refused with a 4xx; anything else may have reached the agent. */
+function cloudMaybeSent(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.status < 400 || error.status >= 500);
+}
+
 /** What a failed send says: one that may have reached the agent says to look before sending again. */
 export function sendErrorMessage(error: unknown, t: TFunction): string {
-	return error instanceof MaybeSentError ? t("artifactComments.local.maybeSent") : apiErrorMessage(error, t("remote.sendFailed"));
+	return error instanceof MaybeSentError || cloudMaybeSent(error) ? t("artifactComments.local.maybeSent") : apiErrorMessage(error, t("remote.sendFailed"));
 }
 
 // Kept per session while the app runs: closing the preview or leaving full screen keeps the text.
@@ -119,13 +126,8 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 		if (!canSend) return;
 		const typed = text.trim();
 		const carried = takeSessionArtifactComments(sessionId, hostId, typed, maxBytes, heldArtifactNoteIds(sessionId, hostId));
-		// Text no note fits beside goes alone, as from the chat; with no text and no note fitting, say so.
-		if (!carried && sendable && !typed) {
-			setError(t("artifactComments.local.tooLong"));
-			setStatus("error");
-			return;
-		}
-		if (!carried && !typed) return;
+		// Text no note fits beside goes alone, as from the chat; with no text, notes too long for a message go as several.
+		if (!carried && !typed && !sendable) return;
 		const message = carried?.text ?? typed;
 		if (maxBytes !== undefined && utf8.encode(message).length > maxBytes) {
 			setError(t("artifactComments.dock.tooLong"));
@@ -139,8 +141,14 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 		const kept = text;
 		if (typed) typedBySession.delete(draftKey);
 		try {
-			await send(message);
+			const longSent = carried || typed ? null : await sendLongArtifactNotes({ held: heldArtifactNoteIds(sessionId, hostId), hostId, maxBytes, send, sessionId });
+			if (!longSent) await send(message);
 			ownSend.current = false;
+			if (longSent?.length === 0) {
+				setError(t("artifactComments.local.tooLong"));
+				setStatus("error");
+				return;
+			}
 			if (carried) settleCarriedArtifactComments(carried);
 			// This dock's text only: what a dock opened meanwhile keeps for the session stays.
 			setTextState("");
@@ -149,7 +157,7 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 			if (carried) releaseCarriedArtifactComments(carried);
 			if (typed) typedBySession.set(draftKey, withFailedText(typedBySession.get(draftKey) ?? "", kept));
 			ownSend.current = false;
-			const failure = { error: carried ? sendErrorMessage(sendError, t) : apiErrorMessage(sendError, t("remote.sendFailed")), text: typed ? kept : "" };
+			const failure = { error: carried || !typed ? sendErrorMessage(sendError, t) : apiErrorMessage(sendError, t("remote.sendFailed")), text: typed ? kept : "" };
 			setError(failure.error);
 			setStatus("error");
 			sendFailed(draftKey, failure);

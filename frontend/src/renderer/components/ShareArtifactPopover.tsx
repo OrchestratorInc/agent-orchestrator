@@ -964,10 +964,14 @@ function SharePanel({
 		}
 	};
 
-	// Puts the file's open threads on its link. One that does not make it stays on this computer, and is said so.
+	// Puts the file's open threads on its link, and says which did not make it, whole or in part.
 	const keepCommentThreads = async (linkId: string) => {
-		const failed = await carryLocalThreads(cloudClient, linkId, threadsKey, t("artifactComments.local.pointComment")).then((outcome) => outcome.failed, () => openThreads);
-		if (failed > 0) useUiStore.getState().showGlobalToast(t("artifacts.share.keepThreadsFailed", { count: failed }), undefined, "error");
+		const { failed, partial } = await carryLocalThreads(cloudClient, linkId, threadsKey, t("artifactComments.local.pointComment")).catch(() => ({ failed: openThreads, partial: 0 }));
+		const [title, detail] = [
+			...(failed > partial ? [t("artifacts.share.keepThreadsFailed", { count: failed - partial })] : []),
+			...(partial > 0 ? [t("artifacts.share.keepThreadsPartly", { count: partial })] : []),
+		];
+		if (title) useUiStore.getState().showGlobalToast(title, detail, "error");
 	};
 
 	const unpublish = async (shown: Extract<Phase, { kind: "published" }>) => {

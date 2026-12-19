@@ -4749,6 +4749,8 @@
 	"artifacts.share.keepThreadsHint_other": "열린 스레드 {{count}}개를 게시된 페이지로 옮깁니다",
 	"artifacts.share.keepThreadsFailed_one": "스레드 {{count}}개를 게시된 페이지로 옮기지 못했습니다. 이 컴퓨터에 남아 있습니다.",
 	"artifacts.share.keepThreadsFailed_other": "스레드 {{count}}개를 게시된 페이지로 옮기지 못했습니다. 이 컴퓨터에 남아 있습니다.",
+	"artifacts.share.keepThreadsPartly_one": "스레드 {{count}}개는 일부만 게시된 페이지에 있습니다. 전체 스레드는 이 컴퓨터에 남아 있습니다.",
+	"artifacts.share.keepThreadsPartly_other": "스레드 {{count}}개는 일부만 게시된 페이지에 있습니다. 전체 스레드는 이 컴퓨터에 남아 있습니다.",
 	"artifacts.share.moveThreads": "페이지로 이동",
 	"artifacts.share.moveThreadsHint_one": "열린 스레드 {{count}}개가 아직 이 컴퓨터에만 있습니다",
 	"artifacts.share.moveThreadsHint_other": "열린 스레드 {{count}}개가 아직 이 컴퓨터에만 있습니다",

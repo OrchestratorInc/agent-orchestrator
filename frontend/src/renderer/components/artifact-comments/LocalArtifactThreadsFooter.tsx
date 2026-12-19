@@ -67,6 +67,20 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		return registerOpenThreadList({ element: () => rootRef.current, close: () => setOpen(false) });
 	}, [open]);
 	const [showResolved, setShowResolved] = useState(false);
+	// A chat note on a resolved thread opens the list at it.
+	const listed = useArtifactCommentsStore((state) => (state.listed?.key === key ? state.listed.id : null));
+	const [markedId, setMarkedId] = useState<string | null>(null);
+	useEffect(() => {
+		if (!listed) return;
+		setOpen(true);
+		setShowResolved(true);
+		setMarkedId(listed);
+		useArtifactCommentsStore.getState().setListed(null);
+	}, [listed]);
+	useEffect(() => {
+		if (!open) setMarkedId(null);
+		else if (markedId) rootRef.current?.querySelector("[data-marked-thread]")?.scrollIntoView?.({ block: "nearest" });
+	}, [markedId, open]);
 	const openThreads = useMemo(() => threads.filter((thread) => !thread.resolvedAt), [threads]);
 	const resolved = useMemo(() => threads.filter((thread) => thread.resolvedAt), [threads]);
 	const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
@@ -119,7 +133,7 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		);
 		if (number === null) {
 			return (
-				<div className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1" key={thread.id}>
+				<div className={cn("flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1", thread.id === markedId && "bg-interactive-active")} data-marked-thread={thread.id === markedId ? "" : undefined} key={thread.id}>
 					{body}
 					<Tooltip>
 						<TooltipTrigger asChild>

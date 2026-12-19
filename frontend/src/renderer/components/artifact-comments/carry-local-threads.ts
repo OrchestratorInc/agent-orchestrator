@@ -51,7 +51,8 @@ async function versionClientId(id: string, version: number): Promise<string> {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-type CarryOutcome = { carried: number; failed: number };
+/** `partial`: of the `failed`, those with some of their comments on the page already. */
+type CarryOutcome = { carried: number; failed: number; partial: number };
 
 // Moves still running, by the file's threads key: one outlives the popover that started it.
 const runningCarries = new Map<string, Promise<CarryOutcome>>();
@@ -85,12 +86,13 @@ export function carryLocalThreads(client: CloudCpClient, linkId: string, key: st
 /** Safe to retry: each write's id comes from the thread and page version, so the server keeps one copy. */
 async function carryThreads(client: CloudCpClient, linkId: string, key: string, emptyText: string): Promise<CarryOutcome> {
 	const threads = (useArtifactCommentsStore.getState().pending[key]?.threads ?? []).filter((thread) => !thread.resolvedAt);
-	if (threads.length === 0) return { carried: 0, failed: 0 };
+	if (threads.length === 0) return { carried: 0, failed: 0, partial: 0 };
 	const listed = await client.listArtifactShareComments(linkId);
 	const version = listed.notModified ? 1 : listed.snapshot.version;
 	const current = (id: string) => useArtifactCommentsStore.getState().pending[key]?.threads?.find((item) => item.id === id);
 	let carried = 0;
 	let failed = 0;
+	let partial = 0;
 	for (const listed of threads) {
 		// Deleted or resolved since the list was read: not published.
 		const thread = current(listed.id);
@@ -118,13 +120,15 @@ async function carryThreads(client: CloudCpClient, linkId: string, key: string, 
 			// Edited, replied to or resolved while it went: kept here, so that change is not lost.
 			if (now !== thread) {
 				failed += 1;
+				partial += 1;
 				continue;
 			}
 			useArtifactCommentsStore.getState().removeThreadKeepingNotes(key, thread.id);
 			carried += 1;
 		} catch {
 			failed += 1;
+			if (made.length > 0) partial += 1;
 		}
 	}
-	return { carried, failed };
+	return { carried, failed, partial };
 }

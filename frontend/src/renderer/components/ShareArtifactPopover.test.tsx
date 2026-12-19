@@ -19,8 +19,9 @@ const mocks = vi.hoisted(() => ({
 	capture: vi.fn(async () => true),
 	noteSignIn: vi.fn(),
 	clearSignIn: vi.fn(),
-	carry: vi.fn(async () => ({ carried: 1, failed: 0 })),
+	carry: vi.fn(async () => ({ carried: 1, failed: 0, partial: 0 })),
 	carrying: false,
+	showGlobalToast: vi.fn(),
 }));
 
 vi.mock("./artifact-comments/carry-local-threads", () => ({ carryLocalThreads: mocks.carry, useCarryingThreads: () => mocks.carrying }));
@@ -43,7 +44,10 @@ vi.mock("../lib/cloud-session", () => ({
 	}),
 }));
 vi.mock("../stores/ui-store", () => ({
-	useUiStore: (select: (state: { openGlobalSettings: typeof mocks.openSettings }) => unknown) => select({ openGlobalSettings: mocks.openSettings }),
+	useUiStore: Object.assign(
+		(select: (state: { openGlobalSettings: typeof mocks.openSettings }) => unknown) => select({ openGlobalSettings: mocks.openSettings }),
+		{ getState: () => ({ showGlobalToast: mocks.showGlobalToast }) },
+	),
 }));
 
 const SHARE_ID = "0b6e7a3c-2f4d-4a51-9c8e-1d2f3a4b5c6d";
@@ -119,6 +123,24 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 			expect(row).toHaveTextContent("1 open thread is still only on this computer");
 			await userEvent.click(within(row).getByRole("button", { name: "Move to page" }));
 			expect(mocks.carry).toHaveBeenCalledExactlyOnceWith(expect.anything(), "abc", key, "(comment on this point)");
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it("says which threads did not move, and which are only partly on the page", async () => {
+		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });
+		mocks.carry.mockResolvedValueOnce({ carried: 0, failed: 3, partial: 1 });
+		try {
+			stub({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" }, { ...links, used: 2, shares: [share] });
+			const popover = await openMenuPanel();
+			await userEvent.click(within(await within(popover).findByTestId("share-move-threads")).getByRole("button"));
+			await waitFor(() => expect(mocks.showGlobalToast).toHaveBeenCalledExactlyOnceWith(
+				"2 threads couldn't go on the published page. They stay on this computer.",
+				"1 thread is only partly on the published page. The whole thread is still on this computer.",
+				"error",
+			));
 		} finally {
 			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
 		}

@@ -41,14 +41,9 @@ export function takeSessionArtifactComments(sessionId: string, hostId: string | 
 	if (typed.trimStart().startsWith("/")) return null;
 	const state = useArtifactCommentsStore.getState();
 	// A note too long for any message on its own (a whole thread) stays in the chat box; the rest still go.
-	const fitsAlone = (artifact: PendingArtifact, note: PendingArtifactComment) => {
-		const noteParts = feedbackParts(note.feedback);
-		const alone = formatArtifactBatchesWithMessage([{ path: artifact.path, name: artifact.name, comments: noteParts.map((feedback) => ({ place: note.place, feedback })) }], "", maxBytes);
-		return alone?.counts[0] === noteParts.length;
-	};
 	const entries = sessionArtifactNotes(state, sessionId, hostId)
 		.filter((entry) => !onlyKey || entry.key === onlyKey)
-		.map((entry) => ({ ...entry, notes: entry.notes.filter((note) => !held.has(note.id) && (!onlyIds || onlyIds.has(note.id)) && fitsAlone(entry.artifact, note)) }))
+		.map((entry) => ({ ...entry, notes: entry.notes.filter((note) => !held.has(note.id) && (!onlyIds || onlyIds.has(note.id)) && fitsOneMessage(entry.artifact, note, maxBytes)) }))
 		.filter((entry) => entry.notes.length > 0);
 	if (entries.length === 0) return null;
 	// A note longer than a message's comment takes (a whole thread) goes as several, and only whole.
@@ -84,35 +79,79 @@ export function takeSessionArtifactComments(sessionId: string, hostId: string | 
 	return { ids, text: formatted.message };
 }
 
+function noteMessage(artifact: PendingArtifact, note: PendingArtifactComment, parts: readonly string[], maxBytes: number) {
+	return formatArtifactBatchesWithMessage([{ path: artifact.path, name: artifact.name, comments: parts.map((feedback) => ({ place: note.place, feedback })) }], "", maxBytes);
+}
+
+function fitsOneMessage(artifact: PendingArtifact, note: PendingArtifactComment, maxBytes: number): boolean {
+	const parts = feedbackParts(note.feedback);
+	return noteMessage(artifact, note, parts, maxBytes)?.counts[0] === parts.length;
+}
+
+/** Less room than this for a message's comment, beside its file and place, is not worth sending in. */
+const MIN_PART_BYTES = 200;
+
+/** The messages that carry a note too long for one; null when it fits one, or its file and place leave no room. */
+export function longArtifactNoteMessages(artifact: PendingArtifact, note: PendingArtifactComment, maxBytes = CLOUD_CHAT_MESSAGE_BYTES): string[] | null {
+	if (fitsOneMessage(artifact, note, maxBytes)) return null;
+	const room = maxBytes - byteLength(noteMessage(artifact, note, [""], Number.POSITIVE_INFINITY)!.message);
+	if (room < MIN_PART_BYTES) return null;
+	const messages: string[] = [];
+	for (let rest = feedbackParts(note.feedback, room); rest.length > 0;) {
+		const next = noteMessage(artifact, note, rest, maxBytes);
+		if (!next) return null;
+		messages.push(next.message);
+		rest = rest.slice(next.counts[0]);
+	}
+	return messages;
+}
+
+const utf8 = new TextEncoder();
+const byteLength = (text: string) => utf8.encode(text).length;
+
 /** The most of a note one comment in a message carries; the rest follows as more comments on the same place. */
 const FEEDBACK_MAX_LENGTH = 1800;
 const CONTINUED = "(continued) ";
 const FEEDBACK_PART_LENGTH = FEEDBACK_MAX_LENGTH - CONTINUED.length;
 
 /** A note's feedback in parts that each fit one comment: whole paragraphs where they fit, a long one cut. */
-export function feedbackParts(feedback: string): string[] {
+export function feedbackParts(feedback: string, maxBytes = Number.POSITIVE_INFINITY): string[] {
 	const text = feedback.trim();
-	if (text.length <= FEEDBACK_MAX_LENGTH) return [text];
+	if (text.length <= FEEDBACK_MAX_LENGTH && byteLength(text) <= maxBytes) return [text];
+	const partBytes = maxBytes - CONTINUED.length;
 	const parts: string[] = [];
 	let current = "";
 	for (const block of text.split("\n\n")) {
 		let piece = block;
 		while (piece) {
 			const joined = current ? `${current}\n\n${piece}` : piece;
-			if (joined.length <= FEEDBACK_PART_LENGTH) {
+			if (joined.length <= FEEDBACK_PART_LENGTH && byteLength(joined) <= partBytes) {
 				current = joined;
 				piece = "";
 			} else if (current) {
 				parts.push(current);
 				current = "";
 			} else {
-				parts.push(piece.slice(0, FEEDBACK_PART_LENGTH));
-				piece = piece.slice(FEEDBACK_PART_LENGTH);
+				const start = startWithin(piece, partBytes);
+				parts.push(start);
+				piece = piece.slice(start.length);
 			}
 		}
 	}
 	if (current) parts.push(current);
 	return parts.map((part, index) => (index === 0 ? part : CONTINUED + part));
+}
+
+/** As much of the start of `text` as one part takes, never half a character. */
+function startWithin(text: string, maxBytes: number): string {
+	let length = 0;
+	let bytes = 0;
+	for (const character of text) {
+		bytes += byteLength(character);
+		if (length > 0 && (length + character.length > FEEDBACK_PART_LENGTH || bytes > maxBytes)) break;
+		length += character.length;
+	}
+	return text.slice(0, length);
 }
 
 /** With `sent`, a note edited since it was carried stays in the chat box: the agent has its old text. */
@@ -276,5 +315,9 @@ export function openArtifactNote(entry: SessionArtifactNotes, noteId: string): v
 	useUiStore.getState().requestWorkspaceFileOpen(entry.artifact.sessionId, entry.artifact.path, entry.artifact.hostId, "artifact");
 	// A note is shown as the thread it came from, on the file.
 	const threadId = entry.artifact.comments.find((note) => note.id === noteId)?.threadId;
-	if (threadId) useArtifactCommentsStore.getState().setShown({ key: entry.key, id: threadId });
+	if (!threadId) return;
+	const store = useArtifactCommentsStore.getState();
+	// A resolved thread has no card on the file: the thread list shows it.
+	if (store.pending[entry.key]?.threads?.find((thread) => thread.id === threadId)?.resolvedAt) store.setListed({ key: entry.key, id: threadId });
+	else store.setShown({ key: entry.key, id: threadId });
 }

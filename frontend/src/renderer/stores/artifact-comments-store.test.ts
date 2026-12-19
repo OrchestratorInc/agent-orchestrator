@@ -31,6 +31,24 @@ describe("artifact comments store", () => {
 		useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null });
 	});
 
+	it("shows no thread once it is resolved, deleted or moved to a page", () => {
+		const store = useArtifactCommentsStore.getState();
+		const key = artifactCommentsKey("sess-shown", "plan.md");
+		const owner = { sessionId: "sess-shown", path: "plan.md", name: "plan.md" };
+		const add = () => store.addThread(key, owner, { place: { kind: "file" }, body: "Tighten it" });
+		const other = add();
+		for (const end of [(id: string) => store.setThreadResolved(key, id, true), (id: string) => store.deleteThread(key, id), (id: string) => store.removeThreadKeepingNotes(key, id)]) {
+			const id = add();
+			store.setShown({ key, id });
+			store.replyThread(key, id, "Still open");
+			store.setThreadResolved(key, other, true);
+			store.setThreadResolved(key, other, false);
+			expect(useArtifactCommentsStore.getState().shown).toEqual({ key, id });
+			end(id);
+			expect(useArtifactCommentsStore.getState().shown).toBeNull();
+		}
+	});
+
 	it("gives notes back after a failed send with what changed on their threads meanwhile", () => {
 		const store = useArtifactCommentsStore.getState();
 		const edited = store.addThread(key, notes, { place: { kind: "file" }, body: "Shorter." });

@@ -254,7 +254,8 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 						className="fixed flex flex-col"
 						data-artifact-comment-ui=""
 						ref={cardRef}
-						style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
+						// No higher: its "Delete this thread?" dialog opens over it.
+						style={{ left: 0, top: 0, zIndex: "var(--z-overlay)" }}
 					>
 						<ShownLocalNote comment={shown} key={shown.id} queue={queue} />
 					</div>,

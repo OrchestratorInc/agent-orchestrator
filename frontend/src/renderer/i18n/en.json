@@ -4653,6 +4653,8 @@
 	"artifacts.share.keepThreadsHint_other": "Puts the {{count}} open threads on the published page",
 	"artifacts.share.keepThreadsFailed_one": "{{count}} thread couldn't go on the published page. It stays on this computer.",
 	"artifacts.share.keepThreadsFailed_other": "{{count}} threads couldn't go on the published page. They stay on this computer.",
+	"artifacts.share.keepThreadsPartly_one": "{{count}} thread is only partly on the published page. The whole thread is still on this computer.",
+	"artifacts.share.keepThreadsPartly_other": "{{count}} threads are only partly on the published page. The whole threads are still on this computer.",
 	"artifacts.share.moveThreads": "Move to page",
 	"artifacts.share.moveThreadsHint_one": "{{count}} open thread is still only on this computer",
 	"artifacts.share.moveThreadsHint_other": "{{count}} open threads are still only on this computer",
