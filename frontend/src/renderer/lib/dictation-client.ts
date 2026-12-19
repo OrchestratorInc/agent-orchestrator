@@ -2,6 +2,8 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
+import { checkDictationInput } from "./dictation-preflight";
+import { dictationMicrophoneId, dictationMode, dictationStopAfterSilenceMs } from "./dictation-preferences";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
@@ -70,6 +72,9 @@ export const dictationClient = {
 		}
 		if (!data.models.some((model) => model.id === data.selected && model.installed))
 			throw new AoError("DICTATION_MODEL_REQUIRED", "Install a model in Settings → Dictation first.");
+		const preflight = await checkDictationInput();
+		if (started !== generation) return;
+		if (!preflight.ok) throw new AoError("DICTATION_INPUT_UNAVAILABLE", preflight.message);
 		base.pathname = "/api/v1/dictation/stream";
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";
@@ -198,8 +203,9 @@ export const dictationClient = {
 			}
 		};
 		const capture = async () => {
+			const deviceId = dictationMicrophoneId();
 			stream = await navigator.mediaDevices.getUserMedia({
-				audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+				audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) },
 				video: false,
 			});
 			if (finished || stopping || started !== generation) {
@@ -214,6 +220,11 @@ export const dictationClient = {
 				return;
 			}
 			node = new AudioWorkletNode(context, "ao-dictation");
+			// Automatic mode finishes on silence; an explicit stop-after-silence does the same in any mode.
+			const silenceMs = dictationStopAfterSilenceMs() || (dictationMode() === "auto" ? 2000 : 0);
+			let silentMs = 0;
+			let spoke = false;
+			let autoStopped = false;
 			node.port.onmessage = ({ data: block }: MessageEvent<Float32Array | "flushed">) => {
 				if (block === "flushed") {
 					flush?.();
@@ -232,6 +243,16 @@ export const dictationClient = {
 				pump();
 				const rms = Math.sqrt(block.reduce((sum, sample) => sum + sample * sample, 0) / block.length);
 				emit({ type: "levels", values: [Math.min(1, Math.max(0, (20 * Math.log10(Math.max(rms, 1e-6)) + 60) / 50))] });
+				if (rms > 0.012) {
+					spoke = true;
+					silentMs = 0;
+				} else if (spoke && silenceMs > 0 && !autoStopped) {
+					silentMs += 50;
+					if (silentMs >= silenceMs) {
+						autoStopped = true;
+						stopAutomatically();
+					}
+				}
 			};
 			context.createMediaStreamSource(stream).connect(node);
 			node.connect(context.destination);

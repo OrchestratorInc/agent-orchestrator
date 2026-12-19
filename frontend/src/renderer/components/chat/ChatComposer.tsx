@@ -8,6 +8,7 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ProgressRing } from "../ui/progress-ring";
 import { refreshDictationStatus, useDictationInstall } from "../../lib/dictation-install";
+import { dictationMode } from "../../lib/dictation-preferences";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
@@ -809,6 +810,15 @@ export const ChatComposer = memo(function ChatComposer({
 		return () => window.clearTimeout(timer);
 	}, [dictationUndo]);
 	const dictating = dictation.phase !== "idle";
+	// Hold mode records only while the mic button is pressed. A press that ends
+	// before the model is ready stops as soon as listening starts.
+	const holdToTalk = dictationMode() === "hold";
+	const holdStop = useRef(false);
+	useEffect(() => {
+		if (!holdStop.current || !dictating) return;
+		holdStop.current = false;
+		dictation.toggle();
+	}, [dictating, dictation]);
 	// A locked box takes no dictating either: a lock that comes while the user
 	// speaks stops listening, keeping the words so far.
 	const detachDictation = dictation.detach;
@@ -3998,7 +4008,35 @@ export const ChatComposer = memo(function ChatComposer({
 											disabled={!dictating && (controlsDisabled || typingLocked)}
 											// Keep focus in the editor, where the words appear.
 											onMouseDown={(event) => event.preventDefault()}
-											onClick={() => {
+											onPointerDown={
+												holdToTalk && !dictating
+													? (event) => {
+															event.preventDefault();
+															editor.current?.focus();
+															holdStop.current = false;
+															void dictationUpgrade.requestStart(dictation.toggle);
+														}
+													: undefined
+											}
+											onPointerUp={
+												holdToTalk
+													? () => {
+															if (dictating) dictation.toggle();
+															else holdStop.current = true;
+														}
+													: undefined
+											}
+											onPointerCancel={
+												holdToTalk
+													? () => {
+															if (dictating) dictation.toggle();
+															else holdStop.current = true;
+														}
+													: undefined
+											}
+											onClick={(event) => {
+												// In hold mode a pointer press is handled above; a keyboard activation still toggles.
+												if (holdToTalk && event.detail !== 0) return;
 												// A download blocks dictation; Settings has its percentage and Cancel.
 												if (downloadingModel) return useUiStore.getState().openGlobalSettings("dictation");
 												editor.current?.focus();

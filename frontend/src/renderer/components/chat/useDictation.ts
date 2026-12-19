@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dictationClient } from "../../lib/dictation-client";
+import { dictationStreamingEnabled } from "../../lib/dictation-preferences";
 import { playDictationSound } from "../../lib/dictation-sound";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import type { DictationEvent } from "../../../shared/dictation";
@@ -88,7 +89,7 @@ export function useDictation(target: DictationTarget) {
 				case "text":
 					interim.current = event.text;
 					// The editor replaces the run's letters, so showing every update is safe.
-					targetRef.current.onText(event.text);
+					if (dictationStreamingEnabled()) targetRef.current.onText(event.text);
 					break;
 				case "end":
 					playOffSoundOnce();

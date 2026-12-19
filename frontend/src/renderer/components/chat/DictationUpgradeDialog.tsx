@@ -13,6 +13,7 @@ import {
 	installDictationModel,
 	publishDictationStatus,
 } from "../../lib/dictation-install";
+import { dictationLanguage } from "../../lib/dictation-preferences";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogTitle } from "../ui/dialog";
 import { CloseButton } from "../ui/close-button";
 import { cn } from "../../lib/utils";
@@ -33,11 +34,6 @@ const modelNames: Record<string, string> = {
 	[englishModel]: "Phonon 2.5 English",
 	[accurateModel]: "Parakeet TDT 0.6B v3",
 };
-
-/** The app's language, so the first-use choice matches how the person speaks. */
-export function dictationLanguage(): string {
-	return typeof navigator === "undefined" ? "en" : navigator.language || "en";
-}
 
 type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number };
 
@@ -98,9 +94,11 @@ export function useDictationUpgrade(ownerKey?: string) {
 	const [open, setOpen] = useState(false);
 	// Set while the daemon or the macOS prompts are being waited on, so a second choice cannot start.
 	const [busy, setBusy] = useState(false);
-	const [options, setOptions] = useState<{ native: boolean; models: Record<string, ModelOption> }>({
+	const [options, setOptions] = useState<{ native: boolean; models: Record<string, ModelOption>; platformReason: string; compute: string }>({
 		native: false,
 		models: {},
+		platformReason: "",
+		compute: "",
 	});
 	const [error, setError] = useState<string>();
 	const start = useRef<() => void>(() => {});
@@ -163,6 +161,8 @@ export function useDictationUpgrade(ownerKey?: string) {
 			setOptions({
 				native: nativeDictationAvailable() && data.models.some((model) => model.id === nativeModel && model.available),
 				models,
+				platformReason: data.platformReason ?? "",
+				compute: data.compute ?? "",
 			});
 			start.current = onStart;
 			setError(undefined);
@@ -275,6 +275,16 @@ export function useDictationUpgrade(ownerKey?: string) {
 						{t("dictation.upgrade.description")}
 					</DialogDescription>
 					<div className={cn(onboardingPanelBodyClass, "gap-3")}>
+						{options.platformReason ? (
+							<p className="text-caption leading-4 text-warning" role="alert">
+								{options.platformReason}
+							</p>
+						) : null}
+						{options.compute ? (
+							<p className="text-caption leading-4 text-muted-foreground">
+								{t(options.compute === "mlx" ? "dictation.upgrade.computeMlx" : "dictation.upgrade.computeCpu")}
+							</p>
+						) : null}
 						<div className="space-y-2">
 							{options.native && (
 								<DictationRow
