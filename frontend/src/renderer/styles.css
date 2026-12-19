@@ -7887,9 +7887,10 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	color: inherit;
 }
 
-/* Text an unsent artifact comment is on, until the comment goes to the agent. */
+/* Text an unsent artifact note is on, until it goes to the agent. */
 [data-artifact-selection-scope] ::highlight(artifact-comment-pending) {
-	background-color: color-mix(in oklch, var(--color-brand-logo) 18%, transparent);
+	/* A chat annotation's tint (chat-annotations above). */
+	background-color: color-mix(in srgb, var(--primary) 14%, transparent);
 	color: inherit;
 }
 

@@ -1783,7 +1783,7 @@ export function HumanMessage({
 	const outerComments = parseArtifactCommentMessage(visibleText);
 	// A canvas batch is drawn as tiles (below), not as an artifact's comment line;
 	// it may also sit inside an artifact's batch, as the user's message there.
-	const carried = outerComments && outerComments.batch.path !== CANVAS_COMMENTS_PATH ? outerComments : null;
+	const carried = outerComments && outerComments.batches.every((batch) => batch.path !== CANVAS_COMMENTS_PATH) ? outerComments : null;
 	// Canvas comments the message carried are drawn as tiles, not as their text.
 	const canvasParts = splitCanvasComments(carried ? carried.message : visibleText);
 	const visibleMessageText = canvasParts.text;
@@ -1860,7 +1860,7 @@ export function HumanMessage({
 					{formatDayStamp(message.createdAt)}
 				</time>
 			) : null}
-			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={message.createdAt} queued={queued} /> : null}
+						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
 			{message.authorName && !aside ? (
 				<span className="max-w-full truncate px-1 text-xs text-muted-foreground" data-chat-message-author>
 					{message.authorName}
@@ -5159,7 +5159,7 @@ export function SteerMessage({
 			data-bubble-starts={steerBubble ? "" : undefined}
 			data-chat-focus-id={activity.id}
 		>
-			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
+			{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={activity.createdAt} key={`${index}:${batch.path}`} />) : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
 					label={
