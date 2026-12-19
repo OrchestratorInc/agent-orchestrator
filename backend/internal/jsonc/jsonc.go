@@ -38,11 +38,11 @@ func Strip(raw []byte) ([]byte, error) {
 			inString = true
 			out = append(out, c)
 		case c == '/' && i+1 < len(raw) && raw[i+1] == '/':
-			for i < len(raw) && raw[i] != '\n' {
+			for i < len(raw) && raw[i] != '\n' && raw[i] != '\r' {
 				i++
 			}
 			if i < len(raw) {
-				out = append(out, '\n')
+				out = append(out, raw[i])
 			}
 		case c == '/' && i+1 < len(raw) && raw[i+1] == '*':
 			end := bytes.Index(raw[i+2:], []byte("*/"))

@@ -27,6 +27,13 @@ func TestUnmarshalObjectAcceptsCommentsAndTrailingCommas(t *testing.T) {
 	}
 }
 
+func TestUnmarshalObjectEndsLineCommentsAtABareCarriageReturn(t *testing.T) {
+	var got map[string]string
+	if err := UnmarshalObject([]byte("{ // classic Mac line ending\r\"a\": \"b\" }"), &got); err != nil || got["a"] != "b" {
+		t.Fatalf("UnmarshalObject = %#v, %v", got, err)
+	}
+}
+
 func TestUnmarshalObjectRejectsMalformedInput(t *testing.T) {
 	for _, test := range []struct {
 		name, raw string
