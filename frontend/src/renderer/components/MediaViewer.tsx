@@ -458,7 +458,7 @@ export function MediaViewer({
 					if (pressStartedOutside.current && event.target === event.currentTarget) close();
 					pressStartedOutside.current = false;
 				}}
-				className="flex flex-col items-center justify-center gap-3 data-[state=open]:animate-lightbox-in"
+				className="flex flex-col items-center justify-center"
 			>
 				{ariaDescription ? <DialogDescription className="sr-only">{ariaDescription}</DialogDescription> : null}
 				<TooltipProvider>
@@ -476,51 +476,53 @@ export function MediaViewer({
 							</div>
 						</>
 					) : null}
-					<div className="relative">
-						<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
-							{item.extraActions}
-							{item.openOriginalUrl ? (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<Button asChild variant="media" size="icon-sm">
-											<ProductExternalLink ariaLabel={t("pr.description.openOriginal")} href={item.openOriginalUrl}>
-												<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-											</ProductExternalLink>
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent>{t("pr.description.openOriginal")}</TooltipContent>
-								</Tooltip>
-							) : null}
-							{canSave ? (
-								<ViewerAction label={t("chat.media.save")} onClick={save}>
-									<Download aria-hidden="true" className="size-icon-sm" />
-								</ViewerAction>
-							) : null}
-							{item.onSaveAsArtifact ? (
-								<ViewerAction label={t("chat.media.saveAsArtifact")} disabled={item.artifactBusy} onClick={item.onSaveAsArtifact}>
-									<FilePlus aria-hidden="true" className="size-icon-sm" />
-								</ViewerAction>
-							) : null}
-							<DialogClose asChild>
-								<ViewerAction label={t("common.close")}>
-									<X aria-hidden="true" className="size-icon-sm" />
-								</ViewerAction>
-							</DialogClose>
+					<div className="media-viewer-stage">
+						<div className="relative">
+							<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
+								{item.extraActions}
+								{item.openOriginalUrl ? (
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Button asChild variant="media" size="icon-sm">
+												<ProductExternalLink ariaLabel={t("pr.description.openOriginal")} href={item.openOriginalUrl}>
+													<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+												</ProductExternalLink>
+											</Button>
+										</TooltipTrigger>
+										<TooltipContent>{t("pr.description.openOriginal")}</TooltipContent>
+									</Tooltip>
+								) : null}
+								{canSave ? (
+									<ViewerAction label={t("chat.media.save")} onClick={save}>
+										<Download aria-hidden="true" className="size-icon-sm" />
+									</ViewerAction>
+								) : null}
+								{item.onSaveAsArtifact ? (
+									<ViewerAction label={t("chat.media.saveAsArtifact")} disabled={item.artifactBusy} onClick={item.onSaveAsArtifact}>
+										<FilePlus aria-hidden="true" className="size-icon-sm" />
+									</ViewerAction>
+								) : null}
+								<DialogClose asChild>
+									<ViewerAction label={t("common.close")}>
+										<X aria-hidden="true" className="size-icon-sm" />
+									</ViewerAction>
+								</DialogClose>
+							</div>
+							{item.wrapMedia ? item.wrapMedia(bare) : bare}
 						</div>
-						{item.wrapMedia ? item.wrapMedia(bare) : bare}
+						<div className="media-viewer-caption pointer-events-none flex flex-col items-center gap-0.5 text-center leading-tight">
+							<div className="flex max-w-full items-baseline gap-2">
+								<DialogTitle className="min-w-0 truncate text-control font-normal text-foreground">{item.name}</DialogTitle>
+								{hasMinimap ? (
+									<span className="shrink-0 text-label text-muted-foreground tabular-nums">
+										{t("pr.description.imagePosition", { index: shown + 1, count })}
+									</span>
+								) : null}
+							</div>
+							{item.details ? <span className="max-w-full truncate text-label text-muted-foreground tabular-nums">{item.details}</span> : null}
+						</div>
 					</div>
 				</TooltipProvider>
-				<div className="media-viewer-caption pointer-events-none flex flex-col items-center gap-0.5 text-center leading-tight">
-					<div className="flex max-w-full items-baseline gap-2">
-						<DialogTitle className="min-w-0 truncate text-control font-normal text-foreground">{item.name}</DialogTitle>
-						{hasMinimap ? (
-							<span className="shrink-0 text-label text-muted-foreground tabular-nums">
-								{t("pr.description.imagePosition", { index: shown + 1, count })}
-							</span>
-						) : null}
-					</div>
-					{item.details ? <span className="max-w-full truncate text-label text-muted-foreground tabular-nums">{item.details}</span> : null}
-				</div>
 				{hasMinimap ? (
 					<div className="media-viewer-minimap" role="group" aria-label={t("chat.image.gallery")}>
 						{items.map((entry, i) => (
