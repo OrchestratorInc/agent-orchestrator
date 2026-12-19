@@ -741,6 +741,7 @@ describe("footer Stay Awake menu row", () => {
 		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
 		await user.click(row);
 		await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
+		expect(screen.getByRole("alert")).toHaveTextContent(/Couldn’t update Stay Awake\./);
 		expect(screen.getByTestId("other-control")).toHaveAttribute("data-attention", "true");
 	});
 

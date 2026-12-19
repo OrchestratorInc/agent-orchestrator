@@ -142,7 +142,7 @@ function MacAwakeMenuItem({ stay }: { stay: StayAwake }) {
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span>{t("awake.title", "Stay Awake")}</span>
 				{problem ? (
-					<span className="whitespace-pre-line text-caption leading-snug text-error">{problem}</span>
+					<span className="whitespace-pre-line text-caption leading-snug text-error" role={stay.error ? "alert" : undefined}>{problem}</span>
 				) : null}
 			</span>
 		</DropdownMenuSwitchItem>
