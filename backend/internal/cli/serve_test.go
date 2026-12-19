@@ -1169,8 +1169,15 @@ func TestTelemetryOptedOutFailsClosed(t *testing.T) {
 	if !telemetryOptedOut(notADir) {
 		t.Fatal("an opt-out marker that cannot be checked must count as opted out")
 	}
-	if telemetryOptedOut(t.TempDir()) {
+	if !telemetryOptedOut(filepath.Join(notADir, "child")) {
+		t.Fatal("a data directory underneath a file must count as opted out")
+	}
+	dir := t.TempDir()
+	if telemetryOptedOut(dir) {
 		t.Fatal("a marker known to be absent is not an opt-out")
+	}
+	if telemetryOptedOut(filepath.Join(dir, "fresh", "nested")) {
+		t.Fatal("a fresh data directory under an existing directory is not an opt-out")
 	}
 }
 
