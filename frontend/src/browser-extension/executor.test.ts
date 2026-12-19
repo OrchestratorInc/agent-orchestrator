@@ -583,7 +583,7 @@ describe("Executor", () => {
 	});
 
 	it("activates Chrome tabs only when show is requested on tab-new or tab-select", async () => {
-		const { fake, run, approve } = setup();
+		const { chrome, fake, run, approve } = setup();
 		await approve();
 		await run("open", { url: "https://shop.test/" });
 		const background = await run("tab-new", { url: "https://shop.test/bg" });
@@ -598,6 +598,11 @@ describe("Executor", () => {
 		const frontTab = [...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/front")!;
 		expect(frontTab.active).toBe(true);
 		expect(bgTab.active).toBe(false);
+
+		const updateSpy = vi.spyOn(chrome.tabs, "update").mockRejectedValueOnce(new Error("Tabs cannot be edited right now"));
+		await expect(run("tab-select", { tabId: "t1", show: true })).rejects.toThrow("Tabs cannot be edited right now");
+		updateSpy.mockRestore();
+		expect(await run("tabs")).toMatchObject({ activeTabId: "t3" });
 	});
 
 	it("releases the session: closes its window and revokes consent", async () => {

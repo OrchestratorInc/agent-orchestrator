@@ -174,9 +174,9 @@ export class SessionTabRegistry {
 
 	async select(session: SessionTabs, logicalId: string, show = false): Promise<ActiveTab> {
 		const active = await this.tab(session, logicalId);
+		if (show) await this.chrome.tabs.update(active.tabId, { active: true });
 		session.activeTabId = logicalId;
 		await this.save();
-		if (show) await this.chrome.tabs.update(active.tabId, { active: true });
 		return active;
 	}
 
