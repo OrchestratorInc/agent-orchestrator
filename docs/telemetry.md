@@ -1562,7 +1562,7 @@ of one of the app's code bundles such as `SessionView`.
 
 | Event | When it is sent | Performance properties |
 | --- | --- | --- |
-| `ao.launches.timed` | Once per launch, when the window first shows the sidebar with live sessions, or when the window closes or 60 seconds pass without that frame (then without `to_usable_ms`). A reload sends none. `ao.app.loaded` is still sent at startup without these properties | `launch_kind`, `to_visible_ms`, `to_usable_ms`, and on a `first` or `cold` launch `to_app_ready_ms`, `to_window_shown_ms`, `to_server_spawn_ms`, `to_server_ready_ms`, `server_reused` |
+| `ao.launches.timed` | Once per launch, when the window first shows the sidebar with live sessions, or when the window closes or 60 seconds pass without that frame (then without `to_usable_ms`). A reload sends none. `ao.app.loaded` is still sent at startup without these properties | `launch_kind`, `to_visible_ms`, `to_usable_ms`, and on a `first` or `cold` launch `to_app_ready_ms`, `to_window_shown_ms`, `to_shell_env_ms`, `to_server_spawn_ms`, `to_server_ready_ms`, `server_reused` |
 | `ao.usage.ui_performance` | At the end of each window, 45 to 60 minutes of elapsed time (random in that range) that includes idle and hidden time, so a window can hold much less use than that. A window cut short by quitting is kept and sent at the next launch if its end has passed, otherwise when the rest of it runs out. Nothing is sent for a window with no use. Only installs with `experiment_cohort` below 50 send it | see below |
 
 Properties on `ao.launches.timed`:
@@ -1577,8 +1577,11 @@ Properties on `ao.launches.timed`:
   "launch timing" line ends at. A cold launch starts when the app process
   starts; a warm one when the window is requested.
 - A `first` or `cold` launch also sends the app's steps on the way, in ms
-  from the app process starting: `to_app_ready_ms` (Electron ready),
-  `to_window_shown_ms`, `to_server_spawn_ms` (the daemon process started) and
+  from the app process starting: `to_module_loaded_ms` (the main process's
+  code finished loading), `to_app_ready_ms` (Electron ready),
+  `to_renderer_loaded_ms` (the window's page finished loading),
+  `to_window_shown_ms`, `to_shell_env_ms` (the login-shell environment probe
+  the daemon spawn waits on settled), `to_server_spawn_ms` (the daemon process started) and
   `to_server_ready_ms` (the daemon's API answered). `server_reused` is true
   when the app attached to a daemon that was already running instead of
   starting one. A step that had not happened is left out.

@@ -67,8 +67,11 @@ async function readLaunchSteps(): Promise<Record<string, unknown>> {
 	}
 	if (!steps) return {};
 	return {
+		to_module_loaded_ms: steps.moduleLoadedMs,
 		to_app_ready_ms: steps.appReadyMs,
+		to_renderer_loaded_ms: steps.rendererLoadedMs,
 		to_window_shown_ms: steps.windowShownMs,
+		to_shell_env_ms: steps.shellEnvMs,
 		to_server_spawn_ms: steps.serverSpawnMs,
 		to_server_ready_ms: steps.serverReadyMs,
 		server_reused: steps.serverReused,

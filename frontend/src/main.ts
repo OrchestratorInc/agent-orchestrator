@@ -81,6 +81,7 @@ import { cliShadowEnabled } from "./shared/cli-shadow";
 import { registerDictationIpc } from "./main/dictation";
 import { launchCommand } from "./main/launch-command";
 import { createLaunchTiming } from "./main/launch-timing";
+import { startsDaemonBeforeAppReady } from "./main/early-daemon-start";
 import { createResourceSampler } from "./main/resource-sampler";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import { readNativeAppIcon } from "./main/native-app-icon";
@@ -96,6 +97,7 @@ import {
 	coerceUiSettings,
 	DEFAULT_UI_SETTINGS,
 	readUiSettings,
+	readUiSettingsSync,
 	writeUiSettings,
 	type UiSettings,
 } from "./main/ui-settings";
@@ -886,7 +888,10 @@ protocol.registerSchemesAsPrivileged([
 // releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks and
 // billing returns: a second launch that is about to exit must not change it.
 // See registerCloudProtocol. Must run before app.whenReady().
-if (!app.requestSingleInstanceLock()) {
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+// Set when the daemon start ran before app ready (end of this file).
+let daemonStartedEarly = false;
+if (!hasSingleInstanceLock) {
 	app.exit(0);
 } else {
 	registerCloudProtocol();
@@ -1737,6 +1742,9 @@ async function createWindowInternal(): Promise<void> {
 		maximized: restoredWindowState?.maximized,
 		fullscreen: restoredWindowState?.fullscreen,
 	});
+	shellWebContents.once("dom-ready", () => launchTiming.mark("rendererDomReady"));
+	shellWebContents.once("did-finish-load", () => launchTiming.mark("rendererLoaded"));
+	launchTiming.mark("rendererLoadStarted");
 	void shellWebContents.loadURL(rendererUrl());
 
 	if (isDev && process.env.AO_OPEN_DEVTOOLS === "1") {
@@ -2135,6 +2143,7 @@ function lookupWindowsExecutable(candidate: string): string | null {
 // Resolve the login-shell env once and cache it. On Windows the selected
 // terminal shell is used for the probe too, so shell profiles and PATH exports
 // stay consistent between standalone terminals and daemon startup.
+let shellEnvProbed = false;
 function ensureShellEnv(): Promise<void> {
 	if (!shellEnvPromise) {
 		if (process.platform === "win32") {
@@ -2148,14 +2157,23 @@ function ensureShellEnv(): Promise<void> {
 			}
 			shellEnvPromise = resolveShellEnvWithSpec(probe, runLoginShell).then((resolved) => {
 				cachedShellEnv = resolved;
+				launchTiming.mark("shellEnvReady");
 				if (!resolved) {
 					console.error("AO: could not read the login-shell environment; falling back to the process environment.");
 				}
 			});
 			return shellEnvPromise;
 		}
+		const firstProbe = !shellEnvProbed;
+		shellEnvProbed = true;
 		shellEnvPromise = resolveShellEnv(process.env, runLoginShell, configuredLoginShell).then((resolved) => {
 			cachedShellEnv = resolved;
+			// The daemon spawn waits on this probe; ao.launches.timed reports when it
+			// settled. A failed first probe is retried before a spawn, so the retry
+			// records the time; a launch that attaches without retrying reports the
+			// failed probe's time (shellEnvFirstProbe) instead.
+			if (firstProbe) launchTiming.mark("shellEnvFirstProbe");
+			if (resolved || !firstProbe) launchTiming.mark("shellEnvReady");
 			if (!resolved) {
 				console.error("AO: could not read the login-shell environment; falling back to a static PATH floor.");
 			}
@@ -2176,13 +2194,15 @@ function retryFailedEarlyShellEnvProbe(): Promise<void> {
 }
 
 // The daemon spawn waits on this probe (0.2-2s), so start it with the process
-// rather than after the window opens. Windows probes the shell chosen in UI
-// settings, which are not loaded yet, so it still starts with the daemon.
-let earlyShellEnvProbe: Promise<void> | null = null;
-if (process.platform !== "win32") {
-	earlyShellEnvProbe = ensureShellEnv();
-	earlyShellEnvProbe.catch(() => undefined);
+// rather than after the window opens. Windows probes the terminal shell chosen
+// in UI settings, so it reads that setting now, from the same file app ready
+// loads it from, instead of waiting for it.
+if (process.platform === "win32") {
+	const runFile = runFilePath();
+	if (runFile) terminalShellPreference = readUiSettingsSync(path.dirname(runFile)).terminalShell;
 }
+let earlyShellEnvProbe: Promise<void> | null = ensureShellEnv();
+earlyShellEnvProbe.catch(() => undefined);
 
 // One id per app launch, minted eagerly so every daemon spawn in this process
 // (including supervisor restarts) reports the same run. An explicit
@@ -2657,6 +2677,7 @@ async function refreshDaemonStatus(): Promise<DaemonStatus> {
 
 // keepAlive carries a failed launch's captured keep-alive choice into its retry.
 async function startDaemon(options: { forceReplaceAdopted?: boolean; autoRestartIntent?: DaemonAutoRestartIntent; trigger?: DaemonStartTrigger; keepAlive?: boolean } = {}): Promise<DaemonStatus> {
+	launchTiming.mark("daemonStartCalled");
 	if (!options.autoRestartIntent && daemonStartAutoRestartIntent) {
 		daemonStartEpoch += 1;
 		daemonStartPromise = null;
@@ -2948,6 +2969,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 
 	// Every path from here spawns a daemon, which needs the login-shell env.
 	await shellEnvReady;
+	launchTiming.mark("daemonShellEnvAwaited");
 	if (startCancelled()) {
 		return daemonStatus;
 	}
@@ -3600,6 +3622,25 @@ function reportDaemonRestartFailure(error: unknown): DaemonStatus {
 		code: "spawn_failed",
 	});
 	return daemonStatus;
+}
+
+// Boot starts the daemon without awaiting it. A spawn that throws would
+// otherwise be an unhandled rejection that leaves the UI on "starting". A
+// start that a stop or a newer start replaced (the epoch moved) or that the
+// quit cancelled reports nothing, so its failure cannot overwrite their status.
+function startDaemonAtLaunch(): void {
+	const start = startDaemon();
+	// startDaemon fixes its epoch before its first await, so this is the start's own.
+	const startEpoch = daemonStartEpoch;
+	void start.catch((error: unknown) => {
+		if (startEpoch !== daemonStartEpoch || browserQuitRequested) return;
+		setDaemonStatus({
+			state: "error",
+			message: `Could not start the Orchestrator daemon: ${error instanceof Error ? error.message : String(error)}`,
+			details: daemonOutput.trim() || undefined,
+			code: "spawn_failed",
+		});
+	});
 }
 
 async function startDaemonForRestart(autoRestartIntent?: DaemonAutoRestartIntent, trigger?: DaemonStartTrigger, keepAlive?: boolean): Promise<DaemonStatus> {
@@ -4388,8 +4429,11 @@ ipcMain.handle("telemetry:launchSteps", (event): LaunchSteps | null => {
 	const spawned = marks.daemonSpawned;
 	const ready = marks.daemonReady;
 	return {
+		moduleLoadedMs: marks.moduleLoaded,
 		appReadyMs: marks.appReady,
+		rendererLoadedMs: marks.rendererLoaded,
 		windowShownMs: marks.windowShown,
+		shellEnvMs: marks.shellEnvReady ?? marks.shellEnvFirstProbe,
 		serverSpawnMs: spawned,
 		serverReadyMs: ready,
 		...(ready === undefined ? {} : { serverReused: spawned === undefined || spawned > ready }),
@@ -4574,8 +4618,13 @@ const refreshLentLinks = async (): Promise<void> => {
 	});
 };
 onDaemonReady = () => {
-	void refreshLentLinks();
-	void remotesIpc.syncComputerUseTarget();
+	// An early-started daemon can be ready before Electron is. These read the
+	// signed-in account, whose store needs safeStorage, which on Linux only
+	// works after app ready; before it the account reads as signed out.
+	void app.whenReady().then(() => {
+		void refreshLentLinks();
+		void remotesIpc.syncComputerUseTarget();
+	});
 };
 if (daemonStatus.state === "ready") onDaemonReady();
 
@@ -5935,10 +5984,12 @@ app.whenReady().then(async () => {
 	exitFeedbackFacts.start();
 	// Boot the daemon alongside the window, not after it: the board cannot show
 	// until the daemon answers. createWindow links the browser runtime itself
-	// when the daemon is already ready by the time the window exists. Windows
-	// keeps the old order until this path has been tried there.
-	const daemonStartsWithWindow = process.platform !== "win32";
-	if (daemonStartsWithWindow) void startDaemon();
+	// when the daemon is already ready by the time the window exists. Most macOS
+	// and Linux launches already started it before the app was ready (end of
+	// this file). Those skip this call: if that daemon already exited (a crash,
+	// or `ao stop` during startup), its exit handler owns the restart decision
+	// and a second start here would override it.
+	if (!daemonStartedEarly) startDaemonAtLaunch();
 	await createWindow();
 	if (browserQuitRequested) return;
 	// Not awaited: launch must not wait on this network fetch (up to 10 s). It
@@ -6004,7 +6055,6 @@ app.whenReady().then(async () => {
 			})
 			.catch((err) => console.warn("stale AO copy cleanup failed:", err));
 	}
-	if (!daemonStartsWithWindow) void startDaemon();
 	initAutoUpdates();
 
 	// Windows/Linux: on first launch, the deep-link URL may arrive as a
@@ -6171,3 +6221,19 @@ app.on("window-all-closed", () => {
 		app.quit();
 	}
 });
+
+launchTiming.mark("moduleLoaded");
+
+// Spawn the daemon while Electron is still starting. On a cold macOS launch the
+// spawn used to wait for app ready (~1.1 s median) and the setup after it
+// (~0.65 s), and the sidebar waits on the daemon in most launches. Kept at the
+// end of the module so every binding startDaemon reads is initialized; it still
+// waits for the login-shell env probe, which starts with the process.
+if (hasSingleInstanceLock && startsDaemonBeforeAppReady({
+	platform: process.platform,
+	isPackaged: app.isPackaged,
+	inApplicationsFolder: () => app.isInApplicationsFolder(),
+})) {
+	daemonStartedEarly = true;
+	startDaemonAtLaunch();
+}

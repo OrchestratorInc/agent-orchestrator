@@ -6,6 +6,7 @@ import path from "node:path";
 import {
 	coerceUiSettings,
 	readUiSettings,
+	readUiSettingsSync,
 	writeUiSettings,
 	UI_SETTINGS_FILE_NAME,
 	DEFAULT_UI_SETTINGS,
@@ -22,6 +23,14 @@ describe("ui-settings", () => {
 
 	it("returns safe defaults when no file exists", async () => {
 		expect(await readUiSettings(dir)).toEqual(DEFAULT_UI_SETTINGS);
+	});
+
+	it("reads the same settings synchronously, with defaults for a missing or corrupt file", async () => {
+		expect(readUiSettingsSync(dir)).toEqual(DEFAULT_UI_SETTINGS);
+		await writeUiSettings(dir, { locale: "zh-CN" });
+		expect(readUiSettingsSync(dir)).toEqual(await readUiSettings(dir));
+		await writeFile(path.join(dir, UI_SETTINGS_FILE_NAME), "{not json");
+		expect(readUiSettingsSync(dir)).toEqual(DEFAULT_UI_SETTINGS);
 	});
 
 	it("round-trips written locale", async () => {

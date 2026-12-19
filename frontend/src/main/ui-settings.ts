@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DEFAULT_UI_SETTINGS, coerceUiSettings, type UiSettings } from "../shared/ui-locale";
@@ -51,6 +52,25 @@ function runSettingsOperation<T>(operation: () => Promise<T>): Promise<T> {
 /** Read UI settings, tolerating a missing or corrupt file (returns defaults). */
 export async function readUiSettings(stateDir: string): Promise<UiSettings> {
 	return readUiSettingsUnlocked(stateDir);
+}
+
+/**
+ * Read UI settings synchronously, tolerating a missing or corrupt file. Only
+ * for module load, before the event loop runs: Windows reads its terminal shell
+ * here so the login-shell probe can start with the process.
+ */
+export function readUiSettingsSync(stateDir: string): UiSettings {
+	let raw: string;
+	try {
+		raw = readFileSync(path.join(stateDir, UI_SETTINGS_FILE_NAME), "utf8");
+	} catch {
+		return { ...DEFAULT_UI_SETTINGS };
+	}
+	try {
+		return coerceUiSettings(JSON.parse(raw));
+	} catch {
+		return { ...DEFAULT_UI_SETTINGS };
+	}
 }
 
 /** Atomically and serially merge-write UI settings (temp file + rename). */

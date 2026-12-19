@@ -105,7 +105,7 @@ export const PERFORMANCE_SUMMARY_COUNTS = [
 ];
 
 /** Main-process launch steps on a cold or first launch, in ms since the process started. */
-export const LAUNCH_STEP_PROPERTIES = ["to_app_ready_ms", "to_window_shown_ms", "to_server_spawn_ms", "to_server_ready_ms"] as const;
+export const LAUNCH_STEP_PROPERTIES = ["to_module_loaded_ms", "to_app_ready_ms", "to_renderer_loaded_ms", "to_window_shown_ms", "to_shell_env_ms", "to_server_spawn_ms", "to_server_ready_ms"] as const;
 
 const MAX_COUNT = 10_000_000;
 const MAX_LAUNCH_MS = 600_000;

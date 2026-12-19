@@ -17,8 +17,14 @@ export type LaunchTimingStart = {
  * daemon that was already running instead of spawning one.
  */
 export type LaunchSteps = {
+	/** When main's module finished loading, before Electron is ready. */
+	moduleLoadedMs?: number;
 	appReadyMs?: number;
+	/** When the shell page finished loading (did-finish-load). */
+	rendererLoadedMs?: number;
 	windowShownMs?: number;
+	/** When the login-shell env probe the daemon spawn waits on settled. */
+	shellEnvMs?: number;
 	serverSpawnMs?: number;
 	serverReadyMs?: number;
 	serverReused?: boolean;
