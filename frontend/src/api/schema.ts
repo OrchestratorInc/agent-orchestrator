@@ -11367,6 +11367,7 @@ export interface components {
         };
         EnsureAgentReadinessRequest: {
             agentIds?: string[];
+            onlyIfChanged?: boolean;
             /** @enum {string} */
             purpose: "display" | "launch";
         };

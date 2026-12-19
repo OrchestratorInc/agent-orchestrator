@@ -21,6 +21,7 @@ import (
 type AgentCatalog interface {
 	CachedReadiness(ctx context.Context) (agentsvc.Readiness, error)
 	EnsureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) (agentsvc.Readiness, error)
+	EnsureChangedReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) (agentsvc.Readiness, error)
 	List(ctx context.Context) (agentsvc.Inventory, error)
 	Refresh(ctx context.Context) (agentsvc.Inventory, error)
 	Probe(ctx context.Context, agentID string) (agentsvc.ProbeResult, error)
@@ -94,7 +95,17 @@ func (c *AgentsController) ensureReadiness(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	result, err := c.Catalog.EnsureReadiness(r.Context(), request.AgentIDs, request.Purpose)
+	ensure := c.Catalog.EnsureReadiness
+	if request.OnlyIfChanged {
+		// An empty list means every agent to EnsureReadiness; here it would
+		// mean looking at every agent's files, which no caller needs.
+		if len(request.AgentIDs) == 0 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "AGENT_IDS_REQUIRED", "onlyIfChanged needs agentIds", nil)
+			return
+		}
+		ensure = c.Catalog.EnsureChangedReadiness
+	}
+	result, err := ensure(r.Context(), request.AgentIDs, request.Purpose)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
