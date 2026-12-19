@@ -74,6 +74,9 @@ type Service struct {
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
 	prCreated              func(domain.SessionID, []string)
+	notify                 func(context.Context, ports.NotificationIntent) error
+	resolveNotification    func(context.Context, ports.NotificationResolution) error
+	repliesNotify          func(context.Context) bool
 	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	telemetry              chatTelemetry
@@ -105,7 +108,10 @@ type Service struct {
 	// versionSwitches holds the release each stopped-for-refresh session is
 	// moving to, until its wake succeeds or fails.
 	versionSwitchMu sync.Mutex
-	versionSwitches map[domain.SessionID]string
+	// queuedDeliveryCheck revalidates a queued automated message just before
+	// its delivery; see SetQueuedDeliveryCheck.
+	queuedDeliveryCheck queuedDeliveryCheckSlot
+	versionSwitches     map[domain.SessionID]string
 	// versionSwitchObserver hears how each such move ended.
 	versionSwitchObserver func(id domain.SessionID, version, result string)
 	viewMu                sync.Mutex
@@ -174,6 +180,92 @@ type Service struct {
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
 	botHomeSync        BotHomeSync
+	mcpOrigins         MCPServerOrigins
+	mcpOriginsMu       sync.Mutex
+	mcpOriginsGen      uint64
+	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
+}
+
+// MCPServerOrigins resolves configured remote MCP server origins by server name.
+type MCPServerOrigins func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string
+
+type mcpOriginsKey struct {
+	sessionID domain.SessionID
+	harness   domain.AgentHarness
+	workspace string
+	repoPath  string
+}
+
+type mcpOriginsEntry struct {
+	origins   map[string]string
+	expiresAt time.Time
+}
+
+const mcpOriginsCacheTTL = 30 * time.Second
+
+// SetMCPServerOrigins installs the fallback lookup for missing MCP server origins.
+func (s *Service) SetMCPServerOrigins(lookup MCPServerOrigins) {
+	s.mcpOriginsMu.Lock()
+	s.mcpOrigins = lookup
+	s.mcpOriginsGen++
+	s.mcpOriginsCache = nil
+	s.mcpOriginsMu.Unlock()
+}
+
+func (s *Service) fillMCPServerOrigins(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string, servers []domain.ConversationMCPServer) []domain.ConversationMCPServer {
+	if len(servers) == 0 {
+		return servers
+	}
+	missing := false
+	for _, server := range servers {
+		if server.Origin == "" {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return servers
+	}
+	s.mcpOriginsMu.Lock()
+	lookup := s.mcpOrigins
+	gen := s.mcpOriginsGen
+	key := mcpOriginsKey{sessionID: sessionID, harness: harness, workspace: workspace, repoPath: repoPath}
+	var origins map[string]string
+	cached := false
+	if lookup != nil {
+		if entry, ok := s.mcpOriginsCache[key]; ok && time.Now().Before(entry.expiresAt) {
+			origins = entry.origins
+			cached = true
+		}
+	}
+	s.mcpOriginsMu.Unlock()
+	if lookup == nil {
+		return servers
+	}
+	if !cached {
+		origins = lookup(ctx, sessionID, harness, workspace, repoPath)
+		if ctx.Err() == nil {
+			s.mcpOriginsMu.Lock()
+			if s.mcpOriginsGen == gen {
+				if s.mcpOriginsCache == nil || len(s.mcpOriginsCache) >= 64 {
+					s.mcpOriginsCache = make(map[mcpOriginsKey]mcpOriginsEntry)
+				}
+				s.mcpOriginsCache[key] = mcpOriginsEntry{origins: origins, expiresAt: time.Now().Add(mcpOriginsCacheTTL)}
+			}
+			s.mcpOriginsMu.Unlock()
+		}
+	}
+	if len(origins) == 0 {
+		return servers
+	}
+	out := make([]domain.ConversationMCPServer, len(servers))
+	copy(out, servers)
+	for i := range out {
+		if out[i].Origin == "" {
+			out[i].Origin = origins[out[i].Name]
+		}
+	}
+	return out
 }
 
 // OrchestratorUserMessage hears a message the user is sending an orchestrator. The note it returns travels
@@ -240,7 +332,7 @@ func (g controllerGate) lock(ctx context.Context) error {
 	case g <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.WithStack(ctx.Err())
 	}
 }
 
@@ -311,6 +403,15 @@ type Options struct {
 	// without the agent claiming them. It must not block. Nil leaves them to
 	// branch attribution and the agent's own claim.
 	PRCreated func(domain.SessionID, []string)
+	// Notify raises a bell notification: here, a session finishing a reply to
+	// a message the user sent it. Nil sends none.
+	Notify func(context.Context, ports.NotificationIntent) error
+	// ResolveNotification reads a session's earlier reply notification when a
+	// newer one arrives, so each session keeps at most one.
+	ResolveNotification func(context.Context, ports.NotificationResolution) error
+	// RepliesNotify reports whether a finished reply may notify: the app's
+	// Notifications revamp preview is on. Nil, or false, sends none.
+	RepliesNotify func(context.Context) bool
 	// TurnsDispatched is told the client message ids of the messages a session
 	// just handed to its agent, for delivery latency telemetry. It must not
 	// block. Nil skips it.
@@ -354,6 +455,9 @@ func New(opts Options) *Service {
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
 		prCreated:              opts.PRCreated,
+		notify:                 opts.Notify,
+		resolveNotification:    opts.ResolveNotification,
+		repliesNotify:          opts.RepliesNotify,
 		turnsDispatched:        opts.TurnsDispatched,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
@@ -1152,12 +1256,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			Effort:                 cfg.Effort,
 			Permissions:            cfg.Permissions,
 			ReadOnly:               cfg.ReadOnly,
+			NoFileEdits:            cfg.NoFileEdits,
 			SystemPrompt:           providerSystemPrompt,
 			ProviderScopeID:        providerScopeID,
 			ProviderIDsScoped:      providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
 			AdditionalDirectories:  cfg.AdditionalDirectories,
 			MCPServers:             cfg.MCPServers,
 			PromptSuggestions:      nativeSuggestions,
+			RequireHistory:         cfg.HistoryMode == ports.ChatHistoryRequired,
 		})
 	} else {
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
@@ -1171,6 +1277,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			Effort:                cfg.Effort,
 			Permissions:           cfg.Permissions,
 			ReadOnly:              cfg.ReadOnly,
+			NoFileEdits:           cfg.NoFileEdits,
 			SystemPrompt:          providerSystemPrompt,
 			ProviderScopeID:       providerScopeID,
 			AdditionalDirectories: cfg.AdditionalDirectories,
@@ -1333,8 +1440,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		if cfg.ProviderSwitch != nil {
 			providerBoundary.Strategy = domain.ConversationBranchStrategyApproximateContext
+			if cfg.ProviderSwitch.ResetContext {
+				providerBoundary.Strategy = domain.ConversationBranchStrategyContextReset
+			}
 			providerBoundary.ReplayCutoffSequence = cfg.ProviderSwitch.SourceSequence
-			providerBoundary.ReplayTruncated = true
+			providerBoundary.ReplayTruncated = !cfg.ProviderSwitch.ResetContext
 			// Stored with the branch, so a later restart of its provider reads it back.
 			providerBoundary.HandoffNote = cfg.ProviderSwitch.Bootstrap
 		}
@@ -1363,9 +1473,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// reports them as failed, so they must not stay open.
 		s.failOrphanedRequests(ctx, cfg.SessionID, conversation.ID, s.now())
 	}
-	// Unlike orphaned work, rows stranded on settled turns are never a live
-	// controller's, so a live reconnect cleans them too. The whole conversation:
-	// a handoff keeps turns another session handled in this timeline.
+	// A live reconnect restores neither settled-turn notices nor open compactions.
 	s.settleStrandedActivities(ctx, cfg.SessionID, conversation.ID)
 	// A fresh generation per launch, so events from the controller this one
 	// replaced can be told apart from the current one's.
@@ -1374,6 +1482,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	controller.turnsDispatched = s.turnsDispatched
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
+	controller.onTurnFinished = s.notifyTurnFinished
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
@@ -1383,6 +1492,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
 	}
+	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error
 	if liveReconnect {
 		if err := s.store.FailReservedQueuedBatch(ctx, conversation.ID, s.now()); err != nil {
@@ -2130,6 +2240,9 @@ func (s *Service) Resolve(
 	if err != nil {
 		return err
 	}
+	if err := s.store.RecordSessionEngaged(ctx, id, s.now()); err != nil {
+		return err
+	}
 	return controller.Resolve(ctx, requestID, decision)
 }
 
@@ -2156,6 +2269,9 @@ func (s *Service) ResolveInput(
 	}
 	controller, err := s.Controller(id)
 	if err != nil {
+		return err
+	}
+	if err := s.store.RecordSessionEngaged(ctx, id, s.now()); err != nil {
 		return err
 	}
 	return controller.ResolveInput(ctx, requestID, response)
@@ -2635,6 +2751,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 
 	return Snapshot{
 		Conversation:                     rows.Conversation,
@@ -2756,6 +2873,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 	return Snapshot{
 		Conversation:                     rows.Conversation,
 		ActiveBranch:                     rows.ActiveBranch,
@@ -3255,11 +3373,12 @@ func (s *Service) SetConfigOption(
 	if err != nil {
 		return nil, err
 	}
-	controller, release, err := s.workingController(ctx, id)
+	controller, release, err := s.admitController(ctx, id, wakeForSettings)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	defer controller.settingsGate.unlock()
 	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported
@@ -3269,8 +3388,6 @@ func (s *Service) SetConfigOption(
 			return nil, err
 		}
 	}
-	controller.configMu.Lock()
-	defer controller.configMu.Unlock()
 	previous := controller.Settings()
 	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
 	var options []ports.ChatConfigOption
@@ -3510,12 +3627,13 @@ func (s *Service) SetTurnSettings(
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return domain.ConversationSettings{}, err
 	}
-	controller, release, err := s.workingController(ctx, id)
+	controller, release, err := s.admitController(ctx, id, wakeForSettings)
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
 	defer release()
-	return s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), settings)
+	defer controller.settingsGate.unlock()
+	return s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), settings)
 }
 
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
@@ -3531,8 +3649,14 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 }
 
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
-	controller.configMu.Lock()
-	defer controller.configMu.Unlock()
+	if err := controller.settingsGate.lock(ctx); err != nil {
+		return domain.ConversationSettings{}, err
+	}
+	defer controller.settingsGate.unlock()
+	return s.setTurnSettingsLocked(ctx, controller, owner, settings)
+}
+
+func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
@@ -3672,7 +3796,7 @@ func (s *Service) relayChatTurn(
 			// The store refused a stale queue append: the session woke after the
 			// read, so its controller takes the message.
 		}
-		controller, release, err := s.admitController(ctx, id, false)
+		controller, release, err := s.admitController(ctx, id, queueIfAsleep)
 		if errors.Is(err, errAsleep) {
 			// Hibernation finished after the read: queue it after all.
 			continue

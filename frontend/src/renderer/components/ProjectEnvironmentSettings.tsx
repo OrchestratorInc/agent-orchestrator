@@ -20,25 +20,31 @@ const rowsFromEnv = (env?: Record<string, string>): Row[] =>
 function parsePastedEnv(text: string): { rows: Row[]; invalidLine?: number } {
 	const rows: Row[] = [];
 	const names = new Set<string>();
-	for (const [index, source] of text.split(/\r?\n/).entries()) {
-		const line = source.trim();
+	const lines = text.split(/\r?\n/);
+	for (let index = 0; index < lines.length; index++) {
+		const invalidLine = index + 1;
+		const line = lines[index].trimStart();
 		if (!line || line.startsWith("#")) continue;
 		const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-		if (!match) return { rows: [], invalidLine: index + 1 };
+		if (!match) return { rows: [], invalidLine };
 		const name = match[1];
 		const folded = name.toUpperCase();
-		if (folded.startsWith("AO_") || names.has(folded)) return { rows: [], invalidLine: index + 1 };
+		if (folded.startsWith("AO_") || names.has(folded)) return { rows: [], invalidLine };
 		names.add(folded);
-		let value = match[2].trim();
+		let value = match[2];
 		if (value.startsWith('"') || value.startsWith("'")) {
-			const quoted = /^(['"])(.*)\1(?:\s*#.*)?$/.exec(value);
-			if (!quoted) return { rows: [], invalidLine: index + 1 };
-			value = quoted[2];
-			if (quoted[1] === '"') value = value.replace(/\\n/g, "\n").replace(/\\r/g, "\r");
+			const doubleQuoted = value.startsWith('"');
+			const body = doubleQuoted ? String.raw`"((?:\\[\s\S]|[^"\\])*)"` : "'([^']*)'";
+			const closed = new RegExp(`^${body}`);
+			while (!closed.test(value) && index + 1 < lines.length) value += `\n${lines[++index]}`;
+			const quoted = new RegExp(String.raw`^${body}[ \t]*(?:#.*)?\s*$`).exec(value);
+			if (!quoted) return { rows: [], invalidLine };
+			value = quoted[1];
+			if (doubleQuoted) value = value.replace(/\\n/g, "\n").replace(/\\r/g, "\r");
 		} else {
 			value = value.replace(/\s+#.*$/, "").trimEnd();
 		}
-		if (value.includes("\0")) return { rows: [], invalidLine: index + 1 };
+		if (value.includes("\0")) return { rows: [], invalidLine };
 		rows.push({ name, value, visible: false });
 	}
 	return { rows };

@@ -448,6 +448,7 @@ const browserVaultStore = new VaultStore({
 const browserCredentialFiller = createCredentialFiller({ store: browserVaultStore });
 initializeDesktopLog(desktopDataDir);
 let telemetryPolicyController: DesktopTelemetryController | null = null;
+let telemetryPolicyReady: Promise<void> = Promise.resolve();
 // PostHog identity: the user-facing analytics opt-out (marker file shared with the
 // daemon) and the loopback hand-off of the signed-in AO Cloud user ID.
 const ANALYTICS_OPT_OUT_CHANGED_CHANNEL = "telemetry:analyticsOptOutChanged";
@@ -612,7 +613,7 @@ const quitConfirm = createQuitConfirmController({
 		// Mirrors desktopQuit.handleBeforeQuit: with the tray up, quitting only
 		// closes the window, and the dialog says so.
 		const request: QuitConfirmRequest = {
-			keepsRunning: trayController !== null && !browserQuitRequested && !isUpdateRestartRequested(),
+			keepsRunning: process.platform === "darwin" && trayController !== null && !browserQuitRequested && !isUpdateRestartRequested(),
 		};
 		shell?.send(QUIT_CONFIRM_REQUEST_CHANNEL, request);
 	},
@@ -1086,8 +1087,10 @@ function focusMainWindow(): void {
 }
 
 let sideLaunchState: { appRunId: string; sides: unknown[]; numbers?: Record<string, number> } | undefined;
-const SIDE_STATE_BACKSTOP_MS = 5_000;
-let sideStateTimer: ReturnType<typeof setInterval> | undefined;
+const SIDE_STATE_PENDING_MS = 5_000;
+const SIDE_STATE_BACKSTOP_MS = 60_000;
+let sideStateTimer: ReturnType<typeof setTimeout> | undefined;
+let sideStateTimerPending = false;
 const sideCloseRecovery = new SideCloseRecovery();
 const sideCloseController = new SideCloseController({
 	ledger: sideCloseRecovery,
@@ -1095,7 +1098,13 @@ const sideCloseController = new SideCloseController({
 	ensureClaimed: () => sideLaunchRecovery.ensureClaimed(),
 	capture: () => sideLaunchRecovery.captureForClose(),
 	onOwnershipChange: () => { sideLaunchState = sideCloseRecovery.state; },
-	onChange: (state: SideCloseState) => { getShellWebContents()?.send("sideChats:closeStateChanged", state); },
+	onChange: (state: SideCloseState) => {
+		getShellWebContents()?.send("sideChats:closeStateChanged", state);
+		if (sideCloseController.hasPending() && sideStateTimer && !sideStateTimerPending) {
+			clearSideStateBackstop();
+			armSideStateBackstop();
+		}
+	},
 });
 function rememberSideLaunchState(state: { appRunId: string; sides: unknown[]; numbers?: Record<string, number> }, coverage: SideSnapshotCoverage): void {
 	sideCloseRecovery.remember(state, coverage);
@@ -1103,11 +1112,24 @@ function rememberSideLaunchState(state: { appRunId: string; sides: unknown[]; nu
 	sideCloseController.reconcile(coverage);
 }
 
+function clearSideStateBackstop(): void {
+	if (sideStateTimer) clearTimeout(sideStateTimer);
+	sideStateTimer = undefined;
+	sideStateTimerPending = false;
+}
+
 function armSideStateBackstop(): void {
 	if (sideStateTimer) return;
-	sideStateTimer = setInterval(() => {
-		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) sideLaunchRecovery.captureCloseInBackground();
-	}, SIDE_STATE_BACKSTOP_MS);
+	const pending = sideCloseController.hasPending();
+	sideStateTimerPending = pending;
+	sideStateTimer = setTimeout(() => {
+		sideStateTimer = undefined;
+		sideStateTimerPending = false;
+		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) {
+			sideLaunchRecovery.captureCloseInBackground();
+			armSideStateBackstop();
+		}
+	}, pending ? SIDE_STATE_PENDING_MS : SIDE_STATE_BACKSTOP_MS);
 	sideStateTimer.unref?.();
 }
 
@@ -1127,8 +1149,7 @@ const sideLaunchRecovery = new SideLaunchRecovery({
 app.once("will-quit", () => {
 	sideLaunchRecovery.setAttachment(undefined);
 	sideCloseController.setAttachment(undefined, "unavailable");
-	if (sideStateTimer) clearInterval(sideStateTimer);
-	sideStateTimer = undefined;
+	clearSideStateBackstop();
 });
 
 // Runs each time the daemon becomes ready on a new process or port; set once
@@ -1142,8 +1163,7 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (nextStatus.state !== "ready" || daemonStatus.state !== "ready" || nextStatus.port !== daemonStatus.port || nextStatus.pid !== daemonStatus.pid) daemonAttachmentGeneration++;
 	if (nextStatus.state !== "ready") disposeBrowserRuntimeLink();
 	if (nextStatus.state !== "ready") {
-		if (sideStateTimer) clearInterval(sideStateTimer);
-		sideStateTimer = undefined;
+		clearSideStateBackstop();
 		disposeBrowserStreamLink();
 	}
 	daemonStatus = nextStatus;
@@ -1160,8 +1180,7 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (sideLaunchRecovery.setAttachment(nextStatus.state === "ready" && nextStatus.port && daemonIdentity
 		? { generation: daemonAttachmentGeneration, pid: daemonIdentity, port: nextStatus.port, appRunId }
 		: undefined)) {
-		if (sideStateTimer) clearInterval(sideStateTimer);
-		sideStateTimer = undefined;
+		clearSideStateBackstop();
 	}
 	// The daemon status/URL event above precedes the new close epoch/projection.
 	sideCloseController.setAttachment(sideLaunchRecovery.attachment, sideLaunchRecovery.status);
@@ -1576,8 +1595,8 @@ async function createWindowInternal(): Promise<void> {
 	});
 
 	mainWindow.on("close", (event) => {
-		// A close leaves the app on Windows and Linux; on macOS it only hides
-		// to the menu bar when the tray is up (otherwise the app stays as it is).
+		// A close leaves the app on Linux; on macOS and Windows it only hides
+		// to the tray when the tray is up.
 		if (process.platform !== "darwin" || trayController) quitTelemetry.begin("window_close");
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
@@ -1592,9 +1611,9 @@ async function createWindowInternal(): Promise<void> {
 			return;
 		}
 		if (chatDraftRisks.length > 0) chatDraftWindowCloseConfirmed = true;
-		// Windows and Linux: closing the last visible window quits, so it can ask
-		// for exit feedback first; hidden helper windows do not count. On macOS only a real quit asks (before-quit).
-		if (process.platform !== "darwin" && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
+		// Without the tray, closing the last visible window quits, so it can ask
+		// for exit feedback first; hidden helper windows do not count. With the tray only a real quit asks (before-quit).
+		if (process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
 			event.preventDefault();
 			return;
 		}
@@ -1859,8 +1878,8 @@ async function createWindowInternal(): Promise<void> {
 		cancelDockBounce();
 		trayLifecycle.clearPendingTarget();
 		desktopQuit.windowClosed();
-		// macOS with the tray: the red close button left the app in the menu bar.
-		if (process.platform === "darwin" && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
+		// With the tray, the close button left the app running in the tray.
+		if (trayController && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
 	});
 }
 
@@ -4168,6 +4187,7 @@ async function daemonLifetimeSessions(): Promise<number | null> {
 	}
 }
 ipcMain.handle("telemetry:getBootstrap", async () => {
+	await telemetryPolicyReady;
 	if (!telemetryPolicyController || !desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync)) return null;
 	// Opted out: no bootstrap, so the renderer never constructs a PostHog client.
 	if (telemetryIdentity.isOptedOut()) return null;
@@ -4385,7 +4405,10 @@ ipcMain.handle("telemetry:claimWebDownload", async (event): Promise<WebDownloadM
 	if (!build) return null;
 	return claimWebDownload((url, init) => net.fetch(url, init), build);
 });
-ipcMain.handle("telemetry:getPolicy", () => telemetryPolicyController?.snapshot() ?? failClosedTelemetryPolicyView());
+ipcMain.handle("telemetry:getPolicy", async () => {
+	await telemetryPolicyReady;
+	return telemetryPolicyController?.snapshot() ?? failClosedTelemetryPolicyView();
+});
 ipcMain.handle("telemetry:setEventsEnabled", (_event, input: { eventsEnabled?: unknown; expectedGeneration?: unknown }) => {
 	if (!telemetryPolicyController || typeof input?.eventsEnabled !== "boolean" || typeof input.expectedGeneration !== "string") throw new Error("invalid telemetry policy request");
 	return telemetryPolicyController.setEventsEnabled(input.eventsEnabled, input.expectedGeneration);
@@ -4542,6 +4565,14 @@ ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: 
 		? input.defaultPath.trim()
 		: "";
 	return chooseDirectory(title?.trim() || "Choose a git repository", defaultPath === "~/ao/projects" ? path.join(os.homedir(), "ao", "projects") : undefined);
+});
+ipcMain.handle("app:chooseZipFile", async (_event, title?: string) => {
+	const result = await dialog.showOpenDialog({
+		title: typeof title === "string" && title.trim() ? title.trim() : "Choose a .zip file",
+		properties: ["openFile"],
+		filters: [{ name: "Zip", extensions: ["zip"] }],
+	});
+	return result.canceled ? null : result.filePaths[0] ?? null;
 });
 ipcMain.handle("app:checkGitRepository", async (_event, remoteUrl: string) => {
 	await ensureShellEnv();
@@ -5045,11 +5076,16 @@ ipcMain.handle(
 		} else if ((process.platform === "win32" || process.platform === "linux") && shouldSignalAttention(notification.type)) {
 			if (!isFlashing) {
 				isFlashing = true;
-				mainWindow.flashFrame(true);
-				mainWindow.once("focus", () => {
+				const flashingWindow = mainWindow;
+				flashingWindow.flashFrame(true);
+				const stopFlashing = () => {
 					isFlashing = false;
-					mainWindow?.flashFrame(false);
-				});
+					flashingWindow.removeListener("focus", stopFlashing);
+					flashingWindow.removeListener("closed", stopFlashing);
+					if (!flashingWindow.isDestroyed()) flashingWindow.flashFrame(false);
+				};
+				flashingWindow.once("focus", stopFlashing);
+				flashingWindow.once("closed", stopFlashing);
 			}
 		}
 		return result;
@@ -5439,8 +5475,8 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// without activate, so nothing else recreates the shell. Hidden utility
 	// windows can linger, so the window list is not the test: recreate when
 	// there is no shell to deliver to. The queued links below flush once its
-	// fresh shell mounts. Windows/Linux quit on the last window closing, so
-	// this never fires there.
+	// fresh shell mounts. Windows with the tray stays alive the same way;
+	// Linux quits on the last window closing.
 	if (!getShellWebContents()) void createWindow();
 	focusCloudWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
@@ -5536,6 +5572,11 @@ app.on("second-instance", (_event, argv) => {
 	// path uses rather than silently dropping it.
 	const folderPath = parseOpenFolderPathArg(argv);
 	if (folderPath) {
+		if (!mainWindow) {
+			pendingFolderPath = folderPath;
+			if (windowRequestedAt > 0) focusMainWindow();
+			return;
+		}
 		const window = BaseWindow.getAllWindows()[0];
 		if (window) {
 			if (window.isMinimized()) window.restore();
@@ -5548,6 +5589,11 @@ app.on("second-instance", (_event, argv) => {
 		} else {
 			pendingFolderPath = folderPath;
 		}
+		return;
+	}
+	if (!mainWindow) {
+		// Before startup's own window, leave it to startup so only one shell opens.
+		if (windowRequestedAt > 0) focusMainWindow();
 		return;
 	}
 	const window = BaseWindow.getAllWindows()[0];
@@ -5705,12 +5751,12 @@ app.whenReady().then(async () => {
 		},
 	});
 	telemetryPolicyController = policyController;
-	try { await policyController.initialize(); }
-	catch (error) { console.error("telemetry policy bootstrap failed; reporting remains disabled:", error); }
-	// Handled main failures (including any held from before this point) go
-	// through the same consent check as renderer captures.
-	setMainErrorSink((capture) => { policyController.captureMain(capture); });
-	syncTelemetryRetryTimer(policyController.snapshot());
+	telemetryPolicyReady = policyController.initialize()
+		.catch((error) => { console.error("telemetry policy bootstrap failed; reporting remains disabled:", error); })
+		.then(() => {
+			setMainErrorSink((capture) => { policyController.captureMain(capture); });
+			syncTelemetryRetryTimer(policyController.snapshot());
+		});
 	// Capture install provenance BEFORE relocation. moveToApplicationsFolder()
 	// relaunches from /Applications WITHOUT forwarding our --installed-via arg, and
 	// code past a successful move never runs in this instance, so a post-move-only
@@ -5837,6 +5883,7 @@ app.whenReady().then(async () => {
 				desktopQuit.quitCompletely();
 			},
 			locale: initialUiSettings.locale,
+			iconPath: process.platform === "win32" ? windowIconPath() : undefined,
 		});
 	}
 	if (trayController) {
@@ -5844,6 +5891,8 @@ app.whenReady().then(async () => {
 			baseURL: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
 			request: (url, init) => fetch(url, init),
 			setState: (active) => trayController?.setAwakeState(active),
+			pollIntervalMs: 15_000,
+			idlePollIntervalMs: 60_000,
 			// Every shell window shows Stay Awake in its sidebar and gets each change.
 			// The shell is a WebContentsView, so BrowserWindow.getAllWindows() misses it.
 			onAwakeState: (state) => {
@@ -6096,7 +6145,7 @@ process.on("exit", () => {
 });
 
 app.on("window-all-closed", () => {
-	if (process.platform !== "darwin") {
+	if (process.platform !== "darwin" && !trayController) {
 		app.quit();
 	}
 });

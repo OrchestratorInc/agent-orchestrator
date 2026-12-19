@@ -432,7 +432,7 @@ func Registrable(dir, reference string) (domain.SessionArtifactRegistration, err
 		return domain.SessionArtifactRegistration{}, ErrNotRegistrable //nolint:nilerr // os.Root refuses a path that leaves dir
 	}
 	if info.Mode().IsRegular() || (info.IsDir() && IsBundleDir(info.Name())) {
-		return domain.SessionArtifactRegistration{Path: rel, File: fullIdentity(filepath.Join(dir, filepath.FromSlash(rel)), info)}, nil
+		return domain.SessionArtifactRegistration{Path: rel, File: fullIdentity(filepath.Join(dir, filepath.FromSlash(rel)), info), Bundle: info.IsDir()}, nil
 	}
 	return domain.SessionArtifactRegistration{}, ErrNotRegistrable
 }

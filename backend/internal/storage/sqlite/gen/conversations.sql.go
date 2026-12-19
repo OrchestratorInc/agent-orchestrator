@@ -787,7 +787,11 @@ func (q *Queries) FailDetachedSubagentActivities(ctx context.Context, arg FailDe
 
 const failOrphanedConversationActivities = `-- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = ?1
+SET status = 'failed', revision = revision + 1, updated_at = ?1,
+    detail_json = CASE WHEN turn_id IS NULL AND kind = 'system'
+        AND json_extract(detail_json, '$.event') = 'compaction'
+        THEN json_set(detail_json, '$.error', 'No result reported')
+        ELSE detail_json END
 WHERE status = 'running'
   AND (
       turn_id IN (
@@ -5870,6 +5874,66 @@ func (q *Queries) SelectSupersededArmedEventTurn(ctx context.Context, newerID st
 	return i, err
 }
 
+const selectTurnLastAssistantText = `-- name: SelectTurnLastAssistantText :one
+SELECT text FROM conversation_messages
+WHERE conversation_id = ? AND turn_id = ? AND role = 'assistant'
+ORDER BY sequence DESC
+LIMIT 1
+`
+
+type SelectTurnLastAssistantTextParams struct {
+	ConversationID string
+	TurnID         sql.NullString
+}
+
+// The last thing the agent said in a turn.
+func (q *Queries) SelectTurnLastAssistantText(ctx context.Context, arg SelectTurnLastAssistantTextParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, selectTurnLastAssistantText, arg.ConversationID, arg.TurnID)
+	var text string
+	err := row.Scan(&text)
+	return text, err
+}
+
+const selectTurnLeadUserMessage = `-- name: SelectTurnLeadUserMessage :one
+SELECT m.origin, m.sender_session_id, m.authored_by_user,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM conversation_messages earlier
+           WHERE earlier.conversation_id = m.conversation_id
+             AND earlier.role = 'user'
+             AND earlier.sequence < m.sequence
+       ) AS INTEGER) AS first_user_message
+FROM conversation_messages m
+WHERE m.conversation_id = ? AND m.turn_id = ? AND m.role = 'user'
+ORDER BY m.sequence
+LIMIT 1
+`
+
+type SelectTurnLeadUserMessageParams struct {
+	ConversationID string
+	TurnID         sql.NullString
+}
+
+type SelectTurnLeadUserMessageRow struct {
+	Origin           domain.MessageOrigin
+	SenderSessionID  string
+	AuthoredByUser   int64
+	FirstUserMessage int64
+}
+
+// The message that started a turn: its first user message, and whether it is
+// the conversation's first user message (a spawned session's task).
+func (q *Queries) SelectTurnLeadUserMessage(ctx context.Context, arg SelectTurnLeadUserMessageParams) (SelectTurnLeadUserMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, selectTurnLeadUserMessage, arg.ConversationID, arg.TurnID)
+	var i SelectTurnLeadUserMessageRow
+	err := row.Scan(
+		&i.Origin,
+		&i.SenderSessionID,
+		&i.AuthoredByUser,
+		&i.FirstUserMessage,
+	)
+	return i, err
+}
+
 const selectUnarmedFailedConversationTurnsSince = `-- name: SelectUnarmedFailedConversationTurnsSince :many
 SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json FROM conversation_turns
 WHERE state = 'failed' AND handled_by_review_id IS NULL AND rolled_back_at IS NULL
@@ -6406,12 +6470,16 @@ func (q *Queries) SettleStoppedControllerTurns(ctx context.Context, arg SettleSt
 
 const settleStrandedConversationActivities = `-- name: SettleStrandedConversationActivities :exec
 UPDATE conversation_activities
-SET status = CASE (SELECT settled.state FROM conversation_turns AS settled WHERE settled.id = conversation_activities.turn_id)
+SET status = CASE WHEN turn_id IS NULL THEN 'failed'
+    ELSE CASE (SELECT settled.state FROM conversation_turns AS settled WHERE settled.id = conversation_activities.turn_id)
         WHEN 'completed' THEN 'completed'
         WHEN 'recovered' THEN 'recovered'
         WHEN 'interrupted' THEN 'cancelled'
         ELSE 'failed'
-    END,
+    END END,
+    detail_json = CASE WHEN turn_id IS NULL
+        THEN json_set(detail_json, '$.error', 'No result reported')
+        ELSE detail_json END,
     revision = revision + 1,
     updated_at = ?1
 WHERE conversation_activities.conversation_id = ?2
@@ -6420,13 +6488,16 @@ WHERE conversation_activities.conversation_id = ?2
   -- its turn settled is still in flight, and its terminal update skips a row that
   -- is no longer running, so settling it here would lose the real outcome.
   AND kind <> 'ao_action'
-  AND turn_id IN (
+  AND (turn_id IN (
       -- Every settled turn in the conversation, including turns an earlier
       -- session handled before a handoff kept them in this timeline.
       SELECT owner.id FROM conversation_turns AS owner
       WHERE owner.conversation_id = ?2
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
-  )
+  ) OR (
+      turn_id IS NULL AND kind = 'system'
+      AND json_extract(detail_json, '$.event') = 'compaction'
+  ))
 `
 
 type SettleStrandedConversationActivitiesParams struct {
@@ -6434,10 +6505,7 @@ type SettleStrandedConversationActivitiesParams struct {
 	ConversationID string
 }
 
-// A running row on a turn that has already settled can never finish. Older
-// daemons stored replayed provider retry/limit notices this way, after their turn
-// had ended, so clients showed a spinner that never stopped. Give each one the
-// status SettleTurn would have written (terminalActivityStatus).
+// Settle rows on finished turns and idle compactions with no restored outcome.
 func (q *Queries) SettleStrandedConversationActivities(ctx context.Context, arg SettleStrandedConversationActivitiesParams) error {
 	_, err := q.db.ExecContext(ctx, settleStrandedConversationActivities, arg.UpdatedAt, arg.ConversationID)
 	return err

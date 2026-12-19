@@ -13,7 +13,7 @@
  */
 
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
 import { Copy, Download } from "@/components/app-icons";
@@ -23,7 +23,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { copyChatImage, saveChatImage } from "./chat-image-actions";
-import { useChatImageSrc } from "./chat-image-source";
+import { useChatImageSrc, useCloudChatImagePath, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { ATTACHMENT_TILE_CLASS } from "./messageAttachments";
 
 /** Thumbnails in a gallery share one height so the row reads as a set. */
@@ -104,19 +104,33 @@ function ChatImageMenu({ url, label, children }: { url: string; label: string; c
  * A source that fails falls back to its alt text rather than a broken-image box,
  * matching `MarkdownImage` in the file viewer.
  */
-export function ChatImage({ src, alt, inline, onError: onLoadError }: {
+type ChatImageProps = {
 	src?: string | Blob;
 	alt?: string;
 	/** A chip sized for a line of prose. */
 	inline?: boolean;
 	/** Told when `src` fails, so the caller can offer another source in its place. */
 	onError?: () => void;
-}) {
+};
+
+export function ChatImage(props: ChatImageProps) {
+	const cloudPath = useCloudChatImagePath(typeof props.src === "string" ? props.src : undefined);
+	return cloudPath ? <CloudChatImage {...props} path={cloudPath} /> : <ChatImageView {...props} />;
+}
+
+/** A Cloud chat's workspace image, read through the control plane and drawn as any chat image. */
+function CloudChatImage({ path, ...props }: ChatImageProps & { path: string }) {
+	const src = useCloudWorkspaceImageSrc(path);
+	return <ChatImageView {...props} src={src ?? (typeof props.src === "string" ? undefined : props.src)} alt={props.alt ?? path} />;
+}
+
+function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProps) {
 	const { t } = useTranslation();
 	const inGallery = useContext(InGallery);
 	const inAttachmentRow = useContext(InAttachmentRow);
 	const inLink = useContext(InLink);
 	const [open, setOpen] = useState(false);
+	const focusBeforePress = useRef<HTMLElement | null>(null);
 	// The failed URL rather than a boolean: a new URL deserves its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const rawUrl = typeof src === "string" ? src : undefined;
@@ -160,7 +174,14 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 		<>
 			<ChatImageMenu url={url} label={label}>
 				<Pressable
-					onClick={() => setOpen(true)}
+					onMouseDown={(event) => {
+						if (event.button === 0) focusBeforePress.current = document.activeElement as HTMLElement | null;
+					}}
+					onClick={(event) => {
+						if (event.detail > 0) focusBeforePress.current?.focus({ preventScroll: true });
+						focusBeforePress.current = null;
+						setOpen(true);
+					}}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
 					className={cn(
 						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",

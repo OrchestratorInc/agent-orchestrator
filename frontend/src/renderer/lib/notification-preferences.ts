@@ -17,8 +17,9 @@ import type { NotificationFilters } from "../../shared/ui-locale";
  * get a kind: a switch that gates nothing would read as broken.
  */
 export const NOTIFICATION_KINDS = [
-	{ id: "needs_input", types: ["needs_input", "browser_approval"] },
+	{ id: "needs_input", types: ["needs_input"] },
 	{ id: "agent_completed", types: ["agent_completed"] },
+	{ id: "turn_finished", types: ["turn_finished"] },
 	{ id: "agent_failed", types: ["agent_failed"] },
 	{ id: "pr_opened", types: ["pr_opened"] },
 	{ id: "review_completed", types: ["review_completed"] },
@@ -32,6 +33,19 @@ export const NOTIFICATION_KINDS = [
 ] as const satisfies readonly { id: string; types: readonly string[] }[];
 
 export type NotificationKindId = (typeof NOTIFICATION_KINDS)[number]["id"];
+
+/**
+ * Kinds only the Notifications revamp sends. Without it they count as muted,
+ * so their rows stay out of the bell, its badge, popups and the OS.
+ */
+export const REVAMP_NOTIFICATION_KINDS: readonly NotificationKindId[] = ["turn_finished"];
+
+/** The preferences in effect: the saved ones, with the revamp's kinds muted while it is off. */
+export function withRevampKinds(preferences: NotificationPreferences, revamp: boolean): NotificationPreferences {
+	const missing = revamp ? [] : REVAMP_NOTIFICATION_KINDS.filter((kind) => !preferences.filters.mutedKinds.includes(kind));
+	if (missing.length === 0) return preferences;
+	return { ...preferences, filters: { ...preferences.filters, mutedKinds: [...preferences.filters.mutedKinds, ...missing] } };
+}
 
 const KIND_BY_TYPE = new Map<string, NotificationKindId>(
 	NOTIFICATION_KINDS.flatMap((kind) => kind.types.map((type) => [type, kind.id] as const)),

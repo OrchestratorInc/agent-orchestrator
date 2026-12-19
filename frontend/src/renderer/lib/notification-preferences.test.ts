@@ -6,6 +6,7 @@ import {
 	isSourceAllowed,
 	notificationKind,
 	remoteNotificationSource,
+	withRevampKinds,
 	type NotificationPreferences,
 } from "./notification-preferences";
 
@@ -17,7 +18,6 @@ describe("notification preferences", () => {
 			Object.fromEntries(
 				[
 					"needs_input",
-					"browser_approval",
 					"ready_to_merge",
 					"pr_merged",
 					"pr_closed_unmerged",
@@ -25,6 +25,7 @@ describe("notification preferences", () => {
 					"review_changes_requested",
 					"review_feedback",
 					"agent_completed",
+					"turn_finished",
 					"agent_failed",
 					"pr_opened",
 					"merge_requested",
@@ -37,7 +38,6 @@ describe("notification preferences", () => {
 			),
 		).toEqual({
 			needs_input: "needs_input",
-			browser_approval: "needs_input",
 			ready_to_merge: "ready_to_merge",
 			pr_merged: "pr_merged",
 			pr_closed_unmerged: "pr_closed",
@@ -45,6 +45,7 @@ describe("notification preferences", () => {
 			review_changes_requested: "review_changes",
 			review_feedback: "review_changes",
 			agent_completed: "agent_completed",
+			turn_finished: "turn_finished",
 			agent_failed: "agent_failed",
 			pr_opened: "pr_opened",
 			merge_requested: "merge_requests",
@@ -104,5 +105,17 @@ describe("notification preferences", () => {
 		expect(isNotificationAllowed(preferences, "needs_input", "remote:host-b")).toBe(true);
 		expect(isNotificationAllowed({ ...everything, enabled: false }, "needs_input", "local")).toBe(false);
 		expect(allowsEveryNotification({ ...everything, enabled: false })).toBe(false);
+	});
+
+	it("keeps a session's replies out while the Notifications revamp is off", () => {
+		const off = withRevampKinds(everything, false);
+		expect(isNotificationAllowed(off, "turn_finished", "local")).toBe(false);
+		expect(isNotificationAllowed(off, "needs_input", "local")).toBe(true);
+		// Counts then subtract the hidden rows instead of trusting the servers' totals.
+		expect(allowsEveryNotification(off)).toBe(false);
+		expect(withRevampKinds(everything, true)).toBe(everything);
+		const muted: NotificationPreferences = { enabled: true, filters: { mutedKinds: ["turn_finished"], mutedSources: [] } };
+		expect(withRevampKinds(muted, false)).toBe(muted);
+		expect(isNotificationAllowed(withRevampKinds(muted, true), "turn_finished", "local")).toBe(false);
 	});
 });
