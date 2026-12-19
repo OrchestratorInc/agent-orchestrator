@@ -851,10 +851,10 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 }
 
 // claimsFirstSession reports whether a session with this requested output
-// can be the install's first: a routine worker is not, so it neither takes nor
-// blocks the claim.
+// can be the install's first: a routine worker or a stored session of the
+// removed onboarding chat is not, so it neither takes nor blocks the claim.
 func claimsFirstSession(output domain.RequestedOutput) bool {
-	return output != domain.RequestedOutputRoutine
+	return output != domain.RequestedOutputRoutine && output != domain.RequestedOutputLegacyOnboarding
 }
 
 // finishFirstSession is firstSession.finish for a spawn that takes part in the

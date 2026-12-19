@@ -30703,6 +30703,7 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - onboarding
           type: string
         reviewerConfig:
           $ref: '#/components/schemas/AgentConfig'
@@ -37539,6 +37540,7 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - onboarding
           type: string
         reviewerConfig:
           $ref: '#/components/schemas/AgentConfig'

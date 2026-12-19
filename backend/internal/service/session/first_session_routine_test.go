@@ -43,4 +43,9 @@ func TestRoutineSpawnLeavesFirstSessionToThePersonsSession(t *testing.T) {
 	if !svc.onlySession(context.Background(), "other") {
 		t.Fatal("onlySession counts the routine session as another session")
 	}
+	// A session stored by the removed onboarding chat is exempt the same way.
+	st.sessions["onboarding-1"] = domain.SessionRecord{ID: "onboarding-1", RequestedOutput: domain.RequestedOutputLegacyOnboarding}
+	if !svc.onlySession(context.Background(), "other") {
+		t.Fatal("onlySession counts a stored onboarding session as another session")
+	}
 }

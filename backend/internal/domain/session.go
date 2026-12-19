@@ -106,6 +106,10 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
+// RequestedOutputLegacyOnboarding is stored on sessions from the removed
+// first-run onboarding chat. Read-only: Valid rejects it for new spawns.
+const RequestedOutputLegacyOnboarding RequestedOutput = "onboarding"
+
 // RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
 // routine. It is hidden from the user, reports to the orchestrator, and is
 // removed after its result is delivered. Only the daemon sets it.
@@ -540,7 +544,7 @@ type SessionRecord struct {
 	OutputType         SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
 	// RequestedOutput is the deliverable requested at spawn. It is fixed after
 	// insertion so restore and agent switching rebuild the same worker prompt.
-	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
 	Metadata        SessionMetadata `json:"-"`
 	// CleanupGeneration is a monotonic counter bumped each time the session is
 	// un-terminated (spawn/restore). The terminal-resource reconciler stamps its
