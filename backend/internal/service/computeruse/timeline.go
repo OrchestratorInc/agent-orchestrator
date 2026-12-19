@@ -216,8 +216,8 @@ const maxTimelineLine = 4 << 20
 
 // Timeline returns sessionID's computer-use calls, oldest first. A session
 // that never made one has an empty timeline.
-func (s *Service) Timeline(_ context.Context, sessionID string) ([]TimelineEntry, error) {
-	dir, err := s.images.existingScope(sessionID)
+func (s *Service) Timeline(ctx context.Context, sessionID string) ([]TimelineEntry, error) {
+	dir, err := s.images.readableScope(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -313,11 +313,11 @@ func timelineUnreadable(err error) error {
 }
 
 // ScreenshotPath returns the file of one of sessionID's screenshots.
-func (s *Service) ScreenshotPath(_ context.Context, sessionID, name string) (string, error) {
+func (s *Service) ScreenshotPath(ctx context.Context, sessionID, name string) (string, error) {
 	if !screenshotNamePattern.MatchString(name) || strings.Contains(name, "..") {
 		return "", screenshotNotFound()
 	}
-	dir, err := s.images.existingScope(sessionID)
+	dir, err := s.images.readableScope(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -334,6 +334,46 @@ func (s *Service) ScreenshotPath(_ context.Context, sessionID, name string) (str
 
 func screenshotNotFound() error {
 	return apierr.NotFound("COMPUTER_USE_SCREENSHOT_NOT_FOUND", "The screenshot is no longer available.")
+}
+
+type sessionOnlyKey struct{}
+
+// WithSessionOnly marks a read made for one session's inspector, such as a
+// paired phone's: Timeline and ScreenshotPath then never read the shared
+// folder, which holds calls made outside any session.
+func WithSessionOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sessionOnlyKey{}, true)
+}
+
+func sessionOnly(ctx context.Context) bool {
+	only, _ := ctx.Value(sessionOnlyKey{}).(bool)
+	return only
+}
+
+// readableScope is existingScope, except that a session-only read of the
+// shared folder finds nothing. The folders are compared after the file system
+// resolves the name, so another spelling of it ("SHARED", or "shared." on
+// Windows) is refused too.
+func (s imageStore) readableScope(ctx context.Context, sessionID string) (string, error) {
+	dir, err := s.existingScope(sessionID)
+	if err != nil || dir == "" || !sessionOnly(ctx) || !s.mayBeShared(dir) {
+		return dir, err
+	}
+	return "", nil
+}
+
+// mayBeShared reports whether dir is the shared folder. A folder it cannot
+// compare counts as shared, so a session-only read fails closed.
+func (s imageStore) mayBeShared(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return true
+	}
+	shared, err := os.Stat(filepath.Join(s.root, sharedScope))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return err != nil || os.SameFile(info, shared)
 }
 
 // existingScope returns sessionID's screenshot folder without creating it,
