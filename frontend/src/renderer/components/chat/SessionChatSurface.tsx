@@ -99,6 +99,8 @@ export interface ConversationWorkState {
  */
 const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.";
 
+const BTW_SKILLS = [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }];
+
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
 	onSideChatsChange,
@@ -660,6 +662,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [onSelectChat, uiSessionId]);
 	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
+	// Stable across renders: every sent message reads this list through a context.
+	const composerSkills = useMemo(() => sideCreationEnabled ? [...BTW_SKILLS, ...skills.filter((skill) => skill.name !== "btw")] : skills, [sideCreationEnabled, skills]);
 	// A background task opens in its own temporary side-panel tab.
 	const openBackgroundTask = useCallback((task: BackgroundTask) => {
 		useUiStore.getState().openTaskTab(uiSessionId, task);
@@ -1211,7 +1215,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				activateBranchDisabled={commands.activateBranchDisabled}
 				activateBranchTarget={commands.activateBranchTarget}
 				activateBranchError={commands.activateBranchError}
-				skills={sideCreationEnabled ? [...(["btw"].map((name) => ({ name, displayName: name, description: "Open a new side chat", source: "AO" }))), ...skills.filter((skill) => skill.name !== "btw")] : skills}
+				skills={composerSkills}
 				skillsLoading={skillsLoading}
 				filePaths={paths}
 				filePathsTruncated={truncated}

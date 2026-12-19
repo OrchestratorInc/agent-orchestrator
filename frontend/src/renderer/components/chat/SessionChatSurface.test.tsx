@@ -97,6 +97,7 @@ const configState = vi.hoisted(() => ({
 }));
 
 const sideMocks = vi.hoisted(() => ({
+	workspaceSkills: undefined as { name: string }[] | undefined,
 	create: vi.fn(),
 	send: vi.fn(),
 	show: vi.fn(),
@@ -185,6 +186,7 @@ vi.mock("./ChatWorkspace", async () => {
 		SENT_OUTSIDE_TRANSCRIPT: sideMocks.sentOutsideTranscript,
 		continuableTurnId: (snapshot: ConversationSnapshot) => snapshot.continueTurnId ?? "",
 		ChatWorkspace: ({
+			skills,
 			agentSwitch,
 			retryControl,
 			agentInputDisabled,
@@ -222,6 +224,7 @@ vi.mock("./ChatWorkspace", async () => {
 			onRollback?: unknown;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
+			skills?: { name: string }[];
 			onStageAttachments?: unknown;
 			settingsReady?: boolean;
 			onAddToSideChat?: typeof sideMocks.attach;
@@ -247,6 +250,7 @@ vi.mock("./ChatWorkspace", async () => {
 			snapshot: Pick<ConversationSnapshot, "conversationId" | "sessionId" | "harness" | "settings">;
 			shellTarget?: { handleId: string };
 		}) => {
+			sideMocks.workspaceSkills = skills;
 			sideMocks.workspaceSend = onSend;
 			sideMocks.stageAttachments = onStageAttachments;
 			sideMocks.settingsReady = settingsReady;
@@ -2415,6 +2419,27 @@ describe("side command routing", () => {
 		});
 		expect(sideMocks.create).not.toHaveBeenCalled();
 		expect(mainSend).toHaveBeenCalledWith(expect.objectContaining({ text: "/btw what is this?", clientMessageId: "submission-main" }));
+	});
+
+	it("keeps the composer's skills, btw first, the same list from render to render", () => {
+		const agentSkills = [{ name: "review", displayName: "review", description: "Review", source: "project" }];
+		vi.mocked(useConversationSkills).mockReturnValue({ skills: agentSkills } as unknown as ReturnType<typeof useConversationSkills>);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const surface = () => (
+			<Wrapper client={queryClient}>
+				{/* A fresh session object rerenders the memoized surface. */}
+				<SessionChatSurface session={{ ...session, provider: "codex" }} />
+			</Wrapper>
+		);
+		try {
+			const view = render(surface());
+			const first = sideMocks.workspaceSkills;
+			expect(first?.map((skill) => skill.name)).toEqual(["btw", "review"]);
+			view.rerender(surface());
+			expect(sideMocks.workspaceSkills).toBe(first);
+		} finally {
+			vi.mocked(useConversationSkills).mockImplementation(() => ({ skills: [] }) as unknown as ReturnType<typeof useConversationSkills>);
+		}
 	});
 
 	it("reports whether the session has side chats, and is creating one, only once their list has loaded", () => {

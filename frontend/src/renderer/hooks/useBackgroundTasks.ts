@@ -25,6 +25,13 @@ const finishedTaskShownMs = 30_000;
 /** Corrects a change nobody reported. The daemon's own copy expires sooner. */
 const safetyReadMs = 60_000;
 
+// observedAt changes on every read; readers drop it so an unchanged reading keeps its identity.
+function withoutSampleTime(reading: BackgroundTaskReading): BackgroundTaskReading {
+	const { observedAt, ...rest } = reading;
+	void observedAt;
+	return rest;
+}
+
 /**
  * Only attached providers are inspected; this read never wakes an agent.
  * Over the local event stream, a provider that reports changes is read again
@@ -58,6 +65,7 @@ export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = f
 			}
 			return fast ? 2_000 : 5_000;
 		},
+		select: withoutSampleTime,
 		staleTime: 1_000,
 		retry: false,
 	});
