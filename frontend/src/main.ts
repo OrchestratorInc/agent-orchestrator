@@ -3616,6 +3616,19 @@ function reportDaemonRestartFailure(error: unknown): DaemonStatus {
 	return daemonStatus;
 }
 
+// Boot starts the daemon without awaiting it. A spawn that throws would
+// otherwise be an unhandled rejection that leaves the UI on "starting".
+function startDaemonAtLaunch(): void {
+	void startDaemon().catch((error: unknown) => {
+		setDaemonStatus({
+			state: "error",
+			message: `Could not start the Orchestrator daemon: ${error instanceof Error ? error.message : String(error)}`,
+			details: daemonOutput.trim() || undefined,
+			code: "spawn_failed",
+		});
+	});
+}
+
 async function startDaemonForRestart(autoRestartIntent?: DaemonAutoRestartIntent, trigger?: DaemonStartTrigger, keepAlive?: boolean): Promise<DaemonStatus> {
 	try {
 		return await startDaemon({ autoRestartIntent, trigger: trigger ?? (autoRestartIntent ? "auto_restart" : "manual_restart"), keepAlive });
@@ -5957,7 +5970,7 @@ app.whenReady().then(async () => {
 	// `ao stop` during startup), its exit handler owns the restart decision and
 	// a second start here would override it.
 	const daemonStartsWithWindow = process.platform !== "win32";
-	if (daemonStartsWithWindow && !daemonStartedEarly) void startDaemon();
+	if (daemonStartsWithWindow && !daemonStartedEarly) startDaemonAtLaunch();
 	await createWindow();
 	if (browserQuitRequested) return;
 	// Not awaited: launch must not wait on this network fetch (up to 10 s). It
@@ -6023,7 +6036,7 @@ app.whenReady().then(async () => {
 			})
 			.catch((err) => console.warn("stale AO copy cleanup failed:", err));
 	}
-	if (!daemonStartsWithWindow) void startDaemon();
+	if (!daemonStartsWithWindow) startDaemonAtLaunch();
 	initAutoUpdates();
 
 	// Windows/Linux: on first launch, the deep-link URL may arrive as a
@@ -6202,5 +6215,5 @@ if (hasSingleInstanceLock && startsDaemonBeforeAppReady({
 	inApplicationsFolder: () => app.isInApplicationsFolder(),
 })) {
 	daemonStartedEarly = true;
-	void startDaemon();
+	startDaemonAtLaunch();
 }
