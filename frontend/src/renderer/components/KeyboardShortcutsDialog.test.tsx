@@ -105,7 +105,7 @@ describe("KeyboardShortcutsDialog", () => {
 		expect(screen.queryByText("Go back")).toBeNull();
 
 		// A "+" on its own is the plus key, not a separator to drop.
-		for (const query of ["+", "⌘+", "plus"]) {
+		for (const query of ["+", "⌘+", "plus", "-", "−", "Cmd+-", "⌘−", "minus"]) {
 			search(query);
 			expect(screen.getByText("Terminal text size"), query).toBeInTheDocument();
 			expect(screen.queryByText("Go back"), query).toBeNull();
