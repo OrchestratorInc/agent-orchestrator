@@ -21,7 +21,7 @@
   --color-fd-border: var(--border);
   --color-fd-primary: var(--primary);
   --color-fd-primary-foreground: var(--primary-foreground);
-  --color-fd-secondary: var(--inset);
+  --color-fd-secondary: var(--secondary);
   --color-fd-secondary-foreground: var(--foreground);
   --color-fd-accent: var(--hover);
   --color-fd-accent-foreground: var(--foreground);
@@ -35,13 +35,36 @@ body {
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--color-brand-logo) 22%, transparent);
+  background: color-mix(in oklab, var(--color-brand-logo) 30%, transparent);
+}
+
+/* One focus ring for every control: the brand blue, 2px, just outside. */
+:is(
+    .docs-icon-button,
+    .docs-cta,
+    .docs-search-pill,
+    .docs-pill,
+    .docs-button,
+    .docs-tab,
+    .docs-side-category,
+    .docs-side-link,
+    .docs-toc-link,
+    .docs-quiet-action,
+    .docs-showcase-tab,
+    .docs-chip,
+    .docs-tile,
+    .docs-card,
+    .docs-feature-card,
+    .docs-dock-send
+  ):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 /* ── Header ───────────────────────────────────────────────────────────────
- * A fixed 56px bar on the page colour: the mark on the left, the section
- * tabs centred, search, theme and the download pill on the right. Once the
- * page scrolls it gains a hairline and the pill fills in. */
+ * A 56px bar on the page colour: the mark and wordmark on the left, the
+ * section tabs centred, then search, theme and a filled Download button.
+ * Once the page scrolls it gains a hairline. */
 
 .docs-header {
   position: fixed;
@@ -51,28 +74,30 @@ body {
   height: var(--header-height);
   border-bottom: 1px solid transparent;
   background: var(--header);
-  backdrop-filter: saturate(1.6) blur(14px);
-  -webkit-backdrop-filter: saturate(1.6) blur(14px);
-  transition: border-color 200ms ease;
+  backdrop-filter: saturate(1.4) blur(14px);
+  -webkit-backdrop-filter: saturate(1.4) blur(14px);
+  transition: border-color var(--duration-moderate) var(--ease-out);
 }
 
 .docs-header[data-scrolled] {
-  border-bottom-color: var(--border);
+  border-bottom-color: var(--border-subtle);
 }
 
 .docs-logo {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   color: var(--foreground);
+  font-size: 16px;
+  line-height: 24px;
   text-decoration: none;
+  white-space: nowrap;
 }
 
-.docs-wordmark {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.docs-wordmark-section {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border-strong);
+  color: var(--muted-foreground);
 }
 
 .docs-tabs {
@@ -80,7 +105,7 @@ body {
   left: 50%;
   display: none;
   align-items: center;
-  gap: 28px;
+  gap: 2px;
   transform: translateX(-50%);
 }
 
@@ -91,39 +116,45 @@ body {
 }
 
 .docs-tab {
-  font-size: 15px;
+  height: 32px;
+  padding-inline: 12px;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  font-size: 14px;
+  font-weight: 500;
   line-height: 32px;
-  color: var(--body);
   text-decoration: none;
   white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 
-.docs-tab:hover,
-.docs-tab[aria-current="page"] {
+.docs-tab:hover {
+  background: var(--hover);
   color: var(--foreground);
 }
 
 .docs-tab[aria-current="page"] {
-  font-weight: 500;
+  color: var(--foreground);
 }
 
 .docs-search-pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  width: 208px;
-  height: 34px;
-  padding-inline: 12px 6px;
+  width: 220px;
+  height: 32px;
+  padding-inline: 10px 5px;
   border: 1px solid var(--border);
-  border-radius: 9999px;
-  background: var(--card);
+  border-radius: var(--radius-control);
+  background: var(--secondary);
   color: var(--muted-foreground);
   font-size: 14px;
+  transition: border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
 .docs-search-pill:hover {
   border-color: var(--border-strong);
-  color: var(--body);
+  color: var(--foreground);
 }
 
 .docs-kbd {
@@ -131,10 +162,10 @@ body {
   flex-shrink: 0;
   gap: 2px;
   align-items: center;
-  height: 22px;
-  padding-inline: 6px;
-  border-radius: 9999px;
-  background: var(--inset);
+  height: 20px;
+  padding-inline: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
   color: var(--muted-foreground);
   font-family: var(--font-sans);
   font-size: 11px;
@@ -143,11 +174,12 @@ body {
 .docs-icon-button {
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: 9999px;
-  color: var(--body);
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-icon-button:hover,
@@ -156,36 +188,23 @@ body {
   color: var(--foreground);
 }
 
-.docs-icon-button:focus-visible,
-.docs-cta:focus-visible,
-.docs-search-pill:focus-visible,
-.docs-pill:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
 .docs-cta {
   display: inline-flex;
   align-items: center;
-  height: 40px;
-  padding-inline: 18px;
-  border: 1px solid var(--border-strong);
-  border-radius: 9999px;
-  color: var(--foreground);
-  font-size: 15px;
+  height: 32px;
+  padding-inline: 14px;
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 14px;
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-cta:hover {
-  border-color: var(--foreground);
-}
-
-.docs-header[data-scrolled] .docs-cta {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--primary-hover);
 }
 
 /* ── Menus ───────────────────────────────────────────────────────────── */
@@ -195,7 +214,7 @@ body {
   flex-direction: column;
   gap: 1px;
   min-width: 11rem;
-  padding: 5px;
+  padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-overlay);
   background-color: var(--popover);
@@ -204,7 +223,7 @@ body {
 }
 
 .docs-menu-label {
-  padding: 5px 9px;
+  padding: 6px 10px 4px;
   color: var(--muted-foreground);
   font-size: 12px;
 }
@@ -213,10 +232,11 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 9px;
+  min-height: 32px;
+  padding: 6px 10px;
   border-radius: var(--radius-overlay-row);
   color: var(--foreground);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
   text-align: start;
   text-decoration: none;
@@ -235,13 +255,14 @@ body {
 }
 
 .docs-menu-item[aria-current="true"] {
+  background-color: var(--selected);
   font-weight: 500;
 }
 
 .docs-menu-separator {
   height: 1px;
   margin: 4px 6px;
-  background: var(--border);
+  background: var(--border-subtle);
 }
 
 [data-radix-popper-content-wrapper] > div:not(.docs-menu) {
@@ -256,10 +277,10 @@ body {
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding-inline: 12px 10px !important;
+  padding-inline: 10px 8px !important;
   border: 1px solid var(--border);
-  border-radius: 9999px;
-  background-color: var(--card);
+  border-radius: var(--radius-control);
+  background-color: var(--secondary);
   color: var(--foreground);
   font-size: 13px;
 }
@@ -269,7 +290,7 @@ body {
   border-color: var(--border-strong);
 }
 
-/* The search dialog: a raised card with a hairline edge. */
+/* The search dialog: the popover surface with a hairline edge. */
 .docs-search-dialog {
   border-color: var(--border) !important;
   border-radius: var(--radius-dialog) !important;
@@ -282,14 +303,13 @@ body {
 }
 
 .docs-search-dialog button[aria-selected="true"] {
-  background-color: var(--hover);
+  background-color: var(--selected);
 }
 
 /* ── Frame and sidebar ────────────────────────────────────────────────────
- * The sidebar sits on the page colour with no edge. A group opens with its
- * title in full strength; categories are quiet rows with a chevron, and the
- * pages inside an open category read in body strength, the current one in
- * full. */
+ * The sidebar sits on the page colour with no edge. Groups are separated by
+ * space, not rules: a quiet group label, categories that open in place, and
+ * 32px rows that take a soft fill on hover and a stronger one when current. */
 
 .docs-frame {
   display: flex;
@@ -316,7 +336,7 @@ body {
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 24px 30px 48px 20px;
+  padding: 24px 16px 48px;
   scrollbar-width: none;
 }
 
@@ -326,21 +346,18 @@ body {
 
 .docs-side-group {
   margin-top: 28px;
-  padding-top: 28px;
-  border-top: 1px solid var(--border);
 }
 
 .docs-side-group[data-first] {
   margin-top: 0;
-  padding-top: 12px;
-  border-top: 0;
 }
 
 .docs-side-title {
-  margin-bottom: 18px;
-  color: var(--foreground);
-  font-size: 15px;
-  font-weight: 400;
+  margin-bottom: 6px;
+  padding-inline: 10px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
   line-height: 20px;
 }
 
@@ -348,56 +365,52 @@ body {
 .docs-side-pages {
   display: flex;
   flex-direction: column;
+  gap: 1px;
 }
 
 .docs-side-pages {
-  margin-bottom: 14px;
+  margin: 1px 0 6px 10px;
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--border-subtle);
 }
 
 .docs-side-category,
 .docs-side-link {
   display: flex;
   width: 100%;
+  min-height: 32px;
   align-items: center;
   gap: 8px;
-  padding-block: 3px;
-  font-size: 15px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  font-size: 14px;
   line-height: 20px;
   text-decoration: none;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-side-category {
-  color: var(--muted-foreground);
-}
-
-.docs-side-category:hover {
-  color: var(--foreground);
-}
-
-.docs-side-category svg {
-  color: var(--muted-foreground);
-}
-
-.docs-side-link {
   color: var(--body);
 }
 
+.docs-side-category svg {
+  color: var(--passive);
+}
+
+.docs-side-link {
+  color: var(--muted-foreground);
+}
+
+.docs-side-category:hover,
 .docs-side-link:hover {
+  background: var(--hover);
   color: var(--foreground);
 }
 
 .docs-side-link[aria-current="page"] {
+  background: var(--selected);
   color: var(--foreground);
   font-weight: 500;
-}
-
-.docs-side-category:focus-visible,
-.docs-side-link:focus-visible,
-.docs-toc-link:focus-visible,
-.docs-quiet-action:focus-visible {
-  border-radius: 4px;
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 
 .docs-mobile-menu {
@@ -412,19 +425,19 @@ body {
   height: 32px;
   padding-inline: 12px;
   border-radius: 9999px;
-  color: var(--body);
+  color: var(--muted-foreground);
   font-size: 14px;
-}
-
-.docs-chip[aria-pressed="true"] {
-  background: var(--inset);
-  color: var(--foreground);
   font-weight: 500;
 }
 
+.docs-chip[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--foreground);
+}
+
 /* ── Page ─────────────────────────────────────────────────────────────────
- * A 672px reading column centred in the space beside the sidebar, and the
- * contents column on the right. A full page (the overview) takes a 56rem
+ * A reading column centred in the space beside the sidebar, and the
+ * contents column on the right. A full page (the overview) takes a wider
  * column from the sidebar's edge instead. */
 
 .docs-main {
@@ -447,7 +460,7 @@ body {
 
 @media (min-width: 80rem) {
   .docs-page {
-    padding-inline: 48px 48px;
+    padding-inline: 48px;
   }
 }
 
@@ -461,17 +474,17 @@ body {
 }
 
 .docs-page[data-full] {
-  padding-top: 48px;
+  padding-top: 64px;
 }
 
 .docs-page[data-full] .docs-article {
-  max-width: 56rem;
+  max-width: 60rem;
   margin-inline: 0;
 }
 
 @media (min-width: 64rem) {
   .docs-page[data-full] {
-    padding-inline: 32px;
+    padding-inline: 40px;
   }
 }
 
@@ -480,24 +493,24 @@ body {
 }
 
 .docs-eyebrow {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
 }
 
 .docs-title {
   color: var(--foreground);
-  font-size: 28px;
-  font-weight: 525;
+  font-size: 32px;
+  font-weight: 500;
   line-height: 1.15;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
 @media (min-width: 64rem) {
   .docs-title {
-    font-size: 30px;
+    font-size: 36px;
   }
 }
 
@@ -522,16 +535,17 @@ body {
 .docs-quiet-action {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--muted-foreground);
   font-size: 13px;
   line-height: 20px;
   text-decoration: none;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
 .docs-quiet-action svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
 }
 
@@ -541,10 +555,10 @@ body {
 
 .docs-lead {
   max-width: 42rem;
-  margin-top: 20px;
-  color: var(--body);
-  font-size: 17px;
-  line-height: 1.6;
+  margin-top: 16px;
+  color: var(--muted-foreground);
+  font-size: 18px;
+  line-height: 28px;
   text-wrap: pretty;
 }
 
@@ -569,32 +583,33 @@ body {
 }
 
 .docs-toc-title {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   color: var(--muted-foreground);
   font-size: 13px;
+  font-weight: 500;
   line-height: 20px;
 }
 
 .docs-toc-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--border-subtle);
 }
 
 .docs-toc-link {
   display: block;
   margin-left: -1px;
-  padding: 4px 0 4px 20px;
+  padding: 5px 0 5px 16px;
   border-left: 1px solid transparent;
-  color: var(--body);
+  color: var(--muted-foreground);
   font-size: 13px;
   line-height: 18px;
   text-decoration: none;
+  transition: color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 
 li[data-depth="3"] > .docs-toc-link {
-  padding-left: 32px;
+  padding-left: 28px;
 }
 
 .docs-toc-link:hover {
@@ -608,8 +623,8 @@ li[data-depth="3"] > .docs-toc-link {
 
 .docs-toc-rule {
   height: 1px;
-  margin-block: 28px 22px;
-  background: var(--border);
+  margin-block: 24px 20px;
+  background: var(--border-subtle);
 }
 
 /* ── Ask box ──────────────────────────────────────────────────────────────
@@ -637,12 +652,13 @@ li[data-depth="3"] > .docs-toc-link {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 46px;
-  padding-inline: 18px 7px;
+  height: 44px;
+  padding-inline: 14px 6px;
   border: 1px solid var(--border);
-  border-radius: 9999px;
-  background: var(--card);
+  border-radius: var(--radius-card);
+  background: var(--popover);
   box-shadow: var(--shadow-dock);
+  transition: border-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-dock:focus-within {
@@ -655,7 +671,7 @@ li[data-depth="3"] > .docs-toc-link {
   border: 0;
   background: transparent;
   color: var(--foreground);
-  font-size: 15px;
+  font-size: 14px;
   outline: none;
 }
 
@@ -668,7 +684,7 @@ li[data-depth="3"] > .docs-toc-link {
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 9999px;
+  border-radius: var(--radius-control);
   background: var(--primary);
   color: var(--primary-foreground);
 }
@@ -679,51 +695,59 @@ li[data-depth="3"] > .docs-toc-link {
 }
 
 .docs-dock-send:disabled {
-  background: var(--inset-hover);
-  color: var(--muted-foreground);
+  background: var(--secondary);
+  color: var(--passive);
   cursor: default;
 }
 
 /* ── Buttons ──────────────────────────────────────────────────────────────
- * Pills: a filled primary and an outlined secondary, 40px tall; a bare text
- * link with an arrow beside them. `.docs-button` is the compact outline pill
- * used inside articles. */
+ * 8px corners, as on the landing page: a white (or, in light, black) filled
+ * primary, a quiet translucent secondary with a hairline, and a bare text
+ * link with an arrow. `.docs-button` is the compact one used in articles. */
 
 .docs-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 40px;
-  padding-inline: 18px;
-  border: 1px solid var(--border-strong);
-  border-radius: 9999px;
+  height: 36px;
+  padding-inline: 14px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-control);
+  background: var(--secondary);
   color: var(--foreground);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 1;
   text-decoration: none;
   white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-pill:hover {
-  border-color: var(--foreground);
+  border-color: var(--border-strong);
+  background: var(--selected);
 }
 
 .docs-pill[data-variant="primary"] {
-  border-color: var(--primary);
+  border-color: transparent;
   background: var(--primary);
   color: var(--primary-foreground);
 }
 
 .docs-pill[data-variant="primary"]:hover {
-  border-color: var(--primary-hover);
   background: var(--primary-hover);
 }
 
 .docs-pill[data-variant="text"] {
-  padding-inline: 8px;
+  padding-inline: 10px;
   border-color: transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.docs-pill[data-variant="text"]:hover {
+  color: var(--foreground);
 }
 
 .docs-pill svg {
@@ -732,9 +756,10 @@ li[data-depth="3"] > .docs-toc-link {
 }
 
 .docs-pill[data-size="lg"] {
-  height: 46px;
-  padding-inline: 22px;
+  height: 44px;
+  padding-inline: 20px;
   font-size: 16px;
+  font-weight: 600;
 }
 
 .docs-button {
@@ -744,20 +769,22 @@ li[data-depth="3"] > .docs-toc-link {
   justify-content: center;
   gap: 6px;
   height: 32px;
-  padding-inline: 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: 9999px;
-  background: var(--card);
+  padding-inline: 12px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-control);
+  background: var(--secondary);
   color: var(--foreground);
   font-size: 13px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-button:hover {
-  border-color: var(--foreground);
+  border-color: var(--border-strong);
+  background: var(--selected);
 }
 
 .docs-button svg {
@@ -771,20 +798,68 @@ li[data-depth="3"] > .docs-toc-link {
   text-decoration: none;
 }
 
-/* ── Tiles (cards, plugin cards, download groups) ───────────────────── */
+/* ── Panels and card groups ───────────────────────────────────────────────
+ * A panel is a 12px container with a faint hairline. Link cards that belong
+ * together share one panel and are split by hairlines, the way the landing
+ * page lays out its plans, rather than floating as separate tiles. */
 
 .docs-tile {
-  border-radius: 20px;
-  background-color: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background-color: var(--card);
+}
+
+a.docs-tile {
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
 a.docs-tile:hover {
   background-color: var(--inset-hover);
 }
 
-a.docs-tile:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+.docs-card-grid {
+  display: grid;
+  gap: 1px;
+  margin-block: 32px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--border);
+}
+
+@media (min-width: 40rem) {
+  .docs-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .docs-card-grid > :last-child:nth-child(odd) {
+    grid-column: span 2;
+  }
+
+  .docs-card-grid[data-cols="3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .docs-card-grid[data-cols="3"] > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+}
+
+.docs-card {
+  display: block;
+  padding: 20px 22px;
+  background: var(--background);
+  color: inherit;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+a.docs-card:hover {
+  background: var(--inset-hover);
+}
+
+.docs-card:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Breakpoint switches for the header and the mobile menu. Fumadocs ships
@@ -797,7 +872,7 @@ a.docs-tile:focus-visible {
 
 .docs-header-actions {
   display: none;
-  gap: 8px;
+  gap: 6px;
 }
 
 .docs-header-mobile {
@@ -817,38 +892,53 @@ a.docs-tile:focus-visible {
 }
 
 /* ── Overview ─────────────────────────────────────────────────────────────
- * The hero: the product mark beside the section, a 56px title, a lead whose
- * first clause is in full strength, then pill actions. Below it a tray holds
- * the product, and each section opens on a rule with its title and a link. */
+ * The hero: the agents it works with, a large light-weight title whose
+ * second line is dimmed, a lead and the actions. Below it a panel holds the
+ * product, and each section opens on a small label and a two-tone title. */
 
-.docs-hero-eyebrow {
+.docs-works-with {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 24px;
-  font-size: 15px;
+  gap: 10px;
+  margin-bottom: 28px;
+  color: var(--muted-foreground);
+  font-size: 14px;
   line-height: 20px;
 }
 
-.docs-hero-mark {
-  color: var(--foreground);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.docs-works-with-logos {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.docs-hero-section {
-  padding-inline-start: 14px;
-  border-inline-start: 1px solid var(--border-strong);
-  color: var(--muted-foreground);
+.docs-glyph {
+  display: block;
+  width: 18px;
+  height: 18px;
+  background-color: var(--foreground);
+  -webkit-mask: var(--glyph) center / contain no-repeat;
+  mask: var(--glyph) center / contain no-repeat;
+}
+
+.docs-works-with-more {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 4px;
+}
+
+.docs-works-with-more:hover {
+  text-decoration-color: var(--foreground);
 }
 
 .docs-hero-title {
   max-width: 52rem;
   color: var(--foreground);
-  font-size: 40px;
-  font-weight: 500;
-  line-height: 1.08;
+  font-size: 44px;
+  font-weight: 400;
+  line-height: 1.05;
   letter-spacing: -0.03em;
   text-wrap: balance;
 }
@@ -859,17 +949,23 @@ a.docs-tile:focus-visible {
   }
 }
 
+.docs-dim {
+  display: block;
+  color: var(--dimmed);
+}
+
 .docs-hero-lead {
   max-width: 40rem;
-  margin-top: 24px;
+  margin-top: 28px;
   color: var(--muted-foreground);
   font-size: 18px;
-  line-height: 1.6;
+  line-height: 30px;
 }
 
 @media (min-width: 48rem) {
   .docs-hero-lead {
-    font-size: 19px;
+    font-size: 20px;
+    line-height: 32px;
   }
 }
 
@@ -887,25 +983,30 @@ a.docs-tile:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-top: 32px;
+  margin-top: 36px;
 }
 
 .docs-showcase {
-  margin-top: 56px;
+  margin-top: 64px;
 }
 
 .docs-showcase-tabs {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 14px;
+  display: inline-flex;
+  gap: 2px;
+  margin-bottom: 16px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
 }
 
 .docs-showcase-tab {
-  height: 36px;
-  padding-inline: 16px;
+  height: 30px;
+  padding-inline: 14px;
   border-radius: 9999px;
   color: var(--muted-foreground);
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 500;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-showcase-tab:hover {
@@ -913,25 +1014,25 @@ a.docs-tile:focus-visible {
 }
 
 .docs-showcase-tab[aria-selected="true"] {
-  background: var(--inset);
-  color: var(--foreground);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .docs-tray {
-  padding: 16px;
-  border-radius: var(--radius-tray);
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
   background: var(--inset);
 }
 
 @media (min-width: 40rem) {
   .docs-tray {
-    padding: 32px;
+    padding: 24px;
   }
 }
 
 .docs-tray-panel > figure.shiki {
   margin: 0;
-  box-shadow: var(--shadow-card);
 }
 
 .docs-tray-panel > figure.shiki [role="region"] {
@@ -943,38 +1044,55 @@ a.docs-tile:focus-visible {
   width: 100%;
   height: auto;
   border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: var(--shadow-card);
+  border-radius: var(--radius-md);
 }
 
 .docs-section-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 12px 24px;
-  margin-top: 72px;
-  margin-bottom: 20px;
-  padding-top: 40px;
-  border-top: 1px solid var(--border);
+  gap: 16px 32px;
+  margin-top: 120px;
+  margin-bottom: 32px;
+}
+
+.docs-section-header > div {
+  flex: 1 1 36rem;
+}
+
+.docs-section-label {
+  margin-bottom: 12px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .docs-section-title {
+  max-width: 52rem;
   color: var(--foreground);
-  font-size: 26px;
-  font-weight: 500;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
   scroll-margin-top: calc(var(--header-height) + 24px);
+  text-wrap: balance;
+}
+
+@media (min-width: 48rem) {
+  .docs-section-title {
+    font-size: 40px;
+  }
 }
 
 .docs-section-link,
 .docs-column-link {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   color: var(--foreground);
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -994,15 +1112,19 @@ a.docs-tile:focus-visible {
 .docs-section-lead {
   max-width: 42rem;
   margin-bottom: 24px;
-  color: var(--body);
+  color: var(--muted-foreground);
   font-size: 16px;
-  line-height: 1.6;
+  line-height: 26px;
 }
 
 .docs-feature-grid {
   display: grid;
-  gap: 12px;
-  margin-block: 28px 32px;
+  gap: 1px;
+  margin-block: 0 40px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--border);
 }
 
 @media (min-width: 48rem) {
@@ -1013,13 +1135,13 @@ a.docs-tile:focus-visible {
 
 .docs-feature-card {
   display: flex;
-  min-height: 420px;
+  min-height: 400px;
   flex-direction: column;
   overflow: hidden;
-  border-radius: var(--radius-tray);
-  background: var(--inset);
+  background: var(--background);
   color: inherit;
   text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
 a.docs-feature-card:hover {
@@ -1027,39 +1149,38 @@ a.docs-feature-card:hover {
 }
 
 a.docs-feature-card:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .docs-feature-text {
-  padding: 28px 28px 0;
+  padding: 24px 24px 0;
 }
 
 .docs-feature-title {
   color: var(--foreground);
-  font-size: 22px;
+  font-size: 17px;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 24px;
   letter-spacing: -0.015em;
 }
 
 .docs-feature-description {
-  margin-top: 10px;
-  color: var(--body);
-  font-size: 15px;
-  line-height: 1.55;
+  margin-top: 6px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 22px;
 }
 
 .docs-feature-art {
   position: relative;
   display: flex;
   margin-top: auto;
-  padding: 28px 0 0 28px;
+  padding: 28px 0 0 24px;
 }
 
 .docs-feature-art[data-align="center"] {
   justify-content: center;
-  padding-inline: 28px;
+  padding-inline: 24px;
 }
 
 .docs-feature-image {
@@ -1069,38 +1190,36 @@ a.docs-feature-card:focus-visible {
   height: 220px;
   border: 1px solid var(--border);
   border-bottom: 0;
-  border-radius: 14px 0 0;
-  box-shadow: var(--shadow-card);
+  border-radius: var(--radius-md) 0 0;
   object-fit: cover;
   object-position: left top;
 }
 
 .docs-feature-art[data-align="center"] .docs-feature-image {
   width: 78%;
-  border-radius: 22px 22px 0 0;
+  border-radius: 20px 20px 0 0;
   object-position: center top;
 }
 
 .docs-art-card {
   width: calc(100% + 24px);
-  padding: 14px 18px 18px;
+  padding: 14px 16px 16px;
   border: 1px solid var(--border);
   border-bottom: 0;
-  border-radius: 14px 0 0;
+  border-radius: var(--radius-md) 0 0;
   background: var(--card);
-  box-shadow: var(--shadow-card);
 }
 
 .docs-art-caption {
   margin-bottom: 10px;
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .docs-art-code {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 24px;
   white-space: pre;
   overflow: hidden;
@@ -1116,7 +1235,7 @@ a.docs-feature-card:focus-visible {
   align-items: center;
   gap: 12px;
   padding-block: 10px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
   color: var(--foreground);
   font-size: 14px;
 }
@@ -1127,43 +1246,54 @@ a.docs-feature-card:focus-visible {
 
 .docs-columns {
   display: grid;
-  gap: 32px;
-  margin-block: 28px 32px;
+  gap: 1px;
+  margin-block: 0 40px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--border);
 }
 
 @media (min-width: 48rem) {
   .docs-columns {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 24px;
   }
+}
+
+.docs-column {
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+  background: var(--background);
 }
 
 .docs-column-head {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
   font-size: 17px;
   font-weight: 500;
+  letter-spacing: -0.015em;
 }
 
 .docs-column-id {
   padding: 0;
   background: none;
-  color: var(--muted-foreground);
+  color: var(--passive);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 400;
+  letter-spacing: 0;
 }
 
 .docs-column-row {
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  padding-block: 12px;
-  border-bottom: 1px solid var(--border);
-  font-size: 15px;
+  padding-block: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 14px;
 }
 
 .docs-column-row dt {
@@ -1171,7 +1301,7 @@ a.docs-feature-card:focus-visible {
 }
 
 .docs-column-row dd {
-  color: var(--muted-foreground);
+  color: var(--passive);
 }
 
 .docs-column-row dd[data-supported] {
@@ -1179,17 +1309,18 @@ a.docs-feature-card:focus-visible {
 }
 
 .docs-column-link {
-  margin-top: 20px;
+  margin-top: auto;
+  padding-top: 20px;
 }
 
 .docs-in-depth {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 28px;
-  margin-top: 56px;
-  padding-top: 28px;
-  border-top: 1px solid var(--border);
-  font-size: 15px;
+  gap: 10px 24px;
+  margin-top: 64px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 14px;
   line-height: 24px;
 }
 

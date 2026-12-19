@@ -46,20 +46,6 @@ export function PageEyebrow() {
   return <p className="docs-eyebrow">{label}</p>;
 }
 
-/** The product mark and section, as on the overview's hero. */
-export function HeroEyebrow({ children }: { children?: ReactNode }) {
-  const { i18n } = useLingui();
-  const { tabs, pathname } = useNav();
-  const { category, group } = locate(tabs, pathname);
-  const section = category ? labelOf(i18n, category.name) : group ? groupTitle(i18n, group.title) : null;
-  return (
-    <div className="docs-hero-eyebrow not-prose">
-      <span className="docs-hero-mark">{children ?? "Orchestrator"}</span>
-      {section && <span className="docs-hero-section">{section}</span>}
-    </div>
-  );
-}
-
 function SearchPill() {
   const { setOpenSearch, hotKey } = useSearchContext();
   const { i18n } = useLingui();
@@ -122,8 +108,9 @@ function Logo({ homeUrl }: { homeUrl: string }) {
   return (
     <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} Docs`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/docs/ao-logo.svg" alt="" width={22} height={22} className="size-[22px] shrink-0" />
-      <span className="docs-wordmark">Docs</span>
+      <img src="/docs/ao-logo.svg" alt="" width={24} height={24} className="size-6 shrink-0" />
+      <span>{COMPANY.NAME}</span>
+      <span className="docs-wordmark-section">Docs</span>
     </Link>
   );
 }
@@ -275,7 +262,7 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
           <Close className="size-[18px]" />
         </button>
       </div>
-      <div className="px-5 pb-28">
+      <div className="px-3 pt-5 pb-28">
         <SidebarTree tab={tab} />
         <div className="mt-8 flex items-center gap-2">
           <ThemeToggle />

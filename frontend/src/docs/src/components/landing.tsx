@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Children, isValidElement, type ReactElement, type ReactNode, useState } from "react";
+import { Children, type CSSProperties, isValidElement, type ReactElement, type ReactNode, useState } from "react";
 import harnessRows from "../../.generated/agent-harnesses.json";
-import { HeroEyebrow } from "./docs-shell";
 import { ArrowRight, ArrowUpRight } from "./icons";
 
 function isExternal(href: string) {
@@ -27,12 +26,57 @@ function SmartLink({ href, children, ...rest }: SmartLinkProps) {
   );
 }
 
-/** The overview's opening: the product mark, a large title, a lead and the actions. */
-export function Hero({ title, mark, children }: { title: string; mark?: string; children: ReactNode }) {
+const WORKS_WITH = [
+  { name: "Claude Code", src: "/docs/logos/claude-code.svg" },
+  { name: "Codex", src: "/docs/logos/codex.svg" },
+  { name: "Cursor", src: "/docs/logos/cursor.svg" },
+  { name: "OpenCode", src: "/docs/logos/opencode.svg" },
+];
+
+/** An agent's mark as a one-colour glyph, the way the landing page lists them. */
+function Glyph({ src, name }: { src: string; name: string }) {
+  return <span role="img" aria-label={name} className="docs-glyph" style={{ "--glyph": `url(${src})` } as CSSProperties} />;
+}
+
+/**
+ * The overview's opening: the agents it works with, a large title whose
+ * optional second line is dimmed, a lead and the actions.
+ */
+export function Hero({
+  title,
+  subtitle,
+  worksWith = "Works with",
+  more = "more",
+  agentsHref = "/plugins/agents",
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  worksWith?: string;
+  more?: string;
+  agentsHref?: string;
+  children: ReactNode;
+}) {
+  const others = Math.max(HARNESSES.size - WORKS_WITH.length, 0);
   return (
     <div className="docs-hero not-prose">
-      <HeroEyebrow>{mark}</HeroEyebrow>
-      <h1 className="docs-hero-title">{title}</h1>
+      <div className="docs-works-with">
+        <span>{worksWith}</span>
+        <span className="docs-works-with-logos">
+          {WORKS_WITH.map((agent) => (
+            <Glyph key={agent.name} {...agent} />
+          ))}
+        </span>
+        {others > 0 && (
+          <SmartLink href={agentsHref} className="docs-works-with-more">
+            {`+${others} ${more}`}
+          </SmartLink>
+        )}
+      </div>
+      <h1 className="docs-hero-title">
+        {title}
+        {subtitle && <span className="docs-dim">{subtitle}</span>}
+      </h1>
       <div className="docs-hero-lead">{children}</div>
     </div>
   );
@@ -42,7 +86,7 @@ export function Actions({ children }: { children: ReactNode }) {
   return <div className="docs-hero-actions not-prose">{children}</div>;
 }
 
-/** A pill link: `primary` is filled, the default is outlined, `text` is bare with an arrow. */
+/** A button link: `primary` is filled, the default is a quiet surface, `text` is bare with an arrow. */
 export function Pill({ href, variant, children }: { href: string; variant?: "primary" | "text"; children: ReactNode }) {
   const external = isExternal(href);
   return (
@@ -98,11 +142,34 @@ export function Screenshot({ src, alt, width, height }: { src: string; alt: stri
   );
 }
 
-/** A section title with an optional link on the right, ruled off from the section before. */
-export function SectionHeader({ title, id, href, label }: { title: string; id?: string; href?: string; label?: string }) {
+/**
+ * A section's opening: a small label, a title whose optional second line is
+ * dimmed, and a link on the right.
+ */
+export function SectionHeader({
+  title,
+  subtitle,
+  eyebrow,
+  id,
+  href,
+  label,
+}: {
+  title: string;
+  subtitle?: string;
+  eyebrow?: string;
+  id?: string;
+  href?: string;
+  label?: string;
+}) {
   return (
     <div className="docs-section-header not-prose">
-      <h2 id={id} className="docs-section-title">{title}</h2>
+      <div>
+        {eyebrow && <p className="docs-section-label">{eyebrow}</p>}
+        <h2 id={id} className="docs-section-title">
+          {title}
+          {subtitle && <span className="docs-dim">{subtitle}</span>}
+        </h2>
+      </div>
       {href && label && (
         <SmartLink href={href} className="docs-section-link">
           {label}

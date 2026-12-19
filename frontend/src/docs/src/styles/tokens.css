@@ -1,131 +1,130 @@
-/* The docs palette: a warm paper light theme by default and a near-black
-   dark theme, chosen with the header's theme switch. Text runs in four
-   strengths (foreground for titles and active rows, body for reading,
-   muted for secondary text, passive for hints); surfaces in three (the page,
-   the inset tray behind showcases, and the raised card). */
+/* The docs palette, taken from Orchestrator's landing page and the app's
+   design system: dark first, on a cool near-black, with off-white text and
+   hairlines drawn in white at low strength. Text runs in four strengths
+   (foreground for titles and active rows, body for reading, muted for
+   secondary text, passive for hints; passive stays above 4.5:1), plus a
+   dimmed strength for the second line of a two-tone heading. Colour is kept
+   for meaning: links and inline code take the brand blue, callout icons take
+   the app's status colours. The light theme is the same system on a pale
+   cool canvas. */
 :root {
   color-scheme: light;
 
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, var(--font-geist-mono), SFMono-Regular, Menlo, monospace;
 
-  --background: #f8f8f6;
-  --foreground: #0a0a0a;
-  --body: #4d4d4c;
-  --muted-foreground: #818180;
-  --passive: #a3a3a1;
-  --card: #fdfcfb;
-  --card-foreground: #0a0a0a;
-  --inset: #f1f0ee;
-  --inset-hover: #eae8e5;
-  --popover: #fdfcfb;
-  --popover-foreground: #0a0a0a;
-  --primary: #0a0a0a;
-  --primary-hover: #333333;
-  --primary-foreground: #fdfcfb;
-  --secondary: #f1f0ee;
-  --secondary-foreground: #0a0a0a;
-  --muted: #f1f0ee;
-  --accent: #eae8e5;
-  --accent-foreground: #0a0a0a;
-  --destructive: #c74545;
+  --background: #fbfbfc;
+  --foreground: #0a0c0e;
+  --body: #3e4753;
+  --muted-foreground: #515a68;
+  --passive: #677285;
+  --dimmed: #677285;
+  --card: #ffffff;
+  --card-foreground: #0a0c0e;
+  --inset: #f3f4f6;
+  --inset-hover: #eceef1;
+  --popover: #ffffff;
+  --popover-foreground: #0a0c0e;
+  --primary: #0a0c0e;
+  --primary-hover: #252b32;
+  --primary-foreground: #fafbfd;
+  --secondary: rgb(10 12 14 / 0.04);
+  --secondary-foreground: #0a0c0e;
+  --muted: #f3f4f6;
+  --accent: #eceef1;
+  --accent-foreground: #0a0c0e;
+  --destructive: #9d0006;
   --destructive-foreground: #ffffff;
-  --border: #e5e4e1;
-  --border-strong: #d6d4d0;
-  --input: #e5e4e1;
-  --ring: #0a0a0a;
-  --header: rgb(248 248 246 / 0.92);
-  --hover: rgb(10 10 10 / 0.05);
-  --code-inline: rgb(10 10 10 / 0.05);
-  --shadow-card: 0 1px 2px rgb(10 10 10 / 0.04), 0 4px 16px -6px rgb(10 10 10 / 0.08);
-  --shadow-popover: 0 8px 28px -8px rgb(10 10 10 / 0.18), 0 1px 3px rgb(10 10 10 / 0.06);
-  --shadow-dock: 0 10px 30px -10px rgb(10 10 10 / 0.18), 0 1px 2px rgb(10 10 10 / 0.05);
+  --border: rgb(10 12 14 / 0.09);
+  --border-subtle: rgb(10 12 14 / 0.06);
+  --border-strong: rgb(10 12 14 / 0.16);
+  --input: rgb(10 12 14 / 0.12);
+  --ring: #2f6da4;
+  --header: rgb(251 251 252 / 0.94);
+  --hover: rgb(10 12 14 / 0.05);
+  --selected: rgb(10 12 14 / 0.07);
+  --code-inline: rgb(10 12 14 / 0.05);
+  --shadow-popover: 0 12px 32px -12px rgb(10 12 14 / 0.22), 0 1px 3px rgb(10 12 14 / 0.06);
+  --shadow-dock: 0 12px 32px -14px rgb(10 12 14 / 0.22);
 
-  --note: #3e5bb3;
-  --note-surface: rgb(62 91 179 / 0.06);
-  --warning: #9c7111;
-  --warning-surface: rgb(214 160 30 / 0.09);
-  --danger: #a5323c;
-  --danger-surface: rgb(199 69 69 / 0.07);
-  --success: #3f9b51;
+  --link: #2f6da4;
+  --link-hover: #24557f;
 
-  --syntax-keyword: #f2706a;
-  --syntax-string: #00a89a;
-  --syntax-function: #4b55c9;
-  --syntax-constant: #2c62a0;
-  --syntax-property: #08479a;
-  --syntax-comment: #a09595;
-  --syntax-plain: #33393f;
+  --note: #2f6da4;
+  --warning: #a86a00;
+  --danger: #9d0006;
+  --success: #1f8a43;
+
 
   --color-brand-logo: #338ad3;
 
-  --radius-xs: 5px;
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-control: 10px;
-  --radius-card: 16px;
-  --radius-tray: 28px;
-  --radius-dialog: 16px;
-  --radius-overlay: 14px;
-  --radius-overlay-row: 9px;
+  --duration-quick: 80ms;
+  --duration-fast: 120ms;
+  --duration-normal: 150ms;
+  --duration-moderate: 200ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-tray: 12px;
+  --radius-dialog: 14px;
+  --radius-overlay: 13px;
+  --radius-overlay-row: 8px;
   --size-control-md: 28px;
   --size-control-form: 32px;
 
   --header-height: 56px;
   --sidebar-width: 264px;
-  --toc-width: 240px;
-  --article-width: 672px;
+  --toc-width: 232px;
+  --article-width: 704px;
 }
 
 .dark {
   color-scheme: dark;
 
-  --background: #0d0d0d;
-  --foreground: #fafaf9;
-  --body: #d4d3d2;
-  --muted-foreground: #9c9b9a;
-  --passive: #6b6a69;
-  --card: #141414;
-  --card-foreground: #fafaf9;
-  --inset: #121212;
-  --inset-hover: #1b1b1b;
-  --popover: #171717;
-  --popover-foreground: #fafaf9;
-  --primary: #fafaf9;
-  --primary-hover: #e9e8e7;
-  --primary-foreground: #0d0d0d;
-  --secondary: #1d1d1d;
-  --secondary-foreground: #fafaf9;
-  --muted: #1d1d1d;
-  --accent: #242424;
-  --accent-foreground: #fafaf9;
-  --destructive: #e06b6b;
-  --border: #262626;
-  --border-strong: #363636;
-  --input: #262626;
-  --ring: #fafaf9;
-  --header: rgb(13 13 13 / 0.9);
-  --hover: rgb(250 250 249 / 0.06);
-  --code-inline: rgb(250 250 249 / 0.08);
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-popover: 0 10px 30px -8px rgb(0 0 0 / 0.6);
-  --shadow-dock: 0 10px 30px -10px rgb(0 0 0 / 0.7);
+  --background: #0a0c0e;
+  --foreground: #fafbfd;
+  --body: #d3d8df;
+  --muted-foreground: #a2abb7;
+  --passive: #7d8796;
+  --dimmed: #6f7b8d;
+  --card: #111418;
+  --card-foreground: #fafbfd;
+  --inset: #0e1114;
+  --inset-hover: #14181d;
+  --popover: #191d23;
+  --popover-foreground: #fafbfd;
+  --primary: #fafbfd;
+  --primary-hover: #e5e8ed;
+  --primary-foreground: #0a0c0e;
+  --secondary: rgb(255 255 255 / 0.06);
+  --secondary-foreground: #fafbfd;
+  --muted: #191d23;
+  --accent: #252b32;
+  --accent-foreground: #fafbfd;
+  --destructive: #fb4934;
+  --border: rgb(255 255 255 / 0.1);
+  --border-subtle: rgb(255 255 255 / 0.07);
+  --border-strong: rgb(255 255 255 / 0.15);
+  --input: rgb(255 255 255 / 0.15);
+  --ring: #66a4de;
+  --header: rgb(10 12 14 / 0.94);
+  --hover: rgb(255 255 255 / 0.05);
+  --selected: rgb(255 255 255 / 0.08);
+  --code-inline: rgb(255 255 255 / 0.07);
+  --shadow-popover: 0 16px 40px -12px rgb(0 0 0 / 0.7);
+  --shadow-dock: 0 16px 40px -16px rgb(0 0 0 / 0.8);
 
-  --note: #8ea4f2;
-  --note-surface: rgb(142 164 242 / 0.08);
-  --warning: #ffd27a;
-  --warning-surface: rgb(255 210 122 / 0.07);
-  --danger: #f08a92;
-  --danger-surface: rgb(240 138 146 / 0.08);
-  --success: #5cc56f;
+  --link: #66a4de;
+  --link-hover: #88b8e5;
 
-  --syntax-keyword: #ff8f87;
-  --syntax-string: #7fd6a6;
-  --syntax-function: #9aa6ff;
-  --syntax-constant: #7cb3ec;
-  --syntax-property: #8cc1ff;
-  --syntax-comment: #757070;
-  --syntax-plain: #e4e3e2;
+  --note: #60a5fa;
+  --warning: #f59e0b;
+  --danger: #fb4934;
+  --success: #4ade80;
 }
 
 @theme inline {
@@ -155,9 +154,10 @@
 @layer base {
   body {
     font-family: var(--font-sans);
-    font-feature-settings: "ss01", "cv11";
+    letter-spacing: -0.01em;
     background: var(--background);
     color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
   }
 
   button:not(:disabled),

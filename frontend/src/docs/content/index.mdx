@@ -4,7 +4,7 @@ description: Learn what Orchestrator does, when to use it, and where to start.
 full: true
 ---
 
-<Hero title="Get started with Orchestrator">
+<Hero title="Get started with Orchestrator" subtitle="Run several agents without losing the thread">
 
 **Supervise AI coding agents from one desktop app:** an isolated workspace for every worker, its Chat or terminal one click away, and its Git work tied to pull requests, CI, reviews, and merge conflicts.
 
@@ -13,7 +13,7 @@ full: true
 <Actions>
 	<Pill href="/installation" variant="primary">Download</Pill>
 	<Pill href="/quickstart">Get started</Pill>
-	<Pill href="https://github.com/OrchestratorInc/agent-orchestrator" variant="text">View on GitHub</Pill>
+	<Pill href="https://github.com/OrchestratorInc/agent-orchestrator">View on GitHub</Pill>
 </Actions>
 
 <Showcase>
@@ -40,7 +40,7 @@ ao task status <task-id>
 
 <span id="what-ao-helps-you-do" />
 
-<SectionHeader id="what-orchestrator-helps-you-do" title="What Orchestrator helps you do" href="/quickstart" label="Quickstart" />
+<SectionHeader id="what-orchestrator-helps-you-do" eyebrow="Features" title="What Orchestrator helps you do" subtitle="One worker per task, each in its own worktree" href="/quickstart" label="Quickstart" />
 
 <FeatureGrid>
 	<FeatureCard title="Parallel workers" description="Run several coding agents without mixing their files, branches, or pull requests." href="/guides/parallel-issues" image="/docs/images/card-board.jpg" alt="Board cards for sessions in progress" />
@@ -58,7 +58,7 @@ add project -> start session -> isolated worktree -> pull request -> CI/review -
 
 Create sessions from the desktop app or the optional CLI. Orchestrator starts the selected agent interface and combines saved activity and pull-request data to show a session's status.
 
-<SectionHeader id="supported-agents" title="Supported agents" href="/plugins/agents" label="Agent catalog" />
+<SectionHeader id="supported-agents" eyebrow="Agents" title="Supported agents" subtitle="Use the coding agent you already have" href="/plugins/agents" label="Agent catalog" />
 
 <AgentColumns
 	agents={[
@@ -95,7 +95,7 @@ This manual is checked against the latest stable release, [v0.13.3](https://gith
 
 Cloud sessions are a separate service with account access requirements. See the [Cloud guide](/guides/cloud) for setup.
 
-<SectionHeader id="where-to-go-next" title="Explore the Orchestrator documentation" href="/cli" label="CLI reference" />
+<SectionHeader id="where-to-go-next" eyebrow="Explore" title="Explore the documentation" subtitle="Desktop, mobile, CLI and capabilities" href="/cli" label="CLI reference" />
 
 <FeatureGrid>
 	<FeatureCard title="Connect Mobile" description="Check workers and answer them from the companion mobile app." href="/configuration/remote-access" image="/docs/images/card-mobile.jpg" alt="The Workers screen of the mobile app" align="center" />

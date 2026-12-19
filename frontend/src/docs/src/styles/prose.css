@@ -1,26 +1,27 @@
-/* Article typography: 15px body on 24px lines in body strength, titles in
-   full strength at medium weight, links as underlined text, code in raised
-   cards. Unlayered, so it wins over fumadocs' typography plugin. */
+/* Article typography: 16px body on 26px lines in body strength, titles in
+   full strength at medium weight with tight tracking, links and inline code
+   in the brand blue (the app's Markdown colours), code and tables in 12px
+   panels. Unlayered, so it wins over fumadocs' typography plugin. */
 
 .docs-prose {
   --tw-prose-body: var(--body);
   --tw-prose-headings: var(--foreground);
-  --tw-prose-links: var(--foreground);
+  --tw-prose-links: var(--link);
   --tw-prose-bold: var(--foreground);
   --tw-prose-counters: var(--muted-foreground);
   --tw-prose-bullets: var(--passive);
-  --tw-prose-hr: var(--border);
+  --tw-prose-hr: var(--border-subtle);
   --tw-prose-quotes: var(--body);
   --tw-prose-quote-borders: var(--border-strong);
   --tw-prose-captions: var(--muted-foreground);
-  --tw-prose-code: var(--foreground);
+  --tw-prose-code: var(--link);
   --tw-prose-th-borders: var(--border);
   --tw-prose-td-borders: var(--border);
   max-width: none;
-  margin-top: 28px;
+  margin-top: 32px;
   color: var(--body);
-  font-size: 15px;
-  line-height: 24px;
+  font-size: 16px;
+  line-height: 26px;
   text-wrap: pretty;
   overflow-wrap: break-word;
 }
@@ -33,95 +34,99 @@
   margin-top: 0;
 }
 
-.docs-prose p {
+.docs-prose p:not(.not-prose, .not-prose *) {
   margin-block: 16px;
 }
 
-.docs-prose :is(h2, h3, h4) {
+.docs-prose :is(h2, h3, h4):not(.not-prose, .not-prose *) {
   color: var(--foreground);
   scroll-margin-top: calc(var(--header-height) + 24px);
   text-wrap: balance;
 }
 
-.docs-prose h2 {
+.docs-prose h2:not(.not-prose, .not-prose *) {
   margin-top: 56px;
-  margin-bottom: 16px;
-  font-size: 20px;
+  margin-bottom: 14px;
+  font-size: 24px;
   font-weight: 500;
-  line-height: 1.3;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.docs-prose h3:not(.not-prose, .not-prose *) {
+  margin-top: 36px;
+  margin-bottom: 10px;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.35;
   letter-spacing: -0.015em;
 }
 
-.docs-prose h3 {
-  margin-top: 36px;
-  margin-bottom: 12px;
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-}
-
-.docs-prose h4 {
+.docs-prose h4:not(.not-prose, .not-prose *) {
   margin-top: 28px;
   margin-bottom: 8px;
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 16px;
+  font-weight: 600;
 }
 
-.docs-prose :is(h2, h3, h4) a {
+.docs-prose :is(h2, h3, h4) a:not(.not-prose, .not-prose *) {
   color: inherit;
   text-decoration: none;
 }
 
-.docs-prose strong {
+.docs-prose strong:not(.not-prose, .not-prose *) {
   color: var(--foreground);
-  font-weight: 500;
+  font-weight: 600;
 }
 
-.docs-prose :is(ul, ol) {
+.docs-prose :is(ul, ol):not(.not-prose, .not-prose *) {
   margin-block: 16px;
   padding-inline-start: 22px;
 }
 
-.docs-prose li {
+.docs-prose li:not(.not-prose, .not-prose *) {
   margin-block: 6px;
   padding-inline-start: 4px;
 }
 
-.docs-prose li > p {
+.docs-prose li > p:not(.not-prose, .not-prose *) {
   margin-block: 6px;
 }
 
-.docs-prose ul > li::marker {
+.docs-prose ul > li:not(.not-prose, .not-prose *)::marker {
   color: var(--passive);
 }
 
-.docs-prose ol > li::marker {
+.docs-prose ol > li:not(.not-prose, .not-prose *)::marker {
   color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 
 .docs-prose a:not(.not-prose a, .no-underline, .docs-button, .docs-pill) {
-  color: var(--foreground);
-  font-weight: 400;
+  color: var(--link);
+  font-weight: inherit;
   text-decoration: underline;
-  text-decoration-color: var(--border-strong);
+  text-decoration-color: color-mix(in oklab, var(--link) 40%, transparent);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+  transition: color var(--duration-fast) var(--ease-out), text-decoration-color var(--duration-fast) var(--ease-out);
 }
 
 .docs-prose a:not(.not-prose a, .no-underline, .docs-button, .docs-pill):hover {
-  text-decoration-color: var(--foreground);
+  color: var(--link-hover);
+  text-decoration-color: currentColor;
 }
 
-.docs-prose code:not(pre code) {
-  padding: 0.1em 0.32em;
+.docs-prose code:not(pre code):not(.not-prose, .not-prose *) {
+  padding: 0.12em 0.36em;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--code-inline);
-  color: var(--foreground);
+  color: var(--link);
   font-family: var(--font-mono);
-  font-size: 0.86em;
+  font-size: 0.84em;
   font-weight: 400;
+  letter-spacing: 0;
   overflow-wrap: anywhere;
   box-decoration-break: clone;
 }
@@ -133,14 +138,14 @@
 
 .docs-prose hr {
   margin-block: 48px;
-  border-color: var(--border);
+  border-color: var(--border-subtle);
 }
 
 .docs-prose blockquote {
   margin-block: 20px;
   padding-inline-start: 16px;
   border-inline-start: 2px solid var(--border-strong);
-  color: var(--body);
+  color: var(--muted-foreground);
   font-style: normal;
 }
 
@@ -149,29 +154,29 @@
   content: none;
 }
 
-.docs-prose img {
+.docs-prose img:not(.not-prose, .not-prose *) {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
 }
 
 /* ── Code ─────────────────────────────────────────────────────────────────
- * A raised card with a 14px corner and a hairline edge; a title bar for
- * named blocks, the copy button in the corner. */
+ * A 12px panel with a hairline edge; a title bar for named blocks, the copy
+ * button in the corner, shown on hover. */
 
 .docs-prose figure.shiki,
 figure.shiki {
   margin-block: 20px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: var(--card);
   box-shadow: none;
 }
 
 figure.shiki > div:first-child:has(> figcaption, > [class*="truncate"]) {
   height: 40px;
-  border-bottom: 0;
-  color: var(--foreground);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--muted-foreground);
   font-size: 13px;
 }
 
@@ -184,6 +189,7 @@ figure.shiki pre {
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 22px;
+  letter-spacing: 0;
 }
 
 figure.shiki pre code {
@@ -206,7 +212,7 @@ figure.shiki .line {
 figure.shiki > div:has(> button[aria-label]) {
   backdrop-filter: none;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 figure.shiki:is(:hover, :focus-within) > div:has(> button[aria-label]) {
@@ -220,7 +226,7 @@ figure.shiki:is(:hover, :focus-within) > div:has(> button[aria-label]) {
 }
 
 figure.shiki button[aria-label] {
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--card);
   backdrop-filter: none;
   color: var(--muted-foreground);
@@ -232,7 +238,7 @@ figure.shiki button[aria-label]:hover {
 }
 
 /* ── Tables ───────────────────────────────────────────────────────────────
- * A raised card with a quiet header row and hairline rows. */
+ * One 12px panel: a quiet header row and hairline rows, no zebra. */
 
 .docs-prose table {
   display: table;
@@ -242,18 +248,18 @@ figure.shiki button[aria-label]:hover {
   border: 1px solid var(--border);
   border-collapse: separate;
   border-spacing: 0;
-  border-radius: 14px;
-  background: var(--card);
+  border-radius: var(--radius-card);
   font-size: 14px;
   line-height: 22px;
 }
 
 .docs-prose thead th {
-  padding: 12px 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
+  background: var(--inset);
   color: var(--muted-foreground);
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 500;
   text-align: start;
   vertical-align: bottom;
 }
@@ -261,7 +267,7 @@ figure.shiki button[aria-label]:hover {
 .docs-prose td,
 .docs-prose tbody th {
   padding: 12px 16px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
   color: var(--body);
   vertical-align: top;
 }
@@ -290,9 +296,9 @@ figure.shiki button[aria-label]:hover {
 }
 
 .docs-callout-body a {
-  color: var(--foreground);
+  color: var(--link);
   text-decoration: underline;
-  text-decoration-color: var(--border-strong);
+  text-decoration-color: color-mix(in oklab, var(--link) 40%, transparent);
   text-underline-offset: 3px;
 }
 
@@ -302,18 +308,19 @@ figure.shiki button[aria-label]:hover {
 
 .docs-callout-body code:not(pre code) {
   padding: 0.1em 0.32em;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--code-inline);
-  color: var(--foreground);
+  color: var(--link);
   font-family: var(--font-mono);
-  font-size: 0.86em;
+  font-size: 0.84em;
+  letter-spacing: 0;
 }
 
 .docs-steps {
   counter-reset: docs-step;
-  margin-inline-start: 13px;
+  margin-inline-start: 12px;
   padding-inline-start: 30px;
-  border-inline-start: 1px solid var(--border);
+  border-inline-start: 1px solid var(--border-subtle);
 }
 
 .docs-steps > * {
@@ -328,17 +335,18 @@ figure.shiki button[aria-label]:hover {
 .docs-steps > *::before {
   position: absolute;
   top: 0;
-  left: -44px;
+  left: -43px;
   display: grid;
   place-items: center;
-  width: 27px;
-  height: 27px;
+  width: 26px;
+  height: 26px;
   border: 1px solid var(--border);
   border-radius: 9999px;
-  background: var(--background);
+  background: var(--card);
   color: var(--foreground);
   content: counter(docs-step);
   counter-increment: docs-step;
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
