@@ -6,10 +6,11 @@ import { I18nextProvider } from "react-i18next";
 import { appI18n } from "../../src/renderer/i18n";
 import { ArtifactFileView } from "../../src/renderer/components/ArtifactFileView";
 import { TooltipProvider } from "../../src/renderer/components/ui/tooltip";
+import iconUrl from "../../assets/icon.png";
 import "../../src/renderer/styles.css";
 
 const samples = {
-	image: { path: "logo.png", url: "/src/renderer/assets/ao-logo.png" },
+	image: { path: "logo.png", url: iconUrl },
 	video: { path: "clip.webm", url: "/e2e/media-preview/clip.webm" },
 	audio: { path: "notification.mp3", url: "/src/renderer/assets/notification.mp3" },
 };
