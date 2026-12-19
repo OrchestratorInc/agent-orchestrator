@@ -2636,6 +2636,8 @@
 	"settings.notifications.kind.needsInput.description": "有智能体正在等待你的输入或批准。",
 	"settings.notifications.kind.agentCompleted": "智能体已完成",
 	"settings.notifications.kind.agentCompleted.description": "云端智能体已完成工作。",
+	"settings.notifications.kind.turnFinished": "回复",
+	"settings.notifications.kind.turnFinished.description": "会话已回复你的消息。",
 	"settings.notifications.kind.agentFailed": "智能体因错误停止",
 	"settings.notifications.kind.agentFailed.description": "云端智能体因错误而停止。",
 	"settings.notifications.kind.prOpened": "已打开拉取请求",

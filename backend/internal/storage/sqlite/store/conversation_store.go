@@ -1315,6 +1315,39 @@ func (s *Store) TurnByProviderID(ctx context.Context, conversationID, providerTu
 	return turnToDomain(row), nil
 }
 
+// TurnStart is who started the turn the provider knows as providerTurnID and the
+// last thing the agent said in it. ok is false for a turn no user message led,
+// such as one the provider started itself.
+func (s *Store) TurnStart(ctx context.Context, conversationID, providerTurnID string) (domain.TurnStart, bool, error) {
+	turn, err := s.TurnByProviderID(ctx, conversationID, providerTurnID)
+	if errors.Is(err, domain.ErrNoConversationTurn) {
+		return domain.TurnStart{}, false, nil
+	}
+	if err != nil {
+		return domain.TurnStart{}, false, errors.Errorf("turn start %s: %w", providerTurnID, err)
+	}
+	turnID := nullableString(turn.ID)
+	lead, err := s.qr.SelectTurnLeadUserMessage(ctx, gen.SelectTurnLeadUserMessageParams{ConversationID: conversationID, TurnID: turnID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.TurnStart{}, false, nil
+	}
+	if err != nil {
+		return domain.TurnStart{}, false, errors.Errorf("select turn lead message %s: %w", turn.ID, err)
+	}
+	reply, err := s.qr.SelectTurnLastAssistantText(ctx, gen.SelectTurnLastAssistantTextParams{ConversationID: conversationID, TurnID: turnID})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domain.TurnStart{}, false, errors.Errorf("select turn reply %s: %w", turn.ID, err)
+	}
+	return domain.TurnStart{
+		TurnID:           turn.ID,
+		Origin:           lead.Origin,
+		SenderSessionID:  lead.SenderSessionID,
+		AuthoredByUser:   lead.AuthoredByUser != 0,
+		FirstUserMessage: lead.FirstUserMessage != 0,
+		Reply:            reply,
+	}, true, nil
+}
+
 // LatestVisibleUserTurnSettled checks the current branch's latest user prompt
 // without loading the full conversation history.
 func (s *Store) LatestVisibleUserTurnSettled(ctx context.Context, conversationID string, sessionID domain.SessionID) (bool, error) {

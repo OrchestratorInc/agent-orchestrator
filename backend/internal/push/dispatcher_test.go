@@ -849,3 +849,29 @@ func TestDispatchHeldBackForDesktopEmitsNoTelemetry(t *testing.T) {
 		t.Fatalf("sent = %v, events = %+v; want neither for a held-back push", sender.sent, sink.events)
 	}
 }
+
+// A session's reply is behind the desktop's Notifications revamp switch, which
+// the daemon cannot see, so it must not buzz a phone.
+func TestDispatcherDoesNotPushSessionReplies(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent, 1)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender(nil)
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		d.Run(ctx)
+		close(done)
+	}()
+
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_1", SessionID: "sess_9", Type: domain.NotificationTurnFinished, Title: "sess replied", Body: "Done."})
+	close(sub.ch)
+	<-done
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if sender.sent {
+		t.Fatal("pushed a session reply to the phone")
+	}
+}

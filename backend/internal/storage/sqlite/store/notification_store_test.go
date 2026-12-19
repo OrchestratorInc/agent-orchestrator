@@ -747,3 +747,36 @@ func TestNotificationStore_MarkNotificationsReadOnlyTouchesGivenIDs(t *testing.T
 		t.Fatalf("unread count = %d err=%v, want 1 (ntf_3 must stay reachable)", count, err)
 	}
 }
+
+func TestNotificationStore_TurnFinishedKeepsOneRowPerTurn(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "trn")
+	sess, err := s.CreateSession(ctx, sampleRecord("trn"))
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	reply := func(id, turnID string) bool {
+		t.Helper()
+		_, inserted, err := s.CreateNotification(ctx, domain.NotificationRecord{
+			ID: id, SessionID: sess.ID, ProjectID: sess.ProjectID,
+			Type: domain.NotificationTurnFinished, Title: "checkout-flow replied",
+			Status: domain.NotificationUnread, CreatedAt: now, SourceKey: "turn_finished:" + turnID,
+		})
+		if err != nil {
+			t.Fatalf("CreateNotification %s: %v", id, err)
+		}
+		return inserted
+	}
+	if !reply("ntf_turn_1", "turn-1") {
+		t.Fatal("first reply was not stored")
+	}
+	if reply("ntf_turn_1_again", "turn-1") {
+		t.Fatal("the same turn was stored twice")
+	}
+	// Each reply is its own notification, even while the last is unread.
+	if !reply("ntf_turn_2", "turn-2") {
+		t.Fatal("a later turn's reply was deduped away")
+	}
+}

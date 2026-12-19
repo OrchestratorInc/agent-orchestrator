@@ -66,6 +66,7 @@ import {
 	remoteNotificationSource,
 	type NotificationPreferences,
 	type NotificationSource,
+	withRevampKinds,
 } from "../lib/notification-preferences";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -126,11 +127,15 @@ function isCloudNotificationToastKey(key: string | undefined): key is string {
 	return isNotificationToastKey(key) && key.slice(notificationToastKey("").length).startsWith(CLOUD_NOTIFICATION_PREFIX);
 }
 
-/** This device's notification settings (Settings > Notifications), not the Cloud mention switches. */
+/**
+ * This device's notification settings (Settings > Notifications), not the Cloud
+ * mention switches, with the revamp's own kinds muted while it is off.
+ */
 function useDeliveryPreferences(): NotificationPreferences {
 	const enabled = useNotificationPreferencesStore((state) => state.enabled);
 	const filters = useNotificationPreferencesStore((state) => state.filters);
-	return useMemo(() => ({ enabled, filters }), [enabled, filters]);
+	const revamp = useNotificationsRevampEnabled();
+	return useMemo(() => withRevampKinds({ enabled, filters }, revamp), [enabled, filters, revamp]);
 }
 
 /**
@@ -463,7 +468,7 @@ export function NotificationRuntime() {
 					shownRemoteNotifications.current.delete(shownRemoteNotifications.current.keys().next().value!);
 				}
 				const { hostId, sessionId } = routeRef.current;
-				const watched = notification.type === "needs_input" && hostId === host.hostId &&
+				const watched = (notification.type === "needs_input" || notification.type === "turn_finished") && hostId === host.hostId &&
 					sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
 					useUiStore.getState().visibleTerminalKindBySession[sessionUiKey(sessionId, hostId)] === "worker";
 				void aoBridge.notifications.show({
@@ -2216,6 +2221,7 @@ function notificationIcon(type: string) {
 		case "agent_failed":
 			return CircleAlert;
 		case "agent_completed":
+		case "turn_finished":
 			return CheckCheck;
 		case "pr_opened":
 			return GitPullRequest;
@@ -2247,6 +2253,7 @@ function notificationIconClass(type: string): string {
 		case "agent_failed":
 			return "text-error";
 		case "agent_completed":
+		case "turn_finished":
 		case "pr_opened":
 		case "ready_to_merge":
 		case "review_completed":

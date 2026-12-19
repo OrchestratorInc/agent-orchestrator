@@ -147,6 +147,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 	if d.hostID == "" {
 		return
 	}
+	// A session's reply is behind the desktop's Notifications revamp switch,
+	// which the daemon cannot see, so it never buzzes a phone yet.
+	if rec.Type == domain.NotificationTurnFinished {
+		return
+	}
 	// The person is at a desktop that shows this notification already; a phone
 	// buzzing beside them would only repeat it. One the desktop does not show
 	// (its notifications are off, or this kind or machine is muted there) still

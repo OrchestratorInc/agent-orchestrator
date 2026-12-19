@@ -34983,6 +34983,7 @@ components:
           - review_completed
           - review_changes_requested
           - orchestrator_message
+          - turn_finished
           type: string
       required:
       - id
