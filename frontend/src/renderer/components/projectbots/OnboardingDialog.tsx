@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils";
 import { BotMascot } from "../bots/BotMascot";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "../ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogOverlay, DialogTitle } from "../ui/dialog";
 
 export type OnboardingStep = "objective" | "character" | "repos";
 
@@ -52,6 +52,8 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 }) {
 	const { t } = useTranslation();
 	const glide = usePreviewGlide();
+	// Opening always lands on the first step; the repos step mounts a new pop-up in its place, which must not zoom or fade in again.
+	const continued = step === "repos";
 	return (
 		<Dialog open onOpenChange={(open) => !open && !closeDisabled && onClose()}>
 			<DialogContent
@@ -59,7 +61,10 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 				aria-describedby={undefined}
 				// Opening doesn't land on the corner ✕: Tab reaches the step's choices first.
 				onOpenAutoFocus={(event) => event.preventDefault()}
+				overlay={continued ? <DialogOverlay className="data-[state=open]:animate-none" /> : undefined}
 				className="max-h-full w-190 max-w-full overflow-y-auto"
+				// Inline, so it also wins over interface v2's dialog zoom (styles.css).
+				style={continued ? { animation: "none" } : undefined}
 				data-onboarding-dialog={step}
 			>
 				<DialogTitle className="sr-only">{t("projectBots.create.title")}</DialogTitle>
@@ -67,7 +72,8 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 					<div className="flex w-70 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-6 py-6 text-center" data-onboarding-preview="">
 						<div ref={glide} className="flex w-full flex-col items-center">{preview}</div>
 					</div>
-					<div className="flex min-h-0 min-w-0 flex-1 flex-col pt-1 pl-5">
+					{/* The same 9px gap to the preview as to the pop-up's right edge, on every step. */}
+					<div className="flex min-h-0 min-w-0 flex-1 flex-col pt-1 pl-2.25">
 						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}
 						<div className="flex items-center gap-3">
 							<h2 className="min-w-0 flex-1 text-heading-sm font-semibold text-foreground">{heading}</h2>
@@ -77,8 +83,8 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 						</div>
 						<div key={step} className="flex min-h-0 flex-1 flex-col" data-new-orchestrator-step={step}>
 							{subheading ? <p className="mt-1.5 text-sm text-muted-foreground">{subheading}</p> : null}
-							{/* Every step keeps the pop-up's size: a long one scrolls here, its gutter leaving room for rows that reach toward the preview. */}
-							<div className="mt-5 -ml-3 flex min-h-0 flex-1 flex-col overflow-y-auto pl-3">{children}</div>
+							{/* Every step keeps the pop-up's size: a long one scrolls here. */}
+							<div className="mt-5 flex min-h-0 flex-1 flex-col overflow-y-auto">{children}</div>
 							<div className="flex items-center gap-2 pt-5">{footer}</div>
 						</div>
 					</div>
