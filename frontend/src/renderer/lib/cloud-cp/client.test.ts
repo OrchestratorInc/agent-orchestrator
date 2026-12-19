@@ -1029,6 +1029,34 @@ describe("Cloud control-plane artifact share comments", () => {
 	});
 });
 
+describe("Cloud control-plane conditional session list", () => {
+	const page = { items: [{ id: "s-1" }], page: { hasMore: false } };
+	function listClient(headers: Record<string, string>) {
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify(page), { status: 200, headers: { "Content-Type": "application/json", ...headers } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchImpl as unknown as typeof fetch });
+		return { client, calls: () => fetchImpl.mock.calls as unknown as Array<[string, RequestInit]> };
+	}
+
+	it("returns the page with its ETag and poll hint, asking unconditionally without an ETag", async () => {
+		const { client, calls } = listClient({ ETag: 'W/"v7"', "X-AO-Poll-Interval": "90" });
+		await expect(client.listSessionsIfChanged("o", { limit: 100 })).resolves.toEqual({ notModified: false, etag: 'W/"v7"', pollIntervalSeconds: 90, page });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/o/sessions?limit=100");
+		expect(new Headers(calls()[0][1].headers).has("If-None-Match")).toBe(false);
+	});
+
+	it("treats a control plane without conditional reads as a changed page with no hint", async () => {
+		const { client } = listClient({});
+		await expect(client.listSessionsIfChanged("o", {}, { etag: 'W/"v7"' })).resolves.toEqual({ notModified: false, etag: null, page });
+	});
+
+	it("ignores a poll hint that is not a positive whole number of seconds", async () => {
+		for (const hint of ["0", "-5", "1.5", "soon", ""]) {
+			const { client } = listClient({ "X-AO-Poll-Interval": hint });
+			expect(await client.listSessionsIfChanged("o")).not.toHaveProperty("pollIntervalSeconds");
+		}
+	});
+});
+
 describe("move export", () => {
 	const json = (body: unknown, status: number, headers: Record<string, string> = {}) =>
 		new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });

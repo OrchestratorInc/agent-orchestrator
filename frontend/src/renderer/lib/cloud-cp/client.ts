@@ -72,6 +72,7 @@ import type { CloudCpCreditLedger,
 	CloudCpInvitationsResponse,
 	CloudCpListQuery,
 	CloudCpListSessionsQuery,
+	CloudCpSessionListConditionalResult,
 	CloudCpMeResponse,
 	CloudCpNotificationEventsResponse,
 	CloudCpNotificationListQuery,
@@ -369,6 +370,16 @@ export interface CloudCpClient {
 		query?: CloudCpListSessionsQuery,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionListResponse>;
+	/**
+	 * listSessions with the last ETag: notModified instead of the page when
+	 * nothing in it changed. A control plane without conditional reads always
+	 * answers with the page and a null etag.
+	 */
+	listSessionsIfChanged(
+		orgId: string,
+		query?: CloudCpListSessionsQuery,
+		options?: CloudCpRequestOptions & { etag?: string },
+	): Promise<CloudCpSessionListConditionalResult>;
 	createSession(
 		orgId: string,
 		body: CloudCpCreateSessionRequest,
@@ -1048,6 +1059,12 @@ interface SendOptions {
 	resourceForbidden?: boolean;
 }
 
+function pollIntervalSecondsOf(header: string | null): number | undefined {
+	if (header === null || !/^\d+$/.test(header.trim())) return undefined;
+	const seconds = Number(header.trim());
+	return seconds > 0 && Number.isSafeInteger(seconds) ? seconds : undefined;
+}
+
 function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {
 	let url = `${baseUrl.replace(/\/+$/, "")}${API_PREFIX}${path}`;
 	if (query !== undefined) {
@@ -1412,6 +1429,19 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				},
 				signal: o?.signal,
 			}),
+		listSessionsIfChanged: async (orgId, query, o) => {
+			const response = await send("GET", `/orgs/${seg(orgId)}/sessions`, {
+				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },
+				headers: o?.etag === undefined ? undefined : { "If-None-Match": o.etag },
+				passStatuses: [304],
+				signal: o?.signal,
+			});
+			const etag = response.headers.get("ETag");
+			const pollIntervalSeconds = pollIntervalSecondsOf(response.headers.get("X-AO-Poll-Interval"));
+			const hint = pollIntervalSeconds === undefined ? {} : { pollIntervalSeconds };
+			if (response.status === 304) return { notModified: true, etag: etag ?? o?.etag ?? "", ...hint };
+			return { notModified: false, etag, ...hint, page: await response.json() };
+		},
 		createSession: (orgId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions`, {
 				body,

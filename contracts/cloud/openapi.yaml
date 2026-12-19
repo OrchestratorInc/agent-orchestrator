@@ -3357,6 +3357,18 @@ paths:
       operationId: listSessions
       x-ao-key-level: read
       tags: [Sessions]
+      description: >-
+        A page of the organization's sessions the caller can see. The response
+        may carry a weak ETag that covers everything in it for this caller and
+        query: the sessions, their pull request and board facts, their
+        artifact counts and the caller's pins. Send it back in If-None-Match
+        and an unchanged page answers 304 with no body. A client keeps the
+        page it already has on a 304. X-AO-Poll-Interval is the number of
+        seconds the control plane suggests between two reads by a client
+        that is not following streamOrgSessionEvents; clients clamp it to
+        [15, 600] and read every 60 seconds when it is absent. A control plane
+        without conditional reads sends none of these headers and always
+        answers 200, which a client handles as a changed page.
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -3364,13 +3376,56 @@ paths:
           in: query
           schema:
             type: string
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The ETag of the page the client already has.
+          schema:
+            type: string
       responses:
         "200":
           description: A page of sessions in the tenant.
+          headers:
+            ETag:
+              description: >-
+                W/"<opaque>". Changes whenever anything in this response could
+                change for this caller and query. Absent on a control plane
+                without conditional reads.
+              schema:
+                type: string
+            Cache-Control:
+              description: private, no-cache
+              schema:
+                type: string
+            X-AO-Poll-Interval:
+              description: >-
+                Suggested seconds between reads for a client that is not
+                following streamOrgSessionEvents. Clients clamp it to [15, 600].
+              schema:
+                type: integer
+                minimum: 1
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SessionPage"
+        "304":
+          description: >-
+            Nothing in the page changed since the If-None-Match ETag. No body;
+            no list is read.
+          headers:
+            ETag:
+              description: The same ETag the client sent.
+              schema:
+                type: string
+            Cache-Control:
+              description: private, no-cache
+              schema:
+                type: string
+            X-AO-Poll-Interval:
+              description: As on 200.
+              schema:
+                type: integer
+                minimum: 1
         default:
           $ref: "#/components/responses/Error"
     post:
@@ -3406,6 +3461,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/session-events:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: streamOrgSessionEvents
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        A server-sent event stream that tells a client when the
+        organization's session list changed, so it reads the list
+        (listSessions, with If-None-Match) after a change instead of on a
+        timer. Request it with Accept text/event-stream. On connect the
+        stream sends one `sessions` event with the list's current version,
+        then one `sessions` event per change, coalesced to at most about one
+        per second for the organization. Each event's id is its version and
+        its data is an OrgSessionsEvent. The stream sends a keepalive comment
+        every 15 seconds and a retry hint. A version is opaque and compared
+        only for equality; it is not the list's ETag. A client that reads the
+        list after every event and after each reconnect misses no change, and
+        ignores events with any other name. A control plane without the route
+        answers 404 or 501; a client then reads the list every
+        X-AO-Poll-Interval seconds instead.
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/wake:
@@ -19912,6 +19998,24 @@ components:
             $ref: "#/components/schemas/Session"
         page:
           $ref: "#/components/schemas/PageInfo"
+    OrgSessionsEvent:
+      type: object
+      description: >-
+        The data of a streamOrgSessionEvents `sessions` event. version changes
+        whenever anything listSessions returns could change, for any caller in
+        the organization.
+      required: [version]
+      properties:
+        version:
+          type: string
+          description: Opaque; compare for equality only.
+        sessionIds:
+          type: array
+          description: >-
+            The sessions that changed, when the control plane can name them.
+            Absent means the client reads the whole list.
+          items:
+            type: string
     SessionPullRequestFacts:
       type: object
       additionalProperties: false

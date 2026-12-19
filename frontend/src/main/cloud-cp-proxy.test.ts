@@ -164,6 +164,17 @@ describe("cloud control-plane URL pinning", () => {
 	});
 });
 
+describe("conditional reads", () => {
+	it("forwards If-None-Match and returns a 304 with its ETag and poll hint and no body", async () => {
+		const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) =>
+			new Response(null, { status: 304, headers: { ETag: 'W/"v7"', "X-AO-Poll-Interval": "90", "Cache-Control": "private, no-cache" } }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const response = await proxy.request({ baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/sessions?limit=100", method: "GET", headers: { "If-None-Match": 'W/"v7"' } });
+		expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("if-none-match")).toBe('W/"v7"');
+		expect(response).toEqual({ status: 304, headers: { etag: 'W/"v7"', "x-ao-poll-interval": "90", "cache-control": "private, no-cache" }, body: "" });
+	});
+});
+
 // Host tokens open a shell on the account's machines; only the main process reads them.
 describe("the account's machine directory", () => {
 	const listing = JSON.stringify({ hosts: [{ hostId: "h1", label: "VM", url: "https://h1.example", token: "a".repeat(64) }], fixedAddresses: true });
