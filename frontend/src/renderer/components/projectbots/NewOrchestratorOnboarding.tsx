@@ -48,33 +48,49 @@ export function uniqueOrchestratorName(base: string, taken: readonly string[]): 
 	}
 }
 
-/** The template step's preview: the orchestrator, the picked template's name and what it does. */
-function ObjectivePreview({ title, look }: { title: string; look: string }) {
-	return (
-		<>
-			<PreviewMascot look={look} />
-			<h3 className="mt-5 w-full truncate px-2 py-1 text-subtitle font-semibold text-foreground">{title}</h3>
-		</>
-	);
-}
-
-/** The identity step's preview: the orchestrator, with its name edited in place underneath, where step one shows the template's. */
-function CharacterPreview({ name, look, onName, onEnter }: { name: string; look: string; onName: (name: string) => void; onEnter: () => void }) {
+/**
+ * The first two steps' preview, one component so it stays mounted between them: the orchestrator, then
+ * the template's name on step one or the name being edited on step two. The template's description shows
+ * on step one and folds away on step two, the mascot easing down as it goes.
+ */
+function IdentityPreview({ look, title, description, name, onName, onEnter }: {
+	look: string;
+	title: string;
+	description: string;
+	/** On the identity step: the name, edited in place. */
+	name?: string;
+	onName: (name: string) => void;
+	onEnter: () => void;
+}) {
 	const { t } = useTranslation();
+	const editing = name !== undefined;
 	return (
 		<>
 			<PreviewMascot look={look} />
-			<input
-				aria-label={t("bots.name")}
-				value={name}
-				maxLength={64}
-				autoFocus
-				onChange={(event) => onName(event.target.value)}
-				onKeyDown={(event) => {
-					if (event.key === "Enter") onEnter();
-				}}
-				className="mt-5 w-full rounded-md bg-transparent px-2 py-1 text-center text-subtitle font-semibold text-foreground outline-none hover:bg-interactive-hover focus-visible:bg-interactive-hover"
-			/>
+			{editing ? (
+				<input
+					aria-label={t("bots.name")}
+					value={name}
+					maxLength={64}
+					autoFocus
+					onChange={(event) => onName(event.target.value)}
+					onKeyDown={(event) => {
+						if (event.key === "Enter") onEnter();
+					}}
+					className="mt-5 w-full rounded-md bg-transparent px-2 py-1 text-center text-subtitle font-semibold text-foreground outline-none hover:bg-interactive-hover focus-visible:bg-interactive-hover"
+				/>
+			) : (
+				<h3 className="mt-5 w-full truncate px-2 py-1 text-subtitle font-semibold text-foreground">{title}</h3>
+			)}
+			<div
+				aria-hidden={editing || undefined}
+				className={cn(
+					"grid w-full transition-[grid-template-rows,opacity] duration-moderate ease-out motion-reduce:transition-none",
+					editing ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100",
+				)}
+			>
+				<p className="min-h-0 overflow-hidden text-control text-muted-foreground">{description}</p>
+			</div>
 		</>
 	);
 }
@@ -157,6 +173,8 @@ export function NewOrchestratorOnboarding() {
 	// Picking another template starts it over.
 	const [edited, setEdited] = useState("");
 	const templateText = objective ? t(objective.text) : "";
+	const templateTitle = t(objective ? objective.title : "projectBots.objectives.scratch");
+	const templateDescription = t(objective ? objective.subtitle : "projectBots.objectives.writeOwn");
 	const objectiveText = edited.trim() || templateText;
 	// The daemon caps an objective in UTF-8 bytes, which maxLength (UTF-16 units) does not.
 	const objectiveTooLong = new TextEncoder().encode(objectiveText).length > ORCHESTRATOR_OBJECTIVE_MAX_LENGTH;
@@ -240,7 +258,7 @@ export function NewOrchestratorOnboarding() {
 		return (
 			<OnboardingDialog
 				step="character"
-				preview={<CharacterPreview name={shownName} look={botLookToken(shownColor, character)} onName={setName} onEnter={toRepos} />}
+				preview={<IdentityPreview look={botLookToken(shownColor, character)} title={templateTitle} description={templateDescription} name={shownName} onName={setName} onEnter={toRepos} />}
 				heading={t("projectBots.create.identityTitle")}
 				onClose={close}
 				footer={
@@ -276,7 +294,7 @@ export function NewOrchestratorOnboarding() {
 		<OnboardingDialog
 			step="objective"
 			preview={
-				<ObjectivePreview title={t(objective ? objective.title : "projectBots.objectives.scratch")} look={look} />
+				<IdentityPreview look={look} title={templateTitle} description={templateDescription} onName={setName} onEnter={toRepos} />
 			}
 			heading={t("projectBots.objective.placeholder")}
 			onClose={close}

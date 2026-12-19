@@ -25,11 +25,18 @@ function usePreviewGlide() {
 		if (from === undefined || from === top || typeof el.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
 		el.animate([{ transform: `translateY(${from - top}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" });
 	}, [last]);
+	// A part of the preview that eases its own height (the folding description) settles the place when it ends,
+	// so the next render does not glide from where the content sat before it.
+	const settle = useCallback((event: TransitionEvent) => {
+		if (last && event.currentTarget instanceof HTMLElement) last.current = event.currentTarget.offsetTop;
+	}, [last]);
 	// A step that opens a new pop-up attaches its preview after the first render, so attaching measures too.
 	const ref = useCallback((el: HTMLDivElement | null) => {
+		node.current?.removeEventListener("transitionend", settle);
 		node.current = el;
+		el?.addEventListener("transitionend", settle);
 		glide(el);
-	}, [glide]);
+	}, [glide, settle]);
 	useLayoutEffect(() => glide(node.current));
 	return ref;
 }
