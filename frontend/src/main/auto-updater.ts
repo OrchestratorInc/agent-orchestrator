@@ -3373,6 +3373,35 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     try {
       await runSerializedUpdaterOperation("manual-install", async () => {
         prepared.confirmation = await prepareUpdateForRestart(confirmedVersion);
+        if (prepared.confirmation) return;
+        const staleSelection =
+          (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) ||
+          (configuredFeedSettings && stagedBuildIsStale(configuredFeedSettings));
+        if (!stagedInCurrentProcess || !stagedVersion || staleSelection) {
+          throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
+        }
+        if (confirmedVersion !== undefined && confirmedVersion !== stagedVersion) {
+          prepared.confirmation = {
+            state: "confirmation-required",
+            version: stagedVersion,
+            releaseNotes: stagedReleaseNotes ?? (lastStatus.state === "downloaded" && lastStatus.version === stagedVersion ? lastStatus.releaseNotes : undefined),
+          };
+          return;
+        }
+        // Signal the next boot that it is a post-update relaunch so the startup loader
+        // shows "Updating / Restarting" copy. Kept inside manual-install so no
+        // channel write or check can interleave before quitAndInstall below.
+        if (escalationStateDir && stagedVersion) {
+          await Promise.race([
+            markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion }).catch((err) => {
+              console.warn("failed to write post-update relaunch marker:", err);
+            }),
+            new Promise<void>((resolve) => setTimeout(resolve, 750)),
+          ]);
+        }
+        if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
+          throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
+        }
       });
     } catch (err) {
       console.error("failed to prepare update for restart:", err);
@@ -3384,32 +3413,6 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       throw userFacingInstallError(err);
     }
     if (prepared.confirmation) return prepared.confirmation;
-    if (!stagedInCurrentProcess || !stagedVersion || (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings))) {
-      throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
-    }
-    if (confirmedVersion !== undefined && stagedVersion && confirmedVersion !== stagedVersion) {
-      return {
-        state: "confirmation-required",
-        version: stagedVersion,
-        releaseNotes: stagedReleaseNotes ?? (lastStatus.state === "downloaded" && lastStatus.version === stagedVersion ? lastStatus.releaseNotes : undefined),
-      };
-    }
-    // Signal the next boot that it is a post-update relaunch so the startup loader
-    // shows "Updating / Restarting" copy. macOS gets this via the same marker on
-    // its own path below; here it is the only such signal (no native helper).
-    if (escalationStateDir && stagedVersion) {
-      // Best-effort and time-bounded: a hung state-dir write must never delay the
-      // install. The marker only drives startup-loader copy.
-      await Promise.race([
-        markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion }).catch((err) => {
-          console.warn("failed to write post-update relaunch marker:", err);
-        }),
-        new Promise<void>((resolve) => setTimeout(resolve, 750)),
-      ]);
-    }
-    if (!stagedInCurrentProcess || !stagedVersion || (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings))) {
-      throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
-    }
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
     updateRestartRequested = true;
     try {
