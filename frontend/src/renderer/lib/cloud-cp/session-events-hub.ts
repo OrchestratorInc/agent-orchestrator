@@ -14,6 +14,9 @@ const RECONNECT_MAX_MS = 15_000;
 const RESUME_WAIT_STEP_MS = 250;
 /** How long a connect waits for such a subscriber before it starts without it. */
 const RESUME_WAIT_MAX_MS = 5_000;
+/** How long an open stream may go without a byte before it counts as dead: three of the control plane's 15 s keepalives. */
+export const STREAM_STALL_MS = 45_000;
+const STALL_CHECK_MS = 5_000;
 
 /** Whether the session's stream is up, and its latest live state (live streams only). */
 export interface CloudSessionEventsState {
@@ -54,7 +57,10 @@ interface Connection {
 	events: boolean;
 	after: number | undefined;
 	openedAt?: number;
+	/** When the stream last sent anything, a keepalive included. */
+	activeAt?: number;
 	received: boolean;
+	watchdog?: ReturnType<typeof setInterval>;
 }
 
 interface Hub {
@@ -151,7 +157,11 @@ function connect(hub: Hub, from?: number): void {
 		bridge: hub.bridge,
 		onOpen: () => {
 			connection.openedAt = Date.now();
+			connection.activeAt = connection.openedAt;
 			publish(hub, { open: true, live: hub.state.live });
+		},
+		onActivity: () => {
+			connection.activeAt = Date.now();
 		},
 		onLive: (state) => {
 			connection.received = true;
@@ -165,6 +175,7 @@ function connect(hub: Hub, from?: number): void {
 			for (const subscriber of [...hub.subscribers]) subscriber.onEvent?.(event);
 		},
 	}).then(() => {
+		clearInterval(connection.watchdog);
 		if (connection.controller.signal.aborted || hub.connection !== connection) return;
 		// The ended stream's signal is spent; nothing it started outlives it.
 		connection.controller.abort();
@@ -176,6 +187,21 @@ function connect(hub: Hub, from?: number): void {
 		hub.delay = healthy ? RECONNECT_MIN_MS : Math.min(hub.delay * 2, RECONNECT_MAX_MS);
 		hub.timer = setTimeout(() => connect(hub), hub.delay);
 	});
+	// A silently dropped connection (sleep, network change) never ends on its own.
+	connection.watchdog = setInterval(() => {
+		if (hub.connection !== connection) {
+			clearInterval(connection.watchdog);
+			return;
+		}
+		if (connection.activeAt === undefined || Date.now() - connection.activeAt < STREAM_STALL_MS) return;
+		clearInterval(connection.watchdog);
+		hub.connection = undefined;
+		connection.controller.abort();
+		publish(hub, CLOSED_CLOUD_SESSION_EVENTS);
+		clearTimer(hub);
+		hub.delay = RECONNECT_MIN_MS;
+		hub.timer = setTimeout(() => connect(hub), hub.delay);
+	}, STALL_CHECK_MS);
 }
 
 /** Closes the open connection and opens one that fits the current subscribers. */
