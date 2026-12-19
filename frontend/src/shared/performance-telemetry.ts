@@ -19,6 +19,8 @@ export type LaunchTimingStart = {
 export type LaunchSteps = {
 	appReadyMs?: number;
 	windowShownMs?: number;
+	/** When the login-shell env probe the daemon spawn waits on settled. */
+	shellEnvMs?: number;
 	serverSpawnMs?: number;
 	serverReadyMs?: number;
 	serverReused?: boolean;

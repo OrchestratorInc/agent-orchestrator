@@ -18,11 +18,12 @@ describe("sanitizePerformanceProperties", () => {
 			launch_kind: "first",
 			to_app_ready_ms: 310.2,
 			to_window_shown_ms: 2_480,
+			to_shell_env_ms: 640.4,
 			to_server_spawn_ms: 950,
 			to_server_ready_ms: 18_400,
 			server_reused: false,
 			server_pid: 4321,
-		})).toEqual({ launch_kind: "first", to_app_ready_ms: 310, to_window_shown_ms: 2_480, to_server_spawn_ms: 950, to_server_ready_ms: 18_400, server_reused: false });
+		})).toEqual({ launch_kind: "first", to_app_ready_ms: 310, to_window_shown_ms: 2_480, to_shell_env_ms: 640, to_server_spawn_ms: 950, to_server_ready_ms: 18_400, server_reused: false });
 		expect(sanitizePerformanceProperties("ao.launches.timed", { launch_kind: "cold", server_reused: "yes" })).toEqual({ launch_kind: "cold" });
 	});
 
