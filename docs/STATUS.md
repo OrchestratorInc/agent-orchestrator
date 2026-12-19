@@ -69,8 +69,8 @@ surface (`npm run sqlc`, `npm run api`).
   Kilo Code (native `kilocode acp`), Kiro (native `kiro-cli acp`), Vibe
   (native `vibe-acp`), Cursor, OpenCode 1 and 2, Droid, Grok, Kimchi, Kimi, Pi,
   OMP, Qwen, DeepSeek Harness, GitHub Copilot, Gemini CLI, MiniMax Code, MiMo
-  Code, Devin, Muse, fx, Open Interpreter, Stakpak, Prime Agent, OpenHands
-  (each native ACP), Aider, Amp, Crush, Continue, memcode, Codewhale, Mastra
+  Code, Devin, Muse, fx, Open Interpreter, Stakpak, Prime Agent, OpenHands,
+  Freehand (each native ACP; Freehand only in bypass-permissions), Aider, Amp, Crush, Continue, memcode, Codewhale, Mastra
   Code, and Tau (headless CLIs behind AO's `ao chat-bridge` ACP agent, which
   like Pi are admitted only in bypass-permissions because headless modes
   cannot ask for approval), and
