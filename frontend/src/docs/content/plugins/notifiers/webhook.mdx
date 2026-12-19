@@ -1,6 +1,24 @@
 ---
 title: Webhook notifier
-description: Legacy notifier-plugin URL; external webhook notifications are not supported by the current rewrite.
+description: Send every new Orchestrator notification and agent turn event to one webhook URL through the daemon API.
 ---
 
-The legacy generic webhook notifier, routing configuration, and `ao setup webhook` command are not available in the current Go CLI. To start work when another service calls Orchestrator, see [Run when called](/configuration/lifecycle-automation#run-when-called). See [notifications](/plugins/notifiers) for the durable in-app behavior that ships today.
+The legacy notifier plugin, its routing configuration, and `ao setup webhook` are not in the current CLI. Instead, the daemon can post every new notification to one webhook per machine. There is no CLI command or Settings screen for it yet; set it through the local API from your own terminal:
+
+```bash
+curl -X PUT http://127.0.0.1:3001/api/v1/webhook \
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://example.com/hooks/orchestrator", "key": "optional-secret"}'
+```
+
+The daemon listens on `AO_PORT` (default `3001`); `port` in `~/.ao/running.json` shows the one in use. The loopback API needs no credential, but these routes refuse calls from agent sessions. `GET /api/v1/webhook` shows whether one is set and its host, `POST /api/v1/webhook/test` sends a `test` event, and `DELETE /api/v1/webhook` removes it.
+
+- **URL**: must start with `https://`, or `http://` to this computer. Over remote access, only `https://` is accepted.
+- **Key**: optional, sent as `Authorization: Bearer <key>`. It is never returned.
+- **Body**: one JSON object per event with `id`, `type`, `title`, `body`, `sessionId`, `projectId`, `prUrl`, `hostId`, and `createdAt`.
+- **Types**: `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `orchestrator_message`, `agent_finished`, `agent_failed`, and `agent_stopped`.
+- **Retries**: a network error, a 429, or a 5xx response is retried after 2, 10, and 30 seconds. Other responses are not retried.
+
+The body is not in Slack or Discord message format, so point Slack or Discord at a relay that reformats it. The webhook is saved in `webhook.json` in the daemon data directory with mode `0600`.
+
+To start work when another service calls Orchestrator, see [Run when called](/configuration/lifecycle-automation#run-when-called). See [notifications](/plugins/notifiers) for the in-app notification center.

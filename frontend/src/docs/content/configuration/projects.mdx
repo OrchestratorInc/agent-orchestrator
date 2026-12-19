@@ -43,12 +43,12 @@ ao project rm <project-id>
 | `autoReview` | Default automatic-review setting copied to new worker sessions. |
 | `workersRequestReview` | When `true`, new workers request an Orchestrator review of their own PR once it is ready, and again after each fix. When unset, workers ask the user or orchestrator before starting one. |
 | `defaultBranch` | Base branch for new Git worktrees. Defaults to `auto`. |
-| `sessionPrefix` | Prefix for generated session identifiers. |
-| `env` | Extra environment variables passed to agent runtimes. |
+| `sessionPrefix` | Prefix for generated session identifiers and the orchestrator's branch name. Defaults to the first 12 characters of the project ID. |
+| `env` | Extra environment variables passed to agent runtimes. Names that start with `AO_` are reserved and refused. |
 | `symlinks` | Repository-relative paths linked into each session workspace. |
 | `postCreate` | Shell commands Orchestrator runs after creating a workspace. A step whose first line is `# ao-timeout: <N>m` runs for at most N minutes (1 to 120). |
 | `preRemove` | Shell commands Orchestrator runs before permanently removing a managed Git worktree. A step may set its own time limit the same way. |
-| `agentConfig` | Default `model`, `permissions`, `effort`, `mode`, and `terminateOnPrMerge` settings. No `set-config` field flag sets `effort`; use Project Settings or `--config-json`. |
+| `agentConfig` | Default `model`, `permissions` (`default`, `accept-edits`, `auto`, or `bypass-permissions`; new sessions use `auto` when none is saved), `effort`, `mode` (Amp only: `low`, `medium`, `high`, or `ultra`), and `terminateOnPrMerge` settings. Both roles inherit these unless the role sets its own. No `set-config` field flag sets `effort`; use Project Settings or `--config-json`. |
 | `worker` | Worker harness and agent-config overrides. |
 | `orchestrator` | Orchestrator harness and agent-config overrides. |
 | `agentRules` | Standing instructions for workers. |
@@ -57,12 +57,12 @@ ao project rm <project-id>
 | `orchestratorRulesFile` | Repository-relative instructions appended to orchestrator instructions. |
 | `reviewerRules` | Standing instructions for native reviewers. See [Reviewer rules](#reviewer-rules). |
 | `reviewerRulesFile` | Repository-relative instructions appended to reviewer instructions, read from the default branch. |
-| `reviewers` | Harnesses used for Orchestrator review runs. |
+| `reviewers` | Harness used for Orchestrator review runs, with optional `agentConfig`. Only the first entry runs. |
 | `trackerIntake` | Opt-in, read-only issue intake that can start workers. Also requires `AO_TRACKER_INTAKE=on` in the daemon environment. |
 | `containerReap` | Project-wide opt-out from Orchestrator's session-container cleanup (`{"disabled": true}`). |
-| `terminateOnPrMerge` | Default for new workers: end the session once its pull request merges. Unset uses the daemon default (`AO_TERMINATE_ON_PR_MERGE`, on). |
-| `autoInjectCI` | Default for new sessions: send failing CI checks and merge conflicts to the agent. Unset means on. |
-| `autoInjectReview` | Default for new sessions: send pull-request review comments to the agent. Unset means on. |
+| `terminateOnPrMerge` | Default for new workers: end the session once its pull request merges. Unset uses the daemon default (`AO_TERMINATE_ON_PR_MERGE`, on). No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
+| `autoInjectCI` | Default for new sessions: send failing CI checks and merge conflicts to the agent. Unset means on. No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
+| `autoInjectReview` | Default for new sessions: send pull-request review comments to the agent. Unset means on. No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
 | `browserTemporary` | When `true`, each session's desktop browser opens in a temporary signed-out profile that is cleared when the session ends. A profile chosen for one session still wins. |
 | `attribution` | `disableCommitTrailer` and `disablePRFooter` turn off Orchestrator's co-author trailer and PR footer. Matters only while the attribution beta is on. |
 | `doneReports` | Orchestrator V2: whether a worker's done report wakes the orchestrator, `wake` (default) or `log`. |
@@ -84,6 +84,18 @@ If a new task asks for a specific branch name, that name must be unused in the p
 
 For a single repository or workspace root, set `defaultBranch` explicitly. For a workspace child, configure its primary remote with `checkout.defaultRemote` when needed, then set its cached remote `HEAD` with `git remote set-head`. Orchestrator-created repositories are an exception: Orchestrator records their branch choice when it creates them and backfills the choice for older Orchestrator-created repositories on first resolution.
 
+### Session branches
+
+Orchestrator names each session's branch. The `orchestrator/` prefix cannot be configured.
+
+| Session | Branch |
+| --- | --- |
+| Worker | `orchestrator/<session-id>/root`. A worker started from a prompt is renamed to `orchestrator/<task-slug>/root` once its task is named, unless the branch was already pushed. A name that is taken gets a `-2` style suffix. |
+| Orchestrator | `orchestrator/<sessionPrefix>-orchestrator` |
+| Workspace project session | `orchestrator/<session-id>`, or `orchestrator/<task-slug>` after naming |
+
+Pull-request branches sit beside the session branch, as described in the [worker PR guide](/skills/using-ao/commands/pr.md). Sessions created before the rename keep their `ao/…` branches. To choose the name for one session, pass `ao spawn --branch <name>`.
+
 ## Worker and orchestrator roles
 
 <span id="split-orchestrator-and-worker-roles" />
@@ -94,16 +106,16 @@ Choose each role's harness and provider settings independently:
 {
   "worker": {
     "agent": "codex",
-    "agentConfig": { "model": "gpt-5.4", "permissions": "bypass-permissions" }
+    "agentConfig": { "model": "gpt-5.6-sol", "permissions": "bypass-permissions" }
   },
   "orchestrator": {
     "agent": "claude-code",
-    "agentConfig": { "model": "claude-opus-4" }
+    "agentConfig": { "model": "claude-opus-4-5" }
   }
 }
 ```
 
-Use the model names provided by the installed agent. Orchestrator uses the provider CLI and its existing sign-in; project settings do not store provider tokens. The example's `bypass-permissions` mode lets provider tools act without their normal approval prompts. Choose it only when that behavior is intended. Available permission modes depend on the provider.
+Project-wide `agentConfig` applies to both roles unless a role sets its own, so set models per role here rather than with `set-config --model`. Use the model names provided by the installed agent. Orchestrator uses the provider CLI and its existing sign-in; project settings do not store provider tokens. The example's `bypass-permissions` mode lets provider tools act without their normal approval prompts. Choose it only when that behavior is intended. Available permission modes depend on the provider.
 
 ## Choose Chat or Terminal UI
 
@@ -111,7 +123,7 @@ Use the model names provided by the installed agent. Orchestrator uses the provi
 
 Chat support depends on the harness and its installed version. See the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui).
 
-Choose the default in **Settings → General**; it starts as Chat. A choice made for a new task or with `ao spawn --mode chat|tui` takes precedence. If Orchestrator cannot read the saved default, it uses Terminal UI. `agentConfig.mode` selects a provider execution mode; it does not select Chat or Terminal UI.
+Choose the default in **Settings → General**; it starts as Chat. A choice made for a new task or with `ao spawn --mode chat|tui` takes precedence. If Orchestrator cannot read the saved default, it uses Terminal UI. `agentConfig.mode` is Amp's operating mode; it does not select Chat or Terminal UI.
 
 If you explicitly request Chat from an unsupported harness, spawning fails. An inherited Chat default falls back to Terminal UI. Sessions of harnesses that support handoff can switch interfaces without changing the Orchestrator session or worktree; see [Chat versus Terminal UI](/plugins/agents#chat-versus-terminal-ui). For switch choices and history behavior, see [Switch interfaces](/dashboard#switch-interfaces).
 
@@ -167,6 +179,8 @@ These configuration fields choose a reviewer and enable automatic review for new
 }
 ```
 
+Only the first entry of `reviewers` runs. Extra entries, including a repeated `--reviewer` flag, are stored but not used. An entry can set `agentConfig` with `model` and `effort` for that reviewer, for example `{ "harness": "codex", "agentConfig": { "model": "gpt-5.6-sol", "effort": "high" } }`. `autoReview` and `workersRequestReview` have no `set-config` flag; use the toggles in Project Settings or `--config-json`.
+
 `autoReview` sets the default for new workers. Existing sessions have their own toggle. Automatic review waits for an eligible PR head and an idle worker. It does not merge the pull request.
 
 ```bash
@@ -176,7 +190,7 @@ ao review ls <worker-session-id>
 
 ### Reviewer rules
 
-Native reviewers check a pull request against the project's reviewer rules: `reviewerRules` for inline text and `reviewerRulesFile` for a file in the repository (each capped at 16 KB). If both are set, Orchestrator combines them. Every configured reviewer receives the same rules. A concrete violation of a rule is reported as a finding.
+Native reviewers check a pull request against the project's reviewer rules: `reviewerRules` for inline text and `reviewerRulesFile` for a file in the repository (each capped at 16 KB). If both are set, Orchestrator combines them. The reviewer receives these rules. A concrete violation of a rule is reported as a finding.
 
 Reviewers never receive `agentRules` or `orchestratorRules`. Worker instructions such as "run the full build before committing" rarely suit a reviewer, so a project without reviewer rules reviews with none. To give reviewers your worker rules, point both fields at the same file.
 
