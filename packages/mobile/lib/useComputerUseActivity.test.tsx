@@ -108,8 +108,11 @@ it("keeps a newer read when an older one lands after it", async () => {
 it("holds both readers after a refusal", async () => {
 	read.mockResolvedValueOnce([earlier]);
 	await act(async () => { renderer = create(<Probe running={false} />); });
+	expect(shown()).toBe("menu -");
 	read.mockRejectedValue(new ApiError(401, "Refused"));
 	await act(async () => renderer.update(<Probe />));
 	await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
 	expect(read).toHaveBeenCalledTimes(2);
+	// What the earlier read found is no longer offered.
+	expect(shown()).toBe("- -");
 });

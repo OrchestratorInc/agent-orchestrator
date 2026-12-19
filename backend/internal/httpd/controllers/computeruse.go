@@ -51,7 +51,7 @@ type ComputerUseController struct {
 	DeviceName func(id string) (string, bool)
 	// Sessions confirms that a session a LAN read names still exists: its
 	// saved steps outlive a deleted session, and a paired device must not
-	// read them after that. Nil skips the check.
+	// read them after that. Nil refuses every LAN read.
 	Sessions ComputerUseSessionReader
 }
 
@@ -319,11 +319,14 @@ func (c *ComputerUseController) inspectorScope(w http.ResponseWriter, r *http.Re
 	if !requestscope.IsLAN(r.Context()) {
 		return r.Context(), true
 	}
-	if c.Sessions != nil {
-		if _, err := c.Sessions.Get(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId"))); err != nil {
-			envelope.WriteError(w, r, err)
-			return nil, false
-		}
+	// Without a way to confirm the session, refuse rather than skip the check.
+	if c.Sessions == nil {
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "SESSION_NOT_FOUND", "Session not found", nil)
+		return nil, false
+	}
+	if _, err := c.Sessions.Get(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId"))); err != nil {
+		envelope.WriteError(w, r, err)
+		return nil, false
 	}
 	return computeruse.WithSessionOnly(r.Context()), true
 }

@@ -65,13 +65,10 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 			} catch (cause) {
 				if (controller.signal.aborted) return;
 				if (cause instanceof ApiError && cause.status === 404) {
-					// A deleted session's steps are gone for the phone too.
-					const deleted = cause.code === "SESSION_NOT_FOUND";
-					setError(deleted ? "This session no longer exists." : "Update Orchestrator on the paired computer to view its timeline.");
-					if (deleted) {
-						setEntries(undefined);
-						setOpened(undefined);
-					}
+					// The session is gone, or the route is: either way, stop showing what it served.
+					setError(cause.code === "SESSION_NOT_FOUND" ? "This session no longer exists." : "Update Orchestrator on the paired computer to view its timeline.");
+					setEntries(undefined);
+					setOpened(undefined);
 					stop();
 				} else {
 					setError(userFacingError(cause));

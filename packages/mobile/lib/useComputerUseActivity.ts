@@ -103,7 +103,8 @@ async function readTimeline(
 	const order = ++gate.started;
 	try {
 		const entries = await getComputerUseTimeline(config, id, signal);
-		if (signal.aborted || order < gate.applied) return !signal.aborted;
+		// A read that lands after a refusal never restores what it cleared.
+		if (signal.aborted || gate.refused || order < gate.applied) return !signal.aborted;
 		gate.applied = order;
 		const times = entries.map((entry) => Date.parse(entry.at)).filter(Number.isFinite);
 		setRead({ scope: gate.scope, newest: times.length ? Math.max(...times) : null });
@@ -126,6 +127,8 @@ async function readTimeline(
 		}
 		if (!shouldKeepPolling(cause.status)) {
 			gate.refused = true;
+			// Refused: stop offering what an earlier read found.
+			setRead({ scope: gate.scope, newest: null });
 			return false;
 		}
 		return true;

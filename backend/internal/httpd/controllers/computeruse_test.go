@@ -148,3 +148,16 @@ func TestComputerUseLANReadsNeedAnExistingSession(t *testing.T) {
 		}
 	}
 }
+
+// Without a session reader a LAN read cannot be confirmed, so it is refused.
+func TestComputerUseLANReadsFailClosedWithoutSessions(t *testing.T) {
+	svc := &timelineComputerUse{entries: []computeruse.TimelineEntry{{ID: "1", Tool: "click", OK: true}}}
+	r := chi.NewRouter()
+	(&ComputerUseController{Svc: svc}).Register(r)
+	req := httptest.NewRequest(http.MethodGet, "/computer-use/sessions/ao-1/timeline", nil)
+	recorder := httptest.NewRecorder()
+	r.ServeHTTP(recorder, req.WithContext(requestscope.WithLAN(req.Context())))
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("LAN read without sessions = %d, want 404", recorder.Code)
+	}
+}

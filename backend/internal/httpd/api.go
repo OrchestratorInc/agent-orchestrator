@@ -776,7 +776,7 @@ func routinePauser(projects any) controllers.RoutinePauser {
 }
 
 // computerUseSessions is deps.Sessions as the computer-use controller reads
-// it, or nil when there is none, so an unset service skips the check.
+// it, or nil when there is none, which refuses every LAN read.
 func computerUseSessions(sessions controllers.SessionService) controllers.ComputerUseSessionReader {
 	if sessions == nil {
 		return nil
