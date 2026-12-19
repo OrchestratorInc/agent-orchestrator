@@ -7,9 +7,11 @@ import { settingsQueryKey, useSettings } from "./useSettings";
 /**
  * Keeps the local daemon's copy of the Notifications revamp switch in step with
  * this app's, since the daemon records session replies only while it is on.
- * It writes once the daemon's value is known and again each time this window's
- * switch changes, never because the daemon's value changed: windows read the
- * switch at startup, so a window opened before a change must not undo it.
+ * At startup it writes only to fix a mismatch. After that it writes every
+ * change of this window's switch, in order, whatever the last read said (a
+ * read can predate a write still in flight). It never writes because the
+ * daemon's value changed: windows read the switch at startup, so a window
+ * opened before a change must not undo it.
  */
 export function useSyncNotificationsRevamp() {
 	const revamp = useNotificationsRevampEnabled();
@@ -17,6 +19,8 @@ export function useSyncNotificationsRevamp() {
 	const queryClient = useQueryClient();
 	const synced = useRef<boolean | undefined>(undefined);
 	const { mutate } = useMutation({
+		// One write at a time, so a quick on-then-off lands as off.
+		scope: { id: "notifications-revamp" },
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/notifications-revamp", {
 				body: { enabled },
@@ -34,7 +38,8 @@ export function useSyncNotificationsRevamp() {
 	useEffect(() => {
 		// Still loading, or a daemon that predates the setting.
 		if (saved === undefined || synced.current === revamp) return;
+		const startup = synced.current === undefined;
 		synced.current = revamp;
-		if (saved !== revamp) mutate(revamp);
+		if (!startup || saved !== revamp) mutate(revamp);
 	}, [revamp, saved, mutate]);
 }

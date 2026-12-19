@@ -64,4 +64,14 @@ describe("useSyncNotificationsRevamp", () => {
 		rerender();
 		expect(patch).not.toHaveBeenCalled();
 	});
+	it("writes a quick on-then-off as off, even before the daemon's value catches up", async () => {
+		state.saved = false;
+		const { rerender } = setup();
+		state.revamp = true;
+		rerender();
+		state.revamp = false;
+		rerender();
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+		expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/notifications-revamp", { body: { enabled: false } });
+	});
 });

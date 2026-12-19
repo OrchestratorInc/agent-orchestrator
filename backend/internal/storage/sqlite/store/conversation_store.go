@@ -1342,6 +1342,10 @@ func (s *Store) TurnStart(ctx context.Context, conversationID, providerTurnID st
 			return domain.TurnStart{}, false, errors.Errorf("turn start %s: read retried turn: %w", providerTurnID, err)
 		}
 	}
+	if origin.RetryOfTurnID != "" {
+		// Retried past the bound: who sent the prompt is unknown, so it is not the user's.
+		return domain.TurnStart{}, false, nil
+	}
 	lead, err := s.qr.SelectTurnLeadUserMessage(ctx, gen.SelectTurnLeadUserMessageParams{ConversationID: conversationID, TurnID: nullableString(origin.ID)})
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.TurnStart{}, false, nil
