@@ -162,6 +162,37 @@ func TestRenderRefusesOversizedFilesBeforeSending(t *testing.T) {
 	}
 }
 
+func TestRenderCheckWidthValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		width      string
+		wantExit   int
+		wantCalled bool
+	}{
+		{"below min", "100", 2, false},
+		{"above max", "2000", 2, false},
+		{"zero uses default", "0", 0, true},
+		{"min allowed", "240", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "aa-47")
+			cfg := setConfigEnv(t)
+			srv, capture := renderServer(t, http.StatusOK,
+				`{"screenshot":{"mimeType":"image/png","data":"iVBORw0KGgo=","width":240,"height":120},"contentHeight":120,"consoleMessages":[]}`)
+			writeRunFileFor(t, cfg, srv)
+
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+				"render", "--check", writePage(t, []byte("<p>x</p>")), "--width", tc.width, "--out", filepath.Join(t.TempDir(), "c.png"))
+			if got := ExitCode(err); got != tc.wantExit {
+				t.Fatalf("width %s: exit = %d (err=%v), want %d", tc.width, got, err, tc.wantExit)
+			}
+			if capture.called != tc.wantCalled {
+				t.Fatalf("width %s: called = %v, want %v", tc.width, capture.called, tc.wantCalled)
+			}
+		})
+	}
+}
+
 func TestRenderCheckWritesTheScreenshotAndPrintsConsole(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)

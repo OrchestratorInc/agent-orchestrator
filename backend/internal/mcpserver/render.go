@@ -10,6 +10,8 @@ const (
 	MaxRenderFileBytes  = 1 << 20
 	DefaultRenderHeight = 400
 	DefaultRenderWidth  = 720
+	MinRenderCheckWidth = 240
+	MaxRenderCheckWidth = 1600
 )
 
 // RenderRequest publishes a page to the session thread.
