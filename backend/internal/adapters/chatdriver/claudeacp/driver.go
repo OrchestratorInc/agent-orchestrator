@@ -129,7 +129,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			ports.ChatCapabilityMCPToggle:    true,
 		},
 		Probe: func(ctx context.Context) error {
-			if _, err := resolveRuntime(ctx); err != nil {
+			if _, err := resolveRuntime(ctx, log); err != nil {
 				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			claudeBinary, err := plugin.ResolveBinary(ctx)
@@ -142,7 +142,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			return nil
 		},
 		Launch: func(ctx context.Context, cfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
-			runtimeLaunch, err := resolveRuntime(ctx)
+			runtimeLaunch, err := resolveRuntime(ctx, log)
 			if err != nil {
 				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
@@ -689,8 +689,13 @@ type runtimeLaunch struct {
 
 // resolveRuntime finds AO's packaged ACP runtime. Explicit command and path
 // overrides keep headless development/test installs usable without coupling the
-// backend to Electron's directory layout.
-func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
+// backend to Electron's directory layout. Omitting log leaves a slow or failed
+// Intel Mac repair with no daemon log line.
+func resolveRuntime(ctx context.Context, log ...*slog.Logger) (runtimeLaunch, error) {
+	var logger *slog.Logger
+	if len(log) > 0 {
+		logger = log[0]
+	}
 	if err := ctx.Err(); err != nil {
 		return runtimeLaunch{}, err
 	}
@@ -725,9 +730,23 @@ func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
 	}
 	// The entry stays in the packaged runtime, so module resolution is
 	// unchanged even when an Intel Mac launches a re-signed copy of Node.
+	if jitRepairPlatform() && logger != nil {
+		logger.Debug("Claude checking packaged Node for JIT repair", "node", node)
+	}
+	originalNode := node
 	node, err := jitCapableNode(ctx, node)
 	if err != nil {
+		if jitRepairPlatform() && logger != nil {
+			logger.Error("Claude packaged Node JIT repair failed", "node", originalNode, "error", err)
+		}
 		return runtimeLaunch{}, err
+	}
+	if jitRepairPlatform() && logger != nil {
+		if node != originalNode {
+			logger.Info("Claude using re-signed Node copy", "source", originalNode, "node", node)
+		} else {
+			logger.Info("Claude packaged Node left as-is", "node", node)
+		}
 	}
 	launch := runtimeLaunch{command: node, args: []string{entry}}
 	shared := filepath.Join(runtimeDir, "claude-host.mjs")
