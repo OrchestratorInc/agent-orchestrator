@@ -596,3 +596,69 @@ func TestAutoSpawnRunNowIsManual(t *testing.T) {
 		t.Fatalf("scheduled start after a Run now success = %v, want the pause ended", err)
 	}
 }
+
+var agentStart = ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-orchestrator"}
+
+func TestAgentSpawnPausesAfterThreeIdenticalLaunchFailures(t *testing.T) {
+	svc, st, fc, attempts := newBreakerService(t)
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrUnsupportedModel)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), agentStart); spawnCode(err) != "UNSUPPORTED_MODEL" {
+			t.Fatalf("agent attempt %d = %v, want UNSUPPORTED_MODEL", i+1, err)
+		}
+	}
+	_, _, _, err := svc.Spawn(t.Context(), agentStart)
+	if spawnCode(err) != "AUTO_SPAWN_PAUSED" || *attempts != autoSpawnFailureLimit {
+		t.Fatalf("fourth agent spawn = %v after %d attempts, want AUTO_SPAWN_PAUSED without a new attempt", err, *attempts)
+	}
+	if !strings.Contains(err.Error(), "Do not retry") {
+		t.Fatalf("agent pause reason = %q, want it to tell the agent not to retry", err.Error())
+	}
+	if pauses := svc.AutoSpawnPauses(t.Context(), st.projects["mer"]); len(pauses) != 1 || pauses[0].ErrorCode != "UNSUPPORTED_MODEL" {
+		t.Fatalf("pauses = %+v, want the agent pause listed", pauses)
+	}
+	// Intake keeps its own streak, and a person is never paused.
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+		t.Fatal("an agent's pause stopped tracker intake")
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), manualStart); err != nil {
+		t.Fatalf("manual start = %v, want it to run while agent spawns are paused", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), agentStart); err != nil {
+		t.Fatalf("agent spawn after a manual success = %v, want the pause ended", err)
+	}
+}
+
+func TestAgentSpawnTaskFailuresNeverPause(t *testing.T) {
+	svc, _, fc, attempts := newBreakerService(t)
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrWorkspaceCreate)
+	for i := 0; i < autoSpawnFailureLimit+2; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), agentStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatalf("agent attempt %d was paused for a task failure", i+1)
+		}
+	}
+	if *attempts != autoSpawnFailureLimit+2 {
+		t.Fatalf("attempts = %d, want every agent spawn attempted", *attempts)
+	}
+	// A task failure between launch failures ends the streak.
+	for _, failure := range []error{sessionmanager.ErrUnsupportedModel, sessionmanager.ErrUnsupportedModel, sessionmanager.ErrWorkspaceCreate, sessionmanager.ErrUnsupportedModel, sessionmanager.ErrUnsupportedModel} {
+		fc.spawnErr = fmt.Errorf("spawn: %w", failure)
+		if _, _, _, err := svc.Spawn(t.Context(), agentStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatal("launch failures split by a task failure paused the agent")
+		}
+	}
+}
+
+func TestAgentSpawnFailuresFarApartDoNotAddUp(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = func() time.Time { return now }
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrUnsupportedModel)
+	for i := 0; i < autoSpawnFailureLimit+1; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), agentStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatalf("agent attempt %d was paused, want failures 11 minutes apart to start over", i+1)
+		}
+		now = now.Add(agentSpawnFailureWindow + time.Minute)
+	}
+}
