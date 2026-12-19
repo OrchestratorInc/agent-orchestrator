@@ -2185,17 +2185,23 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 		cfg.AgentConfig.Model = ""
 		return m.resolveAgentConfigOnce(ctx, cfg, project)
 	}
-	if err != nil && unattendedSpawn(cfg) && strings.TrimSpace(cfg.AgentConfig.Effort) != "" && errors.Is(err, ports.ErrUnsupportedEffort) {
-		// An agent or a schedule asked for a level this harness or model does
-		// not offer. Nobody is there to pick another one, and every retry fails
-		// the same way, so start on the model's default level instead. A person
-		// still gets the error: the picker only offers supported levels.
+	if err != nil && unattendedSpawn(cfg) && errors.Is(err, ports.ErrUnsupportedEffort) {
+		// An agent, a schedule or tracker intake asked for (or inherited from
+		// the project or role) a level this harness or model does not offer.
+		// Nobody is there to pick another one, and every retry fails the same
+		// way, so start on the model's default level instead. A person still
+		// gets the error: the picker only offers supported levels.
+		dropped := cfg.AgentConfig.Effort
+		if !cfg.EffortOverride && strings.TrimSpace(dropped) == "" {
+			dropped = effectiveAgentConfig(cfg.Harness, cfg.Kind, project).Effort
+		}
 		if m.logger != nil {
-			m.logger.Warn("spawn: requested effort is not supported; using the model's default",
-				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
+			m.logger.Warn("spawn: effort is not supported; using the model's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", dropped, "error", err)
 		}
 		// Keep the override flagged with an empty level, so the retry does not
-		// pick up the project's or role's effort in its place.
+		// pick up the project's or role's effort in its place. An empty level
+		// never fails effort validation, so this retries at most once.
 		cfg.AgentConfig.Effort = ""
 		cfg.EffortOverride = true
 		return m.resolveAgentConfigOnce(ctx, cfg, project)

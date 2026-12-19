@@ -649,6 +649,27 @@ func TestResolveAgentConfigUnattendedEffortFallsBack(t *testing.T) {
 		}
 	}
 
+	// An unattended start that sends no effort but inherits one the model
+	// does not offer (tracker intake on a project tuned for another model)
+	// also starts on the default; the same project still refuses a person.
+	claude := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "claude-opus-5", IsDefault: true, Efforts: []string{"low", "medium", "high"}},
+	}}}}
+	inherits := domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "max"}}}
+	intake := ports.SpawnConfig{CreatedBy: domain.SessionCreatedByAutomation}
+	for _, cfg := range []ports.SpawnConfig{intake, {}} {
+		cfg.ProjectID, cfg.Kind, cfg.Harness = "p", domain.KindWorker, domain.HarnessClaudeCode
+		cfg.AgentConfig = ports.AgentConfig{Model: "claude-opus-5"}
+		resolved, err := claude.resolveAgentConfig(context.Background(), cfg, inherits)
+		if cfg.CreatedBy == domain.SessionCreatedByAutomation {
+			if err != nil || resolved.Effort != "" || resolved.Model != "claude-opus-5" {
+				t.Fatalf("intake with inherited unsupported effort = %#v, %v; want the model with its default level", resolved, err)
+			}
+		} else if !errors.Is(err, ports.ErrUnsupportedEffort) {
+			t.Fatalf("person with inherited unsupported effort: error = %v, want ErrUnsupportedEffort", err)
+		}
+	}
+
 	// A person (and an automation's Run now) still gets the refusal.
 	runNow := ports.SpawnConfig{AutomationRunID: &runID, ManualStart: true}
 	for _, cfg := range []ports.SpawnConfig{{}, runNow} {
