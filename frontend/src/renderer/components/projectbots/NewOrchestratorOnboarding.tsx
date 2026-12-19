@@ -70,7 +70,8 @@ function CharacterPreview({ name, look }: { name: string; look: string }) {
 	);
 }
 
-const ROW_CLASS = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ring-inset";
+// A clear border above and below: the fills sit 2px apart while the rows still touch, so hover never drops between them.
+const ROW_CLASS = "flex w-full items-center gap-2.5 rounded-lg border-y border-transparent bg-clip-padding px-2.5 py-1.5 text-left ring-inset";
 const rowState = (checked: boolean) => (checked ? "bg-interactive-hover" : "hover:bg-interactive-hover");
 
 function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
