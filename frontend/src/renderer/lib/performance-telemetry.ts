@@ -12,6 +12,7 @@ import {
 	uptimeBucket,
 } from "./performance-telemetry-properties";
 import { sessionIsActive, type WorkspaceSummary } from "../types/workspace";
+import { isUiSurface, surfaceOf, type UiSurface } from "./ui-surfaces";
 
 /**
  * ao.usage.ui_performance: one numeric summary per 45 to 60 minutes of use,
@@ -19,8 +20,9 @@ import { sessionIsActive, type WorkspaceSummary } from "../types/workspace";
  * open time, and memory and CPU. Measurements count only while the window is
  * visible. See docs/telemetry.md, "UI responsiveness".
  *
- * The window schedule copies session-management-telemetry.ts. The slowest
- * interaction's surface is added once the shared UI surface list lands.
+ * The window schedule copies session-management-telemetry.ts. Each slow
+ * interaction is attributed to its UI surface, its input kind and where its
+ * time went, because the packaged app's long frames list no scripts.
  */
 
 const EVENT = "ao.usage.ui_performance";
@@ -62,6 +64,13 @@ type Summary = {
 	interactions: number;
 	slowInteractions: number;
 	verySlowInteractions: number;
+	/** Slow interactions by UI surface, input kind, and where their time went. */
+	slowBySurface: Partial<Record<UiSurface, number>>;
+	slowKeyboard: number;
+	slowPointer: number;
+	slowDelayMs: number;
+	slowProcessingMs: number;
+	slowPresentationMs: number;
 	/** The longest interactions in the window; id is 0 for ones from an earlier page. */
 	longest: Array<{ id: number; ms: number }>;
 	longFrames: number;
@@ -104,6 +113,15 @@ type PersistedState = {
 
 export type ResourceReader = () => Promise<{ rendererPeakMb: number; appPeakMb: number; cpuAvgPct: number } | null>;
 
+/** Where a slow interaction happened and where its time went. */
+export type InteractionDetail = {
+	surface?: UiSurface;
+	kind?: "keyboard" | "pointer";
+	delayMs: number;
+	processingMs: number;
+	presentationMs: number;
+};
+
 export type OpenTiming = {
 	/** A session-to-session switch, as opposed to opening a session from another page. */
 	isSwitch: boolean;
@@ -125,6 +143,12 @@ const zeroSummary = (): Summary => ({
 	interactions: 0,
 	slowInteractions: 0,
 	verySlowInteractions: 0,
+	slowBySurface: {},
+	slowKeyboard: 0,
+	slowPointer: 0,
+	slowDelayMs: 0,
+	slowProcessingMs: 0,
+	slowPresentationMs: 0,
 	longest: [],
 	longFrames: 0,
 	longFrameBlockingMs: 0,
@@ -170,7 +194,20 @@ function loadState(storage: Storage, now: number): PersistedState {
 				.every((key) => isCount(summary[key]))
 		) {
 			// Interaction ids restart with each page, so kept ones cannot be matched again.
-			const restored = summary as Summary;
+			// A window saved before slow interactions were attributed starts them at zero.
+			const bySurface = summary.slowBySurface;
+			const restored: Summary = {
+				...(summary as Summary),
+				slowBySurface: typeof bySurface === "object" && bySurface !== null && !Array.isArray(bySurface) &&
+					Object.entries(bySurface).every(([surface, count]) => isUiSurface(surface) && isCount(count))
+					? bySurface
+					: {},
+				slowKeyboard: isCount(summary.slowKeyboard) ? summary.slowKeyboard : 0,
+				slowPointer: isCount(summary.slowPointer) ? summary.slowPointer : 0,
+				slowDelayMs: isCount(summary.slowDelayMs) ? summary.slowDelayMs : 0,
+				slowProcessingMs: isCount(summary.slowProcessingMs) ? summary.slowProcessingMs : 0,
+				slowPresentationMs: isCount(summary.slowPresentationMs) ? summary.slowPresentationMs : 0,
+			};
 			// The gap since the last save is time the app was closed (or reloading).
 			const closedMs = (isCount(parsed.closedMs) ? parsed.closedMs : 0) + (isCount(parsed.savedAt) ? Math.max(0, now - parsed.savedAt) : 0);
 			return {
@@ -264,13 +301,30 @@ export class PerformanceAccumulator {
 		if (count > 0) this.state.summary.interactions += count;
 	}
 
-	recordInteraction(id: number, ms: number): void {
+	/**
+	 * Counts an interaction's longest event. The first time one passes the slow
+	 * limit, the event that took it there names its surface, input kind and
+	 * phases: input delay (waiting for the main thread before any handler ran),
+	 * processing (the handlers) and presentation (from the handlers to the next
+	 * frame on screen).
+	 */
+	recordInteraction(id: number, ms: number, detail?: InteractionDetail): void {
 		const summary = this.state.summary;
 		const prior = this.recentInteractions.get(id) ?? 0;
 		if (ms <= prior) return;
 		this.recentInteractions.set(id, ms);
 		if (this.recentInteractions.size > 50) this.recentInteractions.delete(this.recentInteractions.keys().next().value!);
-		if (prior <= SLOW_INTERACTION_MS && ms > SLOW_INTERACTION_MS) summary.slowInteractions += 1;
+		if (prior <= SLOW_INTERACTION_MS && ms > SLOW_INTERACTION_MS) {
+			summary.slowInteractions += 1;
+			if (detail) {
+				if (detail.surface) summary.slowBySurface[detail.surface] = (summary.slowBySurface[detail.surface] ?? 0) + 1;
+				if (detail.kind === "keyboard") summary.slowKeyboard += 1;
+				else if (detail.kind === "pointer") summary.slowPointer += 1;
+				summary.slowDelayMs += Math.max(0, detail.delayMs);
+				summary.slowProcessingMs += Math.max(0, detail.processingMs);
+				summary.slowPresentationMs += Math.max(0, detail.presentationMs);
+			}
+		}
 		if (prior <= VERY_SLOW_INTERACTION_MS && ms > VERY_SLOW_INTERACTION_MS) summary.verySlowInteractions += 1;
 		const existing = summary.longest.find((entry) => entry.id === id && id > 0);
 		if (existing) {
@@ -395,6 +449,7 @@ export class PerformanceAccumulator {
 		// The web-vitals INP method: skip one of the longest per 50 interactions.
 		const p98 = longest.length ? longest[Math.min(longest.length - 1, Math.floor(summary.interactions / 50))]!.ms : 0;
 		const topCause = topName(summary.causes);
+		const topSlowSurface = topName(summary.slowBySurface);
 		const topInvoker = topName(summary.invokers);
 		const topBundle = topName(summary.bundles);
 		const resources = await this.readResources().catch(() => null);
@@ -410,6 +465,13 @@ export class PerformanceAccumulator {
 			interaction_count: summary.interactions,
 			slow_interaction_count: summary.slowInteractions,
 			very_slow_interaction_count: summary.verySlowInteractions,
+			slow_interaction_keyboard_count: summary.slowKeyboard,
+			slow_interaction_pointer_count: summary.slowPointer,
+			slow_interaction_delay_ms: Math.round(summary.slowDelayMs),
+			slow_interaction_processing_ms: Math.round(summary.slowProcessingMs),
+			slow_interaction_presentation_ms: Math.round(summary.slowPresentationMs),
+			// Left out, not undefined, when no slow interaction had a surface.
+			...(topSlowSurface ? { slow_interaction_top_surface: topSlowSurface } : {}),
 			interaction_p98_ms: Math.round(p98),
 			long_frame_count: summary.longFrames,
 			long_frame_blocking_ms: Math.round(summary.longFrameBlockingMs),
@@ -457,7 +519,36 @@ export class PerformanceAccumulator {
 
 // --- Runtime: observers, input tracking and session open timing ---
 
-type EventTimingEntry = PerformanceEntry & { interactionId?: number };
+type EventTimingEntry = PerformanceEntry & {
+	interactionId?: number;
+	processingStart?: number;
+	processingEnd?: number;
+	target?: EventTarget | null;
+};
+
+/** The input kind behind an Event Timing entry's event type. */
+function interactionKind(name: string): InteractionDetail["kind"] {
+	if (name.startsWith("key")) return "keyboard";
+	if (name.startsWith("pointer") || name.startsWith("mouse") || name.startsWith("touch") || name === "click" || name === "contextmenu") return "pointer";
+	return undefined;
+}
+
+/**
+ * The detail of a slow interaction's event. The browser drops the target once
+ * the element leaves the page (a clicked row that re-rendered), so the surface
+ * falls back to the one the input landed on, matched by its timestamp.
+ */
+export function interactionDetail(entry: EventTimingEntry, inputSurface: (timeStamp: number) => UiSurface | undefined): InteractionDetail {
+	const processingStart = entry.processingStart ?? entry.startTime;
+	const processingEnd = Math.max(processingStart, entry.processingEnd ?? processingStart);
+	return {
+		surface: surfaceOf(entry.target ?? null) ?? inputSurface(entry.startTime),
+		kind: interactionKind(entry.name),
+		delayMs: Math.max(0, processingStart - entry.startTime),
+		processingMs: processingEnd - processingStart,
+		presentationMs: Math.max(0, entry.startTime + entry.duration - processingEnd),
+	};
+}
 /** The fields of a Long Animation Frame entry and its scripts that the summary reads. */
 export type LongFrame = {
 	startTime: number;
@@ -677,8 +768,14 @@ function startRuntime(): void {
 		countedInteractions = count;
 	};
 
+	// The surface each recent input landed on, by its timestamp, for slow
+	// interactions whose target has left the page. A DOM walk, never a layout read.
+	const inputSurfaces = new Map<number, UiSurface | undefined>();
+	const inputSurface = (timeStamp: number) => inputSurfaces.get(timeStamp);
 	const onInput = (event: Event) => {
 		lastInputAt = event.timeStamp;
+		inputSurfaces.set(event.timeStamp, surfaceOf(event.target));
+		if (inputSurfaces.size > 32) inputSurfaces.delete(inputSurfaces.keys().next().value!);
 		if (visible()) accumulator.activity();
 	};
 	const onVisibility = () => {
@@ -704,7 +801,9 @@ function startRuntime(): void {
 	const eventObserver = observe("event", (entries) => {
 		if (!visible()) return;
 		for (const entry of entries as EventTimingEntry[]) {
-			if (entry.interactionId) accumulator.recordInteraction(entry.interactionId, entry.duration);
+			if (!entry.interactionId) continue;
+			// Only a slow event needs its detail; the rest skip the DOM walk.
+			accumulator.recordInteraction(entry.interactionId, entry.duration, entry.duration > SLOW_INTERACTION_MS ? interactionDetail(entry, inputSurface) : undefined);
 		}
 	}, { durationThreshold: 40 });
 	// A restart after an opt-out skips the buffered frames: ones from before or
