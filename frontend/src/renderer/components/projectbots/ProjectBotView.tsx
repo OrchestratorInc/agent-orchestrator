@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { type OrchestratorTarget, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -40,12 +40,14 @@ function useMarkOrchestratorSetUp(bot: OrchestratorIdentityView | undefined, pro
 	const { mutate } = useSetOrchestratorIdentity(projectId, target);
 	const needed = Boolean(bot && !bot.setUp);
 	// Once per orchestrator: a failed save is asked again on its next open, not in a loop.
+	// Keyed by host as well: a local and a host orchestrator can share a project id.
+	const key = `${orchestratorTargetKey(target)}:${projectId}`;
 	const marked = useRef("");
 	useEffect(() => {
-		if (!needed || marked.current === projectId) return;
-		marked.current = projectId;
+		if (!needed || marked.current === key) return;
+		marked.current = key;
 		mutate({ setUp: true });
-	}, [needed, projectId, mutate]);
+	}, [needed, key, mutate]);
 }
 
 function ensureChatNotice(result: EnsureChatResult | undefined, t: TFunction): { text: string; alert: boolean } {

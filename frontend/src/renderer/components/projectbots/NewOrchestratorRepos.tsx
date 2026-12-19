@@ -562,7 +562,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 		>
-			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} disabled={busy || Boolean(made)} onCloud={(value) => update({ cloud: value })} /> : null}
+			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
 			{toSetUp ? (
 				<div className="mt-3">
 					<BotRepoSetupQueue

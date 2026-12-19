@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
-import { apiClient } from "../lib/api-client";
+import { apiClient, apiErrorCode } from "../lib/api-client";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
@@ -212,10 +212,11 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined) {
 	const { client } = useCloudCp(Boolean(cloudOrgId));
 	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
 	return async (projectId: string, cloud: boolean, paths: readonly string[]) => {
+		// A retry after some joined adds only the rest: one already in the project is not an error.
 		if (!cloud) {
 			for (const path of paths) {
 				const { error } = await apiClient.POST("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } }, body: { path } });
-				if (error) throw error;
+				if (error && apiErrorCode(error) !== "PROJECT_REPO_ALREADY_ADDED") throw error;
 			}
 			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
 			return;
@@ -223,9 +224,11 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined) {
 		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
 		const grants = (await granted.refetch()).data ?? [];
+		const { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
 		for (const url of paths) {
 			const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
 			if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
+			if (attached.some((repo) => repo.githubRepositoryId === grant.githubRepositoryId)) continue;
 			await client.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
 		}
 		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
