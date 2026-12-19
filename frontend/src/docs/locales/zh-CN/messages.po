@@ -18,8 +18,12 @@ msgid "Agents"
 msgstr "智能体"
 
 msgctxt "ask box"
-msgid "Ask anything about the docs"
-msgstr "关于文档，尽管提问"
+msgid "Ask"
+msgstr "提问"
+
+msgctxt "ask box"
+msgid "Ask about this page"
+msgstr "就本页提问"
 
 msgid "Back to the docs home"
 msgstr "返回文档首页"
@@ -106,6 +110,10 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "下一页"
 
+msgctxt "ask box"
+msgid "Next page"
+msgstr "下一页"
+
 msgctxt "table of contents"
 msgid "No headings"
 msgstr "没有标题"
@@ -148,6 +156,10 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "上一页"
 
+msgctxt "ask box"
+msgid "Previous page"
+msgstr "上一页"
+
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "阅读 {markdownUrl}，并回答我关于它的问题。"
 
@@ -158,6 +170,10 @@ msgstr "参考"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "运行时"
+
+msgctxt "ask box"
+msgid "Search"
+msgstr "搜索"
 
 msgctxt "search"
 msgid "Search"

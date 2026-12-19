@@ -18,8 +18,12 @@ msgid "Agents"
 msgstr "에이전트"
 
 msgctxt "ask box"
-msgid "Ask anything about the docs"
-msgstr "문서에 대해 무엇이든 물어보세요"
+msgid "Ask"
+msgstr "질문"
+
+msgctxt "ask box"
+msgid "Ask about this page"
+msgstr "이 페이지에 대해 질문"
 
 msgid "Back to the docs home"
 msgstr "문서 홈으로 돌아가기"
@@ -106,6 +110,10 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "다음"
 
+msgctxt "ask box"
+msgid "Next page"
+msgstr "다음 페이지"
+
 msgctxt "table of contents"
 msgid "No headings"
 msgstr "제목 없음"
@@ -148,6 +156,10 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "이전"
 
+msgctxt "ask box"
+msgid "Previous page"
+msgstr "이전 페이지"
+
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "{markdownUrl}을(를) 읽고 이 내용에 대한 질문에 답해 주세요."
 
@@ -158,6 +170,10 @@ msgstr "레퍼런스"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "런타임"
+
+msgctxt "ask box"
+msgid "Search"
+msgstr "검색"
 
 msgctxt "search"
 msgid "Search"

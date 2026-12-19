@@ -3,9 +3,12 @@
 import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react";
 import { AnchorProvider, TOCItem, type TableOfContents } from "fumadocs-core/toc";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useSearchContext } from "fumadocs-ui/contexts/search";
+import Link from "next/link";
+import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { COMPANY } from "@/lib/constants";
-import { ArrowUp, ArrowUpRight, Check, Copy, FileText } from "./icons";
+import { ThemeToggle, usePageNeighbours } from "./docs-shell";
+import { ArrowUp, ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, FileText, Search } from "./icons";
 
 type ActionProps = { markdownPath: string; sourceUrl: string };
 
@@ -139,11 +142,40 @@ export function PageToc({ toc, markdownPath, sourceUrl }: ActionProps & { toc: T
  * The floating question box. It opens the question in Claude, with this
  * page's Markdown copy as the context.
  */
+function PageStep({ page, label, children }: { page?: { url: string; name: ReactNode }; label: string; children: ReactNode }) {
+  if (!page) {
+    return (
+      <span className="docs-dock-icon" aria-disabled="true">
+        {children}
+      </span>
+    );
+  }
+  const name = typeof page.name === "string" ? `${label}: ${page.name}` : label;
+  return (
+    <Link href={page.url} className="docs-dock-icon" aria-label={name} title={name}>
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * The bar pinned under the reading column: search, a question for Claude
+ * about this page, the theme, and the pages before and after this one.
+ */
 export function AskDock({ markdownPath }: { markdownPath: string }) {
   const { i18n } = useLingui();
   const { assistants } = useAssistants(markdownPath);
+  const { setOpenSearch, hotKey } = useSearchContext();
+  const { previous, next } = usePageNeighbours();
+  const [asking, setAsking] = useState(false);
   const [question, setQuestion] = useState("");
+  const input = useRef<HTMLInputElement>(null);
   const claude = assistants[0];
+  const askLabel = i18n._(msg({ message: "Ask about this page", context: "ask box" }));
+
+  useEffect(() => {
+    if (asking) input.current?.focus();
+  }, [asking]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -151,22 +183,50 @@ export function AskDock({ markdownPath }: { markdownPath: string }) {
     if (!text) return;
     window.open(claude.href(text), "_blank", "noopener,noreferrer");
     setQuestion("");
+    setAsking(false);
   }
 
   return (
     <div className="docs-dock-wrap">
-      <form className="docs-dock" onSubmit={submit}>
-        <input
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-          placeholder={i18n._(msg({ message: "Ask anything about the docs", context: "ask box" }))}
-          aria-label={i18n._(msg({ message: "Ask anything about the docs", context: "ask box" }))}
-          className="docs-dock-input"
-        />
-        <button type="submit" className="docs-dock-send" disabled={!question.trim()} aria-label={i18n._(msg`Open in ${claude.name}`)} title={i18n._(msg`Open in ${claude.name}`)}>
-          <ArrowUp />
+      <div className="docs-dock">
+        {asking ? (
+          <form className="docs-dock-field" onSubmit={submit}>
+            <input
+              ref={input}
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setAsking(false);
+              }}
+              placeholder={askLabel}
+              aria-label={askLabel}
+              className="docs-dock-input"
+            />
+            <button type="submit" className="docs-dock-send" disabled={!question.trim()} aria-label={i18n._(msg`Open in ${claude.name}`)} title={i18n._(msg`Open in ${claude.name}`)}>
+              <ArrowUp />
+            </button>
+          </form>
+        ) : (
+          <button type="button" className="docs-dock-field" onClick={() => setOpenSearch(true)}>
+            <Search className="docs-dock-search-icon" />
+            <span className="min-w-0 flex-1 truncate text-start">{i18n._(msg({ message: "Search", context: "ask box" }))}</span>
+            <kbd className="docs-kbd docs-dock-kbd">{hotKey.map((key, index) => <span key={index}>{key.display}</span>)}</kbd>
+          </button>
+        )}
+        <span className="docs-dock-divider" aria-hidden="true" />
+        <button type="button" className="docs-dock-ask" aria-pressed={asking} onClick={() => setAsking((value) => !value)} title={askLabel}>
+          {i18n._(msg({ message: "Ask", context: "ask box" }))}
+          <span aria-hidden="true" className="docs-glyph" style={{ "--glyph": "url(/docs/logos/claude.svg)" } as CSSProperties} />
         </button>
-      </form>
+        <ThemeToggle className="docs-dock-icon" />
+        <span className="docs-dock-divider" aria-hidden="true" />
+        <PageStep page={previous} label={i18n._(msg({ message: "Previous page", context: "ask box" }))}>
+          <ChevronLeft />
+        </PageStep>
+        <PageStep page={next} label={i18n._(msg({ message: "Next page", context: "ask box" }))}>
+          <ChevronRight />
+        </PageStep>
+      </div>
     </div>
   );
 }

@@ -18,8 +18,12 @@ msgid "Agents"
 msgstr "Agent"
 
 msgctxt "ask box"
-msgid "Ask anything about the docs"
-msgstr "Hỏi bất cứ điều gì về tài liệu"
+msgid "Ask"
+msgstr "Hỏi"
+
+msgctxt "ask box"
+msgid "Ask about this page"
+msgstr "Hỏi về trang này"
 
 msgid "Back to the docs home"
 msgstr "Quay lại trang chủ tài liệu"
@@ -106,6 +110,10 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Tiếp theo"
 
+msgctxt "ask box"
+msgid "Next page"
+msgstr "Trang tiếp theo"
+
 msgctxt "table of contents"
 msgid "No headings"
 msgstr "Không có tiêu đề"
@@ -148,6 +156,10 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Trước"
 
+msgctxt "ask box"
+msgid "Previous page"
+msgstr "Trang trước"
+
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "Hãy đọc {markdownUrl} và trả lời các câu hỏi của tôi về trang này."
 
@@ -158,6 +170,10 @@ msgstr "Tham khảo"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Môi trường chạy"
+
+msgctxt "ask box"
+msgid "Search"
+msgstr "Tìm kiếm"
 
 msgctxt "search"
 msgid "Search"

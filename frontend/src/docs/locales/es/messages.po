@@ -18,8 +18,12 @@ msgid "Agents"
 msgstr "Agentes"
 
 msgctxt "ask box"
-msgid "Ask anything about the docs"
-msgstr "Pregunta lo que quieras sobre la documentación"
+msgid "Ask"
+msgstr "Preguntar"
+
+msgctxt "ask box"
+msgid "Ask about this page"
+msgstr "Pregunta sobre esta página"
 
 msgid "Back to the docs home"
 msgstr "Volver al inicio de la documentación"
@@ -106,6 +110,10 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Siguiente"
 
+msgctxt "ask box"
+msgid "Next page"
+msgstr "Página siguiente"
+
 msgctxt "table of contents"
 msgid "No headings"
 msgstr "Sin encabezados"
@@ -148,6 +156,10 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Anterior"
 
+msgctxt "ask box"
+msgid "Previous page"
+msgstr "Página anterior"
+
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "Lee {markdownUrl} y responde mis preguntas sobre su contenido."
 
@@ -158,6 +170,10 @@ msgstr "Referencia"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Entornos de ejecución"
+
+msgctxt "ask box"
+msgid "Search"
+msgstr "Buscar"
 
 msgctxt "search"
 msgid "Search"

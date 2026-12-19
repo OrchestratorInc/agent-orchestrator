@@ -119,6 +119,8 @@ export const ArrowUp = icon(
 
 export const ChevronRight = icon("chevron-right", <path d="M7.8 5.6L12.2 10L7.8 14.4" />);
 
+export const ChevronLeft = icon("chevron-left", <path d="M12.2 5.6L7.8 10L12.2 14.4" />);
+
 export const FileText = icon(
   "file-text",
   <>

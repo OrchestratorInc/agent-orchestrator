@@ -55,7 +55,10 @@ body {
     .docs-tile,
     .docs-card,
     .docs-feature-card,
-    .docs-dock-send
+    .docs-dock-send,
+    .docs-dock-field,
+    .docs-dock-ask,
+    .docs-dock-icon
   ):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -627,15 +630,18 @@ li[data-depth="3"] > .docs-toc-link {
   background: var(--border-subtle);
 }
 
-/* ── Ask box ──────────────────────────────────────────────────────────────
- * Pinned to the bottom of the reading column, over a fade of the page. */
+/* ── Bottom bar ───────────────────────────────────────────────────────────
+ * Pinned under the reading column, over a fade of the page: a search field,
+ * Ask (which turns the field into a question for Claude), the theme, and
+ * the pages before and after this one. A popover surface with a hairline,
+ * 12px corners and 8px controls, as everywhere else. */
 
 .docs-dock-wrap {
   position: sticky;
   bottom: 16px;
   z-index: 30;
   width: 100%;
-  max-width: 30rem;
+  max-width: 40rem;
   margin: 96px auto 0;
 }
 
@@ -651,9 +657,9 @@ li[data-depth="3"] > .docs-toc-link {
 .docs-dock {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding-inline: 14px 4px;
+  gap: 2px;
+  height: 48px;
+  padding: 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--popover);
@@ -663,6 +669,35 @@ li[data-depth="3"] > .docs-toc-link {
 
 .docs-dock:focus-within {
   border-color: var(--border-strong);
+}
+
+.docs-dock-field {
+  display: flex;
+  min-width: 0;
+  height: 36px;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 10px 4px;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  font-size: 14px;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+button.docs-dock-field:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+.docs-dock-search-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.docs-dock-kbd {
+  margin-inline-end: 4px;
 }
 
 .docs-dock-input {
@@ -681,10 +716,11 @@ li[data-depth="3"] > .docs-toc-link {
 
 .docs-dock-send {
   display: grid;
+  flex-shrink: 0;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-control);
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   background: var(--primary);
   color: var(--primary-foreground);
 }
@@ -698,6 +734,70 @@ li[data-depth="3"] > .docs-toc-link {
   background: var(--secondary);
   color: var(--passive);
   cursor: default;
+}
+
+.docs-dock-divider {
+  width: 1px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-inline: 6px;
+  background: var(--border);
+}
+
+.docs-dock-ask,
+.docs-dock-icon {
+  display: inline-flex;
+  height: 36px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.docs-dock-ask {
+  gap: 8px;
+  padding-inline: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.docs-dock-ask .docs-glyph {
+  background-color: currentColor;
+}
+
+.docs-dock-icon {
+  width: 36px;
+}
+
+.docs-dock-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+:is(.docs-dock-ask, a.docs-dock-icon, button.docs-dock-icon):hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+.docs-dock-ask[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--foreground);
+}
+
+.docs-dock-icon[aria-disabled="true"] {
+  color: var(--passive);
+}
+
+@media (max-width: 39.99rem) {
+  .docs-dock-kbd {
+    display: none;
+  }
+
+  .docs-dock-divider {
+    margin-inline: 2px;
+  }
 }
 
 /* ── Buttons ──────────────────────────────────────────────────────────────

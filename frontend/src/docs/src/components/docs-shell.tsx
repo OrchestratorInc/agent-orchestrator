@@ -12,7 +12,7 @@ import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { navLabel } from "@/i18n/ui-messages";
 import { COMPANY } from "@/lib/constants";
-import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavTab, type TabId } from "@/lib/nav";
+import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavPage, type NavTab, type TabId } from "@/lib/nav";
 import { ArrowUpRight, ChevronDown, ChevronRight, Close, Ellipsis, Menu, Moon, Search, Sun } from "./icons";
 import { LanguageSelect, LanguageSelectText } from "./language-select";
 
@@ -37,6 +37,27 @@ function labelOf(i18n: I18n, name: ReactNode): ReactNode {
   return typeof name === "string" ? navLabel(i18n, name) : name;
 }
 
+/** The pages before and after this one, in sidebar order across the tabs. */
+export function usePageNeighbours() {
+  const { i18n } = useLingui();
+  const { tabs, pathname } = useNav();
+  return useMemo(() => {
+    const pages: NavPage[] = [];
+    for (const tab of tabs) {
+      for (const group of tab.groups) {
+        for (const entry of group.entries) {
+          for (const page of entry.type === "folder" ? entry.children : [entry]) {
+            if (!page.external && !pages.some((known) => known.url === page.url)) pages.push(page);
+          }
+        }
+      }
+    }
+    const index = pages.findIndex((page) => isActiveUrl(page.url, pathname));
+    const named = (page?: NavPage) => (page ? { url: page.url, name: labelOf(i18n, page.name) } : undefined);
+    return { previous: named(index > 0 ? pages[index - 1] : undefined), next: named(index >= 0 ? pages[index + 1] : undefined) };
+  }, [tabs, pathname, i18n]);
+}
+
 /** The section a page sits in, shown above its title like a breadcrumb. */
 export function PageEyebrow() {
   const { i18n } = useLingui();
@@ -58,7 +79,7 @@ function SearchPill() {
   );
 }
 
-function ThemeToggle() {
+export function ThemeToggle({ className = "docs-icon-button" }: { className?: string }) {
   const { resolvedTheme, setTheme } = useTheme();
   const { i18n } = useLingui();
   const [mounted, setMounted] = useState(false);
@@ -67,7 +88,7 @@ function ThemeToggle() {
   return (
     <button
       type="button"
-      className="docs-icon-button"
+      className={className}
       onClick={() => setTheme(dark ? "light" : "dark")}
       aria-label={i18n._(msg({ message: "Switch theme", context: "header" }))}
     >

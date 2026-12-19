@@ -18,8 +18,12 @@ msgid "Agents"
 msgstr "Agenti"
 
 msgctxt "ask box"
-msgid "Ask anything about the docs"
-msgstr "Zeptejte se na cokoli v dokumentaci"
+msgid "Ask"
+msgstr "Zeptat se"
+
+msgctxt "ask box"
+msgid "Ask about this page"
+msgstr "Zeptat se na tuto stránku"
 
 msgid "Back to the docs home"
 msgstr "Zpět na úvod dokumentace"
@@ -106,6 +110,10 @@ msgctxt "pagination"
 msgid "Next"
 msgstr "Další"
 
+msgctxt "ask box"
+msgid "Next page"
+msgstr "Další stránka"
+
 msgctxt "table of contents"
 msgid "No headings"
 msgstr "Žádné nadpisy"
@@ -148,6 +156,10 @@ msgctxt "pagination"
 msgid "Previous"
 msgstr "Předchozí"
 
+msgctxt "ask box"
+msgid "Previous page"
+msgstr "Předchozí stránka"
+
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "Přečti si {markdownUrl} a odpověz na mé otázky k této stránce."
 
@@ -158,6 +170,10 @@ msgstr "Reference"
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Běhová prostředí"
+
+msgctxt "ask box"
+msgid "Search"
+msgstr "Hledat"
 
 msgctxt "search"
 msgid "Search"
