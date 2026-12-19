@@ -1,7 +1,9 @@
 package orchestratorevent
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +56,9 @@ func TestRoutineResultsNotifyOnlyWhenTurnedOn(t *testing.T) {
 			r.endWakeTurn(tc.reply)
 			if len(r.alerts) != tc.want || len(r.notes) != 1 || r.notes[0].Detail != "PR #9107 is failing CI." {
 				t.Fatalf("notes %+v chat %+v, want %d notifications and the result in the chat", r.alerts, r.shown, tc.want)
+			}
+			if name == "on" && (!strings.HasSuffix(r.alerts[0].Title, " · Morning brief") || r.alerts[0].Body != "Brief is in.\n\nPR #9107 is failing CI.") {
+				t.Fatalf("notification %+v, want it titled with the routine and the result as its message", r.alerts[0])
 			}
 		})
 	}
@@ -126,9 +131,27 @@ func TestHeldTellStillNotifiesAfterARestart(t *testing.T) {
 			r.o.mu.Unlock()
 			r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 			r.tick(r.h)
+			if tc.wake.TriggerKind == domain.WakeTriggerRoutine && (len(r.alerts) != 1 || !strings.HasSuffix(r.alerts[0].Title, " · Routine")) {
+				t.Fatalf("notes %+v, want a routine title without the lost name", r.alerts)
+			}
 			if len(r.notes) != 1 || len(r.alerts) != tc.want {
 				t.Fatalf("chat %+v notes %+v, want %d notifications", r.notes, r.alerts, tc.want)
 			}
 		})
+	}
+}
+
+func TestRoutineTriggersCarryTheirNames(t *testing.T) {
+	f := &Filter{}
+	tick := domain.ScheduledTickEvent("proj", []domain.RoutineDue{{RoutineID: "rt_a", Name: "Morning brief"}, {RoutineID: "rt_b", Name: "Triage"}}, time.Now())
+	worker := domain.RoutineWorkerEvent("proj", domain.RoutineWorkerPayload{Name: domain.RoutineWorkerNamePrefix + "Triage"}, time.Now())
+	for _, tc := range []struct {
+		event domain.OrchestratorEvent
+		want  string
+	}{{tick, "Morning brief,Triage"}, {worker, "Triage"}} {
+		trigger, err := f.trigger(context.Background(), tc.event)
+		if err != nil || strings.Join(trigger.Routines, ",") != tc.want {
+			t.Fatalf("routines %v err %v, want %s", trigger.Routines, err, tc.want)
+		}
 	}
 }

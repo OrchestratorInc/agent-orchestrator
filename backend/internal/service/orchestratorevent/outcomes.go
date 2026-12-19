@@ -98,6 +98,8 @@ type openWake struct {
 	TurnID string
 	// RoutineResults are the results of routine workers in the wake, shown in full under its tell.
 	RoutineResults []string
+	// Routines are the names of the routines in the wake; a held tell sent after a restart has none.
+	Routines []string
 	// NeedsUser marks a tell of plain facts about workers that need the user.
 	NeedsUser bool
 }
@@ -332,6 +334,7 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 	wake := &openWake{
 		Key: w.Key, ProjectID: in.ProjectID, SessionID: target, TriggerKind: cmp.Or(in.Trigger.Kind, domain.WakeTriggerWorkerReport),
 		TriggerRef: in.Trigger.Ref, Facts: slices.Clone(in.Trigger.Facts), StartedAt: o.d.Now().UTC(), TurnID: turnID,
+		Routines: slices.Clone(in.Trigger.Routines),
 	}
 	for _, r := range in.Batch.Reports {
 		wake.ReportIDs = append(wake.ReportIDs, r.ID)
@@ -351,6 +354,9 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 			holder := o.routineFileHolder(ctx, r.SessionID, target)
 			if result := routineResultText(r, holder, o.artifactDir(ctx, holder)); r.SessionHidden && result != "" {
 				wake.RoutineResults = append(wake.RoutineResults, result)
+				if name := routineName(r.SessionDisplayName); name != "" && !slices.Contains(wake.Routines, name) {
+					wake.Routines = append(wake.Routines, name)
+				}
 			}
 		case domain.ReportBlocked:
 			wake.Facts = append(wake.Facts, plainReportName(r)+" is blocked"+factSuffix(note))
@@ -500,25 +506,32 @@ func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message,
 	if o.d.Notifications != nil {
 		wants = o.d.Notifications(ctx)
 	}
-	key := "orchestrator_message:" + wake.Key
-	switch {
-	case wake.NeedsUser || domain.AsksUser(message):
-		if !wants.NeedsYou {
-			return ports.NotificationIntent{}, false, nil
-		}
-		project, _, err := o.d.Store.GetProject(ctx, string(wake.ProjectID))
-		if err != nil {
-			return ports.NotificationIntent{}, false, err
-		}
-		return ports.OrchestratorQuestion(wake.SessionID, wake.ProjectID, cmp.Or(project.DisplayName, "Orchestrator"), message, key), true, nil
-	case wake.TriggerKind == domain.WakeTriggerRoutine || len(wake.RoutineResults) > 0:
-		return ports.NotificationIntent{
-			Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID,
-			SourceKey: key, Title: text, Body: detail,
-		}, wants.Routines, nil
-	default:
+	asks := wake.NeedsUser || domain.AsksUser(message)
+	routine := wake.TriggerKind == domain.WakeTriggerRoutine || len(wake.RoutineResults) > 0
+	wanted := routine && wants.Routines
+	if asks {
+		wanted = wants.NeedsYou
+	}
+	if !wanted {
 		return ports.NotificationIntent{}, false, nil
 	}
+	project, _, err := o.d.Store.GetProject(ctx, string(wake.ProjectID))
+	if err != nil {
+		return ports.NotificationIntent{}, false, err
+	}
+	key, name := "orchestrator_message:"+wake.Key, cmp.Or(project.DisplayName, "Orchestrator")
+	if asks {
+		return ports.OrchestratorQuestion(wake.SessionID, wake.ProjectID, name, message, key), true, nil
+	}
+	return ports.NotificationIntent{
+		Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID, SourceKey: key,
+		Title: name + " · " + cmp.Or(strings.Join(wake.Routines, ", "), "Routine"),
+		Body:  strings.TrimSpace(text + "\n\n" + detail),
+	}, true, nil
+}
+
+func routineName(workerName string) string {
+	return strings.TrimSpace(strings.TrimPrefix(workerName, domain.RoutineWorkerNamePrefix))
 }
 
 func (o *Outcomes) queue(ctx context.Context, projectID domain.ProjectID, wakeKey, text string) (string, error) {
