@@ -19,7 +19,7 @@ Supervise AI coding agents from one desktop app. Every worker gets an isolated w
 <Showcase>
 <ShowcaseItem label="Desktop">
 
-<Screenshot src="/docs/images/app-board.jpg" alt="The Orchestrator board, with sessions grouped by Working, Needs you, In review and Ready to merge" width={1440} height={960} />
+<Screenshot src="/docs/images/app-board.jpg" alt="The Orchestrator board, with sessions grouped by Building, Validating, In review and Ready" width={1440} height={900} />
 
 </ShowcaseItem>
 <ShowcaseItem label="CLI">
@@ -50,8 +50,8 @@ ao task status <task-id>
 <SectionHeader id="what-orchestrator-helps-you-do" title="What Orchestrator helps you do" subtitle="One worker per task, each in its own worktree" href="/quickstart" label="Quickstart" />
 
 <FeatureGrid>
-	<FeatureCard title="Parallel workers" description="Run several coding agents without mixing their files, branches, or pull requests." href="/guides/parallel-issues" image="/docs/images/feat-board.jpg" alt="Board columns for sessions that are working, need you, or are in review" />
-	<FeatureCard title="Review loop" description="Run reviewer agents and route requested changes back to the worker." href="/guides/review-loop" image="/docs/images/feat-review.jpg" alt="A pull request summary with an approved review and a request for changes" />
+	<FeatureCard title="Parallel workers" description="Run several coding agents without mixing their files, branches, or pull requests." href="/guides/parallel-issues" image="/docs/images/feat-board.jpg" alt="Board columns for sessions that are building, validating, or in review" />
+	<FeatureCard title="Review loop" description="Run reviewer agents and route requested changes back to the worker." href="/guides/review-loop" image="/docs/images/feat-review.jpg" alt="The Reviews tab with the reviewer agent, Review now, and an open review comment" />
 	<FeatureCard title="Browser preview" description="Preview a session's local app beside its Chat or terminal." href="/quickstart#try-a-browser-preview" image="/docs/images/feat-preview.jpg" alt="A local app preview open in a session's Browser tab" />
 </FeatureGrid>
 
@@ -103,7 +103,7 @@ Cloud sessions are a separate service with account access requirements. See the 
 <SectionHeader id="where-to-go-next" title="Explore the documentation" subtitle="Desktop, mobile, CLI and capabilities" href="/cli" label="CLI reference" />
 
 <FeatureGrid>
-	<FeatureCard title="Connect Mobile" description="Check workers and answer them from the companion mobile app." href="/configuration/remote-access" image="/docs/images/feat-mobile.jpg" alt="The Workers screen of the mobile app" align="center" />
+	<FeatureCard title="Connect Mobile" description="Check workers and answer them from the companion mobile app." href="/configuration/remote-access" image="/docs/images/feat-mobile.jpg" alt="Connected phones, tablets, and computers in the Mobile settings" />
 	<FeatureCard title="Command line" description="Drive the same daemon from a terminal or from another coding agent." href="/agent-setup">
 		<TerminalArt title="Terminal" lines={["$ ao setup --json", "$ ao task start \"<brief>\" --wait", "$ ao task status <task-id>", "$ ao skills install"]} />
 	</FeatureCard>
