@@ -176,6 +176,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       await closeRuntime;
       if (getSession(viewId!) === session) {
         session.nativeActiveTabId = undefined;
+        session.nativeFrameScoped = undefined;
         session.snapshotDeltaBaseline = undefined;
       }
       return { destroyed: false };
@@ -257,7 +258,19 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           const targetEntry = agentEntry(session);
           await targetEntry.ready;
           await keepAgentTabPainted(session, targetEntry);
-          return options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+          if (argv[0] === "tab") {
+            session.nativeActiveTabId = undefined;
+            session.nativeFrameScoped = undefined;
+            session.snapshotDeltaBaseline = undefined;
+          } else if (argv[0] === "frame") {
+            session.nativeFrameScoped = true;
+            session.snapshotDeltaBaseline = undefined;
+          }
+          const result = await options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+          if (argv[0] === "frame" && argv[1] === "main") {
+            session.nativeFrameScoped = false;
+          }
+          return result;
         },
         signal,
       );
@@ -297,6 +310,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             typeof nativeArgs.tabId === "string" &&
             session.agentTargetTabId === nativeArgs.tabId &&
             session.nativeActiveTabId === nativeArgs.tabId &&
+            !session.nativeFrameScoped &&
             (typeof runtime.hasActiveClient !== "function" ||
               runtime.hasActiveClient(sessionId))
           ) {
@@ -305,6 +319,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               if (session.activeTabId !== nativeArgs.tabId) {
                 activateTab(session, nativeArgs.tabId, true);
               }
+              session.snapshotDeltaBaseline = undefined;
               await keepAgentTabPainted(session, existing);
               return {
                 tabId: existing.tabId,
@@ -333,6 +348,9 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             // A failed selection may still have changed the native target.
             // Require fresh synchronization before the next page action.
             session.nativeActiveTabId = undefined;
+          }
+          if (nativeAction === "frame" && nativeArgs.target !== "main") {
+            session.nativeFrameScoped = true;
           }
           // The tab agent-browser creates for the agent's `tab new` is
           // the agent's: createTarget opens it behind the person's tab unless
@@ -392,6 +410,11 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           }
           if (nativeAction === "tab-close") {
             session.nativeActiveTabId = undefined;
+          }
+          if (nativeAction === "frame") {
+            session.nativeFrameScoped = nativeArgs.target !== "main";
+          } else if (nativeAction.startsWith("tab-") || nativeAction === "open") {
+            session.nativeFrameScoped = false;
           }
           if (nativeAction.startsWith("tab-") || nativeAction === "frame")
             session.snapshotDeltaBaseline = undefined;

@@ -582,7 +582,7 @@ export type BrowserSessionEntry = {
   layoutRevision: number;
   networkTabId?: string;
   agentBrowserCommands: number;
-  agentFocusGuards: number;
+  agentNavigatingCommands: number;
   agentPreserveShellFocus?: boolean;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
@@ -609,6 +609,7 @@ export type BrowserSessionEntry = {
   // `tabs` (no target) leaves it pending.
   agentRetargetPending?: boolean;
   nativeActiveTabId?: string;
+  nativeFrameScoped?: boolean;
   // Agent browser pages whose tabs closed here: they are closing, so the
   // agent tab sync must not bring them back meanwhile. A page a person closed
   // (closePage) stays closed for as long as reports still list it.

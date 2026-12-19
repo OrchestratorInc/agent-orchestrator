@@ -428,6 +428,8 @@ export function createBrowserViewHost(
       };
       void promise.then(settle, settle);
     });
+  const isAgentNavigatingAction = (action: string): boolean =>
+    action === "open" || action === "tab-new" || action === "tab";
   const setAgentBrowserActivity = (
     session: BrowserSessionEntry,
     action: string,
@@ -436,22 +438,21 @@ export function createBrowserViewHost(
     phase?: BrowserAgentActivityState["phase"],
     reveal?: boolean,
   ): void => {
+    const wasIdle = session.agentBrowserCommands === 0;
     session.agentBrowserCommands = Math.max(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
-    if (action !== "wait") {
-      if (active) {
-        if (session.agentFocusGuards === 0) {
-          session.agentPreserveShellFocus = shellWebContents.isFocused?.() === true;
-        }
-        session.agentFocusGuards += 1;
-      } else {
-        session.agentFocusGuards = Math.max(0, session.agentFocusGuards - 1);
-        if (session.agentFocusGuards === 0) {
-          session.agentPreserveShellFocus = false;
-        }
-      }
+    if (active && wasIdle) {
+      session.agentPreserveShellFocus = shellWebContents.isFocused?.() === true;
+    } else if (!active && session.agentBrowserCommands === 0) {
+      session.agentPreserveShellFocus = false;
+    }
+    if (isAgentNavigatingAction(action)) {
+      session.agentNavigatingCommands = Math.max(
+        0,
+        session.agentNavigatingCommands + (active ? 1 : -1),
+      );
     }
     // A person's request on the command's tab that never started (back with
     // no history) must not claim the agent's next load there. A person's
@@ -948,18 +949,37 @@ export function createBrowserViewHost(
       undefined,
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
+    view.webContents.on("input-event", (_event, input) => {
+      if (
+        !isCurrentEntry() ||
+        !session.agentPreserveShellFocus ||
+        (input.type !== "mouseDown" && input.type !== "gestureTapDown")
+      )
+        return;
+      if (
+        session.agentNavigatingCommands > 0 &&
+        session.agentBrowserCommands === session.agentNavigatingCommands
+      ) {
+        session.agentPreserveShellFocus = false;
+        if (!view.webContents.isFocused?.()) view.webContents.focus();
+      }
+    });
     view.webContents.on("focus", () => {
       if (!isCurrentEntry()) return;
-      if (
-        session.agentFocusGuards > 0 &&
+      const agentNavigationFocus =
+        session.agentBrowserCommands > 0 &&
         session.agentPreserveShellFocus &&
-        !shellWebContents.isDestroyed?.()
-      ) {
+        (entry.pendingNavigation !== undefined ||
+          entry.navigationUsage?.inFlight === "agent" ||
+          (session.agentNavigatingCommands > 0 &&
+            entry.view.webContents.isLoading()));
+      if (agentNavigationFocus && !shellWebContents.isDestroyed?.()) {
         if (options.mainWindow.isFocused?.() !== false) {
           shellWebContents.focus();
         }
         return;
       }
+      session.agentPreserveShellFocus = false;
       lastFocusedViewId = session.viewId;
       lastUsedViewId = session.viewId;
       shellWebContents.send("browser:pageFocus", session.viewId);
@@ -1026,7 +1046,7 @@ export function createBrowserViewHost(
         visible: false,
         layoutRevision: 0,
         agentBrowserCommands: 0,
-        agentFocusGuards: 0,
+        agentNavigatingCommands: 0,
         browserOperations: 0,
         idleWaiters: [],
         profileSwitching: false,
@@ -1533,6 +1553,7 @@ export function createBrowserViewHost(
         }
       }
       session.nativeActiveTabId = tabId;
+      session.nativeFrameScoped = false;
     }
   };
 
@@ -1787,6 +1808,7 @@ export function createBrowserViewHost(
     }
     releaseIdleAgentTabs(session);
     session.nativeActiveTabId = undefined;
+    session.nativeFrameScoped = undefined;
     session.snapshotDeltaBaseline = undefined;
     syncTabThrottling(session);
   };
@@ -2984,6 +3006,7 @@ export function createBrowserViewHost(
     session.activeTabId = "";
     session.networkTabId = undefined;
     session.nativeActiveTabId = undefined;
+    session.nativeFrameScoped = undefined;
     session.snapshotDeltaBaseline = undefined;
   };
 

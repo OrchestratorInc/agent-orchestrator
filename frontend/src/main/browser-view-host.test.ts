@@ -1274,6 +1274,7 @@ function setupTabHost(
 			send: ReturnType<typeof vi.fn>;
 			openWindow: (url: string, nativeGuest?: boolean) => Electron.WebContents | null;
 			close: ReturnType<typeof vi.fn>;
+			focus: ReturnType<typeof vi.fn>;
 			emitConsoleMessage: (level: number, message: string, line?: number, sourceId?: string) => void;
 			executeJavaScript: ReturnType<typeof vi.fn>;
 			setBackgroundThrottling: ReturnType<typeof vi.fn>;
@@ -4563,6 +4564,26 @@ describe("agent browser runtime", () => {
 		await host.execute("sess-1", "tab-select", { tabId: "t2", show: true });
 		expect(runAction.mock.calls.map(([, action, args]) => [action, args])).toEqual([["tab-select", { tabId: "t2" }]]);
 
+		await host.execute("sess-1", "frame", { target: "e1" });
+		runAction.mockClear();
+		await host.execute("sess-1", "tab-select", { tabId: "t2", show: true });
+		expect(runAction.mock.calls.map(([, action, args]) => [action, args])).toEqual([["tab-select", { tabId: "t2" }]]);
+
+		runAction.mockClear();
+		await host.execute("sess-1", "tab-select", { tabId: "t2", show: true });
+		expect(runAction).not.toHaveBeenCalled();
+
+		await host.execute("sess-1", "__raw-args", { argv: ["tab", "1"] });
+		runAction.mockClear();
+		await host.execute("sess-1", "tab-select", { tabId: "t2", show: true });
+		expect(runAction.mock.calls.map(([, action, args]) => [action, args])).toEqual([["tab-select", { tabId: "t2" }]]);
+
+		vi.mocked(runtime.runRaw).mockRejectedValueOnce(new Error("raw tab failed"));
+		await expect(host.execute("sess-1", "__raw-args", { argv: ["tab", "1"] })).rejects.toThrow("raw tab failed");
+		runAction.mockClear();
+		await host.execute("sess-1", "tab-select", { tabId: "t2", show: true });
+		expect(runAction.mock.calls.map(([, action, args]) => [action, args])).toEqual([["tab-select", { tabId: "t2" }]]);
+
 		runAction.mockClear();
 		await host.execute("sess-1", "tab-select", { tabId: "t1", show: true });
 		expect(runAction.mock.calls.map(([, action, args]) => [action, args])).toEqual([["tab-select", { tabId: "t1" }]]);
@@ -4596,8 +4617,9 @@ describe("agent browser runtime", () => {
 		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2", panelTabId: "t1" });
 	});
 
-	it("restores shell focus when a browser view grabs focus during an agent command", async () => {
+	it("restores shell focus only for agent navigation steals and allows explicit user clicks", async () => {
 		let shellFocused = true;
+		let userClicksDuringOpen = false;
 		const windowState = { destroyed: false, focused: true };
 		const { host, runtime, sent, shellFocus, views } = setupTabHost(
 			undefined,
@@ -4607,16 +4629,34 @@ describe("agent browser runtime", () => {
 			undefined,
 			{ window: windowState, shellFocused: () => shellFocused },
 		);
+		const emitNavStart = () =>
+			(views[0]?.listeners.get("did-start-navigation") as ((e: unknown, u: string, ip: boolean, main: boolean) => void) | undefined)?.(
+				{ isMainFrame: true },
+				"https://example.test/",
+				false,
+				true,
+			);
+		const emitNavCommit = () =>
+			(views[0]?.listeners.get("did-navigate") as (() => void) | undefined)?.();
 		const runAction = vi.mocked(runtime.runAction);
 		const originalRunAction = runAction.getMockImplementation()!;
 		runAction.mockImplementation(async (sessionId, action, args, provider, signal) => {
 			if (action === "open") {
+				emitNavStart();
 				views[0]?.listeners.get("focus")?.();
+				if (userClicksDuringOpen) {
+					(views[0]?.listeners.get("input-event") as ((e: unknown, input: { type: string }) => void) | undefined)?.(
+						{},
+						{ type: "mouseDown" },
+					);
+					views[0]?.listeners.get("focus")?.();
+				}
+				emitNavCommit();
 				return { url: String(args.url) };
 			}
-			if (action === "wait") {
+			if (action === "snapshot") {
 				views[0]?.listeners.get("focus")?.();
-				return {};
+				return { snapshot: "" };
 			}
 			return originalRunAction(sessionId, action, args, provider, signal);
 		});
@@ -4633,11 +4673,22 @@ describe("agent browser runtime", () => {
 		expect(sent.filter((event) => event.channel === "browser:pageFocus")).toEqual([]);
 
 		windowState.focused = true;
-		await host.execute("sess-1", "wait", { ms: 10 });
+		await host.execute("sess-1", "snapshot");
 		expect(shellFocus).not.toHaveBeenCalled();
 		expect(sent.filter((event) => event.channel === "browser:pageFocus")).toHaveLength(1);
 
 		sent.length = 0;
+		shellFocus.mockClear();
+		views[0]!.webContents.focus.mockClear();
+		userClicksDuringOpen = true;
+		await host.execute("sess-1", "open", { url: "https://click.example.test/" });
+		userClicksDuringOpen = false;
+		expect(shellFocus).toHaveBeenCalledTimes(1);
+		expect(views[0]!.webContents.focus).toHaveBeenCalledTimes(1);
+		expect(sent.filter((event) => event.channel === "browser:pageFocus")).toHaveLength(1);
+
+		sent.length = 0;
+		shellFocus.mockClear();
 		shellFocused = false;
 		await host.execute("sess-1", "open", { url: "https://third.example.test/" });
 		expect(shellFocus).not.toHaveBeenCalled();
