@@ -27,7 +27,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
-import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost, clientForSessionHost } from "../lib/host-clients";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
@@ -540,8 +540,31 @@ export async function fetchRecentConversation(sessionId: string, hostId?: string
 	return toSnapshot(await fetchConversationWire(sessionId, hostId, { limit: 200, outputLimit: 64 }));
 }
 
-/** The whole output of one activity, for a page that carries only its head and tail. */
+/**
+ * The base URL at which each client's daemon had no output route. A host that
+ * reconnects gets a new client, and the local daemon restarting on another port
+ * changes the URL, so either one is asked again.
+ */
+const outputRouteMissingAt = new WeakMap<object, string>();
+
+/**
+ * The whole output of one activity, for a page that carries only its head and tail.
+ * The output route answers with just the output. A daemon from before it reads
+ * the one-row page instead, and is remembered so later outputs go straight there.
+ */
 export async function fetchActivityOutput(sessionId: string, hostId: string | undefined, sequence: number, activityId: string): Promise<string | undefined> {
+	const client = clientForSessionHost(hostId);
+	const baseUrl = (hostId ? baseUrlForHost(hostId) : getApiBaseUrl()) ?? "";
+	if (outputRouteMissingAt.get(client) !== baseUrl) {
+		const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/conversation/output", {
+			params: { path: { sessionId }, query: { sequence } },
+		});
+		if (!error) return data?.id === activityId ? data.output : undefined;
+		const code = apiErrorCode(error);
+		if (code === "CONVERSATION_OUTPUT_NOT_FOUND") return undefined;
+		if (code !== "ROUTE_NOT_FOUND") throw error;
+		outputRouteMissingAt.set(client, baseUrl);
+	}
 	const wire = await fetchConversationWire(sessionId, hostId, { beforeSequence: sequence + 1, afterSequence: sequence > 1 ? sequence - 1 : undefined, limit: 1 });
 	const activity = wire.activities?.find((candidate) => candidate.id === activityId);
 	return (activity?.detail as { output?: unknown } | undefined)?.output as string | undefined;
