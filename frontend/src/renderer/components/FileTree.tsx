@@ -12,6 +12,7 @@ import {
 import { sessionUiKey } from "../lib/hosts";
 import { type FilesSource, isWorkspaceNotFoundError, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
+import { workspacePathSearchKey } from "../lib/workspace-file-path";
 import { Button } from "./ui/button";
 import { EmptyState } from "./EmptyState";
 import { Skeleton } from "./ui/skeleton";
@@ -637,10 +638,10 @@ function ChangedFileTree({
 	onSelectPathRef.current = onSelectPath;
 
 	const files = useMemo(() => {
-		const normalizedFilter = filterText.trim().toLocaleLowerCase();
+		const normalizedFilter = workspacePathSearchKey(filterText.trim());
 		const allFiles = flattenChangedFiles(data);
 		return normalizedFilter
-			? allFiles.filter((file) => file.path.toLocaleLowerCase().includes(normalizedFilter))
+			? allFiles.filter((file) => workspacePathSearchKey(file.path).includes(normalizedFilter))
 			: allFiles;
 	}, [data, filterText]);
 	const filesByPath = useMemo(() => new Map(files.map((file) => [file.path, file])), [files]);
