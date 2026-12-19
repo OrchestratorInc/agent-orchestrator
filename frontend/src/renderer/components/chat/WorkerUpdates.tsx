@@ -21,7 +21,7 @@ import { isSteer, type BatchedDelivery, type ConversationItem } from "../../type
 import type { WorkspaceSession } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { BubbleLeadReply, formatMessageTimestamp, formatTime, humanVisibleText, LiveWorkingMarkOverride, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
@@ -857,9 +857,9 @@ export function TaskNamedLine({ title }: { title: string }) {
 	);
 }
 
-// What `ao spawn` prints: `spawned session <id> "<name>" (<status>)`.
+// What `ao spawn` prints: `spawned session <id> "<name>" (<status>)` locally, `spawned <id> (<status>)` in AO Cloud.
 // ponytail: reads command output; #6507's session.spawned rows replace this once merged.
-const SPAWNED = /\bspawned\s+session\s+([\w.-]+)/i;
+const SPAWNED = /\bspawned\s+(?:session\s+([\w.-]+)|([\w.-]+)\s+\()/i;
 
 export function spawnedSessionIds(items: readonly ConversationItem[]): string[] {
 	const ids: string[] = [];
@@ -867,7 +867,7 @@ export function spawnedSessionIds(items: readonly ConversationItem[]): string[] 
 		if (item.kind !== "activity" || item.activityKind !== "command" || item.status !== "completed") continue;
 		if (!/\bao'?\s+spawn\b/.test(item.detail?.command ?? item.summary)) continue;
 		const match = SPAWNED.exec(item.detail?.output ?? "");
-		if (match) ids.push(match[1]!);
+		if (match) ids.push((match[1] ?? match[2])!);
 	}
 	return ids;
 }
@@ -991,27 +991,19 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
 
 /**
  * The workers a turn started, in a bubbles chat (a bot's): one card each, under
- * the turn's replies. A card shows the worker's agent, its title and what it is
- * doing now, and opens its session; hovering it opens the card a session link shows.
+ * the turn's replies. A card shows the worker's agent and its title, and opens
+ * its session; hovering it opens the card a session link shows.
  */
 export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
-	const face = useContext(LiveWorkingMarkOverride);
-	const leadReply = useContext(BubbleLeadReply);
-	const cards = (
-		<div className="flex min-w-0 flex-1 flex-col items-start gap-1.5" data-testid="spawned-agents">
-			{spawns.map((spawn) => <SpawnedAgentCard key={spawn.sessionId} spawn={spawn} />)}
-		</div>
-	);
-	if (face === undefined) return cards;
 	return (
-		<div className="flex items-start gap-2">
-			<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
-			{cards}
+		<div className="flex min-w-0 flex-1 flex-col items-start gap-1" data-testid="spawned-agents">
+			{spawns.map((spawn) => <SpawnedAgentCard key={spawn.sessionId} spawn={spawn} />)}
 		</div>
 	);
 }
 
-const AGENT_CARD_CLASS = "chat-agent-card flex w-[min(78%,400px)] min-w-0 items-center gap-3 py-2 pl-2 pr-3 text-sm text-foreground no-underline";
+// Shaped like a reply bubble: its fill, padding and text, so a worker reads as part of what the bot said.
+const AGENT_CARD_CLASS = "chat-agent-card flex w-fit max-w-[min(78%,400px)] min-w-0 items-center gap-2.5 px-3 py-2.5 text-sm leading-body-md text-foreground no-underline";
 
 function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
 	const { sessionId } = spawn;
@@ -1022,13 +1014,8 @@ function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
 	const href = session ? sessionHref({ sessionId, projectId: session.workspaceId }) : spawn.href;
 	const body = (
 		<>
-			<span className="chat-agent-card-tile flex size-10 shrink-0 items-center justify-center rounded-lg">
-				{provider ? <AgentAvatar decorative provider={provider} className="size-icon-lg" /> : null}
-			</span>
-			<span className="grid min-w-0 flex-1">
-				<span className="truncate font-medium">{name}</span>
-				{session ? <span className="truncate text-xs text-muted-foreground">{waitingState(session).label}</span> : null}
-			</span>
+			{provider ? <AgentAvatar decorative provider={provider} className="size-icon-md shrink-0" /> : null}
+			<span className="min-w-0 flex-1 truncate">{name}</span>
 			{href ? <ChevronRight aria-hidden="true" className="size-icon-md shrink-0 text-passive" /> : null}
 		</>
 	);

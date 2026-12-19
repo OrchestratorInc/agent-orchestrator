@@ -38,8 +38,6 @@ waiting, and defaults to the oldest one.
 
 These rules are enforced in code; the command output says when one applied.
 
-- **Ping cap:** past `tell.maxPerHour` tells in an hour (default 3), a tell
-  becomes a digest line.
 - **Quiet window:** if the user wrote to you in the last minute, a tell waits
   until they pause, then goes out.
 - **Paused:** while you are paused, a tell becomes a digest line.

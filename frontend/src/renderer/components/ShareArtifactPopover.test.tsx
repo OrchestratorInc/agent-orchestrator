@@ -325,7 +325,7 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Unpublish" }));
 		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
 		// Both buttons wait while it runs.
-		expect(await screen.findByRole("button", { name: "Unpublishing…" })).toBeDisabled();
+		expect(await screen.findByRole("button", { name: "Unpublishing", busy: true })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 		finish();
 		expect(await screen.findByText("The old link no longer works and the uploaded copy is deleted. Click Publish to make a new private link.")).toBeTruthy();
@@ -354,7 +354,7 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		const slow = { ...cloudFile, path: "docs/slow.html" };
 		await openPopover(slow, "slow.html");
 		const dialog = await screen.findByRole("dialog");
-		expect(await within(dialog).findByRole("button", { name: "Publishing…" })).toBeDisabled();
+		expect(await within(dialog).findByRole("button", { name: "Publishing", busy: true })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 		// No percentage, no progress bar: a spinner and who it will open for.
 		expect(screen.queryByRole("progressbar")).toBeNull();
@@ -590,13 +590,13 @@ describe("ShareArtifactButton on a file on this computer", () => {
 		await openPopover(long, "long.html");
 		await userEvent.click(await screen.findByRole("button", { name: "Publish" }));
 		const dialog = screen.getByRole("dialog");
-		expect(await within(dialog).findByRole("button", { name: "Publishing…" })).toBeDisabled();
+		expect(await within(dialog).findByRole("button", { name: "Publishing", busy: true })).toBeDisabled();
 		expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
 		await userEvent.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(cancel).not.toHaveBeenCalled();
 		await userEvent.click(await screen.findByRole("button", { name: "Publishing…: long.html" }));
-		expect(await within(screen.getByRole("dialog")).findByRole("button", { name: "Publishing…" })).toBeDisabled();
+		expect(await within(screen.getByRole("dialog")).findByRole("button", { name: "Publishing", busy: true })).toBeDisabled();
 		finish({ status: "published", replaced: false, share });
 		expect(await within(screen.getByRole("dialog")).findByText("Published")).toBeTruthy();
 	});

@@ -310,6 +310,16 @@ describe("making agent and reviewer Markdown safe to draw", () => {
 		expect(safeMarkdown("![build badge](https://evil.example/pixel.png)")).toBe("build badge");
 	});
 
+	it("escapes an image it can't read, so the chat can't load it", () => {
+		expect(safeMarkdown("![x](https://gitlab.com/o/r/a(b.png)")).toMatch(/^\\!\[x\]/);
+		expect(safeMarkdown("Wow![1]")).toBe("Wow\\![1]");
+	});
+
+	it("still makes safe the addresses after a link that never closes", () => {
+		expect(safeMarkdown("[x](a[y](https://evil.example/z and <https://evil.example/w>")).toBe("[x](a[y](`https://evil.example/z` and `https://evil.example/w`");
+		expect(safeMarkdown("[a [b](https://evil.example/x)")).toBe("[a b");
+	});
+
 	it("reads an image inside a link as its alt text, then the link as any other", () => {
 		expect(safeMarkdown("[![badge](https://evil.example/a.png)](https://evil.example/b)")).toBe("badge");
 		expect(safeMarkdown("[![CI](https://evil.example/a.png)](https://github.com/o/r/actions)")).toBe("[CI](https://github.com/o/r/actions) (github.com)");

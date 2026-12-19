@@ -10,7 +10,7 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, applySelectionMock } = vi.hoisted(() => ({
+const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, defaultPermissionsGate, applySelectionMock } = vi.hoisted(() => ({
 	applySelectionMock: vi.fn(),
 	getMock: vi.fn(),
 	putMock: vi.fn(),
@@ -25,6 +25,7 @@ const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, 
 	trackerIntakeGate: { enabled: true },
 	commitAttributionGate: { enabled: false },
 	modelVisibilityGate: { disabledModels: [] as string[] },
+	defaultPermissionsGate: { claude: undefined as string | undefined },
 }));
 
 vi.mock("../lib/apply-orchestrator-selection", () => ({ applyOrchestratorSelection: applySelectionMock }));
@@ -56,7 +57,7 @@ vi.mock("../lib/orchestrator-replacement-telemetry", () => ({
 }));
 
 vi.mock("../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { trackerIntakeEnabled: trackerIntakeGate.enabled, commitAttribution: commitAttributionGate.enabled, harnessDefaults: { codex: { disabledModels: modelVisibilityGate.disabledModels } } }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: trackerIntakeGate.enabled, commitAttribution: commitAttributionGate.enabled, harnessDefaults: { codex: { disabledModels: modelVisibilityGate.disabledModels }, "claude-code": { permissions: defaultPermissionsGate.claude } } }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -209,6 +210,7 @@ beforeEach(() => {
 	trackerIntakeGate.enabled = true;
 	commitAttributionGate.enabled = false;
 	modelVisibilityGate.disabledModels = [];
+	defaultPermissionsGate.claude = undefined;
 	putMock.mockResolvedValue({ data: { project: {} }, error: undefined });
 	postMock.mockResolvedValue({
 		data: { orchestrator: { id: "proj-1-orch-2" } },
@@ -441,10 +443,10 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("in Orchestrator V2 turns the digest on, off by default, keeping its limits", async () => {
+	it("in Orchestrator V2 turns the digest on, off by default", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
-			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" }, digest: { maxItems: 5 } },
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
 		} as unknown as Parameters<typeof mockProject>[0]);
 
 		renderSettings("shop", undefined, undefined, true);
@@ -457,7 +459,7 @@ describe("ProjectSettingsForm", () => {
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", {
 			params: { path: { id: "shop" } },
-			body: expect.objectContaining({ config: expect.objectContaining({ digest: { maxItems: 5, enabled: true } }) }),
+			body: expect.objectContaining({ config: expect.objectContaining({ digest: { enabled: true } }) }),
 		});
 	});
 
@@ -942,6 +944,23 @@ describe("ProjectSettingsForm", () => {
 		submitSettings();
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig.permissions).toBe("default");
+	});
+
+	it("shows the app-wide permissions for unset Claude Code roles without saving an override", async () => {
+		defaultPermissionsGate.claude = "bypass-permissions";
+		mockProject({
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+			repo: "", defaultBranch: "main", config: {
+				worker: { agent: "claude-code" },
+				orchestrator: { agent: "claude-code", agentConfig: { permissions: "accept-edits" } },
+			},
+		});
+		renderSettings("proj-1", undefined, "agents");
+		expect(await screen.findByRole("button", { name: "Worker approval" })).toHaveTextContent("Bypass permissions");
+		expect(screen.getByRole("button", { name: "Orchestrator agent approval" })).toHaveTextContent("Accept edits");
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig?.permissions).toBeUndefined();
 	});
 
 	it("shows Auto for unset permissions without saving an override", async () => {

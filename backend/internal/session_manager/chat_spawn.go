@@ -76,7 +76,7 @@ func (m *Manager) preflightChat(ctx context.Context, harness domain.AgentHarness
 }
 
 type chatBackgroundTaskRunner interface {
-	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
+	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 }
 
 // ChatStart is what the launcher needs. It mirrors the terminal path's
@@ -93,14 +93,25 @@ func (m *Manager) RunBackgroundTask(
 	id domain.SessionID,
 	systemPrompt, prompt string,
 ) (string, error) {
+	return m.RunBackgroundTaskWithAttachments(ctx, id, systemPrompt, prompt, nil)
+}
+
+// RunBackgroundTaskWithAttachments is RunBackgroundTask with spawn attachments
+// forwarded as capability-gated image content blocks.
+func (m *Manager) RunBackgroundTaskWithAttachments(
+	ctx context.Context,
+	id domain.SessionID,
+	systemPrompt, prompt string,
+	attachments []ports.SpawnAttachment,
+) (string, error) {
 	runner, ok := m.chat.(chatBackgroundTaskRunner)
 	if !ok {
 		return "", ports.ErrChatUnsupported
 	}
-	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, runner.RunBackgroundTask)
+	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, attachments, runner.RunBackgroundTask)
 }
 
-func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)) (string, error) {
+func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, attachments []ports.SpawnAttachment, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)) (string, error) {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return "", err
@@ -108,12 +119,16 @@ func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, sy
 	if rec.IsTerminated {
 		return "", errors.Errorf("session %s is terminated", id)
 	}
+	content := m.taskNamingAttachments(ctx, id, attachments)
+	if strings.TrimSpace(prompt) == "" && len(content) == 0 {
+		return "", errors.New("background task prompt is empty")
+	}
 	// Existing background titles and suggestions use the provider's default effort.
 	rec.Metadata.Effort = ""
-	return m.runRecordBackgroundTask(ctx, rec, systemPrompt, prompt, run)
+	return m.runRecordBackgroundTask(ctx, rec, systemPrompt, prompt, content, run)
 }
 
-func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.SessionRecord, systemPrompt, prompt string, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)) (string, error) {
+func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.SessionRecord, systemPrompt, prompt string, content []ports.ChatContent, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)) (string, error) {
 	releaseHarness, err := m.beginHarnessUse(rec.Harness)
 	if err != nil {
 		return "", err
@@ -160,7 +175,7 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 		Effort:        config.Effort,
 		Permissions:   config.Permissions,
 		SystemPrompt:  systemPrompt,
-	}, prompt)
+	}, prompt, content...)
 	if m.backgroundTaskUsage != nil {
 		if usageErr := m.backgroundTaskUsage.RecordBackgroundTask(
 			context.WithoutCancel(ctx), rec.ID, rec.Harness, workspace,
@@ -516,9 +531,19 @@ func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, cl
 	return turnID, true, nil
 }
 
-// SessionModeDefaults supplies the daemon-owned default session interface.
+// SessionModeDefaults supplies the daemon-owned defaults for new sessions.
 type SessionModeDefaults interface {
 	DefaultSessionMode(ctx context.Context) domain.SessionMode
+	DefaultPermissions(ctx context.Context, harness domain.AgentHarness) domain.PermissionMode
+}
+
+// defaultPermissions is the user's app-wide mode for harness, or "" when the
+// project sets its own or the user chose none.
+func (m *Manager) defaultPermissions(ctx context.Context, harness domain.AgentHarness, kind domain.SessionKind, project domain.ProjectConfig) domain.PermissionMode {
+	if m.defaults == nil || effectiveAgentConfig(harness, kind, project).Permissions != "" {
+		return ""
+	}
+	return m.defaults.DefaultPermissions(ctx, harness)
 }
 
 // resolveSessionMode applies startSessionMode with the daemon-owned default,

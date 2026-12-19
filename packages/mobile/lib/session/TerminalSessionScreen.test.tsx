@@ -32,7 +32,7 @@ const fixtures = vi.hoisted(() => {
 		sessions: [] as Record<string, unknown>[],
 		interfaceSwitch: interfaceSwitch(),
 		freshInterfaceSwitch: interfaceSwitch,
-		mux: undefined as { handlers: Handlers } | undefined,
+		mux: undefined as { handlers: Handlers; sendInput: ReturnType<typeof vi.fn> } | undefined,
 		xterm: { injectJavaScript: vi.fn(), write: vi.fn(), resize: vi.fn() },
 		navigation: { setOptions: vi.fn() },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
@@ -42,6 +42,8 @@ const fixtures = vi.hoisted(() => {
 		killSession: vi.fn(async () => {}),
 		restore: vi.fn(async (_id: string) => {}),
 		refresh: vi.fn(async () => {}),
+		setWorkerRead: vi.fn(async (_id: string, _read: boolean, _replyAt?: string | null) => {}),
+		focused: true,
 	};
 });
 
@@ -74,6 +76,7 @@ vi.mock("expo-router", async () => {
 		Stack: { Toolbar },
 		// Session-open timing only (useSessionContentShown); not exercised here.
 		useFocusEffect: () => {},
+		useIsFocused: () => fixtures.focused,
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
 		useRouter: () => fixtures.router,
@@ -124,6 +127,7 @@ vi.mock("../store", () => ({
 		orchestrators: [],
 		restore: fixtures.restore,
 		refresh: fixtures.refresh,
+		setWorkerRead: fixtures.setWorkerRead,
 		config: fixtures.config,
 	}),
 }));
@@ -197,6 +201,8 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.os = "ios";
 	fixtures.params = { id: "worker-1" };
+	fixtures.focused = true;
+	fixtures.setWorkerRead.mockClear();
 	fixtures.config = { host: "dev.local" };
 	fixtures.sessions = [{ id: "worker-1", projectId: "project-1", status: "working", activity: "idle" }];
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
@@ -306,6 +312,39 @@ describe("the terminal screen's header", () => {
 		fixtures.params = { handleId: "shell-1", sessionId: "worker-1" };
 		await mount();
 		expect(menuText(elements(rootMenu()!.props.children))).toEqual(["Terminal actions", ["Smaller", "Larger", "Fit width"], ["Close shell"]]);
+	});
+});
+
+describe("the terminal screen's read state", () => {
+	const unread = { id: "worker-1", projectId: "project-1", status: "idle", activity: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" };
+
+	it("marks an unread worker read once its terminal is live in front", async () => {
+		fixtures.sessions = [unread];
+		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+		await act(async () => fixtures.mux!.handlers.onStatus("open"));
+		expect(fixtures.setWorkerRead).toHaveBeenCalledWith("worker-1", true, "2026-12-15T10:00:00Z");
+	});
+
+	it("leaves it unread while the terminal can't connect", async () => {
+		fixtures.sessions = [unread];
+		await mount();
+		await act(async () => fixtures.mux!.handlers.onStatus("error"));
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+	});
+
+	it("leaves it unread while another screen covers it", async () => {
+		fixtures.sessions = [unread];
+		fixtures.focused = false;
+		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+	});
+
+	it("leaves the worker alone from one of its worktree shells", async () => {
+		fixtures.sessions = [unread];
+		fixtures.params = { handleId: "shell-1", sessionId: "worker-1" };
+		await mount();
+		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
 	});
 });
 
@@ -474,4 +513,18 @@ describe("opening and leaving the terminal", () => {
 		await mount();
 		expect(find(InterfaceSwitchCard as never)).toHaveLength(0);
 	});
+});
+
+// The composer waits for the field to settle before it calls the send it took at the tap.
+it("keeps the text for a terminal that closed while the field settled", async () => {
+	await mount();
+	await act(async () => fixtures.mux!.handlers.onStatus("open"));
+	const composer = () => find("Composer")[0].props as { onChangeText(text: string): void; onTargetChange(target: string): void; onSend(text: string): Promise<void>; value: string };
+	await act(async () => composer().onTargetChange("terminal"));
+	await act(async () => composer().onChangeText("ls"));
+	const send = composer().onSend;
+	await act(async () => fixtures.mux!.handlers.onStatus("closed"));
+	await act(async () => send("ls"));
+	expect(fixtures.mux!.sendInput).not.toHaveBeenCalled();
+	expect(composer().value).toBe("ls");
 });

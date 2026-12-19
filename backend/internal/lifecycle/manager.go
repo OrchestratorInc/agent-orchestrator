@@ -482,8 +482,23 @@ func (m *Manager) mutate(ctx context.Context, id domain.SessionID, fn func(domai
 	m.mu.Unlock()
 	// Notification side effects run outside the reducer lock, like the activity
 	// path does: a slow notification store must never stall lifecycle writes.
-	m.resolveNotifications(ctx, needsInputResolutions(rec, next, now)...)
+	m.resolveNotifications(ctx, staleSessionResolutions(rec, next, now)...)
 	return nil
+}
+
+// staleSessionResolutions reports the notifications a session write just made
+// stale: its needs-input one, and once it ends, its replies, which nobody is
+// waiting to read any more.
+func staleSessionResolutions(prev, next domain.SessionRecord, now time.Time) []ports.NotificationResolution {
+	resolutions := needsInputResolutions(prev, next, now)
+	if !prev.IsTerminated && next.IsTerminated {
+		resolutions = append(resolutions, ports.NotificationResolution{
+			Type:       domain.NotificationTurnFinished,
+			SessionID:  next.ID,
+			ResolvedAt: now,
+		})
+	}
+	return resolutions
 }
 
 // needsInputResolutions reports the needs-input notification a session write
@@ -1097,12 +1112,12 @@ retryProjection:
 			if parentEnd.held != "" {
 				ended := next
 				ended.Activity.LastActivityAt = parentEnd.heldAt
-				m.reportTurnEnd(ended, parentEnd.held, false)
+				m.reportTurnEndAndReply(ctx, ended, parentEnd.held, false)
 			}
 			if lateSignal && parentEnd.event != "" {
 				ended := next
 				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
-				m.reportTurnEnd(ended, parentEnd.event, false)
+				m.reportTurnEndAndReply(ctx, ended, parentEnd.event, false)
 			}
 			return applied, false, err
 		}
@@ -1251,7 +1266,7 @@ retryProjection:
 	}
 	// Leaving the needs-input family is the user answering: the notification
 	// that pinged them has nothing left to resolve.
-	resolutions := needsInputResolutions(rec, next, now)
+	resolutions := staleSessionResolutions(rec, next, now)
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
 	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
 		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
@@ -1279,12 +1294,17 @@ retryProjection:
 			ender.SessionTurnEnded(next)
 		}
 	}
+	// An agent that stops mid-turn to ask the person something has a reply
+	// waiting too; its turn end comes later.
+	if prevState == domain.ActivityActive && next.Activity.State.NeedsInput() {
+		m.recordReply(ctx, next.ID, next.Activity.LastActivityAt)
+	}
 	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
 		switch {
 		case !parentEnd.reduced:
-			m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+			m.reportTurnEndAndReply(ctx, next, s.Event, kimiChild.endsFailedTurn)
 		case parentEnd.event != "":
-			m.reportTurnEnd(next, parentEnd.event, false)
+			m.reportTurnEndAndReply(ctx, next, parentEnd.event, false)
 		}
 	}
 	if died {
@@ -1301,6 +1321,21 @@ retryProjection:
 		}
 	}
 	return nil
+}
+
+type replyRecorder interface {
+	RecordSessionReply(ctx context.Context, id domain.SessionID, at time.Time) error
+}
+
+func (m *Manager) recordReply(ctx context.Context, id domain.SessionID, at time.Time) {
+	recorder, ok := m.store.(replyRecorder)
+	if !ok {
+		return
+	}
+	// The activity write has committed; a canceled request must not drop its reply.
+	if err := recorder.RecordSessionReply(context.WithoutCancel(ctx), id, at); err != nil {
+		slog.Default().Warn("lifecycle: record reply failed", "session", id, "err", err)
+	}
 }
 
 func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID) {
@@ -2150,7 +2185,7 @@ func (m *Manager) changeControllerEpoch(
 	// The old runtime's open step never gets its post-hook; left in place it
 	// would show as the new controller's current tool.
 	delete(m.steps, id)
-	resolutions := needsInputResolutions(previous, next, now)
+	resolutions := staleSessionResolutions(previous, next, now)
 	waitingEvents := m.waitingInputEvents(
 		next, previous.Activity.State, previous.Activity.LastActivityAt, now,
 	)

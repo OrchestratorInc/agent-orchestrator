@@ -200,6 +200,7 @@ type AppSetting struct {
 	ClaudeInChrome       string
 	ArchiveOnMerge       bool
 	OrchestratorMode     string
+	NotificationsRevamp  bool
 }
 
 type Automation struct {
@@ -596,6 +597,7 @@ type OrchestratorDigestItem struct {
 	CreatedAt   time.Time
 	DeliveredAt sql.NullTime
 	DeliveredIn string
+	Detail      string
 }
 
 type OrchestratorFollowUp struct {
@@ -1082,6 +1084,12 @@ type SessionInterfaceTransitionMessage struct {
 type SessionNumFloor struct {
 	IDPrefix string
 	MaxNum   int64
+}
+
+type SessionRead struct {
+	SessionID string
+	ReplyAt   sql.NullTime
+	ReadAt    sql.NullTime
 }
 
 type SessionSearchDeleted struct {

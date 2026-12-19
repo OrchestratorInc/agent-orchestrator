@@ -59,12 +59,14 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 
 /** The kinds of panel the inspector can show. */
 export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests";
-/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = InspectorPanel | `pr:${string}`;
+/** A tab's id: a panel, one pull request's own tab (`pr:<url>`), or one browser tab (`browser:<tabId>`). */
+export type InspectorView = InspectorPanel | `pr:${string}` | `browser:${string}`;
 
-/** The panel a tab shows: every `pr:<url>` tab is a "pr" panel. */
+/** The panel a tab shows: `pr:<url>` is a "pr" panel and `browser:<tabId>` is a "browser" panel. */
 export function inspectorViewKind(view: InspectorView): InspectorPanel {
-	return view.startsWith("pr:") ? "pr" : view as InspectorPanel;
+	if (view.startsWith("pr:")) return "pr";
+	if (view.startsWith("browser:")) return "browser";
+	return view as InspectorPanel;
 }
 
 export type InspectorTab = {
@@ -79,6 +81,8 @@ export type InspectorTab = {
 	label: string;
 	/** A steady status dot on the icon (its colour class), e.g. a PR's failing checks. */
 	statusDotClassName?: string;
+	/** Optional inline control before the close button (e.g. browser tab mute toggle). */
+	trailingAction?: ReactNode;
 };
 
 export type InspectorLauncherItem = {
@@ -352,7 +356,7 @@ export function SessionInspectorShellView({
 				className={cn(
 					"session-inspector__topbar flex h-inspector-tabs shrink-0 items-center border-b border-border-strong",
 					modular ? "session-inspector__topbar--modular" : "pl-1",
-					!modular && activeView === "browser" && "session-inspector__topbar--browser",
+					!modular && activeKind === "browser" && "session-inspector__topbar--browser",
 				)}
 			>
 				{isVisible && !modular && tabs.length === 1 ? (
@@ -434,6 +438,11 @@ export function SessionInspectorShellView({
 													</span>
 												) : null}
 											</button>
+											{tab.trailingAction ? (
+												<span className="mr-1 grid size-icon-md shrink-0 place-items-center" data-terminal-tab-action="">
+													{tab.trailingAction}
+												</span>
+											) : null}
 											{closable ? (
 												<span className="mr-2 grid size-icon-md shrink-0 place-items-center" data-terminal-tab-action="">
 													<button
@@ -523,7 +532,7 @@ export function SessionInspectorShellView({
 					<div
 						className={cn(
 							"session-inspector__tablist flex min-w-0 items-center justify-start gap-1",
-							activeView === "browser" ? "shrink-0" : "flex-1",
+							activeKind === "browser" ? "shrink-0" : "flex-1",
 						)}
 						role="tablist"
 					>
@@ -580,7 +589,7 @@ export function SessionInspectorShellView({
 				<div
 					className={cn(
 						"session-inspector__toolbar flex h-inspector-tabs shrink-0 items-center gap-1 border-b border-border-strong px-2",
-						activeView === "browser" && "session-inspector__toolbar--browser",
+						activeKind === "browser" && "session-inspector__toolbar--browser",
 					)}
 					data-testid="inspector-toolbar"
 				>
@@ -598,7 +607,7 @@ export function SessionInspectorShellView({
 					(activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
 					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr" || activeKind === "pullRequests") && "p-0 overflow-hidden",
-					activeView === "browser" &&
+					activeKind === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
 					activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
@@ -608,7 +617,7 @@ export function SessionInspectorShellView({
 			>
 				{activeView === "summary" ? summaryView : null}
 				{activeView === "reviews" ? reviewsView : null}
-				{activeView === "browser" ? browserView : null}
+				{activeKind === "browser" ? browserView : null}
 				{activeView === "device" ? deviceView : null}
 				{activeView === "sideChat" ? sideChatView : null}
 				{activeView === "subagents" ? subagentsView : null}
@@ -654,7 +663,7 @@ export function InspectorSection({
 					type="button"
 				>
 					<NavRowHighlight />
-					<span className="relative z-[1] flex w-full min-w-0 items-center justify-between gap-2 text-sm">
+					<span className="relative z-[1] flex w-full min-w-0 items-center justify-between gap-2 text-sm" data-inspector-section-label="">
 						<span className="min-w-0 flex-1">{title}</span>
 						{meta ? <span className="shrink-0 pr-1.5 text-xs text-passive">{meta}</span> : null}
 						<ChevronIcon aria-hidden="true" className="size-icon-xs shrink-0 text-passive" direction={open ? "down" : "right"} />
