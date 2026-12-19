@@ -431,6 +431,7 @@ describe("interactionDetail", () => {
 		document.body.append(host);
 		expect(interactionDetail(entry({ name: "click", target: row }), () => "composer")).toMatchObject({ surface: "sidebar", kind: "pointer" });
 		expect(interactionDetail(entry({ name: "pointerdown" }), (time) => (time === 1_000 ? "chat" : undefined))).toMatchObject({ surface: "chat", kind: "pointer" });
+		expect(interactionDetail(entry({ name: "input" }), () => undefined)).toMatchObject({ kind: "keyboard" });
 		host.remove();
 	});
 });

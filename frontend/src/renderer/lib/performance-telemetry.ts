@@ -528,7 +528,8 @@ type EventTimingEntry = PerformanceEntry & {
 
 /** The input kind behind an Event Timing entry's event type. */
 function interactionKind(name: string): InteractionDetail["kind"] {
-	if (name.startsWith("key")) return "keyboard";
+	// Chromium gives an `input` event an interaction id only during IME composition.
+	if (name.startsWith("key") || name === "input") return "keyboard";
 	if (name.startsWith("pointer") || name.startsWith("mouse") || name.startsWith("touch") || name === "click" || name === "contextmenu") return "pointer";
 	return undefined;
 }
