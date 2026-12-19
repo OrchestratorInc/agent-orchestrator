@@ -165,6 +165,28 @@ describe("carryLocalThreads", () => {
 		expect(deleteArtifactShareComment.mock.calls.map(([, comment]) => comment)).toEqual(["r1", "c1"]);
 	});
 
+	it("moves a file's threads once when asked again while they are moving, leaving their published copies", async () => {
+		const store = useArtifactCommentsStore.getState();
+		store.addThread(key, owner, { place: { kind: "file" }, body: "First" });
+		store.addThread(key, owner, { place: { kind: "file" }, body: "Second" });
+		const { client, createArtifactShareThread, deleteArtifactShareComment } = fakeClient();
+		let post!: () => void;
+		createArtifactShareThread.mockImplementationOnce(async () => {
+			await new Promise<void>((resolve) => { post = resolve; });
+			return { id: "t0", version: 4, comments: [{ id: "c0", body: "First" }] };
+		});
+		const first = carryLocalThreads(client, "link-1", key, EMPTY);
+		await vi.waitFor(() => expect(createArtifactShareThread).toHaveBeenCalledOnce());
+		const second = carryLocalThreads(client, "link-1", key, EMPTY);
+		post();
+		expect(await Promise.all([first, second])).toEqual([{ carried: 2, failed: 0 }, { carried: 2, failed: 0 }]);
+		expect(createArtifactShareThread).toHaveBeenCalledTimes(2);
+		expect(deleteArtifactShareComment).not.toHaveBeenCalled();
+		expect(useArtifactCommentsStore.getState().pending[key]?.threads ?? []).toEqual([]);
+		// A later move runs afresh.
+		expect(await carryLocalThreads(client, "link-1", key, EMPTY)).toEqual({ carried: 0, failed: 0 });
+	});
+
 	it("edits nothing when the link already has the same text", async () => {
 		const store = useArtifactCommentsStore.getState();
 		const id = store.addThread(key, owner, { place: { kind: "file" }, body: "Tighten it" });

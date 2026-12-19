@@ -20,9 +20,10 @@ const mocks = vi.hoisted(() => ({
 	noteSignIn: vi.fn(),
 	clearSignIn: vi.fn(),
 	carry: vi.fn(async () => ({ carried: 1, failed: 0 })),
+	carrying: false,
 }));
 
-vi.mock("./artifact-comments/carry-local-threads", () => ({ carryLocalThreads: mocks.carry }));
+vi.mock("./artifact-comments/carry-local-threads", () => ({ carryLocalThreads: mocks.carry, useCarryingThreads: () => mocks.carrying }));
 
 vi.mock("../lib/telemetry", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/telemetry")>(),
@@ -119,6 +120,21 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 			await userEvent.click(within(row).getByRole("button", { name: "Move to page" }));
 			expect(mocks.carry).toHaveBeenCalledExactlyOnceWith(expect.anything(), "abc", key, "(comment on this point)");
 		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it("offers no second move on reopening while the file's threads are still moving", async () => {
+		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });
+		mocks.carrying = true;
+		try {
+			stub({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" }, { ...links, used: 2, shares: [share] });
+			const popover = await openMenuPanel();
+			const row = await within(popover).findByTestId("share-move-threads");
+			expect(within(row).getByRole("button")).toBeDisabled();
+		} finally {
+			mocks.carrying = false;
 			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
 		}
 	});

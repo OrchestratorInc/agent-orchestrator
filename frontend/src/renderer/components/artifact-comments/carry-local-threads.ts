@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
 import {
 	ARTIFACT_COMMENT_EMPTY_TEXT_HASH,
@@ -50,8 +51,39 @@ async function versionClientId(id: string, version: number): Promise<string> {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+type CarryOutcome = { carried: number; failed: number };
+
+// Moves still running, by the file's threads key: one outlives the popover that started it.
+const runningCarries = new Map<string, Promise<CarryOutcome>>();
+const runningListeners = new Set<() => void>();
+
+function setRunning(key: string, run: Promise<CarryOutcome> | undefined): void {
+	if (run) runningCarries.set(key, run);
+	else runningCarries.delete(key);
+	for (const listener of runningListeners) listener();
+}
+
+function subscribeRunning(listener: () => void): () => void {
+	runningListeners.add(listener);
+	return () => runningListeners.delete(listener);
+}
+
+/** Whether the file's threads are being moved, wherever that was started. */
+export function useCarryingThreads(key: string): boolean {
+	return useSyncExternalStore(subscribeRunning, () => runningCarries.has(key));
+}
+
+/** One move per file: a second would take a thread the first just moved for a deleted one, and unpublish it. */
+export function carryLocalThreads(client: CloudCpClient, linkId: string, key: string, emptyText: string): Promise<CarryOutcome> {
+	const running = runningCarries.get(key);
+	if (running) return running;
+	const run = carryThreads(client, linkId, key, emptyText).finally(() => setRunning(key, undefined));
+	setRunning(key, run);
+	return run;
+}
+
 /** Safe to retry: each write's id comes from the thread and page version, so the server keeps one copy. */
-export async function carryLocalThreads(client: CloudCpClient, linkId: string, key: string, emptyText: string): Promise<{ carried: number; failed: number }> {
+async function carryThreads(client: CloudCpClient, linkId: string, key: string, emptyText: string): Promise<CarryOutcome> {
 	const threads = (useArtifactCommentsStore.getState().pending[key]?.threads ?? []).filter((thread) => !thread.resolvedAt);
 	if (threads.length === 0) return { carried: 0, failed: 0 };
 	const listed = await client.listArtifactShareComments(linkId);

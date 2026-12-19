@@ -36,7 +36,7 @@ import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artif
 import { cn } from "../lib/utils";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
-import { carryLocalThreads } from "./artifact-comments/carry-local-threads";
+import { carryLocalThreads, useCarryingThreads } from "./artifact-comments/carry-local-threads";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { Switch } from "./ui/switch";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
@@ -681,7 +681,7 @@ function SharePanel({
 	const threadsKey = artifactCommentsKey(file.sessionId, file.path, file.hostId, file.artifactId);
 	const openThreads = useArtifactCommentsStore((state) => state.pending[threadsKey]?.threads?.filter((thread) => !thread.resolvedAt).length ?? 0);
 	const [keepThreads, setKeepThreads] = useState(false);
-	const [movingThreads, setMovingThreads] = useState(false);
+	const movingThreads = useCarryingThreads(threadsKey);
 	const { client: cloudClient } = useCloudCp();
 	const [staged, setStaged] = useState<string[]>([]);
 	// Adding past what one publish can share the link with: said under the field.
@@ -966,9 +966,7 @@ function SharePanel({
 
 	// Puts the file's open threads on its link. One that does not make it stays on this computer, and is said so.
 	const keepCommentThreads = async (linkId: string) => {
-		setMovingThreads(true);
 		const failed = await carryLocalThreads(cloudClient, linkId, threadsKey, t("artifactComments.local.pointComment")).then((outcome) => outcome.failed, () => openThreads);
-		setMovingThreads(false);
 		if (failed > 0) useUiStore.getState().showGlobalToast(t("artifacts.share.keepThreadsFailed", { count: failed }), undefined, "error");
 	};
 
