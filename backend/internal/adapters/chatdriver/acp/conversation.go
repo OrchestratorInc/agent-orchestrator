@@ -102,6 +102,17 @@ type nestedMessageState struct {
 }
 
 type conversation struct {
+	// rejectedEffort is a saved effort the agent refused when this
+	// conversation resumed. The controller's settings still name it, so it is
+	// left out of turns until a turn asks for another effort or the agent takes
+	// an effort pick. After that, choosing it again is the user's new choice and
+	// is applied. rejectedModel is the model it was refused for.
+	rejectedEffort string
+	rejectedModel  string
+	// restoredEffort is the saved effort a live reattach marked as applied. The
+	// first turn after it sends that effort again, and it gets the same
+	// fallback as a cold resume. See applyRestoredSettings.
+	restoredEffort       string
 	harness              domain.AgentHarness
 	suppressSessionModes bool
 	backgroundObserved   backgroundtasks.Tracker
@@ -770,7 +781,18 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
-	if err := c.applyTurnSettings(ctx, msg.Settings); err != nil {
+	c.mu.Lock()
+	apply := c.applyTurnSettings
+	if msg.Settings.Effort != c.restoredEffort {
+		// Another effort was asked for, even if that turn fails, so choosing the
+		// restored one again is a new choice and is checked as one.
+		c.restoredEffort = ""
+	} else if c.reapplySettings {
+		// The first turn after a live reattach sends the restored settings again.
+		apply = c.applyRestoredSettings
+	}
+	c.mu.Unlock()
+	if err := apply(ctx, msg.Settings); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
 	c.mu.Lock()
@@ -870,6 +892,7 @@ func (c *conversation) markSettingsApplied(settings ports.ChatTurnSettings) {
 	modeFor, optionsFor := c.modeFor, c.optionsFor
 	legacyModel := c.legacyModel && !c.modelConfigOption
 	c.reapplySettings = true
+	c.restoredEffort = settings.Effort
 	c.mu.Unlock()
 	if modeFor != nil && settings.Approval != "" {
 		if mode := modeFor(settings.Approval); mode != "" {
@@ -1000,6 +1023,39 @@ func (c *conversation) revertRestored(id string) {
 	}
 }
 
+// applyRestoredSettings applies the saved settings a resumed conversation
+// restores. A saved effort the model no longer offers (OpenCode names efforts
+// after a model's variants, which a provider can rename) must not make the
+// conversation unrecoverable. When the agent rejects it as invalid params, the
+// agent keeps the effort it has, which it offers, and later turns leave the
+// saved one out too.
+func (c *conversation) applyRestoredSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
+	err := c.applyTurnSettings(ctx, settings)
+	if err == nil || settings.Effort == "" || !isACPInvalidParams(err) {
+		return err
+	}
+	withoutEffort := settings
+	withoutEffort.Effort = ""
+	if c.applyTurnSettings(ctx, withoutEffort) != nil {
+		// The settings fail without the effort too, so the agent rejected the
+		// model or mode, not the effort.
+		return err
+	}
+	c.mu.Lock()
+	c.log.Warn("acp resume: saved effort rejected; resuming without it", "sessionID", c.sessionID, "effort", settings.Effort, "error", err)
+	c.rejectedEffort, c.rejectedModel = settings.Effort, settings.Model
+	c.mu.Unlock()
+	return nil
+}
+
+// RejectedEffort is the saved effort the agent refused, and the model it refused
+// it for, when this conversation resumed.
+func (c *conversation) RejectedEffort() (model, effort string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rejectedModel, c.rejectedEffort
+}
+
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	c.mu.Lock()
 	sessionID := c.sessionID
@@ -1013,6 +1069,13 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	legacyMode := c.legacyMode
 	configOptions := cloneConfigOptions(c.configOptions)
 	reapply := c.reapplySettings
+	if settings.Effort == c.rejectedEffort && settings.Model == c.rejectedModel {
+		settings.Effort = ""
+	} else {
+		// A selection other than the refused one replaced it; a later pick of
+		// that effort is the caller's, so it is sent again.
+		c.rejectedEffort, c.rejectedModel = "", ""
+	}
 	c.mu.Unlock()
 	if sessionID == "" {
 		return errors.New("ACP session is not open")
@@ -1249,11 +1312,14 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 		},
 	})
 	if err != nil {
-		// An optional setting the chosen model lacks is skipped; session/set_model
-		// does not return the new model's options to check in advance.
-		if option.Optional && isACPInvalidParams(err) {
+		if isACPInvalidParams(err) {
+			// The catalog must not claim a restored value the provider refused.
 			c.revertRestored(option.ID)
-			return nil
+			// An optional setting the chosen model lacks is skipped; session/set_model
+			// does not return the new model's options to check in advance.
+			if option.Optional {
+				return nil
+			}
 		}
 		if isACPMethodNotFound(err) {
 			return errors.Errorf("%w: session/set_config_option %q", ErrACPSetterUnsupported, option.ID)

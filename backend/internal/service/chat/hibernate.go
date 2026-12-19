@@ -211,6 +211,9 @@ type hibernateOptions struct {
 	// forUpdate stops an idle provider so an installer can replace its
 	// executable; the session wakes on its next message or once the update ends.
 	forUpdate bool
+	// reload stops an idle provider its agent asked to restart, so the wake
+	// that follows starts it on fresh configuration.
+	reload bool
 	// minIdle is how long the session must have been quiet.
 	minIdle time.Duration
 	// ignoreViews lets a refresh run under an open view: the user's next
@@ -226,7 +229,7 @@ type hibernateOptions struct {
 // enabled reports whether this stop applies. A finished subagent's process
 // stops whatever the hibernation setting.
 func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
-	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || rec.Kind == domain.KindSubagent {
+	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || o.reload || rec.Kind == domain.KindSubagent {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
@@ -236,7 +239,7 @@ func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	candidate := rec
-	if (o.forUpdate || o.versionRefresh || o.launchChange || o.promptRefresh) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
+	if (o.forUpdate || o.versionRefresh || o.launchChange || o.promptRefresh || o.reload) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
 		// Idle hibernation keeps orchestrators running. An update or a move to
 		// a new release stops them only to start them again, so they go too,
 		// under the same turn, queue and approval checks.
@@ -508,6 +511,10 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 			return true, err
 		}
 		s.log.Info("chat session stopped for a harness update", "session", id, "harness", fresh.Harness)
+		return true, nil
+	}
+	if opts.reload {
+		s.log.Info("chat session stopped to reload its configuration", "session", id, "harness", fresh.Harness)
 		return true, nil
 	}
 	s.log.Info("chat session hibernated", "session", id, "harness", fresh.Harness)
