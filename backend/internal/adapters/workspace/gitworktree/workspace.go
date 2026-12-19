@@ -1030,18 +1030,6 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 		return "", errors.Errorf("gitworktree: worktree %q is not registered: %w", path, ports.ErrWorkspaceStale)
 	}
 
-	// Early exit for clean worktrees: nothing to preserve.
-	dirty, err := w.isDirty(ctx, path)
-	if err != nil {
-		if isNotGitRepositoryError(err) {
-			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
-		}
-		return "", errors.Errorf("gitworktree: StashUncommitted dirty check: %w", err)
-	}
-	if !dirty {
-		return "", nil
-	}
-
 	// Log the count of ignored paths that will be skipped.
 	if skipCount, err := w.countIgnoredPaths(ctx, path); err == nil {
 		slog.InfoContext(ctx, "gitworktree: StashUncommitted skipping ignored paths",
@@ -1068,25 +1056,42 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	// Start from the real index: tracked files that an ignore rule matches, or
 	// that a sparse checkout leaves out, are not added to an empty one.
 	if err := w.copyIndex(ctx, path, tmpIdxPath); err != nil {
+		if isNotGitRepositoryError(err) {
+			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
+		}
 		return "", errors.Errorf("gitworktree: copy index: %w", err)
 	}
-	// Git omits edits marked assume-unchanged. Clear that flag only in the copy.
 	list := aoprocess.CommandContext(ctx, w.binary, "-C", path, "ls-files", "-v", "-z")
 	list.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIdxPath)
 	entries, err := list.Output()
 	if err != nil {
 		return "", errors.Errorf("gitworktree: list index flags: %w", err)
 	}
-	var assumed bytes.Buffer
+	var assumed, skipped bytes.Buffer
 	for entry := range bytes.SplitSeq(entries, []byte{0}) {
-		if len(entry) > 2 && entry[0] >= 'a' && entry[0] <= 'z' {
+		if len(entry) <= 2 {
+			continue
+		}
+		if entry[0] >= 'a' && entry[0] <= 'z' {
 			assumed.Write(entry[2:])
 			assumed.WriteByte(0)
 		}
+		if entry[0] == 'S' || entry[0] == 's' {
+			if _, err := os.Lstat(filepath.Join(path, string(entry[2:]))); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return "", errors.Errorf("gitworktree: check skipped path: %w", err)
+			}
+			skipped.Write(entry[2:])
+			skipped.WriteByte(0)
+		}
 	}
-	if assumed.Len() > 0 {
-		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", "--no-assume-unchanged", "-z", "--stdin")
-		clearFlags.Env, clearFlags.Stdin = list.Env, &assumed
+	for flag, paths := range map[string]*bytes.Buffer{"--no-assume-unchanged": &assumed, "--no-skip-worktree": &skipped} {
+		if paths.Len() == 0 {
+			continue
+		}
+		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", flag, "-z", "--stdin")
+		clearFlags.Env, clearFlags.Stdin = list.Env, paths
 		if err := clearFlags.Run(); err != nil {
 			return "", errors.Errorf("gitworktree: clear index flags: %w", err)
 		}
