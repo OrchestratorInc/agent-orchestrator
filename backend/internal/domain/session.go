@@ -106,11 +106,9 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
-// RequestedOutputOnboarding marks the standalone chat a new user starts by
-// typing in the desktop's first-run chat. Its deliverable is an answer about
-// Orchestrator and, at most, a first project: the worker prompt is replaced by
-// the onboarding guide (session_manager/onboarding_prompt.go).
-const RequestedOutputOnboarding RequestedOutput = "onboarding"
+// RequestedOutputLegacyOnboarding is stored on sessions from the removed
+// first-run onboarding chat. Read-only: Valid rejects it for new spawns.
+const RequestedOutputLegacyOnboarding RequestedOutput = "onboarding"
 
 // RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
 // routine. It is hidden from the user, reports to the orchestrator, and is
@@ -119,7 +117,7 @@ const RequestedOutputRoutine RequestedOutput = "routine"
 
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
-	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding
+	return k == "" || k == RequestedOutputArtifact
 }
 
 // HasPR reports whether a session's output includes a claimed/observed PR.
