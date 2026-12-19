@@ -132,10 +132,21 @@ function isCloudNotificationToastKey(key: string | undefined): key is string {
  * mention switches, with the revamp's own kinds muted while it is off.
  */
 function useDeliveryPreferences(): NotificationPreferences {
+	const own = useOwnPreferences();
+	const revamp = useNotificationsRevampEnabled();
+	return useMemo(() => withRevampKinds(own, revamp), [own, revamp]);
+}
+
+/**
+ * The person's own settings, for the bell's count. The revamp's kinds are not
+ * muted here: the daemon keeps none of them while the revamp is off, and
+ * muting them would leave the count's fast path, which also counts a host
+ * whose inbox failed to load, so the badge would differ from main.
+ */
+function useOwnPreferences(): NotificationPreferences {
 	const enabled = useNotificationPreferencesStore((state) => state.enabled);
 	const filters = useNotificationPreferencesStore((state) => state.filters);
-	const revamp = useNotificationsRevampEnabled();
-	return useMemo(() => withRevampKinds({ enabled, filters }, revamp), [enabled, filters, revamp]);
+	return useMemo(() => ({ enabled, filters }), [enabled, filters]);
 }
 
 /**
@@ -348,6 +359,7 @@ export function NotificationRuntime() {
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
 	const cloudScope = cloudAll.data ? `${cloudUserId}:${cloudOrg?.id ?? ""}` : undefined;
 	const preferences = useDeliveryPreferences();
+	const countPreferences = useOwnPreferences();
 	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
 	// Read by the long-lived streams and effects below, which need the current
 	// value. Nothing alerts until the saved preferences have loaded, so a muted
@@ -361,7 +373,7 @@ export function NotificationRuntime() {
 	// The same count as the bell's: nothing until the saved preferences load, so
 	// a count they would hide never reaches the launcher badge.
 	const unreadCount = preferencesLoaded ? bellUnreadCount(
-		preferences,
+		countPreferences,
 		unreadQuery.data,
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: cloudItems },
@@ -622,6 +634,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// Its response also carries the server's total unread count for the badge.
 	const cloudAll = useCloudNotifications("all", { live: false });
 	const preferences = useDeliveryPreferences();
+	const countPreferences = useOwnPreferences();
 	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
 	// Until the saved preferences load, nothing is shown, so nothing a saved
 	// mute hides can be acknowledged (marked read) by opening the panel.
@@ -693,7 +706,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	].sort((a, b) => b.notification.createdAt.localeCompare(a.notification.createdAt)), [notifications, remoteItems]);
 	// No count until the saved preferences load, as the runtime's badge.
 	const unreadCount = preferencesLoaded ? bellUnreadCount(
-		preferences,
+		countPreferences,
 		unreadQuery.data,
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: allCloudItems },
