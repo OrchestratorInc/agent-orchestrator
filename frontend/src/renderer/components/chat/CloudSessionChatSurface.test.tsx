@@ -2746,6 +2746,17 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it("shows what a V2 orchestrator told the user at the end of a wake", () => {
+		const turnId = "11111111-1111-4111-8111-111111111111";
+		const told = (sequence: number, orchestratorMessage: unknown): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId, attempt: 1, activity: { id: `orchestrator-message:${sequence}`, kind: "system", status: "completed", summary: "x", detail: { event: "orchestrator_message", orchestratorMessage } } },
+		});
+		const items = toSnapshot(session, [told(1, { kind: "tell", text: "Preview is ready.", detail: "More.", wakeKey: "w" }), told(2, { kind: "tell" })]).items;
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({ turnId, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready.", detail: "More." } } });
+	});
+
 	it("frames a page the control plane recorded only when it names a render of this session", () => {
 		const turnId = "11111111-1111-4111-8111-111111111111";
 		const path = (org: string, id: string, render: string) => `/api/cloud/v1/orgs/${org}/sessions/${id}/renders/${render}`;

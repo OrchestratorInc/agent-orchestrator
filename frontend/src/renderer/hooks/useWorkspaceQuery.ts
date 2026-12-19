@@ -833,7 +833,12 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		path: "",
 		sessions: sessions
 			.filter((session) => session.projectId === project.id)
-			.map((session) => toCloudWorkspaceSession(session, project, orgId)),
+			.map((session) => {
+				const row = toCloudWorkspaceSession(session, project, orgId);
+				return project.orchestratorMode === "v2" && row.cloud && row.kind === "orchestrator"
+					? { ...row, cloud: { ...row.cloud, orchestratorV2: true as const } }
+					: row;
+			}),
 	};
 }
 

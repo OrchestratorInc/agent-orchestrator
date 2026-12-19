@@ -49,7 +49,7 @@ import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOl
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
-import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
+import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, OrchestratorMessageDetail, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
@@ -725,6 +725,14 @@ function cloudPlan(detail: Record<string, unknown>): ConversationPlan | undefine
 		...(typeof plan.explanation === "string" && plan.explanation.trim() !== "" ? { explanation: plan.explanation } : {}),
 		...(plan.spansTurns === true ? { spansTurns: true } : {}),
 	};
+}
+
+/** The message a V2 orchestrator ended a wake with, as the control plane recorded it. */
+function cloudOrchestratorMessage(raw: unknown): OrchestratorMessageDetail | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const { kind, text, detail } = raw as Record<string, unknown>;
+	if (kind !== "tell" || typeof text !== "string" || !text) return undefined;
+	return { kind, text, ...(typeof detail === "string" && detail ? { detail } : {}) };
 }
 
 /** A worker's usage activity as the conversation's context use, or undefined when it is malformed. */
@@ -1656,6 +1664,17 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 						kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
 						activityKind: "system", status: "completed", summary: render.title,
 						detail: { event: "render", render }, createdAt: event.createdAt,
+					};
+					activities.set(key, activity);
+					items.push(activity);
+					continue;
+				}
+				const told = detail.event === "orchestrator_message" ? cloudOrchestratorMessage(detail.orchestratorMessage) : undefined;
+				if (told) {
+					const activity: ConversationActivity = {
+						kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+						activityKind: "system", status: "completed", summary: told.text,
+						detail: { event: "orchestrator_message", orchestratorMessage: told }, createdAt: event.createdAt,
 					};
 					activities.set(key, activity);
 					items.push(activity);
@@ -3905,6 +3924,7 @@ export function CloudSessionChatSurface({
 			resumingAgent={retryStart.isPending || startRequestInFlight || restoringId === session.id}
 			resumeError={retryError}
 			sessionRole={session.kind}
+			orchestratorV2={cloud?.orchestratorV2 === true}
 			{...(welcomeHeading !== undefined ? { welcomeHeading } : {})}
 			welcomeLead={welcomeLead}
 			welcomePrompts={welcomePrompts}
