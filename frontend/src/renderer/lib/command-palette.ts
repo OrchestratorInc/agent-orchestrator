@@ -148,6 +148,7 @@ export type CommandItem = {
 	title: string;
 	subtitle?: string;
 	lastInteractionAt?: string;
+	lastInteractionSource?: "updated";
 	/**
 	 * The other AO machine the row is on, shown as a badge beside the title. It
 	 * is not part of the subtitle: a long title would truncate it away, and on a
@@ -291,7 +292,7 @@ export function buildFileSessionCommands(
 		group: "sessions",
 		title: session.title,
 		subtitle: `${sessionBranchPresentation(session).branch || workspace.name} · ${session.displayStatus || session.status}`,
-		lastInteractionAt: sessionConversationAt(session),
+		...sessionTimestampFields(session),
 		keywords: [sessionBranchPresentation(session).branch ?? "", workspace.name, session.displayStatus ?? "", session.status],
 		action: {
 			kind: "open-file-search",
@@ -384,7 +385,7 @@ export function buildChatSearchCommands(
 			group: "messages",
 			title: hit.title || title || t("command.chatFallback"),
 			subtitle: subtitle || undefined,
-			lastInteractionAt: session ? sessionConversationAt(session) : undefined,
+			...sessionTimestampFields(session),
 			...(count > 1 ? { state: t("command.matchCount", { count }) } : {}),
 			contentMatch: true,
 			snippet,
@@ -411,15 +412,17 @@ function attentionMarkerRank(session: WorkspaceSession): number {
 	return marker === "input" || marker === "attention" ? 0 : marker === "review" ? 1 : -1;
 }
 
-function sessionConversationAt(session: WorkspaceSession): string | undefined {
-	const candidates = session.cloud
-		? [session.lastInteractionAt, session.lastUserMessageAt, session.updatedAt, session.createdAt]
-		: [session.lastInteractionAt, session.lastUserMessageAt, session.createdAt];
-	return candidates.find((at) => at && Number.isFinite(Date.parse(at)));
+function sessionTimestampFields(session: WorkspaceSession | undefined): Pick<CommandItem, "lastInteractionAt" | "lastInteractionSource"> {
+	if (!session) return {};
+	const messageAt = [session.lastInteractionAt, session.lastUserMessageAt].find((at) => at && Number.isFinite(Date.parse(at)));
+	if (messageAt) return { lastInteractionAt: messageAt };
+	const fallbackAt = (session.cloud ? [session.updatedAt, session.createdAt] : [session.createdAt])
+		.find((at) => at && Number.isFinite(Date.parse(at)));
+	return fallbackAt ? { lastInteractionAt: fallbackAt, lastInteractionSource: "updated" } : {};
 }
 
 function lastInteraction(session: WorkspaceSession): number {
-	return Date.parse(sessionConversationAt(session) ?? "") || 0;
+	return Date.parse(sessionTimestampFields(session).lastInteractionAt ?? "") || 0;
 }
 
 function sessionCommand(
@@ -433,7 +436,7 @@ function sessionCommand(
 		group,
 		title: session.title,
 		subtitle: workspacePlace(workspace, t),
-		lastInteractionAt: sessionConversationAt(session),
+		...sessionTimestampFields(session),
 		zone: attentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
@@ -1299,7 +1302,7 @@ export function buildSessionSearchCommands(
 			id: `search:${hit.hostId ?? ""}:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
 			group: "search" as CommandGroupId,
 			title: sessionName,
-			lastInteractionAt: session ? sessionConversationAt(session) : undefined,
+			...sessionTimestampFields(session),
 			// A session on another machine says which one: the same id can exist
 			// on two machines, and it opens over there.
 			...(hit.hostId ? { machine: hit.machineLabel || hit.hostId } : {}),

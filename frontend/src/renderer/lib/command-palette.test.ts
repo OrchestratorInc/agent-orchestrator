@@ -1217,10 +1217,10 @@ describe("session search recency", () => {
 		const byId = new Map(
 			buildCommands({ workspaces: rows })
 				.filter((item) => item.group === "sessions")
-				.map((item) => [item.id, item.lastInteractionAt]),
+				.map((item) => [item.id, { at: item.lastInteractionAt, source: item.lastInteractionSource }]),
 		);
-		expect(byId.get("session:cloud")).toBe("2026-12-15T00:00:00Z");
-		expect(byId.get("session:local-created")).toBe("2026-12-12T00:00:00Z");
-		expect(byId.get("session:local-updated-only")).toBeUndefined();
+		expect(byId.get("session:cloud")).toEqual({ at: "2026-12-15T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-created")).toEqual({ at: "2026-12-12T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-updated-only")).toEqual({ at: undefined, source: undefined });
 	});
 });
