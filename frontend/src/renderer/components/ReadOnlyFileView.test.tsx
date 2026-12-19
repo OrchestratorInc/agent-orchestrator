@@ -233,6 +233,16 @@ describe("ReadOnlyFileView", () => {
 		open.mockRestore();
 	});
 
+	it("opens a local binary artifact in the system's app from the artifacts folder", async () => {
+		const open = vi.spyOn(aoBridge.localFile, "openInDefaultApp").mockResolvedValue({ outcome: "opened" });
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path: "exports/report.docx" })} sessionId="sess-1" source={{ kind: "artifact" }} /></QueryClientProvider>);
+		expect(screen.getByRole("button", { name: /^Show in/ })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+		await waitFor(() => expect(open).toHaveBeenCalledWith({ sessionId: "sess-1", path: "exports/report.docx", root: "artifact" }));
+		open.mockRestore();
+	});
+
 	it("explains a reveal failure and clears it when another artifact opens", async () => {
 		const open = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockRejectedValue(new Error("This session has no artifacts folder yet."));
 		const client = new QueryClient();
