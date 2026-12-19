@@ -1908,7 +1908,13 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					center={cachedStartup ? (
 						<div className="relative min-h-0 flex-1 overflow-x-hidden">
-							<DaemonStartupLoader placement="panel" />
+							{/* The same panel the live route paints, so the swap only changes what is inside it. No bell yet: it reads daemon data. */}
+							<CenterPanelShell
+								className={routeParams.sessionId || isNewChatRoute ? "center-panel-shell--session" : undefined}
+								topbar={pageHasTopbar({ isHomeRoute, isNewChatRoute, startingOrchestrator: false })}
+							>
+								<DaemonStartupLoader placement="panel" />
+							</CenterPanelShell>
 						</div>
 					) : (
 						<div className="relative min-h-0 flex-1 overflow-x-hidden" ref={centerPaneRef}>
