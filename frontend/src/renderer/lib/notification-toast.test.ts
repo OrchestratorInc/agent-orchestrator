@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSummary } from "../types/workspace";
-import { notificationMarker, sessionProvider, showNotificationToast } from "./notification-toast";
+import { dismissNotificationToasts, notificationMarker, sessionProvider, showNotificationToast } from "./notification-toast";
 
 describe("notification toasts", () => {
 	beforeEach(() => useUiStore.setState({ developerMode: true, notificationsRevamp: true }));
@@ -28,6 +28,7 @@ describe("notification toasts", () => {
 		expect(notificationMarker("pr_merged")).toBe("merged");
 		expect(notificationMarker("pr_closed_unmerged")).toBe("closed");
 		expect(notificationMarker("agent_completed")).toBe("done");
+		expect(notificationMarker("turn_finished")).toBe("done");
 		expect(notificationMarker("something_new")).toBe("info");
 	});
 
@@ -47,6 +48,24 @@ describe("notification toasts", () => {
 		});
 		toasts[0]?.onOpen?.();
 		expect(open).toHaveBeenCalledOnce();
+	});
+
+	it("stays up until the person removes it: no timer", () => {
+		showNotificationToast({ id: "n5", type: "pr_merged", title: "PR merged" }, undefined);
+		expect(useUiStore.getState().globalToasts[0]?.durationMs).toBe(0);
+	});
+
+	it("takes notification popups down without reading them, leaving other toasts", () => {
+		const read = vi.fn();
+		showNotificationToast({ id: "n6", type: "needs_input", title: "Needs input" }, undefined, read);
+		showNotificationToast({ id: "n7", type: "needs_input", title: "Needs input" }, undefined, read);
+		useUiStore.getState().showGlobalToast("Copied", undefined, { dedupeKey: "copied" });
+
+		dismissNotificationToasts(["notification:n6"]);
+		expect(useUiStore.getState().globalToasts.map((toast) => toast.dedupeKey)).toEqual(["notification:n7", "copied"]);
+		dismissNotificationToasts();
+		expect(useUiStore.getState().globalToasts.map((toast) => toast.dedupeKey)).toEqual(["copied"]);
+		expect(read).not.toHaveBeenCalled();
 	});
 
 	it("reads the notification when its toast is closed by hand", () => {

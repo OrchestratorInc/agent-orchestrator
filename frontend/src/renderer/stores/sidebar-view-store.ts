@@ -6,18 +6,19 @@ export type SidebarGroupBy = "none" | "projects";
 /** Compact: one line per session. Detailed: a second line with project and agent. */
 export type SidebarDensity = "compact" | "detailed";
 
-/** Orchestrators by their last message, newest first, or by project name. */
-export type SidebarOrchestratorSort = "recent" | "name";
+/** Orchestrators by their last message, newest first, by project name, or in the user's dragged order. */
+export type SidebarOrchestratorSort = "recent" | "name" | "manual";
 
 export const SIDEBAR_GROUP_BY_STORAGE_KEY = "ao.sidebar.group-by";
 export const SIDEBAR_DENSITY_STORAGE_KEY = "ao.sidebar.density";
 export const SIDEBAR_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.orchestrators";
+export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-order";
 export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator-density";
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 
 const GROUP_BY_VALUES: readonly SidebarGroupBy[] = ["none", "projects"];
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
-const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name"];
+const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
 
 function read(key: string): unknown {
 	try {
@@ -76,10 +77,12 @@ type SidebarViewState = {
 	 * edits it; the list shows {@link recentOrchestratorProjectIds} until then.
 	 */
 	orchestratorProjectIds: string[] | null;
+	orchestratorOrder: string[];
 	orchestratorDensity: SidebarDensity;
 	orchestratorSort: SidebarOrchestratorSort;
 	setOrchestratorDensity: (density: SidebarDensity) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
+	setOrchestratorOrder: (order: readonly string[]) => void;
 	setGroupBy: (groupBy: SidebarGroupBy) => void;
 	setDensity: (density: SidebarDensity) => void;
 	/** Adds the project's orchestrator to the end of the Orchestrators list, `shown` being its rows now. */
@@ -97,6 +100,7 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	groupBy: readChoice(SIDEBAR_GROUP_BY_STORAGE_KEY, GROUP_BY_VALUES, "none"),
 	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "detailed"),
 	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
+	orchestratorOrder: readStringSet(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY),
 	orchestratorDensity: readChoice(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 	orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
 	setOrchestratorDensity: (orchestratorDensity) => {
@@ -106,6 +110,12 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	setOrchestratorSort: (orchestratorSort) => {
 		write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, orchestratorSort);
 		set({ orchestratorSort });
+	},
+	setOrchestratorOrder: (order) => {
+		const next = [...new Set(order)];
+		write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, next);
+		write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, "manual");
+		set({ orchestratorOrder: next, orchestratorSort: "manual" });
 	},
 	setGroupBy: (groupBy) => {
 		write(SIDEBAR_GROUP_BY_STORAGE_KEY, groupBy);
@@ -125,6 +135,13 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	removeOrchestrator: (projectId, shown) => {
 		const next = (get().orchestratorProjectIds ?? shown).filter((id) => id !== projectId);
 		write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
+		const currentOrder = get().orchestratorOrder;
+		if (currentOrder.includes(projectId)) {
+			const nextOrder = currentOrder.filter((id) => id !== projectId);
+			write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, nextOrder);
+			set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder });
+			return;
+		}
 		set({ orchestratorProjectIds: next });
 	},
 }));

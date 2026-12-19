@@ -13,7 +13,7 @@ import { BotChatReader } from "./BotChatReader";
 import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
-import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords } from "./BotSetup";
+import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords, BotSetupStack } from "./BotSetup";
 import type { BotView } from "./bot-ops";
 
 // The bot panel uses a session panel's rail, but keeps a width of its own.
@@ -124,12 +124,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 								timelineStart={setupActive && setupRecord ? (
 									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
 								) : setupRecord?.done ? (
-									<div className="flex flex-col gap-3.5">
+									<BotSetupStack>
 										<BotSetupGreeting bot={bot} />
 										<BotSetupRecords bot={bot} record={setupRecord} />
 										{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
 										<BotSetupReady bot={bot} />
-									</div>
+									</BotSetupStack>
 								) : undefined}
 							/>
 						) : homeMissing && setupActive && setupRecord ? (
