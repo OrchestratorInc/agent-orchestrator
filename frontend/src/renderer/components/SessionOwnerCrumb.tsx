@@ -39,7 +39,8 @@ function OrchestratorCrumb({ session, parentId }: { session: WorkspaceSession; p
 				type="button"
 				variant="quiet"
 				size="sm"
-				className="min-w-0 shrink"
+				className="min-w-0 shrink gap-2 px-2 text-sm font-medium"
+				aria-label={t("bots.sidebar.open", { name: bot.name })}
 				title={bot.name}
 				onClick={() => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: project.id }, search: hostId ? { host: hostId } : {} })}
 			>

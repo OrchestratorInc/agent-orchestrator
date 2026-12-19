@@ -6458,6 +6458,7 @@
 	"bots.setup.answers": "设置回答",
 	"bots.setup.onGitHub": "GitHub 上:{{repository}} · {{visibility}}",
 	"bots.setup.onGitHubRepo": "GitHub 上:{{repository}}",
+	"bots.sidebar.open": "打开 {{name}}",
 	"settings.project.attribution": "Orchestrator 署名",
 	"settings.project.attributionCommitTrailer": "在提交中署名 Orchestrator",
 	"settings.project.attributionCommitTrailerDescription": "为新会话的提交加入 Co-authored-by: orchestrator-inc[bot] 行。作者仍然是你，其他共同作者也会保留。",

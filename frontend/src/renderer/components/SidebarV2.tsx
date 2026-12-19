@@ -196,7 +196,7 @@ import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
-import { isProjectBotWorkspace, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
+import { isProjectBotWorkspace, ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
@@ -1372,6 +1372,21 @@ export const SidebarV2 = memo(function SidebarV2({
 					) : null}
 				</SidebarMenu>
 				</>
+				) : null}
+				{/* At the collapsed rail the project list is hidden, so in V2 each
+				    orchestrator stays reachable here as its face. Bounded and
+				    scrolling, so many never push the rail past the window. */}
+				{isCollapsedRail ? (
+					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-orchestrators-rail="">
+						<ProjectOrchestratorsRail
+							renderOrchestrator={({ orchestrator, active, open }) => (
+								<SidebarMenuItem key={orchestrator.id}>
+									{/* 18px: the face is wider than tall, so it draws as wide as the 16px icons. */}
+									<SidebarTopNavRow active={active} icon={<BotMascot color={orchestrator.color} size="xs" className="!size-[18px]" />} label={orchestrator.name} onClick={open} tooltip={orchestrator.name} />
+								</SidebarMenuItem>
+							)}
+						/>
+					</SidebarMenu>
 				) : null}
 			</div>
 

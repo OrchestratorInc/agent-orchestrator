@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
+import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
-const { state, navigate } = vi.hoisted(() => ({ state: { mode: "v1" as "v1" | "v2" }, navigate: vi.fn() }));
+const { state, navigate, location } = vi.hoisted(() => ({ state: { mode: "v1" as "v1" | "v2" }, navigate: vi.fn(), location: { pathname: "/", search: {} as object } }));
 
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("motion/react", async (importOriginal) => {
@@ -22,7 +23,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 		useNavigate: () => navigate,
 		useParams: () => ({}),
 		useRouterState: ({ select }: { select: (state: { location: { pathname: string; search: object } }) => unknown }) =>
-			select({ location: { pathname: "/", search: {} } }),
+			select({ location }),
 	};
 });
 vi.mock("../hooks/useSettings", () => ({
@@ -34,6 +35,7 @@ vi.mock("../lib/api-client", async (importOriginal) => {
 });
 
 import { Sidebar } from "./Sidebar";
+import { SidebarV2 } from "./SidebarV2";
 
 const worker: WorkspaceSession = {
 	id: "web-2",
@@ -56,15 +58,16 @@ const project: WorkspaceSummary = {
 	identity: { name: "Shipper", color: "amber.singer", nameSet: true, setUp: true },
 };
 
-function renderSidebar(workspaces: WorkspaceSummary[] = [project]) {
+function renderSidebar(workspaces: WorkspaceSummary[] = [project], { open = true, Component = Sidebar }: { open?: boolean; Component?: typeof Sidebar | typeof SidebarV2 } = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	client.setQueryData(agentReadinessQueryKey, { agents: [agentReadiness("claude-code", "Claude Code")] });
+	client.setQueryData(workspaceQueryKey, workspaces);
 	const noop = vi.fn().mockResolvedValue(undefined);
 	render(
 		<QueryClientProvider client={client}>
 			<TooltipProvider>
-				<SidebarProvider defaultOpen>
-					<Sidebar
+				<SidebarProvider defaultOpen={open}>
+					<Component
 						workspaces={workspaces}
 						onCloneProject={noop}
 						onCreateProject={noop}
@@ -83,6 +86,8 @@ describe("Sidebar in Orchestrator V2", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		navigate.mockClear();
+		location.pathname = "/";
+		location.search = {};
 	});
 
 	it("lists each project as its orchestrator, with its sessions, and opens the orchestrator view", async () => {
@@ -122,5 +127,52 @@ describe("Sidebar in Orchestrator V2", () => {
 		expect(document.querySelector("[data-project-label]")).toHaveTextContent("web-app");
 		expect(document.querySelector('svg[data-bot-color="amber"]')).toBeNull();
 		expect(screen.getByRole("button", { name: "Project actions for web-app" })).toBeInTheDocument();
+	});
+});
+
+describe.each([["Sidebar", Sidebar], ["SidebarV2", SidebarV2]] as const)("%s's collapsed rail", (_name, Component) => {
+	const hosted: WorkspaceSummary = { ...project, id: "api", name: "api", hostId: "box", sessions: [], identity: { name: "Builder", color: "teal.crash", nameSet: true, setUp: true } };
+	const noChat: WorkspaceSummary = { ...project, id: "old", name: "old", sessions: [], identity: { name: "Old", color: "blue", nameSet: true, setUp: true, chatUnsupported: true } };
+	const rail = () => document.querySelector<HTMLElement>("[data-sidebar-orchestrators-rail]");
+
+	beforeEach(() => {
+		window.localStorage.clear();
+		navigate.mockClear();
+		location.pathname = "/";
+		location.search = {};
+	});
+
+	it("keeps each orchestrator reachable as its face in V2", async () => {
+		state.mode = "v2";
+		renderSidebar([project, hosted, noChat], { open: false, Component });
+		const faces = within(rail()!).getAllByRole("button");
+		expect(faces.map((face) => face.getAttribute("aria-label") ?? face.textContent)).toEqual(["Shipper", "Builder"]);
+		expect(rail()!.closest("[inert]")).toBeNull();
+		expect(rail()!.querySelector('svg[data-bot-color="amber"]')).not.toBeNull();
+
+		await userEvent.click(faces[0]);
+		expect(navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "web" }, search: {} });
+		await userEvent.click(faces[1]);
+		expect(navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "api" }, search: { host: "box" } });
+	});
+
+	it("marks the orchestrator whose view is showing", () => {
+		state.mode = "v2";
+		location.pathname = "/orchestrators/api";
+		location.search = { host: "box" };
+		renderSidebar([project, hosted], { open: false, Component });
+		const [shipper, builder] = within(rail()!).getAllByRole("button");
+		expect(builder).toHaveAttribute("aria-current", "page");
+		expect(shipper).not.toHaveAttribute("aria-current");
+	});
+
+	it("shows no faces in V1, or while the sidebar is open", () => {
+		state.mode = "v1";
+		renderSidebar([project], { open: false, Component });
+		expect(within(rail()!).queryAllByRole("button")).toEqual([]);
+		cleanup();
+		state.mode = "v2";
+		renderSidebar([project], { Component });
+		expect(rail()).toBeNull();
 	});
 });
