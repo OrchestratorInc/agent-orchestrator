@@ -13,7 +13,7 @@
  */
 
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
 import { Copy, Download } from "@/components/app-icons";
@@ -249,12 +249,12 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 					)}
 				</Pressable>
 			</ChatImageMenu>
-			{openInGallery ? null : <ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label} />}
+			{openInGallery ? null : <ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label} sourceRef={triggerRef} />}
 		</>
 	);
 }
 
-export function ChatImageDialog({ open, onOpenChange, url, label }: { open: boolean; onOpenChange: (open: boolean) => void; url: string; label: string }) {
+export function ChatImageDialog({ open, onOpenChange, url, label, sourceRef }: { open: boolean; onOpenChange: (open: boolean) => void; url: string; label: string; sourceRef?: RefObject<HTMLElement | null> }) {
 	const { t } = useTranslation();
 	return (
 		<AttachmentLightbox
@@ -263,6 +263,7 @@ export function ChatImageDialog({ open, onOpenChange, url, label }: { open: bool
 			kind="image"
 			src={url}
 			name={label || t("chat.image.untitled")}
+			sourceRef={sourceRef}
 			wrapMedia={(media) => <ChatImageMenu url={url} label={label}>{media}</ChatImageMenu>}
 		/>
 	);
