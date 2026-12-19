@@ -2146,6 +2146,38 @@ describe("HarnessSettingsSection", () => {
 		expect(within(row).queryByText("Connected")).toBeNull();
 	});
 
+	it("shows View documentation instead of Open terminal login for documentation-only plans with provider-key methods", async () => {
+		const aiderCatalog = { agents: [agentReadiness("aider", "Aider", { authentication: "unknown" })] };
+		const documentationUrl = "https://aider.chat/docs/config/api-keys.html";
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: aiderCatalog } as never;
+			if (path === "/api/v1/agents/auth-plans") return {
+				data: {
+					plans: [{
+						agentId: "aider",
+						action: "setup",
+						launchMode: "documentation",
+						available: true,
+						documentationUrl,
+						methods: [{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }],
+					}],
+				},
+			} as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			return { data: undefined } as never;
+		});
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+
+		renderSection();
+		const row = await findAgentRow("aider");
+		await userEvent.click(within(row).getByRole("button", { name: "Set up" }));
+		expect(within(row).queryByRole("button", { name: "Open terminal login" })).toBeNull();
+		await userEvent.click(within(row).getByRole("button", { name: "View documentation" }));
+		expect(openExternal).toHaveBeenCalledWith(documentationUrl);
+		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", expect.anything());
+	});
+
 	it("shows cached readiness while silently refreshing when the page opens", async () => {
 		const refreshed = catalogWithInstalled("claude-code", "codex");
 		let current = catalog;

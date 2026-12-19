@@ -777,4 +777,13 @@ describe("HarnessLoginPanel", () => {
 			expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 		});
 	});
+
+	it("shows View documentation instead of Open terminal login when documentationUrl is provided without onTerminal", async () => {
+		const user = userEvent.setup();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		render(<HarnessLoginPanel agentId="aider" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} documentationUrl="https://aider.chat/docs/config/api-keys.html" onVerify={vi.fn()} onClose={vi.fn()} />);
+		expect(screen.queryByRole("button", { name: "Open terminal login" })).toBeNull();
+		await user.click(screen.getByRole("button", { name: "View documentation" }));
+		expect(openExternal).toHaveBeenCalledWith("https://aider.chat/docs/config/api-keys.html");
+	});
 });
