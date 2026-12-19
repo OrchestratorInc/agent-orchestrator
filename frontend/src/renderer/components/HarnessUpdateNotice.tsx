@@ -65,6 +65,8 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const [updated, setUpdated] = useState<ReadonlyMap<AgentId, string>>(new Map());
 	// What the sync did on each saved remote host, per harness, until dismissed.
 	const [syncResults, setSyncResults] = useState<ReadonlyMap<AgentId, HarnessSyncResult[]>>(new Map());
+	// Only the latest sync per harness may fill its card; an earlier one that answers late is ignored.
+	const syncGenerations = useRef(new Map<AgentId, number>());
 	const startedJobs = useRef(new Set<AgentId>());
 	// The advisory each update started here acted on, so its failure can still
 	// be shown after a refresh stops reporting a newer release.
@@ -153,8 +155,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			if (!result.job) return undefined;
 			startedJobs.current.add(agentId);
 			if (useUiStore.getState().syncHarnessUpdates) {
+				const generation = (syncGenerations.current.get(agentId) ?? 0) + 1;
+				syncGenerations.current.set(agentId, generation);
 				void syncHarnessUpdateToHosts(queryClient, agentId).then((results) => {
-					if (results.length > 0) setSyncResults((current) => new Map(current).set(agentId, results));
+					if (results.length > 0 && syncGenerations.current.get(agentId) === generation) setSyncResults((current) => new Map(current).set(agentId, results));
 				});
 			}
 			// A job that already finished never shows up as running, so refresh it now.

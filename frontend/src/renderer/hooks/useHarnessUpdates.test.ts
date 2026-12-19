@@ -81,9 +81,10 @@ describe("syncHarnessUpdateToHosts", () => {
 		fakeHosts.set("unreachable", { unreachable: true });
 		fakeHosts.set("busy", { advisory: behind, install: conflict });
 		fakeHosts.set("refusing", { advisory: behind, install: refused });
+		fakeHosts.set("already", { advisory: behind, install: { error: { error: "conflict", code: "INSTALL_ACTIVE", message: "an install or verification job is already active for this harness", requestId: "r3" } } });
 		const log = vi.spyOn(aoBridge.remotes, "logHarnessSync");
 		const queryClient = new QueryClient();
-		const hosts = ["behind", "current", "unconfirmed", "missing", "unreachable", "busy", "refusing"].map((hostId) => ({ hostId, label: hostId, status: "connected" as const }));
+		const hosts = ["behind", "current", "unconfirmed", "missing", "unreachable", "busy", "refusing", "already"].map((hostId) => ({ hostId, label: hostId, status: "connected" as const }));
 		const results = await syncHarnessUpdateToHosts(queryClient, "codex", [...hosts, { hostId: "asleep", label: "asleep", status: "offline" }]);
 		expect(results.map((result) => [result.hostId, result.outcome === "started" ? `started ${result.version}` : result.reason])).toEqual([
 			["behind", "started 0.167.0"],
@@ -93,10 +94,11 @@ describe("syncHarnessUpdateToHosts", () => {
 			["unreachable", "offline"],
 			["busy", "busy"],
 			["refusing", "failed"],
+			["already", "started 0.167.0"],
 			["asleep", "offline"],
 		]);
 		expect(results.find((result) => result.hostId === "refusing")).toMatchObject({ detail: "disk full" });
-		expect(hostInstalls.map((install) => install.hostId)).toEqual(["behind", "busy", "refusing"]);
+		expect(hostInstalls.map((install) => install.hostId)).toEqual(["behind", "busy", "refusing", "already"]);
 		expect(hostInstalls[0]?.body).toEqual({ method: "npm", operation: "update", expectedVersion: "0.167.0" });
 		expect(queryClient.getQueryData(installJobsQueryKeyForHost("behind"))).toEqual([{ target: "codex", status: "running" }]);
 		expect(log).toHaveBeenCalledWith("harness sync: codex on behind (behind): started update to 0.167.0");
