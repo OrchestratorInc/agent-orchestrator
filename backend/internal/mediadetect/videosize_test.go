@@ -14,6 +14,17 @@ func box(kind string, children ...[]byte) []byte {
 	return append(out, body...)
 }
 
+// largeBox writes a box with the 64-bit size form; high adds to the size's high word.
+func largeBox(kind string, high uint32, children ...[]byte) []byte {
+	body := bytes.Join(children, nil)
+	out := make([]byte, 16, 16+len(body))
+	binary.BigEndian.PutUint32(out[:4], 1)
+	copy(out[4:8], kind)
+	binary.BigEndian.PutUint32(out[8:12], high)
+	binary.BigEndian.PutUint32(out[12:16], uint32(16+len(body)))
+	return append(out, body...)
+}
+
 func hdlr(handler string) []byte {
 	body := make([]byte, 24)
 	copy(body[8:12], handler)
@@ -60,6 +71,8 @@ func TestVideoSize(t *testing.T) {
 		{"moov at end, audio first", bytes.Join([][]byte{ftyp, box("mdat", make([]byte, 4096)), box("moov", audio, trak(tkhd(0, 1920, 1080, false), "vide"))}, nil), 1920, 1080, true},
 		{"rotated phone recording", bytes.Join([][]byte{ftyp, box("moov", trak(tkhd(0, 1920, 1080, true), "vide"))}, nil), 1080, 1920, true},
 		{"version 1 header", bytes.Join([][]byte{ftyp, box("moov", trak(tkhd(1, 640, 480, false), "vide"))}, nil), 640, 480, true},
+		{"64-bit box size", bytes.Join([][]byte{ftyp, largeBox("moov", 0, trak(tkhd(0, 1280, 720, false), "vide"))}, nil), 1280, 720, true},
+		{"box past 4 GiB", bytes.Join([][]byte{ftyp, largeBox("moov", 1, trak(tkhd(0, 1280, 720, false), "vide"))}, nil), 0, 0, false},
 		{"audio only", bytes.Join([][]byte{ftyp, box("moov", audio)}, nil), 0, 0, false},
 		{"no moov", bytes.Join([][]byte{ftyp, box("mdat", make([]byte, 32))}, nil), 0, 0, false},
 		{"truncated", bytes.Join([][]byte{ftyp, box("moov", trak(tkhd(0, 1280, 800, false), "vide"))}, nil)[:60], 0, 0, false},

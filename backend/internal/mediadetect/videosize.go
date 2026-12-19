@@ -66,11 +66,12 @@ func readBoxHeader(r io.ReaderAt, start, limit int64, visits *int) (boxHeader, b
 		if _, err := r.ReadAt(head[8:16], start+8); err != nil {
 			return boxHeader{}, false
 		}
-		large := binary.BigEndian.Uint64(head[8:16])
-		if large > uint64(limit-start) {
+		// Posted videos are capped far below 4 GiB, so a box whose size needs
+		// the high word cannot fit; the low word widens to int64 losslessly.
+		if binary.BigEndian.Uint32(head[8:12]) != 0 {
 			return boxHeader{}, false
 		}
-		boxSize = int64(large)
+		boxSize = int64(binary.BigEndian.Uint32(head[12:16]))
 		body = start + 16
 	}
 	if boxSize < body-start || boxSize > limit-start {
@@ -131,10 +132,11 @@ func trackVideoSize(r io.ReaderAt, start, limit int64, visits *int) (int, int, b
 	if width <= 0 || height <= 0 || width > maxVideoSide || height > maxVideoSide {
 		return 0, 0, false
 	}
-	// A quarter turn has a = d = 0 in the matrix's [a b; c d] part.
-	a := int32(binary.BigEndian.Uint32(body[matrix:]))
-	b := int32(binary.BigEndian.Uint32(body[matrix+4:]))
-	d := int32(binary.BigEndian.Uint32(body[matrix+16:]))
+	// A quarter turn has a = d = 0 in the matrix's [a b; c d] part; only zero
+	// tests are needed, so the fixed-point words are compared as read.
+	a := binary.BigEndian.Uint32(body[matrix:])
+	b := binary.BigEndian.Uint32(body[matrix+4:])
+	d := binary.BigEndian.Uint32(body[matrix+16:])
 	if a == 0 && d == 0 && b != 0 {
 		width, height = height, width
 	}
