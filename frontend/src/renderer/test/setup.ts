@@ -287,6 +287,9 @@ if (typeof window !== "undefined") {
 			onFullScreen: () => () => undefined,
 			isFocused: async () => true,
 			onFocused: () => () => undefined,
+			dragStart: () => undefined,
+			dragMove: () => undefined,
+			dragEnd: () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
