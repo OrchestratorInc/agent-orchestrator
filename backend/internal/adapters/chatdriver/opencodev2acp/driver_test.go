@@ -205,7 +205,7 @@ func TestOpenCodeDiscoveryUsesSessionLaunchConfigWithoutPrompt(t *testing.T) {
 			t.Setenv("XDG_DATA_HOME", t.TempDir())
 			t.Setenv("HOME", t.TempDir())
 			env := map[string]string{
-				"OPENCODE_CONFIG_CONTENT": `{"provider":{"custom":{"name":"Project provider"}}}`,
+				"OPENCODE_CONFIG_CONTENT": "{\n  // project provider\n  \"provider\": {\"custom\": {\"name\": \"Project provider\", \"options\": {\"baseURL\": \"http://localhost:1234//v1\"},},},\n  /* trailing */\n}",
 				"OPENCODE_API_KEY":        "project-test-key", "XDG_DATA_HOME": t.TempDir(),
 			}
 			got, err := test.list(context.Background(), ports.AgentModelDiscoveryRequest{
@@ -221,7 +221,7 @@ func TestOpenCodeDiscoveryUsesSessionLaunchConfigWithoutPrompt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"argv:acp\n", "initialize:", "session/new:", "Project provider", "project-key-forwarded\n"} {
+			for _, want := range []string{"argv:acp\n", "initialize:", "session/new:", "Project provider", "http://localhost:1234//v1", "project-key-forwarded\n"} {
 				if !strings.Contains(string(data), want) {
 					t.Fatalf("discovery missing %q:\n%s", want, data)
 				}
@@ -388,6 +388,17 @@ func TestWrongOpenCodeMajorIsRejectedBeforeACPProcessLaunch(t *testing.T) {
 				t.Fatal(readErr)
 			}
 		})
+	}
+}
+
+func TestConfigureRejectsMalformedInlineConfig(t *testing.T) {
+	for _, content := range []string{`{"provider": {}`, `{"provider": {}} /* unterminated`, `["provider"]`, `null`, `{"agents": [,]}`} {
+		_, _, err := configure(context.Background(), acpdriver.LaunchConfig{
+			SessionID: "worker-4", Env: map[string]string{"OPENCODE_CONFIG_CONTENT": content},
+		})
+		if err == nil || !strings.Contains(err.Error(), "OPENCODE_CONFIG_CONTENT") {
+			t.Fatalf("configure(%q) error = %v", content, err)
+		}
 	}
 }
 

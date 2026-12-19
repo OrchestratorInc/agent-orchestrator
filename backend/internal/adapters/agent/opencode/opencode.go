@@ -38,6 +38,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/jsonc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 
 	_ "modernc.org/sqlite" // register sqlite driver for opencode session metadata probes
@@ -564,7 +565,7 @@ func PrepareACPConfigContent(
 ) (string, error) {
 	config := map[string]any{}
 	if strings.TrimSpace(existing) != "" {
-		if err := json.Unmarshal([]byte(existing), &config); err != nil {
+		if err := jsonc.UnmarshalObject([]byte(existing), &config); err != nil {
 			return "", errors.Errorf("opencode: decode OPENCODE_CONFIG_CONTENT: %w", err)
 		}
 	}

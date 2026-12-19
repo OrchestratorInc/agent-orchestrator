@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/jsonc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -208,7 +209,7 @@ func CLIConfigContent(env map[string]string) (string, error) {
 func prepareCLIConfigContent(existing string) (string, error) {
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
-		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
+		if err := jsonc.UnmarshalObject([]byte(existing), &config); err != nil {
 			return "", errors.Errorf("opencode-v2: %s must be a JSON object", cliConfigEnv)
 		}
 	}
@@ -291,8 +292,8 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 	}
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
-		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+		if err := jsonc.UnmarshalObject([]byte(existing), &config); err != nil {
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object: %w", err)
 		}
 	}
 	agents := map[string]json.RawMessage{}
@@ -359,8 +360,8 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMode, noFileEdits bool) (string, error) {
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
-		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+		if err := jsonc.UnmarshalObject([]byte(existing), &config); err != nil {
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object: %w", err)
 		}
 	}
 	agents := map[string]json.RawMessage{}
