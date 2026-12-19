@@ -341,6 +341,9 @@ func unlinkSharedMarker(home, deviceHome string) error {
 		return nil
 	}
 	dest, err := os.Readlink(link)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -350,5 +353,8 @@ func unlinkSharedMarker(home, deviceHome string) error {
 	if filepath.Clean(dest) != filepath.Join(filepath.Clean(deviceHome), agyUnifiedSessionMarker) {
 		return nil
 	}
-	return os.Remove(link)
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
