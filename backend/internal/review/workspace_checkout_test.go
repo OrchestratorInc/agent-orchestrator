@@ -304,6 +304,23 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		}
 	})
 
+	t.Run("old and new repository names in separate checkouts are reviewed separately", func(t *testing.T) {
+		cli := filepath.Join(root, "cli")
+		git(cli, "remote", "set-url", "origin", "https://github.com/new-owner/api.git")
+		t.Cleanup(func() { git(cli, "remote", "set-url", "origin", "https://github.com/fixture/cli.git") })
+		fixture := *catalog
+		fixture.repos = slices.Clone(catalog.repos)
+		fixture.repos[1].RepoOriginURL = "https://github.com/new-owner/api.git"
+		other := domain.PullRequest{URL: "https://github.com/new-owner/api/pull/3", Provider: "github", Host: "github.com", Repo: "new-owner/api", Number: 3, HeadSHA: git(cli, "rev-parse", "HEAD")}
+		launcher := &fakeLauncher{handle: "alias-pane"}
+		eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{pr, other}}, &fixture, launcher)
+		eng.githubRepos = fakeGitHubRepos{"fixture/api": 1, "new-owner/api": 1}
+		result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+		if err != nil || len(result.CreatedRuns) != 1 || result.CreatedRuns[0].PRURL != pr.URL || launcher.gotSpec.WorkspacePath != api {
+			t.Fatalf("batch spans checkouts: runs=%+v checkout=%q err=%v", result.CreatedRuns, launcher.gotSpec.WorkspacePath, err)
+		}
+	})
+
 	t.Run("legacy root without a session worktree row", func(t *testing.T) {
 		project := catalog.project
 		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root", HeadSHA: git(root, "rev-parse", "HEAD")}
