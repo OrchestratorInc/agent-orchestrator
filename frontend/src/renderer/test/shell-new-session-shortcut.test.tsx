@@ -291,6 +291,7 @@ vi.mock("../lib/cloud-session", () => ({
 	},
 }));
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "", cloudEnabled: shellMocks.state.cloudEnabled } }), useSettingsPolling: () => undefined }));
+vi.mock("../hooks/useSyncNotificationsRevamp", () => ({ useSyncNotificationsRevamp: () => undefined }));
 vi.mock("../hooks/useSyncPersonalSkillsToCloud", () => ({ useSyncPersonalSkillsToCloud: () => undefined }));
 
 vi.mock("../hooks/useDaemonStatus", () => ({

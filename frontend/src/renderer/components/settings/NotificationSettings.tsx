@@ -25,10 +25,12 @@ import { useNotificationPreferences as useMentionPreferences } from "../../hooks
 import type { MessageKey } from "../../i18n/messages";
 import {
 	NOTIFICATION_KINDS,
+	REVAMP_NOTIFICATION_KINDS,
 	remoteNotificationSource,
 	type NotificationKindId,
 	type NotificationSource,
 } from "../../lib/notification-preferences";
+import { useNotificationsRevampEnabled } from "../../lib/notifications-revamp";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
@@ -48,6 +50,11 @@ const KIND_COPY: Record<NotificationKindId, { icon: AppIcon; label: MessageKey; 
 		icon: CheckCheck,
 		label: "settings.notifications.kind.agentCompleted",
 		description: "settings.notifications.kind.agentCompleted.description",
+	},
+	turn_finished: {
+		icon: CheckCheck,
+		label: "settings.notifications.kind.turnFinished",
+		description: "settings.notifications.kind.turnFinished.description",
 	},
 	agent_failed: {
 		icon: CircleAlert,
@@ -213,6 +220,9 @@ export function ManageNotificationsPage({ onBack, onMentions }: { onBack: () => 
 	const saveError = useNotificationPreferencesStore((state) => state.saveError);
 	const setKindMuted = useNotificationPreferencesStore((state) => state.setKindMuted);
 	const setSourceMuted = useNotificationPreferencesStore((state) => state.setSourceMuted);
+	// Kinds only the Notifications revamp sends get no switch without it.
+	const revamp = useNotificationsRevampEnabled();
+	const kinds = NOTIFICATION_KINDS.filter(({ id }) => revamp || !REVAMP_NOTIFICATION_KINDS.includes(id));
 	const { cloudEnabled } = useCloudGate();
 	// Mentions and comment replies keep their own switches in AO Cloud, on the
 	// Notifications page under this one; this page points back there instead
@@ -250,7 +260,7 @@ export function ManageNotificationsPage({ onBack, onMentions }: { onBack: () => 
 				{saveError ? <p role="alert" className="text-control text-error">{t("settings.notifications.saveFailed")}</p> : null}
 			</div>
 			<SettingsSection title={t("settings.notifications.types")} description={t("settings.notifications.typesDescription")} grouped>
-				{NOTIFICATION_KINDS.map(({ id }) => {
+				{kinds.map(({ id }) => {
 					const copy = KIND_COPY[id];
 					return (
 						<SettingsRow key={id} icon={copy.icon} label={t(copy.label)} description={t(copy.description)} data-notification-kind={id}>

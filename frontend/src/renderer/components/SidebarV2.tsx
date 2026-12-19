@@ -2800,7 +2800,7 @@ function OrchestratorsSection({
 				addable[0]);
 
 	return (
-		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
+		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
 				{/* V2: the + makes a new orchestrator (the sidebar's New orchestrator
 				    flow answers the request); there is no project to pick or make. */}
@@ -2892,31 +2892,37 @@ function OrchestratorsSection({
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarSectionHeader>
-			{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
-			<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
-				{starter ? (
-					<OrchestratorStarterRow
-						detailed={density === "detailed"}
-						onCreate={() => {
-							addOrchestrator(starter.id, projectIds);
-							setOpenOnMount(starter.id);
-						}}
-						project={starter}
-					/>
-				) : null}
-				{listed.map((project) => (
-					<OrchestratorListRow
-						activeSessionId={activeSessionId}
-						avatarUrl={avatars.get(projectAvatarKey(project))}
-						detailed={density === "detailed"}
-						key={project.id}
-						onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
-						onRemove={() => removeOrchestrator(project.id, projectIds)}
-						openOnMount={openOnMount === project.id}
-						project={project}
-					/>
-				))}
-			</div>
+			<SidebarSectionScroller
+				className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
+				testId="sidebar-orchestrators-scroller"
+				wrapperClassName="flex flex-col flex-1"
+			>
+				{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
+				<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
+					{starter ? (
+						<OrchestratorStarterRow
+							detailed={density === "detailed"}
+							onCreate={() => {
+								addOrchestrator(starter.id, projectIds);
+								setOpenOnMount(starter.id);
+							}}
+							project={starter}
+						/>
+					) : null}
+					{listed.map((project) => (
+						<OrchestratorListRow
+							activeSessionId={activeSessionId}
+							avatarUrl={avatars.get(projectAvatarKey(project))}
+							detailed={density === "detailed"}
+							key={project.id}
+							onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
+							onRemove={() => removeOrchestrator(project.id, projectIds)}
+							openOnMount={openOnMount === project.id}
+							project={project}
+						/>
+					))}
+				</div>
+			</SidebarSectionScroller>
 		</div>
 	);
 }
@@ -4346,17 +4352,17 @@ const SessionRow = memo(function SessionRow({
 	};
 	// A session shared from another organization is the sharer's to name.
 	const renamable = !session.cloud?.shared;
+	const [archiveOpen, setArchiveOpen] = useState(false);
+	const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 	const beginRename = useCallback(() => {
 		if (!renamable) return;
 		// The editor replaces the row, unmounting a context menu that is still
 		// open. Radix reports that close from an effect the unmount skips, so
 		// contextMenuOpen would stay true and keep the preview off for good.
 		setContextMenuOpen(false);
+		setActionsMenuOpen(false);
 		rename.begin();
 	}, [rename.begin, renamable]);
-	// Owned here so both the hover Archive button and the context menu open the same confirm.
-	const [archiveOpen, setArchiveOpen] = useState(false);
-	const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 	const titleLine = (
 		<>
 			<span
@@ -4392,43 +4398,58 @@ const SessionRow = memo(function SessionRow({
 	);
 
 	if (rename.isEditing) {
+		const input = (
+			<input
+				aria-label={t("shell.renameSession", { title: session.title })}
+				autoFocus
+				className={cn(
+					"relative z-1 h-full min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-sm text-foreground outline-none ring-0 focus:outline-none focus:ring-0",
+					!detailed && (session.lastInteractionAt ?? session.lastUserMessageAt) && "pr-[36px]",
+				)}
+				data-session-inline-editor=""
+				maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
+				onBlur={() => void rename.commit()}
+				onChange={(e) => rename.setDraft(e.target.value)}
+				onFocus={(e) => e.currentTarget.select()}
+				onKeyDown={(e) => {
+					if (e.key === "Enter") {
+						e.preventDefault();
+						e.currentTarget.blur();
+					} else if (e.key === "Escape") {
+						e.preventDefault();
+						rename.cancel();
+					}
+				}}
+				value={rename.draft}
+			/>
+		);
+
 		return (
 			<SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5")}>
 				<div
 					className={cn(
-						"group/nav-row relative flex w-full items-center gap-1.5 rounded-lg py-0 pr-1",
-						detailed ? "h-12" : "h-8",
+						"group/nav-row relative flex w-full items-center gap-1.5 rounded-lg py-0",
+						detailed ? "h-12 pr-2" : "h-8 pr-1",
 						tree ? "pl-0.5" : detailed ? "pl-1.5" : "pl-1",
 						active && "text-foreground",
 					)}
 					data-session-row=""
 				>
 					<NavRowHighlight active={active} />
-					<SessionStatusDot indicator={indicator} session={session} />
-					<input
-						aria-label={t("shell.renameSession", { title: session.title })}
-						autoFocus
-						className={cn(
-							"relative z-[1] h-full min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-sm text-foreground outline-none ring-0 focus:outline-none focus:ring-0",
-							(session.lastInteractionAt ?? session.lastUserMessageAt) && "pr-[36px]",
-						)}
-						data-session-inline-editor=""
-						maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
-						onBlur={() => void rename.commit()}
-						onChange={(e) => rename.setDraft(e.target.value)}
-						onFocus={(e) => e.currentTarget.select()}
-						onKeyDown={(e) => {
-							if (e.key === "Enter") {
-								e.preventDefault();
-								e.currentTarget.blur();
-							} else if (e.key === "Escape") {
-								e.preventDefault();
-								rename.cancel();
-							}
-						}}
-						value={rename.draft}
-					/>
-					<SessionMessageAge session={session} />
+					{detailed ? (
+						<span className="relative z-1 flex min-w-0 flex-1 flex-col gap-0.5">
+							<span className="flex h-5 min-w-0 items-center gap-1.5">
+								{input}
+							</span>
+							<SessionRowDetail cloud={cloud} grouped={!display.projectOf} hostLabel={hostLabel} project={project} session={session} />
+						</span>
+					) : (
+						<>
+							<SessionStatusDot indicator={indicator} session={session} />
+							{input}
+							<SessionMessageAge session={session} />
+						</>
+					)}
 				</div>
 			</SidebarMenuSubItem>
 		);
@@ -4611,9 +4632,8 @@ const SessionRow = memo(function SessionRow({
 					{...preview.contentProps}
 				>
 					<SessionPreviewCardAdapter
-						// A local session's PRs open in the app, as in its quick details; a cloud
-						// session's on the web.
-						onOpenPR={session.cloud ? undefined : (url, section) => {
+						// A session's PRs open in the app, as in its quick details.
+						onOpenPR={(url, section) => {
 							openPR(sessionUiKey(session.id, session.hostId), url, section);
 							preview.hide();
 							onOpen();

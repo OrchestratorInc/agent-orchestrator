@@ -516,9 +516,19 @@ func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, cl
 	return turnID, true, nil
 }
 
-// SessionModeDefaults supplies the daemon-owned default session interface.
+// SessionModeDefaults supplies the daemon-owned defaults for new sessions.
 type SessionModeDefaults interface {
 	DefaultSessionMode(ctx context.Context) domain.SessionMode
+	DefaultPermissions(ctx context.Context, harness domain.AgentHarness) domain.PermissionMode
+}
+
+// defaultPermissions is the user's app-wide mode for harness, or "" when the
+// project sets its own or the user chose none.
+func (m *Manager) defaultPermissions(ctx context.Context, harness domain.AgentHarness, kind domain.SessionKind, project domain.ProjectConfig) domain.PermissionMode {
+	if m.defaults == nil || effectiveAgentConfig(harness, kind, project).Permissions != "" {
+		return ""
+	}
+	return m.defaults.DefaultPermissions(ctx, harness)
 }
 
 // resolveSessionMode applies startSessionMode with the daemon-owned default,
