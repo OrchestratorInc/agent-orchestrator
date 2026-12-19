@@ -388,7 +388,13 @@ func (c *ComputerUseController) screenshot(w http.ResponseWriter, r *http.Reques
 		envelope.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	if requestscope.IsLAN(r.Context()) {
+		// A paired device asks again each time, so a refusal or a deleted
+		// session also stops a screenshot it already has from being shown.
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }

@@ -41,6 +41,9 @@ blocked with a 404, as before.
   A LAN read first loads the session it names and is refused with
   `SESSION_NOT_FOUND` once the session is deleted, so a paired device cannot
   read a deleted session's screenshots by its old ID.
+- **Not cached.** A LAN screenshot answer carries `Cache-Control: no-store`,
+  so the phone asks again each time and a refusal also stops a screenshot it
+  already fetched. The desktop keeps its long-lived private cache.
 - **Reads only.** Nothing here starts, stops or allows computer use, or
   changes a setting.
 - **No new credential.** The routes accept what the rest of the app API

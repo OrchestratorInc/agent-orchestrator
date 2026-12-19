@@ -143,5 +143,8 @@ func TestComputerUseLANReadsNeedAnExistingSession(t *testing.T) {
 		if recorder.Code != tc.want {
 			t.Errorf("%s (lan=%t) = %d, want %d: %s", tc.path, tc.lan, recorder.Code, tc.want, recorder.Body)
 		}
+		if strings.Contains(tc.path, "/screenshots/") && recorder.Code == http.StatusOK && recorder.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s LAN Cache-Control = %q, want no-store", tc.path, recorder.Header().Get("Cache-Control"))
+		}
 	}
 }
