@@ -17,6 +17,7 @@ import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
+	patchClaudeContextWindow,
 	patchClaudeHibernationCheck,
 	patchClaudeHistoryReplay,
 	patchClaudePermissionFallback,
@@ -723,6 +724,107 @@ describe("patchClaudeHibernationCheck", () => {
 		for (const missing of anchors.keys()) {
 			writeFileSync(adapterPath, anchors.filter((_, i) => i !== missing).join("\n"));
 			expect(() => patchClaudeHibernationCheck(adapterPath)).toThrow("native-task hibernation check");
+		}
+	});
+});
+
+describe("patchClaudeContextWindow", () => {
+	const source = `class Agent {
+    async refreshSkillFiles(sessionId) {
+        const session = this.sessions[sessionId];
+                const usage = await session.query.getContextUsage();
+        session.skillFiles = usage.skills;
+    }
+    refreshContextWindowInBackground(sessionId, session) {
+        if (session.contextWindowAuthoritative)
+            return;
+        const { query } = session;
+        const modelId = session.models.currentModelId;
+        const stillCurrent = () => this.sessions[sessionId] === session &&
+            session.query === query &&
+            session.models.currentModelId === modelId;
+        Promise.resolve()
+            .then(() => readContextWindow(query))
+            .then((window) => {
+            if (!stillCurrent() || session.contextWindowAuthoritative)
+                return;
+            if (window === undefined)
+                return;
+            session.contextWindowSize = window;
+            session.contextWindowAuthoritative = true;
+        }, () => {});
+    }
+    sizes(session) {
+        return [
+            { size: session.contextWindowSize, },
+            { size: session.contextWindowSize, },
+            { size: session.contextWindowSize, },
+            { size: session.contextWindowSize, },
+        ].map(update => update.size);
+    }
+}`;
+	const settle = () => new Promise(resolve => setImmediate(resolve));
+
+	it("reads skills with the summary detail and reports Claude's compaction window", async () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, source);
+		expect(patchClaudeContextWindow(path)).toBe(true);
+		expect(patchClaudeContextWindow(path)).toBe(false);
+		const readContextWindow = vi.fn();
+		const Agent = new Function("readContextWindow", `${readFileSync(path, "utf8")}\nreturn Agent;`)(readContextWindow);
+		const agent = new Agent();
+		const getContextUsage = vi.fn(async () => ({ skills: ["demo"] }));
+		const session = { query: { getContextUsage }, models: { currentModelId: "opus" }, contextWindowSize: 1000000, contextWindowAuthoritative: true };
+		agent.sessions = { s: session };
+
+		await agent.refreshSkillFiles("s");
+		expect(getContextUsage).toHaveBeenCalledWith({ detail: "summary" });
+		expect(session.skillFiles).toEqual(["demo"]);
+
+		readContextWindow.mockResolvedValue(300000);
+		agent.refreshContextWindowInBackground("s", session);
+		await settle();
+		expect(agent.sizes(session)).toEqual([300000, 300000, 300000, 300000]);
+		expect(session.contextWindowSize).toBe(1000000);
+		session.contextWindowSize = 200000;
+		expect(agent.sizes(session)[0]).toBe(200000);
+
+		// A model switch drops the old answer, and an answer for a model left before it lands is ignored.
+		session.contextWindowSize = 1000000;
+		let answer;
+		readContextWindow.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+		session.models = { currentModelId: "sonnet" };
+		agent.refreshContextWindowInBackground("s", session);
+		expect(agent.sizes(session)[0]).toBe(1000000);
+		session.models = { currentModelId: "haiku" };
+		answer(400000);
+		await settle();
+		expect(agent.sizes(session)[0]).toBe(1000000);
+
+		readContextWindow.mockRejectedValue(new Error("closed"));
+		agent.refreshContextWindowInBackground("s", session);
+		await settle();
+		expect(agent.sizes(session)[0]).toBe(1000000);
+
+		const fresh = { query: {}, models: { currentModelId: "opus" }, contextWindowSize: 1000000, contextWindowAuthoritative: false };
+		agent.sessions.fresh = fresh;
+		readContextWindow.mockResolvedValue(200000);
+		agent.refreshContextWindowInBackground("fresh", fresh);
+		await settle();
+		expect([fresh.contextWindowSize, fresh.contextWindowAuthoritative, agent.sizes(fresh)[0]]).toEqual([200000, true, 200000]);
+	});
+
+	it("fails packaging when the upstream code changes", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		for (const changed of [
+			source.replace("getContextUsage();", "getContextUsage({});"),
+			source.replace("size: session.contextWindowSize,", "size: session.size,"),
+			source.replace("        if (session.contextWindowAuthoritative)\n            return;\n", ""),
+			source.replace("if (window === undefined)", "if (!window)"),
+		]) {
+			writeFileSync(path, changed);
+			expect(() => patchClaudeContextWindow(path)).toThrow("context window patch");
+			expect(readFileSync(path, "utf8")).toBe(changed);
 		}
 	});
 });

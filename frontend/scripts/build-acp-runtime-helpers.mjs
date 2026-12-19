@@ -494,6 +494,25 @@ export function patchClaudeHibernationCheck(adapterPath) {
 	return true;
 }
 
+// The full getContextUsage() sends one count_tokens per category; summary gives the same skills and Claude's compaction window.
+export function patchClaudeContextWindow(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	if (source.includes("aoCompactWindow")) return false;
+	const skills = "const usage = await session.query.getContextUsage();";
+	const size = "size: session.contextWindowSize,";
+	const start = /(refreshContextWindowInBackground\(sessionId, session\) \{)\s+if \(session\.contextWindowAuthoritative\)\s+return;/g;
+	const read = /if \(!stillCurrent\(\) \|\| session\.contextWindowAuthoritative\)(\s+)return;\s+if \(window === undefined\)\s+return;/g;
+	if (source.split(skills).length !== 2 || source.split(size).length !== 5 || source.match(start)?.length !== 1 || source.match(read)?.length !== 1) {
+		throw new Error("claude-agent-acp no longer matches AO's context window patch");
+	}
+	writeFileSync(adapterPath, source
+		.replace(skills, 'const usage = await session.query.getContextUsage({ detail: "summary" });')
+		.replace(start, "$1\n        session.aoCompactWindow = undefined;")
+		.replace(read, "if (!stillCurrent() || window === undefined)$1return;\n            session.aoCompactWindow = window;\n            if (session.contextWindowAuthoritative)$1return;")
+		.replaceAll(size, "size: Math.min(session.contextWindowSize, session.aoCompactWindow ?? Infinity),"));
+	return true;
+}
+
 export function patchClaudePermissionFallback(modePath, adapterPath) {
 	const source = readFileSync(modePath, "utf8");
 	const adapter = readFileSync(adapterPath, "utf8");
