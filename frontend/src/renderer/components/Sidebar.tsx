@@ -166,6 +166,7 @@ import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { NotificationCenter } from "./NotificationCenter";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
+import { SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHarnessUpdate";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
@@ -1546,6 +1547,7 @@ export const Sidebar = memo(function Sidebar({
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}
 							tabIndex={isCollapsed ? -1 : 0}
+							trailing={<SidebarHarnessUpdateBadge enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? -1 : 0} />}
 						/>
 					</div>
 					{settingsPage ? (
@@ -1585,6 +1587,7 @@ export const Sidebar = memo(function Sidebar({
 						data-sidebar-rail-footer=""
 						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex min-h-row-md flex-col items-center justify-end gap-1 opacity-0 group-data-[collapsible=icon]:pointer-events-auto group-data-[collapsible=icon]:!bottom-2 group-data-[collapsible=icon]:opacity-100"
 					>
+						<SidebarHarnessUpdateRail enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? 0 : -1} />
 						<SidebarUpdateRail
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}

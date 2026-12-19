@@ -94,6 +94,15 @@ describe("SidebarUpdateRow", () => {
 		view.rerender({ state: "error", message: "Download stopped responding. Try again." });
 		expect(screen.queryByTestId("sidebar-update-failed")).not.toBeInTheDocument();
 	});
+
+	it("puts a trailing control on the strip's line, and shows it alone while AO is up to date", () => {
+		const trailing = <span data-testid="trailing" />;
+		const view = render(<TooltipProvider><SidebarUpdateRow onRequestInstall={vi.fn()} status={{ state: "available", version: "0.15.0" }} tabIndex={0} trailing={trailing} /></TooltipProvider>);
+		expect(screen.getByTestId("sidebar-update-available").parentElement).toContainElement(screen.getByTestId("trailing"));
+		view.rerender(<TooltipProvider><SidebarUpdateRow onRequestInstall={vi.fn()} status={{ state: "idle" }} tabIndex={0} trailing={trailing} /></TooltipProvider>);
+		expect(screen.queryByTestId("sidebar-update-available")).toBeNull();
+		expect(screen.getByTestId("trailing")).toBeInTheDocument();
+	});
 });
 
 describe("SidebarUpdateRow retry", () => {
