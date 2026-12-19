@@ -491,6 +491,22 @@ func (s *Store) Open(ctx context.Context, id domain.SessionID, name string) (*os
 	return openRegularFile(ctx, sessionRoot, name, noLimit)
 }
 
+// OpenUpload opens a pending uploaded attachment for reading.
+func (s *Store) OpenUpload(ctx context.Context, upload string) (*os.File, fs.FileInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if s.dataDir == "" || ValidateUploadID(upload) != nil {
+		return nil, nil, fs.ErrNotExist
+	}
+	dataRoot, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return nil, nil, fs.ErrNotExist
+	}
+	defer func() { _ = dataRoot.Close() }()
+	return openRegularFile(ctx, dataRoot, filepath.Join(uploadsDir, upload), noLimit)
+}
+
 // Remove deletes one attachment's canonical copy and its projection in
 // workspacePath (empty when the session has no worktree). It holds the
 // projection lock, so a concurrent MaterializeWorkspace cannot re-project the
