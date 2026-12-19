@@ -513,8 +513,8 @@ func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredU
 		c.emit(event)
 	case update.AgentMessageChunk != nil:
 		chunk := update.AgentMessageChunk
-		text := strings.TrimSpace(contentText(chunk.Content))
-		if chunk.MessageId == nil || text == "" {
+		text := contentText(chunk.Content)
+		if chunk.MessageId == nil || strings.TrimSpace(text) == "" {
 			return
 		}
 		detail, _ := json.Marshal(map[string]any{"parentProviderItemId": launch, "childId": stored.Child, "nestedAgent": true})
