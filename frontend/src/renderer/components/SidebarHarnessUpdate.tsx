@@ -11,7 +11,6 @@ import { AgentAvatar } from "./AgentAvatar";
 import { NavRowHighlight } from "./NavRowHighlight";
 import { installPercent } from "./settings/harness/describe-harness";
 import { FOOTER_RAIL_BUTTON_CLASS } from "./SidebarUpdate";
-import { Button } from "./ui/button";
 import { ProgressRing } from "./ui/progress-ring";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -173,63 +172,75 @@ function StripTooltip({ strip, title, note }: { strip: NonNullable<HarnessUpdate
 	);
 }
 
-function SidebarHarnessUpdateButton({ enabled, tabIndex, placement }: { enabled: boolean; tabIndex: number; placement: "footer" | "rail" }) {
+function useStrip(enabled: boolean) {
 	const strip = useHarnessUpdateStrip(enabled);
 	const open = useOpenStripAgent();
-	if (!strip) return null;
-	return <SidebarHarnessUpdateButtonView onOpen={() => open(strip)} placement={placement} strip={strip} tabIndex={tabIndex} />;
+	return strip ? { strip, onOpen: () => open(strip) } : null;
 }
 
-function SidebarHarnessUpdateButtonView({ strip, tabIndex, placement, onOpen }: {
-	strip: NonNullable<HarnessUpdateStrip>;
-	tabIndex: number;
-	placement: "footer" | "rail";
-	onOpen: () => void;
-}) {
+const ROW_CLASS = "flex min-h-9 w-full items-center gap-2 rounded-lg bg-[var(--color-bg-secondary)] py-1 pr-1 pl-3 text-left hover:bg-[var(--color-bg-tertiary)] focus-visible:bg-[var(--color-bg-tertiary)]";
+
+/** The expanded footer's agent-update strip, beside AO's own update strip. */
+export function SidebarHarnessUpdateRow({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
+	const current = useStrip(enabled);
+	if (!current) return null;
+	return <SidebarHarnessUpdateRowView onOpen={current.onOpen} strip={current.strip} tabIndex={tabIndex} />;
+}
+
+function SidebarHarnessUpdateRowView({ strip, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; tabIndex: number; onOpen: () => void }) {
 	const { title, note, label } = useStripText(strip);
-	const testId = placement === "rail" ? `sidebar-harness-update-rail-${strip.kind}` : `sidebar-harness-update-${strip.kind}`;
+	const row = (
+		<Pressable aria-label={label} className={ROW_CLASS} data-testid={`sidebar-harness-update-${strip.kind}`} onClick={onOpen} tabIndex={tabIndex} type="button">
+			<span className="min-w-0 flex-1 truncate text-control font-medium tracking-tight text-foreground">
+				{title}
+				{note ? <span className="ml-1.5 text-xs font-normal tabular-nums text-passive">{note}</span> : null}
+			</span>
+			<span className="ml-auto flex min-w-control-md shrink-0 items-center justify-center">
+				<StripMark stacked strip={strip} />
+			</span>
+		</Pressable>
+	);
+	return (
+		<>
+			<span aria-live="polite" className="sr-only">{title}</span>
+			{strip.kind === "active" && strip.items.length > 1 ? (
+				<Tooltip>
+					<TooltipTrigger asChild>{row}</TooltipTrigger>
+					<TooltipContent side="top"><StripTooltip note={note} strip={strip} title={title} /></TooltipContent>
+				</Tooltip>
+			) : row}
+		</>
+	);
+}
+
+/** Icon-rail variant of {@link SidebarHarnessUpdateRow} for the collapsed sidebar. */
+export function SidebarHarnessUpdateRail({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
+	const current = useStrip(enabled);
+	if (!current) return null;
+	return <SidebarHarnessUpdateRailView onOpen={current.onOpen} strip={current.strip} tabIndex={tabIndex} />;
+}
+
+function SidebarHarnessUpdateRailView({ strip, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; tabIndex: number; onOpen: () => void }) {
+	const { title, note, label } = useStripText(strip);
 	return (
 		<>
 			<span aria-live="polite" className="sr-only">{title}</span>
 			<Tooltip>
 				<TooltipTrigger asChild>
-					{placement === "rail" ? (
-						<Pressable
-							aria-label={label}
-							className={cn(FOOTER_RAIL_BUTTON_CLASS, "text-foreground")}
-							data-testid={testId}
-							onClick={onOpen}
-							tabIndex={tabIndex}
-							type="button"
-						>
-							<NavRowHighlight />
-							<StripMark stacked={false} strip={strip} />
-						</Pressable>
-					) : (
-						<Button
-							aria-label={label}
-							className="h-7.5 min-w-7.5 px-1 text-sidebar-foreground"
-							data-testid={testId}
-							onClick={onOpen}
-							size="none"
-							tabIndex={tabIndex}
-							type="button"
-							variant="quiet"
-						>
-							<StripMark stacked strip={strip} />
-						</Button>
-					)}
+					<Pressable
+						aria-label={label}
+						className={cn(FOOTER_RAIL_BUTTON_CLASS, "text-foreground")}
+						data-testid={`sidebar-harness-update-rail-${strip.kind}`}
+						onClick={onOpen}
+						tabIndex={tabIndex}
+						type="button"
+					>
+						<NavRowHighlight />
+						<StripMark stacked={false} strip={strip} />
+					</Pressable>
 				</TooltipTrigger>
-				<TooltipContent side={placement === "rail" ? "right" : "top"}><StripTooltip note={note} strip={strip} title={title} /></TooltipContent>
+				<TooltipContent side="right"><StripTooltip note={note} strip={strip} title={title} /></TooltipContent>
 			</Tooltip>
 		</>
 	);
-}
-
-export function SidebarHarnessUpdateFooter({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
-	return <SidebarHarnessUpdateButton enabled={enabled} placement="footer" tabIndex={tabIndex} />;
-}
-
-export function SidebarHarnessUpdateRail({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
-	return <SidebarHarnessUpdateButton enabled={enabled} placement="rail" tabIndex={tabIndex} />;
 }

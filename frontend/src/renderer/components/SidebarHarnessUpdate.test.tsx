@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { harnessUpdateStrip, SidebarHarnessUpdateFooter, SidebarHarnessUpdateRail } from "./SidebarHarnessUpdate";
+import { harnessUpdateStrip, SidebarHarnessUpdateRail, SidebarHarnessUpdateRow } from "./SidebarHarnessUpdate";
 import type { InstallJob } from "../hooks/useHarnessUpdates";
 import { installJobsQueryKey } from "../hooks/useHarnessUpdates";
 import { appI18n } from "../i18n";
@@ -67,16 +67,16 @@ describe("sidebar harness update strip", () => {
 		return (await screen.findAllByText((_, element) => element?.getAttribute("role") === "tooltip"))[0];
 	}
 
-	function mount(view: "footer" | "rail" = "footer", enabled = true) {
+	function mount(view: "row" | "rail" = "row", enabled = true) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-		const Strip = view === "footer" ? SidebarHarnessUpdateFooter : SidebarHarnessUpdateRail;
+		const Strip = view === "row" ? SidebarHarnessUpdateRow : SidebarHarnessUpdateRail;
 		render(<QueryClientProvider client={client}><TooltipProvider><Strip enabled={enabled} tabIndex={0} /></TooltipProvider></QueryClientProvider>);
 		return client;
 	}
 
 	it("renders nothing while no agent is updating, or before the daemon is ready", async () => {
 		jobs = [job("claude-code", "installing")];
-		mount("footer", false);
+		mount("row", false);
 		await act(async () => { await Promise.resolve(); });
 		expect(screen.queryByRole("button")).toBeNull();
 		expect(apiClient.GET).not.toHaveBeenCalledWith("/api/v1/agents/install-jobs", expect.anything());
@@ -87,7 +87,7 @@ describe("sidebar harness update strip", () => {
 		mount();
 		const strip = await screen.findByRole("button", { name: "Open Claude Code in Agents settings" });
 		expect(screen.getByText("Updating Claude Code", { selector: "[aria-live]" })).toBeInTheDocument();
-		expect(await tooltipFor(strip)).toHaveTextContent("Updating Claude Code · 45%");
+		expect(strip).toHaveTextContent("Updating Claude Code45%");
 		await userEvent.click(strip);
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", { focusAgentId: "claude-code", harnessView: "local", preserveProject: true });
 	});
@@ -126,7 +126,7 @@ describe("sidebar harness update strip", () => {
 	it("says Waiting while an update waits for idle sessions", async () => {
 		jobs = [job("codex", "waiting_for_idle")];
 		mount();
-		expect(await tooltipFor(await screen.findByTestId("sidebar-harness-update-active"))).toHaveTextContent("Updating Codex · Waiting");
+		expect(await screen.findByTestId("sidebar-harness-update-active")).toHaveTextContent("Updating CodexWaiting");
 	});
 
 	it("keeps a failure until it is opened, then opens its diagnostics", async () => {
@@ -185,7 +185,9 @@ describe("sidebar harness update strip", () => {
 	it("shows the updating agent in the collapsed rail", async () => {
 		jobs = [job("claude-code", "installing", { progress: { phase: "downloading", percent: 10 } })];
 		mount("rail");
-		await userEvent.click(await screen.findByTestId("sidebar-harness-update-rail-active"));
+		const rail = await screen.findByTestId("sidebar-harness-update-rail-active");
+		expect(await tooltipFor(rail)).toHaveTextContent("Updating Claude Code · 10%");
+		await userEvent.click(rail);
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "claude-code" }));
 	});
 });

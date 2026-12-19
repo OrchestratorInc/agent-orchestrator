@@ -166,7 +166,7 @@ import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { NotificationCenter } from "./NotificationCenter";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
-import { SidebarHarnessUpdateFooter, SidebarHarnessUpdateRail } from "./SidebarHarnessUpdate";
+import { SidebarHarnessUpdateRail, SidebarHarnessUpdateRow } from "./SidebarHarnessUpdate";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
@@ -767,7 +767,6 @@ export const Sidebar = memo(function Sidebar({
 	// Daemon status for the smoke suite's sr-only mirror in the footer. Null when
 	// rendered outside the shell (unit tests) — the mirror simply doesn't render.
 	const daemonStatus = useShellMaybe()?.daemonStatus ?? null;
-	const footerHarnessUpdate = isCollapsed ? null : <SidebarHarnessUpdateFooter enabled={daemonStatus?.state === "ready"} tabIndex={0} />;
 	const settingsPage = useSettingsPage();
 	const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	// Cloud projects count only while the control plane keeps artifacts, as on the Artifacts page.
@@ -1549,6 +1548,7 @@ export const Sidebar = memo(function Sidebar({
 							status={updateStatus}
 							tabIndex={isCollapsed ? -1 : 0}
 						/>
+						<SidebarHarnessUpdateRow enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? -1 : 0} />
 					</div>
 					{settingsPage ? (
 						<div className={FOOTER_BOTTOM_ROW_CLASS}>
@@ -1564,12 +1564,11 @@ export const Sidebar = memo(function Sidebar({
 									<span className="tracking-tight">{t("settings.back")}</span>
 								</span>
 							</Pressable>
-							{footerHarnessUpdate}
 							{footerBell}
 						</div>
 					) : (
 						<FooterAccountRow
-							notifications={<>{footerHarnessUpdate}{footerBell}</>}
+							notifications={footerBell}
 							onConnectMobile={() => selection.goConnectMobile()}
 							onOpenSettings={() => selection.goGlobalSettings()}
 							onOpenUsage={selection.goUsage}
