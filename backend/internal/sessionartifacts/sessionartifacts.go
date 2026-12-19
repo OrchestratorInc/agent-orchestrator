@@ -136,16 +136,31 @@ func HasFiles(ctx context.Context, dir string) (bool, error) {
 // list is List, stopping after maxFiles files, that also records each file's
 // identity in quick, when quick is not nil.
 func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity, maxFiles int) ([]domain.SessionArtifactFile, error) {
+	files, _, err := walk(ctx, dir, quick, maxFiles)
+	return files, err
+}
+
+// BundleComplete reports whether List would reach every file in the bundle
+// directory rel of dir, so a list built from it is not cut short. A bundle of
+// exactly MaxFiles files is complete.
+func BundleComplete(ctx context.Context, dir, rel string) (bool, error) {
+	files, capped, err := walk(ctx, filepath.Join(dir, filepath.FromSlash(rel)), nil, MaxFiles+1)
+	return !capped && len(files) <= MaxFiles, err
+}
+
+// walk is list that also reports whether it stopped at MaxVisited.
+func walk(ctx context.Context, dir string, quick map[string]domain.FileIdentity, maxFiles int) ([]domain.SessionArtifactFile, bool, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	root, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	files := make([]domain.SessionArtifactFile, 0)
 	visited := 0
+	capped := false
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -161,6 +176,7 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 		}
 		visited++
 		if len(files) >= maxFiles || visited > MaxVisited {
+			capped = visited > MaxVisited
 			return filepath.SkipAll
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -197,15 +213,15 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 		return nil
 	})
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Path < files[j].Path
 	})
-	return files, nil
+	return files, capped, nil
 }
 
 // ignoredNames are OS metadata files and tool directories that List skips,
@@ -459,6 +475,9 @@ func listRegistered(ctx context.Context, dir string, registered []string, quick 
 		missing, err := missedFiles(ctx, dir, path, seen, quick)
 		if err != nil {
 			return nil, err
+		}
+		for _, file := range missing {
+			seen[file.Path] = true
 		}
 		files = append(files, missing...)
 	}

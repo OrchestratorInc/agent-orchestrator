@@ -335,6 +335,14 @@ func TestListRegisteredKeepsADeliverablePastTheFileCap(t *testing.T) {
 	if !sort.SliceIsSorted(files, func(i, j int) bool { return files[i].Path < files[j].Path }) {
 		t.Fatal("files are not sorted by path")
 	}
+
+	both, err := ListRegistered(context.Background(), dir, []string{"z.icon", "z.icon/icon.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(both) != len(plain)+1 {
+		t.Fatalf("a bundle and its registered member listed %d files, want %d", len(both), len(plain)+1)
+	}
 }
 
 // HasFiles counts what List lists: a missing or empty directory, OS metadata
@@ -398,5 +406,19 @@ func TestHasFiles_CountsAWalkCutShortAsHavingFiles(t *testing.T) {
 	}
 	if has, err := HasFiles(context.Background(), dir); err != nil || !has {
 		t.Fatalf("walk past MaxVisited: has=%v err=%v", has, err)
+	}
+}
+
+func TestBundleCompleteStopsPastTheFileCap(t *testing.T) {
+	dir := t.TempDir()
+	for i := range MaxFiles {
+		writeArtifact(t, dir, fmt.Sprintf("z.icon/%05d.svg", i))
+	}
+	if complete, err := BundleComplete(context.Background(), dir, "z.icon"); err != nil || !complete {
+		t.Fatalf("a bundle of exactly MaxFiles files: complete = %v, %v", complete, err)
+	}
+	writeArtifact(t, dir, "z.icon/zz.svg")
+	if complete, err := BundleComplete(context.Background(), dir, "z.icon"); err != nil || complete {
+		t.Fatalf("a bundle past MaxFiles files: complete = %v, %v", complete, err)
 	}
 }
