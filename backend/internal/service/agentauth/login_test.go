@@ -275,6 +275,35 @@ func TestNativePromptRecognizesArrowPrefixedProviderPickers(t *testing.T) {
 	if kind != "terminal_required" || selected != "" || options != nil {
 		t.Fatalf("piBulletedCustom: kind=%q selected=%q options=%v", kind, selected, options)
 	}
+
+	piConfiguredCheck := "Select provider to configure:\n\n" +
+		"→ OpenAI [API key] ✓ logged in\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piConfiguredCheck)
+	if kind != "menu" || selected != "OpenAI" || options != nil {
+		t.Fatalf("piConfiguredCheck: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	for name, screen := range map[string]string{
+		"nonPiCheckmarkCustom": "Select provider:\n> OpenAI ✓ Enterprise\n  Anthropic\n",
+		"piCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piApiKeyFollowUp": "Select provider to configure:\n\n" +
+			"→ OpenAI [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"Paste your API key:\n",
+		"piLoginFirstScreen": "Select authentication method:\n\n" +
+			"→ Sign in with an account\n" +
+			"  Sign in with an API key\n",
+	} {
+		kind, selected, options, _ = nativePrompt(screen)
+		if kind != "terminal_required" || selected != "" || options != nil {
+			t.Fatalf("%s: kind=%q selected=%q options=%v", name, kind, selected, options)
+		}
+	}
 }
 
 func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
