@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSummary } from "../../types/workspace";
 
 type Reply = { error?: unknown };
-const { api } = vi.hoisted(() => ({
+const { api, cloud } = vi.hoisted(() => ({
+	cloud: { listProjectRoutines: vi.fn(), pauseProjectRoutine: vi.fn(async () => ({ routines: [] })) },
 	api: {
 		routines: [] as { id: string; paused: boolean }[],
 		reads: 0,
@@ -28,17 +29,17 @@ vi.mock("../../hooks/useProjectBot", () => ({
 	useProjectRepos: () => ({ data: [] }),
 	useSetOrchestratorIdentity: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
-vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: undefined }) }));
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud }) }));
 vi.mock("../../hooks/useCloudGitHubAppRepositories", () => ({ useCloudGitHubAppRepositories: () => ({ data: [] }) }));
 
 import { useProjectBotOps } from "./bot-ops";
 
 const workspace = { id: "proj", name: "Project", sessions: [] } as unknown as WorkspaceSummary;
 
-function show() {
+function show(project = workspace, target = {}) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-	return renderHook(() => useProjectBotOps(workspace).routines!, { wrapper });
+	return renderHook(() => useProjectBotOps(project, target).routines!, { wrapper });
 }
 
 const paused = (routines: { data?: { id: string; paused?: boolean }[] }) => Object.fromEntries((routines.data ?? []).map((routine) => [routine.id, routine.paused]));
@@ -74,5 +75,33 @@ describe("useProjectBotOps: pausing routines", () => {
 		await waitFor(() => expect(api.reads).toBe(readsBefore + 1));
 		expect(result.current.pausing).toEqual([]);
 		expect(paused(result.current)).toEqual({ a: false, b: true });
+	});
+});
+
+describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
+	const target = { cloudOrgId: "org-1" };
+	const inCloud = { ...workspace, kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2" } as unknown as WorkspaceSummary;
+
+	beforeEach(() => {
+		cloud.listProjectRoutines.mockReset().mockResolvedValue({
+			routines: [
+				{ id: "a", name: "Brief", scheduleText: "Every day at 9:00 am", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, paused: false },
+				{ id: "b", name: "Away", scheduleText: "Every day at 9:00 am", timezone: "Antarctica/Troll", paused: false },
+			],
+		});
+	});
+
+	it("reads and pauses them in Cloud, naming a time zone that is not this computer's", async () => {
+		const { result } = show(inCloud, target);
+		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", "Every day at 9:00 am (Antarctica/Troll)"]));
+		act(() => result.current.setPaused!("a", true));
+		await waitFor(() => expect(cloud.pauseProjectRoutine).toHaveBeenCalledWith("org-1", "proj", "a", true));
+	});
+
+	it("asks nothing for a guest or a V1 project", async () => {
+		show({ ...inCloud, shared: { wholeProject: {} } } as unknown as WorkspaceSummary, target);
+		show({ ...inCloud, cloudOrchestratorMode: "v1" } as unknown as WorkspaceSummary, target);
+		await act(async () => undefined);
+		expect(cloud.listProjectRoutines).not.toHaveBeenCalled();
 	});
 });

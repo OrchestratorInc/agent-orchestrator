@@ -86,7 +86,8 @@ export type BotOps = {
 };
 
 /** A routine as the panel shows it. */
-export type ProjectRoutine = components["schemas"]["RoutineResponse"];
+type RoutineResponse = components["schemas"]["RoutineResponse"];
+export type ProjectRoutine = Pick<RoutineResponse, "id" | "name" | "instruction" | "scheduleText" | "paused"> & Partial<RoutineResponse>;
 
 /** How often the panel re-reads routines, so a routine the orchestrator just set up appears and its last run stays current. */
 export const PROJECT_ROUTINES_REFRESH_MS = 30_000;
@@ -191,24 +192,35 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 	const repos = useProjectRepos(projectId, target, !readOnly);
 	const { client: cloudClient } = useCloudCp(Boolean(cloudOrgId));
 	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId) && !readOnly);
+	const routinesKey = ["project-routines", cloudOrgId ? `cloud:${cloudOrgId}` : (hostId ?? "local"), projectId];
 	const routines = useQuery({
-		queryKey: ["project-routines", hostId ?? "local", projectId],
-		queryFn: async () => {
+		queryKey: routinesKey,
+		queryFn: async (): Promise<ProjectRoutine[]> => {
+			if (cloudOrgId) {
+				const { routines } = await cloudClient.listProjectRoutines(cloudOrgId, projectId);
+				const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+				// Its schedule is in the zone it was set up in, named when that is not this computer's.
+				return routines.map((r) => ({ ...r, scheduleText: r.timezone === here ? r.scheduleText : `${r.scheduleText} (${r.timezone})` }));
+			}
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/routines", { params: { path: { id: projectId } } });
 			if (error) throw error;
 			return data.routines ?? [];
 		},
 		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
 		retry: false,
-		enabled: !cloudOrgId && readRoutines,
+		// A guest can't read them, and only a V2 orchestrator has any in Cloud.
+		enabled: readRoutines && (!cloudOrgId || (!readOnly && workspace.cloudOrchestratorMode === "v2")),
 	});
-	const routinesKey = ["project-routines", hostId ?? "local", projectId];
 	// Every routine with a pause still saving: the mutation itself only names the latest.
 	const [pausing, setPausing] = useState<readonly string[]>([]);
-	const pauseKey = ["project-routine-pause", hostId ?? "local", projectId];
+	const pauseKey = ["project-routine-pause", cloudOrgId ? `cloud:${cloudOrgId}` : (hostId ?? "local"), projectId];
 	const pauseRoutine = useMutation({
 		mutationKey: pauseKey,
 		mutationFn: async ({ routineId, paused }: { routineId: string; paused: boolean }) => {
+			if (cloudOrgId) {
+				await cloudClient.pauseProjectRoutine(cloudOrgId, projectId, routineId, paused);
+				return;
+			}
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/routines/{routineId}/pause", {
 				params: { path: { id: projectId, routineId } },
 				body: { paused },
