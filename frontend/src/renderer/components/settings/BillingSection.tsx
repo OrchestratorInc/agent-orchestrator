@@ -22,6 +22,7 @@ import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-stor
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { BayerVortex } from "./BayerVortex";
 import { CreditsSection } from "./CreditsSection";
+import { SeatsSection } from "./SeatsSection";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsUpgradeNudge, useUpgradeNudge } from "../nudges/Nudges";
 
@@ -363,6 +364,7 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 			</SettingsSection>
 			{/* Running on credits is the owners' and admins' to change; a role the renderer does not know leaves it to the control plane. */}
 			<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={offering.org?.role === undefined || manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
+			<SeatsSection orgId={orgId} summary={summary} manage={manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
 		</>
 	);
 }

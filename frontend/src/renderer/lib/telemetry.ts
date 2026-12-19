@@ -1120,7 +1120,7 @@ const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
 const CLOUD_FAILURE_STAGES = new Set(["create", "startup"]);
 const CLOUD_UPGRADE_SOURCES = new Set([
-	"settings", "plan_refusal", "limit_refusal", "limit_notice", "artifact_limit", "free_cloud_used", "checkout_return", "banner", "nudge", "other",
+	"settings", "plan_refusal", "limit_refusal", "limit_notice", "artifact_limit", "free_cloud_used", "checkout_return", "banner", "nudge", "seat_required", "other",
 ]);
 const CLOUD_CHECKOUT_SOURCES = new Set(["settings", "free_cloud_used"]);
 const CLOUD_FREE_CARD_REASONS = new Set(["paused", "refused", "create_refused"]);
