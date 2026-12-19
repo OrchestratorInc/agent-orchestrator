@@ -1,9 +1,9 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { noteRequestAnswered } from "../answeredRequests";
-import type { ApprovalDecision, CloudApproval } from "../approvals/types";
 import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
 import { CloudAuthError, CloudError, isPlanRefusal } from "./errors";
+import { FREE_HOUR_USED_CODE, FREE_HOUR_USED_MESSAGE } from "./plan";
 import type {
 	CloudArtifact,
 	CloudArtifactAccess,
@@ -187,6 +187,9 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
 	} catch {
 		// Not JSON: keep the status message.
 	}
+	// Cloud's words for a used free hour ask to start a trial, which the phone
+	// may not do (see plan.ts): it says the same thing without the ask.
+	if (code === FREE_HOUR_USED_CODE) message = FREE_HOUR_USED_MESSAGE;
 	if (response.status === 401) return new CloudAuthError(message, { status: 401, code, requestId });
 	return new CloudError(message, { status: response.status, code, requestId, details, resetsAt, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }
@@ -539,6 +542,12 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500 }, signal: query.signal }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey()) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey }),
+		/** Stop or turn back on the run, at its reset, of a turn its agent's own usage limit holds. */
+		setAgentUsageLimitAutoResume: (orgId: string, sessionId: string, turnId: string, enabled: boolean) =>
+			json<{ sessionId: string }>("PUT", `${session(orgId, sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled } }),
+		/** Run a turn its agent's own usage limit holds again now, ahead of the queue. */
+		resumeAgentUsageLimit: (orgId: string, sessionId: string, turnId: string) =>
+			json<{ sessionId: string }>("POST", `${session(orgId, sessionId)}/agent-usage-limit/resume`, { body: { turnId } }),
 		cancelTurn: (orgId: string, sessionId: string, turnId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/cancel`, { idempotencyKey: options.newKey() }),
 		steerTurn: (orgId: string, sessionId: string, turnId: string, text: string, idempotencyKey = options.newKey(), composerEpoch?: number) =>
@@ -551,11 +560,6 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ ok: boolean; pending?: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/delete`),
 		decideApproval: (orgId: string, sessionId: string, requestId: string, decisionId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId } }),
-		/** Agent browser actions waiting for a person's approval (#8601). */
-		listBrowserApprovals: (orgId: string, sessionId: string) =>
-			json<{ pending: CloudApproval[] }>("GET", `${session(orgId, sessionId)}/browser-approvals`),
-		decideBrowserApproval: (orgId: string, sessionId: string, approvalId: string, decision: ApprovalDecision) =>
-			json<{ id: string; decision: string }>("POST", `${session(orgId, sessionId)}/browser-approvals/${seg(approvalId)}/decide`, { body: { decision }, idempotencyKey: options.newKey() }),
 		listChatModels: (orgId: string, sessionId: string) =>
 			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
 		/** The models a new task can pick for an agent, before any session exists. */

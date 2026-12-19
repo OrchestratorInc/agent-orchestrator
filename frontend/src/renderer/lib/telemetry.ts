@@ -1317,7 +1317,7 @@ const SESSION_STATE_COUNT_KEYS = [
 	"oldest_needs_input_age_ms",
 ] as const;
 // backend/internal/domain/notification.go.
-const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval"]);
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "orchestrator_message", "turn_finished"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1810,15 +1810,10 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		// UI content stays masked. before_send adds the clicked control's existing
-		// data-telemetry-id as control_id; there is no second label system.
-		autocapture: {
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		},
+		autocapture: false,
 		mask_all_text: true,
 		mask_all_element_attributes: true,
-		rageclick: true,
+		rageclick: false,
 		capture_dead_clicks: false,
 		capture_pageview: false,
 		capture_exceptions: false,
@@ -2187,6 +2182,7 @@ export async function captureRendererException(error: unknown, properties?: Reco
 			: source === "script-load" ? "RENDERER_SCRIPT_LOAD_FAILED"
 			: source === "unhandledrejection" ? "UNHANDLED_REJECTION" : undefined,
 		operation: typeof properties?.operation === "string" ? properties.operation : undefined,
+		queryKeyHash: typeof properties?.query_key_hash === "string" ? properties.query_key_hash : undefined,
 		unhandled: properties?.unhandled === true,
 	}, event);
 }

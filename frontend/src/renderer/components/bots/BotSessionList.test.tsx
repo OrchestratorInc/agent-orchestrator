@@ -1,57 +1,52 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render as renderRaw, screen, waitFor } from "@testing-library/react";
-import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { navigate, router, readAhead, query, calls } = vi.hoisted(() => ({
+const { navigate, router, readAhead } = vi.hoisted(() => ({
 	navigate: vi.fn(),
-	router: { state: { location: { pathname: "/bots/b1" } } },
+	router: { state: { location: { pathname: "/orchestrators/p" } } },
 	readAhead: vi.fn(),
-	query: { data: undefined as unknown[] | undefined, isLoading: false, error: null as unknown },
-	calls: [] as unknown[][],
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate, useRouter: () => router }));
-vi.mock("../../hooks/useBots", () => ({
-	useBotSessions: (...args: unknown[]) => {
-		calls.push(args);
-		return query;
-	},
-}));
-
 vi.mock("../../lib/bot-navigation", () => ({ readBotSessionAhead: readAhead }));
 
+import type { WorkspaceSession } from "../../types/workspace";
 import { BotSessionList } from "./BotSessionList";
+import { type BotOps, BotOpsProvider } from "./bot-ops";
 
-const render = (ui: ReactElement) => renderRaw(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
-
-const session = (over: object) => ({
+const session = (over: Partial<WorkspaceSession>) => ({
 	id: "w1",
+	workspaceId: "p",
+	workspaceName: "p",
 	kind: "worker",
-	displayName: "Fix login",
+	title: "Fix login",
 	displayStatus: "Working",
 	status: "working",
-	activity: { state: "active" },
-	isTerminated: false,
+	provider: "claude-code",
+	updatedAt: "2026-12-09T00:00:00Z",
+	prs: [],
 	...over,
-});
+}) as WorkspaceSession;
+
+/** The list reads its sessions from the bot's operations, whatever the bot is. */
+function show(sessions: WorkspaceSession[] | undefined) {
+	const ops = { sessions: { data: sessions, isLoading: false, failed: false } } as unknown as BotOps;
+	const ui: ReactElement = <BotOpsProvider ops={ops}><BotSessionList /></BotOpsProvider>;
+	return renderRaw(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+}
 
 describe("BotSessionList", () => {
 	beforeEach(() => {
 		navigate.mockReset();
-		router.state.location.pathname = "/bots/b1";
+		router.state.location.pathname = "/orchestrators/p";
 		readAhead.mockReset().mockResolvedValue(undefined);
-		calls.length = 0;
-		query.data = undefined;
-		query.isLoading = false;
-		query.error = null;
 	});
 
-	it("reads the sessions the home session started and shows each one's derived status", async () => {
-		query.data = [session({}), session({ id: "w2", displayName: "Bump deps", displayStatus: "Mergeable", status: "mergeable" })];
-		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
-		expect(calls[0]).toEqual(["b1", "home-1"]);
+	it("shows each session the bot started with its derived status, and opens one", async () => {
+		show([session({}), session({ id: "w2", title: "Bump deps", displayStatus: "Mergeable", status: "mergeable" })]);
 		expect(screen.getByText("Fix login")).toBeInTheDocument();
 		expect(screen.getByText("Working")).toBeInTheDocument();
 		expect(screen.getByText("Mergeable")).toBeInTheDocument();
@@ -59,11 +54,24 @@ describe("BotSessionList", () => {
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
 	});
 
+	it("lists five sessions, then Show more for the rest and Show less to hide them", async () => {
+		show(Array.from({ length: 7 }, (_, index) => session({ id: `w${index}`, title: `Task ${index}` })));
+		expect(screen.getAllByRole("button", { name: /^Task / })).toHaveLength(5);
+		await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+		expect(screen.getAllByRole("button", { name: /^Task / })).toHaveLength(7);
+		await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+		expect(screen.getAllByRole("button", { name: /^Task / })).toHaveLength(5);
+	});
+
+	it("has no Show more with five sessions or fewer", () => {
+		show(Array.from({ length: 5 }, (_, index) => session({ id: `w${index}`, title: `Task ${index}` })));
+		expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+	});
+
 	it("keeps the bot on screen until the session's chat is read, then opens it", async () => {
-		query.data = [session({})];
 		let finish = () => {};
 		readAhead.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
-		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		show([session({})]);
 		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
 		expect(readAhead).toHaveBeenCalledWith(expect.anything(), "w1", expect.objectContaining({ id: "w1" }));
 		expect(navigate).not.toHaveBeenCalled();
@@ -72,12 +80,9 @@ describe("BotSessionList", () => {
 	});
 
 	it("opens only the last session clicked, even when an earlier click's read finishes later", async () => {
-		query.data = [session({}), session({ id: "w2", displayName: "Bump deps" })];
 		let finishFirst = () => {};
-		readAhead
-			.mockReturnValueOnce(new Promise<void>((resolve) => (finishFirst = resolve)))
-			.mockResolvedValueOnce(undefined);
-		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		readAhead.mockReturnValueOnce(new Promise<void>((resolve) => (finishFirst = resolve))).mockResolvedValueOnce(undefined);
+		show([session({}), session({ id: "w2", title: "Bump deps" })]);
 		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
 		await userEvent.click(screen.getByRole("button", { name: /Bump deps/ }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
@@ -86,33 +91,28 @@ describe("BotSessionList", () => {
 		expect(navigate).toHaveBeenCalledTimes(1);
 	});
 
-	it("opens nothing when the user went to another bot before the session's chat was read", async () => {
-		query.data = [session({})];
+	it("opens nothing when the user went elsewhere, or the list went away, before the chat was read", async () => {
 		let finish = () => {};
 		readAhead.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
-		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		const { unmount } = show([session({})]);
 		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
-		router.state.location.pathname = "/bots/b2";
-		finish();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(navigate).not.toHaveBeenCalled();
-	});
-
-	it("opens nothing when the list went away before the session's chat was read", async () => {
-		query.data = [session({})];
-		let finish = () => {};
-		readAhead.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
-		const { unmount } = render(<BotSessionList botId="b1" homeSessionId="home-1" />);
-		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
+		router.state.location.pathname = "/orchestrators/other";
 		unmount();
 		finish();
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
+	it("opens a self-hosted orchestrator's worker on its host, never on this machine", async () => {
+		show([session({ hostId: "box-b" })]);
+		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
+		expect(navigate).toHaveBeenCalledWith({ to: "/host/$hostId/session/$sessionId", params: { hostId: "box-b", sessionId: "w1" } });
+		// This machine's daemon has no such session to read ahead.
+		expect(readAhead).not.toHaveBeenCalled();
+	});
+
 	it("says when there are none", () => {
-		query.data = [];
-		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		show([]);
 		expect(screen.getByText("No sessions yet.")).toBeInTheDocument();
 	});
 });

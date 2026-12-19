@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, claude_in_chrome, archive_on_merge FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -39,6 +39,10 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.Canvas,
 		&i.ClaudeInChrome,
 		&i.ArchiveOnMerge,
+		&i.OrchestratorMode,
+		&i.NotificationsRevamp,
+		&i.OrchestratorNeedsYouNotifications,
+		&i.OrchestratorRoutineNotifications,
 	)
 	return i, err
 }
@@ -212,6 +216,51 @@ type SetLimitHistoryParams struct {
 
 func (q *Queries) SetLimitHistory(ctx context.Context, arg SetLimitHistoryParams) error {
 	_, err := q.db.ExecContext(ctx, setLimitHistory, arg.LimitHistory, arg.UpdatedAt)
+	return err
+}
+
+const setNotificationsRevamp = `-- name: SetNotificationsRevamp :exec
+UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1
+`
+
+type SetNotificationsRevampParams struct {
+	NotificationsRevamp bool
+	UpdatedAt           time.Time
+}
+
+func (q *Queries) SetNotificationsRevamp(ctx context.Context, arg SetNotificationsRevampParams) error {
+	_, err := q.db.ExecContext(ctx, setNotificationsRevamp, arg.NotificationsRevamp, arg.UpdatedAt)
+	return err
+}
+
+const setOrchestratorMode = `-- name: SetOrchestratorMode :exec
+UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1
+`
+
+type SetOrchestratorModeParams struct {
+	OrchestratorMode string
+	UpdatedAt        time.Time
+}
+
+func (q *Queries) SetOrchestratorMode(ctx context.Context, arg SetOrchestratorModeParams) error {
+	_, err := q.db.ExecContext(ctx, setOrchestratorMode, arg.OrchestratorMode, arg.UpdatedAt)
+	return err
+}
+
+const setOrchestratorNotifications = `-- name: SetOrchestratorNotifications :exec
+UPDATE app_settings
+SET orchestrator_needs_you_notifications = ?, orchestrator_routine_notifications = ?, updated_at = ?
+WHERE id = 1
+`
+
+type SetOrchestratorNotificationsParams struct {
+	OrchestratorNeedsYouNotifications bool
+	OrchestratorRoutineNotifications  bool
+	UpdatedAt                         time.Time
+}
+
+func (q *Queries) SetOrchestratorNotifications(ctx context.Context, arg SetOrchestratorNotificationsParams) error {
+	_, err := q.db.ExecContext(ctx, setOrchestratorNotifications, arg.OrchestratorNeedsYouNotifications, arg.OrchestratorRoutineNotifications, arg.UpdatedAt)
 	return err
 }
 

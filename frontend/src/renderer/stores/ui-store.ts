@@ -1,6 +1,7 @@
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import * as telemetry from "../lib/telemetry";
 import { toastMessageKey } from "../lib/toast-message-key";
+import type { ToastArt } from "../components/ui/toast-art";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
@@ -68,6 +69,7 @@ export type GlobalSettingsSection =
 	| "shortcuts"
 	| "browserProfiles"
 	| "computerUse"
+	| "dictation"
 	| "diagnostics"
 	| "updates"
 	| "help";
@@ -110,7 +112,11 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}` | `browser:${string}`;
+
+export function isBrowserInspectorView(view: InspectorView | undefined | null): boolean {
+	return view === "browser" || Boolean(view?.startsWith("browser:"));
+}
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -242,14 +248,20 @@ export type GlobalToast = {
 	/** Zero keeps the toast visible until explicitly dismissed. */
 	durationMs?: number;
 	dedupeKey?: string;
-	/** One button on the toast, such as Undo or Open; pressing it dismisses the toast. */
-	action?: { label: string; run: () => void };
+	/** One button on the toast, such as Undo or Open; pressing it dismisses the toast unless `keepOpen`, for work the toast then reports on. */
+	action?: { label: string; run: () => void; keepOpen?: boolean; busy?: boolean };
+	/** Pressing the card itself runs this, then dismisses the toast. */
+	onOpen?: () => void;
+	/** Closing the card with × or a swipe runs this, such as reading the notification it announced. A timeout does not. */
+	onDismiss?: () => void;
+	/** The tile at the toast's start; defaults to the tone's mark. */
+	art?: ToastArt;
 	/** One line until hovered or focused: the body opens on hover or keyboard focus, and the action is the ✕. */
 	compact?: boolean;
 	nonce: number;
 };
 
-export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "compact">;
+export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "onOpen" | "onDismiss" | "art" | "compact">;
 
 export type WorkspaceFileOpenRequest = {
 	sessionId: string;
@@ -355,6 +367,8 @@ export type UiState = {
 	autoUpdateRemoteHosts: boolean;
 	/** Memory and CPU monitoring (card chips, memory light, Diagnostics page). Only takes effect in Developer mode. Default off. */
 	diagnostics: boolean;
+	/** Voice dictation in the chat composer and Settings. Only takes effect in Developer mode. Default off. */
+	dictation: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
 	pointerCursor: boolean;
@@ -364,6 +378,8 @@ export type UiState = {
 	modularSidebar: boolean;
 	/** Developer Mode preview of the redesigned left sidebar. Off by default; see lib/left-sidebar-v2. */
 	leftSidebarV2: boolean;
+	/** Developer Mode preview of the reworked notifications. Off by default; see lib/notifications-revamp. */
+	notificationsRevamp: boolean;
 	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
 	projectInstructions: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
@@ -393,6 +409,7 @@ export type UiState = {
 	projectClickOrchestratorNoticeSeen: boolean;
 	/** The one-time notice introducing default archive-on-merge for worker sessions has been resolved. */
 	archiveOnMergeNoticeSeen: boolean;
+	prSettingsHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -489,11 +506,13 @@ export type UiState = {
 	setRemoteHosts: (enabled: boolean) => void;
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
+	setDictation: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
 	setPointerCursor: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
 	setLeftSidebarV2: (enabled: boolean) => void;
+	setNotificationsRevamp: (enabled: boolean) => void;
 	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
@@ -507,6 +526,7 @@ export type UiState = {
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markProjectClickOrchestratorNoticeSeen: () => void;
 	markArchiveOnMergeNoticeSeen: () => void;
+	markPrSettingsHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -525,6 +545,8 @@ export type UiState = {
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection; cloudOrgId?: string; hostId?: string }) => void;
 	closeSettings: () => void;
+	/** Closes Settings entirely, including project settings it was opened over. */
+	leaveSettings: () => void;
 	loginReturn: LoginReturn | null;
 	/** Remember a chat whose agent refused its login while that login is fixed. */
 	startLoginReturn: (intent: Omit<LoginReturn, "loggedInAt" | "settled" | "turnId">) => void;
@@ -628,10 +650,12 @@ const quickDetailsStorageKey = "ao.quickDetails.open";
 const remoteHostsStorageKey = "ao.remoteHosts";
 const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
 const diagnosticsStorageKey = "ao.diagnostics";
+const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
 const prViewStorageKey = "ao.prView";
 const modularSidebarStorageKey = "ao.modularSidebar";
 export const leftSidebarV2StorageKey = "ao.leftSidebarV2";
+export const notificationsRevampStorageKey = "ao.notificationsRevamp";
 const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
@@ -643,6 +667,7 @@ const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
 export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
 export const archiveOnMergeNoticeSeenStorageKey = "ao.archiveOnMergeNoticeSeen";
+export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -743,10 +768,25 @@ function inspectorState(sessions: Record<string, InspectorSessionState>, session
 export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeView?: InspectorView): InspectorView[] {
 	const result: InspectorView[] = [];
 	// A session with no saved tabs yet starts on Summary.
+	const hasSpecificBrowserTab = Boolean(includeView?.startsWith("browser:") && includeView !== "browser:__pending__")
+		|| Boolean(openTabs?.some((tab) => tab.startsWith("browser:") && tab !== "browser:__pending__"));
+	const replacingPendingBrowserTab = Boolean(includeView?.startsWith("browser:") && includeView !== "browser:__pending__");
 	for (const tab of openTabs ?? ["summary"]) {
+		if (tab === "browser" && hasSpecificBrowserTab) {
+			if (includeView?.startsWith("browser:") && !result.includes(includeView)) {
+				result.push(includeView);
+			}
+			continue;
+		}
+		if (tab === "browser:__pending__" && replacingPendingBrowserTab) {
+			if (includeView && !result.includes(includeView)) {
+				result.push(includeView);
+			}
+			continue;
+		}
 		if (!result.includes(tab)) result.push(tab);
 	}
-	if (includeView && !result.includes(includeView)) {
+	if (includeView && !(includeView === "browser" && hasSpecificBrowserTab) && !result.includes(includeView)) {
 		result.push(includeView);
 	}
 	if (result.length === 0) result.push("summary");
@@ -853,11 +893,13 @@ export const useUiStore = create<UiState>((set, get) => ({
 	remoteHosts: initialRemoteHosts(),
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
+	dictation: getLocalStorage()?.getItem(dictationStorageKey) === "true",
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
 	pointerCursor: readStoredPointerCursor(),
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) !== "false",
 	leftSidebarV2: getLocalStorage()?.getItem(leftSidebarV2StorageKey) === "true",
+	notificationsRevamp: getLocalStorage()?.getItem(notificationsRevampStorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
@@ -871,6 +913,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
 	archiveOnMergeNoticeSeen: getLocalStorage()?.getItem(archiveOnMergeNoticeSeenStorageKey) === "true",
+	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
@@ -1015,6 +1058,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(diagnosticsStorageKey, String(diagnostics));
 		set({ diagnostics });
 	},
+	setDictation: (dictation) => {
+		getLocalStorage()?.setItem(dictationStorageKey, String(dictation));
+		set({ dictation });
+	},
 	setSplitPanes: (splitPanes) => {
 		getLocalStorage()?.setItem(splitPanesStorageKey, String(splitPanes));
 		set({ splitPanes });
@@ -1044,6 +1091,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// The choice still applies for this run.
 		}
 		set({ leftSidebarV2 });
+	},
+	setNotificationsRevamp: (notificationsRevamp) => {
+		try {
+			getLocalStorage()?.setItem(notificationsRevampStorageKey, String(notificationsRevamp));
+		} catch {
+			// The choice still applies for this run.
+		}
+		set({ notificationsRevamp });
 	},
 	setProjectInstructions: (projectInstructions) => {
 		getLocalStorage()?.setItem(projectInstructionsStorageKey, String(projectInstructions));
@@ -1081,6 +1136,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
 		}
 		set({ archiveOnMergeNoticeSeen: true });
+	},
+	markPrSettingsHintSeen: () => {
+		try {
+			getLocalStorage()?.setItem(prSettingsHintSeenStorageKey, "true");
+		} catch {
+			// Storage full or blocked: still dismiss in memory so settings can open.
+		}
+		set({ prSettingsHintSeen: true });
 	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
@@ -1160,6 +1223,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	})),
 	openProjectSettings: (projectId, options) => {
 		const hostId = typeof options === "string" ? options : options?.hostId;
+		if (!get().prSettingsHintSeen) get().markPrSettingsHintSeen();
 		set({
 			accountLogin: null,
 			settingsModal: {
@@ -1175,6 +1239,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		accountLogin: null,
 		settingsModal: state.settingsModal?.scope === "global" ? state.settingsModal.returnTo ?? null : null,
 	})),
+	leaveSettings: () => set({ accountLogin: null, settingsModal: null }),
 	loginReturn: null,
 	startLoginReturn: (intent) => set({ loginReturn: intent }),
 	completeLoginReturn: (agentId, hostId, accountId) => set((state) => {
@@ -1302,7 +1367,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setInspectorView: (sessionId, view) =>
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);
-			const browserUnseen = view === "browser" ? false : current.browserUnseen;
+			const browserUnseen = isBrowserInspectorView(view) ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
 			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
 			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
@@ -1318,7 +1383,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
-			const browserUnseen = view === "browser" ? false : current.browserUnseen;
+			const browserUnseen = isBrowserInspectorView(view) ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
 			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
 			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
@@ -1670,10 +1735,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const tone = options?.tone ?? (style === "error" || style === "info" || style === "success" ? style : "info");
 			const placement = options?.placement ?? (style === "top-center" || style === "bottom-right" || style === "bottom-center" ? style : "bottom-right");
 			const toast = { title, body, tone, placement, nonce, ...options };
-			const globalToasts = toast.dedupeKey
-				? state.globalToasts.filter((existing) => existing.dedupeKey !== toast.dedupeKey)
-				: state.globalToasts;
-			return { globalToast: toast, globalToasts: [...globalToasts, toast], globalToastSequence: nonce };
+			// With the Notifications revamp, a toast with the key of one still showing
+			// replaces it where it is, so work it reports on updates in place instead
+			// of jumping to the front.
+			const index = toast.dedupeKey && state.developerMode && state.notificationsRevamp
+				? state.globalToasts.findIndex((existing) => existing.dedupeKey === toast.dedupeKey)
+				: -1;
+			const globalToasts = index !== -1
+				? state.globalToasts.map((existing, i) => (i === index ? toast : existing))
+				: toast.dedupeKey
+					? [...state.globalToasts.filter((existing) => existing.dedupeKey !== toast.dedupeKey), toast]
+					: [...state.globalToasts, toast];
+			return { globalToast: toast, globalToasts, globalToastSequence: nonce };
 		});
 		// Every error toast in the app passes through here, so this one line counts them all.
 		// It is named by the catalog key of its title, never by what it says.

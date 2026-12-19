@@ -104,6 +104,9 @@ func (m *Manager) InterfaceTransitionStatus(
 	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
 		status.ReasonCode = "BOT_CHAT_ONLY"
 		status.Reason = "A bot's home session runs in Chat only. Its workers can switch to Terminal UI."
+	} else if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+		status.ReasonCode = "ORCHESTRATOR_CHAT_ONLY"
+		status.Reason = "An orchestrator runs in Chat only. Its workers can switch to Terminal UI."
 	} else if rec.Kind == domain.KindSubagent {
 		status.ReasonCode = "SUBAGENT_CHAT_ONLY"
 		status.Reason = "A subagent runs in Chat only."
@@ -202,6 +205,9 @@ func (m *Manager) StartInterfaceTransition(
 	// A bot's workers switch like any session; its home session stays a chat.
 	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
 		return domain.SessionInterfaceTransition{}, ErrBotChatOnly
+	}
+	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+		return domain.SessionInterfaceTransition{}, ErrOrchestratorChatOnly
 	}
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)
@@ -313,7 +319,16 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		// This is the acceptance boundary visible to the caller. The transition
 		// must not return while a Chat completion can still promote queued work;
 		// target preflight and provider cancellation happen asynchronously later.
-		if err := handoff.ArmChatHandoff(ctx, transition.SessionID, transition.Policy); err != nil {
+		err := m.waitForResumeToEnd(ctx, transition.SessionID)
+		if err == nil {
+			if store, ok := m.store.(interfaceTransitionStore); ok {
+				if current, found, getErr := store.GetActiveSessionInterfaceTransition(ctx, transition.SessionID); getErr == nil && (!found || current.ID != transition.ID) {
+					return nil
+				}
+			}
+			err = handoff.ArmChatHandoff(ctx, transition.SessionID, transition.Policy)
+		}
+		if err != nil {
 			finishErr := m.finishInterfaceTransition(transition.ID,
 				domain.SessionInterfaceTransitionFailed, "SOURCE_FENCE_FAILED", err.Error())
 			if finishErr != nil {
@@ -1086,7 +1101,7 @@ func (m *Manager) preflightInterfaceTarget(
 		if m.chat == nil {
 			return errors.WithStack(ports.ErrChatUnsupported)
 		}
-		project, err := m.loadProject(ctx, rec.ProjectID)
+		project, err := m.loadSessionProject(ctx, rec)
 		if err != nil {
 			return err
 		}
@@ -1104,7 +1119,7 @@ func (m *Manager) preflightInterfaceTarget(
 	if !ok {
 		return ErrUnknownHarness
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -1510,7 +1525,7 @@ func (m *Manager) startTransitionTarget(
 		ctx, cancelStep = context.WithTimeout(ctx, interfaceTransitionStepLimit)
 		defer cancelStep()
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}

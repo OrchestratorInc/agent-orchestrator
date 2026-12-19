@@ -6,6 +6,14 @@ To set Orchestrator up or add the user's first project, read [setup.md](setup.md
 first. To bring in a repository's Conductor settings, read
 [conductor.md](conductor.md) first.
 
+In Orchestrator V2, sessions cannot add, clone, remove or move projects, or add,
+change or remove their repos: the daemon refuses with `PROJECT_ADMIN_USER_ONLY`.
+Ask the user to do it in the app. `set-config` still saves rules, routines and
+other settings, but a change to a permission mode, `--env` or a hook command is
+refused with `ORCHESTRATOR_ACCESS_USER_ONLY`. App-wide permission defaults, the
+orchestrator mode, computer and browser access, and agent tokens are the user's
+too (`SETTINGS_USER_ONLY`).
+
 ## Syntax
 
 ```
@@ -54,6 +62,38 @@ ao project add --path /path/to/prototype --default-branch main
 ```bash
 # Register a workspace (parent folder containing multiple repos)
 ao project add --path /path/to/side-quests --as-workspace --name "side-quests"
+```
+
+---
+
+### ao project repo
+
+List, add and remove a project's repos. A repo can come from anywhere on disk. It must be a git repo with at least one commit and an `origin` remote. Adding a repo to a project whose folder is your own repo moves the project onto a root Orchestrator owns (`~/.ao/data/projects/<id>/`), with your repo as one of its folders; new sessions then start in that root and each repo is a folder inside it. `REPOS.md` in the root lists the repos.
+
+**Syntax:**
+```
+ao project repo ls <project-id> [--json]
+ao project repo add <project-id> --path <path> [--name <folder>]
+ao project repo rm <project-id> <repo-name>
+```
+
+**Flags (add):**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--path string` | Path to the git repo; with `--host`, a path on that machine | Required |
+| `--name string` | Folder name for the repo in each session | The repo folder's own name |
+
+`rm` only removes repos added this way. Repos found in a workspace folder follow that folder. Live sessions keep their checkout of a removed repo until they end.
+
+**Examples:**
+
+```bash
+# Add a second repo to a project
+ao project repo add agent-orchestrator --path ~/code/landing
+
+# See where each repo lives
+ao project repo ls agent-orchestrator
 ```
 
 ---
@@ -200,6 +240,7 @@ ao project set-config <id> [flags]
 | `--tracker-intake` | Opt this project into GitHub or GitLab issue intake; inert unless the daemon also has `AO_TRACKER_INTAKE=on` | Disabled |
 | `--tracker-repo string` | Provider-native issue repository (`owner/repo` or `group/subgroup/repo`); defaults to the Git origin | - |
 | `--reviewer stringArray` | Reviewer harness for worker PRs (repeatable) | - |
+| `--paused true\|false` | Orchestrator V2: hold every wake of the project's orchestrator except the user's messages; `false` sends one message with everything held. Takes effect at once, without a restart | `false` |
 | `--worker-agent string` | Harness override for worker sessions | - |
 
 Use `--config-json` for fields without a dedicated flag, including

@@ -797,11 +797,11 @@ vi.mock("./CloudSessionNotificationReader", () => ({
 }));
 const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
 	browserDestroy: vi.fn(),
-	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; terminated: boolean } | undefined },
+	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; previewUnavailable: boolean; sessionEnded: boolean } | undefined },
 	browserViewState: { url: "", tabCount: 1, agentBrowserActive: false, agentBrowserActivity: null as ObservedBrowserAgentActivity | null },
 }));
 vi.mock("../hooks/useBrowserView", () => ({
-	useBrowserView: (options: { active: boolean; sessionId: string; terminated: boolean }) => {
+	useBrowserView: (options: { active: boolean; sessionId: string; previewUnavailable: boolean; sessionEnded: boolean }) => {
 		browserViewOptions.current = options;
 		return {
 			viewId: "browser:sess-1",
@@ -876,6 +876,7 @@ vi.mock("./SessionInspector", async () => {
 		onOpenReviewerChat,
 		onToggleBrowserPopOut,
 		onViewChange,
+		onViewPRThreadInDiff,
 		onWorkerMessageSent,
 		view,
 	}: {
@@ -889,6 +890,7 @@ vi.mock("./SessionInspector", async () => {
 		onOpenReviewerChat?: (reviewId: string) => void;
 		onToggleBrowserPopOut?: (next: boolean) => void;
 		onViewChange?: (view: InspectorView) => void;
+		onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string; source?: import("../hooks/useSessionWorkspaceFiles").FilesSource }) => void;
 		onWorkerMessageSent?: () => void;
 		view?: string;
 	}) => {
@@ -920,6 +922,9 @@ vi.mock("./SessionInspector", async () => {
 				</button>
 				<button type="button" onClick={() => onOpenArtifact?.({ feedback: true, path: "report.html" })}>
 					open artifact feedback
+				</button>
+				<button type="button" onClick={() => onViewPRThreadInDiff?.({ path: "src/menu.tsx", line: 12, threadId: "t-1", source: { kind: "snapshot", view: { prNumber: 7, sourceUrl: "https://github.com/acme/app/pull/7" }, label: "PR #7" } })}>
+					view pr thread in diff
 				</button>
 				<button type="button" onClick={() => onOpenReviewFile?.({ path: "src/panel.tsx", line: 42 })}>
 					view review file
@@ -1585,6 +1590,22 @@ describe("SessionView", () => {
 		expect(shown()).toBe("false");
 	});
 
+	// A Cloud thread opens on the PR's diff in the centre: Cloud's Files view takes no thread request.
+	it("opens a Cloud PR thread's View in diff on the PR's snapshot", () => {
+		const cloudSession: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", mode: "chat", cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [
+			...workspaces,
+			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudSession] },
+		];
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "view pr thread in diff" }));
+		const file = screen.getByTestId("cloud-file-workspace");
+		expect(file).toHaveTextContent("src/menu.tsx");
+		expect(file).toHaveAttribute("data-mode", "diff");
+		expect(file).toHaveAttribute("data-source", "snapshot:7:");
+	});
+
 	it("polls the direct Cloud lookup only while the session list does not have it", () => {
 		// Opened before the list has it (created through the API, or in a project
 		// the list has not fetched yet), the view shows the direct lookup, which
@@ -1625,6 +1646,19 @@ describe("SessionView", () => {
 			expect(controls[0].closest(".session-topbar-session-chrome")).not.toBeNull();
 		},
 	);
+
+	it.each([
+		["shows an ended Cloud terminal session's saved conversation", true],
+		["keeps a running Cloud terminal session on its terminal", undefined],
+	] as const)("%s", (_name, isTerminated) => {
+		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", isTerminated, cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [
+			...workspaces,
+			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudWorker] },
+		];
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		expect(screen.queryByTestId("cloud-chat-surface") !== null).toBe(isTerminated === true);
+	});
 
 	it("shows no shared project control on a Cloud worker or a local orchestrator", () => {
 		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", cloud: { orgId: "cloud-org" } };
@@ -1897,6 +1931,20 @@ describe("SessionView", () => {
 		// Nothing left to reopen: the tab stays as it is.
 		act(() => appShortcutBus.emit({ id: "reopen-closed-tab" }));
 		expect(screen.getAllByRole("button", { name: "close file:src/App.tsx" })).toHaveLength(1);
+	});
+
+	it("does not publish the agent as visible while a file tab covers it", () => {
+		workerSession("sess-1").mode = "chat";
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBe("worker");
+
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBeUndefined();
+
+		fireEvent.click(screen.getByRole("button", { name: "close file:src/App.tsx" }));
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBe("worker");
 	});
 
 	it("opens a shell from the terminal shortcut when the session has none", () => {
@@ -3921,7 +3969,7 @@ describe("SessionView", () => {
 		render(<SessionView sessionId="sess-1" />);
 		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
 		expect(screen.getByTestId("terminal-center")).toHaveAttribute("data-agent-input-disabled", "false");
-		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".animate-spin")).not.toBeNull();
+		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".session-spinner")).not.toBeNull();
 	});
 
 	it("shows the full-page Cloud switch loader while the request is starting", () => {
@@ -5749,17 +5797,17 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "handover");
 	});
 
-	it("treats a merged terminated session as terminated for Browser preview", () => {
+	it("suppresses stale Browser previews for a merged terminated session while keeping the session marked ended", () => {
 		const worker = workerSession("sess-1");
 		worker.status = "merged";
 		worker.isTerminated = true;
 
 		render(<SessionView sessionId="sess-1" />);
 
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: true });
+		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", previewUnavailable: true, sessionEnded: true });
 	});
 
-	it("keeps Browser live for a terminated session showing an opened artifact preview", () => {
+	it("keeps artifact Browser previews live for a terminated session", () => {
 		const worker = workerSession("sess-1");
 		worker.status = "merged";
 		worker.isTerminated = true;
@@ -5767,10 +5815,10 @@ describe("SessionView", () => {
 
 		render(<SessionView sessionId="sess-1" />);
 
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: false });
+		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", previewUnavailable: false, sessionEnded: true });
 	});
 
-	it("still tears Browser down for a terminated session with a workspace preview", () => {
+	it("suppresses workspace previews for a terminated session", () => {
 		const worker = workerSession("sess-1");
 		worker.status = "merged";
 		worker.isTerminated = true;
@@ -5778,7 +5826,7 @@ describe("SessionView", () => {
 
 		render(<SessionView sessionId="sess-1" />);
 
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: true });
+		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", previewUnavailable: true, sessionEnded: true });
 	});
 
 	it("mounts the inspector open when the store says open", () => {
@@ -7629,13 +7677,32 @@ describe("SessionView", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it.each(["snapshot", "click", "fill", "act", "errors"])("only badges Browser for passive %s commands", (action) => {
+	it.each(["snapshot", "click", "fill", "act", "errors", "tab-select"])("only badges Browser for passive %s commands", (action) => {
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
 		browserViewState.agentBrowserActive = true;
 		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action, phase: "started", commandId: "passive-1", startObserved: true };
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 		expect(browserUnseen("sess-1")).toBe(true);
+	});
+
+	it("reveals Browser when tab-select carries reveal", () => {
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		const { rerender } = render(<SessionView sessionId="sess-1" />);
+		browserViewState.agentBrowserActive = true;
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: true,
+			action: "tab-select",
+			phase: "started",
+			commandId: "show-tab-1",
+			reveal: true,
+			startObserved: true,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+		expect(browserUnseen("sess-1")).toBe(false);
 	});
 
 	it("reveals a fast open command even when React only renders its finished event", () => {

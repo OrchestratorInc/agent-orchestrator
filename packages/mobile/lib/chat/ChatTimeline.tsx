@@ -18,16 +18,17 @@ import {
 	type NativeScrollEvent,
 	type NativeSyntheticEvent,
 	type ScrollViewProps,
+	type ViewInstance,
 } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
-import { usePreventRemove } from "expo-router/build/react-navigation/core";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { AppSymbol } from "../AppSymbol";
 import { authHeaders, httpBase } from "../config";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { Spinner } from "../Spinner";
@@ -41,6 +42,8 @@ import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
+import { ChatMedia } from "./ChatMedia";
+import { isShownMediaPost, readMediaRef } from "./mediaModel";
 import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { HighlightedCodeText } from "./HighlightedCodeText";
 import { caretNotation, commandOutputText } from "./ansi";
@@ -70,7 +73,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
@@ -796,7 +799,7 @@ function Timeline({
 		else scrollToLatest(false);
 	};
 	// On Android the native follow is handed the list here and makes the rest of the move once it has it (`onTaken`).
-	const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
+	const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
 
 	// The send's message is in the list: bring it up once, unless the person has
 	// their finger on the list. The move waits for the room below the message
@@ -898,8 +901,8 @@ function Timeline({
 	// cancelled, so it never scrolls back to that field once another took focus.
 	const [fieldReveals] = useState(() => createFieldReveals(Keyboard, FIELD_REVEAL_WAIT_MS));
 	useEffect(() => fieldReveals.cancel, [fieldReveals]);
-	const revealField = useCallback((field: View | null, input?: View | null) => {
-		const scroll = listRef.current?.getNativeScrollRef() as (View & { getInnerViewRef?(): View | null }) | null | undefined;
+	const revealField = useCallback((field: ViewInstance | null, input?: ViewInstance | null) => {
+		const scroll = listRef.current?.getNativeScrollRef() as (ViewInstance & { getInnerViewRef?(): ViewInstance | null }) | null | undefined;
 		if (!field || !scroll?.measureInWindow) {
 			fieldReveals.cancel();
 			return;
@@ -975,7 +978,8 @@ function Timeline({
 		// iOS reports the end of the list's own scrolls (the opening one, each
 		// follow) as momentum ending too. Only a drag decides whether to follow;
 		// one of ours that landed short of an end still moving goes again.
-		if (!dragging.current) {
+		if (!personSettles(dragging.current, released, releasedAt.current)) {
+			dragging.current = false;
 			// Each step of a glide is a scroll of ours that iOS reports as ended
 			// too; the glide is still following, so there is nothing to settle.
 			if (glide.active()) return;
@@ -1118,8 +1122,8 @@ function Timeline({
 								listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true });
 								setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: jumpViewPosition }), 120);
 							}}
-							ListHeaderComponent={olderControl}
-							ListFooterComponent={standaloneStartup}
+							ListHeaderComponent={olderControl ?? undefined}
+							ListFooterComponent={standaloneStartup ?? undefined}
 							renderItem={({ item: group }) => <ConversationTurnGroup
 								group={group}
 								sessionId={snapshot.sessionId}
@@ -1448,6 +1452,8 @@ const TimelineItem = memo(function TimelineItem({
 	// A page the agent published with html_render / ao render.
 	const render = item.activityKind === "system" ? readRenderRef(item.detail, cloudChat ? "cloud" : "machine") : undefined;
 	if (render) return <RenderFrame render={render} />;
+	const media = item.activityKind === "system" && !cloudChat ? readMediaRef(item.detail) : undefined;
+	if (media) return <ChatMedia media={media} rowWidth={rowEstimate} />;
 	// An HTML page the agent reported with ao report --artifact: named, not framed.
 	const artifact = item.activityKind === "system" ? readArtifactRef(item.detail) : undefined;
 	if (artifact) return <ReportedArtifactRow sessionId={sessionId} artifact={artifact} reportedAt={item.createdAt} />;
@@ -1528,7 +1534,7 @@ function SystemSignal({ icon, title, detail, danger }: { icon: keyof typeof Feat
  * store, and doing that for every bubble would defeat TimelineItem's memo.
  */
 function StagedAttachments({ sessionId, paths, spaced }: { sessionId: string; paths: string[]; spaced: boolean }) {
-	const { config } = useApp();
+	const config = useAppSelector((state) => state.config);
 	const styles = useThemedStyles(makeStyles);
 	const tileSize = attachmentTileSize(paths.filter(isImageAttachment).length);
 	return <View style={[styles.attachments, spaced && styles.attachmentsSpaced]}>
@@ -1649,6 +1655,7 @@ function OriginMessage({ label, text }: { label: string; text: string }) {
 function activityRuns(items: ConversationItem[]): TimelineRow[] {
 	const rows: TimelineRow[] = [];
 	for (const item of items) {
+		if (item.kind === "activity" && isShownMediaPost(item)) continue;
 		const runnable = item.kind === "activity" &&
 			item.activityKind !== "approval" &&
 			item.activityKind !== "user_input" &&
@@ -1704,7 +1711,7 @@ function GenericActivityRow({ activity }: { activity: ConversationActivity }) {
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
 				<Feather name={meta.icon} size={iconSize.xs} color={meta.color(t)} />
-				<Text numberOfLines={open ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
+				<Text numberOfLines={open || activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
 					{meta.prefix ? `${meta.prefix} ` : ""}{detail.command || detail.toolName || activity.summary}
 				</Text>
 				{activity.status === "running" ? <Spinner size={iconSize.sm} color={t.orange} /> : null}

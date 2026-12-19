@@ -8,7 +8,6 @@ import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type Das
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
-import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
 import { pendingSwitchFor, requestedSwitchModel, switchOffersFast, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
@@ -79,6 +78,7 @@ import { useSessionDevice } from "../useSessionDevice";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import { toolbarIcon } from "../toolbarIcon";
 import { useChatViewLease } from "./useChatViewLease";
+import { useMarkChatRead } from "./useMarkChatRead";
 import { ScreenActiveContext } from "../screenActivity";
 import { useOpenPage } from "../pageNavigation";
 import { usePRSummaries } from "../usePRSummaries";
@@ -153,14 +153,16 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const openPage = useOpenPage();
 	// `config` makes requests and drops on every app switch; `machine` keys what
 	// this screen shows and keeps it across one (see viewMachine.ts).
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, refreshHost, setWorkerPinned, kill, waitForConnection } = useApp();
+	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, refreshHost, setWorkerPinned, setWorkerRead, kill, waitForConnection } = useApp();
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
 	// Actions taken while the machine's route is checked again (after a return
 	// to the app, or a re-race) wait for it rather than failing.
 	// This screen shows the machine's status line, so a read the machine does
 	// not answer stays quiet here (see quietUnanswered).
+	const boardRow = sessions.find((row) => row.id === session.id);
 	const conversation = useMobileConversation(config, machine, session.id, {
+		boardReplyAt: boardRow?.replyAt,
 		waitForConnection,
 		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
 	});
@@ -181,6 +183,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [loadTurnOptionsOnView, refreshOnView]);
 	// Whether the chat can be seen: on top, or under nothing but a chat sheet.
 	const chatViewing = useChatViewLease(config, session.id, onViewing);
+	const markChatRead = useCallback((id: string, replyAt: string) => setWorkerRead(id, true, replyAt), [setWorkerRead]);
+	const conversationShown = Boolean(conversation.snapshot) && !conversation.unavailable;
+	useMarkChatRead(chatViewing && conversationShown, boardRow && { ...boardRow, replyAt: conversation.shownReplyAt }, markChatRead);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
 	// sheet is a bottom sheet over the composer, where the MCP note sits.
 	const chatFocused = useIsFocused();
@@ -1261,12 +1266,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{conversation.pendingSends.map((pendingSend) => failedSendBanner(pendingSend) ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
 		</>
 	);
-	const banners = (
-		<>
-			<LocalSessionApprovals sessionId={session.id} />
-			{statusBanners}
-		</>
-	);
+	const banners = statusBanners;
 
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).

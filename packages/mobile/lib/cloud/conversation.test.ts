@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
+import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
 import { groupConversationByTurn, queuedConversationMessages } from "../chat/timelineModel";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
@@ -52,6 +53,25 @@ describe("cloud conversation projection", () => {
 		const other = cloudConversationSnapshot(session(), [...started, event("chat.turn_aborted", { turnId: "t1", error: "The worker exited" })]);
 		expect(other.turns[0]).toMatchObject({ state: "failed", errorMessage: "The worker exited" });
 		expect(other.turns[0].usageLimit).toBeUndefined();
+	});
+
+	// A turn the control plane holds at its agent's usage limit offers Resume
+	// and auto-resume at the reset; after an account move, Resume only.
+	it("offers a turn held at its agent's usage limit, with the queue behind it waiting", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Review it" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_aborted", { turnId: "t1", error: "Usage limit exceeded", reason: "usage_limit", resetsAt: "2026-11-27T11:00:00Z" }),
+			event("chat.user_message", { turnId: "t2", text: "Then this" }),
+		];
+		const hold = { turnId: "t1", heldAt: "2026-11-27T07:00:05Z", resetsAt: "2026-11-27T11:00:00Z", autoResume: true };
+		const held = cloudConversationSnapshot(session({ agentUsageLimit: hold }), events);
+		expect(held.turns[0]).toMatchObject({ state: "failed", providerTurnId: "t1", usageLimit: { autoResume: true, resetsAt: "2026-11-27T11:00:00Z" } });
+		expect(held.turns[1].state).toBe("queued");
+		expect(held.controller.state).not.toBe("busy");
+		const moved = cloudConversationSnapshot(session({ agentUsageLimit: { ...hold, resetsAt: undefined, accountChanged: true } }), events);
+		expect(moved.turns[0].usageLimit).toEqual({ autoResume: false });
 	});
 
 	it("shows a page the control plane recorded only when it names a render of this session", () => {
@@ -400,6 +420,21 @@ describe("prompt authors in a shared session", () => {
 	});
 });
 
+describe("a cloud chat's Fast mode row", () => {
+	const models = [
+		{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+		{ id: "haiku", displayName: "Haiku", default: false },
+	];
+	const fastRows = (settings: { model?: string; fastMode?: boolean }) =>
+		turnSettingsRows(cloudConversationSnapshot(session(), [], { settings }), models, []).filter((row) => turnSettingTopic(row) === "fast");
+
+	it("shows one switch with the saved choice", () => {
+		expect(fastRows({ model: "opus", fastMode: true })).toEqual([expect.objectContaining({ kind: "boolean", enabled: true })]);
+		expect(fastRows({ model: "opus" })).toEqual([expect.objectContaining({ kind: "boolean", enabled: false })]);
+		expect(fastRows({ model: "haiku" })).toEqual([]);
+	});
+});
+
 describe("queued messages", () => {
 	const queued = () => {
 		sequence = 0;
@@ -442,4 +477,16 @@ describe("queued messages", () => {
 		expect(queuedMessageActions({ ...input, canWrite: false })).toEqual({ steer: false, delete: false });
 		expect(queuedMessageActions({ ...input, shared: true })).toEqual({ steer: false, delete: false });
 	});
+});
+
+it("shows the Cloud model fallback as a system notice, with plan and general wording", () => {
+	const notice = (payload: Record<string, unknown>) => cloudConversationSnapshot(session({ harness: "agy" }), [event("session.model_unavailable", payload)]);
+	const plan = notice({ model: "Gemini 4 Neon", usedModel: "Gemini 4 Hydrogen", harness: "agy", reason: "plan" });
+	expect(plan.items).toEqual([expect.objectContaining({ kind: "activity", activityKind: "system", status: "completed",
+		summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead.", detail: { event: "session.model_unavailable" } })]);
+	for (const payload of [{ model: "Gemini 4 Neon", reason: "plan" }, { model: "Gemini 4 Neon", usedModel: "Gemini 4 Hydrogen" }]) {
+		expect(notice(payload).items[0]).toMatchObject({ summary: "Gemini 4 Neon isn't available to your AGY account in the cloud, so this session uses the default model." });
+	}
+	expect(notice({ model: " ", usedModel: "Gemini 4 Hydrogen", reason: "plan" }).items).toEqual([]);
+	expect(cloudConversationSnapshot(session(), []).items).toEqual([]);
 });

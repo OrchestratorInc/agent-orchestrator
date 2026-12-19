@@ -1,7 +1,7 @@
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -32,7 +32,7 @@ import { latestEventAt } from "../../../lib/archive/archiveOrder";
 import { useLatestArchivedAt } from "../../../lib/archive/useLatestArchivedAt";
 import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
-import { hostedProjectKey } from "../../../lib/hostedRows";
+import { hostedProjectKey, type HostedProjectRow } from "../../../lib/hostedRows";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
 import { useWorkerSearch, WorkerSearchField } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
@@ -53,6 +53,7 @@ import {
 import { space } from "../../../lib/tokens";
 import { hostedProjectSections } from "../../../lib/hostedRows";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
+import { useStripOrderLoaded } from "../../../lib/stripOrder";
 import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
 import { reachIsLoading } from "../../../lib/machineConnection";
 
@@ -104,15 +105,35 @@ export default function FleetScreen() {
 	// the board: to the machine chip, and to the project the filter picked.
 	// Rows follow the Projects page's order (needs attention first).
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
-	const orchestratorRows = useMemo(
-		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
+	const prevOrchestratorRows = useRef<readonly HostedProjectRow[]>([]);
+	const orchestratorRows = useMemo(() => {
+		const next = hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
 			.flatMap((section) => section.data)
 			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
-			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId),
-		[cloud, hostStates, workerEnvironmentId, workerProjectId],
-	);
-	// One square is a strip only when a project was picked: unfiltered, a lone
-	// project's orchestrator is the Projects page's.
+			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId);
+		const prev = prevOrchestratorRows.current;
+		if (
+			prev.length === next.length &&
+			prev.every((row, index) => {
+				const other = next[index];
+				return (
+					hostedProjectKey(row.project) === hostedProjectKey(other.project) &&
+					row.project.name === other.project.name &&
+					row.project.hostName === other.project.hostName &&
+					row.project.repo === other.project.repo &&
+					row.action === other.action &&
+					row.link?.id === other.link?.id &&
+					row.link?.status === other.link?.status &&
+					row.link?.hasRuntime === other.link?.hasRuntime &&
+					row.link?.isTerminal === other.link?.isTerminal
+				);
+			})
+		) {
+			return prev;
+		}
+		prevOrchestratorRows.current = next;
+		return next;
+	}, [cloud, hostStates, workerEnvironmentId, workerProjectId]);
 	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),
@@ -315,11 +336,12 @@ export default function FleetScreen() {
 	// workers are on screen.
 	const navigation = useNavigation();
 	const barHeight = useHeaderHeight();
-	const stripShown = !unpaired && orchestratorRows.length >= (projectPicked ? 1 : 2);
+	const stripOrderLoaded = useStripOrderLoaded();
+	const stripShown = !unpaired && stripOrderLoaded && orchestratorRows.length > 0;
 	// Where the strip ends in the list's content, measured.
 	const [stripEnd, setStripEnd] = useState(0);
 	const [pastStrip, setPastStrip] = useState(false);
-	const stripRef = useRef<View>(null);
+	const stripRef = useRef<ViewInstance>(null);
 	const measureStrip = useCallback((event: LayoutChangeEvent) => {
 		const end = Math.round(event.nativeEvent.layout.y + event.nativeEvent.layout.height);
 		setStripEnd((previous) => (previous === end ? previous : end));
@@ -380,7 +402,6 @@ export default function FleetScreen() {
 					rows={orchestratorRows}
 					busyProjects={busyProjects}
 					selectedProjectKey={projectPicked ? workerProjectId : undefined}
-					minRows={projectPicked ? 1 : 2}
 					scope={`${workerEnvironmentId}\n${workerProjectId}`}
 					onOpen={openOrchestrator}
 				/>

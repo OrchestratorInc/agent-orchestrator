@@ -29,6 +29,8 @@ export function startsInPlace(provider: string | undefined): boolean {
 export const SHARE_FEATURE = "share";
 /** Offering feature of a control plane that starts Cloud standalone agents (POST /orgs/{orgId}/standalone-agents). */
 export const STANDALONE_AGENTS_FEATURE = "standalone_agents";
+/** Offering feature of a control plane that offers Orchestrator V2's cloud orchestrators (POST /orgs/{orgId}/orchestrators). */
+export const ORCHESTRATORS_FEATURE = "orchestrators";
 /** Offering feature the control plane sends while its session attachment routes are on. */
 export const ATTACHMENTS_FEATURE = "attachments";
 /** Offering feature the control plane sends when a queued chat message can be edited (editQueuedMessage). */
@@ -77,6 +79,13 @@ export const MENTIONS_FEATURE = "mentions";
  * compute badge. Without it none of them show.
  */
 export const BYO_COMPUTE_FEATURE = "byo_compute";
+/**
+ * Offering feature of a control plane that reads a session's pull request
+ * details and writes comments, thread resolves, state changes and a chosen
+ * merge method as the person. Without it the Cloud PR tab shows the PR's
+ * status only, reads no details and offers none of those writes.
+ */
+export const PULL_REQUEST_ACTIONS_FEATURE = "pull-request-actions";
 /**
  * Offering feature the control plane sends when its sessions can be forked:
  * Fork on a Cloud chat's turns, the session menu and the inspector's Forks.

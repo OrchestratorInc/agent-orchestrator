@@ -11,7 +11,8 @@ import { rehypeExcerptSource, excerptElementProps } from "../../lib/rehype-excer
  * Raw HTML is escaped, not rendered. Agent output is only as trustworthy as the
  *     files it just read, so `rehype-raw` runs only where a caller passes it with a
  *     sanitizer (GitHub review bodies); otherwise markdown-only is
- *     the whole sanitization story and there is no schema to get wrong, with two
+ *     the whole sanitization story (a bare `<br>` becomes a markdown line break
+ *     via `remark-html-breaks`, never raw HTML) and there is no schema to get wrong, with two
  *     exceptions: ```mermaid fences render as diagrams through `MermaidBlock`,
  *     whose SVG passes through mermaid's strict mode plus DOMPurify with
  *     active-content tags forbidden; and formulas render through `MathFormula`,
@@ -45,7 +46,11 @@ import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
-import { WrapText } from "@/components/app-icons";
+import { ChevronRight, FileText, WrapText } from "@/components/app-icons";
+import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
+import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
+import { HoverCard, HoverCardTrigger } from "../ui/hover-card";
+import { parseArtifactLink } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
@@ -57,6 +62,7 @@ import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISL
 import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
+import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
 import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
@@ -80,6 +86,7 @@ import { ChatPathMenu, ChatPathMenuContext } from "../ChatPathMenu";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, type SessionLinkPreview } from "../SessionLinkPreviewCard";
 import {
 	explicitWorkspaceFilePath,
+	escapesCurrency,
 	createWorkspaceFileLookup,
 	isAbsoluteFileReference,
 	normalizeWorkspaceFileReference,
@@ -118,8 +125,12 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 	);
 });
 
-/** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
-const PLUGINS = [remarkGfm, remarkSessionLinks];
+/**
+ * GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks — plus
+ * literal `<br>` tags as line breaks, the one HTML tag agents rely on (inside
+ * table cells). It becomes a markdown break node, not raw HTML.
+ */
+const PLUGINS = [remarkGfm, remarkSessionLinks, remarkHtmlBreaks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
@@ -139,6 +150,12 @@ const InertImages = createContext(false);
 /** Web links fetch their site icon on render and their preview on hover or focus. */
 const LinkPreviews = createContext(true);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
+/**
+ * Set by a reply drawn as bubbles (a bot's): each link to an artifact in its text
+ * reports itself here, so the reply can show that artifact as a card under its bubbles.
+ */
+export const ArtifactLinkReport = createContext<((href: string) => void) | undefined>(undefined);
+
 const OpenChatLink = createContext<{
 	sessionId?: string;
 	open?: (url: string) => void;
@@ -308,6 +325,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	linkPreviews = true,
 	remarkPlugins,
 	rehypePlugins,
+	sourceOffset = 0,
 }: {
 	text: string;
 	streaming?: boolean;
@@ -330,6 +348,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
 	remarkPlugins?: Options["remarkPlugins"];
 	rehypePlugins?: Options["rehypePlugins"];
+	/** Where `text` begins in the message it is a part of, so a comment on it quotes the right stretch of the message. */
+	sourceOffset?: number;
 }) {
 	const renderMath = useUiStore((state) => state.renderMath);
 	const plugins = useMemo(() => {
@@ -337,8 +357,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		return remarkPlugins ? [...base, ...remarkPlugins] : base;
 	}, [renderMath, remarkPlugins]);
 	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: 0 }]],
-		[rehypePlugins],
+		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: sourceOffset }]],
+		[rehypePlugins, sourceOffset],
 	);
 
 	return (
@@ -686,6 +706,11 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const sessionLink = Boolean(route && isAoLink(route));
 	// A place in the app (Settings, a project's board) has no hover card and is not an artifact.
 	const placeLink = Boolean(href && isAppLink(href));
+	const reportArtifact = useContext(ArtifactLinkReport);
+	const artifactHref = href && sessionLink && !placeLink && parseArtifactLink(href) ? href : undefined;
+	useEffect(() => {
+		if (artifactHref) reportArtifact?.(artifactHref);
+	}, [artifactHref, reportArtifact]);
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
 	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
@@ -775,7 +800,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			rel="noreferrer noopener"
 			data-chat-chip={fileChip ? "" : undefined}
 			data-message-token={sessionChip ? "session" : undefined}
-			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5 align-middle") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
+			data-pr-chip={!sessionChip && chip ? "" : undefined}
+			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{sessionChip && route ? (
 				canReadSessions
@@ -1046,7 +1072,9 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const insideFileChip = useContext(InsideFileChip);
 	const insideArtifactLink = useContext(InsideArtifactLink);
 	const text = typeof children === "string" ? children : undefined;
-	const file = useWorkspaceFile(text);
+	// An escaped amount (`~\$235/mo`) is text: its backslash is no path separator.
+	const pathText = text && !escapesCurrency(text) ? text : undefined;
+	const file = useWorkspaceFile(pathText);
 	if (isInlineMath(className)) return <span {...positions} data-excerpt-block=""><MathFormula tex={text ?? ""} /></span>;
 	// An artifact's name is not code: it reads in the UI font, like its rows and
 	// headers. It is still inline code in the source, so excerpts map it as one.
@@ -1066,8 +1094,8 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 		// files, cut short, a folder) still wears its icon, on a plain chip.
 		const named = text ? namedPath(text, findDir) : undefined;
 		const plain = named ? <NamedPathChip named={named}><code {...positions} data-excerpt-kind="inline-code" className="[overflow-wrap:anywhere]">{children}</code></NamedPathChip> : code;
-		if (text?.includes("/") && openSession) return <ArtifactPathCode text={text} unlisted={plain}>{name}</ArtifactPathCode>;
-		const path = text ? explicitWorkspaceFilePath(text) : undefined;
+		if (pathText?.includes("/") && openSession) return <ArtifactPathCode text={pathText} unlisted={plain}>{name}</ArtifactPathCode>;
+		const path = pathText ? explicitWorkspaceFilePath(pathText) : undefined;
 		return path ? <ChatPathMenu path={path}>{plain}</ChatPathMenu> : plain;
 	}
 	const openFile = () => file.open(workspaceFileReferenceLine(text ?? ""));
@@ -1304,3 +1332,52 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
 		</UserTextRenderer.Provider>
 	);
 });
+
+/**
+ * The artifacts a reply links to, as preview cards under its bubbles in a bubbles
+ * chat: the artifact's picture, then its name. A card opens the artifact as its
+ * link does, and hovering shows the link's own preview. A link whose artifact is
+ * not listed (yet) gets no card; the link in the text still stands.
+ */
+export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
+	const { openSession, sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
+	const source = useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind);
+	const cards = hrefs.flatMap((href) => {
+		const target = parseArtifactLink(href);
+		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
+		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
+		return session && artifact ? [{ href, session, artifact }] : [];
+	});
+	if (cards.length === 0) return null;
+	return (
+		// Small cards: a pointer to the artifact, not a preview to read. Hovering shows the larger one.
+		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
+			{cards.map(({ href, session, artifact }) => {
+				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
+				return (
+					<li key={href} className="w-40 min-w-0">
+						<HoverCard>
+							<HoverCardTrigger asChild>
+								<button
+									type="button"
+									onClick={() => openSession?.(href)}
+									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:bg-interactive-hover"
+								>
+									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
+										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+									</span>
+									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
+										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
+										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+									</span>
+								</button>
+							</HoverCardTrigger>
+							<ArtifactLinkPreviewCard href={href} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+						</HoverCard>
+					</li>
+				);
+			})}
+		</ul>
+	);
+}
