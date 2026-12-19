@@ -50,12 +50,13 @@ export function uniqueOrchestratorName(base: string, taken: readonly string[]): 
 	}
 }
 
-/** The objective step's preview: the orchestrator and what it works toward, by name. */
-function ObjectivePreview({ title, look }: { title: string; look: string }) {
+/** The template step's preview: the orchestrator, the picked template's name and what it does. */
+function ObjectivePreview({ title, description, look }: { title: string; description: string; look: string }) {
 	return (
 		<>
 			<PreviewMascot look={look} />
 			<h3 className="mt-6 line-clamp-2 text-subtitle font-semibold text-foreground">{title}</h3>
+			<p className="mt-1.5 text-control text-muted-foreground">{description}</p>
 		</>
 	);
 }
@@ -273,7 +274,11 @@ export function NewOrchestratorOnboarding() {
 		<OnboardingDialog
 			step="objective"
 			preview={
-				<ObjectivePreview title={t(objective ? objective.title : "projectBots.objectives.scratch")} look={look} />
+				<ObjectivePreview
+					title={t(objective ? objective.title : "projectBots.objectives.scratch")}
+					description={t(objective ? objective.subtitle : "projectBots.objectives.scratchBlurb")}
+					look={look}
+				/>
 			}
 			heading={t("projectBots.objective.placeholder")}
 			onClose={close}

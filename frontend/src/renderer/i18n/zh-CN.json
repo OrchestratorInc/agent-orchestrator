@@ -7571,6 +7571,7 @@
 	"projectBots.create.cloudLoadFailed": "无法连接 Orchestrator Cloud。请重试。",
 	"projectBots.objectives.writeOwn": "写下你自己的目标",
 	"projectBots.objectives.scratch": "从头开始",
+	"projectBots.objectives.scratchBlurb": "白纸一张，雄心满满。追什么，你说了算。",
 	"projectBots.objectives.tooLong": "此目标过长。请缩短后继续。",
 	"projectBots.create.cloneFromUrl": "从 URL 克隆",
 	"projectBots.create.changeFolder": "更改文件夹",

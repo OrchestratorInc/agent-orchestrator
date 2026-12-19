@@ -7569,6 +7569,7 @@
 	"projectBots.create.cloudLoadFailed": "Couldn't reach Orchestrator Cloud. Try again.",
 	"projectBots.objectives.writeOwn": "Write your own objective",
 	"projectBots.objectives.scratch": "Start from scratch",
+	"projectBots.objectives.scratchBlurb": "Blank slate, big plans. You say what we chase.",
 	"projectBots.objectives.tooLong": "This objective is too long. Shorten it to continue.",
 	"projectBots.create.cloneFromUrl": "Clone from URL",
 	"projectBots.create.changeFolder": "Change folder",

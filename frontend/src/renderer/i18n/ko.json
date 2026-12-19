@@ -7589,6 +7589,7 @@
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud에 연결할 수 없습니다. 다시 시도해 주세요.",
 	"projectBots.objectives.writeOwn": "직접 목표 작성",
 	"projectBots.objectives.scratch": "처음부터 만들기",
+	"projectBots.objectives.scratchBlurb": "빈 캔버스, 큰 계획. 무엇을 쫓을지는 당신이 정해요.",
 	"projectBots.objectives.tooLong": "목표가 너무 깁니다. 계속하려면 줄여 주세요.",
 	"projectBots.create.cloneFromUrl": "URL에서 복제",
 	"projectBots.create.changeFolder": "폴더 변경",
