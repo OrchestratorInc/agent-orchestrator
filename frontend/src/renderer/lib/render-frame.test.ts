@@ -344,18 +344,124 @@ describe("render page bootstrap", () => {
 		const page = bootPage();
 		page.context({ comments: { on: true, picking: true, marks: [] } });
 		const event = () => ({ isTrusted: true, target: page.page.body, composedPath: () => [page.page.body, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
-		for (const type of ["pointerdown", "mousedown", "submit", "click"]) {
+		for (const type of ["pointerdown", "mousedown", "submit", "click", "dragstart"]) {
 			const pressed = event();
 			page.emitDocument(type, pressed);
 			expect(pressed.stopImmediatePropagation, type).toHaveBeenCalled();
-			expect(pressed.preventDefault, type).toHaveBeenCalled();
+			// A press on text keeps its default, so a drag can select.
+			if (type === "pointerdown" || type === "mousedown") expect(pressed.preventDefault, type).not.toHaveBeenCalled();
+			else expect(pressed.preventDefault, type).toHaveBeenCalled();
 		}
+		// A press on a control neither focuses nor opens it.
+		const select = page.page.createElement("select");
+		page.page.body.append(select);
+		const onControl = { ...event(), target: select };
+		page.emitDocument("mousedown", onControl);
+		expect(onControl.preventDefault).toHaveBeenCalled();
 		expect(page.postMessage.mock.calls.map(([message]) => (message as { method: string }).method)).not.toContain("ao/commentPick");
 		// Out of comment mode the page has its presses.
 		page.context({ comments: { on: true, picking: false, marks: [] } });
 		const press = event();
 		page.emitDocument("mousedown", press);
 		expect(press.preventDefault).not.toHaveBeenCalled();
+	});
+
+	it("in comment mode, a released selection opens a comment on its text, not on the element", () => {
+		const page = bootPage();
+		const paragraph = page.page.createElement("p");
+		paragraph.innerHTML = "Revenue grew <span hidden>quietly</span> by 12% <b>this</b> quarter";
+		page.page.body.append(paragraph);
+		const view = page.page.defaultView as unknown as { Range: typeof Range };
+		view.Range.prototype.getBoundingClientRect = () => new DOMRect(30, 40, 120, 18);
+		page.context({ comments: { on: true, picking: true, pending: null, marks: [] } });
+		const range = page.page.createRange();
+		range.setStart(paragraph.firstChild!, 8);
+		range.setEnd(paragraph.querySelector("b")!.firstChild!, 4);
+		page.page.getSelection()!.removeAllRanges();
+		page.page.getSelection()!.addRange(range);
+		const release = () => ({ isTrusted: true, target: paragraph, composedPath: () => [paragraph, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		page.emitDocument("mouseup", release());
+		// The click that ends the drag picks nothing.
+		page.emitDocument("click", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		const picks = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: object }).filter((message) => message.method === "ao/commentPick");
+		// The hidden text counts, as it does when an element is picked, so the pin finds it again.
+		expect(picks.map((pick) => pick.params)).toEqual([{ text: "grew quietly by 12% this", name: "", tag: "p", rect: { x: 30, y: 40, w: 120, h: 18 } }]);
+		expect(page.page.getSelection()!.isCollapsed).toBe(true);
+
+		// A whitespace-only selection opens nothing; out of comment mode a selection opens nothing either.
+		const blank = page.page.createElement("p");
+		blank.textContent = "   ";
+		page.page.body.append(blank);
+		page.page.getSelection()!.selectAllChildren(blank);
+		page.emitDocument("mouseup", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		page.context({ comments: { on: true, picking: false, marks: [] } });
+		page.page.getSelection()!.selectAllChildren(paragraph);
+		page.emitDocument("mouseup", release());
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(page.postMessage.mock.calls.filter(([message]) => (message as { method: string }).method === "ao/commentPick")).toHaveLength(1);
+		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+	});
+
+	it("in comment mode, cuts a long selection's quote and tint at 5000 visible characters", () => {
+		const page = bootPage();
+		const first = page.page.createElement("p");
+		first.textContent = "a ".repeat(4999) + "b";
+		const second = page.page.createElement("p");
+		second.textContent = "after the cut";
+		page.page.body.append(first, second);
+		const view = page.page.defaultView as unknown as { Range: typeof Range };
+		const measured: string[] = [];
+		view.Range.prototype.getBoundingClientRect = function (this: Range) {
+			measured.push(this.toString());
+			return new DOMRect(0, 0, 10, 10);
+		};
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		page.page.getSelection()!.selectAllChildren(page.page.body);
+		page.emitDocument("mouseup", { isTrusted: true, button: 0, target: first, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		page.frames.splice(0).forEach((frame) => frame());
+		const pick = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { text: string } }).find((message) => message.method === "ao/commentPick");
+		// The node ends right at the cap: neither the quote nor the box it reports reach the next one.
+		expect(pick?.params.text).toBe(("a ".repeat(4999) + "b"));
+		expect(measured.at(-1)).toBe(first.textContent);
+		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+	});
+
+	it("in comment mode, comments on no selection made before it, and keeps focus moves from the page", () => {
+		const page = bootPage();
+		const paragraph = page.page.createElement("p");
+		paragraph.textContent = "Old selection";
+		const button = page.page.createElement("button");
+		button.textContent = "Save";
+		const link = page.page.createElement("a");
+		link.href = "#top";
+		link.textContent = "Top";
+		page.page.body.append(paragraph, button, link);
+		button.getBoundingClientRect = () => new DOMRect(0, 0, 40, 20);
+		page.page.getSelection()!.selectAllChildren(paragraph);
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		expect(page.page.getSelection()!.isCollapsed).toBe(true);
+		const press = (target: Element) => ({ isTrusted: true, button: 0, target, composedPath: () => [target, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		page.emitDocument("mouseup", press(button));
+		page.emitDocument("click", press(button));
+		page.frames.splice(0).forEach((frame) => frame());
+		const picks = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { tag: string } }).filter((message) => message.method === "ao/commentPick");
+		expect(picks.map((pick) => pick.params.tag)).toEqual(["button"]);
+		// A secondary press keeps no default, so it selects nothing.
+		const secondary = { ...press(paragraph), button: 2 };
+		page.emitDocument("mousedown", secondary);
+		expect(secondary.preventDefault).toHaveBeenCalled();
+
+		link.blur = vi.fn();
+		Object.defineProperty(page.page, "activeElement", { configurable: true, get: () => link });
+		const focusin = { isTrusted: true, target: link, stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() };
+		page.emitDocument("focusin", focusin);
+		expect(focusin.stopImmediatePropagation).toHaveBeenCalled();
+		// Blurred once the press has had its default, which a blur inside it would cancel.
+		expect(link.blur).not.toHaveBeenCalled();
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(link.blur).toHaveBeenCalled();
 	});
 
 	it("puts the pins on the root, so a positioned body does not move them off their text", () => {
@@ -377,6 +483,7 @@ describe("render page bootstrap", () => {
 		page.emitDocument("click", { isTrusted: true, target: heading, composedPath: () => [heading, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
 		top = -80;
 		page.emitDocument("scroll", {});
+		page.frames.splice(0).forEach((frame) => frame());
 		expect(page.postMessage).toHaveBeenCalledWith(expect.objectContaining({
 			method: "ao/commentPickRect",
 			params: { rect: { x: 10, y: -80, w: 200, h: 24 } },

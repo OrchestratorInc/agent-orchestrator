@@ -35,7 +35,7 @@ function bootCloudPage({ framed = true } = {}) {
 	const rangeBox = (rect: DOMRect) => {
 		(frame.contentWindow as unknown as { Range: typeof Range }).Range.prototype.getBoundingClientRect = () => rect;
 	};
-	return { page, postMessage, windowEvents, context, click, rangeBox };
+	return { page, view, postMessage, windowEvents, context, click, rangeBox, emitDocument };
 }
 
 afterEach(() => document.body.replaceChildren());
@@ -103,6 +103,39 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 			method: "ao/commentPick",
 			params: expect.objectContaining({ text: "Revenue", tag: "section" }),
 		}), "*");
+	});
+
+	it("reports released selected text as the local bootstrap does, without a script's text", () => {
+		const cloud = bootCloudPage();
+		const section = cloud.page.createElement("section");
+		section.innerHTML = `<p>Revenue up</p><script>var q = 1;</script><p>Costs down</p>`;
+		cloud.page.body.append(section);
+		cloud.rangeBox(new DOMRect(5, 6, 70, 40));
+		cloud.context({ comments: { on: true, picking: true, marks: [] } });
+		cloud.page.getSelection()!.selectAllChildren(section);
+		cloud.emitDocument("mouseup", { isTrusted: true, target: section, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		expect(cloud.postMessage).toHaveBeenCalledWith({
+			jsonrpc: "2.0",
+			method: "ao/commentPick",
+			params: { text: "Revenue up Costs down", name: "", tag: "section", rect: { x: 5, y: 6, w: 70, h: 40 } },
+		}, "*");
+		// The tint follows the box the host has open: a new pick's text, an earlier pick's again once that box is back, none without a box.
+		const highlights = new Map<string, { ranges: Range[] }>();
+		Object.assign(cloud.view, { CSS: { highlights }, Highlight: class { ranges: Range[]; constructor(...ranges: Range[]) { this.ranges = ranges; } } });
+		const tinted = () => highlights.get("ao-comment-pending")?.ranges.map((range) => range.toString());
+		const release = () => cloud.emitDocument("mouseup", { isTrusted: true, button: 0, target: section, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		cloud.page.getSelection()!.selectAllChildren(section.firstElementChild!);
+		release();
+		cloud.context({ comments: { on: true, picking: true, pending: "Revenue up", marks: [] } });
+		cloud.page.getSelection()!.selectAllChildren(section.lastElementChild!);
+		release();
+		expect(tinted()).toEqual(["Costs down"]);
+		cloud.context({ comments: { on: true, picking: false, pending: "Costs down", marks: [] } });
+		expect(tinted()).toEqual(["Costs down"]);
+		cloud.context({ comments: { on: true, picking: false, pending: "Revenue up", marks: [] } });
+		expect(tinted()).toEqual(["Revenue up"]);
+		cloud.context({ comments: { on: true, picking: false, pending: null, marks: [] } });
+		expect(highlights.has("ao-comment-pending")).toBe(false);
 	});
 
 	it("scrolls a reveal into view once its text appears, and not again for the same reveal", () => {

@@ -77,7 +77,8 @@ function usePlaceBeside(popoverRef: RefObject<HTMLElement | null>, frame: HTMLIF
 /**
  * Comments on a local HTML artifact's page, through the page's bootstrap: in
  * comment mode (the header's Comments button) the page outlines the element
- * under the pointer and a click opens a comment on it, beside it; unsent
+ * under the pointer and a click opens a comment on it, beside it (released
+ * selected text opens one on that text); unsent
  * comments show tinted with numbered pins, and a pin, or the comment in the
  * file's list, opens its popover beside its text. Esc closes the open comment,
  * then leaves comment mode.
@@ -97,10 +98,11 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	const [theme] = useState(() => commentBridgeTheme());
 	// Where each picked element is in the frame, by its comment box's key: every open box keeps its place.
 	const [pickedBoxes, setPickedBoxes] = useState<Record<string, FrameBox>>({});
-	// The latest pick's key, whose box follows its element as the page scrolls.
-	const lastPickRef = useRef<string | null>(null);
+	// The box last picked: shown over the other open boxes until it closes, and the one that follows the page as it scrolls.
+	const [activeKey, setActiveKey] = useState<string | null>(null);
 	const [shownBox, setShownBox] = useState<FrameBox | null>(null);
-	const target = annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
+	const target = annotation.targets.find((open) => isPickedTarget(open) && open.path === path && fileAnnotationKey(open) === activeKey)
+		?? annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
 	const targetKey = target ? fileAnnotationKey(target) : null;
 	const pickedBox = targetKey ? pickedBoxes[targetKey] ?? null : null;
 	// A box that closed lets its place go.
@@ -116,7 +118,8 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	);
 	const shownIndex = shownId ? comments.findIndex((comment) => comment.id === shownId) : -1;
 	const reveal = shownIndex >= 0 ? shownId : null;
-	const context = useMemo(() => ({ on: true, picking, accent: theme.accent, tint: theme.tint, marks, reveal }), [marks, picking, reveal, theme]);
+	const pending = target?.quote ?? null;
+	const context = useMemo(() => ({ on: true, picking, pending, accent: theme.accent, tint: theme.tint, marks, reveal }), [marks, pending, picking, reveal, theme]);
 	const contextRef = useRef(context);
 	contextRef.current = context;
 
@@ -160,14 +163,14 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 				const nextKey = fileAnnotationKey(next);
 				// A new pick replaces another box left empty.
 				for (const open of model.targets) if (isPickedTarget(open) && open.path === path && fileAnnotationKey(open) !== nextKey && !model.draftFor(open).trim()) model.cancel(open);
-				lastPickRef.current = nextKey;
+				setActiveKey(nextKey);
 				const box = params.rect;
 				setPickedBoxes((boxes) => ({ ...boxes, [nextKey]: box }));
 				setShown(null);
-				// Picking the same element again keeps its open box, and what it holds (begin would close it).
+				// Picking the same element again brings its open box back, with what it holds (begin would close it).
 				if (!model.targets.some((open) => fileAnnotationKey(open) === nextKey)) model.begin(next);
 			} else if (method === "ao/commentPickRect") {
-				const pickKey = lastPickRef.current;
+				const pickKey = stateRef.current.targetKey;
 				if (pickKey && isBox(params.rect)) {
 					const box = params.rect;
 					setPickedBoxes((boxes) => (pickKey in boxes ? { ...boxes, [pickKey]: box } : boxes));

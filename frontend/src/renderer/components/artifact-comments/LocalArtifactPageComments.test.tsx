@@ -118,10 +118,14 @@ describe("LocalArtifactPageComments", () => {
 			);
 		}
 		render(<Stateful />);
+		const post = vi.spyOn(document.querySelector("iframe")!.contentWindow!, "postMessage");
+		const pending = () => (post.mock.calls.at(-1)?.[0] as { params: { comments: { pending?: string | null } } }).params.comments.pending;
 		act(() => useArtifactCommentsStore.getState().setPicking(key));
+		expect(pending()).toBeNull();
 		const heading = { path: "page.html", side: "file" as const, surface: "focused" as const, quote: "What happened" };
 		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
 		expect(begin).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(pending()).toBe("What happened"));
 		drafts[fileAnnotationKey(heading)] = "Rename it";
 		// The same element again: its written box stays open, not toggled shut.
 		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
@@ -139,6 +143,17 @@ describe("LocalArtifactPageComments", () => {
 		const before = box().style.top;
 		fromPage("ao/commentPickRect", { rect: { x: 10, y: 100, w: 200, h: 24 } });
 		await waitFor(() => expect(box().style.top).not.toBe(before));
+
+		// Picking an earlier written box's text again brings that box back, so the page tints what the box is on; both drafts stay.
+		drafts[fileAnnotationKey({ ...heading, quote: "Next steps" })] = "Add owners";
+		fromPage("ao/commentPick", { text: "Open questions", tag: "h2", rect: { x: 10, y: 500, w: 200, h: 24 } });
+		await waitFor(() => expect(pending()).toBe("Open questions"));
+		await userEvent.type(screen.getAllByRole("textbox").at(-1)!, "Who decides?");
+		const calls = begin.mock.calls.length;
+		fromPage("ao/commentPick", { text: "Next steps", tag: "h2", rect: { x: 10, y: 400, w: 200, h: 24 } });
+		expect(begin).toHaveBeenCalledTimes(calls);
+		await waitFor(() => expect(pending()).toBe("Next steps"));
+		expect(drafts[fileAnnotationKey({ ...heading, quote: "Open questions" })]).toBe("Who decides?");
 	});
 });
 
