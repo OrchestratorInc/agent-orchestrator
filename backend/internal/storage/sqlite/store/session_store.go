@@ -405,6 +405,10 @@ func (s *Store) DeleteTaskPreparation(ctx context.Context, id domain.SessionID) 
 		return false, errors.Errorf("begin delete task preparation %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Before the change log cleanup: clearing the chat fires the change trigger.
+	if err := clearTaskPreparationChat(ctx, tx, id); err != nil {
+		return false, errors.Errorf("delete task preparation %s chat: %w", id, err)
+	}
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM change_log
 WHERE session_id = ?
@@ -423,6 +427,39 @@ WHERE session_id = ?
 		return false, errors.Errorf("commit delete task preparation %s: %w", id, err)
 	}
 	return rows > 0, nil
+}
+
+// ClearTaskPreparationChat removes the conversation and provider identity an
+// early agent left on an unclaimed row.
+func (s *Store) ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return errors.Errorf("begin clear task preparation %s chat: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := clearTaskPreparationChat(ctx, tx, id); err != nil {
+		return errors.Errorf("clear task preparation %s chat: %w", id, err)
+	}
+	return tx.Commit()
+}
+
+func clearTaskPreparationChat(ctx context.Context, tx *sql.Tx, id domain.SessionID) error {
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM conversations
+WHERE current_session_id = ?
+  AND scope = 'session'
+  AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND is_task_preparation = 1)`, id, id); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+UPDATE sessions
+SET provider_conversation_id = '', controller_generation = '', agent_session_id = '', browser_capability_verifier = ''
+WHERE id = ? AND is_task_preparation = 1`, id)
+	return err
 }
 
 // UpdateSession writes the general mutable state of an existing session. The
