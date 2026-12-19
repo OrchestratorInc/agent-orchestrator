@@ -214,12 +214,6 @@ func Base(agentID string) ports.AgentModelCatalog {
 	switch agentID {
 	case "docker-agent":
 		return catalog(agentID, "native-default", entryMode, now, model("default", "Agent default", true))
-	case "muse":
-		return catalog(agentID, "official-catalog", entryMode, now,
-			model("muse-spark", "Muse Spark", true),
-			model("muse-spark-1.1", "Muse Spark 1.1", false),
-			model("muse-spark-1.2", "Muse Spark 1.2", false),
-		)
 	case "memcode":
 		// Memcode v0.38.1 embeds these pinnable labels in models.json. The
 		// interactive /model picker accepts the labels, not the provider IDs.
@@ -345,7 +339,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
-	if request.AgentID == "muse" || request.AgentID == "memcode" {
+	if request.AgentID == "memcode" {
 		return Base(request.AgentID), nil
 	}
 	if request.AgentID == "codex" {
@@ -919,8 +913,9 @@ func hasDiscoverySource(agentID string) bool {
 	switch agentID {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
-	// configuration catalog for Cline, DeepSeek Harness, Devin, and Docker Agent.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent":
+	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
+	// and Muse.
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -1079,6 +1074,9 @@ var catalogSchemaVersions = map[string]string{
 	"mimo-code":   "path-labels-v1",
 	"opencode":    "acp-model-options-v2",
 	"opencode-v2": "acp-model-options-v2",
+	// Catalogs cached before Muse discovery used `muse acp` hold the old
+	// hardcoded list.
+	"muse": "acp-model-options-v1",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1156,6 +1154,10 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	}
 	if agentID == "docker-agent" {
 		return "config=" + dockerAgentDiscoveryFingerprint(env)
+	}
+	if agentID == "muse" {
+		// `muse acp` lists the signed-in account's models.
+		return "auth=" + museAuthFingerprint(env)
 	}
 	if agentID == "deepseek-harness" {
 		// Not routed through configDiscoveryFingerprint: the profile is what the
