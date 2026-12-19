@@ -117,6 +117,16 @@ describe("SwipeNavigation", () => {
 		expect(history.forward).not.toHaveBeenCalled();
 	});
 
+	it("leaves a Shift scroll and its unmodified tail alone until idle", () => {
+		const { getByTestId } = render(<Harness />);
+		const pane = getByTestId("pane");
+		pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaX: -140, shiftKey: true }));
+		swipe(pane, drag(-20, 8));
+		expect(history.back).not.toHaveBeenCalled();
+		swipe(pane, drag(-20, 8));
+		expect(history.back).toHaveBeenCalledTimes(1);
+	});
+
 	it("ignores back and forward swipes when navigation gestures are disabled", () => {
 		useUiStore.setState({ navigationGestures: false });
 		const { getByTestId } = render(<Harness />);
@@ -158,6 +168,19 @@ describe("SwipeNavigation", () => {
 	});
 
 	describe("with native finger phases", () => {
+		it("cancels an armed swipe when Shift goes down without another wheel event", () => {
+			const { getByTestId } = render(<Harness />);
+			const pane = getByTestId("pane");
+			const puck = pane.querySelector('[data-swipe-puck="back"]');
+			fingers("down");
+			swipe(pane, drag(-20, 8), 0);
+			expect(puck).toHaveAttribute("data-armed");
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+			expect(puck).toHaveStyle({ opacity: "0" });
+			fingers("up");
+			expect(history.back).not.toHaveBeenCalled();
+		});
+
 		it("goes back as soon as a fast swipe decays into momentum, before the scroll ends", () => {
 			const { getByTestId } = render(<Harness />);
 			const pane = getByTestId("pane");
