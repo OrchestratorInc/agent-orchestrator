@@ -3020,6 +3020,7 @@
 	"shell.harnessUpdate.installingNow": "Wird installiert",
 	"shell.harnessUpdate.updatingNow": "Wird aktualisiert",
 	"shell.harnessUpdate.updated": "{{agent}} aktualisiert",
+	"shell.harnessUpdate.installed": "{{agent}} installiert",
 	"shell.harnessUpdate.failed": "Update von {{agent}} fehlgeschlagen",
 	"shell.harnessUpdate.open": "{{agent}} in den Agenten-Einstellungen öffnen",
 	"shell.harnessUpdate.openFailed": "Update von {{agent}} fehlgeschlagen. Diagnose öffnen",

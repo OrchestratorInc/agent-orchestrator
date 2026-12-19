@@ -71,8 +71,9 @@ function useHarnessUpdateStrip(enabled: boolean): HarnessUpdateStrip {
 	const readiness = useAgentReadinessQuery(enabled);
 	const observe = useHarnessUpdateActivityStore((state) => state.observe);
 	const outcomes = useHarnessUpdateActivityStore((state) => state.outcomes);
-	useEffect(() => observe(jobs.data), [jobs.data, observe]);
 	const installed = useMemo(() => installedAgentIds(readiness.data), [readiness.data]);
+	const installedKnown = readiness.data !== undefined;
+	useEffect(() => observe(jobs.data, installedKnown ? installed : undefined), [jobs.data, installed, installedKnown, observe]);
 	return enabled ? harnessUpdateStrip(jobs.data, outcomes, installed) : null;
 }
 
@@ -108,7 +109,7 @@ function useStripText(strip: NonNullable<HarnessUpdateStrip>) {
 	const agent = agentLabel(strip.outcome.agentId);
 	return strip.kind === "failed"
 		? { title: t("shell.harnessUpdate.failed", { agent }), note: null, label: t("shell.harnessUpdate.openFailed", { agent }) }
-		: { title: t("shell.harnessUpdate.updated", { agent }), note: null, label: t("shell.harnessUpdate.open", { agent }) };
+		: { title: t(strip.outcome.fresh ? "shell.harnessUpdate.installed" : "shell.harnessUpdate.updated", { agent }), note: null, label: t("shell.harnessUpdate.open", { agent }) };
 }
 
 function StripProgress({ percent, waiting, className }: { percent?: number; waiting: boolean; className?: string }) {

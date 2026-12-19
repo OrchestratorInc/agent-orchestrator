@@ -15,7 +15,7 @@ import { TooltipProvider } from "./ui/tooltip";
 
 const installed = new Set<AgentId>(["claude-code", "codex"]);
 const job = (target: string, status: InstallJob["status"], extra: Partial<InstallJob> = {}) => ({ target, status, ...extra }) as InstallJob;
-const outcome = (agentId: AgentId, status: HarnessUpdateOutcome["status"], seq: number, extra: Partial<InstallJob> = {}): HarnessUpdateOutcome => ({ agentId, status, seq, job: job(agentId, status, extra) });
+const outcome = (agentId: AgentId, status: HarnessUpdateOutcome["status"], seq: number, extra: Partial<InstallJob> = {}): HarnessUpdateOutcome => ({ agentId, status, seq, fresh: false, job: job(agentId, status, extra) });
 
 describe("harnessUpdateStrip", () => {
 	it("is empty while no agent is updating", () => {
@@ -154,6 +154,16 @@ describe("sidebar harness update strip", () => {
 		expect(screen.getByText("Codex updated", { selector: "[aria-live]" })).toBeInTheDocument();
 		act(() => { vi.advanceTimersByTime(HARNESS_UPDATE_DONE_MS); });
 		await waitFor(() => expect(screen.queryByTestId("sidebar-harness-update-done")).toBeNull());
+	});
+
+	it("says a first install is installed, not updated", async () => {
+		jobs = [job("cursor", "installing")];
+		const client = mount();
+		await screen.findByTestId("sidebar-harness-update-active");
+		await waitFor(() => expect(useHarnessUpdateActivityStore.getState().running.get("cursor")?.fresh).toBe(true));
+		act(() => client.setQueryData(installJobsQueryKey, [job("cursor", "succeeded")]));
+		await screen.findByTestId("sidebar-harness-update-done");
+		expect(screen.getByText("Cursor installed", { selector: "[aria-live]" })).toBeInTheDocument();
 	});
 
 	it("never reports a job that ended before the app saw it run", async () => {

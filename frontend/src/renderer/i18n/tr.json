@@ -3521,6 +3521,7 @@
 	"shell.harnessUpdate.installingNow": "Kuruluyor",
 	"shell.harnessUpdate.updatingNow": "Güncelleniyor",
 	"shell.harnessUpdate.updated": "{{agent}} güncellendi",
+	"shell.harnessUpdate.installed": "{{agent}} yüklendi",
 	"shell.harnessUpdate.failed": "{{agent}} güncellemesi başarısız oldu",
 	"shell.harnessUpdate.open": "Ajanlar ayarlarında aç: {{agent}}",
 	"shell.harnessUpdate.openFailed": "{{agent}} güncellemesi başarısız oldu. Tanılamaları aç",

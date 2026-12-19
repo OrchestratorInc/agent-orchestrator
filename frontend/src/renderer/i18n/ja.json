@@ -3020,6 +3020,7 @@
 	"shell.harnessUpdate.installingNow": "インストール中",
 	"shell.harnessUpdate.updatingNow": "更新中",
 	"shell.harnessUpdate.updated": "{{agent}} を更新しました",
+	"shell.harnessUpdate.installed": "{{agent}} をインストールしました",
 	"shell.harnessUpdate.failed": "{{agent}} の更新に失敗",
 	"shell.harnessUpdate.open": "エージェント設定で {{agent}} を開く",
 	"shell.harnessUpdate.openFailed": "{{agent}} の更新に失敗しました。診断を開く",

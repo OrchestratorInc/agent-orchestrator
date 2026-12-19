@@ -3570,6 +3570,7 @@
 	"shell.harnessUpdate.installingNow": "Установка",
 	"shell.harnessUpdate.updatingNow": "Обновление",
 	"shell.harnessUpdate.updated": "{{agent}} обновлён",
+	"shell.harnessUpdate.installed": "{{agent}} установлен",
 	"shell.harnessUpdate.failed": "Сбой обновления {{agent}}",
 	"shell.harnessUpdate.open": "Открыть {{agent}} в настройках агентов",
 	"shell.harnessUpdate.openFailed": "Сбой обновления {{agent}}. Открыть диагностику",

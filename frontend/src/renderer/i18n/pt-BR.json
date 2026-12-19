@@ -3081,6 +3081,7 @@
 	"shell.harnessUpdate.installingNow": "Instalando",
 	"shell.harnessUpdate.updatingNow": "Atualizando",
 	"shell.harnessUpdate.updated": "{{agent}} atualizado",
+	"shell.harnessUpdate.installed": "{{agent}} instalado",
 	"shell.harnessUpdate.failed": "Falha ao atualizar {{agent}}",
 	"shell.harnessUpdate.open": "Abrir {{agent}} nas configurações de Agentes",
 	"shell.harnessUpdate.openFailed": "Falha ao atualizar {{agent}}. Abrir o diagnóstico",

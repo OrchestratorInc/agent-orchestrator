@@ -8,47 +8,53 @@ export type HarnessUpdateOutcome = {
 	agentId: AgentId;
 	status: "succeeded" | "failed";
 	job: InstallJob;
+	fresh: boolean;
 	seq: number;
 };
 
 type HarnessUpdateActivityState = {
-	/** Agents seen with an active job, keyed to that job's start time. */
-	running: ReadonlyMap<AgentId, string | undefined>;
+	/** Agents seen with an active job: that job's start time, and whether the agent was missing when it started. */
+	running: ReadonlyMap<AgentId, HarnessUpdateRun>;
 	outcomes: Partial<Record<AgentId, HarnessUpdateOutcome>>;
-	observe: (jobs: readonly InstallJob[] | undefined) => void;
+	observe: (jobs: readonly InstallJob[] | undefined, installed?: ReadonlySet<AgentId>) => void;
 	clear: (agentId: AgentId) => void;
 };
 
 const AGENTS = new Set<string>(AGENT_OPTIONS);
 const isAgentJob = (job: InstallJob): job is InstallJob & { target: AgentId } => AGENTS.has(job.target);
 
+type HarnessUpdateRun = { startedAt?: string; fresh: boolean };
+
 let seq = 0;
 
 export const useHarnessUpdateActivityStore = create<HarnessUpdateActivityState>((set, get) => ({
 	running: new Map(),
 	outcomes: {},
-	observe: (jobs) => {
+	observe: (jobs, installed) => {
 		if (!jobs) return;
 		const { running, outcomes } = get();
-		let nextRunning: Map<AgentId, string | undefined> | undefined;
+		let nextRunning: Map<AgentId, HarnessUpdateRun> | undefined;
 		let nextOutcomes: Partial<Record<AgentId, HarnessUpdateOutcome>> | undefined;
 		for (const job of jobs) {
 			if (!isAgentJob(job)) continue;
 			const agentId = job.target;
 			const startedAt = job.startedAt ?? undefined;
 			if (isActiveInstallJob(job)) {
-				if (!running.has(agentId) || running.get(agentId) !== startedAt) (nextRunning ??= new Map(running)).set(agentId, startedAt);
+				const seen = running.get(agentId);
+				const sameRun = seen !== undefined && seen.startedAt === startedAt;
+				const fresh = (sameRun && seen.fresh) || (installed !== undefined && !installed.has(agentId));
+				if (!sameRun || seen.fresh !== fresh) (nextRunning ??= new Map(running)).set(agentId, { startedAt, fresh });
 				if (outcomes[agentId]) delete (nextOutcomes ??= { ...outcomes })[agentId];
 				continue;
 			}
-			if (!running.has(agentId)) continue;
 			const watched = running.get(agentId);
+			if (!watched) continue;
 			(nextRunning ??= new Map(running)).delete(agentId);
 			// After a daemon restart the list can hold an older run's result, not the one watched.
-			if (watched && startedAt && watched !== startedAt) continue;
+			if (watched.startedAt && startedAt && watched.startedAt !== startedAt) continue;
 			const status = job.status === "succeeded" ? "succeeded" : isFailedInstallJob(job) ? "failed" : undefined;
 			if (!status) continue;
-			const outcome: HarnessUpdateOutcome = { agentId, status, job, seq: ++seq };
+			const outcome: HarnessUpdateOutcome = { agentId, status, job, fresh: watched.fresh, seq: ++seq };
 			(nextOutcomes ??= { ...outcomes })[agentId] = outcome;
 			if (status === "succeeded") {
 				window.setTimeout(() => {
