@@ -550,12 +550,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
 	createdPRs := &createdPRClaimer{}
+	orchestratorAlerts := orchestratorNotifications{store: store, settings: settingsSvc}
+	notificationWriter.SetOrchestratorWaiting(orchestratorAlerts.waiting)
 	chatSvc := chatsvc.New(chatsvc.Options{
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
 		PRCreated:           createdPRs.ClaimCreatedPRs,
 		Notify:              notificationWriter.Notify,
 		ResolveNotification: notificationWriter.Resolve,
 		RepliesNotify:       settingsSvc.NotificationsRevampEnabled,
+		OrchestratorReply:   orchestratorAlerts.reply,
 		TurnsDispatched:     lcStack.LCM.ChatTurnsDispatched,
 		Store:               store,
 		Sessions:            store,
@@ -1102,9 +1105,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	followUpSvc.OnCreated(healthLoop.Poke)
 	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
-		Store: store, Mode: settingsSvc.OrchestratorMode,
+		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.Notify,
 		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
-		ArtifactDir: func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
+		Notifications: settingsSvc.OrchestratorNotifications,
+		ArtifactDir:   func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)

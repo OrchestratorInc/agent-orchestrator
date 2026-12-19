@@ -1933,6 +1933,20 @@ describe("SessionView", () => {
 		expect(screen.getAllByRole("button", { name: "close file:src/App.tsx" })).toHaveLength(1);
 	});
 
+	it("does not publish the agent as visible while a file tab covers it", () => {
+		workerSession("sess-1").mode = "chat";
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBe("worker");
+
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBeUndefined();
+
+		fireEvent.click(screen.getByRole("button", { name: "close file:src/App.tsx" }));
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBe("worker");
+	});
+
 	it("opens a shell from the terminal shortcut when the session has none", () => {
 		shellTerminalsState.data = [];
 		render(<SessionView sessionId="sess-1" />);
