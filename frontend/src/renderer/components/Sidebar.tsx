@@ -103,7 +103,7 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
 import type { MoveTarget } from "../lib/move-runner";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
-import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce, remoteConversationKeptCurrent } from "../hooks/useConversation";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
@@ -3276,8 +3276,10 @@ const SessionRow = memo(function SessionRow({
 		if (!canPrefetchChat || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
 		if (cached?.data !== undefined) {
-			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
-			else if (cached.isInvalidated) refreshLocalConversationOnce(queryClient, session.id);
+			if (session.hostId) {
+				// A chat its followed stream keeps current has nothing to read.
+				if (!remoteConversationKeptCurrent(queryClient, session.id, session.hostId)) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
+			} else if (cached.isInvalidated) refreshLocalConversationOnce(queryClient, session.id);
 			return;
 		}
 		void queryClient.prefetchInfiniteQuery(conversationQueryOptions(session.id, session.hostId));
