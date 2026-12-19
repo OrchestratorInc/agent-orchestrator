@@ -2,7 +2,15 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../lib/api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:3001" }));
+const apiMocks = vi.hoisted(() => ({
+	get: vi.fn(async () => ({ data: { sessions: [] as Array<Record<string, unknown>> }, error: undefined })),
+	post: vi.fn(async () => ({ data: { sessionId: "ao-1", stoppedCount: 1 }, error: undefined })),
+}));
+
+vi.mock("../lib/api-client", () => ({
+	getApiBaseUrl: () => "http://127.0.0.1:3001",
+	apiClient: { GET: apiMocks.get, POST: apiMocks.post },
+}));
 
 import { ComputerUsePanel } from "./ComputerUsePanel";
 import type { ComputerUseTimelineEntry } from "../hooks/useComputerUseTimeline";
@@ -54,5 +62,21 @@ describe("ComputerUsePanel", () => {
 		const { container } = render(<ComputerUsePanel entries={[entries[2]]} sessionId="ao-1" />);
 		expect(screen.getByText("No screenshot yet")).toBeInTheDocument();
 		expect(container.querySelector('[data-ruto-scene="computerUse"]')).toBeInTheDocument();
+	});
+
+	it("shows Emergency stop when an engine run is active and calls the stop route", async () => {
+		apiMocks.get.mockResolvedValueOnce({
+			data: { sessions: [{ sessionId: "cu_1", aoSessionId: "ao-1", stopped: false }] },
+			error: undefined,
+		});
+		render(<ComputerUsePanel entries={entries} sessionId="ao-1" />);
+
+		const stopButton = await screen.findByRole("button", { name: "Emergency stop" });
+		await userEvent.click(stopButton);
+
+		expect(apiMocks.post).toHaveBeenCalledWith(
+			"/api/v1/computer-use/sessions/{sessionId}/stop",
+			expect.objectContaining({ params: { path: { sessionId: "ao-1" } } }),
+		);
 	});
 });

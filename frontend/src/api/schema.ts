@@ -1807,6 +1807,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/computer-use/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read local-first computer-use engine configuration (planner mode, vision provider, safety policy, key readiness) */
+        get: operations["getComputerUseConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update local-first computer-use engine configuration */
+        patch: operations["updateComputerUseConfig"];
+        trace?: never;
+    };
     "/api/v1/computer-use/daemon/start": {
         parameters: {
             query?: never;
@@ -1867,6 +1885,23 @@ export interface paths {
         };
         /** List the computer-use tools this desktop offers to the computers it lends its screen to */
         get: operations["listLentComputerUseAgentTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read redacted computer-use latency scorecard and token usage metrics */
+        get: operations["getComputerUseMetrics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1944,6 +1979,23 @@ export interface paths {
         patch: operations["updateComputerUseRemoteTarget"];
         trace?: never;
     };
+    "/api/v1/computer-use/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active live computer-use engine sessions */
+        get: operations["listComputerUseSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/computer-use/sessions/{sessionId}/screenshots/{name}": {
         parameters: {
             query?: never;
@@ -1955,6 +2007,23 @@ export interface paths {
         get: operations["getComputerUseScreenshot"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/sessions/{sessionId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Emergency-stop active computer-use tasks for a session */
+        post: operations["stopComputerUseSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2004,6 +2073,40 @@ export interface paths {
         };
         /** Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions */
         get: operations["getComputerUseStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute a goal-driven desktop task through AO's local-first computer-use layer */
+        post: operations["runComputerUseTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Loopback WebSocket endpoint for local desktop computer-use clients (Connect -> Observe -> Decide -> Parse -> Execute -> Verify) */
+        get: operations["connectComputerUseSessionWS"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9771,9 +9874,43 @@ export interface components {
             /** @description Cua Driver's own environment report (cua-driver doctor). */
             report: string;
         };
+        ComputerUseEngineConfig: {
+            activeRuns: number;
+            apiKeyEnv: string;
+            baseUrl?: string;
+            defaultUrl: string;
+            dryRun: boolean;
+            freefallUrl?: string;
+            hasApiKey: boolean;
+            localShortcuts: boolean;
+            maxSteps: number;
+            maxTokens: number;
+            model: string;
+            /** @enum {string} */
+            plannerMode: "streaming" | "baseline" | "freefall";
+            /** @enum {string} */
+            provider: "openai" | "anthropic" | "openai_compatible";
+            safety: components["schemas"]["ComputerUseSafetyPolicy"];
+        };
         ComputerUseImage: {
             mimeType: string;
             path: string;
+        };
+        ComputerUseMetricsSummary: {
+            byVariant: components["schemas"]["ComputerUseVariantScorecard"][];
+            duplicateRejected: number;
+            localShortcutCount: number;
+            /** Format: int64 */
+            p50Ms: number;
+            /** Format: int64 */
+            p95Ms: number;
+            recent: components["schemas"]["ComputerUseRequestMetric"][];
+            safetyBlocked: number;
+            staleRejected: number;
+            successCount: number;
+            totalInputTokens: number;
+            totalOutputTokens: number;
+            totalRequests: number;
         };
         ComputerUsePermissions: {
             /**
@@ -9830,9 +9967,64 @@ export interface components {
             /** @description The other computer's remote-host address. */
             url: string;
         };
+        ComputerUseRequestMetric: {
+            action?: string;
+            /** Format: date-time */
+            at: string;
+            /** Format: int64 */
+            captureMs: number;
+            /** Format: int64 */
+            dispatchMs: number;
+            errorCategory?: string;
+            /** Format: int64 */
+            firstCommandMs: number;
+            /** Format: int64 */
+            firstTokenMs: number;
+            inputTokens: number;
+            localShortcut: boolean;
+            model?: string;
+            outcome: string;
+            outputTokens: number;
+            provider?: string;
+            requestId: string;
+            sessionId?: string;
+            /** Format: int64 */
+            totalMs: number;
+            /** Format: int64 */
+            uploadMs: number;
+            variant: string;
+            /** Format: int64 */
+            verifyMs: number;
+        };
+        ComputerUseSafetyPolicy: {
+            blockCredentialEntry: boolean;
+            blockDeletion: boolean;
+            blockPurchases: boolean;
+            blockSending: boolean;
+        };
+        ComputerUseSessionSnapshot: {
+            activeRequest: boolean;
+            aoSessionId?: string;
+            goal?: string;
+            hasPending: boolean;
+            /** Format: date-time */
+            lastActivityAt: string;
+            /** Format: int64 */
+            latestRevision: number;
+            sessionId: string;
+            /** Format: date-time */
+            startedAt: string;
+            stepsExecuted: number;
+            stopReason?: string;
+            stopped: boolean;
+            window: components["schemas"]["ComputerUseWindowBinding"];
+        };
         ComputerUseSessionTargetResponse: {
             /** @description Where the session's computer-use calls run: "local" or the remote host ID. A session that started before computer use moved keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started. */
             target?: string;
+        };
+        ComputerUseSessionsResponse: {
+            sessions: components["schemas"]["ComputerUseSessionSnapshot"][];
         };
         ComputerUseStatus: {
             /** @description The cua-driver executable AO runs. */
@@ -9857,6 +10049,78 @@ export interface components {
             updateAvailable: boolean;
             version?: string;
         };
+        ComputerUseStopSessionRequest: {
+            reason?: string;
+        };
+        ComputerUseStopSessionResponse: {
+            sessionId: string;
+            stoppedCount: number;
+        };
+        ComputerUseTaskRequest: {
+            /** @description Application name to match or launch when pid/windowId are omitted. */
+            app?: string;
+            /** @description Plan and validate commands without sending input. */
+            dryRun?: null | boolean;
+            /** @description Natural-language goal for AO's local computer-use layer to perform on the bound window. */
+            goal: string;
+            /** @description Override the maximum Observe-Decide-Execute-Verify steps (1..50). */
+            maxSteps?: number;
+            /** @description Process ID of the target window. */
+            pid?: number;
+            /** @description AO session ID owning this task. */
+            sessionId?: string;
+            /** @description Computer target bound to the calling session (local or remote host ID). */
+            target?: string;
+            /**
+             * Format: int64
+             * @description Window ID of the target window.
+             */
+            windowId?: number;
+            /** @description Optional window title substring to pick the right window. */
+            windowTitle?: string;
+        };
+        ComputerUseTaskResult: {
+            images: components["schemas"]["ComputerUseImage"][];
+            inputTokens: number;
+            model?: string;
+            notice?: string;
+            outputTokens: number;
+            plannerMode: string;
+            provider?: string;
+            runId: string;
+            /** @enum {string} */
+            status: "completed" | "refused" | "stopped" | "safety_blocked" | "dry_run" | "max_steps" | "failed";
+            steps: components["schemas"]["ComputerUseTaskStepReport"][];
+            summary: string;
+            /** Format: int64 */
+            totalMs: number;
+            window: components["schemas"]["ComputerUseWindowBinding"];
+        };
+        ComputerUseTaskStepReport: {
+            action: string;
+            /** Format: int64 */
+            captureMs: number;
+            commandId: string;
+            /** Format: int64 */
+            dispatchMs: number;
+            error?: string;
+            /** Format: int64 */
+            firstCommandMs: number;
+            /** Format: int64 */
+            firstTokenMs: number;
+            inputTokens: number;
+            localShortcut: boolean;
+            ok: boolean;
+            outputTokens: number;
+            /** Format: int64 */
+            revision: number;
+            source: string;
+            step: number;
+            summary: string;
+            /** Format: int64 */
+            totalMs: number;
+            variant: string;
+        };
         ComputerUseTimelineEntry: {
             /** @description The arguments the agent passed, without the ones AO sets itself. */
             arguments?: {
@@ -9875,6 +10139,31 @@ export interface components {
         };
         ComputerUseTimelineResponse: {
             entries: components["schemas"]["ComputerUseTimelineEntry"][];
+        };
+        ComputerUseVariantScorecard: {
+            count: number;
+            inputTokens: number;
+            outputTokens: number;
+            /** Format: int64 */
+            p50Ms: number;
+            /** Format: int64 */
+            p95Ms: number;
+            successCount: number;
+            variant: string;
+        };
+        ComputerUseWindowBinding: {
+            app?: string;
+            geometry: components["schemas"]["ComputerUseWindowGeometry"];
+            pid: number;
+            title?: string;
+            /** Format: int64 */
+            windowId: number;
+        };
+        ComputerUseWindowGeometry: {
+            height: number;
+            width: number;
+            x?: number;
+            y?: number;
         };
         ConnectorEnvelope: {
             connector: components["schemas"]["ConnectorResponse"];
@@ -14598,6 +14887,20 @@ export interface components {
         };
         UpdateCommitAttributionRequest: {
             enabled: null | boolean;
+        };
+        UpdateComputerUseEngineConfigRequest: {
+            baseUrl?: null | string;
+            dryRun?: null | boolean;
+            freefallUrl?: null | string;
+            localShortcuts?: null | boolean;
+            maxSteps?: null | number;
+            maxTokens?: null | number;
+            model?: null | string;
+            /** @enum {null|string} */
+            plannerMode?: "streaming" | "baseline" | "freefall" | null;
+            /** @enum {null|string} */
+            provider?: "openai" | "anthropic" | "openai_compatible" | null;
+            safety?: components["schemas"]["ComputerUseSafetyPolicy"];
         };
         UpdateComputerUseRemoteDeviceRequest: {
             on: null | boolean;
@@ -22088,6 +22391,95 @@ export interface operations {
             };
         };
     };
+    getComputerUseConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseEngineConfig"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateComputerUseConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateComputerUseEngineConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseEngineConfig"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     startComputerUseDaemon: {
         parameters: {
             query?: never;
@@ -22306,6 +22698,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getComputerUseMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseMetricsSummary"];
                 };
             };
             /** @description Internal Server Error */
@@ -22583,6 +23013,44 @@ export interface operations {
             };
         };
     };
+    listComputerUseSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseSessionsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getComputerUseScreenshot: {
         parameters: {
             query?: never;
@@ -22617,6 +23085,60 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    stopComputerUseSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputerUseStopSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseStopSessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22782,6 +23304,113 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    runComputerUseTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputerUseTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseTaskResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    connectComputerUseSessionWS: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching Protocols */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

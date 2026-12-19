@@ -702,6 +702,22 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ComputeruseTimelineEntry":                        "ComputerUseTimelineEntry",
 	"ControllersComputerUseTimelineResponse":          "ComputerUseTimelineResponse",
 	"ControllersComputerUseSessionTargetResponse":     "ComputerUseSessionTargetResponse",
+	"ComputeruseEngineConfigView":                     "ComputerUseEngineConfig",
+	"ComputeruseEngineConfig":                         "ComputerUseEngineConfigBase",
+	"ComputeruseSafetyPolicy":                         "ComputerUseSafetyPolicy",
+	"ComputeruseUpdateEngineConfigRequest":            "UpdateComputerUseEngineConfigRequest",
+	"ComputeruseTaskRequest":                          "ComputerUseTaskRequest",
+	"ComputeruseTaskResult":                           "ComputerUseTaskResult",
+	"ComputeruseTaskStepReport":                       "ComputerUseTaskStepReport",
+	"ComputeruseWindowBinding":                        "ComputerUseWindowBinding",
+	"ComputeruseWindowGeometry":                       "ComputerUseWindowGeometry",
+	"ComputeruseMetricsSummary":                       "ComputerUseMetricsSummary",
+	"ComputeruseVariantScorecard":                     "ComputerUseVariantScorecard",
+	"ComputeruseRequestMetric":                        "ComputerUseRequestMetric",
+	"ComputeruseSessionSnapshot":                      "ComputerUseSessionSnapshot",
+	"ControllersComputerUseSessionsResponse":          "ComputerUseSessionsResponse",
+	"ControllersComputerUseStopSessionRequest":        "ComputerUseStopSessionRequest",
+	"ComputeruseStopSessionResponse":                  "ComputerUseStopSessionResponse",
 	// service/systeminstall: Job backs both StartInstallResponse and
 	// InstallStatusResponse (they're the same Go type), so it reflects to one
 	// shared component — name it after the domain concept, not either alias.
@@ -1647,6 +1663,78 @@ func computerUseOperations() []operation {
 			summary: "Give the stored target a saved host's new address and credential",
 			reqBody: controllers.UpdateComputerUseRemoteTargetRequest{},
 			resps:   remoteResps(http.StatusBadRequest),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/config", id: "getComputerUseConfig", tag: "computer-use",
+			summary: "Read local-first computer-use engine configuration (planner mode, vision provider, safety policy, key readiness)",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseEngineConfigResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/computer-use/config", id: "updateComputerUseConfig", tag: "computer-use",
+			summary: "Update local-first computer-use engine configuration",
+			reqBody: controllers.UpdateComputerUseEngineConfigRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseEngineConfigResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/metrics", id: "getComputerUseMetrics", tag: "computer-use",
+			summary: "Read redacted computer-use latency scorecard and token usage metrics",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseMetricsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/computer-use/tasks", id: "runComputerUseTask", tag: "computer-use",
+			summary: "Execute a goal-driven desktop task through AO's local-first computer-use layer",
+			reqBody: controllers.ComputerUseTaskRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseTaskResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/sessions", id: "listComputerUseSessions", tag: "computer-use",
+			summary: "List active live computer-use engine sessions",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseSessionsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/computer-use/sessions/{sessionId}/stop", id: "stopComputerUseSession", tag: "computer-use",
+			summary:    "Emergency-stop active computer-use tasks for a session",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ComputerUseStopSessionRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseStopSessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/ws", id: "connectComputerUseSessionWS", tag: "computer-use",
+			summary: "Loopback WebSocket endpoint for local desktop computer-use clients (Connect -> Observe -> Decide -> Parse -> Execute -> Verify)",
+			resps: []respUnit{
+				{http.StatusSwitchingProtocols, ""},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 	}
 }

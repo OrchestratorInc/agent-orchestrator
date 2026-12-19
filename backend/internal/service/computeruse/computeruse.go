@@ -201,6 +201,15 @@ type Service struct {
 	// remoteRunning counts the calls from other computers running now, which
 	// maxRemoteCalls bounds; guarded by mu.
 	remoteRunning int
+
+	dataDir                string
+	engineStore            engineConfigStore
+	engineCfg              EngineConfig
+	gateway                *Gateway
+	metrics                *metricsStore
+	executorOverride       DeviceExecutor
+	visionProviderOverride VisionProvider
+	visionHTTPClient       *http.Client
 }
 
 // SetEnabled supplies the "Let agents use this computer" setting, which Call
@@ -221,6 +230,7 @@ func (s *Service) computerUseEnabled(ctx context.Context) bool {
 // New returns a Service that saves screenshots under dataDir/computer-use.
 func New(driver Driver, dataDir string) *Service {
 	background, stop := context.WithCancel(context.Background())
+	engineStore := newEngineConfigStore(dataDir)
 	return &Service{
 		driver:      driver,
 		images:      newImageStore(dataDir),
@@ -230,6 +240,11 @@ func New(driver Driver, dataDir string) *Service {
 		sessionless: map[string]bool{},
 		snapshots:   snapshotWindows{windows: map[string]window{}},
 		remote:      newRemoteStore(dataDir),
+		dataDir:     dataDir,
+		engineStore: engineStore,
+		engineCfg:   engineStore.load(),
+		gateway:     newGateway(),
+		metrics:     &metricsStore{},
 	}
 }
 
@@ -247,6 +262,9 @@ func (s *Service) Installed(ctx context.Context) (bool, error) {
 // the background context and adds its worker under the same lock, so no worker
 // is added once Wait may have begun.
 func (s *Service) Close(ctx context.Context) error {
+	if s.gateway != nil {
+		s.gateway.StopAll("daemon_shutdown")
+	}
 	s.mu.Lock()
 	s.stop()
 	s.mu.Unlock()
@@ -372,6 +390,64 @@ func (s *Service) Doctor(ctx context.Context) (string, error) {
 // there instead (remote.go). A stopped service is started once and the call
 // retried.
 func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, error) {
+	tool := strings.TrimSpace(request.Tool)
+	if !toolNamePattern.MatchString(tool) {
+		return CallResult{}, invalidTool(tool)
+	}
+	switch tool {
+	case "computer_use_task":
+		taskReq := taskRequestFromCall(request)
+		res, err := s.RunTask(ctx, taskReq)
+		if err != nil {
+			return CallResult{Tool: tool, Images: res.Images}, err
+		}
+		return CallResult{Tool: tool, Result: res, Images: res.Images, Notice: res.Notice}, nil
+	case "computer_use_stop":
+		id := request.SessionID
+		if raw, ok := request.Arguments["sessionId"].(string); ok && strings.TrimSpace(raw) != "" {
+			id = strings.TrimSpace(raw)
+		}
+		res, err := s.StopSession(ctx, id, "agent_stop")
+		if err != nil {
+			return CallResult{Tool: tool, Images: []Image{}}, err
+		}
+		return CallResult{Tool: tool, Result: res, Images: []Image{}}, nil
+	}
+	return s.callDriverTool(ctx, request)
+}
+
+func taskRequestFromCall(request CallRequest) TaskRequest {
+	req := TaskRequest{
+		SessionID: request.SessionID,
+		Target:    request.Target,
+	}
+	if request.Arguments == nil {
+		return req
+	}
+	req.Goal, _ = request.Arguments["goal"].(string)
+	req.PID = toInt(request.Arguments["pid"])
+	req.WindowID = toInt64(request.Arguments["window_id"])
+	if req.WindowID == 0 {
+		req.WindowID = toInt64(request.Arguments["windowId"])
+	}
+	req.App, _ = request.Arguments["app"].(string)
+	req.WindowTitle, _ = request.Arguments["window_title"].(string)
+	if req.WindowTitle == "" {
+		req.WindowTitle, _ = request.Arguments["windowTitle"].(string)
+	}
+	req.MaxSteps = toInt(request.Arguments["max_steps"])
+	if req.MaxSteps == 0 {
+		req.MaxSteps = toInt(request.Arguments["maxSteps"])
+	}
+	if v, ok := request.Arguments["dry_run"].(bool); ok {
+		req.DryRun = &v
+	} else if v, ok := request.Arguments["dryRun"].(bool); ok {
+		req.DryRun = &v
+	}
+	return req
+}
+
+func (s *Service) callDriverTool(ctx context.Context, request CallRequest) (CallResult, error) {
 	tool := strings.TrimSpace(request.Tool)
 	if !toolNamePattern.MatchString(tool) {
 		return CallResult{}, invalidTool(tool)

@@ -5273,6 +5273,68 @@ paths:
         on; screenshots are saved to files and returned as paths
       tags:
       - computer-use
+  /api/v1/computer-use/config:
+    get:
+      operationId: getComputerUseConfig
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseEngineConfig'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read local-first computer-use engine configuration (planner mode, vision
+        provider, safety policy, key readiness)
+      tags:
+      - computer-use
+    patch:
+      operationId: updateComputerUseConfig
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateComputerUseEngineConfigRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseEngineConfig'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Update local-first computer-use engine configuration
+      tags:
+      - computer-use
   /api/v1/computer-use/daemon/start:
     post:
       operationId: startComputerUseDaemon
@@ -5440,6 +5502,31 @@ paths:
           description: Not Implemented
       summary: List the computer-use tools this desktop offers to the computers it
         lends its screen to
+      tags:
+      - computer-use
+  /api/v1/computer-use/metrics:
+    get:
+      operationId: getComputerUseMetrics
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseMetricsSummary'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read redacted computer-use latency scorecard and token usage metrics
       tags:
       - computer-use
   /api/v1/computer-use/permissions/grant:
@@ -5624,6 +5711,31 @@ paths:
       summary: Give the stored target a saved host's new address and credential
       tags:
       - computer-use
+  /api/v1/computer-use/sessions:
+    get:
+      operationId: listComputerUseSessions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseSessionsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List active live computer-use engine sessions
+      tags:
+      - computer-use
   /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}:
     get:
       operationId: getComputerUseScreenshot
@@ -5668,6 +5780,51 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Read one screenshot an AO session's computer-use call saved
+      tags:
+      - computer-use
+  /api/v1/computer-use/sessions/{sessionId}/stop:
+    post:
+      operationId: stopComputerUseSession
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ComputerUseStopSessionRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseStopSessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Emergency-stop active computer-use tasks for a session
       tags:
       - computer-use
   /api/v1/computer-use/sessions/{sessionId}/target:
@@ -5785,6 +5942,82 @@ paths:
           description: Service Unavailable
       summary: Report whether Cua Driver is installed, its version and update, its
         background service, and macOS permissions
+      tags:
+      - computer-use
+  /api/v1/computer-use/tasks:
+    post:
+      operationId: runComputerUseTask
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ComputerUseTaskRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseTaskResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Execute a goal-driven desktop task through AO's local-first computer-use
+        layer
+      tags:
+      - computer-use
+  /api/v1/computer-use/ws:
+    get:
+      operationId: connectComputerUseSessionWS
+      responses:
+        "101":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Switching Protocols
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Loopback WebSocket endpoint for local desktop computer-use clients
+        (Connect -> Observe -> Decide -> Parse -> Execute -> Verify)
       tags:
       - computer-use
   /api/v1/connectors:
@@ -29008,6 +29241,58 @@ components:
       required:
       - report
       type: object
+    ComputerUseEngineConfig:
+      properties:
+        activeRuns:
+          type: integer
+        apiKeyEnv:
+          type: string
+        baseUrl:
+          type: string
+        defaultUrl:
+          type: string
+        dryRun:
+          type: boolean
+        freefallUrl:
+          type: string
+        hasApiKey:
+          type: boolean
+        localShortcuts:
+          type: boolean
+        maxSteps:
+          type: integer
+        maxTokens:
+          type: integer
+        model:
+          type: string
+        plannerMode:
+          enum:
+          - streaming
+          - baseline
+          - freefall
+          type: string
+        provider:
+          enum:
+          - openai
+          - anthropic
+          - openai_compatible
+          type: string
+        safety:
+          $ref: '#/components/schemas/ComputerUseSafetyPolicy'
+      required:
+      - plannerMode
+      - provider
+      - model
+      - localShortcuts
+      - dryRun
+      - maxSteps
+      - maxTokens
+      - safety
+      - hasApiKey
+      - apiKeyEnv
+      - defaultUrl
+      - activeRuns
+      type: object
     ComputerUseImage:
       properties:
         mimeType:
@@ -29017,6 +29302,52 @@ components:
       required:
       - path
       - mimeType
+      type: object
+    ComputerUseMetricsSummary:
+      properties:
+        byVariant:
+          items:
+            $ref: '#/components/schemas/ComputerUseVariantScorecard'
+          type: array
+        duplicateRejected:
+          type: integer
+        localShortcutCount:
+          type: integer
+        p50Ms:
+          format: int64
+          type: integer
+        p95Ms:
+          format: int64
+          type: integer
+        recent:
+          items:
+            $ref: '#/components/schemas/ComputerUseRequestMetric'
+          type: array
+        safetyBlocked:
+          type: integer
+        staleRejected:
+          type: integer
+        successCount:
+          type: integer
+        totalInputTokens:
+          type: integer
+        totalOutputTokens:
+          type: integer
+        totalRequests:
+          type: integer
+      required:
+      - totalRequests
+      - successCount
+      - localShortcutCount
+      - staleRejected
+      - duplicateRejected
+      - safetyBlocked
+      - p50Ms
+      - p95Ms
+      - totalInputTokens
+      - totalOutputTokens
+      - byVariant
+      - recent
       type: object
     ComputerUsePermissions:
       properties:
@@ -29120,6 +29451,126 @@ components:
       - label
       - url
       type: object
+    ComputerUseRequestMetric:
+      properties:
+        action:
+          type: string
+        at:
+          format: date-time
+          type: string
+        captureMs:
+          format: int64
+          type: integer
+        dispatchMs:
+          format: int64
+          type: integer
+        errorCategory:
+          type: string
+        firstCommandMs:
+          format: int64
+          type: integer
+        firstTokenMs:
+          format: int64
+          type: integer
+        inputTokens:
+          type: integer
+        localShortcut:
+          type: boolean
+        model:
+          type: string
+        outcome:
+          type: string
+        outputTokens:
+          type: integer
+        provider:
+          type: string
+        requestId:
+          type: string
+        sessionId:
+          type: string
+        totalMs:
+          format: int64
+          type: integer
+        uploadMs:
+          format: int64
+          type: integer
+        variant:
+          type: string
+        verifyMs:
+          format: int64
+          type: integer
+      required:
+      - requestId
+      - at
+      - variant
+      - localShortcut
+      - captureMs
+      - uploadMs
+      - firstTokenMs
+      - firstCommandMs
+      - dispatchMs
+      - verifyMs
+      - totalMs
+      - inputTokens
+      - outputTokens
+      - outcome
+      type: object
+    ComputerUseSafetyPolicy:
+      properties:
+        blockCredentialEntry:
+          type: boolean
+        blockDeletion:
+          type: boolean
+        blockPurchases:
+          type: boolean
+        blockSending:
+          type: boolean
+      required:
+      - blockSending
+      - blockPurchases
+      - blockDeletion
+      - blockCredentialEntry
+      type: object
+    ComputerUseSessionSnapshot:
+      properties:
+        activeRequest:
+          type: boolean
+        aoSessionId:
+          type: string
+        goal:
+          type: string
+        hasPending:
+          type: boolean
+        lastActivityAt:
+          format: date-time
+          type: string
+        latestRevision:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+        startedAt:
+          format: date-time
+          type: string
+        stepsExecuted:
+          type: integer
+        stopReason:
+          type: string
+        stopped:
+          type: boolean
+        window:
+          $ref: '#/components/schemas/ComputerUseWindowBinding'
+      required:
+      - sessionId
+      - window
+      - latestRevision
+      - activeRequest
+      - hasPending
+      - stopped
+      - stepsExecuted
+      - startedAt
+      - lastActivityAt
+      type: object
     ComputerUseSessionTargetResponse:
       properties:
         target:
@@ -29128,6 +29579,15 @@ components:
             its own, unless the user moved it from its panel. Absent when the daemon
             has not seen the session start or call since it started.'
           type: string
+      type: object
+    ComputerUseSessionsResponse:
+      properties:
+        sessions:
+          items:
+            $ref: '#/components/schemas/ComputerUseSessionSnapshot'
+          type: array
+      required:
+      - sessions
       type: object
     ComputerUseStatus:
       properties:
@@ -29173,6 +29633,171 @@ components:
       - daemon
       - imageDirectory
       type: object
+    ComputerUseStopSessionRequest:
+      properties:
+        reason:
+          type: string
+      type: object
+    ComputerUseStopSessionResponse:
+      properties:
+        sessionId:
+          type: string
+        stoppedCount:
+          type: integer
+      required:
+      - sessionId
+      - stoppedCount
+      type: object
+    ComputerUseTaskRequest:
+      properties:
+        app:
+          description: Application name to match or launch when pid/windowId are omitted.
+          type: string
+        dryRun:
+          description: Plan and validate commands without sending input.
+          type:
+          - "null"
+          - boolean
+        goal:
+          description: Natural-language goal for AO's local computer-use layer to
+            perform on the bound window.
+          type: string
+        maxSteps:
+          description: Override the maximum Observe-Decide-Execute-Verify steps (1..50).
+          type: integer
+        pid:
+          description: Process ID of the target window.
+          type: integer
+        sessionId:
+          description: AO session ID owning this task.
+          type: string
+        target:
+          description: Computer target bound to the calling session (local or remote
+            host ID).
+          type: string
+        windowId:
+          description: Window ID of the target window.
+          format: int64
+          type: integer
+        windowTitle:
+          description: Optional window title substring to pick the right window.
+          type: string
+      required:
+      - goal
+      type: object
+    ComputerUseTaskResult:
+      properties:
+        images:
+          items:
+            $ref: '#/components/schemas/ComputerUseImage'
+          type: array
+        inputTokens:
+          type: integer
+        model:
+          type: string
+        notice:
+          type: string
+        outputTokens:
+          type: integer
+        plannerMode:
+          type: string
+        provider:
+          type: string
+        runId:
+          type: string
+        status:
+          enum:
+          - completed
+          - refused
+          - stopped
+          - safety_blocked
+          - dry_run
+          - max_steps
+          - failed
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/ComputerUseTaskStepReport'
+          type: array
+        summary:
+          type: string
+        totalMs:
+          format: int64
+          type: integer
+        window:
+          $ref: '#/components/schemas/ComputerUseWindowBinding'
+      required:
+      - runId
+      - status
+      - summary
+      - window
+      - plannerMode
+      - steps
+      - images
+      - totalMs
+      - inputTokens
+      - outputTokens
+      type: object
+    ComputerUseTaskStepReport:
+      properties:
+        action:
+          type: string
+        captureMs:
+          format: int64
+          type: integer
+        commandId:
+          type: string
+        dispatchMs:
+          format: int64
+          type: integer
+        error:
+          type: string
+        firstCommandMs:
+          format: int64
+          type: integer
+        firstTokenMs:
+          format: int64
+          type: integer
+        inputTokens:
+          type: integer
+        localShortcut:
+          type: boolean
+        ok:
+          type: boolean
+        outputTokens:
+          type: integer
+        revision:
+          format: int64
+          type: integer
+        source:
+          type: string
+        step:
+          type: integer
+        summary:
+          type: string
+        totalMs:
+          format: int64
+          type: integer
+        variant:
+          type: string
+      required:
+      - step
+      - revision
+      - commandId
+      - action
+      - summary
+      - source
+      - variant
+      - localShortcut
+      - ok
+      - captureMs
+      - firstTokenMs
+      - firstCommandMs
+      - dispatchMs
+      - totalMs
+      - inputTokens
+      - outputTokens
+      type: object
     ComputerUseTimelineEntry:
       properties:
         arguments:
@@ -29214,6 +29839,65 @@ components:
           type: array
       required:
       - entries
+      type: object
+    ComputerUseVariantScorecard:
+      properties:
+        count:
+          type: integer
+        inputTokens:
+          type: integer
+        outputTokens:
+          type: integer
+        p50Ms:
+          format: int64
+          type: integer
+        p95Ms:
+          format: int64
+          type: integer
+        successCount:
+          type: integer
+        variant:
+          type: string
+      required:
+      - variant
+      - count
+      - successCount
+      - p50Ms
+      - p95Ms
+      - inputTokens
+      - outputTokens
+      type: object
+    ComputerUseWindowBinding:
+      properties:
+        app:
+          type: string
+        geometry:
+          $ref: '#/components/schemas/ComputerUseWindowGeometry'
+        pid:
+          type: integer
+        title:
+          type: string
+        windowId:
+          format: int64
+          type: integer
+      required:
+      - pid
+      - windowId
+      - geometry
+      type: object
+    ComputerUseWindowGeometry:
+      properties:
+        height:
+          type: integer
+        width:
+          type: integer
+        x:
+          type: integer
+        "y":
+          type: integer
+      required:
+      - width
+      - height
       type: object
     ConnectorEnvelope:
       properties:
@@ -41288,6 +41972,55 @@ components:
           - boolean
       required:
       - enabled
+      type: object
+    UpdateComputerUseEngineConfigRequest:
+      properties:
+        baseUrl:
+          type:
+          - "null"
+          - string
+        dryRun:
+          type:
+          - "null"
+          - boolean
+        freefallUrl:
+          type:
+          - "null"
+          - string
+        localShortcuts:
+          type:
+          - "null"
+          - boolean
+        maxSteps:
+          type:
+          - "null"
+          - integer
+        maxTokens:
+          type:
+          - "null"
+          - integer
+        model:
+          type:
+          - "null"
+          - string
+        plannerMode:
+          enum:
+          - streaming
+          - baseline
+          - freefall
+          type:
+          - "null"
+          - string
+        provider:
+          enum:
+          - openai
+          - anthropic
+          - openai_compatible
+          type:
+          - "null"
+          - string
+        safety:
+          $ref: '#/components/schemas/ComputerUseSafetyPolicy'
       type: object
     UpdateComputerUseRemoteDeviceRequest:
       properties:

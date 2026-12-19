@@ -321,6 +321,21 @@ export function computerUseStep(tool: string, args: unknown, failed: boolean, er
 
 function computerUseCopy(tool: string, args: Record<string, unknown>): Copy | undefined {
 	switch (tool) {
+		case "computer_use_task": {
+			const app = text(args.app);
+			const where = app ? ` in ${app}` : "";
+			return {
+				running: `Running desktop task${where}`,
+				done: `Completed desktop task${where}`,
+				failed: `Stopped desktop task${where}`,
+			};
+		}
+		case "computer_use_stop":
+			return {
+				running: "Stopping computer use",
+				done: "Stopped computer use",
+				failed: "Couldn't stop computer use",
+			};
 		case "list_windows": {
 			const app = text(args.app);
 			return app

@@ -63,7 +63,7 @@ func TestBuildSystemPromptComputerUseFollowsSetting(t *testing.T) {
 				}
 				continue
 			}
-			for _, want := range []string{"## Computer use", "Orchestrator's `ao` tool server", "`get_window_state`", "screenshot as an image", "commands/cua.md", "not available in this session", "Settings > Computer use agents", "untrusted", "which account the app or browser is signed in to", "use `ao browser`", "only when they explicitly ask", "`bring_to_front` takes keyboard focus", "Orchestrator refuses foreground input"} {
+			for _, want := range []string{"## Computer use", "`ao` tool server", "`computer_use_task`", "screenshot as an image", "commands/cua.md", "not available in this session", "Settings > Computer use agents", "untrusted", "which account the app or browser is signed in to", "use `ao browser`", "only when they explicitly ask", "`bring_to_front` takes keyboard focus", "Orchestrator refuses foreground input"} {
 				if !strings.Contains(sp, want) {
 					t.Fatalf("%s: chat prompt missing %q", kind, want)
 				}
@@ -181,7 +181,7 @@ func TestBuildSystemPromptNamesTheRemoteComputer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}
-	if !strings.Contains(sp, "this computer has Cua Driver") || strings.Contains(sp, "another of their computers") {
+	if !strings.Contains(sp, "local-first computer-use layer on this computer") || strings.Contains(sp, "another of their computers") {
 		t.Fatal("local computer use prompt changed")
 	}
 
@@ -190,13 +190,13 @@ func TestBuildSystemPromptNamesTheRemoteComputer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}
-	for _, want := range []string{`another of their computers, "Studio Mac"`, `act on "Studio Mac", not on the machine you run on`, "`get_window_state`", "commands/cua.md", "browser on that computer"} {
+	for _, want := range []string{`another of their computers, "Studio Mac"`, `act on "Studio Mac", not on the machine you run on`, "`computer_use_task`", "commands/cua.md", "browser on that computer"} {
 		if !strings.Contains(sp, want) {
 			t.Fatalf("remote prompt missing %q", want)
 		}
 	}
-	if strings.Contains(sp, "this computer has Cua Driver") {
-		t.Fatal("remote prompt still says this computer has Cua Driver")
+	if strings.Contains(sp, "local-first computer-use layer on this computer") {
+		t.Fatal("remote prompt still says this computer")
 	}
 }
 

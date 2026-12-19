@@ -1103,9 +1103,9 @@ func TestAgentToolsReadSchemasFromTheDriver(t *testing.T) {
 		return nil, []byte("no such tool"), errors.New("exit status 1")
 	}
 	s := newTestService(t, driver, "darwin")
-	tools, err := s.AgentTools(context.Background())
+	tools, err := s.localAgentTools(context.Background())
 	if err != nil {
-		t.Fatalf("AgentTools() error = %v", err)
+		t.Fatalf("localAgentTools() error = %v", err)
 	}
 	if len(tools) != 1 || tools[0].Name != "click" || tools[0].Description != "Click a target pid." {
 		t.Fatalf("tools = %+v, want only click", tools)
@@ -1125,8 +1125,8 @@ func TestAgentToolsReadSchemasFromTheDriver(t *testing.T) {
 	}
 
 	// The same driver version is read once.
-	if _, err := s.AgentTools(context.Background()); err != nil || len(described) != len(agentToolNames) {
-		t.Fatalf("second AgentTools() re-described: err=%v, %d calls", err, len(described))
+	if _, err := s.localAgentTools(context.Background()); err != nil || len(described) != len(agentToolNames) {
+		t.Fatalf("second localAgentTools() re-described: err=%v, %d calls", err, len(described))
 	}
 }
 
@@ -1143,7 +1143,7 @@ func TestAgentToolsSummarizeStepOnlyArguments(t *testing.T) {
 		}
 		return nil, []byte("no such tool"), errors.New("exit status 1")
 	}
-	tools, err := newTestService(t, driver, "darwin").AgentTools(context.Background())
+	tools, err := newTestService(t, driver, "darwin").localAgentTools(context.Background())
 	if err != nil || len(tools) != 1 {
 		t.Fatalf("tools = %+v, err = %v", tools, err)
 	}
