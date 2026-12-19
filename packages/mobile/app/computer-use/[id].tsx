@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApiError, computerUseScreenshot, getComputerUseTimeline, type ComputerUseEntry } from "../../lib/api";
 import { computerUseSteps } from "../../lib/computerUse";
 import type { ServerConfig } from "../../lib/config";
-import { shouldKeepPolling, userFacingError } from "../../lib/connectionError";
+import { classifyConnectionFailure, shouldKeepPolling, userFacingError } from "../../lib/connectionError";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { Feather } from "../../lib/icons";
 import { imageSourceForPlatform } from "../../lib/imageSource";
@@ -62,6 +62,11 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 					stop();
 				} else {
 					setError(userFacingError(cause));
+					if (cause instanceof ApiError && classifyConnectionFailure(cause.status) === "auth") {
+						// The machine refused this phone: stop showing what it read before.
+						setEntries(undefined);
+						setOpened(undefined);
+					}
 					if (cause instanceof ApiError && !shouldKeepPolling(cause.status)) stop();
 				}
 			}

@@ -370,7 +370,10 @@ func (s imageStore) mayBeShared(dir string) bool {
 		return true
 	}
 	shared, err := os.Stat(filepath.Join(s.root, sharedScope))
-	return err == nil && os.SameFile(info, shared)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return err != nil || os.SameFile(info, shared)
 }
 
 // existingScope returns sessionID's screenshot folder without creating it,

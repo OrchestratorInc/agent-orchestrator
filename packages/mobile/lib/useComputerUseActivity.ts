@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, getComputerUseTimeline } from "./api";
 import type { ConversationTurn } from "./chat/types";
 import { machineIdentity, type ServerConfig } from "./config";
@@ -32,6 +32,11 @@ export function useComputerUseActivity(config: ServerConfig | null | undefined, 
 	const turn = runningTurn?.id ?? "";
 	const [read, setRead] = useState<Read>();
 	const [retry, setRetry] = useState(0);
+	// Shared by both readers below, per session: a refusal or lockout either
+	// one meets holds the other too, and an older read never replaces a newer one.
+	const gate = useRef<Gate>(newGate(scope, config));
+	// A new pairing gets a fresh gate, so an old refusal does not hold it.
+	if (gate.current.scope !== scope || gate.current.config !== config) gate.current = newGate(scope, config);
 	const known = read?.scope === scope ? read : undefined;
 	const newest = known?.newest ?? null;
 	const unsupported = Boolean(known?.unsupported);
@@ -42,60 +47,83 @@ export function useComputerUseActivity(config: ServerConfig | null | undefined, 
 	useEffect(() => {
 		if (!visible || !config || !scope || unsupported) return;
 		const controller = new AbortController();
-		const reader = timelineReader(config, id, scope, controller.signal, setRead, setRetry);
-		void reader.read();
-		return () => { controller.abort(); reader.cancel(); };
+		void readTimeline(config, id, gate.current, controller.signal, setRead, setRetry);
+		return () => controller.abort();
 	}, [config, id, retry, scope, turn, unsupported, visible]);
 
 	// Then, while the running turn may still make its first step, every few seconds.
 	useEffect(() => {
 		if (!live || !config || unsupported) return;
 		const controller = new AbortController();
-		const reader = timelineReader(config, id, scope, controller.signal, setRead, setRetry);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const tick = async () => {
-			if (await reader.read() && !controller.signal.aborted) timer = setTimeout(() => void tick(), POLL_MS);
+			if (await readTimeline(config, id, gate.current, controller.signal, setRead, setRetry) && !controller.signal.aborted) timer = setTimeout(() => void tick(), POLL_MS);
 		};
 		timer = setTimeout(() => void tick(), POLL_MS);
-		return () => { controller.abort(); reader.cancel(); clearTimeout(timer); };
+		return () => { controller.abort(); clearTimeout(timer); };
 	}, [config, id, live, retry, scope, unsupported]);
+
+	// A pending lockout retry belongs to its session.
+	useEffect(() => () => clearTimeout(gate.current.lockout), [config, scope]);
 
 	return { hasSteps: newest !== null, active };
 }
 
-/** read() resolves whether polling may go on. */
-function timelineReader(
+type Gate = {
+	scope: string;
+	config: ServerConfig | null | undefined;
+	/** Reads started, and the newest one applied. */
+	started: number;
+	applied: number;
+	/** Refused for good (401, 403, an incompatible host). */
+	refused: boolean;
+	/** Locked out (429) until this time. */
+	until: number;
+	lockout?: ReturnType<typeof setTimeout>;
+};
+
+function newGate(scope: string, config: ServerConfig | null | undefined): Gate {
+	return { scope, config, started: 0, applied: 0, refused: false, until: 0 };
+}
+
+/** Resolves whether polling may go on. */
+async function readTimeline(
 	config: ServerConfig,
 	id: string,
-	scope: string,
+	gate: Gate,
 	signal: AbortSignal,
 	setRead: (read: Read) => void,
 	setRetry: (update: (retry: number) => number) => void,
-) {
-	let lockout: ReturnType<typeof setTimeout> | undefined;
-	return {
-		async read(): Promise<boolean> {
-			try {
-				const entries = await getComputerUseTimeline(config, id, signal);
-				if (signal.aborted) return false;
-				const times = entries.map((entry) => Date.parse(entry.at)).filter(Number.isFinite);
-				setRead({ scope, newest: times.length ? Math.max(...times) : null });
-				return true;
-			} catch (cause) {
-				if (signal.aborted || !(cause instanceof ApiError)) return !signal.aborted;
-				// Older daemons keep the timeline loopback-only.
-				if (cause.status === 404) {
-					setRead({ scope, newest: null, unsupported: true });
-					return false;
-				}
-				// Wait out the lockout once instead of extending it with more reads.
-				if (cause.status === 429) {
-					lockout = setTimeout(() => setRetry((retry) => retry + 1), LOCKOUT_MS);
-					return false;
-				}
-				return shouldKeepPolling(cause.status);
+): Promise<boolean> {
+	if (gate.refused || Date.now() < gate.until) return false;
+	const order = ++gate.started;
+	try {
+		const entries = await getComputerUseTimeline(config, id, signal);
+		if (signal.aborted || order < gate.applied) return !signal.aborted;
+		gate.applied = order;
+		const times = entries.map((entry) => Date.parse(entry.at)).filter(Number.isFinite);
+		setRead({ scope: gate.scope, newest: times.length ? Math.max(...times) : null });
+		return true;
+	} catch (cause) {
+		if (signal.aborted || !(cause instanceof ApiError)) return !signal.aborted;
+		// Older daemons keep the timeline loopback-only.
+		if (cause.status === 404) {
+			setRead({ scope: gate.scope, newest: null, unsupported: true });
+			return false;
+		}
+		// Wait out the lockout once instead of extending it with more reads.
+		if (cause.status === 429) {
+			if (Date.now() >= gate.until) {
+				gate.until = Date.now() + LOCKOUT_MS;
+				clearTimeout(gate.lockout);
+				gate.lockout = setTimeout(() => setRetry((retry) => retry + 1), LOCKOUT_MS);
 			}
-		},
-		cancel() { clearTimeout(lockout); },
-	};
+			return false;
+		}
+		if (!shouldKeepPolling(cause.status)) {
+			gate.refused = true;
+			return false;
+		}
+		return true;
+	}
 }
