@@ -31,6 +31,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		SplitModelVariant:    splitModelVariant,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
+		PromptErrorFailure:   promptErrorFailure,
 		EncodeProviderConversationID: func(providerID string) string {
 			return opencodeidentity.Encode(domain.HarnessOpenCodeV2, providerID)
 		},
