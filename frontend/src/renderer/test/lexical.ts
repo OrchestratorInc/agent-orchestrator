@@ -102,7 +102,7 @@ export async function placeLexicalCaretAtEnd(field: HTMLElement): Promise<void> 
 }
 
 /** Selects the text of the first draft line, as a drag or Cmd/Ctrl+A over it would. */
-export async function selectAllInLexicalEditor(field: HTMLElement): Promise<void> {
+export async function selectFirstLineText(field: HTMLElement): Promise<void> {
 	const editor = lexicalEditor(field);
 	await act(async () => {
 		editor.update(() => {

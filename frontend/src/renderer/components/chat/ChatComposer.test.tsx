@@ -41,7 +41,7 @@ import {
 	placeLexicalCaret,
 	placeLexicalCaretAtEnd,
 	placeLexicalCaretInLine,
-	selectAllInLexicalEditor,
+	selectFirstLineText,
 	typeAndPressInLexicalEditor,
 	typeInLexicalEditor,
 	clearLexicalEditor,
@@ -3107,7 +3107,7 @@ describe("attachments", () => {
 		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.png"]);
 		const { field } = renderComposer({ onStageAttachments: stage });
 		await typeInComposer(field, "keep this draft");
-		await selectAllInLexicalEditor(field);
+		await selectFirstLineText(field);
 		fireEvent.paste(field, { clipboardData: clipboardData([png("a.png")]) });
 
 		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull());
