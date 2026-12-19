@@ -164,7 +164,9 @@ export function ReadOnlyFileView({
 	const file: FileContents = {
 		name: detail.path,
 		contents: detail.content,
-		cacheKey: detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`,
+		cacheKey: source.kind === "local" && !editing
+			? undefined
+			: detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`,
 	};
 	const beginLineAnnotation = (line: number) => {
 		annotation.begin({
