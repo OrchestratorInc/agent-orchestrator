@@ -43,8 +43,8 @@ func (r *promptRestarter) restarted() []domain.SessionID {
 	return append([]domain.SessionID(nil), r.calls...)
 }
 
-func modeSetting(mode *domain.OrchestratorMode) func(context.Context) domain.OrchestratorMode {
-	return func(context.Context) domain.OrchestratorMode { return *mode }
+func modeSetting(mode *domain.OrchestratorMode) func(context.Context) (domain.OrchestratorMode, error) {
+	return func(context.Context) (domain.OrchestratorMode, error) { return *mode, nil }
 }
 
 func seedV2Orchestrator(store *fakeStore, state domain.ActivityState) {

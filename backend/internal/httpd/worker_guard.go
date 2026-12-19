@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -30,12 +31,47 @@ var orchestratorOnlyRoutes = map[string]string{
 	"POST /api/v1/projects/{id}/orchestrator/ensure-chat":              "starting the orchestrator chat",
 }
 
+// projectAdminRoutes add, remove, move or re-wire projects and their repos. In
+// Orchestrator V2 the user does that in the app; no agent session does.
+// The config routes stay open for rules and routines: the project service
+// refuses an agent's change to permissions, env or hooks there.
+var projectAdminRoutes = map[string]string{
+	"POST /api/v1/projects":                      "ao project add",
+	"POST /api/v1/projects/clone":                "cloning a project",
+	"POST /api/v1/projects/clone/prepare":        "cloning a project",
+	"POST /api/v1/projects/clone/prepare/stream": "cloning a project",
+	"POST /api/v1/projects/initialize":           "creating a project",
+	"DELETE /api/v1/projects/{id}":               "ao project rm",
+	"POST /api/v1/projects/{id}/move":            "moving a project",
+	"POST /api/v1/projects/{id}/repos":           "ao project repo add",
+	"PATCH /api/v1/projects/{id}/repos/{name}":   "changing a project repo",
+	"DELETE /api/v1/projects/{id}/repos/{name}":  "ao project repo rm",
+	"PATCH /api/v1/projects/{id}/permissions":    "changing the permission mode",
+	"DELETE /api/v1/projects/{id}/permissions":   "changing the permission mode",
+	"POST /api/v1/repo-setup/apply":              "setting up a repo",
+	"POST /api/v1/repo-setup/apply/stream":       "setting up a repo",
+}
+
+// userSettingRoutes decide what agents may do on this machine: the app-wide
+// permission defaults, the orchestrator mode, machine access and agent tokens.
+// In Orchestrator V2 only the user changes them.
+var userSettingRoutes = map[string]string{
+	"PATCH /api/v1/settings/harness-defaults/{agent}": "changing an agent's default permission mode",
+	"PATCH /api/v1/settings/orchestrator-mode":        "changing the orchestrator mode",
+	"PATCH /api/v1/settings/computer-use":             "changing computer use",
+	"PATCH /api/v1/settings/claude-in-chrome":         "changing browser access",
+	"POST /api/v1/access/tokens":                      "ao token create",
+	"DELETE /api/v1/access/tokens/{tokenId}":          "ao token revoke",
+}
+
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:
 // only the orchestrator starts workers. A worker still starts its own subagents, and a
 // standalone session, in a project with no orchestrator, keeps every command.
 type workerGuard struct {
 	routes chi.Routes
 	mode   func(context.Context) domain.OrchestratorMode
+	// loadMode is mode with its read error, for refusals that must not read a failure as V1. Nil falls back to mode.
+	loadMode func(context.Context) (domain.OrchestratorMode, error)
 	// orchestratedWorker reports a worker session in a project with a live orchestrator, or a
 	// subagent of one: a subagent acts for its worker and may start subagents but not workers.
 	orchestratedWorker func(context.Context, domain.SessionID) bool
@@ -44,12 +80,27 @@ type workerGuard struct {
 func (g *workerGuard) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := caller.From(r.Context())
-		if id == "" || g.mode == nil || g.orchestratedWorker == nil || r.Method != http.MethodPost {
+		if id == "" || g.mode == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
 		rctx := chi.NewRouteContext()
 		if !g.routes.Match(rctx, r.Method, routePath(r)) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if code, message := userOnly(r, r.Method+" "+rctx.RoutePattern()); code != "" {
+			mode, err := g.currentMode(r.Context())
+			if err != nil {
+				envelope.WriteError(w, r, err)
+				return
+			}
+			if mode == domain.OrchestratorModeV2 {
+				envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", code, message, nil)
+				return
+			}
+		}
+		if g.orchestratedWorker == nil || r.Method != http.MethodPost {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -72,15 +123,54 @@ func (g *workerGuard) middleware(next http.Handler) http.Handler {
 	})
 }
 
+func (g *workerGuard) currentMode(ctx context.Context) (domain.OrchestratorMode, error) {
+	if g.loadMode == nil {
+		return g.mode(ctx).WithDefault(), nil
+	}
+	mode, err := g.loadMode(ctx)
+	return mode.WithDefault(), err
+}
+
+// userOnly names why an agent may not make this request in Orchestrator V2, or "".
+func userOnly(r *http.Request, route string) (code, message string) {
+	if command, ok := projectAdminRoutes[route]; ok {
+		return "PROJECT_ADMIN_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to change projects and repos in the app."
+	}
+	if command, ok := userSettingRoutes[route]; ok {
+		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it in the app."
+	}
+	if route == "POST /api/v1/sessions/{sessionId}/provider-switch" && switchLoosens(r) {
+		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
+	}
+	return "", ""
+}
+
+// switchLoosens reports a session switch that asks for more than Auto, or that cannot be read.
+func switchLoosens(r *http.Request) bool {
+	body, err := peekBody(r)
+	if err != nil {
+		return true
+	}
+	var req struct {
+		TargetHarness  domain.AgentHarness   `json:"targetHarness"`
+		PermissionMode domain.PermissionMode `json:"permissionMode"`
+	}
+	if json.Unmarshal(body, &req) != nil || domain.AgentHarness(strings.TrimSpace(string(req.TargetHarness))) == domain.HarnessUnreal {
+		return true
+	}
+	mode := domain.PermissionMode(strings.TrimSpace(string(req.PermissionMode)))
+	switch mode {
+	case "", domain.PermissionModeAcceptEdits, domain.PermissionModeAuto:
+		return false
+	}
+	// "default" asks on most agents and is full access on Codex; with no agent named it could be either.
+	return req.TargetHarness == "" || domain.PortablePermissionMode(req.TargetHarness, mode) == domain.PermissionModeBypassPermissions
+}
+
 // subagentSpawn reports a session start for a subagent, which a worker may make. It reads as much
 // as the session controller accepts and hands the handler the whole body: what it read, then the rest.
 func subagentSpawn(r *http.Request) bool {
-	original := r.Body
-	body, err := io.ReadAll(io.LimitReader(original, controllers.MaxSpawnBodyBytes))
-	r.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(body), original), original}
+	body, err := peekBody(r)
 	if err != nil {
 		return false
 	}
@@ -88,6 +178,17 @@ func subagentSpawn(r *http.Request) bool {
 		Kind domain.SessionKind `json:"kind"`
 	}
 	return json.Unmarshal(body, &req) == nil && req.Kind == domain.KindSubagent
+}
+
+// peekBody reads as much of the body as the session controller accepts and puts it back for the handler.
+func peekBody(r *http.Request) ([]byte, error) {
+	original := r.Body
+	body, err := io.ReadAll(io.LimitReader(original, controllers.MaxSpawnBodyBytes))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), original), original}
+	return body, err
 }
 
 // guardSessions is what the worker guard reads about sessions.

@@ -1468,6 +1468,8 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
 			"SESSION_NOT_FOUND", "session not found", nil)

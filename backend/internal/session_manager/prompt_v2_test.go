@@ -105,3 +105,19 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 		}
 	}
 }
+
+// A V2 orchestrator writes only its artifacts folder, so it is never told the
+// user can confirm direct code edits; V1 keeps that escape hatch.
+func TestV2OrchestratorWritesOnlyItsArtifacts(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	v2, v1 := orchestratorV2SystemPrompt(project), orchestratorSystemPrompt(project)
+	const only = "You can write files only in your artifacts folder"
+	const merge = "Merge a pull request only when the human asks"
+	const insists = "If the human explicitly insists that the orchestrator itself make code changes"
+	if !strings.Contains(v2, only) || !strings.Contains(v2, merge) || strings.Contains(v2, insists) {
+		t.Fatalf("V2 prompt must limit writes to the artifacts folder:\n%s", v2)
+	}
+	if strings.Contains(v1, only) || !strings.Contains(v1, insists) {
+		t.Fatal("V1 prompt keeps its code-change confirmation rule")
+	}
+}

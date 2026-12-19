@@ -463,7 +463,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
-	cfg, driver, err := s.branchLaunchConfig(source)
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return domain.SideConversation{}, err
 	}

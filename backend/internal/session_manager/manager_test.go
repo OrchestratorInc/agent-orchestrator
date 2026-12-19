@@ -2043,6 +2043,57 @@ func TestSpawn_AppWidePermissionIsCheckedAgainstTheParentOnce(t *testing.T) {
 	}
 }
 
+// A V2 orchestrator runs with permissions bypassed; its workers run in Auto
+// unless the project sets a worker permission, and it cannot hand them bypass.
+func TestSpawn_V2OrchestratorWorkersRunInAuto(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		v2        bool
+		project   domain.PermissionMode
+		requested domain.PermissionMode
+		want      domain.PermissionMode
+		wantError bool
+	}{
+		{"V2 worker defaults to auto", true, "", "", domain.PermissionModeAuto, false},
+		{"V2 worker cannot be given bypass", true, "", domain.PermissionModeBypassPermissions, "", true},
+		{"V2 worker may be stricter", true, "", domain.PermissionModeAcceptEdits, domain.PermissionModeAcceptEdits, false},
+		{"project worker permission still wins in V2", true, domain.PermissionModeBypassPermissions, "", domain.PermissionModeBypassPermissions, false},
+		{"V1 worker inherits the orchestrator's mode", false, "", "", domain.PermissionModeBypassPermissions, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			mode := domain.OrchestratorModeV1
+			if tc.v2 {
+				mode = domain.OrchestratorModeV2
+			}
+			m.SetOrchestratorMode(modeSetting(&mode))
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			st.projects["mer"] = project
+			st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode}
+			st.conversations["mer-0"] = domain.ConversationRecord{
+				SessionID: "mer-0", Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions},
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0",
+				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
+			})
+			if tc.wantError {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+					t.Fatalf("spawn error = %v, want permission ceiling refusal", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) {
+				t.Fatalf("worker permission environment = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSpawn_IgnoresNonOrchestratorParent(t *testing.T) {
 	m, st, rt, _ := newManager()
 	st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker}

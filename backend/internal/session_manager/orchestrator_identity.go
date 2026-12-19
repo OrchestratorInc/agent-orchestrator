@@ -28,7 +28,7 @@ const maxPromptRetries = 20
 // orchestratorIdentityState records the prompt key each live orchestrator started with.
 type orchestratorIdentityState struct {
 	mu      sync.Mutex
-	mode    func(context.Context) domain.OrchestratorMode
+	mode    func(context.Context) (domain.OrchestratorMode, error)
 	told    map[domain.SessionID]string
 	retries map[domain.SessionID]*promptRetry
 }
@@ -39,20 +39,33 @@ type promptRetry struct {
 }
 
 // SetOrchestratorMode supplies the V1/V2 setting; without it sessions get the V1 prompt.
-func (m *Manager) SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode) {
+func (m *Manager) SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error)) {
 	m.identity.mu.Lock()
 	defer m.identity.mu.Unlock()
 	m.identity.mode = mode
 }
 
+// orchestratorMode is the saved mode, V1 when it cannot be read.
 func (m *Manager) orchestratorMode(ctx context.Context) domain.OrchestratorMode {
+	mode, err := m.readOrchestratorMode(ctx)
+	if err != nil {
+		return domain.OrchestratorModeV1
+	}
+	return mode
+}
+
+func (m *Manager) readOrchestratorMode(ctx context.Context) (domain.OrchestratorMode, error) {
 	m.identity.mu.Lock()
 	mode := m.identity.mode
 	m.identity.mu.Unlock()
 	if mode == nil {
-		return domain.OrchestratorModeV1
+		return domain.OrchestratorModeV1, nil
 	}
-	return mode(ctx).WithDefault()
+	current, err := mode(ctx)
+	if err != nil {
+		return "", errors.Errorf("read orchestrator mode: %w", err)
+	}
+	return current.WithDefault(), nil
 }
 
 func (m *Manager) orchestratorIdentity(ctx context.Context, project domain.ProjectRecord) ([]byte, error) {
