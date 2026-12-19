@@ -43,7 +43,7 @@ func TestAsksUser(t *testing.T) {
 
 func TestMentionsQuestion(t *testing.T) {
 	for reply, want := range map[string]bool{
-		"Use Postgres? I recommend it.": true, "OK?": true, "**OK?** Yes.": true, "いいですか？はい": true,
+		"Use Postgres? I recommend it.": true, "OK?": true, "**OK?** Yes.": true, "いいですか？はい": true, "「Ship now?」": true, "（OK?） Yes.": true,
 		"See https://x.test/?a=1 for it.": false, "[log](https://x.test/?a)": false, "Done.": false,
 	} {
 		if got := MentionsQuestion(reply); got != want {

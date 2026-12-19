@@ -29,8 +29,12 @@ export function OrchestratorReposSettings({ workspace, name, color, target = {} 
 	return (
 		<ProjectSettingsSection title={t("settings.project.repositories")}>
 			{repos.data ? (
-				// Enter in a repository field must not submit the settings form around it.
-				<div onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
+				// Neither Enter in a repository field nor the clone dialog's own form, which
+				// reaches here through React's tree, may submit the settings form around them.
+				<div
+					onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.currentTarget.contains(event.target)) event.preventDefault(); }}
+					onSubmit={(event) => event.stopPropagation()}
+				>
 					<BotOpsProvider ops={ops}>
 						<BotReposSection bot={view} hideTitle grouped />
 					</BotOpsProvider>

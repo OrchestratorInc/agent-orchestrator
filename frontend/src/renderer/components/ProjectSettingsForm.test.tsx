@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -513,6 +513,27 @@ describe("ProjectSettingsForm", () => {
 		const remove = screen.getByRole("button", { name: "Remove api" });
 		expect(remove).toBeEnabled();
 		await userEvent.click(remove);
+		expect(putMock).not.toHaveBeenCalled();
+	});
+
+	it("in Orchestrator V2 submits the clone dialog without saving the settings behind it", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		const projectGet = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/projects/{id}/repos"
+			? { data: { repos: [] }, error: undefined }
+			: projectGet(path, init));
+
+		renderSettings("shop", [{ id: "shop", name: "shop-web", path: "/repo/shop", sessions: [] } as unknown as WorkspaceSummary], "general", true);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Add repo" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /clone/i }));
+		const url = within(await screen.findByRole("dialog")).getAllByRole("textbox")[0]!;
+		expect(fireEvent.keyDown(url, { key: "Enter" })).toBe(true);
+		fireEvent.submit(url.closest("form")!);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 		expect(putMock).not.toHaveBeenCalled();
 	});
 

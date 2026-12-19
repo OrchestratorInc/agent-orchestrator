@@ -6,12 +6,15 @@ import (
 	"unicode/utf8"
 )
 
+// askClosers may follow a question mark that still ends its question.
+const askClosers = `[*_)\]"'”’` + "`" + `」』）】》〉»›]*`
+
 var (
-	askEnding    = regexp.MustCompile(`[?？][*_)\]"'”’` + "`" + `」』）】》〉»›]*$`)
+	askEnding    = regexp.MustCompile(`[?？]` + askClosers + `$`)
 	markdownLink = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 	lineMarker   = regexp.MustCompile(`^(?:#{1,6}|[-*+>]|\d+[.)])\s+`)
 	lineStart    = regexp.MustCompile("^(?:#{1,6}\\s|[-*+>]\\s|\\d+[.)]\\s|\\||```)")
-	anyQuestion  = regexp.MustCompile(`？|\?[*_)\]"'”’` + "`" + `»›]*(?:\s|$)`)
+	anyQuestion  = regexp.MustCompile(`？|\?` + askClosers + `(?:\s|$)`)
 	sentenceEnd  = regexp.MustCompile(`[.!?](?:[*_)\]"'”’]*)\s+`)
 )
 
