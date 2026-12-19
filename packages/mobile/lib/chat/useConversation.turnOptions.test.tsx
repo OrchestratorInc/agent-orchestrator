@@ -21,7 +21,7 @@ vi.mock("../api", () => ({ apiRequest: fixture.request, ApiError: class extends 
 vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } }));
-vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: (_cfg: unknown, _id: string, listener: (event: unknown) => void) => { fixture.listener = listener; return () => {}; } }));
+vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: (_cfg: unknown, _id: string, listener: (event: unknown) => void) => { fixture.listener = listener; return () => {}; }, conversationRowsPushed: () => false }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 // Saving the transcript for after a restart is not under test here.
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));

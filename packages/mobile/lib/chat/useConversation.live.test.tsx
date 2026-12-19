@@ -24,6 +24,7 @@ vi.mock("./conversationEvents", () => ({
 		fixture.listener = listener;
 		return () => { fixture.listener = undefined; };
 	},
+	conversationRowsPushed: () => false,
 }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 // Saving the transcript for after a restart is not under test here.

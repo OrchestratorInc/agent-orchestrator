@@ -24,9 +24,18 @@ describe("mobile conversation SSE", () => {
 	// The cursor only needs the `id:` line. Skipping JSON.parse for frames nobody is
 	// subscribed to is what keeps a 200k-event replay off the JS thread's critical path.
 	it("reads a frame's sequence without parsing its payload", () => {
-		expect(sse.readSseFrameSeq('id: 42\ndata: {"seq":42,"projectId":"p"}')).toBe(42);
-		expect(sse.readSseFrameSeq("id: 43\r\ndata: nonsense-that-is-never-parsed")).toBe(43);
-		expect(sse.readSseFrameSeq("data: {}")).toBeUndefined();
+		expect(sse.readSseFrameHead('id: 42\ndata: {"seq":42,"projectId":"p"}')).toEqual({ seq: 42 });
+		expect(sse.readSseFrameHead("id: 43\r\ndata: nonsense-that-is-never-parsed").seq).toBe(43);
+		expect(sse.readSseFrameHead("data: {}").seq).toBeUndefined();
+	});
+
+	it("reads a frame's event name, and an id that comes with no data", () => {
+		expect(sse.readSseFrameHead('id: 7\r\nevent: chat_rows\r\ndata: {"v":1}')).toEqual({ seq: 7, event: "chat_rows" });
+		expect(sse.readSseFrameHead('event: chat_rows_ready\ndata: {"v":1,"sessions":[]}')).toEqual({ event: "chat_rows_ready" });
+		expect(sse.readSseFrameHead("id: 12")).toEqual({ seq: 12 });
+		expect(sse.readSseFrameData('event: chat_rows\ndata: {"v":1}')).toEqual({ v: 1 });
+		expect(sse.readSseFrameData("id: 12")).toBeUndefined();
+		expect(sse.readSseFrameData("data: nope")).toBeUndefined();
 	});
 });
 
@@ -207,5 +216,75 @@ describe("registry listener grace", () => {
 		const registry = createConversationEventRegistry(() => 1_000_000);
 		registry.subscribe("host-a", "s1", () => {});
 		expect(registry.hasListeners("host-a")).toBe(true);
+	});
+});
+
+describe("chats the stream follows", () => {
+	const rowsFrame = (sessionId: string) => ({ v: 1, sessionId, mode: "rows" as const, from: 3 });
+
+	it("follows open chats that take rows, and hands their frames only to those", () => {
+		const registry = createConversationEventRegistry(() => 1_000_000);
+		const frames: string[] = [];
+		registry.subscribe("host-a", "s1", () => {}, (frame, prior) => frames.push(`s1:${frame.from}:${JSON.stringify(prior)}`));
+		registry.subscribe("host-a", "s2", () => {});
+		registry.subscribe("host-b", "s3", () => {}, () => frames.push("s3"));
+
+		expect(registry.followed("host-a")).toEqual(["s1"]);
+		expect(registry.followed("host-b")).toEqual(["s3"]);
+		registry.publishRows("host-a", rowsFrame("s1"), { controller: "busy" });
+		registry.publishRows("host-a", rowsFrame("s2"), undefined);
+		expect(frames).toEqual(['s1:3:{"controller":"busy"}']);
+	});
+
+	// A review chat reads its worker's notices, which a followed chat goes without.
+	it("leaves a session on notices while any of its listeners takes no rows", () => {
+		const registry = createConversationEventRegistry(() => 1_000_000);
+		registry.subscribe("host-a", "worker", () => {}, () => {});
+		const offReview = registry.subscribe("host-a", "worker", () => {});
+		expect(registry.followed("host-a")).toEqual([]);
+		offReview();
+		expect(registry.followed("host-a")).toEqual(["worker"]);
+	});
+
+	it("keeps a closed chat followed for the grace, then lets it go", () => {
+		let now = 1_000_000;
+		const registry = createConversationEventRegistry(() => now);
+		const off = registry.subscribe("host-a", "s1", () => {}, () => {});
+		registry.subscribe("host-a", "s2", () => {}, () => {});
+		off();
+		expect(registry.followed("host-a")).toEqual(["s2", "s1"]);
+		now += sse.CHAT_ROWS_FOLLOW_GRACE_MS;
+		expect(registry.followed("host-a")).toEqual(["s2"]);
+	});
+
+	it("follows no more chats than the daemon does", () => {
+		const registry = createConversationEventRegistry(() => 1_000_000);
+		for (let index = 0; index < sse.CHAT_ROWS_MAX_SESSIONS + 2; index++) registry.subscribe("host-a", `s${index}`, () => {}, () => {});
+		expect(registry.followed("host-a")).toHaveLength(sse.CHAT_ROWS_MAX_SESSIONS);
+	});
+
+	it("tells a watcher when a host's listeners change", () => {
+		const registry = createConversationEventRegistry(() => 1_000_000);
+		let changes = 0;
+		const unwatch = registry.watch("host-a", () => changes++);
+		const off = registry.subscribe("host-a", "s1", () => {}, () => {});
+		registry.subscribe("host-b", "s1", () => {});
+		off();
+		off();
+		expect(changes).toBe(2);
+		unwatch();
+		registry.subscribe("host-a", "s2", () => {});
+		expect(changes).toBe(2);
+	});
+
+	it("records which chats the current stream pushes", () => {
+		const registry = createConversationEventRegistry(() => 1_000_000);
+		expect(registry.isPushed("host-a", "s1")).toBe(false);
+		registry.setPushed("host-a", new Set(["s1"]));
+		expect(registry.isPushed("host-a", "s1")).toBe(true);
+		expect(registry.isPushed("host-a", "s2")).toBe(false);
+		expect(registry.isPushed("host-b", "s1")).toBe(false);
+		registry.setPushed("host-a", undefined);
+		expect(registry.isPushed("host-a", "s1")).toBe(false);
 	});
 });
