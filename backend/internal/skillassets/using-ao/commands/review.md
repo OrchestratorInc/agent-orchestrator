@@ -55,6 +55,10 @@ ao review ls [worker-session-id] [flags]
 |---|---|---|
 | `--json` | Output reviews as JSON | - |
 
+`--json` prints `{reviewerHandleId, reviews[]}`. Each review has `prUrl`,
+`prNumber`, `status` and `latestRun` (`status`, `verdict` (`approved` or
+`changes_requested`), `body`, `failureReason`).
+
 **Example:**
 
 ```bash

@@ -22,11 +22,11 @@ const AGENT_QUICKSTART = [
   "```bash",
   "curl -fsSL https://orchestrator.inc/cli/install.sh | sh   # macOS/Linux: installs ao under ~/.ao/host, writes ~/.local/bin/ao",
   "ao setup --path /absolute/path/to/repo --json              # daemon, agent, GitHub, project; exit 10 = a person must run next_actions",
-  'ao task start "<brief>" --wait --json                      # hand the task to the project orchestrator; keep taskId',
+  'ao task start "<brief>" --project <project.id> --wait --json # hand the task to the project orchestrator; keep taskId',
   "ao task wait <task-id> --until done --json                 # wait for the result; reply holds the final answer",
   "```",
   "",
-  "Exit codes for every command: 0 done, 1 failed, 2 usage error, 3 a person must act, 4 still going when the wait ended (do not start it again), 5 refused by the token limit, 10 (ao setup) a person must act first. With --json, a failure prints {\"error\": {...}} on stderr; follow its hint before retrying. `ao <command> --help` is authoritative for the installed version.",
+  "Exit codes for every command: 0 done, 1 failed, 2 usage error, 3 a person must act, 4 still going when the wait ended (do not start it again), 5 refused by the token limit or an invalid token, 10 (ao setup) a person must act first. With --json, a failure prints {\"error\": {...}} on stderr; follow its hint before retrying. A worker's PR is in `ao session get <id> --json` under session.prs[].url. `ao <command> --help` is authoritative for the installed version.",
 ];
 
 /** The page coding agents follow to install and drive Orchestrator; linked near the top of llms.txt. */
