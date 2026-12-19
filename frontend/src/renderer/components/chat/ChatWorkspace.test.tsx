@@ -13,7 +13,7 @@ import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
-import { AssistantMessage, BubbleReplies, HumanMessage, LiveWorkingMarkOverride, OriginMessage } from "./ChatTimelineItems";
+import { AssistantMessage, BubbleReplies, formatMessageTimestamp, formatTime, HumanMessage, LiveWorkingMarkOverride, OriginMessage } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
 import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -636,8 +636,8 @@ describe("Chat message timestamps", () => {
 			</>,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent Yesterday · ${formatTime(messages[0]!.createdAt)}`)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent ${formatMessageTimestamp(messages[1]!.createdAt)}`)).toBeInTheDocument();
 	});
 });
 

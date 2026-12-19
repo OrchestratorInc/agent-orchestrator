@@ -14,7 +14,7 @@ import { ChatWorkspace } from "./ChatWorkspace";
 import { daemonTurnIds } from "./background-turns";
 import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
+import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime } from "./ChatTimelineItems";
 import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -419,6 +419,8 @@ describe("orchestrator worker updates", () => {
 		const row = screen.getByTestId("worker-update");
 		expect(row).toHaveTextContent("Check regressions");
 		expect(row).toHaveTextContent("One strong candidate: #7043");
+		// The line has no date of its own, so a row from before today shows its date.
+		expect(within(row).getByText(formatMessageTimestamp(at(1)))).toBeInTheDocument();
 		expect(screen.queryByText(/Reports since your previous turn/)).not.toBeInTheDocument();
 
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
@@ -638,6 +640,10 @@ describe("background turns in the orchestrator chat", () => {
 		await userEvent.click(within(rows[0]!).getAllByRole("button")[0]!);
 		expect(within(rows[0]!).getByText("Menus render above the browser.")).toBeInTheDocument();
 		expect(within(rows[0]!).getByText("Noted.")).toBeInTheDocument();
+		// The line's header carries the date, so worker update rows under it show only the time.
+		const update = within(rows[0]!).getByTestId("worker-update");
+		expect(within(update).getByText(formatTime(at(1)))).toBeInTheDocument();
+		expect(within(update).queryByText(formatMessageTimestamp(at(1)))).toBeNull();
 	});
 
 	it("keeps a report that still needs the user in view, and folds it once that worker moves on", () => {
