@@ -98,7 +98,8 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
 
-	cfg := asyncChatSpawnConfig("do the thing")
+	const prompt = "  first line\n    second line\n"
+	cfg := asyncChatSpawnConfig(prompt)
 	cfg.Kind = kind
 	if kind == domain.KindOrchestrator {
 		cfg.RequestedMode = ""
@@ -119,8 +120,8 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	if len(launcher.started) != 0 {
 		t.Fatal("controller started before the caller was answered")
 	}
-	if got := launcher.queued; len(got) != 1 || got[0] != "do the thing" {
-		t.Fatalf("queued = %v, want the opening prompt", got)
+	if got := launcher.queued; len(got) != 1 || got[0] != prompt {
+		t.Fatalf("queued = %q, want the opening prompt %q", got, prompt)
 	}
 	if rt.created != 0 {
 		t.Fatal("chat spawn touched the terminal runtime")
@@ -806,12 +807,12 @@ func TestSpawnAsyncChat_PublishedSessionIsNeverDeleted(t *testing.T) {
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig(""))
+	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig(" \n\t "))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	if len(launcher.queued) != 0 {
-		t.Fatalf("queued = %v, want nothing for an empty brief", launcher.queued)
+		t.Fatalf("queued = %q, want nothing for a whitespace-only brief", launcher.queued)
 	}
 	(*deferred)[0]()
 
