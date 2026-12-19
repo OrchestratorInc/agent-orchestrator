@@ -70,6 +70,8 @@ const REMOTE_EVENT_TYPES = [...CDC_EVENT_TYPES, "cursor", "heartbeat", "chat_row
 // the open chats waits before the stream reopens to follow them.
 const REMOTE_FOLLOWED_CHATS_MAX = 8;
 const REMOTE_FOLLOW_GRACE_MS = 2 * 60_000;
+/** How long after a reconnect a pushed chat waits for its sync frame before it is read. */
+const REMOTE_SYNC_DEADLINE_MS = 10_000;
 const REMOTE_FOLLOW_DEBOUNCE_MS = 300;
 // The daemon writes a heartbeat every 10 s, so a remote stream that has
 // delivered nothing for this long may have stalled: the chats it follows are no
@@ -186,6 +188,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				// Stream failures since it last delivered a frame, and the pending reopen.
 				failures: number;
 				reopenTimer?: ReturnType<typeof setTimeout>;
+				// Reads the chats whose sync has not arrived REMOTE_SYNC_DEADLINE_MS after a reconnect.
+				syncTimer?: ReturnType<typeof setTimeout>;
 				stream?: RemoteStream;
 				// The last event id any of its streams delivered, which a planned reopen resumes from.
 				lastEventId?: string;
@@ -211,6 +215,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			const stopRemoteTimers = (connection: RemoteConnection) => {
 				if (connection.planTimer !== undefined) clearTimeout(connection.planTimer);
 				if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);
+				if (connection.syncTimer !== undefined) clearTimeout(connection.syncTimer);
+				connection.syncTimer = undefined;
 				for (const timer of connection.graceTimers) clearTimeout(timer);
 				connection.graceTimers.clear();
 			};
@@ -422,7 +428,20 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					// Only a live-page read (or an applied frame) clears a failed read's
 					// alert, and an idle chat has no event to prompt one.
 					refreshOpenRemoteChats(hostId, stream.pushed);
-					if (stream.pushed?.size) stream.awaitingSync = new Set(stream.pushed);
+					if (!stream.pushed?.size) return;
+					stream.awaitingSync = new Set(stream.pushed);
+					// Polling is off for these chats, so a stream that stalls before their
+					// syncs would leave them unread: past the deadline, read them as before.
+					if (connection.syncTimer !== undefined) clearTimeout(connection.syncTimer);
+					connection.syncTimer = setTimeout(() => {
+						connection.syncTimer = undefined;
+						if (disposed || remoteSources.get(hostId) !== connection || connection.stream !== stream || !stream.awaitingSync) return;
+						for (const sessionId of stream.awaitingSync) {
+							invalidate(conversationQueryKey(sessionId, hostId));
+							refreshOpenRemoteChat(hostId, sessionId);
+						}
+						stream.awaitingSync = undefined;
+					}, REMOTE_SYNC_DEADLINE_MS);
 				};
 				const openStream = (planned = false) => {
 					const stream: RemoteStream = { requested: followedRemoteChats(hostId, connection), sawFirst: false, current: new Set(), lastFrameAt: performance.now() };

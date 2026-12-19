@@ -1905,6 +1905,17 @@ describe("pushed chat rows", () => {
 			await vi.advanceTimersByTimeAsync(0);
 			expect(readsOf("same")).toBeGreaterThan(0);
 			expect(readsOf("other")).toBe(0);
+
+			// A stream that stalls before a chat's sync reads it once the deadline passes.
+			const fourth = await reconnect();
+			expect(streams()).toHaveLength(4);
+			fourth.emit("chat_rows_ready", ready(["same", "other"]));
+			fourth.emit("chat_rows", sync("other"));
+			await vi.advanceTimersByTimeAsync(9_000);
+			expect(readsOf("same")).toBe(0);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(readsOf("same")).toBeGreaterThan(0);
+			expect(readsOf("other")).toBe(0);
 		} finally {
 			disconnect();
 			unsubscribes.forEach((unsubscribe) => unsubscribe());
