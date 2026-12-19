@@ -22,6 +22,9 @@ export const installerQueryKeyForHost = (hostId?: string) => hostId ? [...instal
 export const installJobsQueryKeyForHost = (hostId?: string) => hostId ? [...installJobsQueryKey, hostId] as const : installJobsQueryKey;
 export const updateAdvisoryQueryKey = (agentId: AgentId, hostId?: string) => ["agent-update-advisory", hostId ?? LOCAL_HOST, agentId] as const;
 const INSTALL_JOB_POLL_MS = 1_000;
+// A job another machine starts here (a synced update) emits no event, so an
+// idle window still looks every so often and shows it as updating.
+const INSTALL_JOB_IDLE_POLL_MS = 10_000;
 
 export async function fetchInstallers(hostId?: string): Promise<components["schemas"]["AgentInstallPlan"][]> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/installers");
@@ -39,13 +42,13 @@ export function installersQueryOptions(hostId?: string) {
 	return queryOptions({ queryKey: installerQueryKeyForHost(hostId), queryFn: () => fetchInstallers(hostId), staleTime: 60_000 });
 }
 
-/** One jobs query per host, shared by the notice and the Harness page; it polls only while a job runs. */
+/** One jobs query per host, shared by the notice and the Harness page; it polls fast while a job runs and slowly otherwise. */
 export function installJobsQueryOptions(hostId?: string) {
 	return queryOptions({
 		queryKey: installJobsQueryKeyForHost(hostId),
 		queryFn: () => fetchInstallJobs(hostId),
 		retry: false,
-		refetchInterval: (query) => query.state.data?.some(isActiveInstallJob) ? INSTALL_JOB_POLL_MS : false,
+		refetchInterval: (query) => query.state.data?.some(isActiveInstallJob) ? INSTALL_JOB_POLL_MS : INSTALL_JOB_IDLE_POLL_MS,
 	});
 }
 

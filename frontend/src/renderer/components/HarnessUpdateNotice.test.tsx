@@ -248,6 +248,25 @@ describe("startup harness update notice", () => {
 		publishSavedRemoteHosts([]);
 	});
 
+	it("shows an update another machine started here as updating, without a click", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			let jobs: unknown[] = [];
+			const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+			vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/agents/install-jobs"
+				? { data: { jobs } } as never
+				: (get as (path: string, options: unknown) => Promise<never>)(path, options));
+			mountNotice();
+			const notice = await screen.findByRole("region", { name: "Agent updates available" });
+			expect(within(notice).getByRole("button", { name: "Update" })).toBeTruthy();
+			jobs = [{ target: "claude-code", status: "installing", method: "official-installer", startedAt: "2026-12-19T10:00:00Z", updatedAt: "2026-12-19T10:00:00Z" }];
+			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			expect(await within(notice).findByRole("button", { name: "Updating…" })).toBeTruthy();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("updates the collapsed notification stack once and continues after a failed start", async () => {
 		mockUpdatableStack();
 		const pending = deferred<never>();
