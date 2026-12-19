@@ -7,9 +7,10 @@ import { requestUpdateDownload } from "../hooks/useUpdateStatus";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { buttonVariants } from "./ui/button";
+import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { ProgressRing } from "./ui/progress-ring";
 
 /** Collapsed footer icon-rail control: same growing highlight in the square. */
 export const FOOTER_RAIL_BUTTON_CLASS = cn(
@@ -126,28 +127,6 @@ function shortVersion(version: string | undefined): string | null {
 	return bare ? `v${bare}` : null;
 }
 
-function ProgressRing({ percent, className }: { percent?: number; className?: string }) {
-	// A hairline ring, about as heavy as the 1.25px icon strokes beside it.
-	const radius = 6.75;
-	const circumference = 2 * Math.PI * radius;
-	return (
-		<svg aria-hidden="true" className={cn("-rotate-90", className)} viewBox="0 0 16 16">
-			<circle cx="8" cy="8" r={radius} fill="none" stroke="currentColor" strokeOpacity={0.25} strokeWidth={1.25} />
-			<circle
-				cx="8"
-				cy="8"
-				r={radius}
-				fill="none"
-				stroke="currentColor"
-				className="transition-[stroke-dasharray] duration-normal ease-out motion-reduce:transition-none"
-				strokeLinecap="round"
-				strokeWidth={1.25}
-				style={{ strokeDasharray: `${(circumference * (percent ?? 0)) / 100} ${circumference}` }}
-			/>
-		</svg>
-	);
-}
-
 function recover(recovery: UpdateRecovery, onRequestInstall: () => void): void {
 	if (recovery === "install") onRequestInstall();
 	else if (recovery === "check") void aoBridge.updates.check();
@@ -184,13 +163,12 @@ function UpdateActionLabel({
 	variant: "primary" | "secondary";
 }) {
 	return (
-		<span
-			aria-hidden="true"
-			className={cn(buttonVariants({ variant, size: "xs" }), "pointer-events-none px-2 [&_svg]:size-icon-sm")}
-		>
-			{icon}
-			{label}
-		</span>
+		<Button asChild className="pointer-events-none" size="xs" variant={variant}>
+			<span aria-hidden="true">
+				{icon}
+				{label}
+			</span>
+		</Button>
 	);
 }
 
@@ -249,7 +227,7 @@ export function SidebarUpdateRow({
 		const version = displayVersion(action.version);
 		title = t("shell.updateReady");
 		// The one thing to do next, said in words: it restarts the app.
-		glyph = <UpdateActionLabel icon={<RotateCw aria-hidden="true" />} label={t("shell.updateRestart")} variant="primary" />;
+		glyph = <UpdateActionLabel icon={<RotateCw aria-hidden="true" className="size-icon-sm" />} label={t("shell.updateRestart")} variant="primary" />;
 		press = {
 			label: version ? t("shell.restartInstallUpdateVersion", { version }) : t("shell.restartInstallUpdate"),
 			onClick: onRequestInstall,
@@ -260,7 +238,7 @@ export function SidebarUpdateRow({
 		const retryLabel = t("shell.updateRetry");
 		glyph = (
 			<UpdateActionLabel
-				icon={<RotateCcw aria-hidden="true" className="text-destructive" />}
+				icon={<RotateCcw aria-hidden="true" className="size-icon-sm text-destructive" />}
 				label={retryLabel}
 				variant="secondary"
 			/>

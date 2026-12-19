@@ -1,5 +1,5 @@
 import type { AccountColor } from "../lib/account-identity";
-import { accountAbbreviation } from "../lib/account-identity";
+import { accountAbbreviation, firstGraphemes } from "../lib/account-identity";
 import { cn } from "../lib/utils";
 import { ProviderMark } from "./chat/ProviderMark";
 
@@ -88,7 +88,7 @@ export function AccountChip({ provider, accountProvider, name, email, color, let
  * not). The account is named on hover and to screen readers. */
 export function ProviderMarkWithAccount({ provider, accountProvider, name, email, color, letters: given, className }: AccountBadgeProps) {
 	const label = name?.trim() || email || "";
-	const initial = Array.from(given || accountAbbreviation({ name, email, provider: accountProvider ?? provider }))[0] ?? "";
+	const initial = firstGraphemes(given || accountAbbreviation({ name, email, provider: accountProvider ?? provider }), 1);
 	return (
 		<span role="img" aria-label={label} title={label || undefined} className={cn("relative mr-1.5 inline-flex shrink-0", className)}>
 			<ProviderMark provider={provider} className="size-icon-sm" />

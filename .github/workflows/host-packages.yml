@@ -7,8 +7,8 @@ name: Host packages
 #
 # macOS output is UNSIGNED here, like the desktop build: the release conductor
 # signs every Mach-O in it, notarizes them, repacks the archive and publishes
-# it with a .sha256 file. Pull requests that touch its inputs build it too, so
-# a break shows before a release.
+# it with a .sha256 file. Release and nightly builds include it; pull requests
+# build it only when they change how it is packaged or installed.
 
 on:
   workflow_call:
@@ -22,15 +22,13 @@ on:
   pull_request:
     paths:
       - ".github/workflows/host-packages.yml"
-      - "backend/**"
-      - "!backend/**/*_test.go"
-      - "frontend/package.json"
       - "frontend/acp-runtime/**"
       - "frontend/scripts/build-acp-runtime*.mjs"
       - "frontend/scripts/build-daemon.mjs"
       - "frontend/scripts/build-host-bundle.mjs"
       - "frontend/scripts/build-tmux.mjs"
       - "frontend/scripts/go-version.mjs"
+      - "frontend/scripts/prepare-package.mjs"
       - "frontend/scripts/tmux-version.mjs"
       - "scripts/install.sh"
       - "scripts/install.test.sh"
@@ -82,6 +80,21 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      - name: Check bundled tmux cache support
+        id: tmux-cache-support
+        run: |
+          if grep -q 'cachedLicenses' scripts/build-tmux.mjs 2>/dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache bundled tmux
+        if: steps.tmux-cache-support.outputs.enabled == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/bundled-tmux/*/tmux
+            .cache/bundled-tmux/*/complete.json
+            .cache/bundled-tmux/*/licenses
+          key: bundled-tmux-v1-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('frontend/scripts/build-tmux.mjs', 'frontend/scripts/tmux-version.mjs') }}
       - name: Verify WorkOS build configuration
         if: inputs.version != ''
         run: |
@@ -103,9 +116,13 @@ jobs:
       # No frontend `npm ci`: these scripts need only Node built-ins.
       - name: Build host package
         run: |
-          npm run build:daemon
-          npm run build:tmux
-          npm run build:acp-runtime
+          if [ -f ./scripts/prepare-package.mjs ]; then
+            node ./scripts/prepare-package.mjs --host
+          else
+            npm run build:daemon
+            npm run build:tmux
+            npm run build:acp-runtime
+          fi
           npm run build:host
       - name: Smoke-test host package
         env:

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -411,7 +413,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		for key, value := range request.Env {
 			env[key] = value
 		}
-		env["XDG_DATA_HOME"] = dataHome
+		opencodev2.SetDataHome(env, dataHome)
 	}
 	return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, env, request.CredentialType == "")
 }
@@ -463,6 +465,11 @@ func discoverClaudeCatalog(
 		return base, errors.New("claude-code model discovery is unavailable")
 	}
 	models, err := list(ctx, request)
+	if errors.Is(err, ports.ErrAgentModelDiscoveryNoListing) {
+		if configured, ok := claudeConfiguredOnlyCatalog(ctx, request); ok {
+			return configured, nil
+		}
+	}
 	if err != nil {
 		return base, errors.Errorf("claude-code model discovery: %w", err)
 	}
@@ -477,6 +484,47 @@ func discoverClaudeCatalog(
 	base.SelectionMode = ports.ModelSelectionCatalog
 	base.Source = "provider"
 	return base, nil
+}
+
+// claudeConfiguredOnlyCatalog is the catalog of a provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// the model configured for it (a custom endpoint's default, or ANTHROPIC_MODEL
+// in Claude settings) and the model IDs the user added to the endpoint are
+// the models it is known to serve, so they are offered, the configured one as
+// the default, instead of an error and an empty picker. Other model IDs can
+// still be typed. With none configured there is nothing to offer.
+func claudeConfiguredOnlyCatalog(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, bool) {
+	settings := agentcreds.ResolveClaudeSettings(ctx, request.WorkingDir, request.Env, agentcreds.ResolveOptions{})
+	models := endpointModelInfos(request.AgentID, strings.TrimSpace(settings.Model), request.Env)
+	if len(models) == 0 {
+		return ports.AgentModelCatalog{}, false
+	}
+	base := Manual(request.AgentID)
+	base.Models = models
+	base.Source = "configured"
+	return base, true
+}
+
+// endpointModelInfos lists the default model, then the model IDs the user
+// added to agentID's custom endpoint, marking the default.
+func endpointModelInfos(agentID, defaultModel string, env map[string]string) []ports.AgentModelInfo {
+	spec, ok := harnessendpoint.Lookup(agentID)
+	if !ok {
+		if defaultModel == "" {
+			return nil
+		}
+		return []ports.AgentModelInfo{{ID: defaultModel, Label: defaultModel, IsDefault: true}}
+	}
+	listed := map[string]string{spec.ModelListEnv: env[spec.ModelListEnv]}
+	if spec.ModelEnv != "" {
+		listed[spec.ModelEnv] = defaultModel
+	}
+	ids := spec.ModelList(listed)
+	models := make([]ports.AgentModelInfo, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == defaultModel})
+	}
+	return models
 }
 
 func applyClaudeConfiguredDefault(models []ports.AgentModelInfo, configured string) []ports.AgentModelInfo {
@@ -793,11 +841,13 @@ func discoverACPOptionCatalog(
 		return base, errors.Errorf("%s ACP model discovery: %w", request.AgentID, err)
 	}
 	var models []ports.AgentModelInfo
+	var selected string
 	for _, option := range options {
 		if option.Type != ports.ChatConfigOptionSelect ||
 			(option.Category != "model" && option.ID != "model") {
 			continue
 		}
+		selected = strings.TrimSpace(option.Current.Select)
 		for _, choice := range option.Choices {
 			id := strings.TrimSpace(choice.Value)
 			if id == "" {
@@ -820,9 +870,41 @@ func discoverACPOptionCatalog(
 			})
 		}
 	}
+	// ACP advertises effort levels for the selected model only, so they stay on it.
+	var efforts []string
+	var defaultEffort string
+	for _, option := range options {
+		if option.Type != ports.ChatConfigOptionSelect ||
+			(option.Category != "thought_level" && option.ID != "effort") {
+			continue
+		}
+		for _, choice := range option.Choices {
+			level := strings.TrimSpace(choice.Value)
+			if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
+				continue
+			}
+			efforts = append(efforts, level)
+		}
+		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
+			defaultEffort = current
+		}
+		// A session advertises one effort option for the selected model; a second
+		// one would describe another model or repeat the same choices.
+		break
+	}
 	// OpenCode reports the selected model explicitly. Choice names are display
 	// labels, even when they say "Default" or end in " (default)".
 	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
+	// Only drivers that send Effort may expose levels: Docker Agent rejects any
+	// effort and Hermes drops it, and the composer auto-sends a fallback level.
+	if openCode && selected != "" && len(efforts) > 0 {
+		for index := range models {
+			if models[index].ID == selected {
+				models[index].Efforts = efforts
+				models[index].DefaultEffort = defaultEffort
+			}
+		}
+	}
 	models = normalizeModels(models, !openCode)
 	if len(models) == 0 {
 		return base, errors.Errorf("%s ACP model discovery returned no models", request.AgentID)
@@ -995,8 +1077,8 @@ var catalogSchemaVersions = map[string]string{
 	"crush":       "path-labels-v1",
 	"kilocode":    "path-labels-v1",
 	"mimo-code":   "path-labels-v1",
-	"opencode":    "acp-model-options-v1",
-	"opencode-v2": "acp-model-options-v1",
+	"opencode":    "acp-model-options-v2",
+	"opencode-v2": "acp-model-options-v2",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1124,6 +1206,9 @@ func claudeCodeDiscoveryFingerprint(ctx context.Context, workingDir string, env 
 	settings := agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{})
 	hash := sha256.New()
 	_, _ = hash.Write([]byte("model\x00" + settings.Model + "\x00"))
+	if added := strings.TrimSpace(env[harnessendpoint.ClaudeModelListEnv]); added != "" {
+		_, _ = hash.Write([]byte("endpoint-models\x00" + added + "\x00"))
+	}
 	keys := make([]string, 0, len(settings.Env))
 	for key := range settings.Env {
 		keys = append(keys, key)

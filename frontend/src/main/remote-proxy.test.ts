@@ -112,6 +112,31 @@ describe("startRemoteProxy", () => {
 		expect(response.headers.get("access-control-allow-origin")).toBe("app://renderer");
 	});
 
+	// The renderer's HTTP cache revalidates the session list through this proxy.
+	it("passes If-None-Match to the host and its 304 with the ETag back unchanged", async () => {
+		const tag = '"list-1"';
+		const headers: Record<string, string> = { etag: tag, "cache-control": "private, no-cache", "access-control-expose-headers": "ETag" };
+		const { port } = await startUpstream((req) => req.headers["if-none-match"] === tag
+			? { status: 304, body: "", headers }
+			: { status: 200, body: '{"sessions":[]}', headers });
+		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
+
+		const preflight = await fetch(`${proxy.base}/api/v1/sessions`, { method: "OPTIONS", headers: { "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "if-none-match" } });
+		expect(preflight.headers.get("access-control-allow-headers")).toContain("if-none-match");
+
+		const first = await fetch(`${proxy.base}/api/v1/sessions`);
+		expect(first.status).toBe(200);
+		expect(first.headers.get("etag")).toBe(tag);
+		expect(first.headers.get("access-control-expose-headers")).toBe("ETag");
+		expect(await first.text()).toBe('{"sessions":[]}');
+
+		const again = await fetch(`${proxy.base}/api/v1/sessions`, { headers: { "If-None-Match": tag } });
+		expect(again.status).toBe(304);
+		expect(again.headers.get("etag")).toBe(tag);
+		expect(again.headers.get("access-control-allow-origin")).toBe("app://renderer");
+		expect(await again.text()).toBe("");
+	});
+
 	it("allows only no-Origin GET/HEAD render documents through the control proxy", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "<p>render</p>" }));
 		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });

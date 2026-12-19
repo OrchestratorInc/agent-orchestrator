@@ -282,7 +282,7 @@ func TestRemoteCLIRejectsArgsAndPreservesDaemonError(t *testing.T) {
 func TestRemoteCLIHeadlessStartupHint(t *testing.T) {
 	setConfigEnv(t)
 	_, _, err := executeCLI(t, Deps{}, "remote", "on")
-	if err == nil || !strings.Contains(err.Error(), "ao daemon") {
+	if err == nil || !strings.Contains(hintFor(err), "ao daemon") {
 		t.Fatalf("missing daemon error = %v, want headless startup hint", err)
 	}
 }

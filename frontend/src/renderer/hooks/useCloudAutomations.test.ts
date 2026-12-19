@@ -6,6 +6,7 @@ import { CloudCpError } from "../lib/cloud-cp";
 import { cloudAutomationActiveRun, cloudAutomationErrorMessage, cloudAutomationPollInterval, cloudRunErrorMessage, cloudRunsPollInterval, useCloudAutomations, useRunCloudAutomationNow, type CloudAutomation, type CloudAutomationRun } from "./useCloudAutomations";
 
 const mocks = vi.hoisted(() => ({
+	accountId: "user_01WORKOS",
 	client: {
 		me: vi.fn(),
 		listAutomations: vi.fn(),
@@ -16,10 +17,10 @@ const mocks = vi.hoisted(() => ({
 
 // The desktop's own account id is the identity provider's (WorkOS); the
 // control plane names people by its own user ids.
-vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cp.test", userId: "user_01WORKOS" }) }));
+vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cp.test", userId: mocks.accountId }) }));
 vi.mock("./useCloudOffering", () => ({ useCloudOffering: () => ({ ready: true, org: { id: "org-1" }, features: ["automations"] }) }));
 
-const listKey = ["cloud-automations", "https://cp.test", "org-1"];
+const listKey = ["cloud-automations", "https://cp.test", "org-1", "user_01WORKOS"];
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const run = (status: string, overrides: Partial<CloudAutomationRun> = {}): CloudAutomationRun => ({
@@ -40,6 +41,7 @@ function setup() {
 }
 
 beforeEach(() => {
+	mocks.accountId = "user_01WORKOS";
 	for (const fn of Object.values(mocks.client)) fn.mockReset();
 	mocks.client.me.mockResolvedValue({ user: { id: "4fa6d173-cp" } });
 	mocks.client.listAutomations.mockResolvedValue(page([]));
@@ -117,6 +119,18 @@ describe("cloud automation polling", () => {
 });
 
 describe("useCloudAutomations", () => {
+	it("does not expose a cached hook URL when switching accounts in the same organization", async () => {
+		const { wrapper } = setup();
+		const hookUrl = "https://cp.test/hooks/example";
+		mocks.client.listAutomations.mockResolvedValueOnce(page([automation({ trigger: "call", hookUrl })]));
+		const { result, rerender } = renderHook(() => useCloudAutomations(), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0].hookUrl).toBe(hookUrl));
+		mocks.accountId = "other";
+		rerender();
+		expect(result.current.data).toBeUndefined();
+		await waitFor(() => expect(result.current.data).toEqual([]));
+	});
+
 	it("knows the signed-in person by their control-plane user id, never their sign-in account's", async () => {
 		const { wrapper } = setup();
 		const { result } = renderHook(() => useCloudAutomations(), { wrapper });

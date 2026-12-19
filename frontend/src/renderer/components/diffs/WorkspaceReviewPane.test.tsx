@@ -1,3 +1,4 @@
+import { parsePatchFiles } from "@pierre/diffs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as codeSelection from "./useCodeSelection";
 import { subscribeChatComposerReferences } from "../../lib/chat-context-bus";
@@ -37,7 +38,7 @@ vi.mock("../../lib/host-clients", async (importOriginal) => ({
 // keeps three lines of trailing context (the file may continue).
 vi.mock("@pierre/diffs", () => ({
 	hydratePartialDiff: (_mode: string, fileDiff: object) => ({ ...fileDiff, isPartial: false }),
-	parsePatchFiles: (patch: string) => patch ? [{ files: [{
+	parsePatchFiles: vi.fn((patch: string) => patch ? [{ files: [{
 		name: patch.includes("package-lock.json") ? "package-lock.json" : patch.includes("README.md") ? "README.md" : "src/App.tsx",
 		type: "change",
 		isPartial: true,
@@ -54,7 +55,7 @@ vi.mock("@pierre/diffs", () => ({
 				? [{ type: "context", lines: 3 }, { type: "change", additions: 1, deletions: 0 }]
 				: [{ type: "change", additions: 1, deletions: 0 }, { type: "context", lines: 3 }],
 		}],
-	}] }] : [],
+	}] }] : []),
 }));
 
 vi.mock("@pierre/diffs/react", () => ({
@@ -229,14 +230,15 @@ describe("WorkspaceReviewPane", () => {
 		expect(header).not.toHaveClass("bg-background");
 	});
 
-	it("shows an empty review as an icon, its message and the way to the file tree", async () => {
+	it("shows an empty review as Ruto's drawing, its message and the way to the file tree", async () => {
 		const onBrowseAll = vi.fn();
 		const data = workspace([]);
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data, { kind: "unstaged" })} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 		const empty = await screen.findByTestId("empty-message");
 		expect(empty).toHaveClass("flex-1", "justify-center", "items-center");
-		expect(empty.querySelector("svg")).not.toBeNull();
-		expect(empty).toHaveTextContent("No unstaged changes.");
+		expect(empty.querySelector('svg[data-ruto-scene="files"]')).not.toBeNull();
+		expect(within(empty).getByRole("heading", { name: "No unstaged changes" })).toBeInTheDocument();
+		expect(empty).toHaveTextContent("Changes the agent makes show up here.");
 		const browse = screen.getByRole("button", { name: "Browse all files" });
 		await userEvent.click(browse);
 		expect(onBrowseAll).toHaveBeenCalledOnce();
@@ -331,7 +333,9 @@ describe("WorkspaceReviewPane", () => {
 		const onOpenFile = vi.fn();
 		const data = workspace([{ path: "shot.png", status: "added", additions: 0, deletions: 0, size: 128, binary: true }]);
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data)} onOpenFile={onOpenFile} filter="" sessionId="sess-1" split={false} />);
-		expect(screen.getByRole("button", { name: "Collapse shot.png" })).toContainElement(screen.getByText("A"));
+		// Status sits in the same stats column as on text cards; a binary file has no line counts to show.
+		expect(screen.getByRole("button", { name: "Collapse shot.png" }).parentElement).toContainElement(screen.getByText("A"));
+		expect(screen.getByText("+0").closest(".invisible")).not.toBeNull();
 		const open = screen.getByRole("button", { name: "Open full file" });
 		expect(open.querySelector("svg")).not.toBeNull();
 		expect(open).toHaveClass("border-0");
@@ -570,6 +574,30 @@ describe("WorkspaceReviewPane", () => {
 		expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("checkbox", { name: "Mark src/App.tsx as viewed" })).toBeInTheDocument());
 		expect(postMock).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps an oversized multi-repository page parsed across renders", async () => {
+		const groups = Array.from({ length: 5 }, (_, i) => ({
+			repository: `repo-${i}`,
+			patch: `diff --git a/src/App.tsx b/src/App.tsx\n${"x".repeat(1_700_000)}`,
+			truncated: false,
+			includedPaths: ["src/App.tsx"],
+			deferred: [],
+		}));
+		const data = workspace(groups.map(({ repository }) => ({ path: `${repository}/src/App.tsx`, status: "modified", additions: 1, deletions: 1, size: 20, binary: false })));
+		postMock.mockResolvedValue({ data: { sessionId: "sess-1", workspaceVersion: "large-page", groups } });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const pane = (split: boolean) => (
+			<QueryClientProvider client={client}><TooltipProvider>
+				<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data)} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={split} />
+			</TooltipProvider></QueryClientProvider>
+		);
+		const view = render(pane(false));
+		await waitFor(() => expect(screen.getAllByTestId("review-patch")).toHaveLength(5));
+		vi.mocked(parsePatchFiles).mockClear();
+		view.rerender(pane(true));
+		expect(screen.getAllByTestId("review-patch")).toHaveLength(5);
+		expect(parsePatchFiles).not.toHaveBeenCalled();
 	});
 
 	it.each([false, true])("renders a same-sized edit with an unchanged version (pane already open: %s)", async (alreadyOpen) => {
@@ -989,7 +1017,7 @@ describe("WorkspaceReviewPane", () => {
 		const onBrowseAll = vi.fn();
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(workspace([]))} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 
-		expect(screen.getByText("No changed files found.")).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "No changed files" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Unstaged|Staged|Review changes/ })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Browse all files" }));
 		expect(onBrowseAll).toHaveBeenCalledOnce();

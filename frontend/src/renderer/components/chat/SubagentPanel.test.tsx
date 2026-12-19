@@ -14,7 +14,7 @@ import { ChatHostId, liveTaskLabel } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { SubagentPanel } from "./SubagentPanel";
-import { partitionSubagentSteps, withSpawnedSessions, type SubagentRef } from "./subagent-team";
+import { partitionSubagentSteps, withSpawnedSessions, type SubagentRef, type SubagentSession } from "./subagent-team";
 
 const child = vi.hoisted(() => ({
 	calls: [] as unknown[][],
@@ -187,6 +187,17 @@ describe("SubagentPanel", () => {
 		expect(screen.queryByText("Report")).not.toBeInTheDocument();
 	});
 
+	it("times the step a working child is on, not the whole run", () => {
+		const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+		const timed: SubagentRef = {
+			...working,
+			launch: { ...working.launch, createdAt: ago(10) },
+			steps: [{ ...working.steps[0]!, createdAt: ago(2) }],
+		};
+		panel({ subagents: [finished, timed, failed], openId: "b" });
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^2m$/);
+	});
+
 	it("folds a long prompt until the reader asks for all of it", async () => {
 		const user = userEvent.setup();
 		const long: SubagentRef = {
@@ -262,10 +273,10 @@ describe("SubagentPanel", () => {
 			activityKind: "ao_action",
 			status: "completed",
 			summary: "Spawned an agent",
-			detail: { action: "session.spawned", targetSessionId: "kid", displayName: "kid-helper", harness: "codex" },
+			detail: { action: "session.spawned", subagent: true, targetSessionId: "kid", displayName: "kid-helper", harness: "codex" },
 			createdAt: "2026-12-08T10:00:00.000Z",
 		};
-		const items = withSpawnedSessions([spawn], new Set(["kid"]), new Map());
+		const items = withSpawnedSessions([spawn], new Map());
 		const launchItem = items.find((item) => item.id === "act-kid")!;
 		const ref: SubagentRef = { launch: launchItem, steps: partitionSubagentSteps(items).steps.get("act-kid") ?? [], live: true } as SubagentRef;
 		const said = (id: string, text: string, sequence: number, role: "user" | "assistant" = "user", turnId?: string): ConversationItem => ({
@@ -280,13 +291,14 @@ describe("SubagentPanel", () => {
 			streaming: false,
 			createdAt: "2026-12-08T10:00:00.000Z",
 		});
+		const sessions = new Map([["kid", { id: "kid", isTerminated: true, workspacePublished: true } as SubagentSession]]);
 		const loadOlder = vi.fn();
 		Object.assign(child, { calls: [], items: [said("late", "A later note", 90), said("reply", "Adding them now. ![chart](chart.png)", 91, "assistant"), said("links", "See [my change](src/app.ts) and [docs](https://example.com).", 92, "assistant")], hasOlder: true, loadOlder });
 		const view = () => (
 			<ChatImageSourceProvider sessionId="parent-1" assetBaseUrl="http://127.0.0.1:3001">
 				<ChatLinkProvider sessionId="parent-1" onFileOpen={vi.fn()} onLinkOpen={vi.fn()} workspacePaths={["src/app.ts"]}>
 					<ChatHostId.Provider value="h_b">
-						<SubagentPanel subagents={[ref]} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
+						<SubagentPanel subagents={[ref]} sessions={sessions} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
 					</ChatHostId.Provider>
 				</ChatLinkProvider>
 			</ChatImageSourceProvider>
@@ -320,7 +332,7 @@ describe("SubagentPanel", () => {
 		rerender(view());
 		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Add the two numbers");
 		expect(screen.getAllByTestId("subagent-follow-up").map((bubble) => bubble.textContent)).toEqual(["A later note"]);
-		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("gk-helper");
 		expect(screen.queryByText("Rolled back ask")).not.toBeInTheDocument();
 
 		Object.assign(child, { items: undefined, unavailable: { code: "SESSION_MODE_MISMATCH", message: "This session runs in a terminal." } });

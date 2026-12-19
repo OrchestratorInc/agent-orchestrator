@@ -364,7 +364,8 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 	if err := validateSpawnModel(cfg.Harness, resolved.Model); err != nil {
 		return ports.AgentConfig{}, errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
 	}
-	if strings.TrimSpace(resolved.Effort) != "" && !botHarnessTakesEffort(cfg.Harness) {
+	inheritedOpenCodeEffort := !cfg.EffortOverride && (cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
+	if strings.TrimSpace(resolved.Effort) != "" && (!botHarnessTakesEffort(cfg.Harness) || inheritedOpenCodeEffort) {
 		if cfg.EffortOverride {
 			return ports.AgentConfig{}, errors.Errorf("%w for harness %q", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
@@ -388,12 +389,15 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 // botHarnessTakesEffort reports whether a bot session's agent takes an effort
 // level. Bot sessions run in Chat, where Grok takes one too.
 func botHarnessTakesEffort(harness domain.AgentHarness) bool {
-	return harnessTakesEffort(harness) || harness == domain.HarnessGrok
+	return harnessTakesEffortInMode(harness, domain.SessionModeChat) || harness == domain.HarnessGrok
 }
 
-// botTerminateOnPRMerge is a bot session's merge policy: the request's, then
-// the bot's, else the user's global default.
+// botTerminateOnPRMerge is a bot session's merge policy: off for a bot's home
+// session; for a worker, the request's, then the bot's, else the global default.
 func (m *Manager) botTerminateOnPRMerge(cfg ports.SpawnConfig, settings domain.BotSettings) bool {
+	if cfg.Kind == domain.KindBot {
+		return false
+	}
 	if cfg.TerminateOnPRMerge != nil {
 		return *cfg.TerminateOnPRMerge
 	}
@@ -403,7 +407,7 @@ func (m *Manager) botTerminateOnPRMerge(cfg ports.SpawnConfig, settings domain.B
 	if m.terminateOnPRMergeDefault != nil {
 		return *m.terminateOnPRMergeDefault
 	}
-	return false
+	return true
 }
 
 // mergedRepoEnv merges the repos' setup env in order; a later repo wins.

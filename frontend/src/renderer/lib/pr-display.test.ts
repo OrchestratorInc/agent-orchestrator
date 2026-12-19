@@ -1635,18 +1635,17 @@ describe("prDisplayTitle", () => {
 
 describe("prDetailsStatus", () => {
 	it("says nothing once details are stored", () => {
-		expect(prDetailsStatus(summary({ detailsObservedAt: "2026-06-16T00:00:00Z" }), { cloud: true, failed: true })).toBeUndefined();
+		expect(prDetailsStatus(summary({ detailsObservedAt: "2026-06-16T00:00:00Z" }), { failed: true })).toBeUndefined();
 	});
 
-	it("waits for a local GitHub PR's details, and says so once their reads failed", () => {
-		expect(prDetailsStatus(summary(), { cloud: false })).toBe("pending");
-		expect(prDetailsStatus(summary(), { cloud: false, failed: true })).toBe("unavailable");
+	// The local daemon and the AO Cloud control plane both read details from GitHub.
+	it("waits for a GitHub PR's details, and says so once their reads failed", () => {
+		expect(prDetailsStatus(summary())).toBe("pending");
+		expect(prDetailsStatus(summary(), { failed: true })).toBe("unavailable");
 	});
 
-	// Only the local daemon reads details, and only from GitHub: elsewhere they never come.
-	it("doesn't wait for details that never come to an AO Cloud session or another provider", () => {
-		expect(prDetailsStatus(summary(), { cloud: true })).toBe("unsupported");
-		expect(prDetailsStatus(summary({ provider: "gitlab" }), { cloud: false })).toBe("unsupported");
+	it("does not wait for another provider's details", () => {
+		expect(prDetailsStatus(summary({ provider: "gitlab" }))).toBe("unsupported");
 	});
 
 	it("names a sentence for every status", () => {

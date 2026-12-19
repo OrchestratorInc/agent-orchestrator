@@ -16,6 +16,8 @@ import { describe, expect, it } from "vitest";
  *   pseudo-class: `:last-child` on any ancestor, so adding a node to <body>
  *   restyles the whole document. Match the one ancestor with child
  *   combinators instead, e.g. `[:last-child>*>&]`.
+ * - a has-* variant before the `*` or `**` variant: `:is(.x:has(...) > *)`
+ *   checks :has() on every element in the page. Style the parent instead.
  *
  * The rule only has to exist in the stylesheet to cost this, and Tailwind
  * generates CSS for class names it finds in any file it scans, tests included.
@@ -30,6 +32,7 @@ const STRUCTURAL = "has|first|last|only|odd|even|empty|nth";
 const FORBIDDEN = [
 	new RegExp(`\\b(?:group|peer)-(?:${STRUCTURAL})(?:-[\\w-]*\\[[^\\s"'\`]*?\\]|-[\\w-]+)?(?:/[\\w-]+)?:[\\w[!-]`, "g"),
 	/\bin-\[[^\s"'`\]]*(?::has\(|:first|:last|:only|:nth|:empty)[^\s"'`]*\]:[\w[!-]/g,
+	/\bhas-(?:[^\s"'`]|=["'][^\s"'`]*["'])*:\*{1,2}:/g,
 ];
 
 function sourceFiles(directory: string): string[] {
@@ -119,6 +122,8 @@ describe("style invalidation", () => {
 		expect(hits("group\u002dnth-last-of-type-2:block")).toBe(true);
 		expect(hits("peer\u002dfirst-of-type:mt-0")).toBe(true);
 		expect(hits("in-\u005btr:first-child]:pt-3")).toBe(true);
+		expect(hits("has\u002d\u005b[data-state=open]]:*:opacity-100")).toBe(true);
+		expect(hits("has\u002d\u005b[data-state='open']]:*:opacity-100")).toBe(true);
 		expect(hits("focus-visible-in-session-row:opacity-100")).toBe(false);
 		expect(hits("[:last-child>*>&]:pb-0")).toBe(false);
 		expect(hits("group-hover/session-row:opacity-100")).toBe(false);
