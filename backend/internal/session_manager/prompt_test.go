@@ -186,6 +186,7 @@ func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing
 		"project_instructions_update",
 		`ao project set-config mer --agent-rules "<text>"`,
 		"## Git and PRs/MRs",
+		"Do not merge or rebase the base branch, or a stacked parent's branch, into your PR/MR unless it has a merge conflict or someone asks. To retry a flaky check, use the CI provider's retry (for GitHub Actions, `gh run rerun <run-id> --failed`; for GitLab or external checks, their own retry); never push an empty commit to re-trigger CI.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("worker prompt missing %q:\n%s", want, got)
@@ -476,7 +477,7 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 		"You may watch CI or a long job with a Monitor",
 		"Never end a turn promising future work",
 		"When CI passes and your task is complete, always send your final report (`ao report --done`)",
-		"If CI fails, fix it and push again instead.",
+		"If CI fails, fix it and push again instead, or retry the check if it is flaky and needs no code fix.",
 		"when the orchestrator asks, and on your own after your final report",
 	} {
 		if !strings.Contains(worker, want) {

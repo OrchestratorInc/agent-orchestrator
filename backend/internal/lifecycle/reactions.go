@@ -1026,7 +1026,7 @@ func formatCIFailureMessage(checks []ports.PRCheckObservation) string {
 		}
 		msg.WriteString("\n")
 	}
-	msg.WriteString("\nUse the included log tail and failure URL first; fetch full CI logs only if you need additional context. Fix the issues and push again.")
+	msg.WriteString("\nUse the included log tail and failure URL first; fetch full CI logs only if you need additional context. Fix the issues and push again. If a check is flaky and needs no code fix, re-run it with the CI provider's retry instead of pushing.")
 	return msg.String()
 }
 
