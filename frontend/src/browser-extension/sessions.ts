@@ -172,9 +172,12 @@ export class SessionTabRegistry {
 		return { logicalId, tabId, tab };
 	}
 
-	async select(session: SessionTabs, logicalId: string, show = false): Promise<ActiveTab> {
+	async select(session: SessionTabs, logicalId: string, show = false, signal?: AbortSignal): Promise<ActiveTab> {
+		throwIfAborted(signal);
 		const active = await this.tab(session, logicalId);
+		throwIfAborted(signal);
 		if (show) await this.chrome.tabs.update(active.tabId, { active: true });
+		throwIfAborted(signal);
 		session.activeTabId = logicalId;
 		await this.save();
 		return active;
@@ -286,4 +289,8 @@ export class SessionTabRegistry {
 		}
 		await this.save();
 	}
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+	if (signal?.aborted) throw new BridgeError("BROWSER_COMMAND_CANCELED", "Browser command was canceled");
 }

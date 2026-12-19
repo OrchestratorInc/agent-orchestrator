@@ -440,6 +440,19 @@ export function createBrowserViewHost(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    if (action !== "wait") {
+      if (active) {
+        if (session.agentFocusGuards === 0) {
+          session.agentPreserveShellFocus = shellWebContents.isFocused?.() === true;
+        }
+        session.agentFocusGuards += 1;
+      } else {
+        session.agentFocusGuards = Math.max(0, session.agentFocusGuards - 1);
+        if (session.agentFocusGuards === 0) {
+          session.agentPreserveShellFocus = false;
+        }
+      }
+    }
     // A person's request on the command's tab that never started (back with
     // no history) must not claim the agent's next load there. A person's
     // navigation already under way, or on another tab, keeps its owner.
@@ -937,6 +950,16 @@ export function createBrowserViewHost(
     );
     view.webContents.on("focus", () => {
       if (!isCurrentEntry()) return;
+      if (
+        session.agentFocusGuards > 0 &&
+        session.agentPreserveShellFocus &&
+        !shellWebContents.isDestroyed?.()
+      ) {
+        if (options.mainWindow.isFocused?.() !== false) {
+          shellWebContents.focus();
+        }
+        return;
+      }
       lastFocusedViewId = session.viewId;
       lastUsedViewId = session.viewId;
       shellWebContents.send("browser:pageFocus", session.viewId);
@@ -1003,6 +1026,7 @@ export function createBrowserViewHost(
         visible: false,
         layoutRevision: 0,
         agentBrowserCommands: 0,
+        agentFocusGuards: 0,
         browserOperations: 0,
         idleWaiters: [],
         profileSwitching: false,

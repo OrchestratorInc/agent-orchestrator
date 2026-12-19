@@ -582,6 +582,8 @@ export type BrowserSessionEntry = {
   layoutRevision: number;
   networkTabId?: string;
   agentBrowserCommands: number;
+  agentFocusGuards: number;
+  agentPreserveShellFocus?: boolean;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
   idleWaiters: Array<() => void>;

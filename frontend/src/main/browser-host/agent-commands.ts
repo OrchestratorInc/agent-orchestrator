@@ -228,10 +228,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     if (probed) throw browserError("BROWSER_SECRET_FIELD_LOCKED", probed);
   }
   const commandId = randomUUID();
-  const reveal = action === "tab-select" && args.show === true;
+  let revealOnFinish = false;
   // Set when this command's result carries the pending `retargeted` notice.
   let reportedRetarget = false;
-  setAgentBrowserActivity(session, activity, true, commandId, "started", reveal);
+  setAgentBrowserActivity(session, activity, true, commandId, "started");
   // Branches return pending work (runNative, network capture setup). The
   // command stays active, and its pages unthrottled, until that settles.
   const run = async (): Promise<unknown> => {
@@ -281,7 +281,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         target: { tabId: string; url: string; origin: string };
       }
     > => {
-      if (!options.agentBrowserRuntime) {
+      const runtime = options.agentBrowserRuntime;
+      if (!runtime) {
         throw browserError(
           "BROWSER_AUTOMATION_UNAVAILABLE",
           "Browser automation runtime is unavailable",
@@ -295,7 +296,9 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             showTab &&
             typeof nativeArgs.tabId === "string" &&
             session.agentTargetTabId === nativeArgs.tabId &&
-            session.nativeActiveTabId === nativeArgs.tabId
+            session.nativeActiveTabId === nativeArgs.tabId &&
+            (typeof runtime.hasActiveClient !== "function" ||
+              runtime.hasActiveClient(sessionId))
           ) {
             const existing = session.tabs.get(nativeArgs.tabId);
             if (existing && existing.agentTab === undefined) {
@@ -1056,6 +1059,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   };
   try {
     const result = await run();
+    revealOnFinish = action === "tab-select" && args.show === true;
     // Delivered: only a successful result that carried it clears the notice.
     if (reportedRetarget) session.agentRetargetPending = false;
     const filler = options.credentialFiller;
@@ -1067,7 +1071,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       ? filler.scrubLive(sessionId, vaultDocumentKey(shown), vaultCdp(shown), result)
       : filler.scrub(sessionId, result);
   } finally {
-    setAgentBrowserActivity(session, activity, false, commandId, "finished", reveal);
+    setAgentBrowserActivity(session, activity, false, commandId, "finished", revealOnFinish);
   }
   };
 }

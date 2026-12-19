@@ -583,7 +583,7 @@ describe("Executor", () => {
 	});
 
 	it("activates Chrome tabs only when show is requested on tab-new or tab-select", async () => {
-		const { chrome, fake, run, approve } = setup();
+		const { chrome, executor, fake, run, approve } = setup();
 		await approve();
 		await run("open", { url: "https://shop.test/" });
 		const background = await run("tab-new", { url: "https://shop.test/bg" });
@@ -602,6 +602,31 @@ describe("Executor", () => {
 		const updateSpy = vi.spyOn(chrome.tabs, "update").mockRejectedValueOnce(new Error("Tabs cannot be edited right now"));
 		await expect(run("tab-select", { tabId: "t1", show: true })).rejects.toThrow("Tabs cannot be edited right now");
 		updateSpy.mockRestore();
+		expect(await run("tabs")).toMatchObject({ activeTabId: "t3" });
+
+		const controller = new AbortController();
+		const originalGet = chrome.tabs.get;
+		const firstTabId = [...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/")!.id!;
+		let releaseGet!: () => void;
+		const gate = new Promise<void>((resolve) => { releaseGet = resolve; });
+		let held = false;
+		const getSpy = vi.spyOn(chrome.tabs, "get").mockImplementation(async (tabId) => {
+			if (tabId === firstTabId && !held) {
+				held = true;
+				await gate;
+			}
+			return originalGet(tabId);
+		});
+		const abortUpdateSpy = vi.spyOn(chrome.tabs, "update");
+		const pending = executor.execute("s1", "tab-select", { tabId: "t1", show: true }, controller.signal);
+		await vi.waitFor(() => expect(held).toBe(true));
+		controller.abort();
+		releaseGet();
+		await expect(pending).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+		expect(abortUpdateSpy).not.toHaveBeenCalled();
+		expect(frontTab.active).toBe(true);
+		getSpy.mockRestore();
+		abortUpdateSpy.mockRestore();
 		expect(await run("tabs")).toMatchObject({ activeTabId: "t3" });
 	});
 

@@ -156,7 +156,7 @@ export class Executor {
 				return this.tabNew(ctx, typeof args.url === "string" && args.url.trim() ? normalizeAgentURL(args.url) : undefined, args.show === true);
 			case "tab-select": {
 				const tabId = stringArg(args, "tabId", "TAB_ID_REQUIRED", "tabId is required");
-				await this.deps.sessions.select(ctx.session, tabId, args.show === true);
+				await this.deps.sessions.select(ctx.session, tabId, args.show === true, ctx.signal);
 				this.resetPageState(ctx);
 				return this.tabResult(ctx.session, tabId);
 			}
