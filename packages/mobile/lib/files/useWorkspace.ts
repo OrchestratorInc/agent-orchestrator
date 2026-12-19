@@ -26,6 +26,17 @@ export function rememberManifest(backend: Pick<FilesBackend, "key">, sessionId: 
 /** How often an open Files screen asks whether the agent changed anything. */
 export const WORKSPACE_POLL_MS = 5_000;
 
+/**
+ * Polls to wait after 0, 1, 2 and 3 or more 404s in a row (a missing worktree): 5 s, 5 s, 15 s, 30 s.
+ * Only a backend that reports session changes backs off; the change reads the worktree at once.
+ */
+const POLLS_PER_READ = [1, 1, 3, 6];
+
+/** A 404 from the daemon (ApiError) or from Cloud (the CloudError the Cloud backend wraps). */
+function notFound(cause: unknown): boolean {
+	return [cause, (cause as { cause?: unknown } | null)?.cause].some((error) => (error as { status?: unknown } | null)?.status === 404);
+}
+
 export type ManifestState = {
 	manifest: WorkspaceManifest | null;
 	loading: boolean;
@@ -50,6 +61,7 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 	// applied must not put older files on screen or in the sheet's cache.
 	const issued = useRef(0);
 	const applied = useRef(0);
+	const missing = useRef(0);
 
 	const load = useCallback(async () => {
 		if (!backend || !enabled) return;
@@ -58,23 +70,46 @@ export function useWorkspaceManifest(backend: FilesBackend | null, sessionId: st
 			const next = await backend.manifest(sessionId);
 			if (ticket < applied.current || current.current.backend !== backend || current.current.sessionId !== sessionId) return;
 			applied.current = ticket;
+			missing.current = 0;
 			rememberManifest(backend, sessionId, next);
 			setManifest((previous) => previous && previous.workspaceVersion && previous.workspaceVersion === next.workspaceVersion ? previous : next);
 			setError(undefined);
 		} catch (cause) {
-			if (ticket >= applied.current && current.current.backend === backend && current.current.sessionId === sessionId) setError(userFacingError(cause, "Couldn't load this session's files."));
+			if (ticket < applied.current || current.current.backend !== backend || current.current.sessionId !== sessionId) return;
+			applied.current = ticket;
+			missing.current = notFound(cause) ? missing.current + 1 : 0;
+			setError(userFacingError(cause, "Couldn't load this session's files."));
 		} finally {
-			if (current.current.backend === backend && current.current.sessionId === sessionId) setLoading(false);
+			if (ticket === applied.current && current.current.backend === backend && current.current.sessionId === sessionId) setLoading(false);
 		}
 	}, [backend, enabled, sessionId]);
 
 	useFocusEffect(useCallback(() => {
+		// Reads still on their way from before do not count.
+		applied.current = issued.current + 1;
+		missing.current = 0;
+		let waited = 0;
 		void load();
+		// A missing worktree is read again as soon as the machine reports a change to
+		// the session, at most once per WORKSPACE_POLL_MS through a burst of them.
+		let lastEventRead = 0;
+		let pending: ReturnType<typeof setTimeout> | undefined;
+		const unwatch = backend?.watch?.(sessionId, () => {
+			if (missing.current === 0 || pending) return;
+			pending = setTimeout(() => {
+				pending = undefined;
+				lastEventRead = Date.now();
+				waited = 0;
+				void load();
+			}, Math.max(0, lastEventRead + WORKSPACE_POLL_MS - Date.now()));
+		});
 		const timer = setInterval(() => {
-			if (shouldPoll(AppState.currentState)) void load();
+			if (!shouldPoll(AppState.currentState) || ++waited < POLLS_PER_READ[backend?.watch ? Math.min(missing.current, 3) : 0]!) return;
+			waited = 0;
+			void load();
 		}, WORKSPACE_POLL_MS);
-		return () => clearInterval(timer);
-	}, [load]));
+		return () => { clearInterval(timer); clearTimeout(pending); unwatch?.(); };
+	}, [backend, load, sessionId]));
 
 	const refresh = useCallback(async () => {
 		setRefreshing(true);

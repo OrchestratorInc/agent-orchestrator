@@ -115,6 +115,8 @@ function heldFiles(slot: LiveSlot<FilesBackend>, first: FilesBackend, key: strin
 		cloud: view.cloud,
 		...(view.view ? { view: view.view } : {}),
 		manifest: (sessionId, signal) => on((live) => live.manifest(sessionId, signal), signal),
+		// Events are keyed by the machine, not the connection, so the first backend's watch stays valid.
+		...(view.watch ? { watch: view.watch } : {}),
 		// A cancelled call stops waiting and is never sent (the screen that asked for it closed).
 		file: (sessionId, path, read, signal) => on((live) => live.file(sessionId, path, read, signal), signal),
 		tree: (sessionId, dir, signal) => on((live) => live.tree(sessionId, dir, signal), signal),
