@@ -1,7 +1,6 @@
 import { type CSSProperties, createContext, type ReactNode, type RefObject, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { botColorVar } from "../../lib/bot-palette";
-import { cn } from "../../lib/utils";
 import { BotMascot } from "../bots/BotMascot";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -117,15 +116,6 @@ export function PreviewMascot({ look }: { look: string }) {
 		<span aria-hidden="true" className="relative flex h-28 w-32 items-end justify-center">
 			<span className="absolute bottom-0.5 h-3.5 w-28 rounded-full bg-(--bot-shadow)" style={{ "--bot-shadow": `color-mix(in oklch, ${botColorVar(look)} 42%, black)` } as CSSProperties} />
 			<BotMascot color={look} className="relative mb-1.5 h-24 w-28" />
-		</span>
-	);
-}
-
-/** A radio's dot, for rows and cards that are radios themselves. */
-export function RadioDot({ checked }: { checked: boolean }) {
-	return (
-		<span aria-hidden="true" className={cn("flex size-4.5 shrink-0 items-center justify-center rounded-full", checked ? "bg-foreground" : "ring-1 ring-inset ring-foreground/30")}>
-			{checked ? <span className="size-1.5 rounded-full bg-background" /> : null}
 		</span>
 	);
 }

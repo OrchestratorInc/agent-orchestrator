@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { projectAvatarKey, useProjectAvatars } from "../../hooks/useProjectAvatars";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -14,6 +15,7 @@ import { aoBridge } from "../../lib/bridge";
 import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { queryClient } from "../../lib/query-client";
+import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
@@ -23,13 +25,13 @@ import { BotRepoSetupQueue, type BotRepoToSetUp } from "../bots/BotRepoSetup";
 import { cloudRepoAccount, useCloudRepoSources } from "../bots/CloudRepoSources";
 import { LAST_CLONE_DESTINATION_KEY, clonePhaseKeys, joinCloneDestination, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { GitHubIcon } from "../GitHubIcon";
-import { projectTileColor } from "../ProjectIcon";
+import { ProjectIcon } from "../ProjectIcon";
 import { SearchablePicker } from "../SearchablePicker";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Pressable } from "../ui/pressable";
 import { Spinner } from "../ui/spinner";
-import { OnboardingBack, OnboardingDialog, PreviewMascot, RadioDot } from "./OnboardingDialog";
+import { OnboardingBack, OnboardingDialog, PreviewMascot } from "./OnboardingDialog";
 
 /** A repo the orchestrator will coordinate: a folder (or, in Cloud, a GitHub URL) and its name. */
 export type PickedRepo = { path: string; name: string };
@@ -56,67 +58,72 @@ function homeShort(path: string) {
 	return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
 }
 
-function RepoTile({ children, className }: { children: ReactNode; className?: string }) {
-	return <span aria-hidden="true" className={cn("flex size-8.5 shrink-0 items-center justify-center rounded-md text-sm font-semibold", className)}>{children}</span>;
+/** The 20px slot a row's avatar or icon sits in, as the sidebar's project rows draw it. */
+function RepoSlot({ children }: { children: ReactNode }) {
+	return <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">{children}</span>;
 }
 
-function LetterTile({ seed, name }: { seed: string; name: string }) {
-	return <RepoTile className={cn("text-foreground", projectTileColor(seed))}>{name.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase() ?? "?"}</RepoTile>;
+/** A repo's owner avatar, or its letter tile while it loads and when there is none. */
+function RepoAvatar({ seed, name, avatarUrl }: { seed: string; name: string; avatarUrl?: string }) {
+	return <RepoSlot><ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={false} name={name} seed={seed} /></RepoSlot>;
 }
 
-function GitHubTile() {
-	return <RepoTile className="bg-muted text-muted-foreground"><GitHubIcon className="size-icon-sm" /></RepoTile>;
+function remoteAvatar(url: string) {
+	return repositoryOwnerAvatar(url)?.url;
 }
 
-/** One repo: its tile, name and where it is, ticked to coordinate it; while it clones or uploads, a spinner and what is happening. */
-function RepoRow({ tile, name, detail, mono, busy, warning, checked, onToggle }: {
+const REPO_ROW_CLASS = "flex min-h-9 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-control";
+
+/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. */
+function RepoRow({ tile, name, detail, busy, warning, checked, onToggle }: {
 	tile: ReactNode;
 	name: string;
 	detail: string;
-	mono?: boolean;
 	busy?: boolean;
 	warning?: string;
 	checked?: boolean;
 	onToggle?: (checked: boolean) => void;
 }) {
-	return (
-		<div className="flex min-h-13.5 items-center gap-3.5 rounded-md px-3" data-repo-row={name}>
-			{busy ? <RepoTile className="bg-success/15 text-success"><LoaderCircle className="size-icon-sm animate-spin motion-reduce:animate-none" /></RepoTile> : tile}
-			<span className="flex min-w-0 flex-1 flex-col">
-				<span className="truncate text-control font-medium text-foreground">{name}</span>
-				<span className={cn("truncate text-xs", warning ? "text-error" : "text-muted-foreground", mono && !busy && !warning && "font-mono", busy && "chat-working-shimmer")} role={busy ? "status" : undefined}>
+	const toggleable = !busy && Boolean(onToggle);
+	const body = (
+		<>
+			{busy ? <RepoSlot><LoaderCircle className="size-icon-sm animate-spin text-success motion-reduce:animate-none" /></RepoSlot> : tile}
+			<span className="flex min-w-0 flex-1 items-baseline gap-2">
+				<span className="shrink-0 font-medium text-foreground">{name}</span>
+				<span className={cn("min-w-0 truncate", warning ? "text-error" : "text-muted-foreground", busy && "chat-working-shimmer")} role={busy ? "status" : undefined}>
 					{warning ?? detail}
 				</span>
 			</span>
-			{busy || !onToggle ? null : <Checkbox checked={checked} aria-label={name} onCheckedChange={(value) => onToggle(value === true)} />}
-		</div>
+			{toggleable ? <Checkbox checked={checked} aria-label={name} onCheckedChange={(value) => onToggle?.(value === true)} /> : null}
+		</>
+	);
+	return toggleable ? (
+		<label className={cn(REPO_ROW_CLASS, "hover:bg-interactive-hover")} data-repo-row={name}>{body}</label>
+	) : (
+		<div className={REPO_ROW_CLASS} data-repo-row={name}>{body}</div>
 	);
 }
 
-/** An action at the end of the list, drawn as a row: an outlined tile and what it does. */
+/** An action at the end of the list, drawn as a row: a bare muted icon and what it does. */
 function AddRow({ icon, label, disabled, onClick }: { icon: ReactNode; label: string; disabled?: boolean; onClick: () => void }) {
 	return (
-		<Pressable disabled={disabled} onClick={onClick} className="flex min-h-12.5 items-center gap-3.5 rounded-md px-3 text-left hover:bg-interactive-hover disabled:opacity-50">
-			<RepoTile className="text-muted-foreground ring-1 ring-inset ring-border-strong">{icon}</RepoTile>
-			<span className="text-control font-medium text-foreground">{label}</span>
+		<Pressable disabled={disabled} onClick={onClick} className={cn(REPO_ROW_CLASS, "text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:opacity-50")}>
+			<RepoSlot>{icon}</RepoSlot>
+			<span>{label}</span>
 		</Pressable>
 	);
 }
 
-/** Where its agents work, as two cards that are radios. */
+/** Where its agents work: this computer or Cloud, as a segmented switch. */
 function PlaceCards({ cloud, disabled, onCloud }: { cloud: boolean; disabled?: boolean; onCloud: (cloud: boolean) => void }) {
 	const { t } = useTranslation();
-	const card = (value: boolean, Icon: typeof Laptop, label: string) => (
+	const segment = (value: boolean, Icon: typeof Laptop, label: string) => (
 		<RadioGroupPrimitive.Item
 			value={value ? "cloud" : "local"}
-			className={cn(
-				"flex h-12 items-center gap-2.5 rounded-lg px-4 text-left text-control font-medium outline-none ring-inset focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50",
-				cloud === value ? "bg-interactive-hover text-foreground ring-1 ring-border-strong" : "text-muted-foreground ring-1 ring-border hover:bg-interactive-hover",
-			)}
+			className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[calc(var(--radius-control)-2px)] px-2.5 text-control font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:bg-secondary data-[state=checked]:text-foreground"
 		>
-			<Icon aria-hidden="true" className="size-icon-md" />
-			<span className="flex-1">{label}</span>
-			<RadioDot checked={cloud === value} />
+			<Icon aria-hidden="true" className="size-icon-sm" />
+			{label}
 		</RadioGroupPrimitive.Item>
 	);
 	return (
@@ -125,20 +132,20 @@ function PlaceCards({ cloud, disabled, onCloud }: { cloud: boolean; disabled?: b
 			onValueChange={(next) => onCloud(next === "cloud")}
 			disabled={disabled}
 			aria-label={t("projectBots.create.placementQuestion")}
-			className="grid grid-cols-2 gap-2.5"
+			className="flex w-full items-center gap-0.5 rounded-(--radius-control) bg-interactive-active p-0.5"
 		>
-			{card(false, Laptop, t("createProject.placementLocal"))}
-			{card(true, Cloud, t("createProject.placementCloud"))}
+			{segment(false, Laptop, t("createProject.placementLocal"))}
+			{segment(true, Cloud, t("createProject.placementCloud"))}
 		</RadioGroupPrimitive.Root>
 	);
 }
 
-/** A Cloud step that comes before the repos (sign in, or a plan with orchestrators): one centred block. */
+/** A Cloud step that comes before the repos (sign in, or a plan with orchestrators): one centred block on a quiet fill. */
 function CloudGate({ text, children }: { text: string; children: ReactNode }) {
 	return (
-		<div className="mt-3 flex flex-col items-center rounded-lg bg-input/50 px-6 py-6.5 text-center ring-1 ring-inset ring-border">
-			<RepoTile className="size-10 bg-muted text-muted-foreground"><Cloud className="size-icon-lg" /></RepoTile>
-			<p className="mt-3.5 mb-4 max-w-85 text-sm text-muted-foreground">{text}</p>
+		<div className="mt-3 flex flex-col items-center rounded-lg bg-interactive-hover px-6 py-6 text-center">
+			<Cloud aria-hidden="true" className="size-icon-lg text-muted-foreground" />
+			<p className="mt-3 mb-4 max-w-85 text-sm text-muted-foreground">{text}</p>
 			{children}
 		</div>
 	);
@@ -154,7 +161,7 @@ function ReposPreview({ name, look, picked }: { name: string; look: string; pick
 			<PreviewMascot look={look} />
 			<h3 className="mt-5 mb-3.5 w-full truncate px-2 py-1 text-subtitle font-semibold text-foreground">{name.trim() || "…"}</h3>
 			<div className="flex flex-wrap justify-center gap-1.5">
-				{picked.slice(0, SHOWN_CHIPS).map((repo) => <span key={repo} className="rounded-sm bg-interactive-hover px-2 py-0.5 font-mono text-xs text-foreground">{repo}</span>)}
+				{picked.slice(0, SHOWN_CHIPS).map((repo) => <span key={repo} className="rounded-sm bg-interactive-hover px-2 py-0.5 text-xs text-foreground">{repo}</span>)}
 				{picked.length > SHOWN_CHIPS ? <span className="px-2 py-0.5 text-xs text-muted-foreground">{t("projectBots.create.moreRepos", { n: picked.length - SHOWN_CHIPS })}</span> : null}
 			</div>
 		</>
@@ -216,16 +223,17 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 
 	// Every one of this computer's projects, as folders to pick; never a folder Orchestrator owns.
 	const { data: workspaces = [] } = useWorkspaceQuery();
-	const candidates = useMemo(
-		() => botRepoCandidates(
-			[],
-			workspaces
-				.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path && !workspace.rootManaged)
-				.map((workspace) => ({ path: workspace.path, name: workspace.name })),
-			Number.POSITIVE_INFINITY,
-		),
+	const localProjects = useMemo(
+		() => workspaces.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path && !workspace.rootManaged),
 		[workspaces],
 	);
+	const candidates = useMemo(
+		() => botRepoCandidates([], localProjects.map((workspace) => ({ path: workspace.path, name: workspace.name })), Number.POSITIVE_INFINITY),
+		[localProjects],
+	);
+	// Each project's owner avatar, as the sidebar draws it.
+	const avatars = useProjectAvatars(localProjects);
+	const avatarByPath = new Map(localProjects.map((workspace) => [workspace.path, avatars.get(projectAvatarKey(workspace))]));
 	const added = draft.added ?? [];
 	// The first suggestion starts ticked, until a row is ticked or unticked.
 	const localPicked = draft.localPicked ?? candidates.slice(0, 1).map((repo) => repo.path);
@@ -440,10 +448,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					return (
 						<RepoRow
 							key={repoUrl}
-							tile={<GitHubTile />}
+							tile={<RepoAvatar seed={repoUrl} name={fullName.split("/").pop() ?? fullName} avatarUrl={remoteAvatar(repoUrl)} />}
 							name={fullName.split("/").pop() ?? fullName}
 							detail={fullName}
-							mono
 							warning={otherAccount(repoUrl)}
 							checked
 							onToggle={busy ? undefined : (on) => {
@@ -454,9 +461,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				})}
 				{progress ? <RepoRow tile={null} name={progress.folder} detail={progress.text} busy /> : null}
 				{sources.connected ? null : (
-					<div className="flex min-h-14.5 items-center gap-3.5 px-3">
-						<GitHubTile />
-						<span className="flex-1 text-control font-medium text-foreground">{t("report.github")}</span>
+					<div className={REPO_ROW_CLASS}>
+						<RepoSlot><GitHubIcon className="size-icon-sm" /></RepoSlot>
+						<span className="flex-1 font-medium text-foreground">{t("report.github")}</span>
 						<Button variant="secondary" size="sm" disabled={sources.connecting} onClick={sources.connect}>
 							{t("projectBots.cloudRepos.connectGitHub")}
 						</Button>
@@ -502,10 +509,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					return (
 						<RepoRow
 							key={row.key}
-							tile={row.clone && !row.path ? <GitHubTile /> : <LetterTile seed={row.path ?? row.key} name={row.name} />}
+							tile={<RepoAvatar seed={row.path ?? row.key} name={row.name} avatarUrl={row.path ? avatarByPath.get(row.path) : row.clone ? remoteAvatar(row.clone.url) : undefined} />}
 							name={row.name}
 							detail={status ?? (row.path ? homeShort(row.path) : row.clone?.url ?? "")}
-							mono={!status}
 							busy={Boolean(status)}
 							warning={row.path && localPicked.includes(row.key) ? blocked[row.path] : undefined}
 							checked={localPicked.includes(row.key)}
@@ -551,7 +557,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						<FolderOpen aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 						<span className="flex min-w-0 flex-1 flex-col">
 							<span className="text-caption text-muted-foreground">{t("createProject.cloneDestination")}</span>
-							<span className="truncate font-mono text-xs text-foreground">{joinCloneDestination(cloneParent, repoName)}</span>
+							<span className="truncate text-xs text-foreground">{joinCloneDestination(cloneParent, repoName)}</span>
 						</span>
 						<Button
 							variant="secondary"
@@ -630,9 +636,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				<div className="mt-3">{sources.element}</div>
 			) : (
 				<>
-					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col rounded-lg bg-input/50 p-1.5 ring-1 ring-inset ring-border">
+					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col">
 						{long ? (
-							<div className="mb-1 flex h-10 items-center gap-2 border-b border-border pr-3 pl-3">
+							<div className="mb-1 flex h-9 items-center gap-2 rounded-lg bg-interactive-hover px-3">
 								<Search aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 								<input
 									aria-label={t("projectBots.create.filterRepos")}
@@ -647,7 +653,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						<div className={cn("flex flex-col", long && (adding ? "max-h-31 overflow-y-auto" : "max-h-49 overflow-y-auto"))} data-repo-list="">
 							{rows}
 						</div>
-						<div className={cn(long && !adding ? "mt-1 grid grid-cols-2 gap-1 border-t border-border pt-1" : "flex flex-col", long && adding && "mt-1 border-t border-border")}>
+						<div className={cn(long && !adding ? "mt-1 grid grid-cols-2" : "flex flex-col", long && adding && "mt-1")}>
 							{adds}
 						</div>
 					</div>
