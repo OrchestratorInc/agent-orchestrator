@@ -71,16 +71,26 @@ export function subscribeVideoPosters(listener: () => void): () => void {
 	};
 }
 
+let pumpScheduled = false;
+
 /**
  * Queues a chat video's first frame to be drawn. The newest request goes
  * first, so the chat being opened is captured ahead of ones read earlier.
+ * Captures start a microtask later, so every request made together (a read
+ * page's videos, or the players one render mounts, both oldest first) is
+ * queued before any starts and the newest of them is taken first.
  */
 export function requestVideoPoster(src: string): void {
 	if (posters.has(src) || capturing.has(src) || failedPosters.has(src)) return;
 	const queued = pending.indexOf(src);
 	if (queued >= 0) pending.splice(queued, 1);
 	pending.push(src);
-	pumpPosters();
+	if (pumpScheduled) return;
+	pumpScheduled = true;
+	queueMicrotask(() => {
+		pumpScheduled = false;
+		pumpPosters();
+	});
 }
 
 function pumpPosters(): void {
@@ -158,7 +168,7 @@ export function warmChatMedia(items: readonly ConversationItem[], baseUrl = getA
 		const src = media ? localMediaSrc(media.path, baseUrl) : null;
 		if (media && src) found.push({ kind: media.kind, src });
 	}
-	// Oldest first, so the newest, requested last, is captured first.
+	// Oldest first, so the newest, requested last, is taken first from the queue.
 	for (const { kind, src } of found.reverse()) {
 		if (kind === "image") warmPhoto(src);
 		else requestVideoPoster(src);

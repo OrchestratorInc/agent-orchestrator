@@ -79,6 +79,7 @@ describe("chat media warming", () => {
 
 		expect(photos.map((photo) => [photo.src, photo.crossOrigin])).toEqual([[`${BASE}/api/v1/sessions/proj-1/media/shot.png`, "anonymous"]]);
 		// The newest video is captured first; both fit the two at a time.
+		await vi.waitFor(() => expect(videos).toHaveLength(2));
 		expect(videos.map((video) => video.getAttribute("src"))).toEqual([`${BASE}/api/v1/sessions/proj-1/media/b.mp4`, `${BASE}/api/v1/sessions/proj-1/media/a.mp4`]);
 		expect(videos[0]!.crossOrigin).toBe("anonymous");
 
@@ -93,6 +94,7 @@ describe("chat media warming", () => {
 	it("draws at most two at a time and takes the latest request next", async () => {
 		const warm = await loadWarm();
 		for (const id of ["1.mp4", "2.mp4", "3.mp4", "4.mp4"]) warm.requestVideoPoster(`${BASE}/m/${id}`);
+		await vi.waitFor(() => expect(videos).toHaveLength(2));
 		expect(videos.map((video) => video.getAttribute("src"))).toEqual([`${BASE}/m/4.mp4`, `${BASE}/m/3.mp4`]);
 		// The chat just opened asks for its video while those draw.
 		warm.requestVideoPoster(`${BASE}/m/opened.mp4`);
@@ -103,6 +105,7 @@ describe("chat media warming", () => {
 	it("leaves the player to load a video whose frame cannot be drawn", async () => {
 		const warm = await loadWarm();
 		warm.requestVideoPoster(`${BASE}/m/broken.mp4`);
+		await vi.waitFor(() => expect(videos).toHaveLength(1));
 		videos[0]!.dispatchEvent(new Event("error"));
 		// Given up, so the next request tries again rather than waiting forever.
 		warm.requestVideoPoster(`${BASE}/m/again.mp4`);
@@ -118,6 +121,7 @@ describe("chat media warming", () => {
 		URL.revokeObjectURL = vi.fn();
 		for (let index = 0; index <= 100; index++) {
 			warm.requestVideoPoster(`${BASE}/m/${index}.mp4`);
+			await vi.waitFor(() => expect(videos).toHaveLength(index + 1));
 			decodeFirstFrame(videos[index]!);
 			await vi.waitFor(() => expect(warm.videoPoster(`${BASE}/m/${index}.mp4`)).toBeDefined());
 		}
