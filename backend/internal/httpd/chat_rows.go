@@ -185,7 +185,8 @@ type chatRowsPusher struct {
 	// the stream left out because frames replace them.
 	covered int64
 	// revoked reports whether the stream's credential was revoked since it
-	// opened; nil never. Checked before each read, so no transcript leaves after.
+	// opened; nil never. Checked before each chat's read and again before the
+	// frames are written, so no transcript read after a revocation leaves.
 	revoked func() bool
 }
 
@@ -281,11 +282,13 @@ func (p *chatRowsPusher) observe(e cdc.Event) bool {
 
 func (p *chatRowsPusher) pending() bool { return len(p.dirty) > 0 }
 
+func (p *chatRowsPusher) isRevoked() bool { return p.revoked != nil && p.revoked() }
+
 // flush writes one frame for each marked chat. The last write carries the
 // newest seq the frames stand for, so the cursor never runs ahead of a change
 // the client has not seen, and never stays behind the notices left out.
 func (p *chatRowsPusher) flush(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, sentSeq *int64) error {
-	if p.revoked != nil && p.revoked() {
+	if p.isRevoked() {
 		return errChatRowsCredentialRevoked
 	}
 	var frames [][]byte
@@ -294,6 +297,9 @@ func (p *chatRowsPusher) flush(ctx context.Context, w http.ResponseWriter, flush
 			continue
 		}
 		delete(p.dirty, id)
+		if p.isRevoked() {
+			return errChatRowsCredentialRevoked
+		}
 		frame, err := p.chats[id].next(ctx, p.reader, id, p.req)
 		if err != nil {
 			return err
@@ -301,6 +307,10 @@ func (p *chatRowsPusher) flush(ctx context.Context, w http.ResponseWriter, flush
 		if frame != nil {
 			frames = append(frames, frame)
 		}
+	}
+	// A revocation during the reads above still keeps their frames.
+	if len(frames) > 0 && p.isRevoked() {
+		return errChatRowsCredentialRevoked
 	}
 	id := p.covered
 	if id <= *sentSeq {
