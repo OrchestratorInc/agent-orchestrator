@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
+import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -82,6 +83,7 @@ export function ElicitationDock({
 export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
 
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
+	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
 	const response = activity.inputResponse;
 	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
@@ -103,7 +105,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
 	if (bubbles && cardQuestions(activity, harness, "show")) {
-		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? "This question was not answered." : outcome} />;
+		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} />;
 	}
 	if (bubbles) {
 		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups

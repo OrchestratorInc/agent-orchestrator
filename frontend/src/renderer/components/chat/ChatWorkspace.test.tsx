@@ -8,7 +8,7 @@ import { captureFileReference } from "../../../shared/chat-file-reference";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Activity, Profiler, useState } from "react";
+import { Activity, Profiler, useState, type ComponentProps } from "react";
 import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
@@ -2133,6 +2133,53 @@ describe("ChatWorkspace timeline", () => {
 		// The daemon knows the question by its request id; the activity's own id is refused.
 		expect(onResolveInput).toHaveBeenCalledWith("request-1", "cancel");
 		expect(onResolveInput).not.toHaveBeenCalledWith("which-repo", expect.anything());
+	});
+
+	function openQuestionChat(props: { onSteer?: ComponentProps<typeof ChatWorkspace>["onSteer"]; onSend?: ComponentProps<typeof ChatWorkspace>["onSend"]; after?: ConversationItem[] }) {
+		const turnId = "asking";
+		const at = "2026-08-11T10:01:00Z";
+		const question = {
+			kind: "activity" as const, id: "which-repo", turnId, sequence: 1, revision: 0,
+			activityKind: "user_input" as const, status: "pending" as const, summary: "Which repo?", requestId: "request-1", createdAt: at,
+			detail: { inputMode: "form" as const, message: "Which repo?", schema: { type: "object" as const, properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "api", title: "api" }, { const: "web", title: "web" }] } } } },
+		};
+		const onResolveInput = vi.fn().mockResolvedValue(undefined);
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace
+					snapshot={{ ...chatFixtureEmpty, latestSequence: 2, turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }], items: [question, ...(props.after ?? [])] }}
+					onSend={props.onSend ?? vi.fn()}
+					onSteer={props.onSteer}
+					onResolveInput={onResolveInput}
+				/>
+			</BubbleReplies.Provider>,
+		);
+		return onResolveInput;
+	}
+
+	it("keeps a bubbles chat's open question when the message sent instead is refused", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The agent is busy." });
+		const onResolveInput = openQuestionChat({ onSteer });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		expect(onResolveInput).not.toHaveBeenCalled();
+	});
+
+	it("still takes answers on a bubbles chat's question after a routine's message", () => {
+		const routine = { kind: "message" as const, id: "routine", sequence: 2, revision: 0, role: "user" as const, origin: "automation" as const, text: "Daily digest", streaming: false, createdAt: "2026-08-11T10:02:00Z" };
+		openQuestionChat({ after: [routine] });
+		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /api/ })).toBeEnabled();
+	});
+
+	it("hands a late steer's refused fallback send back to the composer with its reason", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The turn ended.", code: "CHAT_NO_ACTIVE_TURN" });
+		const onSend = vi.fn().mockRejectedValue(Object.assign(new Error("The session is gone."), { code: "SESSION_NOT_FOUND" }));
+		openQuestionChat({ onSteer, onSend });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(await screen.findByText("The session is gone.")).toBeInTheDocument();
 	});
 
 	it("keeps a question's answers so far when the chat switches between bubbles and the full chat", () => {

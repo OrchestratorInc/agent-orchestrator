@@ -100,6 +100,32 @@ describe("BotQuestionCard", () => {
 		expect(screen.getByRole("radio", { name: /alpha/ })).toHaveAttribute("aria-checked", "true");
 	});
 
+	it("opens a question with its written answer when going Back", () => {
+		const other = { type: "string", title: "Other", _meta: custom("question_0") };
+		render(<BotQuestionCard activity={asked({ question_0: repo, question_0_custom: other, question_1: { ...repo, description: "And then?" } }, ["question_0"])} onResolve={vi.fn()} />);
+		fireEvent.click(screen.getByText("Something else"));
+		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "both" } });
+		fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("both");
+	});
+
+	it("drops a typed answer once options are picked instead", () => {
+		const onResolve = vi.fn();
+		const multi = { type: "array", description: "Which repos?", items: { anyOf: repo.oneOf } };
+		const other = { type: "string", title: "Other", _meta: custom("question_0") };
+		render(<BotQuestionCard activity={asked({ question_0: multi, question_0_custom: other, question_1: { ...repo, description: "And then?" } })} onResolve={onResolve} />);
+		fireEvent.click(screen.getByText("Something else"));
+		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "both" } });
+		fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		fireEvent.click(screen.getByRole("checkbox", { name: /alpha/ }));
+		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		fireEvent.click(screen.getByRole("radio", { name: /ao-landing/ }));
+		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: ["alpha"], question_1: "landing" });
+	});
+
 	it("takes several picks before Continue on a multi-choice question", () => {
 		const onResolve = vi.fn();
 		const multi = { type: "array", description: "Which repos?", items: { anyOf: repo.oneOf } };

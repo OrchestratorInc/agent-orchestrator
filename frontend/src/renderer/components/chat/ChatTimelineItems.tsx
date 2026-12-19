@@ -986,8 +986,8 @@ export function TurnOutcome({
 	usageLimit?: ConversationUsageLimit;
 } & TurnActionsProps) {
 	const bubble = useContext(BubbleReplies);
-	// A bot's chat has no Stop, so it never says a turn was stopped.
-	if (bubble && state === "interrupted") return null;
+	// No Stop in a bot's chat: an interrupted turn shows only when something else says why.
+	if (bubble && state === "interrupted" && !sessionEnded && !stoppedBy && !error) return null;
 	// A usage limit has its own notice, whose resume action stands in for Retry. The
 	// turn still closes on the shared row, so copy and undo stay where they always are.
 	if (state === "failed" && usageLimit) {

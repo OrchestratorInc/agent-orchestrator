@@ -109,17 +109,24 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 			// Stays sending once sent: the answered card takes this one's place.
 			await onResolve(requestId, action, content);
 		} catch (reason) {
-			setError(reason instanceof Error ? reason.message : "The answer could not be sent.");
+			setError(reason instanceof Error ? reason.message : t("bots.question.sendFailed"));
 			setSending(false);
 		}
+	}
+
+	// A question opens with its written answer back in the box, so it still reads as answered.
+	function goTo(next: number, answers: Record<string, unknown>) {
+		const other = questions[next]?.other;
+		const written = other ? answers[other] : undefined;
+		setWriting(typeof written === "string");
+		setDraft(typeof written === "string" ? written : "");
+		setStep(next);
 	}
 
 	function answer(next: Record<string, unknown>) {
 		setValues(next);
 		if (step < questions.length - 1) {
-			setWriting(false);
-			setDraft("");
-			setStep(step + 1);
+			goTo(step + 1, next);
 			return;
 		}
 		// The last answer keeps what was written until it is accepted, so a failed send can be retried.
@@ -138,10 +145,8 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 
 	// Back to the question before: what was answered stays, so it opens with that pick.
 	function back() {
-		setWriting(false);
-		setDraft("");
 		setError(undefined);
-		setStep(Math.max(step - 1, 0));
+		goTo(Math.max(step - 1, 0), values);
 	}
 
 	function pick(value: string) {
@@ -151,7 +156,10 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 			return;
 		}
 		const picked = Array.isArray(values[question!.name]) ? (values[question!.name] as string[]) : [];
-		setValues({ ...values, [question!.name]: picked.includes(value) ? picked.filter((item) => item !== value) : [...picked, value] });
+		const next = withAnswer(question!.name, picked.includes(value) ? picked.filter((item) => item !== value) : [...picked, value]);
+		setValues(next);
+		setWriting(false);
+		setDraft("");
 	}
 
 	function sendWritten(event: FormEvent) {
@@ -221,7 +229,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 								</Button>
 							)}
 							{question.multi ? (
-								<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || blank(values[question.name])} loading={sending} onClick={() => answer(values)}>
+								<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || (blank(values[question.name]) && (!question.other || blank(values[question.other])))} loading={sending} onClick={() => answer(values)}>
 									{t("bots.question.continue")}
 								</Button>
 							) : null}
@@ -433,11 +441,11 @@ export function AnsweredQuestions({ activity, harness, content, ending, open = f
 				prompt={question.prompt}
 				options={question.options}
 				picks={cardPicks(question, content)}
-				ending={content ? (open ? undefined : "Skipped") : ending}
+				ending={content ? (open ? undefined : t("bots.question.skipped")) : ending}
 				createdAt={activity.createdAt}
 				multi={question.multi}
 				// One card is one message: Copy takes every question in it.
-				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), open ? undefined : "Skipped")).join("\n\n") : undefined}
+				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), open ? undefined : t("bots.question.skipped"))).join("\n\n") : undefined}
 				footer={stepping ? (
 					<div className="flex items-center justify-between gap-3 pt-2">
 						<span className="pl-1.5"><PagerDots total={shown.length} at={at} /></span>

@@ -122,6 +122,7 @@ import { sameContent, useStableList } from "../../lib/stable-list";
 import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { SEND_REJECTION_CODES } from "../../lib/composer-send-failure";
 import type { components } from "../../../api/schema";
 import { aoBridge } from "../../lib/bridge";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
@@ -324,6 +325,9 @@ const CHAT_FONT_SIZE_DEFAULT = 14;
  * does not move the reader to the end of the main transcript.
  */
 export const SENT_OUTSIDE_TRANSCRIPT = Symbol("chat.sentOutsideTranscript");
+
+/** Codes that refuse a send before the daemon accepted anything. */
+const SEND_REJECTIONS = new Set<string>(SEND_REJECTION_CODES);
 
 export { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 
@@ -1653,11 +1657,9 @@ function ChatWorkspaceContent({
 		else releaseCarriedArtifactComments(carried);
 		if (outcome !== "unknown" && messageId) carriedByMessage.current.delete(messageId);
 	}, []);
-	// Typing instead of choosing is not an answer to a bot's open question: the question
-	// is cancelled, so the agent stops waiting on it and reads the message.
-	const cancelOpenQuestion = useStableCallback(async () => {
-		// The daemon knows the question by its request id, not the activity's own id.
-		const requestId = questionInChat?.requestId;
+	// A message sent instead of an answer cancels the bot's open question (by request id) once accepted.
+	const openQuestionRequestId = useStableCallback(() => questionInChat?.requestId);
+	const cancelOpenQuestion = useStableCallback(async (requestId: string | undefined) => {
 		if (!requestId || !onResolveInput) return;
 		try {
 			await onResolveInput(requestId, "cancel");
@@ -1740,7 +1742,7 @@ function ChatWorkspaceContent({
 			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
-			await cancelOpenQuestion();
+			const openQuestion = openQuestionRequestId();
 			try {
 				// A refused send throws past the count.
 				sent = resetContext
@@ -1751,7 +1753,11 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 			if (carried) settleCarried(clientMessageId, carried, "accepted");
-			if (sent !== SENT_OUTSIDE_TRANSCRIPT) setComposerSends((count) => count + 1);
+			// A /btw question goes to a side chat; the bot's question stays open for it.
+			if (sent !== SENT_OUTSIDE_TRANSCRIPT) {
+				setComposerSends((count) => count + 1);
+				await cancelOpenQuestion(openQuestion);
+			}
 			return sent;
 		},
 	);
@@ -1856,9 +1862,9 @@ function ChatWorkspaceContent({
 				]);
 			}
 			const dropEcho = () => setSteerEchoes((current) => current.filter((echo) => echo.clientMessageId !== id));
+			// A steer that recovers an earlier one asks again; it does not cancel anything.
+			const openQuestion = recoverOnly ? undefined : openQuestionRequestId();
 			try {
-				// A steer that recovers an earlier one asks again; it does not cancel anything.
-				if (!recoverOnly) await cancelOpenQuestion();
 				const outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
 				if (carried) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
 				// A refused steer stays in the composer, so its echo goes.
@@ -1867,9 +1873,17 @@ function ChatWorkspaceContent({
 					// The turn ended between the composer choosing to steer and the steer landing
 					// (a quick reply does). The message was meant for the agent either way: send it
 					// as one, instead of leaving it in the composer with a note.
-					if (outcome.code === "CHAT_NO_ACTIVE_TURN" && !recoverOnly && !attachments?.length && !carried) {
+					// A retry sends again with the same id, which the daemon takes once.
+					if (outcome.code === "CHAT_NO_ACTIVE_TURN" && !attachments?.length && !carried) {
 						setSteerRefusalSent(true);
-						await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions);
+						try {
+							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions);
+						} catch (error) {
+							const code = apiErrorCode(error);
+							if (!code || !SEND_REJECTIONS.has(code)) throw error;
+							setSteerRefusalSent(false);
+							return { status: "not-accepted", reason: apiErrorMessage(error, outcome.reason), code } as const;
+						}
 						return { status: "accepted" } as const;
 					}
 				} else {
@@ -1878,6 +1892,7 @@ function ChatWorkspaceContent({
 						echo.clientMessageId === id && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
 					// The turn took the steer: bring the reader to it.
 					if (target) setComposerSends((count) => count + 1);
+					await cancelOpenQuestion(openQuestion);
 				}
 				return outcome;
 			} catch (error) {
@@ -1886,7 +1901,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, latestSequence, onboardingSession, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, latestSequence, onboardingSession, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -2181,7 +2196,7 @@ function ChatWorkspaceContent({
 	const questionSuperseded = useMemo(() => {
 		if (!questionInChat) return false;
 		const at = snapshot.items.findIndex((item) => item.id === questionInChat.id);
-		return at >= 0 && snapshot.items.slice(at + 1).some((item) => (item.kind === "message" && item.role === "user") || (item.kind === "activity" && isSteer(item)));
+		return at >= 0 && snapshot.items.slice(at + 1).some((item) => (item.kind === "message" && item.role === "user" && item.origin === "human") || (item.kind === "activity" && isSteer(item) && (item.detail?.origin ?? "human") === "human" && !item.detail?.senderSessionId));
 	}, [questionInChat, snapshot.items]);
 	const botQuestion = useMemo(
 		() => (questionInChat ? { id: questionInChat.id, harness: snapshot.harness, onResolve: onResolveInput, superseded: questionSuperseded } : undefined),
