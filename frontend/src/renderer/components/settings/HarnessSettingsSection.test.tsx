@@ -2508,6 +2508,266 @@ describe("HarnessSettingsSection", () => {
 		}, 15_000);
 	}
 
+	it("surfaces an active COMMAND_CODE_API_KEY override after terminal login and verifies once cleared", async () => {
+		const initial = { agents: [agentReadiness("command-code", "Command Code", { authentication: "configured" })] };
+		initial.agents[0].authentication.account = { sourceKind: "environment", source: "COMMAND_CODE_API_KEY", method: "api_key" };
+		const authorized = { agents: [agentReadiness("command-code", "Command Code", { authentication: "authorized" })] };
+		let keyCleared = false;
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: keyCleared ? authorized : initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
+				{ agentId: "command-code", action: "login", launchMode: "terminal", available: true, methods: [
+					{ id: "env_COMMAND_CODE_API_KEY", label: "Command Code API key", secret: true },
+					{ id: "native", label: "Native sign-in", secret: false },
+				] },
+			] } } as never;
+			if (path === "/api/v1/agents/provider-keys") {
+				return {
+					data: {
+						keys: [{
+							name: "COMMAND_CODE_API_KEY",
+							label: "Command Code API key",
+							configured: !keyCleared,
+							revision: keyCleared ? undefined : "rev-cc-1",
+							device: false,
+							deviceAvailable: true,
+							checkable: false,
+							agents: ["command-code"],
+						}],
+					},
+				} as never;
+			}
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") return { data: {
+				agentId: "command-code", action: "login", terminal: { handleId: "auth-cc", projectId: null, sessionId: null, workingDir: "/tmp", title: "Command Code login", createdAt: "2026-10-11T00:00:00Z" },
+			} } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				return { data: { agent: { id: "command-code", authStatus: keyCleared ? "authorized" : "configured" }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure") return { data: keyCleared ? authorized : initial } as never;
+			return { data: undefined } as never;
+		});
+		const del = vi.spyOn(apiClient, "DELETE").mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/provider-keys/{name}") {
+				keyCleared = true;
+				return { data: {
+					name: "COMMAND_CODE_API_KEY", label: "Command Code API key", configured: false,
+					device: false, deviceAvailable: true, checkable: false, agents: ["command-code"],
+				} } as never;
+			}
+			return { data: undefined } as never;
+		});
+		renderSection();
+		const row = await findAgentRow("command-code");
+		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
+
+		expect(await within(row).findByText("COMMAND_CODE_API_KEY is still set and overrides the stored login. Clear it to verify the account login.", {}, { timeout: 8_000 })).toBeInTheDocument();
+		await userEvent.click(within(row).getByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" }));
+
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", {
+			params: { path: { name: "COMMAND_CODE_API_KEY" }, query: { revision: "rev-cc-1" } },
+		}));
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/shell-terminals/{handleId}", {
+			params: { path: { handleId: "auth-cc" } },
+		}));
+		await waitFor(() => expect(within(row).queryByTestId("harness-auth-terminal")).not.toBeInTheDocument());
+	}, 15_000);
+
+	const mockCommandCodeOverride = ({
+		agents,
+		withdrawFailed = false,
+		account = { sourceKind: "environment", source: "COMMAND_CODE_API_KEY", method: "api_key" },
+	}: {
+		agents: string[];
+		withdrawFailed?: boolean;
+		account?: AgentReadiness["agents"][number]["authentication"]["account"];
+	}) => {
+		const initial = { agents: [agentReadiness("command-code", "Command Code", { authentication: "configured" })] };
+		initial.agents[0].authentication.account = account;
+		const authorized = { agents: [agentReadiness("command-code", "Command Code", { authentication: "authorized" })] };
+		let keyCleared = false;
+		const key = () => ({
+			name: "COMMAND_CODE_API_KEY", label: "Command Code API key", configured: !keyCleared,
+			revision: keyCleared ? undefined : "rev-cc-1",
+			device: !keyCleared, deviceAvailable: true, checkable: false, agents,
+		});
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: keyCleared ? authorized : initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
+				{ agentId: "command-code", action: "login", launchMode: "terminal", available: true, methods: [
+					{ id: "env_COMMAND_CODE_API_KEY", label: "Command Code API key", secret: true },
+					{ id: "native", label: "Native sign-in", secret: false },
+				] },
+			] } } as never;
+			if (path === "/api/v1/agents/provider-keys") return { data: { keys: [key()] } } as never;
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") return { data: {
+				agentId: "command-code", action: "login", terminal: { handleId: "auth-cc", projectId: null, sessionId: null, workingDir: "/tmp", title: "Command Code login", createdAt: "2026-10-11T00:00:00Z" },
+			} } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				return { data: { agent: { id: "command-code", authStatus: keyCleared ? "authorized" : "configured" }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure") return { data: keyCleared ? authorized : initial } as never;
+			return { data: undefined } as never;
+		});
+		return vi.spyOn(apiClient, "DELETE").mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/provider-keys/{name}") {
+				keyCleared = true;
+				return { data: { ...key(), withdrawFailed } } as never;
+			}
+			return { data: undefined } as never;
+		});
+	};
+
+	const completeCommandCodeTerminalLogin = async () => {
+		renderSection();
+		const row = await findAgentRow("command-code");
+		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
+		return row;
+	};
+
+	it("never offers to clear a provider key other harnesses share", async () => {
+		const del = mockCommandCodeOverride({ agents: ["codex", "command-code"] });
+		const row = await completeCommandCodeTerminalLogin();
+
+		await waitFor(() => expect(within(within(row).getByTestId("harness-auth-terminal")).getByText("Login status unavailable")).toBeInTheDocument(), { timeout: 8_000 });
+		expect(within(row).queryByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" })).not.toBeInTheDocument();
+		expect(del).not.toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", expect.anything());
+	}, 15_000);
+
+	it("does not offer to clear an exclusive saved key when the probe lacks environment evidence", async () => {
+		const initial = { agents: [agentReadiness("stakpak", "Stakpak", { authentication: "configured" })] };
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
+				{ agentId: "stakpak", action: "login", launchMode: "terminal", available: true, methods: [
+					{ id: "env_STAKPAK_API_KEY", label: "Stakpak API key", secret: true },
+					{ id: "native", label: "Native sign-in", secret: false },
+				] },
+			] } } as never;
+			if (path === "/api/v1/agents/provider-keys") {
+				return { data: { keys: [{
+					name: "STAKPAK_API_KEY", label: "Stakpak API key", configured: true, revision: "rev-sp-1",
+					device: false, deviceAvailable: true, checkable: false, agents: ["stakpak"],
+				}] } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") return { data: {
+				agentId: "stakpak", action: "login", terminal: { handleId: "auth-sp", projectId: null, sessionId: null, workingDir: "/tmp", title: "Stakpak login", createdAt: "2026-10-11T00:00:00Z" },
+			} } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				return { data: { agent: { id: "stakpak", authStatus: "configured" }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure") return { data: initial } as never;
+			return { data: undefined } as never;
+		});
+		const del = vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined } as never);
+
+		renderSection();
+		const row = await findAgentRow("stakpak");
+		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
+
+		await waitFor(() => expect(within(within(row).getByTestId("harness-auth-terminal")).getByText("Login status unavailable")).toBeInTheDocument(), { timeout: 8_000 });
+		expect(within(row).queryByRole("button", { name: "Clear STAKPAK_API_KEY and recheck" })).not.toBeInTheDocument();
+		expect(del).not.toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", expect.anything());
+	}, 15_000);
+
+	it("refreshes the override prompt when the saved key revision changes before clearing", async () => {
+		const initial = { agents: [agentReadiness("command-code", "Command Code", { authentication: "configured" })] };
+		initial.agents[0].authentication.account = { sourceKind: "environment", source: "COMMAND_CODE_API_KEY", method: "api_key" };
+		const authorized = { agents: [agentReadiness("command-code", "Command Code", { authentication: "authorized" })] };
+		let currentRevision: string | undefined = "rev-1";
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: currentRevision ? initial : authorized } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
+				{ agentId: "command-code", action: "login", launchMode: "terminal", available: true, methods: [
+					{ id: "env_COMMAND_CODE_API_KEY", label: "Command Code API key", secret: true },
+					{ id: "native", label: "Native sign-in", secret: false },
+				] },
+			] } } as never;
+			if (path === "/api/v1/agents/provider-keys") {
+				return { data: { keys: [{
+					name: "COMMAND_CODE_API_KEY", label: "Command Code API key", configured: Boolean(currentRevision),
+					revision: currentRevision, device: false, deviceAvailable: true, checkable: false, agents: ["command-code"],
+				}] } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") return { data: {
+				agentId: "command-code", action: "login", terminal: { handleId: "auth-cc", projectId: null, sessionId: null, workingDir: "/tmp", title: "Command Code login", createdAt: "2026-10-11T00:00:00Z" },
+			} } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				return { data: { agent: { id: "command-code", authStatus: currentRevision ? "configured" : "authorized" }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure") return { data: currentRevision ? initial : authorized } as never;
+			return { data: undefined } as never;
+		});
+		const del = vi.spyOn(apiClient, "DELETE").mockImplementation(async (path, init) => {
+			if (path === "/api/v1/agents/provider-keys/{name}") {
+				const revision = (init as { params?: { query?: { revision?: string } } } | undefined)?.params?.query?.revision;
+				if (revision !== currentRevision) {
+					return { error: { code: "PROVIDER_KEY_CHANGED", message: "This provider key changed before it could be removed. Review the updated key and try again." } } as never;
+				}
+				currentRevision = undefined;
+				return { data: {
+					name: "COMMAND_CODE_API_KEY", label: "Command Code API key", configured: false,
+					device: false, deviceAvailable: true, checkable: false, agents: ["command-code"],
+				} } as never;
+			}
+			return { data: undefined } as never;
+		});
+
+		const row = await completeCommandCodeTerminalLogin();
+		const clearButton = await within(row).findByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" }, { timeout: 8_000 });
+		currentRevision = "rev-2";
+		await userEvent.click(clearButton);
+
+		expect(await within(row).findByText("This provider key changed before it could be removed. Review the updated key and try again.", {}, { timeout: 8_000 })).toBeInTheDocument();
+		expect(del).toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", {
+			params: { path: { name: "COMMAND_CODE_API_KEY" }, query: { revision: "rev-1" } },
+		});
+		expect(within(row).getByTestId("harness-auth-terminal")).toBeInTheDocument();
+
+		await userEvent.click(within(row).getByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" }));
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", {
+			params: { path: { name: "COMMAND_CODE_API_KEY" }, query: { revision: "rev-2" } },
+		}));
+		await waitFor(() => expect(within(row).queryByTestId("harness-auth-terminal")).not.toBeInTheDocument());
+	}, 15_000);
+
+	it("keeps the withdraw warning after clearing an override key verifies the login", async () => {
+		const del = mockCommandCodeOverride({ agents: ["command-code"], withdrawFailed: true });
+		const row = await completeCommandCodeTerminalLogin();
+
+		await userEvent.click(await within(row).findByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" }, { timeout: 8_000 }));
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/shell-terminals/{handleId}", {
+			params: { path: { handleId: "auth-cc" } },
+		}));
+		await waitFor(() => expect(within(row).queryByTestId("harness-auth-terminal")).not.toBeInTheDocument());
+		expect(within(row).getByText("Removed, but apps outside AO can still see this key until you log out.")).toBeInTheDocument();
+	}, 15_000);
+
 	it("refreshes authentication when the user closes the login terminal", async () => {
 		const authorized = catalogWithInstalled("claude-code");
 		authorized.agents[0].authentication.state = "authorized";

@@ -307,6 +307,11 @@ type ProviderKeyNameParam struct {
 	Name string `path:"name" description:"Provider environment variable, such as ANTHROPIC_API_KEY."`
 }
 
+// RemoveProviderKeyQuery optionally binds removal to an observed key revision.
+type RemoveProviderKeyQuery struct {
+	Revision string `query:"revision,omitempty" description:"Observed credential revision from GET /api/v1/agents/provider-keys. When set, removal fails with 409 if the stored key changed."`
+}
+
 // ListProviderKeysResponse lists display-safe provider key state.
 type ListProviderKeysResponse struct {
 	Keys []agentauth.ProviderKey `json:"keys"`
