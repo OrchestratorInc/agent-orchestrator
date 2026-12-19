@@ -288,14 +288,19 @@ function normalizedKey(key: string): string {
 
 // What the same physical key types with Shift on a US layout.
 const SHIFTED_KEY: Record<string, string> = { "[": "{", "]": "}", "`": "~" };
+const NAVIGATION_KEYS = new Set([
+	"arrowdown", "arrowleft", "arrowright", "arrowup", "left", "right",
+	"end", "home", "pagedown", "pageup", "tab",
+]);
 
 // `code` is a physical position, so honoring it for an ordinary printable key
 // would fire on whatever another layout puts there (Dvorak's physical "[" types
 // "/", and ⌘/ must stay ⌘/). Fall back to the physical key only when the logical
-// key cannot be compared to the binding: it is not one printable ASCII character
+// key is neither a named navigation key nor one printable ASCII character
 // (⌥B -> "∫", German "Ü", "Dead", "Unidentified"), or it is the US-shifted form
 // of the bound key ("{" for "[").
 function codeFallbackApplies(chordKey: string, candidateKey: string): boolean {
+	if (NAVIGATION_KEYS.has(normalizedKey(chordKey))) return false;
 	if (!/^[\x21-\x7e]$/.test(chordKey)) return true;
 	return SHIFTED_KEY[normalizedKey(candidateKey)] === chordKey;
 }
