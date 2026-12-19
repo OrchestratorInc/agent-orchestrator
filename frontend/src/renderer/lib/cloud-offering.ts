@@ -50,6 +50,7 @@ export const CHAT_COMPACT_FEATURE = "chat-compact";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
 export const AUTOMATION_CALLS_FEATURE = "automations.call";
+export const GOALS_FEATURE = "goals";
 /** Offering feature of a control plane where members make API keys (/orgs/{orgId}/service-keys). */
 export const SERVICE_KEYS_FEATURE = "service-keys";
 /**
