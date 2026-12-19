@@ -2227,6 +2227,16 @@ describe("ChatWorkspace timeline", () => {
 		expect(await screen.findByText("The session is gone.")).toBeInTheDocument();
 	});
 
+	it("sends a Cloud steer refused TURN_FINISHED as a message", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		openQuestionChat({ onSteer, onSend });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(onSend.mock.calls[0]?.[0]).toBe("Neither");
+	});
+
 	it("keeps a question's answers so far when the chat switches between bubbles and the full chat", () => {
 		const turnId = "asking";
 		const at = "2026-08-11T10:01:00Z";
