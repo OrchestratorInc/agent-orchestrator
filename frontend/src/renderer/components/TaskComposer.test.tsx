@@ -156,7 +156,7 @@ vi.mock("../lib/cloud-attachments", async (importOriginal) => ({
 	uploadCloudAttachment: h.cloudUpload,
 }));
 
-import { resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
+import { parseEnvironmentRows, resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
 import { CloudCpError } from "../lib/cloud-cp";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
@@ -312,6 +312,18 @@ afterEach(() => {
 	h.agentValues.length = 0;
 	window.localStorage.removeItem("ao.taskComposer.preferences.v1");
 	clearCachedAgentModels("codex");
+});
+
+describe("parseEnvironmentRows", () => {
+	it("skips blank rows and refuses a bad, duplicate or AO_ name by its row", () => {
+		expect(parseEnvironmentRows([{ name: " API_TOKEN ", value: "a" }, { name: "", value: "" }])).toEqual({ env: { API_TOKEN: "a" }, count: 1 });
+		expect(parseEnvironmentRows([{ name: "A", value: "1" }, { name: "a", value: "2" }]).invalidRow).toBe(2);
+		expect(parseEnvironmentRows([{ name: "AO_X", value: "1" }]).invalidRow).toBe(1);
+		expect(parseEnvironmentRows([{ name: "", value: "orphan" }]).invalidRow).toBe(1);
+		expect(Object.keys(parseEnvironmentRows([{ name: "__proto__", value: "x" }]).env)).toEqual(["__proto__"]);
+		expect(parseEnvironmentRows([{ name: "A", value: "1" }, { name: "B", value: "x\0y" }])).toMatchObject({ invalidRow: 2, invalidValue: true });
+		expect(parseEnvironmentRows([{ name: "PEM", value: "-----BEGIN\nabc\n-----END" }]).env.PEM).toBe("-----BEGIN\nabc\n-----END");
+	});
 });
 
 describe("TaskComposer", () => {
@@ -4744,6 +4756,177 @@ describe("useTaskLaunch Cloud start on send", () => {
 		expect(h.cloudDeleteSession).toHaveBeenCalledWith("org-1", "s-f6");
 		expect(h.cloudSendSessionMessage).not.toHaveBeenCalled();
 		expect(outcome).toMatchObject({ name: "TaskCreateError", code: "CLOUD_TASK_FILES_UNDELIVERED", message: "This file type is not allowed." });
+	});
+
+	// A standalone agent's hidden project has no reachable Environment, so its
+	// values go with the create, only to a control plane that takes them.
+	it("sends a Cloud standalone agent's environment only when the control plane takes it", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudCreateStandaloneAgent.mockResolvedValue({ project: { id: "agent-e1", standaloneAgent: true }, session: { id: "s-e1", harness: "codex" } });
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		const { unmount } = render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		// An older control plane: no control, nothing sent.
+		expect(standalone.environment).toBeUndefined();
+		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e0" }); });
+		expect(h.cloudCreateStandaloneAgent.mock.calls[0][1]).not.toHaveProperty("environment");
+		unmount();
+
+		h.cloudCreateStandaloneAgent.mockClear();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange([{ name: "1BAD", value: "x" }]));
+		expect(standalone.environment?.invalidRow).toBe(1);
+		let refused: unknown;
+		await act(async () => { refused = await standalone.launch("Do it", { clientRequestId: "req-e1" }).catch((error: unknown) => error); });
+		expect(refused).toMatchObject({ code: "ENVIRONMENT_INVALID" });
+		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
+
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }, { name: "", value: "" }, { name: "REGION", value: "eu west" }]));
+		expect(standalone.environment?.count).toBe(2);
+		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e2" }); });
+		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
+			expect.objectContaining({ environment: { API_TOKEN: "abc", REGION: "eu west" } }),
+			{ idempotencyKey: "req-e2" });
+		// The next task starts without them.
+		expect(standalone.environment?.rows).toEqual([]);
+	});
+
+	it("drops a standalone environment draft when the Cloud org changes", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		const { rerender } = render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
+		expect(standalone.environment?.count).toBe(1);
+		h.cloudOrgId = "org-2";
+		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		expect(standalone.environment?.rows).toEqual([]);
+		expect(standalone.environment?.count).toBe(0);
+		// Back in the first org, the values are gone too, not just hidden.
+		h.cloudOrgId = "org-1";
+		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		expect(standalone.environment?.rows).toEqual([]);
+	});
+
+	// A start that succeeds clears only the rows it sent, never rows typed while it ran.
+	it("keeps standalone secrets typed while a start was on its way", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		let finish!: (value: unknown) => void;
+		h.cloudCreateStandaloneAgent.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
+		let launching!: Promise<string>;
+		act(() => { launching = standalone.launch("Do it", { clientRequestId: "req-e6" }); });
+		await waitFor(() => expect(h.cloudCreateStandaloneAgent).toHaveBeenCalled());
+		act(() => standalone.environment?.onChange([{ name: "NEXT_TOKEN", value: "def" }]));
+		await act(async () => { finish({ project: { id: "agent-e6", standaloneAgent: true }, session: { id: "s-e6", harness: "codex" } }); await launching; });
+		expect(standalone.environment?.rows).toEqual([{ name: "NEXT_TOKEN", value: "def" }]);
+	});
+
+	// A session with files sends its secrets on the same create.
+	it("sends a standalone session's secrets with its files", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		h.cloudMaxAttachmentBytes = 25 * 1024 * 1024;
+		h.cloudCreateStandaloneAgent.mockResolvedValue({ project: { id: "agent-e7", standaloneAgent: true }, session: { id: "s-e7", harness: "codex", interfaceMode: "chat" } });
+		h.cloudUpload.mockResolvedValue({ id: "file-1" });
+		h.cloudSendSessionMessage.mockResolvedValue({});
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
+		await act(async () => { await standalone.launch("Look at this", { clientRequestId: "req-e7", interfaceMode: "chat", attachments: [{ mimeType: "image/png", data: "aGk=", name: "shot.png" }] }); });
+		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
+			expect.objectContaining({ interfaceMode: "chat", environment: { API_TOKEN: "abc" } }),
+			{ idempotencyKey: expect.stringMatching(/^req-e7:files:/) });
+	});
+
+	// Only a flag is saved with a pending send; after a reload its retry waits
+	// for the values, under the same request id, rather than starting without them.
+	it("asks again for a standalone environment a reloaded retry lost", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		h.cloudCreateStandaloneAgent.mockResolvedValue({ project: { id: "agent-e4", standaloneAgent: true }, session: { id: "s-e4", harness: "codex" } });
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
+		const replay = standalone.launchSnapshot();
+		expect(replay.withEnvironment).toBe(true);
+		expect(JSON.stringify(replay)).not.toContain("abc");
+		act(() => standalone.environment?.onChange([]));
+		let refused: unknown;
+		await act(async () => { refused = await standalone.launch("Do it", { clientRequestId: "req-e4", replay }).catch((error: unknown) => error); });
+		expect(refused).toMatchObject({ code: "ENVIRONMENT_REQUIRED" });
+		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
+		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e4", replay }); });
+		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
+			expect.objectContaining({ environment: { API_TOKEN: "abc" } }), { idempotencyKey: "req-e4" });
+	});
+
+	// A control plane that stopped taking an environment cannot be given one:
+	// the saved send is retried without it rather than left pinned.
+	it("retries a saved environment send without it once the control plane stops taking one", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudCreateStandaloneAgent.mockResolvedValue({ project: { id: "agent-e5", standaloneAgent: true }, session: { id: "s-e5", harness: "codex" } });
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		h.cloudOfferingLoaded = false;
+		const { rerender } = render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		// Not known yet: the retry waits rather than dropping the values.
+		let refused: unknown;
+		await act(async () => { refused = await standalone.launch("Do it", { clientRequestId: "req-e5", replay: { ...standalone.launchSnapshot(), withEnvironment: true } }).catch((error: unknown) => error); });
+		expect(refused).toMatchObject({ code: "CLOUD_OFFERING_UNKNOWN" });
+		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
+		h.cloudOfferingLoaded = true;
+		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e5", replay: { ...standalone.launchSnapshot(), withEnvironment: true } }); });
+		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1", expect.not.objectContaining({ environment: expect.anything() }), { idempotencyKey: "req-e5" });
+		// The person is told the session has no secrets.
+		expect(useUiStore.getState().globalToasts.some((toast) => toast.title.includes("started without its secrets"))).toBe(true);
+	});
+
+	// A project's create never takes an environment: its sessions read the project's.
+	it("never sends an environment with a Cloud project's task", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "s-e3" } });
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		expect(task.environment).toBeUndefined();
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-e3" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("environment");
 	});
 
 	it("keeps a full plan's refusal as the reason, and creates nothing else", async () => {

@@ -14,7 +14,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { SERVICE_KEYS_FEATURE, SHARE_FEATURE } from "../lib/cloud-offering";
+import { ORG_SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE } from "../lib/cloud-offering";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useSectionHistory } from "../hooks/useSectionHistory";
 import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation";
@@ -89,6 +89,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// Compute connections are for the org's owners and admins; a role the
 	// renderer does not know leaves the decision to the control plane.
 	const byoCompute = offering.byoCompute && (offering.org?.role === undefined || offering.canManageBilling);
+	// Org secrets are kept by owners and admins, the same people as Compute.
+	const orgSecrets = offering.features?.includes(ORG_SECRETS_FEATURE) === true && (offering.org?.role === undefined || offering.canManageBilling);
 	// A build without Teams has no Teams page and never asks for the person's teams.
 	const teamsEnabled = useTeamsEnabled();
 	const teams = useTeamsPage(teamsEnabled && cloudEnabled && settingsModal?.scope === "global", offering.features?.includes(SHARE_FEATURE) === true, offering.org?.id);
@@ -118,7 +120,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys });
+	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, orgSecrets, selfServeBilling, signedOut, teams, notifications, apiKeys });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -225,7 +227,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).label(t);
+		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, orgSecrets, selfServeBilling, signedOut, teams, notifications, apiKeys }).label(t);
 
 	const closeSettingsDialog = () => {
 		if (!settingsModal) return;
@@ -273,12 +275,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, orgSecrets, selfServeBilling, signedOut, teams, notifications, apiKeys }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
 		}
-	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, settingsModal, globalHistory.reset, globalHistory.visit]);
+	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, orgSecrets, selfServeBilling, signedOut, teams, notifications, apiKeys, settingsModal, globalHistory.reset, globalHistory.visit]);
 	// Project scope resets only when a project is opened, never when a gate
 	// settles, so a reported save state survives the offering loading.
 	useEffect(() => {
@@ -441,7 +443,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" ? activeProjectSection : "general";
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} asOrchestrator={isProjectSettings && !isCloudProjectSettings && orchestratorMode === "v2"} />;
 			}
-			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} signedOut={signedOut} teams={teams} notifications={notifications} apiKeys={apiKeys} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
+			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} orgSecrets={orgSecrets} selfServeBilling={selfServeBilling} signedOut={signedOut} teams={teams} notifications={notifications} apiKeys={apiKeys} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
 	};
 }

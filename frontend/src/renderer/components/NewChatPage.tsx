@@ -2,7 +2,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
+import { Cloud, Folder, KeyRound, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -40,7 +40,7 @@ import { handOffComposerDraft, type ComposerHandoff } from "../lib/chat-context-
 import { sessionUiKey } from "../lib/hosts";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
-import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar, withUltracode } from "./chat/TurnSettingsBar";
+import { ComposerMenuRow, hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar, withUltracode } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
@@ -53,6 +53,7 @@ import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentA
 import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
+import { NewChatEnvironmentDialog } from "./NewChatEnvironmentDialog";
 import { cn } from "../lib/utils";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
@@ -147,6 +148,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const [reportedLoadError, setReportedLoadError] = useState<string>();
 	// Why the daemon refused a retry of a send whose first answer was lost.
 	const [refusedRetry, setRefusedRetry] = useState<string>();
+	const [environmentOpen, setEnvironmentOpen] = useState(false);
 	// The reason the composer shows with a refused brief, so a notice under it does not repeat it.
 	const [reportedSendError, setReportedSendError] = useState<string>();
 	// A fallback start keeps its request id until it is answered, so a retry after a
@@ -427,6 +429,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			projectId: targetRef.current.projectId,
 			report: Boolean(report),
 			hadFiles: Boolean(attachments?.length),
+			// A new page will not have the secrets: the restored brief says to add them again.
+			hadSecrets: Boolean(taskRef.current.environment?.count),
 			retry: false,
 			inFlight: false,
 			resetRequested: false,
@@ -582,6 +586,18 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const backgroundStartCount = useUiStore((state) => state.newChatBackgroundStarts.filter((start) => start.hostKey === hostKey).length);
 	const frozen = pending || Boolean(pendingLaunch);
 	const frozenSettings = launched ?? pendingLaunch?.settings;
+	// Memoized so the composer's add menu (and its memo) only changes with what the row shows.
+	const environmentCount = task.environment?.count;
+	const environmentDisabled = Boolean(pending || report || (frozen && !pendingLaunch?.replay.withEnvironment));
+	const environmentMenuRow = useMemo(() => environmentCount === undefined ? undefined : (
+		<ComposerMenuRow
+			icon={KeyRound}
+			title={t("newTask.environment")}
+			description={environmentCount > 0 ? t("newTask.environmentCount", { count: environmentCount }) : t("newTask.environmentMenuDescription")}
+			disabled={environmentDisabled}
+			onSelect={() => setEnvironmentOpen(true)}
+		/>
+	), [environmentCount, environmentDisabled, t]);
 	// A saved send took a report page to its project; once settled, the report goes back.
 	useEffect(() => {
 		if (!report || frozen || projectId === STANDALONE_WORKSPACE_ID) return;
@@ -740,7 +756,20 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 					</>
 				)}
 				draftNotice={notice}
+				// A Cloud standalone session's own secrets, from "+". A saved send that
+				// carried some stays open to them: its retry after a reload needs them again.
+				composerAddMenuExtras={environmentMenuRow}
 			/>
+			{task.environment ? (
+				<NewChatEnvironmentDialog
+					open={environmentOpen}
+					onOpenChange={setEnvironmentOpen}
+					rows={task.environment.rows}
+					onChange={task.environment.onChange}
+					invalidRow={task.environment.invalidRow}
+					invalidValue={task.environment.invalidValue}
+				/>
+			) : null}
 			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
 			    that never moves the composer, gone once a task is on its way. */}
 			<div className="pointer-events-none absolute inset-x-0 bottom-8">
@@ -829,6 +858,7 @@ type LiveSend = {
 	projectId: string;
 	report: boolean;
 	hadFiles: boolean;
+	hadSecrets: boolean;
 	retry: boolean;
 	inFlight: boolean;
 	resetRequested: boolean;
@@ -862,7 +892,7 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 	};
 	useUiStore.getState().showGlobalToast(
 		t(uncertain ? "newTask.backgroundStartMaybe" : "newTask.backgroundStartFailed", { name: live.name }),
-		blocked ? t("newTask.restoreNeedsEmptyBox") : live.hadFiles ? `${reason} ${t("newTask.backgroundFilesNotRestored")}` : reason,
+		blocked ? t("newTask.restoreNeedsEmptyBox") : [reason, live.hadFiles ? t("newTask.backgroundFilesNotRestored") : "", live.hadSecrets ? t("newTask.backgroundSecretsNotRestored") : ""].filter(Boolean).join(" "),
 		{ tone: "error", durationMs: 0, dismissible: true, action: { label: t("newTask.restoreBrief"), run: restore } },
 	);
 }

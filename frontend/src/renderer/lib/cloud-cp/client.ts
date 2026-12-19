@@ -104,6 +104,8 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateAutomationRequest,
 	CloudCpUpdateAutomationRequest,
 	CloudCpServiceKeyList,
+	CloudCpOrgSecret,
+	CloudCpOrgSecretList,
 	CloudCpSetServiceKeyComputersInput,
 	CloudCpCreateServiceKeyRequest,
 	CloudCpCreatedServiceKey,
@@ -352,6 +354,11 @@ export interface CloudCpClient {
 	createServiceKey(orgId: string, body: CloudCpCreateServiceKeyRequest, options?: CloudCpRequestOptions): Promise<CloudCpCreatedServiceKey>;
 	setServiceKeyComputers(orgId: string, keyId: string, body: CloudCpSetServiceKeyComputersInput, options?: CloudCpRequestOptions): Promise<void>;
 	revokeServiceKey(orgId: string, keyId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Org secrets (proposed; offering feature "org-secrets"): names only, values never return. */
+	listOrgSecrets(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgSecretList>;
+	/** Creates or replaces one org secret; owners and admins only. */
+	setOrgSecret(orgId: string, name: string, value: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgSecret>;
+	deleteOrgSecret(orgId: string, name: string, options?: CloudCpRequestOptions): Promise<void>;
 	updateProject(
 		orgId: string,
 		projectId: string,
@@ -1398,6 +1405,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestVoid("PUT", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}/computers`, { body, signal: o?.signal }),
 		revokeServiceKey: (orgId, keyId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}`, { signal: o?.signal }),
+		listOrgSecrets: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/secrets`, { signal: o?.signal }),
+		setOrgSecret: (orgId, name, value, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/secrets/${seg(name)}`, { body: { value }, signal: o?.signal }),
+		deleteOrgSecret: (orgId, name, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/secrets/${seg(name)}`, { signal: o?.signal }),
 		deleteProject: (orgId, projectId, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
 				signal: o?.signal,

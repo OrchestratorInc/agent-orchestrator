@@ -58,6 +58,19 @@ describe("ChatComposer artifact picker", () => {
 		expect(screen.getByRole("button", { name: "Attach a file" })).toBeInTheDocument();
 	});
 
+	// A Cloud task whose control plane takes no files still reaches a page's own rows (its secrets).
+	it("keeps + for a page's own rows where files cannot be attached, with Files off", async () => {
+		const onSelect = vi.fn();
+		const { rerender } = render(<ChatComposer onSend={vi.fn()} artifactPicker addMenuItems={<button type="button" role="menuitem" onClick={onSelect}>Page row</button>} />, { wrapper: Providers });
+		expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+		rerender(<ChatComposer onSend={vi.fn()} artifactPicker addMenuWithoutFiles addMenuItems={<button type="button" role="menuitem" onClick={onSelect}>Page row</button>} />);
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByRole("menuitem", { name: /Files/ })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByRole("menuitem", { name: /Artifacts/ })).toHaveAttribute("aria-disabled", "true");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Page row" }));
+		expect(onSelect).toHaveBeenCalled();
+	});
+
 	it("attaches a picked artifact as a file with the message", async () => {
 		const onSend = vi.fn();
 		render(<ChatComposer draftSessionId="composer-artifact-pick" onSend={onSend} holdAttachments artifactPicker />, { wrapper: Providers });

@@ -10,6 +10,7 @@ export function GlobalSettingsForm({
 	cloudEnabled = true,
 	customCoder = false,
 	byoCompute = false,
+	orgSecrets = false,
 	selfServeBilling = false,
 	signedOut = false,
 	teams = "none",
@@ -27,6 +28,8 @@ export function GlobalSettingsForm({
 	/** The org's offering includes coder (SettingsDialog reads useCloudOffering). */
 	customCoder?: boolean;
 	byoCompute?: boolean;
+	/** The org keeps secrets and the person owns or administers it (SettingsDialog reads the offering). */
+	orgSecrets?: boolean;
 	/** The org is on self-serve billing. */
 	selfServeBilling?: boolean;
 	/** Not signed in to AO Cloud, so Upgrade shows the plans to sign in for. */
@@ -50,7 +53,7 @@ export function GlobalSettingsForm({
 	const dictation = useUiStore((state) => state.developerMode && state.dictation);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const all = section === "all";
-	const context = { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, focusAgentId, hostId, harnessView, onHarnessViewChange, startLogin, showDiagnostics, singlePage: !all };
+	const context = { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, orgSecrets, selfServeBilling, signedOut, teams, notifications, apiKeys, focusAgentId, hostId, harnessView, onHarnessViewChange, startLogin, showDiagnostics, singlePage: !all };
 	const items = globalSettingsItemsFor(section, context);
 	// On a single page the pane's title names it; SettingsSection hides only a
 	// heading that would repeat that title, so other section headings show.

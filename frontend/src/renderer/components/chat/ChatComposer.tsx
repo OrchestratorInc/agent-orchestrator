@@ -380,6 +380,7 @@ export const ChatComposer = memo(function ChatComposer({
 	attachmentsRefusal,
 	settings,
 	addMenuItems,
+	addMenuWithoutFiles,
 	artifactPicker,
 	artifactProjectId,
 	approval,
@@ -479,6 +480,8 @@ export const ChatComposer = memo(function ChatComposer({
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
+	/** Keeps "+" for addMenuItems where files cannot be attached; Files and Artifacts show disabled. */
+	addMenuWithoutFiles?: boolean;
 	/**
 	 * Offers the person's artifacts in the add menu (an Artifacts submenu and
 	 * Browse all), so the plus button opens a menu even without mode rows. A
@@ -3817,7 +3820,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 				<div className="flex h-7 items-center gap-1.5">
 					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-1">
-						{canAttach ? (
+						{canAttach || (addMenuWithoutFiles && addMenuItems) ? (
 							<>
 								<input
 									ref={filePicker}
@@ -3910,12 +3913,12 @@ export const ChatComposer = memo(function ChatComposer({
 														icon={Paperclip}
 														title="Files"
 														description="Attach files to this message"
-														disabled={queuedEditRecovery || attachBlocked}
+														disabled={!canAttach || queuedEditRecovery || attachBlocked}
 														onSelect={() => filePicker.current?.click()}
 													/>
 													{artifactPicker ? (
 														<ArtifactMenuEntry
-															disabled={queuedEditRecovery || attachBlocked}
+															disabled={!canAttach || queuedEditRecovery || attachBlocked}
 															onOpen={() => setAddMenuView("artifacts")}
 														/>
 													) : null}

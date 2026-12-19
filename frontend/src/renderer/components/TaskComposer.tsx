@@ -74,7 +74,8 @@ import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
 import { CloudAgentLoginNotice, ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
-import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, STANDALONE_ENVIRONMENT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
+import { validSecretName } from "./settings/OrgSecretsSection";
 import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
 import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
@@ -113,7 +114,39 @@ type CreateTaskInput = {
 	/** A local Chat task's starting Fast mode and auto-compaction. */
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	/** A Cloud standalone agent's environment, sealed on its hidden project before it starts. */
+	environment?: Record<string, string>;
 };
+
+async function sha256Hex(text: string): Promise<string> {
+	const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** One secret given for a Cloud standalone session only. */
+export type EnvironmentRow = { name: string; value: string };
+const NO_ENVIRONMENT_ROWS: EnvironmentRow[] = [];
+
+/**
+ * The env map a session's secrets make, skipping blank rows. invalidRow (1-based)
+ * is the first row whose name is not a shell name, is the app's own (AO_), or
+ * repeats another, ignoring case.
+ */
+export function parseEnvironmentRows(rows: EnvironmentRow[]): { env: Record<string, string>; count: number; invalidRow?: number; invalidValue?: boolean } {
+	const entries: Array<[string, string]> = [];
+	const names = new Set<string>();
+	for (const [index, row] of rows.entries()) {
+		const name = row.name.trim();
+		if (!name && !row.value) continue;
+		if (!validSecretName(name) || names.has(name.toUpperCase())) return { env: {}, count: 0, invalidRow: index + 1 };
+		// The control plane refuses a NUL in a value, and would name no row.
+		if (row.value.includes("\0")) return { env: {}, count: 0, invalidRow: index + 1, invalidValue: true };
+		names.add(name.toUpperCase());
+		entries.push([name, row.value]);
+	}
+	// fromEntries defines own properties, so a name like __proto__ is kept as given.
+	return { env: Object.fromEntries(entries), count: entries.length };
+}
 
 const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
@@ -243,6 +276,11 @@ export type LaunchReplay = {
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
 	/** The Cloud endpoint the send ran on; absent when it ran on none. */
 	modelConnectionId?: string;
+	/**
+	 * The send carried a Cloud standalone environment. Only this flag is saved,
+	 * never the values: a retry after a reload asks for them again.
+	 */
+	withEnvironment?: boolean;
 };
 
 /**
@@ -338,6 +376,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
+	// A Cloud standalone agent can start with environment variables when the
+	// control plane takes them: its hidden project has no reachable Environment.
+	const offersEnvironment = isCloudStandalone && cloudOffering.features.includes(STANDALONE_ENVIRONMENT_FEATURE);
+	// The draft belongs to the Cloud server, person and org it was typed for:
+	// after a switch it reads empty, so it never goes to another org.
+	const environmentIdentity = `${cloudBaseUrl}|${cloudUserId ?? ""}|${cloudOrg?.id ?? ""}`;
+	const [environmentDraft, setEnvironmentDraft] = useState<{ identity: string; rows: EnvironmentRow[] }>(() => ({ identity: environmentIdentity, rows: NO_ENVIRONMENT_ROWS }));
+	// Another server, person or org drops the draft, so its values never come back.
+	if (environmentDraft.identity !== environmentIdentity) setEnvironmentDraft({ identity: environmentIdentity, rows: NO_ENVIRONMENT_ROWS });
+	const environmentRows = environmentDraft.identity === environmentIdentity ? environmentDraft.rows : NO_ENVIRONMENT_ROWS;
+	const setEnvironmentRows = (rows: EnvironmentRow[]) => setEnvironmentDraft({ identity: environmentIdentity, rows });
+	const parsedEnvironment = useMemo(() => parseEnvironmentRows(environmentRows), [environmentRows]);
 	// The org's own compute (its default cloud sandbox) is fixed in Settings >
 	// Compute, by owners and admins; a role the renderer does not know may try.
 	const computeAdmin = cloudOffering.org?.role === undefined || cloudOffering.canManageBilling;
@@ -405,6 +455,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					// one the worker derives it from the session's mode.
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 				};
+				// Only a standalone agent's create takes an environment.
+				const standaloneBody = input.environment ? { ...body, environment: input.environment } : body;
 				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
 				// The name above is cut from the brief; a control plane that offers it
 				// titles the session from the brief instead, as a local task is named.
@@ -419,10 +471,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 					// the list now so the Scratchpad shows the agent at once.
 					reportCloudSessionCreateRequested({ kind: "worker", projectId: "" });
 					const created = files.length > 0
-						? await createCloudChatAgentWithFiles(cloudClient, orgId, { ...body, interfaceMode: "chat" }, files,
+						? await createCloudChatAgentWithFiles(cloudClient, orgId, { ...standaloneBody, interfaceMode: "chat" }, files,
 							(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
 							{ idempotencyKey: input.clientRequestId })
-						: await cloudClient.createStandaloneAgent(orgId, body, createOptions);
+						: await cloudClient.createStandaloneAgent(orgId, standaloneBody, createOptions);
 					seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, created.project);
 					rememberStandaloneAgent(created.session.id, created.project.id);
 					session = created.session;
@@ -1398,9 +1450,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// One that resolved while the checks above ran is claimed too.
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
+			if (offersEnvironment && parsedEnvironment.invalidRow) {
+				throw new TaskCreateError(t(parsedEnvironment.invalidValue ? "newTask.environmentInvalidValue" : "newTask.environmentInvalid", { line: parsedEnvironment.invalidRow }), "ENVIRONMENT_INVALID");
+			}
+			// The rows this start sends: only they are cleared once it succeeds.
+			const launchedRows = environmentRows;
+			const environment = offersEnvironment && parsedEnvironment.count > 0 ? parsedEnvironment.env : undefined;
+			// A retry of a send that carried an environment, after a reload lost it,
+			// waits for it to be entered again; it keeps its request id meanwhile.
+			// A control plane confirmed (its offering loaded) to no longer take one
+			// gets the retry without it; while that is unknown, the retry waits.
+			if (replay?.withEnvironment && !environment) {
+				if (offersEnvironment) throw new TaskCreateError(t("newTask.environmentReenter"), "ENVIRONMENT_REQUIRED");
+				if (!cloudOffering.loaded) throw new TaskCreateError(t("newTask.unableToStart"), "CLOUD_OFFERING_UNKNOWN");
+			}
 			const request: CreateTaskInput = {
 				projectId,
 				brief,
+				...(environment ? { environment } : {}),
 				...(branchOverride && !isCloudProject && !isStandalone ? { branch: branchOverride } : {}),
 				...(replay ? {
 					agent: replay.agent as CreateTaskInput["agent"],
@@ -1432,8 +1499,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const taskEndpointId = replay ? replay.modelConnectionId
 				: request.agent ? usableHarnessConnection(customConnections, request.agent)?.id : undefined;
 			if (taskEndpointId) request.modelConnectionId = taskEndpointId;
-			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
-			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
+			const { taskPreparation: _, attachments: _attachments, environment: _environment, ...requestPayload } = request;
+			// Secrets are compared by digest, so their values are not kept after the start.
+			const environmentDigest = environment ? await sha256Hex(JSON.stringify(environment)) : undefined;
+			const payload = JSON.stringify({ ...requestPayload, environmentDigest, attachmentIds: attachments.map((attachment) => attachment.id) });
 			if (requestRef.current?.payload !== payload) {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
@@ -1460,6 +1529,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 						retryErr.status,
 					);
 				}
+			}
+			// The values went with this task alone; the next one starts without them.
+			// Rows typed since (another org's, or edits) are left alone.
+			if (environment) setEnvironmentDraft((draft) => draft.rows === launchedRows ? { ...draft, rows: NO_ENVIRONMENT_ROWS } : draft);
+			// A retry the control plane took without its secrets says so.
+			if (replay?.withEnvironment && !environment) {
+				useUiStore.getState().showGlobalToast(t("newTask.environmentDropped"), undefined, { tone: "info", dismissible: true });
 			}
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
@@ -1697,6 +1773,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	return {
 		launch,
 		launchFallback,
+		/** A Cloud standalone agent's secrets for this session only; undefined where the create takes none. */
+		environment: offersEnvironment ? {
+			rows: environmentRows,
+			onChange: setEnvironmentRows,
+			count: parsedEnvironment.count,
+			invalidRow: parsedEnvironment.invalidRow,
+			invalidValue: parsedEnvironment.invalidValue,
+		} : undefined,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
 			agent: selectedAgent || undefined,
@@ -1708,6 +1792,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
 			modelConnectionId: isCloudProject ? endpointConnection?.id : undefined,
+			...(offersEnvironment && parsedEnvironment.count > 0 ? { withEnvironment: true } : {}),
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,
