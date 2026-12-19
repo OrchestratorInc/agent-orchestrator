@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode, type RefObject } from "react";
 import { MediaViewer, type MediaViewerItem } from "../MediaViewer";
 
 /**
@@ -17,6 +17,7 @@ export function AttachmentLightbox({
 	autoPlay = true,
 	onSaveAsArtifact,
 	artifactBusy = false,
+	sourceRef,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -35,6 +36,7 @@ export function AttachmentLightbox({
 	onSaveAsArtifact?: () => void;
 	/** Disables the artifact button while a save is under way. */
 	artifactBusy?: boolean;
+	sourceRef?: RefObject<HTMLElement | null>;
 }) {
 	const items = useMemo<MediaViewerItem[]>(() => [{
 		kind,
@@ -46,7 +48,8 @@ export function AttachmentLightbox({
 		autoPlay,
 		onSaveAsArtifact,
 		artifactBusy,
-	}], [kind, src, name, details, wrapMedia, onError, autoPlay, onSaveAsArtifact, artifactBusy]);
+		sourceRef,
+	}], [kind, src, name, details, wrapMedia, onError, autoPlay, onSaveAsArtifact, artifactBusy, sourceRef]);
 
 	return (
 		<MediaViewer
