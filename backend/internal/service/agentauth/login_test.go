@@ -463,7 +463,6 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"cline", "browser", []string{"auth", "cline"}, false},
 		{"kiro", "browser", []string{"login", "--license", "free"}, false},
 		{"cursor", "browser", []string{"login"}, false},
-		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
 		{"command-code", "browser", []string{"login"}, false},
 		{"copilot", "browser", []string{"login", "--web-flow"}, false},
@@ -500,7 +499,7 @@ func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
 	svc := New(foundExecutable("codex"), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
 	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
+		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "browser", ""}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
 		{"aider", "aider_custom_key", ""}, {"aider", "browser", ""}, {"gemini", "browser", ""}, {"gemini", "api_key", "test"},
 		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
 		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},

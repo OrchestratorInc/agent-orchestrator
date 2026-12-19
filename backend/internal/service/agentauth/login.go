@@ -73,8 +73,6 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Kiro account in browser", false}}
 	case "cursor":
 		return []LoginMethod{{"browser", "Cursor account in browser", false}}
-	case "continue":
-		return []LoginMethod{{"browser", "Continue account in browser", false}}
 	case "grok":
 		return []LoginMethod{{"browser", "Grok account in browser", false}}
 	case "command-code":
@@ -1566,7 +1564,7 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 		switch agentID {
 		case "kiro":
 			return []string{"login", "--license", "free"}, false, nil
-		case "cursor", "continue", "grok", "command-code":
+		case "cursor", "grok", "command-code":
 			return []string{"login"}, false, nil
 		}
 	}
