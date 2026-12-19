@@ -167,7 +167,8 @@ func grepWorkspace(ctx context.Context, root workspaceGrepRoot, terms []string, 
 		if root.prefix != "" {
 			rel = root.prefix + "/" + rel
 		}
-		hits = append(hits, WorkspaceContentHit{Path: rel, Line: line, Text: string(fields[2])})
+		text := strings.ToValidUTF8(string(fields[2]), "\uFFFD")
+		hits = append(hits, WorkspaceContentHit{Path: rel, Line: line, Text: text})
 	}
 	return hits, nil
 }
