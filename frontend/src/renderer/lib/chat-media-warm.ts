@@ -24,6 +24,8 @@ const POSTER_MAX_SIDE = 1600;
 const POSTER_TIMEOUT_MS = 20_000;
 /** Decoded photos kept warm, oldest dropped first. */
 const MAX_WARM_PHOTOS = 200;
+/** Drawn first frames kept, oldest dropped (and its image freed) first. */
+const MAX_POSTERS = 100;
 
 /** The URL a local chat photo or video loads from; InlineMedia uses the same one. */
 export function localMediaSrc(path: string, baseUrl = getApiBaseUrl()): string | null {
@@ -49,6 +51,9 @@ function warmPhoto(src: string): void {
 }
 
 const posters = new Map<string, string>();
+// A video whose frame could not be drawn is not tried again: a chat is read
+// again on every refresh while a turn streams, and the player loads it itself.
+const failedPosters = new Set<string>();
 const pending: string[] = [];
 const capturing = new Set<string>();
 const posterListeners = new Set<() => void>();
@@ -71,7 +76,7 @@ export function subscribeVideoPosters(listener: () => void): () => void {
  * first, so the chat being opened is captured ahead of ones read earlier.
  */
 export function requestVideoPoster(src: string): void {
-	if (posters.has(src) || capturing.has(src)) return;
+	if (posters.has(src) || capturing.has(src) || failedPosters.has(src)) return;
 	const queued = pending.indexOf(src);
 	if (queued >= 0) pending.splice(queued, 1);
 	pending.push(src);
@@ -86,7 +91,14 @@ function pumpPosters(): void {
 			capturing.delete(src);
 			if (url) {
 				posters.set(src, url);
+				if (posters.size > MAX_POSTERS) {
+					const [oldest, oldUrl] = posters.entries().next().value!;
+					posters.delete(oldest);
+					URL.revokeObjectURL(oldUrl);
+				}
 				posterListeners.forEach((listener) => listener());
+			} else {
+				failedPosters.add(src);
 			}
 			pumpPosters();
 		});

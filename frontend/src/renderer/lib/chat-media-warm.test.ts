@@ -62,6 +62,7 @@ describe("chat media warming", () => {
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 		delete (URL as { createObjectURL?: unknown }).createObjectURL;
+		delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
 	});
 
 	function decodeFirstFrame(video: HTMLVideoElement) {
@@ -107,6 +108,22 @@ describe("chat media warming", () => {
 		warm.requestVideoPoster(`${BASE}/m/again.mp4`);
 		await vi.waitFor(() => expect(videos).toHaveLength(2));
 		expect(warm.videoPoster(`${BASE}/m/broken.mp4`)).toBeUndefined();
+		// A chat read again (every refresh while a turn streams) does not download it again.
+		warm.requestVideoPoster(`${BASE}/m/broken.mp4`);
+		expect(videos).toHaveLength(2);
+	});
+
+	it("keeps the newest hundred first frames and frees the oldest", async () => {
+		const warm = await loadWarm();
+		URL.revokeObjectURL = vi.fn();
+		for (let index = 0; index <= 100; index++) {
+			warm.requestVideoPoster(`${BASE}/m/${index}.mp4`);
+			decodeFirstFrame(videos[index]!);
+			await vi.waitFor(() => expect(warm.videoPoster(`${BASE}/m/${index}.mp4`)).toBeDefined());
+		}
+		expect(warm.videoPoster(`${BASE}/m/0.mp4`)).toBeUndefined();
+		expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:poster-1");
+		expect(warm.videoPoster(`${BASE}/m/100.mp4`)).toBe("blob:poster-101");
 	});
 
 	it("warms nothing without a daemon address", async () => {
