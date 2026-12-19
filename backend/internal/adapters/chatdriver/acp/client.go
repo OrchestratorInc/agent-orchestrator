@@ -359,6 +359,8 @@ func (c *conversation) UnstableCreateElicitation(
 	ctx context.Context,
 	params acpsdk.UnstableCreateElicitationRequest,
 ) (acpsdk.UnstableCreateElicitationResponse, error) {
+	c.beginNativeElicitation()
+	defer c.endNativeElicitation()
 	request := ports.ChatInputRequest{}
 	switch {
 	case params.Form != nil:
@@ -404,16 +406,26 @@ func (c *conversation) requestInput(
 	requestID string,
 	request ports.ChatInputRequest,
 ) (ports.ChatInputResponse, error) {
+	return c.requestInputWithMode(ctx, requestID, request, false)
+}
+
+func (c *conversation) requestInputWithMode(
+	ctx context.Context,
+	requestID string,
+	request ports.ChatInputRequest,
+	localOnly bool,
+) (ports.ChatInputResponse, error) {
 	if requestID == "" {
 		requestID = uuid.NewString()
 	}
 	parked := &parkedInput{
 		request: request, result: make(chan ports.ChatInputResponse, 1), ready: make(chan struct{}),
+		localOnly: localOnly,
 	}
 	c.mu.Lock()
-	if c.closed {
+	if c.closed || (localOnly && (c.elicitationActive || ctx.Err() != nil)) {
 		c.mu.Unlock()
-		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
+		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, ctx.Err()
 	}
 	accepted, hasAccepted := c.accepted[requestID]
 	turnID := c.activeTurn
@@ -504,6 +516,11 @@ func (c *conversation) ResolveInput(
 	c.mu.Unlock()
 	command := persistentInteractionCommand{
 		RequestID: requestID, Kind: persistentInteractionInput, Input: &response,
+	}
+	if request.localOnly {
+		c.emit(persistentInteractionEvent(command))
+		request.result <- response
+		return nil
 	}
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
@@ -1216,7 +1233,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
-		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content)) {
+		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content), update.AgentMessageChunk.Meta) {
 			break
 		}
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
@@ -1344,6 +1361,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeStoredLaunch(tool, turnID, update.ToolCall.Content)
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
+		c.observePendingQuestion(turnID, tool)
 	case update.ToolCallUpdate != nil:
 		c.mu.Lock()
 		_, knownTool := c.tools[string(update.ToolCallUpdate.ToolCallId)]
@@ -1373,6 +1391,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeStoredLaunch(tool, turnID, update.ToolCallUpdate.Content)
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
+		c.observePendingQuestion(turnID, tool)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.Plan.Meta))...)

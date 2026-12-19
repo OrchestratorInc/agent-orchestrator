@@ -80,6 +80,8 @@ const (
 	// (acp.SteerPrompt). The host admits it while the turn's prompt is active,
 	// and the turn's result is the answer of the last of its prompts to return.
 	ACPSteerPromptMetaKey = "ao.steerPrompt"
+	// ACPReplacePendingResultMetaKey atomically replaces a matching pending result receipt on continuation.
+	ACPReplacePendingResultMetaKey = "ao.replacePendingResultEventId"
 	// ACPSteerKeepsTurnMetaKey also marks a steer prompt that the agent answers
 	// at once while the turn's earlier prompt keeps the work, as Hermes'
 	// `/steer` command is. Its answer is never the turn's result: the turn
@@ -175,6 +177,8 @@ type ACPState struct {
 	// before it forwards the notification to the agent, so a controller sends
 	// it only when this is set.
 	KeepsClientState bool `json:"keepsClientState,omitempty"`
+	// ReplacesPendingResult says the host supports atomic ACPReplacePendingResultMetaKey handoffs.
+	ReplacesPendingResult bool `json:"replacesPendingResult,omitempty"`
 	// ClientState is the latest state a controller asked the host to keep for
 	// SessionID: what it learned from the agent's frames and needs to read
 	// later ones, such as the subagents the agent announced.

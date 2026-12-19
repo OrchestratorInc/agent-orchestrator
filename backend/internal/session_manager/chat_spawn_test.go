@@ -97,6 +97,7 @@ type recordingLauncher struct {
 	backgroundHarnesses []domain.AgentHarness
 	background          []ports.ChatStartConfig
 	backgroundPrompts   []string
+	backgroundContent   [][]ports.ChatContent
 	armed               []domain.SessionID
 	armPolicy           []domain.SessionInterfaceTransitionPolicy
 	prepared            []domain.SessionID
@@ -247,10 +248,11 @@ func (l *recordingLauncher) HasLiveChatController(domain.SessionID) bool {
 	return l.live
 }
 
-func (l *recordingLauncher) RunBackgroundTask(_ context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
+func (l *recordingLauncher) RunBackgroundTask(_ context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, content ...ports.ChatContent) (string, error) {
 	l.backgroundHarnesses = append(l.backgroundHarnesses, harness)
 	l.background = append(l.background, cfg)
 	l.backgroundPrompts = append(l.backgroundPrompts, prompt)
+	l.backgroundContent = append(l.backgroundContent, content)
 	return "Generated title", nil
 }
 

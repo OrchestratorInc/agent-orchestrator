@@ -458,6 +458,7 @@ func (s *Service) EditMessage(
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onTurnFinished = source.onTurnFinished
 	if err := s.store.CreateAndActivateConversationBranch(
 		operationCtx, id, branch, generation, s.now(),
 	); err != nil {
@@ -989,6 +990,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onTurnFinished = source.onTurnFinished
 	if err := s.store.ActivateConversationBranch(operationCtx, id, conversation.ID, branch.ID,
 		branch.ProviderConversationID, generation, s.now()); err != nil {
 		_ = cleanupUnpublishedConversation(provider, true)
@@ -1117,6 +1119,7 @@ func (s *Service) restoreClosedSourceController(
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	replacement.onTurnFinished = source.onTurnFinished
 	if err := s.store.ActivateConversationBranch(recoveryCtx, id, conversation.ID, branch.ID,
 		providerConversationID, generation, s.now()); err != nil {
 		_ = provider.Close()

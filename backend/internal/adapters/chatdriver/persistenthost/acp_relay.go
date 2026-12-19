@@ -105,6 +105,7 @@ type acpRelay struct {
 	availableCommands        json.RawMessage
 	availableCommandsSession string
 	cancelRequested          bool
+	cancelledPendingResultID string
 	// lastActivityAt stamps the last adapter output, prompt registration, or
 	// client answer to an adapter request, so the stall watchdog can tell a
 	// live turn from a lost one.
@@ -162,6 +163,7 @@ func (r *acpRelay) snapshot() *ACPState {
 		state.AvailableCommands = append(json.RawMessage(nil), r.availableCommands...)
 	}
 	state.KeepsClientState = true
+	state.ReplacesPendingResult = true
 	if r.clientStateSession != "" && r.clientStateSession == state.SessionID {
 		state.ClientState = append(json.RawMessage(nil), r.clientState...)
 	}
@@ -322,6 +324,7 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 			}
 			r.promptResult = nil
 			r.state.PendingResultEventID = ""
+			r.cancelledPendingResultID = ""
 			r.commands = make(map[string]acpInteractionCommand)
 			r.commandOrder = nil
 			r.promptReplay = nil
@@ -338,11 +341,15 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 	if method == "$/cancel_request" {
 		return acpClientFrames{provider: r.clientCancellation(envelope, frame, generation)}, nil
 	}
-	if method == "session/cancel" && r.state.ActivePrompt {
-		if r.cancelRequested {
-			return acpClientFrames{}, nil
+	if method == "session/cancel" {
+		if r.state.ActivePrompt {
+			if r.cancelRequested {
+				return acpClientFrames{}, nil
+			}
+			r.cancelRequested = true
+		} else if r.state.PendingResultEventID != "" {
+			r.cancelledPendingResultID = r.state.PendingResultEventID
 		}
-		r.cancelRequested = true
 	}
 	id := envelope["id"]
 	if method == "" && len(id) > 0 {
@@ -355,18 +362,29 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 	}
 
 	steer := false
+	replacingPending := false
 	if method == "session/prompt" {
 		steer = isSteerPrompt(envelope["params"])
 		// A turn being cancelled, by Stop or by the stall watchdog, takes no more
 		// steers: the agent would run one as fresh work once the cancel lands.
 		live := r.state.ActivePrompt && r.state.PendingResultEventID == "" &&
 			!r.cancelRequested && r.stallCancelledAt.IsZero()
+		replaceID := replacePendingResultEventID(envelope["params"])
+		replacingPending = !steer && !r.state.ActivePrompt &&
+			r.state.PendingResultEventID != "" &&
+			replaceID == r.state.PendingResultEventID
+		if replacingPending && r.cancelledPendingResultID == r.state.PendingResultEventID {
+			return acpClientFrames{client: rpcResultFrame(id, map[string]any{
+				"stopReason": "cancelled",
+				"_meta":      map[string]string{ACPEventIDMetaKey: r.state.PendingResultEventID},
+			})}, nil
+		}
 		switch {
 		case steer && !live:
 			// The turn this steer was meant for has ended or is ending. Forwarded,
 			// the agent would start a turn of its own that AO has no row for.
 			return acpClientFrames{client: steerTurnEndedFrame(id)}, nil
-		case !steer && (r.state.ActivePrompt || r.state.PendingResultEventID != ""):
+		case !steer && (r.state.ActivePrompt || (r.state.PendingResultEventID != "" && !replacingPending)):
 			return acpClientFrames{client: rpcErrorFrame(id, -32602, "previous ACP prompt is active or not acknowledged", nil)}, nil
 		}
 	}
@@ -384,17 +402,20 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 		r.state.ActivePrompt = true
 		r.state.ActiveCompaction = isCompactionPrompt(envelope["params"])
 		r.state.PendingResultEventID = ""
+		r.cancelledPendingResultID = ""
 		r.cancelRequested = false
 		r.heldResult = nil
 		clear(r.openToolCalls)
 		r.lastActivityAt = time.Now()
-		if err := r.promptJournal.reset(ctx); err != nil {
-			return acpClientFrames{}, err
-		}
 		r.promptResult = nil
-		r.commands = make(map[string]acpInteractionCommand)
-		r.commandOrder = nil
-		r.promptReplay = nil
+		if !replacingPending {
+			if err := r.promptJournal.reset(ctx); err != nil {
+				return acpClientFrames{}, err
+			}
+			r.commands = make(map[string]acpInteractionCommand)
+			r.commandOrder = nil
+			r.promptReplay = nil
+		}
 	}
 	return acpClientFrames{provider: marshalFrame(envelope, frame)}, nil
 }
@@ -911,6 +932,17 @@ func isSteerPrompt(params json.RawMessage) bool {
 	}
 	steer, _ := prompt.Meta[ACPSteerPromptMetaKey].(bool)
 	return steer
+}
+
+func replacePendingResultEventID(params json.RawMessage) string {
+	var prompt struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	if json.Unmarshal(params, &prompt) != nil {
+		return ""
+	}
+	id, _ := prompt.Meta[ACPReplacePendingResultMetaKey].(string)
+	return id
 }
 
 func (r *acpRelay) newEventID() string {

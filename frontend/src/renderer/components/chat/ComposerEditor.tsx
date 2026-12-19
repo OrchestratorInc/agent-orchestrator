@@ -223,7 +223,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
-				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle select-none")}
+				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 select-none")}
 			>
 				<PullRequestChipContent href={href} number={pullRequest.number} />
 			</AppLink>
@@ -360,7 +360,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		if (this.__kind === "person" || this.__kind === "team") {
 			return (
 				<MentionChip
-					className="align-middle select-none"
+					className="select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
 					data-value={this.__value}

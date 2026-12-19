@@ -3190,6 +3190,8 @@
 	"settings.notifications.kind.needsInput.description": "An agent is waiting for your input or approval.",
 	"settings.notifications.kind.agentCompleted": "Agent finished",
 	"settings.notifications.kind.agentCompleted.description": "A Cloud agent completed its work.",
+	"settings.notifications.kind.turnFinished": "Replies",
+	"settings.notifications.kind.turnFinished.description": "A session finished replying to your message.",
 	"settings.notifications.kind.agentFailed": "Agent stopped with an error",
 	"settings.notifications.kind.agentFailed.description": "A Cloud agent stopped because of an error.",
 	"settings.notifications.kind.prOpened": "Pull request opened",

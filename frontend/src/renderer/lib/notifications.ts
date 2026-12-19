@@ -495,15 +495,16 @@ export function keepLatestNotificationsPage(
  * reviewer tab hides the agent while the URL still names that session. The
  * caller resolves that, passing the session only while its agent pane shows.
  *
- * Only `needs_input` counts. PR outcomes (`ready_to_merge`, `pr_merged`,
- * `pr_closed_unmerged`) are not visible in the terminal pane, so they still
+ * Only `needs_input` and `turn_finished` count: the question and the reply are
+ * in front of the person. PR outcomes (`ready_to_merge`, `pr_merged`,
+ * `pr_closed_unmerged`) are not visible in the agent pane, so they still
  * deserve a toast even for the session in the foreground.
  */
-function isWatchingNeedsInputSession(
+function isWatchingSession(
 	notification: NotificationDTO,
 	visibleAgentSessionId: string | undefined,
 ): boolean {
-	if (notification.type !== "needs_input") return false;
+	if (notification.type !== "needs_input" && notification.type !== "turn_finished") return false;
 	if (!notification.sessionId || notification.sessionId !== visibleAgentSessionId) return false;
 	return document.visibilityState === "visible" && document.hasFocus();
 }
@@ -684,7 +685,7 @@ export function createNotificationsTransport(
 						receiveLiveNotificationEvent({
 							kind: "created",
 							notification,
-							watched: isWatchingNeedsInputSession(notification, getVisibleAgentSessionId()),
+							watched: isWatchingSession(notification, getVisibleAgentSessionId()),
 						});
 					});
 					// AO closed the underlying issue (the session got its input, the

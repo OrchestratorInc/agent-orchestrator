@@ -74,6 +74,9 @@ type Service struct {
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
 	prCreated              func(domain.SessionID, []string)
+	notify                 func(context.Context, ports.NotificationIntent) error
+	resolveNotification    func(context.Context, ports.NotificationResolution) error
+	repliesNotify          func(context.Context) bool
 	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	telemetry              chatTelemetry
@@ -397,6 +400,15 @@ type Options struct {
 	// without the agent claiming them. It must not block. Nil leaves them to
 	// branch attribution and the agent's own claim.
 	PRCreated func(domain.SessionID, []string)
+	// Notify raises a bell notification: here, a session finishing a reply to
+	// a message the user sent it. Nil sends none.
+	Notify func(context.Context, ports.NotificationIntent) error
+	// ResolveNotification reads a session's earlier reply notification when a
+	// newer one arrives, so each session keeps at most one.
+	ResolveNotification func(context.Context, ports.NotificationResolution) error
+	// RepliesNotify reports whether a finished reply may notify: the app's
+	// Notifications revamp preview is on. Nil, or false, sends none.
+	RepliesNotify func(context.Context) bool
 	// TurnsDispatched is told the client message ids of the messages a session
 	// just handed to its agent, for delivery latency telemetry. It must not
 	// block. Nil skips it.
@@ -440,6 +452,9 @@ func New(opts Options) *Service {
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
 		prCreated:              opts.PRCreated,
+		notify:                 opts.Notify,
+		resolveNotification:    opts.ResolveNotification,
+		repliesNotify:          opts.RepliesNotify,
 		turnsDispatched:        opts.TurnsDispatched,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
@@ -1464,6 +1479,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	controller.turnsDispatched = s.turnsDispatched
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
+	controller.onTurnFinished = s.notifyTurnFinished
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {

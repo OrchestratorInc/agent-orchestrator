@@ -245,7 +245,7 @@ type Config struct {
 	HistoryNotice func(string) bool
 	// AgentNotice reports a reply chunk that is the adapter's own notice rather
 	// than the agent's words. A recognized chunk is dropped.
-	AgentNotice func(string) bool
+	AgentNotice func(text string, meta map[string]any) bool
 	// HistoryUserChunkIsMessage makes each id-less replayed user chunk its own
 	// prompt, for an agent that replays a user message as one chunk (pi-acp).
 	HistoryUserChunkIsMessage bool
@@ -271,6 +271,8 @@ type Config struct {
 	// normal end_turn is then a background task, not one the turn abandoned, so
 	// it is not failed with the turn.
 	ToolsOutliveTurn bool
+	// PendingQuestionFallback surfaces ask_question tool calls stuck in pending without elicitation/create.
+	PendingQuestionFallback bool
 	// HideCommand reports an advertised command that AO keeps out of the `/`
 	// menu. AO sends a picked command as ordinary prompt text, so a built-in
 	// that drives the agent's own terminal UI, or changes a setting AO has its
@@ -1288,6 +1290,7 @@ func (d *Driver) initialize(
 	conv.historyReconciler = d.cfg.HistoryReconciler
 	conv.plansSpanTurns = d.cfg.PlansSpanTurns
 	conv.toolsOutliveTurn = d.cfg.ToolsOutliveTurn
+	conv.pendingQuestionFallback = d.cfg.PendingQuestionFallback
 	conv.requireAdvertised = d.cfg.RequireAdvertisedOptions
 	if d.cfg.ServedModel != nil {
 		servedModel := d.cfg.ServedModel
