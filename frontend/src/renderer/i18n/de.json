@@ -6397,7 +6397,6 @@
 	"bots.repos.add": "Repo hinzufügen",
 	"bots.repos.openFolder": "Lokalen Ordner öffnen",
 	"bots.repos.openHostFolder": "Ordner auf {{host}} öffnen",
-	"bots.repos.setUpOnHost": "{{folder}} auf {{host}} ist noch kein Git-Repo auf GitHub. Richte es auf {{host}} ein und füge es dann erneut hinzu.",
 	"bots.repos.clone": "Repo klonen",
 	"bots.repos.chooseFolder": "Repo für diesen Bot wählen",
 	"orchestratorView.chooseRepoFolder": "Repo für diesen Orchestrator wählen",

@@ -1380,6 +1380,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				{isCollapsedRail ? (
 					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-bots-rail="">
 						<BotsSidebarRail
+							remoteWorkspaces={remoteWorkspaces}
 							renderBot={({ bot, active, open }) => (
 								<SidebarMenuItem key={bot.id}>
 									{/* 18px: the face is wider than tall, so it draws as wide as the 16px icons. */}
@@ -1441,6 +1442,8 @@ export const SidebarV2 = memo(function SidebarV2({
 								activeSessionId={selection.activeSessionId}
 								avatars={projectAvatars}
 								projects={projectWorkspaces}
+								remoteProjects={remoteProjects}
+								selection={selection}
 							/>
 						) : null}
 						{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
@@ -2737,11 +2740,16 @@ function OrchestratorStarterRow({
  */
 function OrchestratorsSection({
 	projects,
+	remoteProjects,
+	selection,
 	avatars,
 	activeProjectId,
 	activeSessionId,
 }: {
 	projects: readonly WorkspaceSummary[];
+	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
+	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
+	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
 	avatars: ReadonlyMap<string, string>;
 	/** The project in the route, the one the shell is about to record as the last project. */
 	activeProjectId?: string;
@@ -2763,7 +2771,7 @@ function OrchestratorsSection({
 	const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 	const listed = useMemo(() => {
 		const added = v2
-			? projects.filter(isProjectBotWorkspace)
+			? [...projects, ...remoteProjects.map((item) => item.workspace)].filter(isProjectBotWorkspace)
 			: projectIds.flatMap((id) => {
 				const project = byId.get(id);
 				return project ? [project] : [];
@@ -2775,7 +2783,7 @@ function OrchestratorsSection({
 			return parsedTime(orchestrator?.lastInteractionAt ?? orchestrator?.lastUserMessageAt);
 		};
 		return [...added].sort((a, b) => lastMessage(b) - lastMessage(a));
-	}, [byId, projectIds, projects, sort, v2]);
+	}, [byId, projectIds, projects, remoteProjects, sort, v2]);
 	const densityLabel: Record<SidebarDensity, string> = {
 		compact: t("shell.densityCompact"),
 		detailed: t("shell.densityDetailed"),
@@ -2911,10 +2919,11 @@ function OrchestratorsSection({
 					) : null}
 					{listed.map((project) => (
 						<OrchestratorListRow
-							activeSessionId={activeSessionId}
-							avatarUrl={avatars.get(projectAvatarKey(project))}
+							activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
+							avatarUrl={project.hostId ? undefined : avatars.get(projectAvatarKey(project))}
 							detailed={density === "detailed"}
-							key={project.id}
+							hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
+							key={sessionUiKey(project.id, project.hostId)}
 							onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
 							onRemove={() => removeOrchestrator(project.id, projectIds)}
 							openOnMount={openOnMount === project.id}
@@ -3103,8 +3112,11 @@ function OrchestratorListRow({
 	openOnMount,
 	onOpened,
 	onRemove,
+	hostLabel,
 }: {
 	project: WorkspaceSummary;
+	/** The self-hosted machine it runs on, when not this computer. */
+	hostLabel?: string;
 	avatarUrl?: string;
 	/** Two lines: what the orchestrator is doing under the project's name. */
 	detailed: boolean;
@@ -3177,7 +3189,7 @@ function OrchestratorListRow({
 					<NavRowHighlight active={active} />
 					<Pressable
 						aria-current={active ? "page" : undefined}
-						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${v2Bot?.name ?? project.name}`}
+						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${[v2Bot?.name ?? project.name, hostLabel].filter(Boolean).join(" · ")}`}
 						// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
 						className={cn(
 							"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
@@ -3203,7 +3215,10 @@ function OrchestratorListRow({
 							/>
 						)}
 						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
-							<span className="truncate">{v2Bot?.name ?? project.name}</span>
+							<span className="flex min-w-0 items-center gap-1.5">
+								<span className="truncate">{v2Bot?.name ?? project.name}</span>
+								{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+							</span>
 							{detailed ? (
 								<span className="truncate text-caption text-passive" data-orchestrator-detail="">
 									{activity}

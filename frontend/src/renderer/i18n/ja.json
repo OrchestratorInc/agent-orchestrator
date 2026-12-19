@@ -6397,7 +6397,6 @@
 	"bots.repos.add": "リポジトリを追加",
 	"bots.repos.openFolder": "ローカルフォルダを開く",
 	"bots.repos.openHostFolder": "{{host}} のフォルダを開く",
-	"bots.repos.setUpOnHost": "{{host}} の {{folder}} はまだ GitHub 上の Git リポジトリではありません。{{host}} で設定してから、もう一度追加してください。",
 	"bots.repos.clone": "リポジトリをクローン",
 	"bots.repos.chooseFolder": "このボットのリポジトリを選択",
 	"orchestratorView.chooseRepoFolder": "このオーケストレーターのリポジトリを選択",

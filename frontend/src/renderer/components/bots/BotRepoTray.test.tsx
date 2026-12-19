@@ -23,7 +23,7 @@ vi.mock("./BotRepoAdder", () => ({
 }));
 
 import { BotRepoTray } from "./BotRepoTray";
-import { StandaloneBotOpsProvider } from "./bot-ops";
+import { type BotOps, BotOpsProvider, StandaloneBotOpsProvider } from "./bot-ops";
 
 const bot: Bot = {
 	id: "b1",
@@ -49,6 +49,16 @@ describe("BotRepoTray", () => {
 		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
 		expect(replace).toHaveBeenCalledWith({ botId: "b1", repos: [{ name: "gritgirl", path: "/src/gritgirl", setup: {} }, { path: "/src/test" }] });
+	});
+
+	it("checks a self-hosted orchestrator's folder on its machine, not this one", async () => {
+		checkRepo.mockResolvedValue({ path: "/src/test", name: "test", ready: true });
+		const saveRepos = vi.fn().mockResolvedValue(undefined);
+		const ops = { saveRepos, savingRepos: false, host: { id: "box-b", label: "Box B" } } as unknown as BotOps;
+		render(<BotOpsProvider ops={ops}><BotRepoTray bot={bot} /></BotOpsProvider>);
+		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
+		expect(checkRepo).toHaveBeenCalledWith("/src/test", "box-b");
+		expect(saveRepos).toHaveBeenCalledWith(["/src/gritgirl", "/src/test"]);
 	});
 
 	it("says why a removal was refused, below the row", async () => {

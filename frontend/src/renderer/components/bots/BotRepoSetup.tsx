@@ -22,7 +22,7 @@ import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { type Choice, QuestionCard, SETUP_CARD_CLASS } from "./SetupQuestionCard";
-import type { BotView } from "./bot-ops";
+import { type BotView, useOptionalBotOps } from "./bot-ops";
 
 /** A picked folder that isn't ready to join a bot, and what the check found. */
 export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
@@ -47,10 +47,11 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 	settingUp: boolean;
 	element: ReactNode;
 } {
+	const hostId = useOptionalBotOps()?.host?.id;
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
 	const add = async (path: string) => {
 		setToSetUp(undefined);
-		const check = await checkBotRepo(path);
+		const check = await checkBotRepo(path, hostId);
 		if (check.ready) await saveRepos([...bot.repos.map((repo) => repo.path), path]);
 		else setToSetUp([{ path, check }]);
 	};
@@ -265,6 +266,8 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 }) {
 	const { t } = useTranslation();
 	const { check } = item;
+	// The folder is on the orchestrator's machine, so its daemon plans and runs the setup.
+	const hostId = useOptionalBotOps()?.host?.id;
 	const fields = (check.gaps ?? []).flatMap((gap) => gap.options).find((option) => option.id === "create_github")?.inputs ?? [];
 	const owners = check.owners ?? [];
 	const [owner, setOwner] = useState(owners[0] ?? "");
@@ -280,7 +283,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 	// covers only the list it was given for.
 	const [secretsYes, setSecretsYes] = useState<string>();
 	const preview = { path: item.path, option: "create_github", owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
-	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name));
+	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name), hostId);
 	const secrets = plan.data?.secrets ?? [];
 	const secretsKey = secrets.join("\n");
 	const secretsConfirmed = secrets.length === 0 || secretsYes === secretsKey;
@@ -299,7 +302,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 		const onProgress = (event: BotRepoSetupProgress) =>
 			setRun((current) => current && { ...current, progress: { ...current.progress, [event.step]: event.state } });
 		try {
-			const result = await applyBotRepoSetup(input, onProgress);
+			const result = await applyBotRepoSetup(input, onProgress, hostId);
 			if (!result.check.ready) throw new AoError("BOT_REPO_SETUP_NOT_READY", t("bots.repoSetup.applyFailed"));
 			onDone(result);
 		} catch (err) {

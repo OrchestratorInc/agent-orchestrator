@@ -6708,7 +6708,6 @@
 	"bots.repos.add": "Добавить репозиторий",
 	"bots.repos.openFolder": "Открыть локальную папку",
 	"bots.repos.openHostFolder": "Открыть папку на {{host}}",
-	"bots.repos.setUpOnHost": "{{folder}} на {{host}} ещё не Git-репозиторий на GitHub. Настройте его на {{host}}, затем добавьте снова.",
 	"bots.repos.clone": "Клонировать репозиторий",
 	"bots.repos.chooseFolder": "Выберите репозиторий для этого бота",
 	"orchestratorView.chooseRepoFolder": "Выберите репозиторий для этого оркестратора",

@@ -9,7 +9,7 @@ const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
 	replaceRepos: vi.fn(),
 	openClone: vi.fn(),
 	checkRepo: vi.fn(),
-	state: { bots: [] as unknown[], workspaces: [] as unknown[] },
+	state: { bots: [] as unknown[], workspaces: [] as unknown[], hostWorkspaces: [] as unknown[] },
 }));
 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
@@ -23,7 +23,10 @@ vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
 	checkRepo,
 }));
-vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: state.workspaces }) }));
+vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: state.workspaces }),
+	useRemoteHostWorkspacesQuery: () => ({ data: state.hostWorkspaces }),
+}));
 vi.mock("./BotRepoAdder", () => ({
 	useBotRepoAdding: ({ onAdd }: { onAdd: (path: string) => void }) => ({ openFolder: () => onAdd("/src/new"), openClone, elements: null }),
 }));
@@ -91,6 +94,7 @@ describe("BotSetup", () => {
 		openClone.mockReset();
 		state.bots = [{ ...bot, id: "b0", repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }];
 		state.workspaces = [{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] }];
+		state.hostWorkspaces = [{ id: "p9", name: "box-api", path: "/srv/box-api", kind: "local", sessions: [], hostId: "box-b" }];
 		latest = {};
 	});
 
@@ -168,25 +172,23 @@ describe("BotSetup", () => {
 		expect(latest).toMatchObject({ repos: { names: ["web", "api", "new"] }, done: true });
 	});
 
-	it("offers a self-hosted orchestrator only folders on its own machine, checked by its daemon", async () => {
+	it("offers a self-hosted orchestrator its own machine's projects, folders and clone, checked by its daemon", async () => {
 		render(<HostHarness />);
 		const choices = within(reposCard()).getAllByRole("button").map((button) => button.textContent);
-		// Neither this machine's projects nor its recent folders, and no clone onto this machine.
-		expect(choices.some((choice) => choice?.includes("api") || choice?.includes("web"))).toBe(false);
-		expect(choices).not.toContain("Clone a repo");
+		// Neither this machine's projects nor its recent folders.
+		expect(choices).toEqual(["Abox-api", "Open a folder on Box B", "Clone a repo", "Add later", "Continue"]);
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Open a folder on Box B" }));
 		expect(checkRepo).toHaveBeenCalledWith("/src/new", "box-b");
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		expect(replaceRepos).toHaveBeenCalled();
 	});
 
-	it("says a host's folder must be set up on that host, rather than setting it up from here", async () => {
+	it("sets up a self-hosted orchestrator's folder that isn't a Git repo yet, as on this computer", async () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: false }));
 		render(<HostHarness />);
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Open a folder on Box B" }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
-		expect(await screen.findByText("new on Box B isn't a Git repo on GitHub yet. Set it up on Box B, then add it again.")).toBeInTheDocument();
-		expect(screen.queryByText("Set up /src/new")).not.toBeInTheDocument();
+		expect(await screen.findByText("Set up /src/new")).toBeInTheDocument();
 		expect(replaceRepos).not.toHaveBeenCalled();
 	});
 
