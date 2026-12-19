@@ -31,7 +31,6 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 			<DialogContent
 				showCloseButton={false}
 				aria-describedby={undefined}
-				onInteractOutside={(event) => event.preventDefault()}
 				// Opening doesn't land on the corner ✕: Tab reaches the step's choices first.
 				onOpenAutoFocus={(event) => event.preventDefault()}
 				className="max-h-full w-190 max-w-full overflow-y-auto"
@@ -50,7 +49,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 								<CloseButton aria-label={t("common.close")} disabled={closeDisabled} />
 							</DialogClose>
 						</div>
-						<div key={step} className="flex flex-1 animate-in fade-in-0 duration-moderate flex-col motion-reduce:animate-none" data-new-orchestrator-step={step}>
+						<div key={step} className="flex flex-1 flex-col" data-new-orchestrator-step={step}>
 							{subheading ? <p className="mt-1.5 text-sm text-muted-foreground">{subheading}</p> : null}
 							<div className="mt-5 flex flex-col">{children}</div>
 							<div className="mt-auto flex items-center gap-2 pt-5">{footer}</div>
