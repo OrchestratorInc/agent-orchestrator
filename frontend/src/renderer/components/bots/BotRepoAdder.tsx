@@ -38,7 +38,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	const host = useOptionalBotOps()?.host;
 	const [remotePicking, setRemotePicking] = useState<"repo" | "clone">();
 	const clone = usePreparedClone(host?.id);
-	// The whole clone and add: Cancel also counts after the clone itself is done, until the repo is added.
+	// The whole clone and add, or the add of a folder already there: Cancel also counts after the clone itself is done, until the repo is added.
 	const cloning = useRef<AbortController | null>(null);
 	useEffect(() => () => cloning.current?.abort(), []);
 	const cancelClone = () => {
@@ -119,6 +119,17 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 		}
 	};
 
+	const addExisting = async (path: string) => {
+		const controller = new AbortController();
+		cloning.current = controller;
+		try {
+			await add(path, controller.signal);
+			if (!controller.signal.aborted) closeClone();
+		} catch (err) {
+			if (!controller.signal.aborted) setError(apiErrorMessage(err, t("bots.repos.addFailed")));
+		}
+	};
+
 	const elements = (
 		<>
 			{folderError ? (
@@ -158,9 +169,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 				onClose={closeClone}
 				onCancel={cancelClone}
 				onCheckDestination={clone.checkDestination}
-				onUseExisting={(path) => {
-					void add(path).then(closeClone, (err: unknown) => setError(apiErrorMessage(err, t("bots.repos.addFailed"))));
-				}}
+				onUseExisting={(path) => void addExisting(path)}
 				onContinue={(selection) => void cloneAndAdd(selection)}
 				onError={setError}
 			/>
