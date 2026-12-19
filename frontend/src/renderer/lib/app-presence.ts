@@ -1,18 +1,22 @@
-// Whether someone can see the app: its page is visible and the main process
-// says someone is present (window shown and not minimized, screen unlocked,
-// machine awake, input within 10 minutes). Reading Cloud data on a timer
-// pauses while nobody is present.
+// Whether someone can see the app, and whether they used the computer lately.
+// "away": the page is hidden, or the main process says nobody can see the
+// window (hidden or minimized, screen locked, machine asleep). "idle": the
+// window is shown but there was no input for 10 minutes; someone may be
+// watching a long run. "active": otherwise. Reading Cloud data on a timer
+// stops while away and slows down while idle.
 
 import { aoBridge } from "./bridge";
 
+export type PresenceLevel = "active" | "idle" | "away";
+
 export interface PresenceSource {
-	/** Whether someone can see the app now. */
-	present(): boolean;
-	/** Calls the listener when present() may have changed. Returns the unsubscribe. */
+	/** How present someone is now. */
+	level(): PresenceLevel;
+	/** Calls the listener when level() may have changed. Returns the unsubscribe. */
 	subscribe(listener: () => void): () => void;
 }
 
-let mainPresent = true;
+let mainLevel: PresenceLevel = "active";
 const listeners = new Set<() => void>();
 let stop: (() => void) | undefined;
 
@@ -24,9 +28,9 @@ function notify(): void {
 	for (const listener of [...listeners]) listener();
 }
 
-function setMainPresent(value: boolean): void {
-	if (value === mainPresent) return;
-	mainPresent = value;
+function setMainLevel(value: PresenceLevel): void {
+	if (value === mainLevel) return;
+	mainLevel = value;
 	notify();
 }
 
@@ -34,13 +38,13 @@ function start(): () => void {
 	let heard = false;
 	// A bridge double without the signal leaves presence to the page.
 	const attention = aoBridge.attention;
-	const stopMain = attention?.onPresentChange?.((value) => {
+	const stopMain = attention?.onPresenceChange?.((value) => {
 		heard = true;
-		setMainPresent(value);
+		setMainLevel(value);
 	}) ?? (() => undefined);
 	// A change heard first is newer than this answer.
-	void attention?.getPresent?.().then((value) => {
-		if (!heard) setMainPresent(value);
+	void attention?.getPresence?.().then((value) => {
+		if (!heard) setMainLevel(value);
 	}, () => undefined);
 	const hasDocument = typeof document !== "undefined";
 	if (hasDocument) document.addEventListener("visibilitychange", notify);
@@ -51,7 +55,7 @@ function start(): () => void {
 }
 
 export const appPresence: PresenceSource = {
-	present: () => mainPresent && pageVisible(),
+	level: () => (pageVisible() ? mainLevel : "away"),
 	subscribe(listener) {
 		listeners.add(listener);
 		stop ??= start();

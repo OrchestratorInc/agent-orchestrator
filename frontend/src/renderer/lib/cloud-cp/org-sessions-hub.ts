@@ -1,19 +1,28 @@
 // One `/orgs/{orgId}/session-events` stream per Cloud organization, shared by
 // every view of the organization's session list. The list is read when the
-// stream says it changed, not on a timer. While the stream is down, or the
-// control plane has no such stream, the list is read on a slow timer
-// instead. While nobody can see the app nothing is read: the stream closes
-// after a while, and the list is read once when someone is back.
+// stream says it changed, not on a timer, and at most once every few seconds
+// however often it changes. While the stream is down, or the control plane has
+// no such stream, the list is read on a slow timer instead. While the app is
+// shown but nobody touched the computer for a while (idle), the stream stays
+// and the list is read at most once a minute. While nobody can see the app
+// (away) nothing is read: the stream closes after a while, and the list is
+// read once when someone is back.
 
 import type { CloudCpError } from "./errors";
 import { subscribeOrgSessionEventsBridged, type CloudCpStreamBridge } from "./stream-bridge";
-import { appPresence, type PresenceSource } from "../app-presence";
+import { appPresence, type PresenceLevel, type PresenceSource } from "../app-presence";
 import { computeSseRetryDelayMs } from "../sse-backoff";
 
 /** Bounds and default of the fallback read interval; X-AO-Poll-Interval is clamped to them. */
 export const SESSION_LIST_POLL_MIN_SECONDS = 15;
 export const SESSION_LIST_POLL_MAX_SECONDS = 600;
 export const SESSION_LIST_POLL_DEFAULT_SECONDS = 60;
+/** Least time between the starts of two reads the stream asks for while someone uses the app. */
+export const SESSION_LIST_EVENT_READ_GAP_MS = 3_000;
+/** The same while the app is shown but nobody touched the computer for 10 minutes. */
+export const SESSION_LIST_IDLE_EVENT_READ_GAP_MS = 60_000;
+/** The fallback read never comes sooner than this while idle. */
+export const SESSION_LIST_IDLE_POLL_MIN_MS = 120_000;
 /** How long nobody may see the app before its stream closes. */
 export const SESSION_LIST_AWAY_CLOSE_MS = 5 * 60_000;
 /** How long a control plane without the stream is read on the timer before the stream is tried again. */
@@ -71,7 +80,7 @@ interface Hub {
 	presence: PresenceSource;
 	stopPresence: () => void;
 	readers: Set<OrgSessionsReader>;
-	present: boolean;
+	level: PresenceLevel;
 	stream?: Stream;
 	/** Connects in a row that ended before a frame arrived. */
 	failures: number;
@@ -79,6 +88,8 @@ interface Hub {
 	unsupportedUntil: number;
 	reconnectTimer?: Timer;
 	pollTimer?: Timer;
+	/** The read that follows the stream's newest version once the gap since the last read has passed. */
+	followTimer?: Timer;
 	awayTimer?: Timer;
 	lingerTimer?: Timer;
 	/** The newest version the stream sent, and the clock when it first came. */
@@ -90,6 +101,8 @@ interface Hub {
 	behind: boolean;
 	reading: boolean;
 	readAgain: boolean;
+	/** Date.now() when the hub last started a read. */
+	readStartedAt: number;
 	/** The clock when the newest successful read finished. */
 	notedAt: number;
 }
@@ -123,21 +136,42 @@ function streamOpen(hub: Hub): boolean {
 /** Arms the fallback read while someone can see the app and the stream does not keep the list current. */
 function schedulePoll(hub: Hub): void {
 	hub.pollTimer = clear(hub.pollTimer);
-	if (!hub.present || hub.readers.size === 0 || (streamOpen(hub) && !hub.behind)) return;
+	if (hub.level === "away" || hub.readers.size === 0 || (streamOpen(hub) && !hub.behind)) return;
 	const last = lastReads.get(hub.key);
+	const ms = sessionListPollMs(last?.hintSeconds, last?.starting ?? false);
 	hub.pollTimer = setTimeout(() => {
 		hub.pollTimer = undefined;
 		read(hub);
-	}, sessionListPollMs(last?.hintSeconds, last?.starting ?? false));
+	}, hub.level === "idle" ? Math.max(ms, SESSION_LIST_IDLE_POLL_MIN_MS) : ms);
+}
+
+/**
+ * Reads for the stream's newest version: now if the gap since the hub last
+ * started a read has passed, else when it has. Versions that come meanwhile
+ * share that read, so the newest one is always read, once.
+ */
+function follow(hub: Hub): void {
+	hub.followTimer = clear(hub.followTimer);
+	if (!hub.behind || hub.reading || hub.level === "away") return;
+	const gap = hub.level === "idle" ? SESSION_LIST_IDLE_EVENT_READ_GAP_MS : SESSION_LIST_EVENT_READ_GAP_MS;
+	const wait = hub.readStartedAt + gap - Date.now();
+	if (wait <= 0) {
+		read(hub);
+		return;
+	}
+	hub.followTimer = setTimeout(() => {
+		hub.followTimer = undefined;
+		follow(hub);
+	}, wait);
 }
 
 /**
  * Reads the list through one reader, joining a read already under way. A read
  * that worked but started before the newest version came is followed by one
- * more; one that failed is retried on the fallback timer.
+ * more after the gap; one that failed is retried on the fallback timer.
  */
 function read(hub: Hub): void {
-	if (!hub.present) return;
+	if (hub.level === "away") return;
 	if (hub.reading) {
 		hub.readAgain = true;
 		return;
@@ -146,11 +180,14 @@ function read(hub: Hub): void {
 	if (!reader) return;
 	hub.reading = true;
 	hub.readAgain = false;
+	hub.readStartedAt = Date.now();
 	hub.pollTimer = clear(hub.pollTimer);
+	hub.followTimer = clear(hub.followTimer);
 	const since = tick();
 	void reader.read().catch(() => undefined).then(() => {
 		hub.reading = false;
-		if (hub.readAgain || (hub.behind && hub.notedAt > since)) read(hub);
+		if (hub.readAgain) read(hub);
+		else if (hub.behind && hub.notedAt > since) follow(hub);
 		else schedulePoll(hub);
 	});
 }
@@ -173,12 +210,12 @@ function onVersion(hub: Hub, stream: Stream, version: string): void {
 	}
 	hub.behind = true;
 	// A read under way finishes first and is followed by one more if it started too early.
-	if (!hub.reading) read(hub);
+	follow(hub);
 }
 
 function connect(hub: Hub): void {
 	hub.reconnectTimer = clear(hub.reconnectTimer);
-	if (hub.stream || !hub.present || hub.readers.size === 0) return;
+	if (hub.stream || hub.level === "away" || hub.readers.size === 0) return;
 	if (hub.pollTimer === undefined) schedulePoll(hub);
 	const wait = hub.unsupportedUntil - Date.now();
 	if (wait > 0) {
@@ -230,12 +267,14 @@ function closeStream(hub: Hub): void {
 }
 
 function onPresence(hub: Hub): void {
-	const present = hub.presence.present();
-	if (present === hub.present) return;
-	hub.present = present;
+	const level = hub.presence.level();
+	if (level === hub.level) return;
+	const wasAway = hub.level === "away";
+	hub.level = level;
 	hub.awayTimer = clear(hub.awayTimer);
-	if (!present) {
+	if (level === "away") {
 		hub.pollTimer = clear(hub.pollTimer);
+		hub.followTimer = clear(hub.followTimer);
 		hub.awayTimer = setTimeout(() => {
 			hub.awayTimer = undefined;
 			closeStream(hub);
@@ -243,13 +282,20 @@ function onPresence(hub: Hub): void {
 		return;
 	}
 	if (hub.readers.size === 0) return;
-	connect(hub);
-	read(hub);
+	if (wasAway) {
+		connect(hub);
+		read(hub);
+		return;
+	}
+	// Between active and idle the stream stays; the pending reads take the new pace.
+	follow(hub);
+	if (!hub.reading) schedulePoll(hub);
 }
 
 function teardown(hub: Hub): void {
 	closeStream(hub);
 	hub.pollTimer = clear(hub.pollTimer);
+	hub.followTimer = clear(hub.followTimer);
 	hub.awayTimer = clear(hub.awayTimer);
 	hub.lingerTimer = clear(hub.lingerTimer);
 	hub.stopPresence();
@@ -258,9 +304,10 @@ function teardown(hub: Hub): void {
 
 /**
  * Keeps an organization's session list current while a reader is subscribed:
- * reads it when the stream says it changed, or on the fallback timer while
- * the stream is down. Every reader of the organization shares one stream and
- * one timer, and one read runs at a time. Returns the unsubscribe.
+ * reads it when the stream says it changed (at most once per gap), or on the
+ * fallback timer while the stream is down. Every reader of the organization
+ * shares one stream and one timer, and one read runs at a time. Returns the
+ * unsubscribe.
  */
 export function subscribeOrgSessions(
 	target: OrgSessionsTarget,
@@ -278,13 +325,14 @@ export function subscribeOrgSessions(
 			presence,
 			stopPresence: () => undefined,
 			readers: new Set(),
-			present: presence.present(),
+			level: presence.level(),
 			failures: 0,
 			unsupportedUntil: 0,
 			seenAt: 0,
 			behind: false,
 			reading: false,
 			readAgain: false,
+			readStartedAt: Number.NEGATIVE_INFINITY,
 			notedAt: 0,
 		};
 		created.stopPresence = presence.subscribe(() => onPresence(created));
@@ -324,6 +372,7 @@ export function noteOrgSessionsRead(target: OrgSessionsTarget, facts: OrgSession
 	if (hub.seenVersion !== undefined && facts.token > hub.seenAt) {
 		hub.syncedVersion = hub.seenVersion;
 		hub.behind = false;
+		hub.followTimer = clear(hub.followTimer);
 	}
 	// The fallback timer counts from the newest read, whoever made it.
 	if (!hub.reading) schedulePoll(hub);

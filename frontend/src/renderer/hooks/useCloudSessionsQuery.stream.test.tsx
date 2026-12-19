@@ -3,6 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpStreamEvent } from "../../main/cloud-cp-proxy";
+import type { PresenceLevel } from "../lib/app-presence";
 import { aoBridge } from "../lib/bridge";
 import { resetOrgSessionsHubsForTests, sessionListPollMs } from "../lib/cloud-cp/org-sessions-hub";
 import { useCloudSessionsQuery } from "./useWorkspaceQuery";
@@ -58,7 +59,7 @@ function send(version: string): void {
 	stream.listener?.({ type: "chunk", data: `id: ${version}\nevent: sessions\ndata: {"version":"${version}"}\n\n` });
 }
 
-let presentListener: ((present: boolean) => void) | undefined;
+let presenceListener: ((presence: PresenceLevel) => void) | undefined;
 let hidden = false;
 
 function setHidden(next: boolean): void {
@@ -81,11 +82,21 @@ async function advance(ms: number): Promise<void> {
 	});
 }
 
-/** Mounts a view of the list and lets it settle for 5 s. */
+/** Mounts a view of the list and lets it settle for 10 s. */
 async function mount() {
 	const view = renderHook(() => useCloudSessionsQuery(), { wrapper });
-	await advance(5 * SECOND);
+	await advance(10 * SECOND);
 	return view;
+}
+
+/** Changes the list every second for ten minutes, ending at version 601. */
+async function changeEverySecondForTenMinutes(): Promise<void> {
+	for (let version = 2; version <= 601; version++) {
+		cp.version = version;
+		cp.items = [session(`s-${version}`)];
+		send(`v${version}`);
+		await advance(SECOND);
+	}
 }
 
 /** List reads during the next `ms`. */
@@ -128,11 +139,11 @@ beforeEach(() => {
 	vi.spyOn(aoBridge.cloudCp, "closeStream").mockImplementation(() => {
 		stream.closes++;
 	});
-	vi.spyOn(aoBridge.attention, "getPresent").mockResolvedValue(true);
-	vi.spyOn(aoBridge.attention, "onPresentChange").mockImplementation((listener) => {
-		presentListener = listener;
+	vi.spyOn(aoBridge.attention, "getPresence").mockResolvedValue("active");
+	vi.spyOn(aoBridge.attention, "onPresenceChange").mockImplementation((listener) => {
+		presenceListener = listener;
 		return () => {
-			presentListener = undefined;
+			presenceListener = undefined;
 		};
 	});
 	hidden = false;
@@ -141,7 +152,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	presentListener?.(true);
+	presenceListener?.("active");
 	setHidden(false);
 	cleanup();
 	resetOrgSessionsHubsForTests();
@@ -153,7 +164,8 @@ afterEach(() => {
 describe("the cloud session list follows the organization's stream", () => {
 	it("reads nothing in an idle hour while the stream is up", async () => {
 		await mount();
-		// The first read, then one conditional read for the version the stream opened with.
+		// The first read, then one conditional read for the version the stream
+		// opened with, 3 s after the first began.
 		expect(cp.reads).toEqual([null, 'W/"v1"']);
 		expect(await readsDuring(HOUR)).toBe(0);
 		expect(stream.opens).toBe(1);
@@ -183,7 +195,7 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(result.current.data).toBe(before);
 	});
 
-	it("follows a burst of changes during a read with one more read", async () => {
+	it("follows a burst of changes during a read with one more read, 3 s after the first began", async () => {
 		await mount();
 		const before = cp.reads.length;
 		cp.version = 2;
@@ -192,8 +204,47 @@ describe("the cloud session list follows the organization's stream", () => {
 		cp.version = 4;
 		send("v3");
 		send("v4");
+		await advance(2 * SECOND);
+		expect(cp.reads.slice(before)).toEqual(['W/"v1"']);
 		await advance(SECOND);
 		expect(cp.reads.slice(before)).toEqual(['W/"v1"', 'W/"v2"']);
+	});
+
+	it("reads at most once every 3 s while the list changes every second, and shows the last change", async () => {
+		const { result } = await mount();
+		const before = cp.reads.length;
+		await changeEverySecondForTenMinutes();
+		const reads = cp.reads.length - before;
+		expect(reads).toBeGreaterThanOrEqual(195);
+		expect(reads).toBeLessThanOrEqual(201);
+		await advance(3 * SECOND);
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-601"]);
+	});
+
+	it("keeps the stream while idle and reads at most once a minute, showing the last change", async () => {
+		const { result } = await mount();
+		presenceListener?.("idle");
+		const before = cp.reads.length;
+		await changeEverySecondForTenMinutes();
+		const reads = cp.reads.length - before;
+		expect(reads).toBeGreaterThanOrEqual(9);
+		expect(reads).toBeLessThanOrEqual(11);
+		expect(stream.closes).toBe(0);
+		await advance(MINUTE);
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-601"]);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it("reads a change it held back while idle at once when someone is back", async () => {
+		const { result } = await mount();
+		presenceListener?.("idle");
+		cp.version = 2;
+		cp.items = [session("s-1"), session("s-2")];
+		send("v2");
+		expect(await readsDuring(10 * SECOND)).toBe(0);
+		presenceListener?.("active");
+		expect(await readsDuring(SECOND)).toBe(1);
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-1", "s-2"]);
 	});
 
 	it("shares one stream, one timer and one read per change among every view of the list", async () => {
@@ -220,12 +271,14 @@ describe("the cloud session list follows the organization's stream", () => {
 		stream.connectDelayMs = 2 * SECOND;
 		const { result } = renderHook(() => useCloudSessionsQuery(), { wrapper });
 		await advance(500);
-		await act(async () => {
-			await result.current.refetch();
+		// A read that starts after the stream opened, before its first event.
+		act(() => {
+			void result.current.refetch();
 		});
-		const before = cp.reads.length;
+		await advance(500);
+		expect(cp.reads).toHaveLength(2);
 		await advance(5 * SECOND);
-		expect(cp.reads.length).toBe(before);
+		expect(cp.reads).toHaveLength(2);
 	});
 
 	it("never sends one person's ETag with another person's read", async () => {
@@ -316,13 +369,23 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(await readsDuring(HOUR)).toBe(0);
 	});
 
-	it("reads nothing while nobody is at the computer and once on return", async () => {
+	it("reads nothing while the window is minimized or the screen locked, and once on return", async () => {
 		stream.mode = "missing";
 		await mount();
-		presentListener?.(false);
+		presenceListener?.("away");
 		expect(await readsDuring(HOUR)).toBe(0);
-		presentListener?.(true);
+		presenceListener?.("active");
 		expect(await readsDuring(SECOND)).toBe(1);
+	});
+
+	it("reads every 120 s while idle without a stream, even while a session is starting", async () => {
+		stream.mode = "missing";
+		cp.items = [session("s-1", { observedState: "provisioning", runtimeConnected: false })];
+		await mount();
+		presenceListener?.("idle");
+		const reads = await readsDuring(HOUR);
+		expect(reads).toBeGreaterThanOrEqual(29);
+		expect(reads).toBeLessThanOrEqual(30);
 	});
 });
 

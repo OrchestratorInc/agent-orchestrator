@@ -9,18 +9,22 @@
  * on a computer nobody is at must not keep the phone quiet, hence the idle and
  * lock checks.
  *
- * Present is looser: someone can see the app. The window is shown and not
- * minimized, focused or not, the screen is not locked, the machine is not
- * asleep, and there was input within PRESENT_IDLE_THRESHOLD_SECONDS. While
- * nobody is present the app stops reading Cloud data on timers.
+ * Presence is looser and has three levels. "away": nobody can see the app
+ * (the window is hidden or minimized, the screen is locked or the machine is
+ * asleep). "idle": the window is shown, focused or not, but there was no input
+ * within PRESENT_IDLE_THRESHOLD_SECONDS; someone may be watching a long run.
+ * "active": shown, with recent input. Away stops reading Cloud data on timers;
+ * idle slows it down.
  */
 
 /** Seconds without input after which the person counts as away. */
 export const IDLE_THRESHOLD_SECONDS = 120;
-/** Seconds without input after which nobody counts as present. */
+/** Seconds without input after which a shown window counts as idle. */
 export const PRESENT_IDLE_THRESHOLD_SECONDS = 600;
 /** How often idle state is polled: Electron has no event for it. */
 export const IDLE_POLL_MS = 15_000;
+
+export type DesktopPresence = "active" | "idle" | "away";
 
 export type AttentionWindow = {
 	isDestroyed(): boolean;
@@ -41,8 +45,8 @@ export type DesktopAttentionDeps = {
 	powerMonitor: AttentionPowerMonitor;
 	/** Called with each change, never twice in a row with the same value. */
 	onChange: (attended: boolean) => void;
-	/** Called with each change of present(), never twice in a row with the same value. */
-	onPresentChange?: (present: boolean) => void;
+	/** Called with each change of presence(), never twice in a row with the same value. */
+	onPresenceChange?: (presence: DesktopPresence) => void;
 	setInterval?: (callback: () => void, ms: number) => unknown;
 	clearInterval?: (handle: unknown) => void;
 };
@@ -50,8 +54,8 @@ export type DesktopAttentionDeps = {
 export type DesktopAttention = {
 	/** Whether the person is using the app now. */
 	attended(): boolean;
-	/** Whether someone can see the app now. */
-	present(): boolean;
+	/** Whether someone can see the app now, and whether they used the computer lately. */
+	presence(): DesktopPresence;
 	/** Re-read the window and idle state; call on window focus, blur, show, hide, minimize and restore. */
 	refresh(): void;
 	dispose(): void;
@@ -61,16 +65,17 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 	let locked = false;
 	let asleep = false;
 	let current = false;
-	let presentNow = false;
+	let presenceNow: DesktopPresence = "away";
 
-	const computePresent = (): boolean => {
-		if (locked || asleep) return false;
+	const computePresence = (): DesktopPresence => {
+		if (locked || asleep) return "away";
 		const window = deps.getWindow();
-		if (!window || window.isDestroyed() || !window.isVisible() || window.isMinimized()) return false;
-		// Where idle time cannot be read ("unknown") someone may be watching, so
-		// the app keeps reading.
+		if (!window || window.isDestroyed() || !window.isVisible() || window.isMinimized()) return "away";
 		const state = deps.powerMonitor.getSystemIdleState(PRESENT_IDLE_THRESHOLD_SECONDS);
-		return state !== "idle" && state !== "locked";
+		if (state === "locked") return "away";
+		// Where idle time cannot be read ("unknown") someone may be using the
+		// app, so it counts as active.
+		return state === "idle" ? "idle" : "active";
 	};
 
 	const compute = (): boolean => {
@@ -84,10 +89,10 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 	};
 
 	const refresh = () => {
-		const nextPresent = computePresent();
-		if (nextPresent !== presentNow) {
-			presentNow = nextPresent;
-			deps.onPresentChange?.(nextPresent);
+		const nextPresence = computePresence();
+		if (nextPresence !== presenceNow) {
+			presenceNow = nextPresence;
+			deps.onPresenceChange?.(nextPresence);
 		}
 		const next = compute();
 		if (next === current) return;
@@ -110,7 +115,7 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 
 	return {
 		attended: () => current,
-		present: () => presentNow,
+		presence: () => presenceNow,
 		refresh,
 		dispose: () => {
 			stopTimer(timer);
