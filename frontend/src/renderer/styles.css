@@ -10206,6 +10206,15 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	pointer-events: none;
 }
 
+/* Clear the split-panel plate over a live native browser so raised overlays never blank it. */
+html[data-native-browser-composition="true"][data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]:has(.browser-panel[data-browser-native-page="live"])::before {
+	background: transparent;
+}
+
+html[data-native-browser-composition="true"][data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]:has(.browser-panel[data-browser-native-page="live"]) .session-inspector__toolbar {
+	background-color: var(--split-panel-fill);
+}
+
 /* Each split panel draws its own border above content (like .center-panel-surface::after)
  * so opaque chat, terminal, or file surfaces cannot paint over the rounded edge. */
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split[data-inspector-unsettled] > [data-panel]:first-child::after,
