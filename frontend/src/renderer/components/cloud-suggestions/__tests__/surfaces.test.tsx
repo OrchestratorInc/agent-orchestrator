@@ -73,13 +73,13 @@ describe("orchestrator chat card", () => {
 		expect(screen.queryByTestId("cloud-suggestion-card")).not.toBeInTheDocument();
 	});
 
-	it("shows the plan, the reason from the signals, the free hour and two choices", () => {
+	it("shows the plan, how many it moves, the free hour and two choices", () => {
 		show(planCard);
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
 		const card = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(card).toHaveAttribute("data-cloud-suggestion", "plan_workers_strain");
 		expect(within(card).getByText("Run these 6 workers in the cloud?")).toBeInTheDocument();
-		expect(within(card).getByText("This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(card).getByText("Move 6 sessions to the cloud.")).toBeInTheDocument();
 		expect(within(card).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter, $20 a month");
 		expect(within(card).getByRole("button", { name: "Run in cloud" })).toBeEnabled();
 		expect(within(card).getByRole("button", { name: "Run on this Mac" })).toBeEnabled();
@@ -87,11 +87,11 @@ describe("orchestrator chat card", () => {
 		expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Run on this Mac", "Run in cloud"]);
 	});
 
-	it("names the workers it would move and says what stays on this computer", () => {
+	it("names no worker and says what stays on this computer", () => {
 		show(planCard);
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />, [workerSession("o1", { kind: "orchestrator" }), ...workers.map((id) => workerSession(id))]);
 		const card = screen.getByRole("region", { name: "Cloud suggestion" });
-		expect(within(card).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1, billing: w2, billing: w3 and 3 more");
+		expect(card).not.toHaveTextContent(/billing: w/);
 		expect(within(card).getByTestId("cloud-suggestion-stays")).toHaveTextContent("Files outside the repo, .env files, local keys and services stay here.");
 	});
 
@@ -134,7 +134,7 @@ describe("orchestrator chat card", () => {
 		expect(capture).not.toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.anything());
 	});
 
-	it("names only the fit workers of an agent's request, and records each one with something to keep here that it held back", () => {
+	it("counts only the fit workers of an agent's request, and records each one with something to keep here that it held back", () => {
 		const held = { verdict: "warn" as const, touches: 0, findings: envFile };
 		show(
 			{ ...planCard, ruleId: "agent_requested", requestId: "r2", targetSessionIds: ["w1"], workers: 1, heldSessionIds: ["w2", "w3"], reason: { agentText: "Three builds." } },
@@ -142,9 +142,9 @@ describe("orchestrator chat card", () => {
 		);
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />, [workerSession("o1", { kind: "orchestrator" }), ...["w1", "w2", "w3"].map((id) => workerSession(id))]);
 		const card = screen.getByRole("region", { name: "Cloud suggestion" });
-		expect(within(card).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1");
-		expect(card).not.toHaveTextContent(/billing: w[23]/);
-		expect(within(card).queryByTestId("cloud-suggestion-review")).not.toBeInTheDocument();
+		expect(within(card).getByText("Run this worker in the cloud?")).toBeInTheDocument();
+		expect(within(card).getByText("Move 1 session to the cloud.")).toBeInTheDocument();
+		expect(card).not.toHaveTextContent(/billing: w|Three builds/);
 		expect(calls("ao.renderer.cloud_suggestion_held")).toEqual([{ rule: "agent_requested", verdict: "warn", reason: "secret_env_file", outcome: "shown" }]);
 		expect(calls("ao.renderer.cloud_suggestion_shown")).toEqual([expect.objectContaining({ rule: "agent_requested", fit_ok: "1", fit_warn: "1", fit_block: "1" })]);
 	});
@@ -168,27 +168,23 @@ describe("session list banner", () => {
 		renderWithApp(<CloudSuggestionSidebarBanner />);
 		const region = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(within(region).getByText("6 agents running on this Mac")).toBeInTheDocument();
-		expect(within(region).getByText("Move 3 to the cloud so they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(region).getByText("Move 3 sessions to the cloud.")).toBeInTheDocument();
 		expect(within(region).getByRole("button", { name: "Move" })).toBeInTheDocument();
 	});
 
-	it("names the workers it would move", () => {
+	it("names no worker", () => {
 		show(banner);
 		renderWithApp(<CloudSuggestionSidebarBanner />, ["w1", "w2", "w3", "w4"].map((id) => workerSession(id)));
-		const region = screen.getByRole("region", { name: "Cloud suggestion" });
-		expect(within(region).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1, billing: w2, billing: w3");
-		expect(within(region).queryByText(/billing: w4/)).not.toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Cloud suggestion" })).not.toHaveTextContent(/billing: w/);
 	});
 
-	it("names the workers it ticks apart from the ones left to check, and opens them with the ones that stay here", async () => {
+	it("counts only the workers it ticks, and opens them with the ones left to check and the ones that stay here", async () => {
 		const mixed: CloudSuggestion = { ...banner, targetSessionIds: ["w1", "w2"], reviewSessionIds: ["w2"], keptSessionIds: ["w3"] };
 		show(mixed);
 		renderWithApp(<CloudSuggestionSidebarBanner />, ["w1", "w2", "w3"].map((id) => workerSession(id)));
 		const region = screen.getByRole("region", { name: "Cloud suggestion" });
-		expect(within(region).getByText("Move 1 to the cloud so it keeps working when you close the lid.")).toBeInTheDocument();
-		expect(within(region).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1");
-		expect(within(region).getByTestId("cloud-suggestion-review")).toHaveTextContent("Check first: billing: w2");
-		expect(region).not.toHaveTextContent("billing: w3");
+		expect(within(region).getByText("Move 1 session to the cloud.")).toBeInTheDocument();
+		expect(region).not.toHaveTextContent(/billing: w/);
 		await userEvent.click(within(region).getByRole("button", { name: "Move" }));
 		expect(useCloudSuggestionsStore.getState().batchMove).toEqual({ sessionIds: ["w1", "w2", "w3"], suggestion: mixed, surface: "session_list" });
 	});
@@ -197,9 +193,8 @@ describe("session list banner", () => {
 		show({ ...banner, targetSessionIds: ["w1", "w2"], reviewSessionIds: ["w1", "w2"] });
 		renderWithApp(<CloudSuggestionSidebarBanner />, ["w1", "w2"].map((id) => workerSession(id)));
 		const region = screen.getByRole("region", { name: "Cloud suggestion" });
-		expect(within(region).getByText("Some could keep working in the cloud when you close the lid. Check what each one needs first.")).toBeInTheDocument();
-		expect(within(region).queryByTestId("cloud-suggestion-targets")).not.toBeInTheDocument();
-		expect(within(region).getByTestId("cloud-suggestion-review")).toHaveTextContent("Check first: billing: w1, billing: w2");
+		expect(within(region).getByText("Check 2 sessions before moving them.")).toBeInTheDocument();
+		expect(region).not.toHaveTextContent(/billing: w/);
 		expect(within(region).getByRole("button", { name: "Review" })).toBeInTheDocument();
 		expect(calls("ao.renderer.cloud_suggestion_shown")).toEqual([expect.objectContaining({ rule: "parallel_sessions", workers: "0", fit_ok: "0", fit_warn: "2_3", fit_block: "0" })]);
 	});
@@ -235,7 +230,7 @@ describe("session banner", () => {
 	it("offers to continue a long task before the battery cuts it off", async () => {
 		show(longTask);
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="w1" />, [workerSession("w1")]);
-		expect(screen.getByText("Battery at 18% and this task has run 42 min. Continue it in the cloud so it isn't cut off.")).toBeInTheDocument();
+		expect(screen.getByText("Move 1 session to the cloud.")).toBeInTheDocument();
 		// Both buttons look like buttons: Not now has a filled surface, not muted text at rest.
 		expect(screen.getByRole("button", { name: "Not now" })).toHaveClass("button-raised");
 		await userEvent.click(screen.getByRole("button", { name: "Continue in cloud" }));
@@ -246,6 +241,7 @@ describe("session banner", () => {
 	it("says what a long task with something to keep here leaves behind, and asks before moving it", async () => {
 		show({ ...longTask, reviewSessionIds: ["w1"] }, { ...signedIn, sessions: [session({ id: "w1", fitness: { verdict: "warn", touches: 0, findings: envFile } })] });
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="w1" />, [workerSession("w1")]);
+		expect(screen.getByText("Check 1 session before moving it.")).toBeInTheDocument();
 		expect(screen.getByRole("region", { name: "Stays on this computer" })).toHaveTextContent("Secret environment files: .env");
 		await userEvent.click(screen.getByRole("button", { name: "Review" }));
 		expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1");
@@ -269,7 +265,7 @@ describe("orchestrator in the terminal", () => {
 		const banner = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(banner).toHaveAttribute("data-cloud-suggestion", "plan_workers_strain");
 		expect(within(banner).getByText("Run these 6 workers in the cloud?")).toBeInTheDocument();
-		expect(within(banner).getByText("This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(banner).getByText("Move 6 sessions to the cloud.")).toBeInTheDocument();
 		expect(within(banner).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter, $20 a month");
 		// The same two buttons as the chat card.
 		expect(within(banner).getAllByRole("button").map((button) => button.textContent)).toEqual(["Run on this Mac", "Run in cloud"]);
@@ -285,12 +281,13 @@ describe("orchestrator in the terminal", () => {
 		expect(capture).not.toHaveBeenCalled();
 	});
 
-	it("shows an agent's own request, in its words", () => {
+	it("shows an agent's own request, without its words", () => {
 		show({ ...planCard, ruleId: "agent_requested", requestId: "r1", reason: { agentText: "Six heavy builds." } });
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="o1" terminal />, fleet());
 		const banner = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(banner).toHaveAttribute("data-cloud-suggestion", "agent_requested");
-		expect(within(banner).getByText("Six heavy builds. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(banner).getByText("Move 6 sessions to the cloud.")).toBeInTheDocument();
+		expect(banner).not.toHaveTextContent("Six heavy builds");
 		expect(outcome).toHaveBeenCalledWith("r1", "shown");
 	});
 
@@ -325,7 +322,7 @@ describe("lid-closed row", () => {
 		show({ ruleId: "lid_closed", surface: "lid_setting", priority: 10, targetSessionIds: ["w1"], reason: { runningSessions: 1 } });
 		renderWithApp(<CloudSuggestionLidRow />, [workerSession("w1")]);
 		expect(screen.getByTestId("cloud-suggestion-lid")).toHaveTextContent("Or move running agents to the cloud");
-		expect(screen.getByTestId("cloud-suggestion-lid")).toHaveTextContent("They keep working while this Mac sleeps, without the battery cost.");
+		expect(screen.getByTestId("cloud-suggestion-lid")).toHaveTextContent("Move 1 session to the cloud.");
 		expect(screen.getByRole("button", { name: "Move to cloud" })).toBeInTheDocument();
 	});
 });
@@ -352,7 +349,7 @@ describe("off macOS", () => {
 			</>,
 		);
 		const card = screen.getByRole("region", { name: "Cloud suggestion" });
-		expect(within(card).getByText("This computer is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(card).getByText("Move 6 sessions to the cloud.")).toBeInTheDocument();
 		expect(within(card).getByRole("button", { name: "Run on this computer" })).toBeEnabled();
 		expect(screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).toBeChecked();
 		expect(document.body.textContent).not.toMatch(/this Mac/);

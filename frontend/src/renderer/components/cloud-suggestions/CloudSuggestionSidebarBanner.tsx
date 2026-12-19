@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudSuggestion, useMarkShown, useSuggestionActions } from "../../lib/cloud-suggestions/hooks";
 import type { CloudSuggestion } from "../../lib/cloud-suggestions/types";
 import { Button } from "../ui/button";
-import { useSuggestionCopy, useSuggestionReview, useSuggestionTargets } from "./useSuggestionCopy";
+import { useSuggestionCopy } from "./useSuggestionCopy";
 
 /**
  * Over the sidebar's footer, when many agents run on this Mac
@@ -19,8 +19,6 @@ function SidebarBanner({ suggestion, tabIndex }: { suggestion: CloudSuggestion; 
 	const { t } = useTranslation();
 	useMarkShown(suggestion, "session_list");
 	const copy = useSuggestionCopy(suggestion);
-	const targets = useSuggestionTargets(suggestion);
-	const review = useSuggestionReview(suggestion);
 	const { accept, dismiss, snooze, signingIn } = useSuggestionActions(suggestion, "session_list");
 	return (
 		<section
@@ -32,16 +30,6 @@ function SidebarBanner({ suggestion, tabIndex }: { suggestion: CloudSuggestion; 
 		>
 			<p className="text-control font-medium tracking-tight text-foreground">{copy.title}</p>
 			<p className="text-xs leading-snug text-muted-foreground">{copy.reason}</p>
-			{targets ? (
-				<p className="text-xs leading-snug text-foreground" data-testid="cloud-suggestion-targets">
-					{targets}
-				</p>
-			) : null}
-			{review ? (
-				<p className="text-xs leading-snug text-foreground" data-testid="cloud-suggestion-review">
-					{review}
-				</p>
-			) : null}
 			<div className="flex items-center justify-end gap-1">
 				{/* A filled surface, as the chat card's dismiss: muted text at rest would read as plain text. */}
 				<Button type="button" variant="secondary" size="xs" tabIndex={tabIndex} onClick={copy.snooze ? snooze : dismiss} data-testid="cloud-suggestion-snooze">
