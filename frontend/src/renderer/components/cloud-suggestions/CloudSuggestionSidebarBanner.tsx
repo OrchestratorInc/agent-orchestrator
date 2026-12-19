@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudSuggestion, useMarkShown, useSuggestionActions } from "../../lib/cloud-suggestions/hooks";
 import type { CloudSuggestion } from "../../lib/cloud-suggestions/types";
 import { Button } from "../ui/button";
-import { useSuggestionCopy, useSuggestionTargets } from "./useSuggestionCopy";
+import { useSuggestionCopy, useSuggestionReview, useSuggestionTargets } from "./useSuggestionCopy";
 
 /**
  * Over the sidebar's footer, when many agents run on this Mac
@@ -20,6 +20,7 @@ function SidebarBanner({ suggestion, tabIndex }: { suggestion: CloudSuggestion; 
 	useMarkShown(suggestion, "session_list");
 	const copy = useSuggestionCopy(suggestion);
 	const targets = useSuggestionTargets(suggestion);
+	const review = useSuggestionReview(suggestion);
 	const { accept, dismiss, snooze, signingIn } = useSuggestionActions(suggestion, "session_list");
 	return (
 		<section
@@ -34,6 +35,11 @@ function SidebarBanner({ suggestion, tabIndex }: { suggestion: CloudSuggestion; 
 			{targets ? (
 				<p className="text-xs leading-snug text-foreground" data-testid="cloud-suggestion-targets">
 					{targets}
+				</p>
+			) : null}
+			{review ? (
+				<p className="text-xs leading-snug text-foreground" data-testid="cloud-suggestion-review">
+					{review}
 				</p>
 			) : null}
 			<div className="flex items-center justify-end gap-1">

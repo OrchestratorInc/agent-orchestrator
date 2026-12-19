@@ -5,6 +5,7 @@
 
 import type { CloudSuggestion, SessionFact, SignalSnapshot } from "./types";
 import type { CloudSuggestionsConfig } from "./config";
+import { AGENT_REQUESTED } from "./rules/agent-requested";
 
 export type GateId =
 	| "user_switch_off"
@@ -29,7 +30,14 @@ export interface GateContext {
 	appShown: Readonly<Record<string, number>>;
 }
 
-export type GateOutcome = { pass: true; targets?: string[] } | { pass: false; gate: GateId };
+/** What the local dependency gate leaves for the person to decide, or here. */
+export interface FitnessSplit {
+	review: string[];
+	kept: string[];
+	held: string[];
+}
+
+export type GateOutcome = { pass: true; targets?: string[]; split?: FitnessSplit } | { pass: false; gate: GateId; held?: string[] };
 
 export interface Gate {
 	id: GateId;
@@ -152,28 +160,40 @@ export const githubRemoteGate: Gate = {
 };
 
 /**
- * Only workers the daemon found nothing for that needs this computer: no
- * files outside their repository run, written or named, no local keys,
- * services or schedules. Every rule is unsolicited, so a worker with
- * anything to keep here (warn) is left out as surely as one that would break
- * (block), and one not checked yet counts as neither: it blocks as
- * fitness_unknown, which waits for the check rather than refusing for good.
- * An orchestrator never moves; advise's probe about one passes.
+ * What a worker needs from this computer decides how a suggestion may offer
+ * it. ok: offered, ticked. warn (something stays here that it may need):
+ * listed for the person to tick, never pre-selected. block (it would break):
+ * not offered, listed in the move dialog as staying here. Not checked yet:
+ * left out, and with nothing else to offer it blocks as fitness_unknown,
+ * which waits for the check. agent_requested is the orchestrator's own card,
+ * so it moves only ok workers; the rest are held. An orchestrator never
+ * moves; advise's probe about one passes.
  */
 export const localDependencyGate: Gate = {
 	id: "local_dependency",
 	check: (s, ctx) => {
 		const sessions = sessionById(ctx);
+		const okOnly = s.ruleId === AGENT_REQUESTED;
+		const split: FitnessSplit = { review: [], kept: [], held: [] };
+		const targets: string[] = [];
 		let unknown = false;
-		const targets = s.targetSessionIds.filter((id) => {
+		for (const id of s.targetSessionIds) {
 			const session = sessions.get(id);
-			if (session?.kind === "orchestrator") return true;
-			const verdict = session?.fitness?.verdict ?? "unknown";
-			if (verdict === "unknown") unknown = true;
-			return verdict === "ok";
-		});
-		if (targets.length === 0) return block(unknown ? "fitness_unknown" : "local_dependency");
-		return targets.length === s.targetSessionIds.length ? PASS : { pass: true, targets };
+			const verdict = session?.kind === "orchestrator" ? "ok" : session?.fitness?.verdict ?? "unknown";
+			if (verdict === "ok") targets.push(id);
+			else if (verdict === "unknown") unknown = true;
+			else if (okOnly) split.held.push(id);
+			else if (verdict === "warn") {
+				targets.push(id);
+				split.review.push(id);
+			} else split.kept.push(id);
+		}
+		if (targets.length === 0) {
+			const gate = unknown ? "fitness_unknown" : "local_dependency";
+			return split.held.length > 0 ? { pass: false, gate, held: split.held } : block(gate);
+		}
+		const narrowed = targets.length === s.targetSessionIds.length ? {} : { targets };
+		return split.review.length + split.kept.length + split.held.length > 0 ? { pass: true, ...narrowed, split } : { pass: true, ...narrowed };
 	},
 };
 
@@ -207,17 +227,54 @@ export const GATES: readonly Gate[] = [
 	midTurnGate,
 ];
 
-export type GateResult = { pass: true; suggestion: CloudSuggestion } | { pass: false; gate: GateId };
+export type GateResult = { pass: true; suggestion: CloudSuggestion } | { pass: false; gate: GateId; held?: string[] };
+
+/**
+ * A suggestion as its rule made it. An open card gated before proposes again
+ * the workers it listed as staying here; never the ones an agent's card held,
+ * which keeps to the workers it showed with.
+ */
+function asProposed(suggestion: CloudSuggestion): CloudSuggestion {
+	if (!suggestion.reviewSessionIds && !suggestion.keptSessionIds && !suggestion.heldSessionIds) return suggestion;
+	const { reviewSessionIds: _review, keptSessionIds: kept = [], heldSessionIds: _held, ...proposed } = suggestion;
+	return { ...proposed, targetSessionIds: [...new Set([...proposed.targetSessionIds, ...kept])] };
+}
+
+function withSplit(suggestion: CloudSuggestion, split: FitnessSplit): CloudSuggestion {
+	const out = { ...suggestion };
+	if (split.review.length > 0) out.reviewSessionIds = split.review;
+	if (split.kept.length > 0) out.keptSessionIds = split.kept;
+	if (split.held.length > 0) out.heldSessionIds = split.held;
+	return out;
+}
 
 /** Runs every gate; the suggestion that passes carries only the sessions the gates kept. */
 export function applyGates(suggestion: CloudSuggestion, ctx: GateContext, gates: readonly Gate[] = GATES): GateResult {
-	let current = suggestion;
+	let current = asProposed(suggestion);
 	for (const gate of gates) {
 		const outcome = gate.check(current, ctx);
-		if (!outcome.pass) return { pass: false, gate: outcome.gate };
-		if (outcome.targets) current = { ...current, targetSessionIds: outcome.targets, workers: current.workers === undefined ? undefined : outcome.targets.length };
+		if (!outcome.pass) return outcome.held ? { pass: false, gate: outcome.gate, held: outcome.held } : { pass: false, gate: outcome.gate };
+		if (outcome.targets) {
+			const targets = outcome.targets;
+			const review = current.reviewSessionIds?.filter((id) => targets.includes(id));
+			current = { ...current, targetSessionIds: targets, workers: current.workers === undefined ? undefined : targets.length };
+			if (review && review.length > 0) current.reviewSessionIds = review;
+			else delete current.reviewSessionIds;
+		}
+		if (outcome.split) current = withSplit(current, outcome.split);
 	}
 	return { pass: true, suggestion: current };
+}
+
+/** The targets a suggestion ticks by default: those not left for the person to decide. */
+export function preselectedTargets(suggestion: Pick<CloudSuggestion, "targetSessionIds" | "reviewSessionIds">): string[] {
+	const review = new Set(suggestion.reviewSessionIds ?? []);
+	return suggestion.targetSessionIds.filter((id) => !review.has(id));
+}
+
+/** Every session a suggestion's move dialog lists: its targets, then the workers that stay here. */
+export function suggestionSessionIds(suggestion: Pick<CloudSuggestion, "targetSessionIds" | "keptSessionIds">): string[] {
+	return [...suggestion.targetSessionIds, ...(suggestion.keptSessionIds ?? [])];
 }
 
 /** Accepting needs a Cloud sign-in first. */

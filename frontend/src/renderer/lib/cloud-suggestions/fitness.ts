@@ -23,7 +23,7 @@ export async function fetchFitness(ids: readonly string[]): Promise<Map<string, 
 	for (const entry of data.sessions ?? []) {
 		const verdict = entry.fitness?.verdict;
 		if (!entry.sessionId || !verdict || !VERDICTS.has(verdict)) continue;
-		out.set(entry.sessionId, { verdict, touches: Math.max(0, entry.fitness.touches ?? 0) });
+		out.set(entry.sessionId, { verdict, touches: Math.max(0, entry.fitness.touches ?? 0), findings: entry.fitness.findings ?? [] });
 	}
 	return out;
 }

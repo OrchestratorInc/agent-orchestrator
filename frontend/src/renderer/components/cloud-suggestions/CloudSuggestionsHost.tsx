@@ -14,10 +14,10 @@ import { useFreeCloud, usePublicFreeCloud } from "../../lib/cloud-free";
 import { useCloudSession } from "../../lib/cloud-session";
 import { cloudSuggestionsConfigFor } from "../../lib/cloud-suggestions/config";
 import { agentRequestsQueryKey, fetchAgentRequests, reportRequestOutcome, reportState } from "../../lib/cloud-suggestions/daemon";
-import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
+import { emitHeldWorkers, emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { evaluateSuggestions } from "../../lib/cloud-suggestions/engine";
 import { createFitnessReader, type FitnessReader } from "../../lib/cloud-suggestions/fitness";
-import { instanceKey, type GateId } from "../../lib/cloud-suggestions/gates";
+import { instanceKey, suggestionSessionIds, type GateId } from "../../lib/cloud-suggestions/gates";
 import { historyScope, USER_ENABLED_KEY, historyStorageKey, loadUserEnabled } from "../../lib/cloud-suggestions/history";
 import { openMoveFlow } from "../../lib/cloud-suggestions/hooks";
 import { buildStateReport } from "../../lib/cloud-suggestions/report";
@@ -268,7 +268,10 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 				if (open.suggestion.requestId && requestIds.has(open.suggestion.requestId)) store.answer(open.suggestion, "dismissed", now, 0);
 			}
 			useCloudSuggestionsStore.getState().markRequestsHandled([...requestIds]);
-			for (const decision of refused) void reportRequestOutcome(decision.requestId as string, "blocked", decision.blockedBy);
+			for (const decision of refused) {
+				void reportRequestOutcome(decision.requestId as string, "blocked", decision.blockedBy);
+				emitHeldWorkers(decision.ruleId, decision.held, signals, "refused");
+			}
 		}
 
 		const report = buildStateReport(signals, evaluation.config, now, evaluation.visible, store.appShown);
@@ -373,7 +376,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		const suggestion =
 			store.visible.find((candidate) => instanceKey(candidate) === signingIn.key) ?? store.history.open[signingIn.key]?.suggestion ?? signingIn.suggestion;
 		store.setSigningIn(undefined);
-		const ids = suggestion?.targetSessionIds ?? signingIn.sessionIds;
+		const ids = suggestion ? suggestionSessionIds(suggestion) : signingIn.sessionIds;
 		if (ids) openMoveFlow(queryClient, ids, signingIn.surface, suggestion);
 	}, [signedIn, signingIn, queryClient]);
 
@@ -390,7 +393,11 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 			);
 			const done = pendingMove.sessionIds.filter((id) => moved.has(id));
 			if (done.length > 0) {
-				emitSuggestionEvent("accepted", pendingMove.suggestion, pendingMove.surface, store.signals, { result: done.length === pendingMove.sessionIds.length ? "moved" : "partial" });
+				const review = new Set(pendingMove.suggestion.reviewSessionIds ?? []);
+				emitSuggestionEvent("accepted", pendingMove.suggestion, pendingMove.surface, store.signals, {
+					result: done.length === pendingMove.sessionIds.length ? "moved" : "partial",
+					warnTicked: done.filter((id) => review.has(id)).length,
+				});
 				store.answer(pendingMove.suggestion, "accepted", Date.now(), 0);
 				store.setPendingMove(undefined);
 				return;

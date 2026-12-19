@@ -29,6 +29,8 @@ export interface Decision {
 	open?: boolean;
 	/** A session it is about is moving now (its move dialog is open), which may still end without a move. */
 	moving?: boolean;
+	/** agent_requested: workers it would have moved that the local dependency gate held here. */
+	held?: string[];
 }
 
 export interface Evaluation {
@@ -99,6 +101,7 @@ export function evaluateSuggestions(input: EvaluationInput): Evaluation {
 		else {
 			const blocked = decision(suggestion, result.gate);
 			if (open) blocked.open = true;
+			if (result.held) blocked.held = result.held;
 			if (touchesMovingSession(suggestion, signals)) blocked.moving = true;
 			decisions.push(blocked);
 		}

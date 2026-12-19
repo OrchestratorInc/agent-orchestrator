@@ -92,6 +92,22 @@ describe("suggestionCopy", () => {
 		expect(suggestionCopy(suggestion({ ruleId: "parallel_sessions", surface: "session_list", subjectSessionId: undefined, targetSessionIds: ["a"], reason: { runningSessions: 5 } }), other).title).toBe("5 agents running on this computer");
 	});
 
+	it("counts and moves only the sessions it ticks, never the ones left for the person to tick", () => {
+		const banner = (targetSessionIds: string[], reviewSessionIds: string[]) =>
+			suggestionCopy(suggestion({ ruleId: "parallel_sessions", surface: "session_list", subjectSessionId: undefined, targetSessionIds, reviewSessionIds, workers: undefined, reason: { runningSessions: 6 } }), base);
+		expect(banner(["a", "b", "c"], ["c"]).reason).toBe("Move 2 to the cloud so they keep working when you close the lid.");
+		expect(banner(["a", "b", "c"], ["c"]).accept).toBe("Move");
+		// Nothing ticked: no count to promise, and accepting only opens the choice.
+		const review = banner(["a", "b"], ["a", "b"]);
+		expect(review.reason).toBe("Some could keep working in the cloud when you close the lid. Check what each one needs first.");
+		expect(review.accept).toBe("Review");
+		const plan = suggestionCopy(suggestion({ targetSessionIds: ["w1", "w2", "w3"], reviewSessionIds: ["w3"], workers: 3 }), base);
+		expect(plan.title).toBe("Run these 2 workers in the cloud?");
+		expect(plan.accept).toBe("Run in cloud");
+		expect(suggestionCopy(suggestion({ ruleId: "long_task_low_battery", surface: "session_banner", subjectSessionId: "w1", targetSessionIds: ["w1"], reviewSessionIds: ["w1"], workers: undefined, reason: { batteryPct: 18, runMinutes: 42 } }), base).accept).toBe("Review");
+		expect(suggestionCopy(suggestion({ ruleId: "lid_closed", surface: "lid_setting", subjectSessionId: undefined, targetSessionIds: ["w1"], reviewSessionIds: ["w1"], workers: undefined }), base).accept).toBe("Review");
+	});
+
 	it("words the lid-closed row", () => {
 		const copy = suggestionCopy(suggestion({ ruleId: "lid_closed", surface: "lid_setting", subjectSessionId: undefined }), base);
 		expect(copy.title).toBe("Or move running agents to the cloud");
@@ -105,6 +121,11 @@ describe("targetsLine", () => {
 		expect(targetsLine(["Fix login"], t)).toBe("Moves: Fix login");
 		expect(targetsLine(["Fix login", "Billing export", "Docs"], t)).toBe("Moves: Fix login, Billing export, Docs");
 		expect(targetsLine(["Fix login", "Billing export", "Docs", "Nightly backup", "Search"], t)).toBe("Moves: Fix login, Billing export, Docs and 2 more");
+	});
+
+	it("names the sessions left for the person to tick apart", () => {
+		expect(targetsLine(["Docs"], t, true)).toBe("Check first: Docs");
+		expect(targetsLine(["Docs", "Search", "Backup", "Import"], t, true)).toBe("Check first: Docs, Search, Backup and 1 more");
 	});
 
 	it("says nothing without names", () => {

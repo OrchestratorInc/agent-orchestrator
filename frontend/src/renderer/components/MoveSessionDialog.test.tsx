@@ -129,7 +129,7 @@ beforeEach(() => {
 	daemon.repo = "git@github.com:acme/app.git";
 	daemon.posts = {};
 	daemon.preview = { data: { branch: "feat/x", changes: [{ path: "README.md", status: "modified" }, { path: "login.go", status: "added" }] } };
-	useUiStore.setState({ moveSessionTarget: null });
+	useUiStore.setState({ moveSessionTarget: null, moveSessionSuggested: false });
 });
 
 const findings = [
@@ -158,6 +158,18 @@ it("lists what a session leaves here without holding back its move when nothing 
 	expect(await screen.findByRole("region", { name: "Stays on this computer" })).toHaveTextContent("BACKUP_API_KEY");
 	expect(screen.queryByTestId("move-anyway")).toBeNull();
 	expect(screen.getByRole("button", { name: "Move to cloud" })).toBeEnabled();
+});
+
+it("from a suggestion, moves a session with something to keep here only on Move anyway", async () => {
+	daemon.preview = { data: { branch: "feat/x", changes: [], fitness: { verdict: "warn", checkedAt: "2026-12-18T09:00:00Z", touches: 1, findings: [findings[1]] } } };
+	useUiStore.setState({ moveSessionSuggested: true });
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByRole("region", { name: "Stays on this computer" })).toHaveTextContent("BACKUP_API_KEY");
+	const submit = screen.getByRole("button", { name: "Move to cloud" });
+	expect(submit).toBeDisabled();
+	await user.click(screen.getByRole("checkbox", { name: /^Move anyway/ }));
+	expect(submit).toBeEnabled();
 });
 
 it("shows what moves, then opens the Cloud session and closes on success", async () => {

@@ -4,7 +4,7 @@ import { useCloudSuggestion, useMarkShown, useSuggestionActions } from "../../li
 import type { CloudSuggestion } from "../../lib/cloud-suggestions/types";
 import { Button } from "../ui/button";
 import { SettingsRow } from "../settings/SettingsRow";
-import { useSuggestionCopy, useSuggestionTargets } from "./useSuggestionCopy";
+import { useSuggestionCopy, useSuggestionReview, useSuggestionTargets } from "./useSuggestionCopy";
 
 /**
  * Under the lid-closed keep-awake setting while it is on (lid_closed): the
@@ -21,10 +21,11 @@ function LidRow({ suggestion }: { suggestion: CloudSuggestion }) {
 	useMarkShown(suggestion, "lid_setting");
 	const copy = useSuggestionCopy(suggestion);
 	const targets = useSuggestionTargets(suggestion);
+	const review = useSuggestionReview(suggestion);
 	const { accept, signingIn } = useSuggestionActions(suggestion, "lid_setting");
 	return (
 		// An icon like its neighbours, so its label lines up with Keep this Mac awake above it.
-		<SettingsRow icon={Cloud} label={copy.title} description={targets ? `${copy.reason} ${targets}` : copy.reason} data-testid="cloud-suggestion-lid">
+		<SettingsRow icon={Cloud} label={copy.title} description={[copy.reason, targets, review].filter(Boolean).join(" ")} data-testid="cloud-suggestion-lid">
 			<Button type="button" variant="secondary" size="sm" onClick={accept} loading={signingIn} loadingLabel={t("cloudSuggest.signingInShort")} data-testid="cloud-suggestion-accept">
 				{copy.accept}
 			</Button>

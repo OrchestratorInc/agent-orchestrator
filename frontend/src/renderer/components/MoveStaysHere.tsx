@@ -18,21 +18,31 @@ function findingItems(finding: MoveFitnessFinding, t: TFunction): string {
 }
 
 /** A check that found something that would break in the cloud: moving it takes an explicit Move anyway. */
-export function fitnessBlocks(fitness: MoveFitness | undefined): boolean {
+export function fitnessBlocks(fitness: Pick<MoveFitness, "verdict"> | undefined): boolean {
 	return fitness?.verdict === "block";
+}
+
+/**
+ * Whether a move waits for an explicit Move anyway: always when it would
+ * break (block), and from a suggestion also when something stays here that
+ * the session may need (warn), since nobody asked to move it.
+ */
+export function fitnessNeedsMoveAnyway(fitness: Pick<MoveFitness, "verdict"> | undefined, suggested: boolean): boolean {
+	return fitnessBlocks(fitness) || (suggested && fitness?.verdict === "warn");
 }
 
 /**
  * Stays on this computer: what a session needs that a move leaves behind,
  * from the daemon's check, each with what to do about it. Compact rows (the
- * batch dialog) leave the remedies out.
+ * batch dialog, a suggestion) leave the remedies out, and the title unless
+ * titled.
  */
-export function MoveStaysHere({ fitness, compact = false }: { fitness?: MoveFitness; compact?: boolean }) {
+export function MoveStaysHere({ fitness, compact = false, titled = !compact }: { fitness?: { verdict: MoveFitness["verdict"]; findings: readonly MoveFitnessFinding[] }; compact?: boolean; titled?: boolean }) {
 	const { t } = useTranslation();
 	if (!fitness || fitness.findings.length === 0) return null;
 	return (
 		<section aria-label={t("move.fitness.title")} data-testid="move-stays-here" data-fitness={fitness.verdict} className={compact ? "text-xs" : undefined}>
-			{compact ? null : <p className="font-medium text-foreground">{t("move.fitness.title")}</p>}
+			{titled ? <p className="font-medium text-foreground">{t("move.fitness.title")}</p> : null}
 			<ul className={compact ? "flex flex-col gap-0.5" : "mt-1 flex flex-col gap-1.5"}>
 				{fitness.findings.map((finding) => (
 					<li key={finding.code} data-finding={finding.code} data-severity={finding.severity}>

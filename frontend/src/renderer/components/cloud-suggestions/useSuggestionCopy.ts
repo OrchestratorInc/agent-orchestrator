@@ -3,8 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
 import { suggestionCopy, targetsLine, type SuggestionCopy } from "../../lib/cloud-suggestions/copy";
+import { preselectedTargets } from "../../lib/cloud-suggestions/gates";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
-import type { CloudSuggestion } from "../../lib/cloud-suggestions/types";
+import type { CloudSuggestion, FitnessFinding, FitnessVerdict } from "../../lib/cloud-suggestions/types";
 import { DEFAULT_CLOUD_SUGGESTIONS_CONFIG } from "../../lib/cloud-suggestions/config";
 import { isMacPlatform } from "../../lib/platform";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../../types/workspace";
@@ -17,15 +18,9 @@ export function useSuggestionCopy(suggestion: CloudSuggestion): SuggestionCopy {
 	return suggestionCopy(suggestion, { entitlement, snoozeDays, t, mac: isMacPlatform() });
 }
 
-/**
- * "Moves: …", naming the local sessions a suggestion moves, so nobody moves a
- * session without seeing which. Empty for a suggestion about its own session.
- */
-export function useSuggestionTargets(suggestion: CloudSuggestion): string {
-	const { t } = useTranslation();
-	const ids = suggestion.targetSessionIds;
-	const own = ids.length === 1 && ids[0] === suggestion.subjectSessionId;
-	const key = own ? "" : ids.join(",");
+/** The titles of these local sessions, in order; empty for none. */
+function useSessionTitles(ids: readonly string[]): string[] {
+	const key = ids.join(",");
 	const names = useQuery({
 		...workspaceQueryOptions,
 		notifyOnChangeProps: ["data"],
@@ -42,5 +37,34 @@ export function useSuggestionTargets(suggestion: CloudSuggestion): string {
 			[key],
 		),
 	}).data;
-	return targetsLine(names ? names.split("\u0000") : [], t);
+	return names ? names.split("\u0000") : [];
+}
+
+/** The ids a line names, or none for a suggestion about its own session alone. */
+function othersThan(suggestion: CloudSuggestion, ids: readonly string[]): readonly string[] {
+	return ids.length === 1 && ids[0] === suggestion.subjectSessionId ? [] : ids;
+}
+
+/**
+ * "Moves: …", naming the local sessions a suggestion moves (those it ticks by
+ * default), so nobody moves a session without seeing which. Empty for a
+ * suggestion about its own session.
+ */
+export function useSuggestionTargets(suggestion: CloudSuggestion): string {
+	const { t } = useTranslation();
+	return targetsLine(useSessionTitles(othersThan(suggestion, preselectedTargets(suggestion))), t);
+}
+
+/** "Check first: …", naming the sessions a suggestion leaves for the person to tick (warn). Empty for its own session. */
+export function useSuggestionReview(suggestion: CloudSuggestion): string {
+	const { t } = useTranslation();
+	return targetsLine(useSessionTitles(othersThan(suggestion, suggestion.reviewSessionIds ?? [])), t, true);
+}
+
+/** What the session a suggestion is about needs from this computer, when the suggestion leaves it for the person to decide. */
+export function useSuggestionStaysHere(suggestion: CloudSuggestion): { verdict: FitnessVerdict; findings: readonly FitnessFinding[] } | undefined {
+	const id = suggestion.subjectSessionId;
+	const review = id !== undefined && (suggestion.reviewSessionIds ?? []).includes(id);
+	const fitness = useCloudSuggestionsStore((state) => (review ? state.signals.sessions?.find((session) => session.id === id)?.fitness : undefined));
+	return fitness?.findings?.length ? { verdict: fitness.verdict, findings: fitness.findings } : undefined;
 }

@@ -92,7 +92,7 @@ describe("parallel_sessions", () => {
 		];
 		const [out] = run(parallelSessionsRule, signals({ sessions, runningLocalSessions: 6 }));
 		expect(out.targetSessionIds).toEqual(["fit-new", "fit-old", "fit-busy"]);
-		// With fewer fit workers than it offers, the rest are the next least tied; the gates drop them.
+		// With fewer fit workers than it offers, the rest are the next least tied; the gates leave warn ones unticked and drop unchecked ones.
 		const [few] = run(parallelSessionsRule, signals({ sessions: sessions.filter((s) => !s.id.startsWith("fit-") || s.id === "fit-old"), runningLocalSessions: 6 }));
 		expect(few.targetSessionIds).toEqual(["fit-old", "long-warn", "unchecked"]);
 	});

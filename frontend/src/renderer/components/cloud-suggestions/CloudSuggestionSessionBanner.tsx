@@ -3,7 +3,8 @@ import { Loader2 } from "@/components/app-icons";
 import { useCloudSuggestion, useMarkShown, useSuggestionActions } from "../../lib/cloud-suggestions/hooks";
 import type { CloudSuggestion } from "../../lib/cloud-suggestions/types";
 import { Button } from "../ui/button";
-import { useSuggestionCopy, useSuggestionTargets } from "./useSuggestionCopy";
+import { MoveStaysHere } from "../MoveStaysHere";
+import { useSuggestionCopy, useSuggestionReview, useSuggestionStaysHere, useSuggestionTargets } from "./useSuggestionCopy";
 
 /**
  * Inside one local session, under its top bar: a long task on a low battery
@@ -26,6 +27,8 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 	useMarkShown(suggestion, "session_banner");
 	const copy = useSuggestionCopy(suggestion);
 	const targets = useSuggestionTargets(suggestion);
+	const review = useSuggestionReview(suggestion);
+	const staysHere = useSuggestionStaysHere(suggestion);
 	const { accept, dismiss, signingIn } = useSuggestionActions(suggestion, "session_banner");
 	const plan = suggestion.surface === "orchestrator_chat";
 	return (
@@ -46,6 +49,11 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 								{targets}
 							</p>
 						) : null}
+						{review ? (
+							<p className="mt-0.5 text-xs leading-snug text-foreground" data-testid="cloud-suggestion-review">
+								{review}
+							</p>
+						) : null}
 						<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{t("cloudSuggest.staysHere")}</p>
 						{copy.price ? (
 							<p className="mt-0.5 text-xs tabular-nums text-muted-foreground" data-testid="cloud-suggestion-price">
@@ -56,6 +64,12 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 				) : (
 					<p className="min-w-0 flex-[1_1_16rem] text-sm leading-snug text-foreground">{copy.reason}</p>
 				)}
+				{/* Its own line, under the reason and the buttons. */}
+				{!plan && staysHere ? (
+					<div className="order-last basis-full">
+						<MoveStaysHere compact titled fitness={staysHere} />
+					</div>
+				) : null}
 				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
 					{plan && signingIn ? (
 						<span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">

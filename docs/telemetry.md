@@ -2587,6 +2587,19 @@ succeeds), `_dismissed` and `_snoozed`, each with only:
   `sessions` (`0`, `1_2`, `3_4`, `5_9`, `10_plus`) and `run_minutes`
   (`unknown`, `under_30`, `30_59`, `60_119`, `120_plus`): coarse buckets.
 - `signed_in` (boolean), and on `_accepted` `result` (`moved` or `partial`).
+- On `_shown` and `_accepted`, the workers the suggestion was about by what
+  they need from this computer, in the same buckets as `workers`: `fit_ok`
+  (ticked), `fit_warn` (something stays here that they may need: left for you
+  to tick, or held back from an orchestrator's card) and `fit_block` (staying
+  here). On `_accepted`, `warn_ticked`: how many `fit_warn` workers you ticked.
+
+When an orchestrator's own suggestion leaves out a worker that has something
+to keep on this computer, it sends `ao.renderer.cloud_suggestion_held` with
+only `rule`, `verdict` (`warn`), `reason` (`outside_run`, `outside_write`,
+`local_key_file`, `outside_task`, `key_env`, `outside_read`,
+`secret_env_file`, `project_env`, `project_symlink`, `local_service` or
+`scheduled_step`) and `outcome` (`shown` when its card showed without the
+worker, `refused` when nothing else was left to suggest).
 
 No session or request ids, paths, repository names, or the text an agent gave
 as its reason are sent. A sign-in started from a suggestion carries `source`

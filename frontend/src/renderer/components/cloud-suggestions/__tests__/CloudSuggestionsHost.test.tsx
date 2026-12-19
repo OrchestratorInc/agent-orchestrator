@@ -17,6 +17,8 @@ const env = vi.hoisted(() => {
 		requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
 		/** The daemon's fitness verdict per worker; ok when not named. */
 		fitness: {} as Record<string, "ok" | "warn" | "block" | "unknown">,
+		/** The scanner's reason code per worker it found something for. */
+		reasons: {} as Record<string, string>,
 		subscribe: (listener: () => void) => {
 			listeners.add(listener);
 			return () => { listeners.delete(listener); };
@@ -47,7 +49,7 @@ const api = vi.hoisted(() => ({
 	GET: vi.fn(),
 	// The daemon checks each worker for what it needs from this computer.
 	POST: vi.fn(async (path: string, init?: { body?: { sessionIds?: string[] } }) => (path === "/api/v1/sessions/move/fitness"
-		? { data: { sessions: (init?.body?.sessionIds ?? []).map((sessionId) => ({ sessionId, fitness: { verdict: env.fitness[sessionId] ?? "ok", checkedAt: "", touches: 0, findings: [] } })) } }
+		? { data: { sessions: (init?.body?.sessionIds ?? []).map((sessionId) => ({ sessionId, fitness: { verdict: env.fitness[sessionId] ?? "ok", checkedAt: "", touches: 0, findings: env.reasons[sessionId] ? [{ code: env.reasons[sessionId], severity: env.fitness[sessionId], summary: "", remedy: "", evidence: [{ source: "worktree", sample: ".env" }] }] : [] } })) } }
 		: {})),
 	PUT: vi.fn(async () => ({})),
 }));
@@ -75,7 +77,7 @@ const workers = ["w1", "w2", "w3"].map((id) => workerSession(id, { createdAt: re
 beforeEach(() => {
 	window.localStorage.clear();
 	resetCloudSuggestionsStore();
-	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [], fitness: {} });
+	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [], fitness: {}, reasons: {} });
 	systemLoad.read.mockReset();
 	systemLoad.read.mockImplementation(async () => ({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 }));
 	api.GET.mockReset();
@@ -116,12 +118,30 @@ describe("CloudSuggestionsHost", () => {
 		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
 	});
 
-	it("never suggests workers the daemon finds need this computer, and tells advise why", async () => {
+	it("offers a worker with something to keep here only for the person to tick, never one that needs this computer, and tells advise why", async () => {
 		env.fitness = { w1: "block", w2: "warn", w3: "block" };
 		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
 		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "w1")).toEqual({ sessionId: "w1", wouldShow: false, blockedBy: "local_dependency" }));
 		expect(api.POST).toHaveBeenCalledWith("/api/v1/sessions/move/fitness", { body: { sessionIds: ["w1", "w2", "w3"] } });
-		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+		// An agent's request moves only fit workers, so advise refuses w2 too.
+		expect(lastReport()?.sessions.find((s) => s.sessionId === "w2")).toEqual({ sessionId: "w2", wouldShow: false, blockedBy: "local_dependency" });
+		await waitFor(() => expect(useCloudSuggestionsStore.getState().visible.map((s) => s.ruleId)).toEqual(["plan_workers_strain"]));
+		expect(useCloudSuggestionsStore.getState().visible[0]).toMatchObject({ targetSessionIds: ["w2"], reviewSessionIds: ["w2"], keptSessionIds: ["w1", "w3"] });
+	});
+
+	it("refuses an agent's request whose workers all have something to keep here, and records each one it held back", async () => {
+		env.fitness = { w1: "warn", w2: "warn", w3: "block" };
+		env.reasons = { w1: "secret_env_file", w2: "project_env", w3: "outside_run" };
+		env.requests = [{ id: "r4", sessionId: "o1", reason: "3 workers", workers: 3, requestedAt: new Date(now).toISOString() }];
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(api.POST).toHaveBeenCalledWith("/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome", { params: { path: { requestId: "r4" } }, body: { outcome: "blocked", blockedBy: "local_dependency" } }));
+		const calls = capture.mock.calls as unknown as [string, Record<string, unknown>][];
+		const held = calls.filter(([event]) => event === "ao.renderer.cloud_suggestion_held").map(([, properties]) => properties);
+		expect(held).toEqual([
+			{ rule: "agent_requested", verdict: "warn", reason: "secret_env_file", outcome: "refused" },
+			{ rule: "agent_requested", verdict: "warn", reason: "project_env", outcome: "refused" },
+		]);
+		expect(useCloudSuggestionsStore.getState().visible.find((s) => s.ruleId === "agent_requested")).toBeUndefined();
 	});
 
 	it("moves only the fit workers of a plan", async () => {

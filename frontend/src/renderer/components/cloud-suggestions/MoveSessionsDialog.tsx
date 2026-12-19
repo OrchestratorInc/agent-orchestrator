@@ -46,9 +46,13 @@ interface RowState {
 	fitness?: MoveFitness;
 }
 
-/** A row starts chosen when nothing was found that it needs from this computer (or its check is not known to this app). */
-function chosenByDefault(fitness: MoveFitness | undefined): boolean {
-	return !fitness || fitness.verdict === "ok";
+/**
+ * A row starts chosen when nothing was found that it needs from this computer
+ * (or its check is not known to this app) and its suggestion did not leave it
+ * to the person.
+ */
+function chosenByDefault(fitness: MoveFitness | undefined, leftToPerson: boolean): boolean {
+	return !leftToPerson && (!fitness || fitness.verdict === "ok");
 }
 
 function rowStatus(move: SessionMove): RowStatus {
@@ -100,8 +104,15 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		});
 	}, []);
 
-	const chosen = (id: string) => picked[id] ?? chosenByDefault(rows[id]?.fitness);
+	// The suggestion's split stands in until each row's own check is read.
+	const review = new Set(request.suggestion?.reviewSessionIds ?? []);
+	const kept = new Set(request.suggestion?.keptSessionIds ?? []);
+	const verdict = (id: string) => rows[id]?.fitness?.verdict ?? (review.has(id) ? "warn" : kept.has(id) ? "block" : undefined);
+	const chosen = (id: string) => picked[id] ?? chosenByDefault(rows[id]?.fitness, review.has(id) || kept.has(id));
+	const offered = sessions.filter((session) => verdict(session.id) !== "block");
+	const staying = sessions.filter((session) => verdict(session.id) === "block");
 	const chosenSessions = sessions.filter((session) => chosen(session.id));
+	const unticked = offered.some((session) => verdict(session.id) === "warn" && !chosen(session.id));
 	const states = chosenSessions.map((session) => rows[session.id]);
 	const ready = chosenSessions.filter((session) => rows[session.id]?.status === "ready" || rows[session.id]?.status === "failed");
 	// A chosen session that needs this computer moves only on an explicit Move anyway.
@@ -122,6 +133,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 
 	const start = async () => {
 		setRunning(true);
+		const warnTicked = chosenSessions.filter((session) => verdict(session.id) === "warn").length;
 		let moved = movedCount;
 		// A session that runs in Cloud but whose copy here could not be finished:
 		// the dialog stays open to say so (as the single move does), and the
@@ -151,7 +163,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		if (moved > 0 && suggestion && !accepted.current) {
 			accepted.current = true;
 			const store = useCloudSuggestionsStore.getState();
-			emitSuggestionEvent("accepted", suggestion, request.surface, store.signals, { result: moved === total ? "moved" : "partial" });
+			emitSuggestionEvent("accepted", suggestion, request.surface, store.signals, { result: moved === total ? "moved" : "partial", warnTicked });
 			store.answer(suggestion, "accepted", Date.now(), 0);
 		}
 		if (moved === total && !incomplete && !access) {
@@ -159,6 +171,16 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			showGlobalToast(t("cloudSuggest.batch.done", { count: moved }), undefined, { tone: "success" });
 		}
 	};
+
+	const row = (session: WorkspaceSession) => (
+		<BatchMoveRow
+			key={session.id}
+			session={session}
+			onState={register}
+			chosen={chosen(session.id)}
+			onChosen={running ? undefined : (value) => setPicked((current) => ({ ...current, [session.id]: value }))}
+		/>
+	);
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && !running && close()}>
@@ -171,24 +193,27 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 				onInteractOutside={(event) => running && event.preventDefault()}
 			>
 				<div className={cn(settingsDialogHeaderClass, "py-4")}>
-					<DialogTitle>{t("cloudSuggest.batch.title", { count: chosenSessions.length || sessions.length })}</DialogTitle>
+					<DialogTitle>{chosenSessions.length > 0 ? t("cloudSuggest.batch.title", { count: chosenSessions.length }) : t("cloudSuggest.batch.titleChoose")}</DialogTitle>
 				</div>
 				<div className={cn(settingsDialogBodyClass, "gap-3 pt-4")}>
 					{/* Kept after a partial batch: the sessions still waiting on it can move once it is done. */}
 					{access && !running ? <MoveCloudAccess access={access} repos={accessRepos} /> : null}
-					<ul className="flex flex-col divide-y divide-border" aria-label={t("cloudSuggest.batch.sessions")}>
-						{sessions.map((session) => (
-							<BatchMoveRow
-								key={session.id}
-								session={session}
-								onState={register}
-								chosen={chosen(session.id)}
-								onChosen={running ? undefined : (value) => setPicked((current) => ({ ...current, [session.id]: value }))}
-							/>
-						))}
-					</ul>
+					{offered.length > 0 ? (
+						<ul className="flex flex-col divide-y divide-border" aria-label={t("cloudSuggest.batch.sessions")}>
+							{offered.map(row)}
+						</ul>
+					) : null}
+					{staying.length > 0 ? (
+						<div className="flex flex-col gap-1" data-testid="move-sessions-staying">
+							<p className="text-sm font-medium text-settings-label">{t("move.fitness.title")}</p>
+							<ul className="flex flex-col divide-y divide-border" aria-label={t("move.fitness.title")}>
+								{staying.map(row)}
+							</ul>
+						</div>
+					) : null}
 					{!finished ? (
 						<>
+							{unticked ? <p className="text-sm text-settings-muted">{t("cloudSuggest.batch.reviewHint")}</p> : null}
 							<p className="text-sm text-settings-muted">
 								{anyChanges ? t("cloudSuggest.batch.consequence") : t("cloudSuggest.batch.consequenceClean")}
 							</p>

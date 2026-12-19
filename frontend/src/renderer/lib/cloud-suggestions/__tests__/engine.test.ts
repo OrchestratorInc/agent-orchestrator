@@ -2,7 +2,12 @@
 import { describe, expect, it } from "vitest";
 import { evaluateSuggestions, OPEN_SUGGESTION_TTL_MS, runRule } from "../engine";
 import { instanceKey } from "../gates";
-import type { CloudSuggestionRule } from "../types";
+import { agentRequestedRule } from "../rules/agent-requested";
+import { lidClosedRule } from "../rules/lid-closed";
+import { longTaskLowBatteryRule } from "../rules/long-task-low-battery";
+import { parallelSessionsRule } from "../rules/parallel-sessions";
+import { planWorkersStrainRule } from "../rules/plan-workers-strain";
+import type { CloudSuggestionRule, SignalSnapshot } from "../types";
 import { config, MIN, NOW, session, signals, suggestion } from "./fixtures";
 
 const workers = Array.from({ length: 6 }, (_, i) => session({ id: `w${i + 1}`, startedAt: NOW - (i + 1) * MIN }));
@@ -43,6 +48,37 @@ describe("evaluateSuggestions", () => {
 		// The same workers, checked fit, are offered.
 		const fit = all.map((s) => ({ ...s, fitness: { verdict: "ok" as const, touches: 0 } }));
 		expect(evaluateSuggestions({ now: NOW, signals: signals({ sessions: fit, runningLocalSessions: 6, memory: { usedPct: 40 } }) }).visible.map((s) => s.ruleId)).toEqual(["parallel_sessions"]);
+	});
+
+	// A worker with something to keep here (a .env file, project env) is the
+	// person's call: every rule they see may offer it, never ticked. The
+	// orchestrator's own card moves only fit workers.
+	it("leaves workers with something to keep here for the person to tick, and the agent's card to fit ones", () => {
+		const fit = session({ id: "w1", startedAt: NOW - 60 * MIN });
+		const warn = session({ id: "w2", startedAt: NOW - 50 * MIN, fitness: { verdict: "warn", touches: 1 } });
+		const block = session({ id: "w3", startedAt: NOW - 40 * MIN, fitness: { verdict: "block", touches: 3 } });
+		const only = (rule: CloudSuggestionRule, overrides: SignalSnapshot) =>
+			evaluateSuggestions({ now: NOW, rules: [rule], signals: signals({ sessions: [orchestrator, fit, warn, block], config: config({ workersMin: 3 }), ...overrides }) });
+		const offered = { targetSessionIds: ["w1", "w2"], reviewSessionIds: ["w2"], keptSessionIds: ["w3"] };
+		expect(only(parallelSessionsRule, { runningLocalSessions: 5 }).visible).toEqual([expect.objectContaining(offered)]);
+		expect(only(lidClosedRule, { lidClosedKeepAwake: true }).visible).toEqual([expect.objectContaining(offered)]);
+		const burst = { workerBursts: [{ orchestratorId: "o1", projectId: "p1", workerIds: ["w1", "w2", "w3"] }], memory: { usedPct: 90 } };
+		expect(only(planWorkersStrainRule, burst).visible).toEqual([expect.objectContaining(offered)]);
+		// Nothing fit left: the banner still shows, with nothing ticked.
+		expect(only(parallelSessionsRule, { sessions: [orchestrator, warn, block], runningLocalSessions: 5 }).visible).toEqual([
+			expect.objectContaining({ targetSessionIds: ["w2"], reviewSessionIds: ["w2"], keptSessionIds: ["w3"] }),
+		]);
+		const lowBattery = only(longTaskLowBatteryRule, { power: { onBattery: true, batteryPct: 10, charging: false } });
+		expect(lowBattery.visible.map((s) => [s.subjectSessionId, s.reviewSessionIds])).toEqual([["w1", undefined], ["w2", ["w2"]]]);
+		expect(lowBattery.decisions).toContainEqual({ ruleId: "long_task_low_battery", subjectSessionId: "w3", blockedBy: "local_dependency" });
+
+		const recent = [fit, warn, block].map((s) => ({ ...s, startedAt: NOW - 2 * MIN }));
+		const request = { agentRequests: [{ id: "r1", sessionId: "o1", reason: "Three builds", workers: 3, requestedAt: NOW - MIN }] };
+		const agent = evaluateSuggestions({ now: NOW, rules: [agentRequestedRule], signals: signals({ sessions: [orchestrator, ...recent], ...request }) });
+		expect(agent.visible).toEqual([expect.objectContaining({ targetSessionIds: ["w1"], heldSessionIds: ["w2", "w3"] })]);
+		expect(agent.visible[0].reviewSessionIds).toBeUndefined();
+		const none = evaluateSuggestions({ now: NOW, rules: [agentRequestedRule], signals: signals({ sessions: [orchestrator, ...recent.slice(1)], ...request }) });
+		expect(none.decisions).toEqual([{ ruleId: "agent_requested", subjectSessionId: "o1", requestId: "r1", blockedBy: "local_dependency", held: ["w2", "w3"] }]);
 	});
 
 	it("shows the orchestrator's card and lets it claim its workers from the session-list banner", () => {

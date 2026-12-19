@@ -14,7 +14,7 @@ import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost,
 import { apiErrorException } from "../lib/api-error-exception";
 import { unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore } from "../lib/move-finish";
 import { MoveWarnings } from "./MoveWarnings";
-import { fitnessBlocks, MoveAnyway, MoveStaysHere } from "./MoveStaysHere";
+import { fitnessNeedsMoveAnyway, MoveAnyway, MoveStaysHere } from "./MoveStaysHere";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
@@ -68,7 +68,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const { step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, fitness, carriesTranscript } = move;
 	// A session that needs this computer moves only on an explicit Move anyway.
 	const [moveAnyway, setMoveAnyway] = useState(false);
-	const awaitsMoveAnyway = step === undefined && fitnessBlocks(fitness) && !moveAnyway;
+	const suggested = useUiStore((state) => state.moveSessionSuggested);
+	const needsMoveAnyway = fitnessNeedsMoveAnyway(fitness, suggested);
+	const awaitsMoveAnyway = step === undefined && needsMoveAnyway && !moveAnyway;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -173,7 +175,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 									sidecarTooLarge={carriesTranscript && transcript?.sidecarUnavailable === "too_large"}
 								/>
 								<MoveStaysHere fitness={fitness} />
-								{fitnessBlocks(fitness) ? <MoveAnyway checked={moveAnyway} onCheckedChange={setMoveAnyway} /> : null}
+								{needsMoveAnyway ? <MoveAnyway checked={moveAnyway} onCheckedChange={setMoveAnyway} /> : null}
 							</>
 						) : null
 					) : (

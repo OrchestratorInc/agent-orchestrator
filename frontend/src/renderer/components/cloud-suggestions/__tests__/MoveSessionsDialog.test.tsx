@@ -307,6 +307,63 @@ describe("what stays on this computer", () => {
 		expect(started).toEqual(["w1", "w2", "w3"]);
 	});
 
+	const keepsSomethingHere: MoveFitness = {
+		verdict: "warn",
+		checkedAt: "2026-12-18T09:00:00Z",
+		touches: 0,
+		findings: [{ code: "secret_env_file", severity: "warn", summary: "Has secret environment files.", remedy: "Add the values.", evidence: [{ source: "worktree", sample: ".env" }] }],
+	};
+	const fit: MoveFitness = { verdict: "ok", checkedAt: "2026-12-18T09:00:00Z", touches: 0, findings: [] };
+
+	function openSuggested(review: string[], kept: string[]) {
+		const banner: CloudSuggestion = { ruleId: "parallel_sessions", surface: "session_list", priority: 30, targetSessionIds: ["w1", "w2"], reviewSessionIds: review, keptSessionIds: kept, reason: { runningSessions: 6 } };
+		act(() => {
+			useCloudSuggestionsStore.getState().markShown(banner, Date.now());
+			useCloudSuggestionsStore.getState().openBatchMove({ sessionIds: ["w1", "w2", "w3"], suggestion: banner, surface: "session_list" });
+		});
+	}
+
+	it("from a suggestion ticks fit sessions, lists warn ones unticked with their reason, and block ones as staying here", async () => {
+		scripts.set("w1", { outcome: "moved", fitness: fit });
+		scripts.set("w2", { outcome: "moved", fitness: keepsSomethingHere });
+		scripts.set("w3", { outcome: "moved", fitness: needsThisComputer });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		openSuggested(["w2"], ["w3"]);
+		expect(screen.getByRole("checkbox", { name: "Move billing: w1" })).toBeChecked();
+		const warnRow = screen.getByText("billing: w2").closest("li") as HTMLElement;
+		expect(within(warnRow).getByRole("checkbox", { name: "Move billing: w2" })).not.toBeChecked();
+		expect(within(warnRow).getByText("Secret environment files: .env")).toBeInTheDocument();
+		expect(screen.getByText("Sessions that use something on this computer start unticked. Tick one to move it anyway.")).toBeInTheDocument();
+		const staying = screen.getByRole("list", { name: "Stays on this computer" });
+		expect(within(staying).getByText("billing: w3")).toBeInTheDocument();
+		expect(within(staying).getByRole("checkbox", { name: "Move billing: w3" })).not.toBeChecked();
+		expect(screen.getByRole("list", { name: "Sessions to move" })).not.toHaveTextContent("billing: w3");
+		expect(screen.getByRole("heading", { name: "Move 1 session to cloud" })).toBeInTheDocument();
+		// A block session moves only on Move anyway; a warn one on its own tick.
+		await userEvent.click(within(staying).getByRole("checkbox", { name: "Move billing: w3" }));
+		expect(screen.getByRole("button", { name: "Move to cloud" })).toBeDisabled();
+		await userEvent.click(within(staying).getByRole("checkbox", { name: "Move billing: w3" }));
+		await userEvent.click(within(warnRow).getByRole("checkbox", { name: "Move billing: w2" }));
+		expect(screen.queryByTestId("move-anyway")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
+		expect(started).toEqual(["w1", "w2"]);
+		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ rule: "parallel_sessions", result: "moved", fit_ok: "1", fit_warn: "1", fit_block: "1", warn_ticked: "1" }));
+	});
+
+	it("with only warn sessions ticks nothing and moves nothing until the person picks", async () => {
+		for (const id of ["w1", "w2"]) scripts.set(id, { outcome: "moved", fitness: keepsSomethingHere });
+		renderWithApp(<MoveSessionsDialog />, sessions.slice(0, 2));
+		openSuggested(["w1", "w2"], []);
+		expect(screen.getByRole("heading", { name: "Choose sessions to move to cloud" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Move to cloud" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("checkbox", { name: "Move billing: w2" }));
+		expect(screen.getByRole("heading", { name: "Move 1 session to cloud" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
+		expect(started).toEqual(["w2"]);
+	});
+
 	it("leaves a session out that the person clears", async () => {
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open();

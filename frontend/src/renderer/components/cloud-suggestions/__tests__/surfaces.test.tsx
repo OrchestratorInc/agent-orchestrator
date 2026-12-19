@@ -21,8 +21,8 @@ import { CloudSuggestionSessionBanner } from "../CloudSuggestionSessionBanner";
 import { CloudSuggestionSidebarBanner } from "../CloudSuggestionSidebarBanner";
 import { CloudSuggestionsSettingRow } from "../CloudSuggestionsSettingRow";
 import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../../../lib/cloud-suggestions/store";
-import { config } from "../../../lib/cloud-suggestions/__tests__/fixtures";
-import type { CloudSuggestion, SignalSnapshot } from "../../../lib/cloud-suggestions/types";
+import { config, session } from "../../../lib/cloud-suggestions/__tests__/fixtures";
+import type { CloudSuggestion, FitnessFinding, SignalSnapshot } from "../../../lib/cloud-suggestions/types";
 import { useUiStore } from "../../../stores/ui-store";
 import { renderWithApp, workerSession } from "./helpers";
 
@@ -45,6 +45,12 @@ const signedIn: SignalSnapshot = {
 	power: { onBattery: true },
 };
 
+const envFile: FitnessFinding[] = [{ code: "secret_env_file", severity: "warn", summary: "", remedy: "", evidence: [{ source: "worktree", sample: ".env" }] }];
+
+function calls(event: string) {
+	return (capture.mock.calls as unknown as [string, Record<string, unknown>][]).filter(([name]) => name === event).map(([, properties]) => properties);
+}
+
 function show(suggestion: CloudSuggestion, signals: SignalSnapshot = signedIn) {
 	act(() => useCloudSuggestionsStore.getState().publish({ visible: [suggestion], signals, now: Date.now() }));
 }
@@ -56,7 +62,7 @@ beforeEach(() => {
 	outcome.mockClear();
 	signIn.mockClear();
 	platform.mac = true;
-	useUiStore.setState({ moveSessionTarget: null });
+	useUiStore.setState({ moveSessionTarget: null, moveSessionSuggested: false });
 });
 
 describe("orchestrator chat card", () => {
@@ -128,6 +134,21 @@ describe("orchestrator chat card", () => {
 		expect(capture).not.toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.anything());
 	});
 
+	it("names only the fit workers of an agent's request, and records each one with something to keep here that it held back", () => {
+		const held = { verdict: "warn" as const, touches: 0, findings: envFile };
+		show(
+			{ ...planCard, ruleId: "agent_requested", requestId: "r2", targetSessionIds: ["w1"], workers: 1, heldSessionIds: ["w2", "w3"], reason: { agentText: "Three builds." } },
+			{ ...signedIn, sessions: [session({ id: "w1" }), session({ id: "w2", fitness: held }), session({ id: "w3", fitness: { verdict: "block", touches: 2 } })] },
+		);
+		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />, [workerSession("o1", { kind: "orchestrator" }), ...["w1", "w2", "w3"].map((id) => workerSession(id))]);
+		const card = screen.getByRole("region", { name: "Cloud suggestion" });
+		expect(within(card).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1");
+		expect(card).not.toHaveTextContent(/billing: w[23]/);
+		expect(within(card).queryByTestId("cloud-suggestion-review")).not.toBeInTheDocument();
+		expect(calls("ao.renderer.cloud_suggestion_held")).toEqual([{ rule: "agent_requested", verdict: "warn", reason: "secret_env_file", outcome: "shown" }]);
+		expect(calls("ao.renderer.cloud_suggestion_shown")).toEqual([expect.objectContaining({ rule: "agent_requested", fit_ok: "1", fit_warn: "1", fit_block: "1" })]);
+	});
+
 	it("signs in first when signed out, and says so", async () => {
 		show(planCard, { ...signedIn, cloudAccount: { cloudEnabled: true, signedIn: false } });
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
@@ -157,6 +178,30 @@ describe("session list banner", () => {
 		const region = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(within(region).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1, billing: w2, billing: w3");
 		expect(within(region).queryByText(/billing: w4/)).not.toBeInTheDocument();
+	});
+
+	it("names the workers it ticks apart from the ones left to check, and opens them with the ones that stay here", async () => {
+		const mixed: CloudSuggestion = { ...banner, targetSessionIds: ["w1", "w2"], reviewSessionIds: ["w2"], keptSessionIds: ["w3"] };
+		show(mixed);
+		renderWithApp(<CloudSuggestionSidebarBanner />, ["w1", "w2", "w3"].map((id) => workerSession(id)));
+		const region = screen.getByRole("region", { name: "Cloud suggestion" });
+		expect(within(region).getByText("Move 1 to the cloud so it keeps working when you close the lid.")).toBeInTheDocument();
+		expect(within(region).getByTestId("cloud-suggestion-targets")).toHaveTextContent("Moves: billing: w1");
+		expect(within(region).getByTestId("cloud-suggestion-review")).toHaveTextContent("Check first: billing: w2");
+		expect(region).not.toHaveTextContent("billing: w3");
+		await userEvent.click(within(region).getByRole("button", { name: "Move" }));
+		expect(useCloudSuggestionsStore.getState().batchMove).toEqual({ sessionIds: ["w1", "w2", "w3"], suggestion: mixed, surface: "session_list" });
+	});
+
+	it("shows with only workers left to check, without promising to move them", () => {
+		show({ ...banner, targetSessionIds: ["w1", "w2"], reviewSessionIds: ["w1", "w2"] });
+		renderWithApp(<CloudSuggestionSidebarBanner />, ["w1", "w2"].map((id) => workerSession(id)));
+		const region = screen.getByRole("region", { name: "Cloud suggestion" });
+		expect(within(region).getByText("Some could keep working in the cloud when you close the lid. Check what each one needs first.")).toBeInTheDocument();
+		expect(within(region).queryByTestId("cloud-suggestion-targets")).not.toBeInTheDocument();
+		expect(within(region).getByTestId("cloud-suggestion-review")).toHaveTextContent("Check first: billing: w1, billing: w2");
+		expect(within(region).getByRole("button", { name: "Review" })).toBeInTheDocument();
+		expect(calls("ao.renderer.cloud_suggestion_shown")).toEqual([expect.objectContaining({ rule: "parallel_sessions", workers: "0", fit_ok: "0", fit_warn: "2_3", fit_block: "0" })]);
 	});
 
 	it("Not now snoozes", async () => {
@@ -196,6 +241,16 @@ describe("session banner", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Continue in cloud" }));
 		expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1");
 		expect(useCloudSuggestionsStore.getState().pendingMove).toMatchObject({ sessionIds: ["w1"], surface: "session_banner" });
+	});
+
+	it("says what a long task with something to keep here leaves behind, and asks before moving it", async () => {
+		show({ ...longTask, reviewSessionIds: ["w1"] }, { ...signedIn, sessions: [session({ id: "w1", fitness: { verdict: "warn", touches: 0, findings: envFile } })] });
+		renderWithApp(<CloudSuggestionSessionBanner sessionId="w1" />, [workerSession("w1")]);
+		expect(screen.getByRole("region", { name: "Stays on this computer" })).toHaveTextContent("Secret environment files: .env");
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
+		expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1");
+		// The move dialog then waits for an explicit Move anyway.
+		expect(useUiStore.getState().moveSessionSuggested).toBe(true);
 	});
 
 	it("is not drawn in another session", () => {

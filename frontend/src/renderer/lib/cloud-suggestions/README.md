@@ -31,9 +31,13 @@ signals/*  ->  readSignals()  ->  rules/*  ->  gates.ts  ->  engine.ts  ->  stor
   was told about, local keys, services and schedules; `POST
   /api/v1/sessions/move/fitness`). The sessions signal reads it in one batch,
   only for workers with no current check (none yet, a turn started or ended,
-  or older than five minutes). The local dependency gate lets a suggestion
-  move only workers checked `ok`: `warn`, `block` and not yet checked are left
-  here, since every rule is unsolicited.
+  or older than five minutes). The local dependency gate ticks only workers
+  checked `ok`. A `warn` worker (something stays here that it may need) is
+  listed for the person to tick, never pre-selected (`reviewSessionIds`); a
+  `block` worker is not offered and the move dialog lists it as staying here
+  (`keptSessionIds`); one not checked yet is left out. `agent_requested`, the
+  orchestrator's own card, moves only `ok` workers and holds the rest
+  (`heldSessionIds`).
 - **Engine** (`engine.ts`): runs rules and gates and picks one suggestion per
   place; a suggestion already on screen keeps its place until answered.
 - **Store** (`store.ts`, `history.ts`): what is on screen, the signals behind
