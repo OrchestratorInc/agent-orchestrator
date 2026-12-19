@@ -82,6 +82,8 @@ const CATEGORY: Record<string, Base> = {
 const CODE: Record<string, Partial<Base>> = {
 	// spawn / runtime setup — blocks the user, and it's their environment to fix
 	AGENT_BINARY_NOT_FOUND: { severity: "P1", owner: "user" },
+	// the agent refused this interface for its installed version; the message says what to do
+	AGENT_LAUNCH_REFUSED: { severity: "P2", owner: "user" },
 	RUNTIME_PREREQUISITE_MISSING: { severity: "P1", owner: "user" },
 	// spawn / worktree contention and drift — our state machine
 	WORKSPACE_LOCKED: { severity: "P1", owner: "ours" },
