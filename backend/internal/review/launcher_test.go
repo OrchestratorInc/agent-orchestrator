@@ -980,10 +980,14 @@ func TestLauncherNotifyKeepsEarlierTaskReferenceImmutable(t *testing.T) {
 }
 
 func TestLauncherAlive(t *testing.T) {
-	rt := &fakeRuntime{alive: true, supervisedRecord: true}
+	rt := &fakeRuntime{alive: true, supervisedRecord: true, unsupervisedAlive: true}
 	l := NewLauncher(fakeReviewerResolver{ok: true}, rt, t.TempDir())
 	if ok, _ := l.Alive(context.Background(), "review-mer-1", ""); !ok {
-		t.Fatal("want alive true")
+		t.Fatal("want live legacy reviewer")
+	}
+	rt.unsupervisedAlive = false
+	if ok, err := l.Alive(context.Background(), "review-mer-1", ""); ok || err != nil {
+		t.Fatalf("legacy reviewer on retained shell = (%t, %v); want exited", ok, err)
 	}
 	if ok, _ := l.Alive(context.Background(), "review-mer-1", "launch-1"); !ok {
 		t.Fatal("want supervised reviewer alive")

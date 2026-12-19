@@ -101,6 +101,10 @@ func TestRestoreReviewLaunchStateRecoversIdentifiersClearedForModeSwitch(t *test
 	if got.InterfaceMode != review.InterfaceMode || got.ReviewerHandleID != review.ReviewerHandleID || got.AgentSessionID != review.AgentSessionID || got.ProviderConversationID != review.ProviderConversationID || got.ControllerGeneration != review.ControllerGeneration || got.ReviewerLaunchID != review.ReviewerLaunchID || got.WorkspaceCheckoutRunID != review.WorkspaceCheckoutRunID {
 		t.Fatalf("restored launch = %+v, want %+v", got, review)
 	}
+	handles, err := s.ListLiveReviewerHandles(ctx)
+	if err != nil || len(handles) != 1 || handles[0].HandleID != review.ReviewerHandleID || handles[0].LaunchID != review.ReviewerLaunchID {
+		t.Fatalf("restored handle and launch = %+v, err=%v", handles, err)
+	}
 	recoverable, err := s.ListRecoverableChatReviews(ctx)
 	if err != nil || len(recoverable) != 1 || recoverable[0].ID != review.ID || recoverable[0].WorkspaceCheckoutRunID != review.WorkspaceCheckoutRunID {
 		t.Fatalf("recoverable chats = %+v, err=%v", recoverable, err)
