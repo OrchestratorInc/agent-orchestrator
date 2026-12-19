@@ -169,7 +169,7 @@ function chooseMachine(name: string) {
 	act(() => strip.props.onSelectEnvironment(id));
 }
 function choices(menu: ReactTestInstance): ReactTestInstance[] {
-	return menu.findAllByType("StackToolbarMenuAction" as never).filter((node) => node.props.children !== "Search");
+	return menu.findAllByType("StackToolbarMenuAction" as never).filter((node) => !["Search", "List", "Lanes"].includes(node.props.children));
 }
 /** The board's search field, there only while a search is open. */
 function searchField(): ReactTestInstance | undefined {
@@ -315,7 +315,7 @@ describe("Workers filter menu", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers");
-		expect(filterMenu().findAllByType("StackToolbarMenu" as never).flatMap((node) => node.props.title ? [node.props.title] : [])).toEqual(["Project"]);
+		expect(filterMenu().findAllByType("StackToolbarMenu" as never).flatMap((node) => node.props.title ? [node.props.title] : [])).toEqual(["View", "Project"]);
 		expect(choices(filterMenu()).map((node) => [node.props.children, node.props.isOn])).toEqual([
 			["All projects", true],
 			["AO · Mac", false],
@@ -349,11 +349,11 @@ describe("Workers filter menu", () => {
 		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers, filtered to AO");
 	});
 
-	it("holds Search alone with one project, however many machines", () => {
+	it("holds Search and the view alone with one project, however many machines", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(filterMenu().findAllByType("StackToolbarMenuAction" as never).map((node) => node.props.children)).toEqual(["Search"]);
-		expect(filterMenu().findAllByType("StackToolbarMenu" as never).filter((node) => node.props.title)).toHaveLength(0);
+		expect(filterMenu().findAllByType("StackToolbarMenuAction" as never).map((node) => node.props.children)).toEqual(["Search", "List", "Lanes"]);
+		expect(filterMenu().findAllByType("StackToolbarMenu" as never).flatMap((node) => node.props.title ? [node.props.title] : [])).toEqual(["View"]);
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
 	});
 

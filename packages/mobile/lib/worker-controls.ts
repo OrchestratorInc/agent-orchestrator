@@ -1,9 +1,15 @@
+import type { BoardLayout } from "./agentsView";
 import { hostedProjectKey } from "./hostedRows";
 import type { MachineAppearance } from "./machineAppearance";
 import type { MachineFreshness } from "./machineFreshness";
 
 export const ALL_WORKER_PROJECTS = "all";
 export const ALL_WORKER_ENVIRONMENTS = "all";
+
+export const WORKER_LAYOUTS: readonly { layout: BoardLayout; label: string }[] = [
+	{ layout: "list", label: "List" },
+	{ layout: "lanes", label: "Lanes" },
+];
 
 type WorkerProject = { id: string; name: string; hostId?: string; hostName?: string };
 /** `freshness` puts the machine's dot on its filter chip (see machineFreshness). */

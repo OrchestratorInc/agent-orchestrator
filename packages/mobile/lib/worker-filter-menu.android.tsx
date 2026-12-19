@@ -1,4 +1,4 @@
-import { Badge, BadgedBox, DropdownMenu, DropdownMenuItem, Icon, IconButton, Text } from "@expo/ui/jetpack-compose";
+import { Badge, BadgedBox, DropdownMenu, DropdownMenuItem, HorizontalDivider, Icon, IconButton, Text } from "@expo/ui/jetpack-compose";
 import { testID } from "@expo/ui/jetpack-compose/modifiers";
 import { startTransition, useState, type ReactElement } from "react";
 import type { ImageSourcePropType } from "react-native";
@@ -6,7 +6,7 @@ import { haptics } from "./haptics";
 import { useTheme } from "./ThemeProvider";
 import { materialDrawable } from "./toolbarIcon.android";
 import { font, iconSize } from "./tokens";
-import { ALL_WORKER_PROJECTS, workerProjectLabel, workerProjectOptions } from "./worker-controls";
+import { ALL_WORKER_PROJECTS, WORKER_LAYOUTS, workerProjectLabel, workerProjectOptions } from "./worker-controls";
 import type { WorkerFilterMenuOptions } from "./worker-filter-menu";
 
 export type { WorkerFilterMenuOptions } from "./worker-filter-menu";
@@ -32,6 +32,8 @@ function WorkerFilterMenu({
 	selectedProjectId,
 	onSelectProject,
 	onSearch,
+	layout,
+	onSelectLayout,
 	badgeColor,
 }: WorkerFilterMenuOptions) {
 	const t = useTheme();
@@ -41,7 +43,7 @@ function WorkerFilterMenu({
 	const filtered = selectedProjectId !== ALL_WORKER_PROJECTS;
 	// Only a real change is worth a tick. Preparing a replacement board must not
 	// hold up the menu closing.
-	const choose = (current: string, apply: (id: string) => void) => (id: string) => {
+	const choose = <T extends string>(current: T, apply: (id: T) => void) => (id: T) => {
 		close();
 		if (id === current) return;
 		haptics.select();
@@ -78,6 +80,16 @@ function WorkerFilterMenu({
 					selected={false}
 					onClick={() => { close(); onSearch(); }}
 				/>
+				<HorizontalDivider color={t.borderDefault} />
+				{WORKER_LAYOUTS.map((choice) => (
+					<MenuRow
+						key={choice.layout}
+						label={choice.label}
+						selected={choice.layout === layout}
+						onClick={() => choose(layout, onSelectLayout)(choice.layout)}
+					/>
+				))}
+				{projects.length > 1 ? <HorizontalDivider color={t.borderDefault} /> : null}
 				{projects.length > 1 ? workerProjectOptions(projects, selectedEnvironmentId).map((project) => (
 					<MenuRow
 						key={project.id}
