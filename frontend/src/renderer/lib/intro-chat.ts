@@ -142,8 +142,7 @@ export function reconcileIntroChatFollowUps(sessionId: string, acceptedIds: Read
 	}
 }
 
-// The chat is offered once per install. The old key marks installs that landed
-// while onboarding was an A/B test, so they are not offered it again.
+// The legacy key marks installs that already landed during the chat-first A/B test.
 const OFFERED_KEY = "ao.introChatOffered";
 const LEGACY_OFFERED_KEY = "ao.onboardingExperiment";
 let offeredThisLaunch = false;
@@ -154,7 +153,7 @@ export function claimIntroChatOffer(): boolean {
 	try {
 		if (window.localStorage.getItem(OFFERED_KEY) !== null || window.localStorage.getItem(LEGACY_OFFERED_KEY) !== null) return false;
 	} catch {
-		// Unreadable storage: remembered in memory for this launch.
+		// Unreadable storage falls back to the in-memory flag.
 	}
 	offeredThisLaunch = true;
 	try {

@@ -16,7 +16,6 @@ import {
 } from "../../lib/onboarding-telemetry";
 import { claimIntroChatOffer, closeIntroChat, introChatMounted, introChatOpen, openIntroChat } from "../../lib/intro-chat";
 import type { OnboardingProjectEntry } from "../../lib/onboarding-telemetry-schema";
-import { captureRendererEvent } from "../../lib/telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 
