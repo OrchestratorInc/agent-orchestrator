@@ -1,5 +1,5 @@
 import { FolderOpen, GitBranch, Plus } from "@/components/app-icons";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { usePreparedClone, type CloneProgress } from "../../hooks/usePreparedClone";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -40,6 +40,12 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	const host = useOptionalBotOps()?.host;
 	const [remotePicking, setRemotePicking] = useState<"repo" | "clone">();
 	const clone = usePreparedClone(host?.id);
+	// The whole clone and add: Cancel also counts after the clone itself is done, until the repo is added.
+	const cloning = useRef<AbortController | null>(null);
+	const cancelClone = () => {
+		cloning.current?.abort();
+		clone.cancel();
+	};
 	const [cloneOpen, setCloneOpen] = useState(false);
 	const [details, setDetails] = useState<CloneRepositoryDetails>(() => defaultCloneDetails(host?.id));
 	const [activity, setActivity] = useState<"cloning" | null>(null);
@@ -71,7 +77,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	};
 
 	const closeClone = () => {
-		clone.cancel();
+		cancelClone();
 		setCloneOpen(false);
 		setActivity(null);
 		setProgress(null);
@@ -81,15 +87,20 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	const cloneAndAdd = async (selection: CloneRepositorySelection) => {
 		setError(null);
 		setActivity("cloning");
+		const controller = new AbortController();
+		cloning.current = controller;
 		try {
-			const prepared = await clone.prepare(selection.remoteUrl, selection.destinationParent, setProgress);
+			// A retry after the clone was done but not handed over finishes that one; its folder is already there.
+			const prepared = (clone.matches(selection) ? clone.current() : null)
+				?? await clone.prepare(selection.remoteUrl, selection.destinationParent, setProgress);
 			// Keep the checkout and drop AO's claim to clean it up: it now belongs to the bot.
 			await clone.cleanup();
+			if (controller.signal.aborted) return;
 			await add(prepared.path);
 			setCloneOpen(false);
 			setDetails(defaultCloneDetails(host?.id));
 		} catch (err) {
-			if (!isAbort(err)) setError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
+			if (!isAbort(err) && !controller.signal.aborted) setError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
 		} finally {
 			setActivity(null);
 			setProgress(null);
@@ -133,7 +144,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 				}}
 				onBack={closeClone}
 				onClose={closeClone}
-				onCancel={() => clone.cancel()}
+				onCancel={cancelClone}
 				onCheckDestination={clone.checkDestination}
 				onUseExisting={(path) => {
 					void add(path).then(closeClone, (err: unknown) => setError(apiErrorMessage(err, t("bots.repos.addFailed"))));

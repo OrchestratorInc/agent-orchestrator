@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,7 +6,16 @@ const { chooseDirectory, cloneHost, picker } = vi.hoisted(() => ({ chooseDirecto
 
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory } } }));
 vi.mock("../../hooks/usePreparedClone", () => ({ usePreparedClone: (hostId?: string) => cloneHost(hostId) ?? ({ cancel: vi.fn(), prepare: vi.fn(), cleanup: vi.fn(), checkDestination: vi.fn() }) }));
-vi.mock("../CloneRepositoryDialog", () => ({ default: () => null, LAST_CLONE_DESTINATION_KEY: "clone-destination" }));
+vi.mock("../CloneRepositoryDialog", () => ({
+	default: ({ open, error, onContinue, onCancel }: { open: boolean; error: string | null; onContinue: (selection: object) => void; onCancel: () => void }) => open ? (
+		<div>
+			{error ? <p role="alert">{error}</p> : null}
+			<button type="button" onClick={() => onContinue({ remoteUrl: "https://github.com/acme/api.git", destinationParent: "/srv" })}>clone</button>
+			<button type="button" onClick={onCancel}>cancel clone</button>
+		</div>
+	) : null,
+	LAST_CLONE_DESTINATION_KEY: "clone-destination",
+}));
 vi.mock("../RemoteDirectoryPicker", () => ({
 	RemoteDirectoryPicker: (props: { hostId: string; onChoose: (path: string) => void }) => {
 		picker(props.hostId);
@@ -28,6 +37,38 @@ describe("BotRepoAdder", () => {
 	beforeEach(() => {
 		chooseDirectory.mockReset().mockResolvedValue("/Users/me/api");
 		picker.mockReset();
+		cloneHost.mockReset();
+	});
+
+	const openClone = async () => {
+		await userEvent.click(screen.getByRole("button", { name: "Add repo" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Clone a repo" }));
+		await userEvent.click(screen.getByRole("button", { name: "clone" }));
+	};
+
+	it("adds nothing when the clone is cancelled while its folder is handed over", async () => {
+		let handOver = () => {};
+		const cleanup = vi.fn(() => new Promise<void>((resolve) => { handOver = resolve; }));
+		cloneHost.mockReturnValue({ cancel: vi.fn(), prepare: vi.fn(async () => ({ path: "/srv/api" })), cleanup, matches: () => false, current: () => null });
+		const onAdd = show({ id: "box-b", label: "Box B" });
+		await openClone();
+		await waitFor(() => expect(cleanup).toHaveBeenCalled());
+		await userEvent.click(screen.getByRole("button", { name: "cancel clone" }));
+		await act(async () => handOver());
+		expect(onAdd).not.toHaveBeenCalled();
+	});
+
+	it("finishes a clone whose hand-over failed instead of cloning again", async () => {
+		let prepared: { path: string } | null = null;
+		const prepare = vi.fn(async () => (prepared = { path: "/srv/api" }));
+		const cleanup = vi.fn().mockRejectedValueOnce(new Error("host dropped")).mockResolvedValue(undefined);
+		cloneHost.mockReturnValue({ cancel: vi.fn(), prepare, cleanup, matches: () => prepared !== null, current: () => prepared });
+		const onAdd = show({ id: "box-b", label: "Box B" });
+		await openClone();
+		await screen.findByRole("alert");
+		await userEvent.click(screen.getByRole("button", { name: "clone" }));
+		await waitFor(() => expect(onAdd).toHaveBeenCalledWith("/srv/api"));
+		expect(prepare).toHaveBeenCalledTimes(1);
 	});
 
 	it("adds a folder from this machine, or clones one, for an orchestrator here", async () => {

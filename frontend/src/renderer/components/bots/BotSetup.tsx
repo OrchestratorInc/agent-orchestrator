@@ -841,9 +841,9 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 	const clone = usePreparedClone(host?.id);
 	const [pickingFolder, setPickingFolder] = useState(false);
 	const [flow, setFlow] = useState<CloneFlow>();
-	// The destination check before the clone, so Cancel and leaving the page stop it too and no clone starts after them.
-	const checking = useRef<AbortController | null>(null);
-	useEffect(() => () => checking.current?.abort(), []);
+	// The whole clone, from the destination check to picking the repo, so Cancel and leaving the page stop it at any step.
+	const running = useRef<AbortController | null>(null);
+	useEffect(() => () => running.current?.abort(), []);
 
 	const start = () => setFlow({ stage: "link", url: "" });
 
@@ -854,11 +854,14 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 
 	const cloneInto = async (url: string, name: string, parent: string) => {
 		setFlow({ stage: "cloning", url, name, progress: null });
-		try {
-			const controller = new AbortController();
-			checking.current = controller;
-			const check = await clone.checkDestination({ remoteUrl: url, destinationParent: parent }, controller.signal);
+		const controller = new AbortController();
+		running.current = controller;
+		const stopIfCancelled = () => {
 			if (controller.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+		};
+		try {
+			const check = await clone.checkDestination({ remoteUrl: url, destinationParent: parent }, controller.signal);
+			stopIfCancelled();
 			if (check.exists) {
 				if (check.canUseExisting) {
 					onCloned(check.path);
@@ -868,11 +871,14 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 				}
 				return;
 			}
-			const prepared = await clone.prepare(url, parent, (progress) =>
-				setFlow((current) => (current?.stage === "cloning" ? { ...current, progress } : current)),
-			);
+			// A retry after the clone was done but not handed over finishes that one; its folder is already there.
+			const prepared = (clone.matches({ remoteUrl: url, destinationParent: parent }) ? clone.current() : null)
+				?? await clone.prepare(url, parent, (progress) =>
+					setFlow((current) => (current?.stage === "cloning" ? { ...current, progress } : current)),
+				);
 			// Keep the checkout and drop AO's claim to clean it up: it now belongs to the bot.
 			await clone.cleanup();
+			stopIfCancelled();
 			try {
 				window.localStorage.setItem(cloneParentKey(host?.id), parent);
 			} catch {
@@ -882,7 +888,7 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 			setFlow(undefined);
 		} catch (err) {
 			// A cancelled clone goes back to the folder question; a failed one to the link, with why.
-			setFlow(isAbort(err) ? { stage: "folder", url, name } : { stage: "link", url, error: apiErrorMessage(err, t("bots.repos.cloneFailed")) });
+			setFlow(isAbort(err) || controller.signal.aborted ? { stage: "folder", url, name } : { stage: "link", url, error: apiErrorMessage(err, t("bots.repos.cloneFailed")) });
 		}
 	};
 
@@ -940,7 +946,7 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 		// What is happening, in a few words: no percent and no timer.
 		const label = phase ? t(clonePhaseKeys[phase]) : t("bots.setup.clone.cloning", { name: flow.name });
 		const cancel = (
-			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => { checking.current?.abort(); clone.cancel(); }}>
+			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => { running.current?.abort(); clone.cancel(); }}>
 				{t("bots.setup.clone.cancel")}
 			</Button>
 		);

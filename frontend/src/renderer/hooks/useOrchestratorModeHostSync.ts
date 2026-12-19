@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { hostNeedsOrchestratorMode, sendOrchestratorMode, type HostOrchestratorMode } from "../lib/orchestrator-mode-hosts";
+import { hostNeedsOrchestratorMode, noteOrchestratorModeChanged, sendOrchestratorMode, type HostOrchestratorMode } from "../lib/orchestrator-mode-hosts";
 import { useConnectedHosts } from "./useHostConnection";
 import { useSettings } from "./useSettings";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
@@ -21,9 +21,12 @@ export function useOrchestratorModeHostSync(): void {
 	const latest = useRef<{ hosts: readonly string[]; mode?: HostOrchestratorMode }>({ hosts });
 	latest.current = { hosts, mode };
 	const sending = useRef(new Set<string>());
+	const lastMode = useRef<HostOrchestratorMode>(undefined);
 
 	useEffect(() => {
 		if (!mode) return;
+		if (lastMode.current && lastMode.current !== mode) noteOrchestratorModeChanged();
+		lastMode.current = mode;
 		const send = async (hostId: string) => {
 			// One save at a time per host; after it, the mode may have changed again.
 			if (sending.current.has(hostId)) return;

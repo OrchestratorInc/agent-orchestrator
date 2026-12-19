@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type FakeHost = { mode?: "v1" | "v2"; patches: string[]; fail?: boolean; hold?: Promise<void> };
+type FakeHost = { mode?: "v1" | "v2"; patches: string[]; fail?: boolean; hang?: boolean; hold?: Promise<void> };
 const { state } = vi.hoisted(() => ({
 	state: { mode: undefined as "v1" | "v2" | undefined, connected: [] as string[], hosts: {} as Record<string, FakeHost> },
 }));
@@ -15,7 +15,7 @@ vi.mock("../lib/host-clients", () => ({
 	clientForHost: (hostId: string) => {
 		const host = state.hosts[hostId];
 		return {
-			GET: async () => (host.fail ? { error: new Error("down") } : { data: { orchestratorMode: host.mode } }),
+			GET: async (_path: string, { signal }: { signal: AbortSignal }) => host.hang ? new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))) : (host.fail ? { error: new Error("down") } : { data: { orchestratorMode: host.mode } }),
 			PATCH: async (_path: string, { body }: { body: { mode: "v1" | "v2" } }) => {
 				host.patches.push(body.mode);
 				await host.hold;
@@ -26,6 +26,7 @@ vi.mock("../lib/host-clients", () => ({
 	},
 }));
 
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { useOrchestratorModeHostSync } from "./useOrchestratorModeHostSync";
 
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
@@ -34,11 +35,59 @@ const start = () => renderHook(() => useOrchestratorModeHostSync(), { wrapper })
 describe("useOrchestratorModeHostSync", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
+		publishSavedRemoteHosts(["a", "b"].map((hostId) => ({ hostId, label: hostId, status: "connected" as const })));
 		state.mode = "v1";
 		state.connected = ["a", "b"];
 		state.hosts = { a: { mode: "v1", patches: [] }, b: { mode: "v1", patches: [] } };
 	});
-	afterEach(() => vi.useRealTimers());
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	it("sends a switch flipped there and back while the machine was away", async () => {
+		state.connected = [];
+		const { rerender } = start();
+		state.mode = "v2";
+		rerender();
+		state.mode = "v1";
+		rerender();
+		// Another computer chose V2 there in the meantime; the later choice is this one's.
+		state.hosts.a.mode = "v2";
+		state.connected = ["a"];
+		rerender();
+		await waitFor(() => expect(state.hosts.a.mode).toBe("v1"));
+	});
+
+	it("can still switch a machine back when storage is blocked", async () => {
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+		const { rerender } = start();
+		state.mode = "v2";
+		rerender();
+		await waitFor(() => expect(state.hosts.a.mode).toBe("v2"));
+		state.mode = "v1";
+		rerender();
+		await waitFor(() => expect(state.hosts.a.mode).toBe("v1"));
+	});
+
+	it("gives up on a request that never answers, then tries again", async () => {
+		const timeouts: AbortController[] = [];
+		vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+			const controller = new AbortController();
+			timeouts.push(controller);
+			return controller.signal;
+		});
+		vi.useFakeTimers();
+		state.connected = ["a"];
+		state.hosts.a.hang = true;
+		state.mode = "v2";
+		start();
+		expect(timeouts).toHaveLength(1);
+		state.hosts.a.hang = false;
+		await act(async () => timeouts[0].abort(new Error("timeout")));
+		await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+		expect(state.hosts.a.mode).toBe("v2");
+	});
 
 	it("sends a switch to every connected machine, both ways", async () => {
 		const { rerender } = start();
