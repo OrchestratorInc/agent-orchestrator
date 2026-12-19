@@ -22,6 +22,56 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
+// SessionConfig holds per-session configuration for an MCP server instance.
+type SessionConfig struct {
+	SessionID          string
+	SideConversationID string
+	BrowserCapability  string
+	AgentBrowserURL    string
+	ComputerUse        bool
+	ComputerUseTarget  string
+	Canvas             bool
+	ShellTerminal      bool
+	Token              string
+	DataDir            string
+	RunFile            string
+}
+
+// SessionConfigFromEnv captures the current process environment as a SessionConfig.
+func SessionConfigFromEnv() SessionConfig {
+	return SessionConfig{
+		SessionID:          strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
+		SideConversationID: strings.TrimSpace(os.Getenv("AO_SIDE_CONVERSATION_ID")),
+		BrowserCapability:  strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")),
+		AgentBrowserURL:    strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_URL")),
+		ComputerUse:        os.Getenv(config.EnvComputerUse) == "1",
+		ComputerUseTarget:  strings.TrimSpace(os.Getenv(config.EnvComputerUseTarget)),
+		Canvas:             os.Getenv(config.EnvCanvas) == "1",
+		ShellTerminal:      os.Getenv(caller.ShellTerminalEnv) != "",
+		Token:              strings.TrimSpace(os.Getenv(agentTokenEnv)),
+		DataDir:            strings.TrimSpace(os.Getenv("AO_DATA_DIR")),
+		RunFile:            strings.TrimSpace(os.Getenv("AO_RUN_FILE")),
+	}
+}
+
+func (c SessionConfig) sessionID() string {
+	return strings.TrimSpace(c.SessionID)
+}
+
+func (c SessionConfig) callerSession() string {
+	if c.ShellTerminal {
+		return ""
+	}
+	return c.sessionID()
+}
+
+func (c SessionConfig) agentToken() string {
+	if c.callerSession() != "" {
+		return ""
+	}
+	return strings.TrimSpace(c.Token)
+}
+
 // NewDaemonClient calls the daemon the run file names, as the ao CLI does.
 func NewDaemonClient() Daemon {
 	return daemonClient{http: &http.Client{Timeout: 2 * time.Minute}}
@@ -30,20 +80,6 @@ func NewDaemonClient() Daemon {
 type daemonClient struct{ http *http.Client }
 
 const agentTokenEnv = "AO_TOKEN"
-
-func callerSession() string {
-	if os.Getenv(caller.ShellTerminalEnv) != "" {
-		return ""
-	}
-	return strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
-}
-
-func agentToken() string {
-	if callerSession() != "" {
-		return ""
-	}
-	return strings.TrimSpace(os.Getenv(agentTokenEnv))
-}
 
 type daemonStatusError struct {
 	status int
@@ -131,15 +167,16 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	if id := callerSession(); id != "" {
+	sc := SessionConfigFromEnv()
+	if id := sc.callerSession(); id != "" {
 		req.Header.Set(caller.Header, id)
-	} else if token := agentToken(); token != "" {
+	} else if token := sc.agentToken(); token != "" {
 		if !strings.HasPrefix(token, access.TokenPrefix) {
 			return nil, errors.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	if side := os.Getenv("AO_SIDE_CONVERSATION_ID"); side != "" {
+	if side := strings.TrimSpace(sc.SideConversationID); side != "" {
 		req.Header.Set("X-AO-Side-Conversation", side)
 	}
 	client := *d.http
