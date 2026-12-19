@@ -27,8 +27,9 @@ const agyTokenFile = "antigravity-oauth-token" //nolint:gosec // a file name, no
 // agyUnifiedTokenFile is where agy 1.5.30 and later keep a file sign-in, with
 // agyUnifiedSessionFile beside it. Older builds use agyTokenFile.
 const (
-	agyUnifiedTokenFile   = agyTokenFile + "-unified"
-	agyUnifiedSessionFile = agyUnifiedTokenFile + "-session"
+	agyUnifiedTokenFile     = agyTokenFile + "-unified"
+	agyUnifiedSessionFile   = agyUnifiedTokenFile + "-session"
+	agyUnifiedSessionMarker = "antigravity-unified-session"
 )
 
 // agySignInFiles are every file a file sign-in leaves in a storage folder.
@@ -58,7 +59,9 @@ var agyPrivate = map[string]bool{
 
 // agyTopPrivate are entries at the top of the computer's folder that name a
 // login: the Google accounts Antigravity and the Gemini CLI signed in with.
-var agyTopPrivate = map[string]bool{"google_accounts.json": true, "oauth_creds.json": true}
+var agyTopPrivate = map[string]bool{
+	"google_accounts.json": true, "oauth_creds.json": true, agyUnifiedSessionMarker: true,
+}
 
 // agyCredentialName reports an entry whose name says it holds a credential,
 // such as an MCP server's OAuth tokens. It is never shared.
@@ -115,6 +118,9 @@ func (*Agy) Logout(_ context.Context, home string) error {
 				errs = append(errs, err)
 			}
 		}
+	}
+	if err := os.Remove(filepath.Join(home, agyUnifiedSessionMarker)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
@@ -207,9 +213,12 @@ func (a *Agy) prepare(home string) error {
 	if a.DeviceHome == "" {
 		return errors.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
 	}
-	errs := []error{shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
-		return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
-	})}
+	errs := []error{
+		unlinkSharedMarker(home),
+		shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
+			return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
+		}),
+	}
 	for _, dir := range agyStorageDirs {
 		account, device := filepath.Join(home, dir), filepath.Join(a.DeviceHome, dir)
 		if err := os.MkdirAll(account, 0o700); err != nil {
@@ -317,4 +326,22 @@ func readAgyUnifiedSignIn(data []byte) domain.AgentAccountIdentityCheck {
 		email = jwtEmail(login.IDToken)
 	}
 	return domain.AgentAccountIdentityCheck{SignedIn: signedIn, LoggedIn: signedIn, Email: email}
+}
+
+func unlinkSharedMarker(home string) error {
+	link := filepath.Join(home, agyUnifiedSessionMarker)
+	info, err := os.Lstat(link)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
