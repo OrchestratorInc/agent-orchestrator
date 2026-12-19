@@ -15,13 +15,22 @@ import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
-/** `disabledModels` lists the models pickers leave out; empty or unset means every catalog model. */
-export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions">;
+/**
+ * `disabledModels` lists the models pickers leave out; empty or unset means every catalog model.
+ * `permissions` is the mode new sessions start in when nothing closer sets one.
+ * `defaultModel` and `defaultEffort` are what a session on the agent starts with when neither the
+ * composer nor the project role names one.
+ */
+export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions" | "defaultModel" | "defaultEffort">;
+
+/** The agent, model and effort a session without a project starts with; an empty agent keeps the last one used. */
+export type StandaloneDefault = Pick<components["schemas"]["StandaloneDefault"], "agent" | "model" | "effort">;
 
 export const settingsQueryKey = ["settings"] as const;
 
 export interface Settings {
 	harnessDefaults?: Record<string, HarnessDefault>;
+	standaloneDefault?: StandaloneDefault;
 	/** Applies to sessions created from now on; never to an existing one. */
 	defaultSessionMode: SessionMode;
 	/** Agents that can run in chat mode today. Empty means chat is unavailable. */
@@ -92,6 +101,7 @@ export function settingsQueryOptions(hostId?: string) {
 			return {
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
 				harnessDefaults: data?.harnessDefaults ?? {},
+				standaloneDefault: data?.standaloneDefault ?? {},
 				chatHarnesses: data?.chatHarnesses ?? [],
 				client: data?.client ?? "",
 				// Offering gates fail closed for cloud and open for local, so a daemon
@@ -206,6 +216,24 @@ export function useUpdateHarnessDefault(hostId?: string) {
 		},
 	});
 	return { update: mutation.mutateAsync, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+}
+
+/** Saves the default agent, model and effort for sessions without a project. */
+export function useUpdateStandaloneDefault(hostId?: string) {
+	const queryClient = useQueryClient();
+	const key = hostId ? ["settings", hostId] : settingsQueryKey;
+	const mutation = useMutation({
+		mutationFn: async (body: { agent: string; model?: string; effort?: string }) => {
+			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/settings/standalone-default", { body });
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: async (data) => {
+			queryClient.setQueryData<Settings>(key, (current) => current ? { ...current, standaloneDefault: data?.standaloneDefault ?? {} } : current);
+			await queryClient.invalidateQueries({ queryKey: key, exact: true });
+		},
+	});
+	return { update: mutation.mutateAsync, pending: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export function useUpdateVersionRefresh() {

@@ -201,6 +201,7 @@ type AppSetting struct {
 	ArchiveOnMerge       bool
 	OrchestratorMode     string
 	NotificationsRevamp  bool
+	StandaloneDefault    string
 }
 
 type Automation struct {
