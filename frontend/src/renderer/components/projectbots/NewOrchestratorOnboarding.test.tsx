@@ -103,9 +103,15 @@ describe("NewOrchestratorOnboarding", () => {
 			expect.stringContaining("PR Reviewer"),
 			expect.stringContaining("QA Engineer"),
 			expect.stringContaining("Security Engineer"),
+			expect.stringContaining("Migration Engineer"),
+			expect.stringContaining("Latency Optimizer"),
+			expect.stringContaining("Cost Cutter"),
+			expect.stringContaining("Metric Optimizer"),
+			expect.stringContaining("iOS Engineer"),
+			expect.stringContaining("Android Engineer"),
 		]);
 		// It starts from scratch; the objective is written, or a template's edited, on the next step.
-		expect(within(objectives).getAllByRole("radio").map((radio) => radio.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
+		expect(within(objectives).getAllByRole("radio").map((radio) => radio.getAttribute("aria-checked"))).toEqual(["true", ...Array(9).fill("false")]);
 		expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 		await userEvent.click(within(objectives).getByRole("radio", { name: /QA Engineer/ }));
 		// The pick previews on the left by name.
