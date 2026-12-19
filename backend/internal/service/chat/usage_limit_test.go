@@ -3,6 +3,8 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1125,7 +1127,7 @@ func TestUsageLimitContinueQuotesEarlierProgress(t *testing.T) {
 }
 
 func TestUsageLimitContinueBoundsAndDeduplicatesEvents(t *testing.T) {
-	h := newHarness(t)
+	h := newHarnessForHarness(t, domain.HarnessClaudeCode)
 	failUsageLimitedEvent(t, h, "OLDEST", timedUsageLimit)
 	failUsageLimitedEvent(t, h, strings.Repeat("a", 30*1024), timedUsageLimit)
 	failUsageLimitedEvent(t, h, "OLDER", timedUsageLimit)
@@ -1145,7 +1147,7 @@ func TestUsageLimitContinueBoundsAndDeduplicatesEvents(t *testing.T) {
 }
 
 func TestUsageLimitContinueQuotesALongEventInFull(t *testing.T) {
-	h := newHarness(t)
+	h := newHarnessForHarness(t, domain.HarnessClaudeCode)
 	event := strings.Repeat("a", 20*1024) + "MIDDLE" + strings.Repeat("b", 20*1024)
 	source := failUsageLimitedEvent(t, h, event, timedUsageLimit)
 	if _, err := h.svc.RetryTurn(context.Background(), testSession, source.ID); err != nil {
@@ -1241,5 +1243,22 @@ func TestUsageLimitAutoResumeDoesNotMoveToAHumanMessage(t *testing.T) {
 		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
 	if failed, _ := turnByID(failedTurnSnapshot(t, h, relayed.ID), relayed.ID); failed.UsageLimit.AutoResume {
 		t.Fatal("a message the user relayed was armed without consent")
+	}
+}
+
+func TestUsageLimitContinueRestoresTheOverflowFileItQuotes(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
+	event := longText("CI is failing on PR 12")
+	source := failUsageLimitedEvent(t, h, event, timedUsageLimit)
+	if err := os.RemoveAll(filepath.Join(workspace, ".ao")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RetryTurn(context.Background(), testSession, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.conv.sentMessages()[1].Text
+	if !strings.HasPrefix(sent, "Continue from where you stopped.") || overflowFile(t, workspace, sent) != event {
+		t.Fatalf("continue = %q, want it to quote a pointer whose file holds the event", sent)
 	}
 }
