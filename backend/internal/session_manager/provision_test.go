@@ -600,6 +600,52 @@ func TestResolveChatAgentConfigValidatesClaudeEffort(t *testing.T) {
 	}
 }
 
+// TestResolveAgentConfigUnattendedEffortFallsBack covers a start no person is
+// waiting on (an agent's spawn or a schedule): an effort the harness or model
+// does not offer starts on the default level instead of failing every retry,
+// while the same request from a person is still refused.
+func TestResolveAgentConfigUnattendedEffortFallsBack(t *testing.T) {
+	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "openai/gpt-6.1-sol", IsDefault: true, Efforts: []string{"low", "medium", "high"}},
+	}}}}
+	runID := domain.AutomationRunID("run-1")
+	unattended := []ports.SpawnConfig{
+		{ParentSessionID: "orch-1"},
+		{AutomationRunID: &runID},
+		{CreatedBy: domain.SessionCreatedByAutomation},
+	}
+	for _, base := range unattended {
+		// The model does not advertise the level.
+		cfg := base
+		cfg.ProjectID, cfg.Kind, cfg.Harness = "p", domain.KindWorker, domain.HarnessPi
+		cfg.AgentConfig = ports.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: "max"}
+		cfg.EffortOverride = true
+		resolved, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
+		if err != nil || resolved.Effort != "" || resolved.Model != "openai/gpt-6.1-sol" {
+			t.Fatalf("%+v: unsupported model level = %#v, %v; want the model with its default level", base, resolved, err)
+		}
+
+		// The harness takes no effort at all.
+		cfg.Harness = domain.HarnessAgy
+		cfg.AgentConfig = ports.AgentConfig{Effort: "high"}
+		resolved, err = m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
+		if err != nil || resolved.Effort != "" {
+			t.Fatalf("%+v: effort for a harness without levels = %#v, %v; want a start without effort", base, resolved, err)
+		}
+	}
+
+	// A person (and an automation's Run now) still gets the refusal.
+	runNow := ports.SpawnConfig{AutomationRunID: &runID, ManualStart: true}
+	for _, cfg := range []ports.SpawnConfig{{}, runNow} {
+		cfg.ProjectID, cfg.Kind, cfg.Harness = "p", domain.KindWorker, domain.HarnessPi
+		cfg.AgentConfig = ports.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: "max"}
+		cfg.EffortOverride = true
+		if _, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{}); !errors.Is(err, ports.ErrUnsupportedEffort) {
+			t.Fatalf("%+v: error = %v, want ErrUnsupportedEffort", cfg, err)
+		}
+	}
+}
+
 // TestResolveAgentConfigValidatesPiEffort covers effort resolution for the Pi,
 // Prime Agent, and OMP harnesses: a level the model advertises starts, no effort
 // needs no catalog, an explicitly requested unsupported level is rejected, and an

@@ -2185,7 +2185,33 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 		cfg.AgentConfig.Model = ""
 		return m.resolveAgentConfigOnce(ctx, cfg, project)
 	}
+	if err != nil && unattendedSpawn(cfg) && strings.TrimSpace(cfg.AgentConfig.Effort) != "" && errors.Is(err, ports.ErrUnsupportedEffort) {
+		// An agent or a schedule asked for a level this harness or model does
+		// not offer. Nobody is there to pick another one, and every retry fails
+		// the same way, so start on the model's default level instead. A person
+		// still gets the error: the picker only offers supported levels.
+		if m.logger != nil {
+			m.logger.Warn("spawn: requested effort is not supported; using the model's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
+		}
+		cfg.AgentConfig.Effort = ""
+		cfg.EffortOverride = false
+		return m.resolveAgentConfigOnce(ctx, cfg, project)
+	}
 	return resolved, err
+}
+
+// unattendedSpawn reports a start no person is waiting on: one an agent asked
+// for (a parent session), a schedule occurrence, or tracker intake. An
+// automation's Run now is a person's request and is not unattended.
+func unattendedSpawn(cfg ports.SpawnConfig) bool {
+	if cfg.ManualStart {
+		return false
+	}
+	return cfg.ParentSessionID != "" || cfg.AutomationRunID != nil ||
+		cfg.CreatedBy == domain.SessionCreatedByAutomation ||
+		cfg.CreatedBy == domain.SessionCreatedByScheduled ||
+		cfg.CreatedBy == domain.SessionCreatedByOrchestrator
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
