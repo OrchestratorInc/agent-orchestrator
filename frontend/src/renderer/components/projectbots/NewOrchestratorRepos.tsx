@@ -152,7 +152,7 @@ function ReposPreview({ name, look, picked }: { name: string; look: string; pick
 	return (
 		<>
 			<PreviewMascot look={look} />
-			<h3 className="mt-5 mb-3.5 text-heading-sm font-semibold text-foreground">{name.trim() || "…"}</h3>
+			<h3 className="mt-5 mb-3.5 w-full truncate px-2 py-1 text-subtitle font-semibold text-foreground">{name.trim() || "…"}</h3>
 			<div className="flex flex-wrap justify-center gap-1.5">
 				{picked.slice(0, SHOWN_CHIPS).map((repo) => <span key={repo} className="rounded-sm bg-interactive-hover px-2 py-0.5 font-mono text-xs text-foreground">{repo}</span>)}
 				{picked.length > SHOWN_CHIPS ? <span className="px-2 py-0.5 text-xs text-muted-foreground">{t("projectBots.create.moreRepos", { n: picked.length - SHOWN_CHIPS })}</span> : null}

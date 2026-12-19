@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, createContext, type ReactNode, type RefObject, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { botColorVar } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
@@ -9,10 +9,35 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from "../ui/dialog";
 
 export type OnboardingStep = "objective" | "character" | "repos";
 
+/** Where the preview's content last sat, kept across steps so a move between them can glide instead of jump. */
+export const OnboardingPreviewMotion = createContext<RefObject<number | undefined> | null>(null);
+
+/** Slides the preview's content from where it last sat to where it sits now, whenever that moves. */
+function usePreviewGlide() {
+	const last = useContext(OnboardingPreviewMotion);
+	const node = useRef<HTMLDivElement | null>(null);
+	const glide = useCallback((el: HTMLDivElement | null) => {
+		if (!el || !last) return;
+		// offsetTop is the laid-out place, so a glide in flight does not skew the next one.
+		const top = el.offsetTop;
+		const from = last.current;
+		last.current = top;
+		if (from === undefined || from === top || typeof el.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+		el.animate([{ transform: `translateY(${from - top}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+	}, [last]);
+	// A step that opens a new pop-up attaches its preview after the first render, so attaching measures too.
+	const ref = useCallback((el: HTMLDivElement | null) => {
+		node.current = el;
+		glide(el);
+	}, [glide]);
+	useLayoutEffect(() => glide(node.current));
+	return ref;
+}
+
 /**
  * The New orchestrator pop-up: the step's preview on the left, and on the right
- * ✕, the step's question as its heading, the step and its footer. A click
- * outside does not close it, so a half-made one is not lost to a stray click.
+ * ✕, the step's question as its heading, the step and its footer. It keeps one
+ * size on every step, and its preview glides when a step moves it.
  */
 export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, children }: {
 	step: OnboardingStep;
@@ -26,6 +51,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
+	const glide = usePreviewGlide();
 	return (
 		<Dialog open onOpenChange={(open) => !open && !closeDisabled && onClose()}>
 			<DialogContent
@@ -39,7 +65,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 				<DialogTitle className="sr-only">{t("projectBots.create.title")}</DialogTitle>
 				<div className="-m-2 flex h-125">
 					<div className="flex w-70 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-6 py-6 text-center" data-onboarding-preview="">
-						{preview}
+						<div ref={glide} className="flex w-full flex-col items-center">{preview}</div>
 					</div>
 					<div className="flex min-h-0 min-w-0 flex-1 flex-col pt-1 pl-5">
 						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}

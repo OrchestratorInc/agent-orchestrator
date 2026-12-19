@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
-import { OnboardingBack, OnboardingDialog, type OnboardingStep, PreviewMascot } from "./OnboardingDialog";
+import { OnboardingBack, OnboardingDialog, OnboardingPreviewMotion, type OnboardingStep, PreviewMascot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
 
 /** The order the daemon hands default colours out in (domain.ProjectBotDefaultColors), so new orchestrators continue it. */
@@ -49,12 +49,11 @@ export function uniqueOrchestratorName(base: string, taken: readonly string[]): 
 }
 
 /** The template step's preview: the orchestrator, the picked template's name and what it does. */
-function ObjectivePreview({ title, description, look }: { title: string; description: string; look: string }) {
+function ObjectivePreview({ title, look }: { title: string; look: string }) {
 	return (
 		<>
 			<PreviewMascot look={look} />
-			<h3 className="mt-6 line-clamp-2 text-subtitle font-semibold text-foreground">{title}</h3>
-			<p className="mt-1.5 text-control text-muted-foreground">{description}</p>
+			<h3 className="mt-5 w-full truncate px-2 py-1 text-subtitle font-semibold text-foreground">{title}</h3>
 		</>
 	);
 }
@@ -276,11 +275,7 @@ export function NewOrchestratorOnboarding() {
 		<OnboardingDialog
 			step="objective"
 			preview={
-				<ObjectivePreview
-					title={t(objective ? objective.title : "projectBots.objectives.scratch")}
-					description={t(objective ? objective.subtitle : "projectBots.objectives.writeOwn")}
-					look={look}
-				/>
+				<ObjectivePreview title={t(objective ? objective.title : "projectBots.objectives.scratch")} look={look} />
 			}
 			heading={t("projectBots.objective.placeholder")}
 			onClose={close}
@@ -306,7 +301,16 @@ export function NewOrchestratorOnboarding() {
 /** The New orchestrator pop-up, over whatever page is open, while the store asks for it. */
 export function NewOrchestratorDialog() {
 	const open = useUiStore((state) => state.newOrchestratorOpen);
-	return open ? <NewOrchestratorOnboarding /> : null;
+	// One per opening, so the preview glides between steps but never from a previous opening.
+	const previewTop = useRef<number | undefined>(undefined);
+	useEffect(() => {
+		if (!open) previewTop.current = undefined;
+	}, [open]);
+	return open ? (
+		<OnboardingPreviewMotion.Provider value={previewTop}>
+			<NewOrchestratorOnboarding />
+		</OnboardingPreviewMotion.Provider>
+	) : null;
 }
 
 /**
