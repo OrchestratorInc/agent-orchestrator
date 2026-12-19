@@ -1,7 +1,7 @@
 import { useEvent } from "expo";
 import { useVideoPlayer, VideoView, type VideoPlayer } from "expo-video";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { haptics } from "./haptics";
 import { formatMediaTime } from "./mediaTime";
@@ -11,6 +11,7 @@ import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, type } from "./tokens";
 import { Button, EmptyState } from "./ui";
 import { useGlassBarInset } from "./useHeaderOverlap";
+import { useScreenReaderEnabled } from "./useScreenReaderEnabled";
 
 // How long a failed Cloud source waits for its renewed address before saying it can't play.
 const RENEW_WAIT_MS = 10_000;
@@ -111,17 +112,6 @@ function useTransport(player: VideoPlayer) {
 		}
 	};
 	return { isPlaying, currentTime, length, toggle };
-}
-
-function useScreenReaderEnabled(): boolean {
-	const [enabled, setEnabled] = useState(false);
-	useEffect(() => {
-		let live = true;
-		void AccessibilityInfo.isScreenReaderEnabled().then((value) => { if (live) setEnabled(value); }, () => {});
-		const subscription = AccessibilityInfo.addEventListener("screenReaderChanged", setEnabled);
-		return () => { live = false; subscription.remove(); };
-	}, []);
-	return enabled;
 }
 
 /**
