@@ -6,7 +6,7 @@ import type { WorkspaceSummary } from "../../types/workspace";
 
 type Reply = { error?: unknown };
 const { api, cloud } = vi.hoisted(() => ({
-	cloud: { listProjectRoutines: vi.fn(), pauseProjectRoutine: vi.fn(async () => ({ routines: [] })) },
+	cloud: { userId: "me", listProjectRoutines: vi.fn(), pauseProjectRoutine: vi.fn(async () => ({ routines: [] })) },
 	api: {
 		routines: [] as { id: string; paused: boolean }[],
 		reads: 0,
@@ -29,15 +29,16 @@ vi.mock("../../hooks/useProjectBot", () => ({
 	useProjectRepos: () => ({ data: [] }),
 	useSetOrchestratorIdentity: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
-vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud }) }));
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, userId: cloud.userId }) }));
 vi.mock("../../hooks/useCloudGitHubAppRepositories", () => ({ useCloudGitHubAppRepositories: () => ({ data: [] }) }));
 
 import { useProjectBotOps } from "./bot-ops";
 
 const workspace = { id: "proj", name: "Project", sessions: [] } as unknown as WorkspaceSummary;
 
-function show(project = workspace, target = {}) {
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function show(project = workspace, target = {}, queryClient = newClient()) {
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 	return renderHook(() => useProjectBotOps(project, target).routines!, { wrapper });
 }
@@ -98,6 +99,18 @@ describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
 		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", `Every day at 9:00 am (${away})`]));
 		act(() => result.current.setPaused!("a", true));
 		await waitFor(() => expect(cloud.pauseProjectRoutine).toHaveBeenCalledWith("org-1", "proj", "a", true));
+	});
+
+	it("shows a guest who signs in next neither the last person's routines nor a pause switch", async () => {
+		const queryClient = newClient();
+		cloud.userId = "owner";
+		const owner = show(inCloud, target, queryClient);
+		await waitFor(() => expect(owner.result.current.data).toHaveLength(2));
+		owner.unmount();
+		cloud.userId = "guest";
+		const guest = show({ ...inCloud, shared: { wholeProject: {} } } as unknown as WorkspaceSummary, target, queryClient);
+		expect(guest.result.current.data).toBeUndefined();
+		expect(guest.result.current.setPaused).toBeUndefined();
 	});
 
 	it("asks nothing for a guest or a V1 project", async () => {

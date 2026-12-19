@@ -190,9 +190,11 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 	// The control plane answers a guest's reads of these with a refusal.
 	const readOnly = Boolean(workspace.shared);
 	const repos = useProjectRepos(projectId, target, !readOnly);
-	const { client: cloudClient } = useCloudCp(Boolean(cloudOrgId));
+	const { client: cloudClient, userId } = useCloudCp(Boolean(cloudOrgId));
 	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId) && !readOnly);
-	const routinesKey = ["project-routines", cloudOrgId ? `cloud:${cloudOrgId}` : (hostId ?? "local"), projectId];
+	// Kept per account: the next person to sign in here may not be allowed to read them.
+	const routinesScope = cloudOrgId ? `cloud:${cloudOrgId}:${userId}` : (hostId ?? "local");
+	const routinesKey = ["project-routines", routinesScope, projectId];
 	const routines = useQuery({
 		queryKey: routinesKey,
 		queryFn: async (): Promise<ProjectRoutine[]> => {
@@ -213,7 +215,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 	});
 	// Every routine with a pause still saving: the mutation itself only names the latest.
 	const [pausing, setPausing] = useState<readonly string[]>([]);
-	const pauseKey = ["project-routine-pause", cloudOrgId ? `cloud:${cloudOrgId}` : (hostId ?? "local"), projectId];
+	const pauseKey = ["project-routine-pause", routinesScope, projectId];
 	const pauseRoutine = useMutation({
 		mutationKey: pauseKey,
 		mutationFn: async ({ routineId, paused }: { routineId: string; paused: boolean }) => {
@@ -325,7 +327,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			routines: {
 				data: routines.data,
 				failed: routines.isError,
-				setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }),
+				...(readOnly ? {} : { setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }) }),
 				pausing,
 			},
 		};
