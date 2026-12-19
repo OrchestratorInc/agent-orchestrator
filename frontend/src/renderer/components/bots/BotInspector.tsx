@@ -110,6 +110,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
+	const [quickDetailsCardVisible, setQuickDetailsCardVisible] = useState(false);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(enabled ? home : undefined, hostId);
 	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiKey, sideChatsAvailable);
@@ -146,13 +147,14 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
 		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
-		chat: { connectorsContainer: quickDetailsShown ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
+		chat: { connectorsContainer: quickDetailsShown || quickDetailsCardVisible ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
 				inspectorOpen={panelOpen}
 				isOpen={quickDetailsShown}
 				onDismiss={closeQuickDetails}
+				onVisibleChange={setQuickDetailsCardVisible}
 				reserveSpace={canDock}
 				sessionKey={uiKey}
 				// Under the top bar, whose band the rail shares, as on a session's page.

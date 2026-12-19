@@ -503,7 +503,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
 			    a bot's card holds none, so its name sits right above its rows. */}
-			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} /> : null}
+			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
 
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
@@ -1299,6 +1299,7 @@ export function SessionQuickDetailsFloatingPanel({
 	topOffset = QUICK_DETAILS_INSET_PX,
 	maxHeight = `calc(100% - ${QUICK_DETAILS_INSET_PX * 2}px)`,
 	onDismiss,
+	onVisibleChange,
 	children,
 }: {
 	sessionKey: string;
@@ -1311,6 +1312,7 @@ export function SessionQuickDetailsFloatingPanel({
 	topOffset?: string | number;
 	maxHeight?: string;
 	onDismiss?: () => void;
+	onVisibleChange?: (visible: boolean) => void;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -1361,7 +1363,7 @@ export function SessionQuickDetailsFloatingPanel({
 			return;
 		}
 		const card = cardRef.current;
-		const expectedProp = embedded || transition === "handover" ? "opacity" : "transform";
+		const expectedProp = transition === "handover" ? "opacity" : "transform";
 		const onTransitionEnd = (event: TransitionEvent) => {
 			if (event.target === card && event.propertyName === expectedProp) setSettledClosed(true);
 		};
@@ -1371,9 +1373,15 @@ export function SessionQuickDetailsFloatingPanel({
 			card?.removeEventListener("transitionend", onTransitionEnd);
 			window.clearTimeout(fallbackTimer);
 		};
-	}, [animate, embedded, isOpen, settledClosed, transition]);
+	}, [animate, isOpen, settledClosed, transition]);
 
 	const hidden = !isOpen && settledClosed;
+	useLayoutEffect(() => {
+		onVisibleChange?.(!hidden);
+	}, [hidden, onVisibleChange]);
+	useLayoutEffect(() => () => {
+		onVisibleChange?.(false);
+	}, [onVisibleChange]);
 	const quickDetailsSliding = motionMode === "animated" && transition === "slide";
 	useAncestorFlag(cardRef, ".session-split", "data-quick-details-sliding", quickDetailsSliding);
 
