@@ -2990,6 +2990,21 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 			sig.RunningSubagentIDs = &running
 		}
 	}
+	if sig.RunningSubagentIDs != nil && in.RunningBackgroundTaskIDs != nil {
+		if len(*in.RunningBackgroundTaskIDs) > 128 {
+			sig.RunningSubagentIDs = nil
+		} else {
+			running := make([]string, 0, len(*in.RunningBackgroundTaskIDs))
+			for _, id := range *in.RunningBackgroundTaskIDs {
+				clean := capActivityMeta(domain.SanitizeControlChars(strings.TrimSpace(id)))
+				if clean == "" {
+					continue
+				}
+				running = append(running, clean)
+			}
+			sig.RunningBackgroundTaskIDs = &running
+		}
+	}
 	if sig.Event == "stop" && sig.SubagentID == "" && sig.FinalAssistantMessage == "" {
 		sig.FinalAssistantMessage = c.terminalTurnReply(r.Context(), sessionID(r), sig.ExpectedHarness, sig.AgentSessionID)
 	}

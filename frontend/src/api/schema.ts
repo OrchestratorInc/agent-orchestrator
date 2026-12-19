@@ -13708,6 +13708,8 @@ export interface components {
             processId?: number;
             /** @description Native main-turn identity reported by the hook, when supported. */
             providerTurnId?: string;
+            /** @description Running Claude background task ids other than subagents (for example shell jobs) from the same Stop hook snapshot as runningSubagentIds, which must also be present; empty means none. */
+            runningBackgroundTaskIds?: null | string[];
             /** @description Running Claude subagent ids observed in a parent Stop hook; empty means none, absent means no snapshot. */
             runningSubagentIds?: null | string[];
             /**

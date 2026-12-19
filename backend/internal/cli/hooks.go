@@ -68,6 +68,7 @@ type setActivityAPIRequest struct {
 	ToolUseID                    string                              `json:"toolUseId,omitempty"`
 	SubagentID                   string                              `json:"subagentId,omitempty"`
 	RunningSubagentIDs           *[]string                           `json:"runningSubagentIds,omitempty"`
+	RunningBackgroundTaskIDs     *[]string                           `json:"runningBackgroundTaskIds,omitempty"`
 	AgentSessionID               string                              `json:"agentSessionId,omitempty"`
 	LatestUserPrompt             string                              `json:"latestUserPrompt,omitempty"`
 	LatestAssistantUpdate        string                              `json:"latestAssistantUpdate,omitempty"`
@@ -255,40 +256,48 @@ func kimiApprovalID(payload []byte) string {
 	return fmt.Sprintf("kimi-approval:%x", sha256.Sum256([]byte(key)))
 }
 
-// claudeSubagentFacts keeps native child identity separate from the resumable
-// main session id. A non-nil empty slice proves no children remain; nil means
-// Claude could not supply a task-registry snapshot and must not clear children.
-func claudeSubagentFacts(event string, payload []byte) (string, *[]string) {
+// claudeSubagentFacts distinguishes missing task snapshots from authoritative empty snapshots.
+func claudeSubagentFacts(event string, payload []byte) (string, *[]string, *[]string) {
 	var p struct {
 		AgentID         string          `json:"agent_id"`
 		BackgroundTasks json.RawMessage `json:"background_tasks"`
 	}
 	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	id := validSubagentID(p.AgentID)
 	if (event != "stop" && event != "subagent-stop") || len(p.BackgroundTasks) == 0 || p.BackgroundTasks[0] != '[' {
-		return id, nil
+		return id, nil, nil
 	}
 	var tasks []struct {
-		ID   string `json:"id"`
-		Type string `json:"type"`
+		ID     string `json:"id"`
+		Type   string `json:"type"`
+		Status string `json:"status"`
 	}
 	if json.Unmarshal(p.BackgroundTasks, &tasks) != nil || len(tasks) > 128 {
-		return id, nil
+		return id, nil, nil
 	}
-	running := make([]string, 0, len(tasks))
+	runningSubagents := make([]string, 0, len(tasks))
+	runningBackgroundTasks := make([]string, 0, len(tasks))
 	for _, task := range tasks {
-		if task.Type != "subagent" {
+		if task.Type == "subagent" {
+			childID := validSubagentID(task.ID)
+			if childID == "" {
+				return id, nil, nil
+			}
+			runningSubagents = append(runningSubagents, childID)
 			continue
 		}
-		childID := validSubagentID(task.ID)
-		if childID == "" {
-			return id, nil
+		if task.Status != "" && task.Status != "running" {
+			continue
 		}
-		running = append(running, childID)
+		taskID := validSubagentID(task.ID)
+		if taskID == "" {
+			continue
+		}
+		runningBackgroundTasks = append(runningBackgroundTasks, taskID)
 	}
-	return id, &running
+	return id, &runningSubagents, &runningBackgroundTasks
 }
 
 func validSubagentID(id string) string {
@@ -1053,8 +1062,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	usage := hookUsageMetadata(agent, payload)
 	var subagentID string
 	var runningSubagentIDs *[]string
+	var runningBackgroundTaskIDs *[]string
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode {
-		subagentID, runningSubagentIDs = claudeSubagentFacts(event, payload)
+		subagentID, runningSubagentIDs, runningBackgroundTaskIDs = claudeSubagentFacts(event, payload)
 	} else if domain.AgentHarness(agent) == domain.HarnessCodex {
 		subagentID = codexSubagentID(event, payload)
 		if event == "post-tool-use" {
@@ -1127,6 +1137,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		ToolUseID:                    toolUseID,
 		SubagentID:                   subagentID,
 		RunningSubagentIDs:           runningSubagentIDs,
+		RunningBackgroundTaskIDs:     runningBackgroundTaskIDs,
 		AgentSessionID:               agentSessionID,
 		LatestUserPrompt:             conversation.LatestUserPrompt,
 		LatestAssistantUpdate:        conversation.LatestAssistantUpdate,
