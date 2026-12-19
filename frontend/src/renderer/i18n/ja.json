@@ -256,6 +256,7 @@
 	"settings.harness.updateNoticeTitle": "エージェントの更新があります",
 	"settings.harness.updateNoticeHelp": "新しいバージョンには不具合の修正、新しいモデル、新機能が含まれます。",
 	"settings.harness.autoUpdate": "エージェントを自動で更新",
+	"settings.harness.autoUpdateShort": "自動更新",
 	"settings.harness.autoUpdateHelp": "このコンピューターに新しいバージョンが出たらすぐにインストールします。先に開いているセッションを終了する必要があるエージェントは引き続き確認します。進行状況はサイドバーに表示されます。",
 	"settings.harness.updateCardTitle": "{{agent}} のアップデートがあります",
 	"settings.harness.updatedCardTitle": "{{agent}} を更新しました",

@@ -256,6 +256,7 @@
 	"settings.harness.updateNoticeTitle": "Agent updates available",
 	"settings.harness.updateNoticeHelp": "Newer versions bring bug fixes, new models and features.",
 	"settings.harness.autoUpdate": "Update agents automatically",
+	"settings.harness.autoUpdateShort": "Auto-update",
 	"settings.harness.autoUpdateHelp": "Install new versions on this computer as they come out. Agents whose open sessions must end first still ask. Progress shows in the sidebar.",
 	"settings.harness.updateCardTitle": "{{agent}} update available",
 	"settings.harness.updatedCardTitle": "{{agent}} updated",

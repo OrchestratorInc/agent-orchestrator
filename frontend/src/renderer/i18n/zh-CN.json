@@ -256,6 +256,7 @@
 	"settings.harness.updateNoticeTitle": "有可用的智能体更新",
 	"settings.harness.updateNoticeHelp": "新版本带来错误修复、新模型和新功能。",
 	"settings.harness.autoUpdate": "自动更新智能体",
+	"settings.harness.autoUpdateShort": "自动更新",
 	"settings.harness.autoUpdateHelp": "新版本发布后即在这台电脑上安装。需要先结束已打开会话的智能体仍会询问。进度显示在侧边栏中。",
 	"settings.harness.updateCardTitle": "{{agent}} 有可用更新",
 	"settings.harness.updatedCardTitle": "{{agent}} 已更新",

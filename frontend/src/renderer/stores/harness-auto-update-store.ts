@@ -17,9 +17,9 @@ function storage() {
 
 function initialEnabled(): boolean {
 	try {
-		return storage()?.getItem(harnessAutoUpdateStorageKey) === "true";
+		return storage()?.getItem(harnessAutoUpdateStorageKey) !== "false";
 	} catch {
-		return false;
+		return true;
 	}
 }
 

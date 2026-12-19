@@ -258,6 +258,7 @@
 	"settings.harness.updateNoticeTitle": "Доступны обновления агентов",
 	"settings.harness.updateNoticeHelp": "Новые версии содержат исправления ошибок, новые модели и функции.",
 	"settings.harness.autoUpdate": "Обновлять агентов автоматически",
+	"settings.harness.autoUpdateShort": "Автообновление",
 	"settings.harness.autoUpdateHelp": "Устанавливает новые версии на этот компьютер, как только они выходят. Агенты, чьи открытые сеансы сначала нужно завершить, по-прежнему спрашивают. Ход обновления виден на боковой панели.",
 	"settings.harness.updateCardTitle": "Доступно обновление {{agent}}",
 	"settings.harness.updatedCardTitle": "{{agent}} обновлён",

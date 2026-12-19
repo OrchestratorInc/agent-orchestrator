@@ -256,6 +256,7 @@
 	"settings.harness.updateNoticeTitle": "에이전트 업데이트 사용 가능",
 	"settings.harness.updateNoticeHelp": "새 버전에는 버그 수정, 새 모델과 기능이 포함됩니다.",
 	"settings.harness.autoUpdate": "에이전트 자동 업데이트",
+	"settings.harness.autoUpdateShort": "자동 업데이트",
 	"settings.harness.autoUpdateHelp": "새 버전이 나오는 대로 이 컴퓨터에 설치합니다. 열린 세션을 먼저 종료해야 하는 에이전트는 계속 확인을 요청합니다. 진행 상황은 사이드바에 표시됩니다.",
 	"settings.harness.updateCardTitle": "{{agent}} 업데이트 사용 가능",
 	"settings.harness.updatedCardTitle": "{{agent}} 업데이트됨",
