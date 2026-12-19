@@ -799,6 +799,31 @@ describe("Sessions view menu (group by, density)", () => {
 		}
 	});
 
+	it("lists self-hosted machines' orchestrators beside this computer's in Orchestrator V2, even with the same id", async () => {
+		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({
+				workspaces: [{ ...workspace, identity }, adhoc],
+				remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
+				remoteWorkspaces: [{ ...workspace, name: "Aardvark", hostId: "box-b", sessions: [], identity: { ...identity, name: "Release" } }],
+			});
+			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+			expect(section.querySelectorAll('[data-orchestrator-row="proj-1"]')).toHaveLength(2);
+			const release = within(section).getByRole("button", { name: /Release · Box B$/ });
+			// Its hover card names the machine it runs on.
+			await userEvent.hover(release);
+			await waitFor(() => expect(document.querySelector('[data-orchestrator-preview-where="host"]')).toHaveTextContent("Box B"));
+			// By name, rows go by the orchestrator's name they show, not the project's.
+			act(() => useSidebarViewStore.setState({ orchestratorSort: "name" }));
+			const names = () => Array.from(section.querySelectorAll("[data-orchestrator-open]"), (row) => row.textContent);
+			expect(names()[0]).toContain("Nova");
+			expect(names()[1]).toContain("Release");
+		} finally {
+			settingsState.orchestratorMode = "v1";
+		}
+	});
+
 	it("switches the orchestrator rows' density and order from the Orchestrators ⋯ menu, and saves them", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };

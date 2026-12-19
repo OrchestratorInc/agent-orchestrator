@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
-import { apiClient } from "../lib/api-client";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -163,19 +162,19 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 /**
  * Creates a project for a new orchestrator: an Orchestrator-owned root with no
  * repos yet, and its identity already set up in the chosen look. Resolves to the
- * project's id.
+ * project's id. hostId makes it on that self-hosted machine.
  */
-export function useCreateOrchestratorProject() {
+export function useCreateOrchestratorProject(hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ name, color }: { name: string; color: string }) => {
-			const { data, error } = await apiClient.POST("/api/v1/projects", {
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
 				body: { path: "", name, repos: [], config: { identity: { color, setUp: true } } },
 			});
 			if (error) throw error;
 			return data.project.id;
 		},
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 	});
 }
 

@@ -1,21 +1,25 @@
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Cloud, Laptop } from "@/components/app-icons";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { ORCHESTRATORS_FEATURE } from "../../lib/cloud-offering";
+import { LOCAL_HOST } from "../../lib/hosts";
+import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { onboardingPanelDescriptionClass, onboardingPanelTitleClass } from "../../lib/onboarding-ui";
 import { useUiStore } from "../../stores/ui-store";
 import { BotIdentityContent } from "../bots/BotIdentityContent";
 import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
+import { Label } from "../ui/label";
 import { Pressable } from "../ui/pressable";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 
 type Step = "placement" | "identity";
 
@@ -57,7 +61,8 @@ function Tile({ icon, label, hint, onClick }: { icon: ReactNode; label: string; 
 /**
  * Orchestrator V2's "+": where the new orchestrator's agents work. On this
  * computer gives it a look and a name and makes its project with an
- * Orchestrator-owned root. Cloud does the same in Orchestrator Cloud, where
+ * Orchestrator-owned root; with self-hosted machines saved, the same step picks
+ * which machine it runs on. Cloud does the same in Orchestrator Cloud, where
  * the control plane offers orchestrators: a private orchestrator with no repo
  * yet, opened on the same setup question; elsewhere it continues into Add
  * Project's cloud step, as in V1. Without Cloud, it opens on the look and name.
@@ -75,12 +80,17 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 	const navigate = useNavigate();
 	const { cloudEnabled, loading: cloudLoading } = useCloudGate();
 	const requestCreateCloudProject = useUiStore((state) => state.requestCreateCloudProject);
-	const projects = useWorkspaceQuery().data ?? [];
+	const localProjects = useWorkspaceQuery().data ?? [];
+	const remoteProjects = useRemoteWorkspaces().data ?? [];
+	const projects = [...localProjects, ...remoteProjects];
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const [hostId, setHostId] = useState<string>();
+	const hostReady = !hostId || hosts.some((host) => host.hostId === hostId && host.status === "connected");
 	const offering = useCloudOffering();
 	const cloudOrgId = offering.org?.id;
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
 	const [placement, setPlacement] = useState<"local" | "cloud">("local");
-	const createLocal = useCreateOrchestratorProject();
+	const createLocal = useCreateOrchestratorProject(hostId);
 	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
 	const create = placement === "cloud" ? createCloud : createLocal;
 	const [step, setStep] = useState<Step | undefined>(undefined);
@@ -98,11 +108,11 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 
 	const submit = async () => {
 		const value = shownName.trim();
-		if (!value || create.isPending) return;
+		if (!value || create.isPending || (placement === "local" && !hostReady)) return;
 		try {
 			const projectId = await create.mutateAsync({ name: value, color: look });
 			onClose();
-			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
+			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId }, search: placement === "local" && hostId ? { host: hostId } : {} });
 		} catch {
 			// Shown under the name field.
 		}
@@ -118,8 +128,8 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 				<div className="grid grid-cols-2 gap-3 px-4 pb-4">
 					<Tile
 						icon={<Laptop className="size-icon-display" aria-hidden="true" />}
-						label={t("createProject.placementLocal")}
-						hint={t("createProject.placementLocalDesc")}
+						label={hosts.length > 0 ? t("createProject.placementMachines") : t("createProject.placementLocal")}
+						hint={hosts.length > 0 ? t("createProject.placementMachinesDesc") : t("createProject.placementLocalDesc")}
 						onClick={() => {
 							setPlacement("local");
 							setStep("identity");
@@ -153,6 +163,7 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 			character={character}
 			onCharacterChange={setCharacter}
 			submitLabel={t("projectBots.create.submit")}
+			submitDisabled={placement === "local" && !hostReady}
 			busy={create.isPending}
 			error={create.error ? apiErrorMessage(create.error, t("projectBots.create.failed")) : undefined}
 			onSubmit={() => void submit()}
@@ -162,6 +173,17 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 					<CloudMark />
 					{t("projectBots.create.cloudPlacement", { org: offering.org?.displayName ?? "" })}
 				</p>
+			) : hosts.length > 0 || hostId ? (
+				<div className="flex items-center justify-between gap-3">
+					<Label htmlFor="new-orchestrator-machine">{t("createProject.machine")}</Label>
+					<Select value={hostId ?? LOCAL_HOST} disabled={create.isPending} onValueChange={(value) => setHostId(value === LOCAL_HOST ? undefined : value)}>
+						<SelectTrigger id="new-orchestrator-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
+						<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
+							<SelectItem value={LOCAL_HOST}>{t("settings.harness.thisComputer")}</SelectItem>
+							{hosts.map((host) => <SelectItem key={host.hostId} value={host.hostId} disabled={host.status !== "connected"}>{host.label}</SelectItem>)}
+						</SelectContent>
+					</Select>
+				</div>
 			) : null}
 			leading={cloudEnabled ? (
 				<Button type="button" variant="ghost" size="icon" className="absolute left-2.5 top-2.5" aria-label={t("createProject.backToPlacement")} onClick={() => setStep("placement")}>

@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useUiStore } from "../../stores/ui-store";
 
 const { state, navigate, create, createCloud } = vi.hoisted(() => ({
@@ -13,10 +14,11 @@ const { state, navigate, create, createCloud } = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: state.cloud, loading: false }) }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useRemoteWorkspaces: () => ({ data: [] }),
 	useWorkspaceQuery: () => ({ data: [{ id: "web", name: "web-app", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] }),
 }));
 vi.mock("../../hooks/useProjectBot", () => ({
-	useCreateOrchestratorProject: () => ({ mutateAsync: create, isPending: false, error: null }),
+	useCreateOrchestratorProject: (hostId?: string) => ({ mutateAsync: (input: object) => create(input, hostId), isPending: false, error: null }),
 	useCreateCloudOrchestrator: () => ({ mutateAsync: createCloud, isPending: false, error: null }),
 }));
 vi.mock("../../hooks/useCloudOffering", () => ({
@@ -32,6 +34,7 @@ describe("NewOrchestratorDialog", () => {
 		vi.clearAllMocks();
 		state.cloud = true;
 		state.features = [];
+		publishSavedRemoteHosts([]);
 	});
 
 	it("asks where agents work, then makes a local orchestrator in the next free colour and opens it", async () => {
@@ -43,9 +46,25 @@ describe("NewOrchestratorDialog", () => {
 		const name = screen.getByRole("textbox", { name: "Name" });
 		expect(name).toHaveValue("Orchestrator 3");
 		await userEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
-		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
+		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" }, undefined);
 		expect(onOpenChange).toHaveBeenCalledWith(false);
-		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" }, search: {} });
+	});
+
+	it("makes it on the self-hosted machine picked, and opens it there", async () => {
+		publishSavedRemoteHosts([
+			{ hostId: "box-b", label: "Box B", status: "connected" },
+			{ hostId: "box-c", label: "Box C", status: "offline" },
+		]);
+		create.mockResolvedValue("orchestrator-3");
+		render(<NewOrchestratorDialog open onOpenChange={() => undefined} />);
+		await userEvent.click(screen.getByRole("button", { name: "On your machines" }));
+		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
+		expect(screen.getByRole("option", { name: "Box C" })).toHaveAttribute("aria-disabled", "true");
+		await userEvent.click(screen.getByRole("option", { name: "Box B" }));
+		await userEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
+		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" }, "box-b");
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" }, search: { host: "box-b" } });
 	});
 
 	it("makes a cloud orchestrator in the same look-and-name step where the control plane offers orchestrators", async () => {
@@ -62,7 +81,7 @@ describe("NewOrchestratorDialog", () => {
 		expect(createCloud).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
 		expect(create).not.toHaveBeenCalled();
 		expect(useUiStore.getState().createCloudProjectNonce).toBe(before);
-		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "cloud-orchestrator" } });
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "cloud-orchestrator" }, search: {} });
 		requestCloud.mockRestore();
 	});
 
