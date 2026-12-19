@@ -449,14 +449,14 @@ describe("VideoPlayer", () => {
 		Object.defineProperty(video, "paused", { configurable: true, value: false });
 		// A wait that ends at once, as resuming after a pause usually does, shows nothing.
 		fireEvent.waiting(video);
-		act(() => vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS - 1));
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS - 1); });
 		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
 		fireEvent.playing(video);
-		act(() => vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS));
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS); });
 		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
 		// One that lasts shows the spinner.
 		fireEvent.waiting(video);
-		act(() => vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS));
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS); });
 		expect(document.querySelector('[data-video-status="waiting"]')).toBeInTheDocument();
 		fireEvent.playing(video);
 		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
