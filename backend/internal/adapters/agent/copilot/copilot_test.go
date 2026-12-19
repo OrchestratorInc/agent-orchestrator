@@ -1121,6 +1121,42 @@ func TestGetAgentHooksDoesNotOverwriteProjectCopilotInstructions(t *testing.T) {
 	}
 }
 
+func TestGetAgentHooksRetiresTheOldPreToolUseCommand(t *testing.T) {
+	plugin := &Plugin{resolvedBinary: "copilot"}
+	workspace := t.TempDir()
+	hooksPath := copilotHooksPath(workspace)
+	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A workspace installed before preToolUse became tool traffic.
+	existing := `{"version":1,"hooks":{"preToolUse":[` +
+		`{"type":"command","bash":"custom pre hook","powershell":"custom pre hook"},` +
+		`{"type":"command","bash":"ao hooks copilot permission-request","powershell":"ao hooks copilot permission-request","timeoutSec":30}]}}`
+	if err := os.WriteFile(hooksPath, []byte(existing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceHookConfig{DataDir: t.TempDir(), SessionID: "sess-1", WorkspacePath: workspace}
+	if err := plugin.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file copilotHookFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range file.Hooks["preToolUse"] {
+		got = append(got, entry.Bash)
+	}
+	if want := []string{"custom pre hook", "ao hooks copilot pre-tool-use"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("preToolUse = %q, want %q", got, want)
+	}
+}
+
 func TestUninstallHooksRemovesCopilotHooks(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "copilot"}
 	workspace := t.TempDir()
@@ -1204,10 +1240,14 @@ func TestHookMethodsRequireWorkspacePath(t *testing.T) {
 // hooks, so this is a tripwire for that class of regression.
 func TestCopilotManagedHooksUseDocumentedEventNames(t *testing.T) {
 	wantEventByCommand := map[string]string{
-		"session-start":      "sessionStart",
-		"user-prompt-submit": "userPromptSubmitted",
-		"permission-request": "preToolUse",
-		"stop":               "agentStop",
+		"session-start":         "sessionStart",
+		"user-prompt-submit":    "userPromptSubmitted",
+		"pre-tool-use":          "preToolUse",
+		"permission-pending":    "permissionRequest",
+		"notification":          "notification",
+		"post-tool-use":         "postToolUse",
+		"post-tool-use-failure": "postToolUseFailure",
+		"stop":                  "agentStop",
 	}
 	if len(copilotManagedHooks) != len(wantEventByCommand) {
 		t.Fatalf("copilotManagedHooks length = %d, want %d", len(copilotManagedHooks), len(wantEventByCommand))

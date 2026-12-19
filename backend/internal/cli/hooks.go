@@ -1081,6 +1081,17 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	}
 
 	toolName, toolUseID := activityMeta(payload)
+	if domain.AgentHarness(agent) == domain.HarnessCopilot && toolName == "" && toolUseID == "" {
+		// Lifecycle clears a Copilot permission block on the blocked tool's
+		// post, matched by these ids.
+		toolName, toolUseID = copilot.HookToolIdentity(payload)
+		if len(toolName) > maxActivityMetaLen {
+			toolName = ""
+		}
+		if len(toolUseID) > maxActivityMetaLen {
+			toolUseID = ""
+		}
+	}
 	if domain.AgentHarness(agent) == domain.HarnessKimi && (event == "permission-request" || event == "permission-resolved") {
 		toolUseID = kimiApprovalID(payload)
 	}

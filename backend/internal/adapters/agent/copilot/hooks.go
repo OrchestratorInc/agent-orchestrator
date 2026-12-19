@@ -76,23 +76,34 @@ type copilotHookSpec struct {
 }
 
 // copilotManagedHooks is the source of truth for the hooks AO installs. The AO
-// sub-command names (session-start, user-prompt-submit, permission-request,
-// stop) are exactly what DeriveActivityState in activity.go switches on.
+// sub-command names are what DeriveActivityState (activity.go) switches on.
 //
-// Native event names use Copilot's camelCase form, taken verbatim from
-// https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-hooks
-// (sessionStart, sessionEnd, userPromptSubmitted, preToolUse, postToolUse,
-// errorOccurred, agentStop). Copilot does not document a "permissionRequest"
-// event — the closest signal that AO's permission-request sub-command can
-// piggyback on is preToolUse, which fires before any tool invocation, including
-// the ones that would otherwise prompt the user for approval. This is a
-// many-to-one collapse: every preToolUse currently produces ActivityWaitingInput
-// via the permission-request sub-command. agentStop is the per-turn completion
-// signal and maps to the "stop" sub-command (turn end → idle).
+// Native event names use Copilot's camelCase form, from
+// https://docs.github.com/en/copilot/reference/hooks-reference. preToolUse
+// fires before every tool call, approved or not, so it is tool traffic
+// (active). A call that needs the user's decision is reported twice:
+//   - permissionRequest (1.0.16+) names the tool but fires before Copilot's
+//     rules engine, so also for calls that are then approved without a prompt.
+//     It is installed as permission-pending, which changes no state and lets
+//     lifecycle remember the tool's name.
+//   - notification (1.0.18+) with notification_type permission_prompt fires
+//     only when the prompt is shown, but names no tool. It reads blocked, and
+//     lifecycle attributes the block to the pending tool, so that tool's
+//     postToolUse or postToolUseFailure lifts it.
+//
+// Older versions ignore events they do not know; their dialogs are read from
+// the rendered screen (DetectTerminalActivity). agentStop ends the turn (idle).
+//
+// permissionRequest hooks can approve or deny by printing a decision, so no
+// `ao hooks copilot` command may write to stdout.
 var copilotManagedHooks = []copilotHookSpec{
 	{Event: "sessionStart", Command: "session-start"},
 	{Event: "userPromptSubmitted", Command: "user-prompt-submit"},
-	{Event: "preToolUse", Command: "permission-request"},
+	{Event: "preToolUse", Command: "pre-tool-use"},
+	{Event: "permissionRequest", Command: "permission-pending"},
+	{Event: "notification", Command: "notification"},
+	{Event: "postToolUse", Command: "post-tool-use"},
+	{Event: "postToolUseFailure", Command: "post-tool-use-failure"},
 	{Event: "agentStop", Command: "stop"},
 }
 
@@ -148,6 +159,7 @@ func installCopilotHooks(workspacePath string) error {
 	if file.Hooks == nil {
 		file.Hooks = map[string][]copilotHookEntry{}
 	}
+	pruneRetiredCopilotHooks(file.Hooks)
 	for _, spec := range copilotManagedHooks {
 		command := copilotHookCommandPrefix + spec.Command
 		if copilotHookCommandExists(file.Hooks[spec.Event], command) {
@@ -508,6 +520,31 @@ func isCopilotManagedHook(entry copilotHookEntry) bool {
 		strings.HasPrefix(entry.Powershell, copilotHookCommandPrefix)
 }
 
+// pruneRetiredCopilotHooks drops AO entries an older install left under an
+// event AO no longer runs that command for, such as preToolUse's
+// permission-request, which read every tool call as waiting for input. User
+// entries keep their order.
+func pruneRetiredCopilotHooks(hooks map[string][]copilotHookEntry) {
+	declared := map[string]bool{}
+	for _, spec := range copilotManagedHooks {
+		declared[spec.Event+" "+copilotHookCommandPrefix+spec.Command] = true
+	}
+	for event, entries := range hooks {
+		kept := make([]copilotHookEntry, 0, len(entries))
+		for _, entry := range entries {
+			if isCopilotManagedHook(entry) && !declared[event+" "+entry.Bash] && !declared[event+" "+entry.Powershell] {
+				continue
+			}
+			kept = append(kept, entry)
+		}
+		if len(kept) == 0 {
+			delete(hooks, event)
+			continue
+		}
+		hooks[event] = kept
+	}
+}
+
 func copilotHookCommandExists(entries []copilotHookEntry, command string) bool {
 	for _, entry := range entries {
 		if entry.Bash == command || entry.Powershell == command {
@@ -527,4 +564,14 @@ func removeCopilotManagedHooks(entries []copilotHookEntry) []copilotHookEntry {
 		}
 	}
 	return kept
+}
+
+// ManagedHookCommands lists the `ao hooks copilot` sub-commands AO installs,
+// so callers can check every one of them.
+func ManagedHookCommands() []string {
+	commands := make([]string, 0, len(copilotManagedHooks))
+	for _, spec := range copilotManagedHooks {
+		commands = append(commands, spec.Command)
+	}
+	return commands
 }
