@@ -888,6 +888,8 @@ protocol.registerSchemesAsPrivileged([
 // billing returns: a second launch that is about to exit must not change it.
 // See registerCloudProtocol. Must run before app.whenReady().
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
+// Set when the daemon start ran before app ready (end of this file).
+let daemonStartedEarly = false;
 if (!hasSingleInstanceLock) {
 	app.exit(0);
 } else {
@@ -2163,8 +2165,10 @@ function ensureShellEnv(): Promise<void> {
 		shellEnvPromise = resolveShellEnv(process.env, runLoginShell, configuredLoginShell).then((resolved) => {
 			cachedShellEnv = resolved;
 			// The daemon spawn waits on this probe; ao.launches.timed reports when it
-			// settled. A failed first probe is retried before the spawn, so the retry
-			// records the time instead.
+			// settled. A failed first probe is retried before a spawn, so the retry
+			// records the time; a launch that attaches without retrying reports the
+			// failed probe's time (shellEnvFirstProbe) instead.
+			if (firstProbe) launchTiming.mark("shellEnvFirstProbe");
 			if (resolved || !firstProbe) launchTiming.mark("shellEnvReady");
 			if (!resolved) {
 				console.error("AO: could not read the login-shell environment; falling back to a static PATH floor.");
@@ -4400,7 +4404,7 @@ ipcMain.handle("telemetry:launchSteps", (event): LaunchSteps | null => {
 	return {
 		appReadyMs: marks.appReady,
 		windowShownMs: marks.windowShown,
-		shellEnvMs: marks.shellEnvReady,
+		shellEnvMs: marks.shellEnvReady ?? marks.shellEnvFirstProbe,
 		serverSpawnMs: spawned,
 		serverReadyMs: ready,
 		...(ready === undefined ? {} : { serverReused: spawned === undefined || spawned > ready }),
@@ -5949,9 +5953,11 @@ app.whenReady().then(async () => {
 	// when the daemon is already ready by the time the window exists. Windows
 	// keeps the old order until this path has been tried there. Most macOS and
 	// Linux launches already started it before the app was ready (end of this
-	// file); startDaemon is memoized, so this call then attaches to that start.
+	// file). Those skip this call: if that daemon already exited (a crash, or
+	// `ao stop` during startup), its exit handler owns the restart decision and
+	// a second start here would override it.
 	const daemonStartsWithWindow = process.platform !== "win32";
-	if (daemonStartsWithWindow) void startDaemon();
+	if (daemonStartsWithWindow && !daemonStartedEarly) void startDaemon();
 	await createWindow();
 	if (browserQuitRequested) return;
 	// Not awaited: launch must not wait on this network fetch (up to 10 s). It
@@ -6195,5 +6201,6 @@ if (hasSingleInstanceLock && startsDaemonBeforeAppReady({
 	isPackaged: app.isPackaged,
 	inApplicationsFolder: () => app.isInApplicationsFolder(),
 })) {
+	daemonStartedEarly = true;
 	void startDaemon();
 }
