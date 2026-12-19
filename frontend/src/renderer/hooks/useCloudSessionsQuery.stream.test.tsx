@@ -281,6 +281,22 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(cp.reads).toHaveLength(2);
 	});
 
+	it("joins a read under way instead of restarting it", async () => {
+		// The stream's first version comes while a refetch of a list already shown is under way.
+		stream.connectDelayMs = 550;
+		const { result } = renderHook(() => useCloudSessionsQuery(), { wrapper });
+		await advance(500);
+		act(() => {
+			void result.current.refetch();
+		});
+		await advance(400);
+		expect(cp.reads).toHaveLength(2);
+		// That read started before the version came, so one more follows, 3 s after the hub's read began.
+		await advance(3 * SECOND);
+		expect(cp.reads).toEqual([null, 'W/"v1"', 'W/"v1"']);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
 	it("never sends one person's ETag with another person's read", async () => {
 		const first = await mount();
 		expect(cp.reads[0]).toBeNull();
