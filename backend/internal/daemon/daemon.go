@@ -125,11 +125,6 @@ import (
 // are healed on this cadence even when no event or hook fires.
 const usageReconcileTick = 3 * time.Minute
 
-// previewIdlePollInterval is how often the preview poller re-lists sessions
-// while it watches no preview. A session change brings it back to its 250 ms
-// interval at once, so this only backs that up.
-const previewIdlePollInterval = 5 * time.Second
-
 const chatHibernateSweepTick = 30 * time.Second
 
 // claudeInChromeCheckTick is how often a change to Claude's own Claude in
@@ -415,6 +410,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// through the CDC change_log -- only session-state events do.
 	runtimeAdapter := runtimeselect.New(log, cfg.RunFilePath)
 	managedPreview := previewserver.New(log, cfg.DataDir)
+	previewPages := preview.NewReloader(ctx, log)
 	termMgr := terminal.NewManager(runtimeAdapter, cdcPipe.Broadcaster, log)
 	// Agents split the desktop window's panes through this relay; the window
 	// links to it over the terminal mux (ch "panes").
@@ -786,7 +782,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("reviewer resolver: %w", err)
 	}
 	steps.done(stepChatSetup)
-	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log)
+	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, previewLifecycle{servers: managedPreview, pages: previewPages}, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log)
 	if err != nil {
 		stop()
 		lcStack.Stop()
@@ -966,6 +962,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 
 	// servers isn't clobbered. See preview_wiring.go (issue #4500).
 	wireManagedPreviewExit(managedPreview, sessionSvc, log)
+	previewPages.Bind(sessionSvc)
 	sessMgr.SetTerminalInputGate(termMgr)
 	sessionImportSvc := sessionimport.New(store, cfg.DataDir, chatDrivers.SupportsChat)
 	sessionImportSvc.SetImportVersionCheck(func(ctx context.Context, harness domain.AgentHarness) error {
@@ -1737,6 +1734,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,
 		PreviewServer:            managedPreview,
+		PreviewPages:             previewPages,
 		Devices:                  deviceSvc,
 		SessionCapabilities:      browserAuthority,
 		ShellPreviewCapabilities: shellTermSvc,
@@ -1754,11 +1752,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
 	connectorSvc.SetBaseURL("http://" + srv.Addr().String())
-	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{
-		Logger:       log,
-		Wake:         cdcPipe.sessionChanges(),
-		IdleInterval: previewIdlePollInterval,
-	}).Start(ctx)
+	if sessions, err := store.ListAllSessions(ctx); err != nil {
+		log.Error("restore previews: list sessions", "err", err)
+	} else {
+		previewPages.Restore(ctx, "http://"+srv.Addr().String(), sessions)
+	}
 	_ = os.Unsetenv(browserruntime.RuntimeAddressEnv)
 	if ln, addr, err := browserruntime.Listen(cfg.RunFilePath); err != nil {
 		log.Warn("browser runtime: listener unavailable; agent browser control disabled", "err", err)
@@ -2102,7 +2100,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err := deviceSvc.Shutdown(); err != nil {
 		log.Error("device support shutdown", "err", err)
 	}
-	<-previewDone
+	previewPages.Wait()
 	// Daemon replacement detaches providers. Desktop exit stops processes
 	// while keeping the sessions and worktrees available for resume.
 	chatStopTimeout := cfg.ShutdownTimeout

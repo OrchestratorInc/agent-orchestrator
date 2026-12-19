@@ -133,6 +133,7 @@ type APIDeps struct {
 	// Devices serves simulators and emulators to sessions; nil answers 501.
 	Devices                  controllers.DeviceService
 	PreviewServer            controllers.ManagedPreviewServer
+	PreviewPages             controllers.PreviewPageWatcher
 	SessionCapabilities      controllers.SessionCapabilityValidator
 	ShellPreviewCapabilities controllers.ShellPreviewCapabilityValidator
 	SystemChecks             controllers.SystemChecker
@@ -302,6 +303,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Usage:                    deps.UsageHooks,
 			Attachments:              attachmentstore.New(cfg.DataDir),
 			PreviewServer:            deps.PreviewServer,
+			PreviewPages:             deps.PreviewPages,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
 			Canvas:                   canvas.NewStore(cfg.DataDir),

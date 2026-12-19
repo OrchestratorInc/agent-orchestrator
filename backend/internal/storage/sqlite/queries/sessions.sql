@@ -412,13 +412,6 @@ FROM sessions
 WHERE bot_id = sqlc.arg(bot_id) AND is_task_preparation = 0
 ORDER BY created_at, id;
 
--- name: ListPreviewSessions :many
--- Live workers with only the columns the preview poller reads.
-SELECT id, workspace_path, preview_url, preview_revision
-FROM sessions
-WHERE is_terminated = 0 AND kind = 'worker'
-ORDER BY id;
-
 -- name: ListLiveSubagents :many
 SELECT id, parent_session_id, activity_state, provision_state FROM sessions
 WHERE kind = 'subagent' AND is_terminated = 0;

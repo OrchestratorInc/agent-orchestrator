@@ -3036,6 +3036,66 @@ func TestSessionsAPI_PreviewFileServesPreparedSessionAttachmentsOnly(t *testing.
 	}
 }
 
+type recordedPreviewPages struct{ loaded []string }
+
+func (p *recordedPreviewPages) Loaded(_ domain.SessionRecord, previewURL, asset string, document bool) {
+	p.loaded = append(p.loaded, fmt.Sprintf("%s %s %t", previewURL, asset, document))
+}
+
+func TestSessionsAPI_PreviewPagesAreWatchedAndNeverCached(t *testing.T) {
+	workspace := t.TempDir()
+	for name, content := range map[string]string{"page.html": "<p>page</p>", "notes.md": "# Notes", "style.css": "p{}"} {
+		if err := os.WriteFile(filepath.Join(workspace, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := newFakeSessionService()
+	session := svc.sessions["ao-1"]
+	session.Metadata.WorkspacePath = workspace
+	svc.sessions["ao-1"] = session
+	pages := &recordedPreviewPages{}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.DiscardHandler), nil, httpd.APIDeps{Sessions: svc, PreviewPages: pages}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct {
+		asset, dest, site string
+		watched           bool
+	}{
+		{"page.html", "document", "none", true},
+		{"notes.md", "document", "none", true},
+		{"style.css", "style", "same-origin", true},
+		{"missing.js", "script", "same-origin", true},
+		{"style.css", "image", "cross-site", false},
+	} {
+		pages.loaded = nil
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions/ao-1/preview/files/"+tc.asset, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Sec-Fetch-Dest", tc.dest)
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		previewURL, err := previewutil.FileURL(srv.URL, "ao-1", tc.asset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string(nil)
+		if tc.watched {
+			want = []string{fmt.Sprintf("%s %s %t", previewURL, tc.asset, tc.dest == "document")}
+		}
+		if !slices.Equal(pages.loaded, want) {
+			t.Errorf("%s from %s: watched %v, want %v", tc.asset, tc.site, pages.loaded, want)
+		}
+		if uncached := resp.Header.Get("Cache-Control") == "no-store, no-transform"; uncached != tc.watched {
+			t.Errorf("%s from %s: Cache-Control %q", tc.asset, tc.site, resp.Header.Get("Cache-Control"))
+		}
+	}
+}
+
 func TestSessionsAPI_PreviewOriginErrorContract(t *testing.T) {
 	svc := newFakeSessionService()
 	workspace := t.TempDir()
