@@ -11254,13 +11254,18 @@ export interface components {
         };
         DictationRequest: {
             /** @enum {string} */
-            action: "install" | "select" | "delete" | "cancel";
+            action: "install" | "select" | "delete" | "cancel" | "unload";
             model?: string;
         };
         DictationStatus: {
+            arch: string;
+            compute: string;
             error: string;
             installing: string;
+            loaded: boolean;
             models: components["schemas"]["DictationModel"][];
+            platform: string;
+            platformReason: string;
             preparing: boolean;
             /** Format: int64 */
             progressDone: number;
@@ -11269,6 +11274,7 @@ export interface components {
             recording: boolean;
             selected: string;
             stage: string;
+            supported: boolean;
         };
         DomainActivity: {
             /** Format: date-time */

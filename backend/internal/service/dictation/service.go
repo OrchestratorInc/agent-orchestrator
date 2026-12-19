@@ -63,6 +63,16 @@ type Status struct {
 	// Preparing is true while the selected local model is still loading into memory. Dictation
 	// works then, but its first result waits for the load.
 	Preparing bool `json:"preparing"`
+	// Platform, Arch, Supported and PlatformReason say what this machine can run,
+	// so a chooser can explain a limit instead of failing mid-recording.
+	Platform       string `json:"platform"`
+	Arch           string `json:"arch"`
+	Supported      bool   `json:"supported"`
+	PlatformReason string `json:"platformReason"`
+	// Compute is the accelerator local models use here: "mlx" or "cpu".
+	Compute string `json:"compute"`
+	// Loaded is true while the selected local model is in memory.
+	Loaded bool `json:"loaded"`
 }
 
 // Event carries a local recognizer result to its owning client.
@@ -230,7 +240,13 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result := Status{Selected: s.selected, Models: []Model{}, Installing: s.installing, Stage: s.stage, ProgressDone: s.progressDone, ProgressTotal: s.progressTotal, Error: s.failure, Recording: s.recording}
+	supported, reason := platformSupport(s.host)
+	result := Status{
+		Selected: s.selected, Models: []Model{}, Installing: s.installing, Stage: s.stage,
+		ProgressDone: s.progressDone, ProgressTotal: s.progressTotal, Error: s.failure, Recording: s.recording,
+		Platform: s.host.goos, Arch: s.host.goarch, Supported: supported, PlatformReason: reason,
+		Compute: computeFor(s.host), Loaded: s.worker != nil,
+	}
 	result.Preparing = s.worker != nil && !s.worker.ready
 	if runtime.GOOS == "darwin" {
 		result.Models = append(result.Models, Model{ID: "native-macos", Name: "macOS · on-device", Installed: true, Available: true})
@@ -276,6 +292,20 @@ func (s *Service) Select(ctx context.Context, id string) error {
 	}
 	s.stopWorker()
 	s.selected = id
+	return nil
+}
+
+// Unload releases the selected model from memory. The next recording loads it again.
+func (s *Service) Unload(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
+		return ConflictError("wait for dictation or installation to finish")
+	}
+	s.stopWorker()
 	return nil
 }
 
