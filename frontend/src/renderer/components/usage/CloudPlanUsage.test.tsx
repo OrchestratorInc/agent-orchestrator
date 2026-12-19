@@ -8,6 +8,7 @@ import { CloudPlanUsage } from "./CloudPlanUsage";
 
 const mocks = vi.hoisted(() => ({
 	summary: undefined as CloudCpBillingSummary | undefined,
+	billingError: null as Error | null,
 	selfServe: true,
 	canManage: true,
 	days: [] as Array<{ date: string; sessionHours: number }>,
@@ -22,6 +23,8 @@ vi.mock("../../hooks/useCloudBilling", () => ({
 	cloudBillingQueryKey: ["cloud-billing"],
 	useCloudBilling: () => ({
 		data: mocks.summary,
+		isError: mocks.billingError !== null,
+		error: mocks.billingError,
 		orgId: "org-1",
 		offering: { selfServeBilling: mocks.selfServe, canManageBilling: mocks.canManage },
 	}),
@@ -71,6 +74,7 @@ describe("CloudPlanUsage", () => {
 		vi.clearAllMocks();
 		window.localStorage.clear();
 		mocks.summary = summary();
+		mocks.billingError = null;
 		mocks.selfServe = true;
 		mocks.canManage = true;
 		mocks.days = [16, 24, 20, 30, 25, 20, 8].map((sessionHours, index) => ({
@@ -109,6 +113,18 @@ describe("CloudPlanUsage", () => {
 		expect(screen.getByText("Running + paused · 31 free")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Upgrade" }));
 		expect(mocks.openSettings).toHaveBeenCalledWith("billing");
+	});
+
+	it("explains a failed first plan read and shows the plan once a later read succeeds", () => {
+		mocks.summary = undefined;
+		mocks.billingError = new Error("network down");
+		const view = renderUsage();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load billing.");
+		mocks.summary = summary();
+		mocks.billingError = null;
+		view.rerender(<QueryClientProvider client={new QueryClient()}><CloudPlanUsage now={new Date()} /></QueryClientProvider>);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByText(/^Pro · Yearly · renews /)).toBeInTheDocument();
 	});
 
 	it("shows no banner near the weekly limit: the near-limit nudge above the page says it", () => {
