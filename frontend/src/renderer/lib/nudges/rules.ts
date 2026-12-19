@@ -152,6 +152,29 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 }
 
 /**
+ * The limit-reached nudge for a Cloud session the control plane paused for
+ * the plan's usage window or week (lib/cloud-plan-pause): the same nudge as a
+ * full window, from what the session says rather than the usage read, so it
+ * shows for every paused session whether or not near-limit warnings are on.
+ */
+export function planPausedNudge(
+	pause: { scope: NearLimitScope; resetsAt?: string },
+	summary: CloudCpBillingSummary | undefined,
+): NearLimitNudge {
+	return {
+		kind: "near_limit",
+		level: "full",
+		scope: pause.scope,
+		percent: 100,
+		leftMinutes: 0,
+		windowHours: summary?.usage?.windowHours || summary?.limits?.windowHours || 0,
+		...(pause.resetsAt ? { resetsAt: pause.resetsAt } : {}),
+		plan: summary ? currentPlan(summary) : "other",
+		key: `${pause.scope}:paused:${resetKey(pause.resetsAt)}`,
+	};
+}
+
+/**
  * A window's reset time as its warning's id names it: to the minute, so the
  * same window read again (another rendering of the time) keeps its id and a
  * dismissal holds.
