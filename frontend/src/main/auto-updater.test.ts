@@ -4113,10 +4113,16 @@ describe("quitAndInstallUpdate", () => {
       if (platform === "darwin") nativeAutoUpdater.emit("update-downloaded");
 
       await module.setUpdateSettings(stateDir, { enabled: false, channel: "latest", nightlyAck: false, feature: null });
-      autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
+      autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
       await expect(module.quitAndInstallUpdate("2.1.0-nightly.1")).resolves.toMatchObject({ state: "confirmation-required", version: "2.0.0" });
       await expect(module.quitAndInstallUpdate("2.1.0-nightly.1")).rejects.toThrow(/Check for updates/);
 
+      // A transient failure when confirming 2.0.0 keeps 2.0.0 retryable.
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      autoUpdater.checkForUpdates.mockRejectedValueOnce(releasesFeedTimeout());
+      await expect(module.quitAndInstallUpdate("2.0.0")).rejects.toThrow(/timed out/i);
+
+      autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
       autoUpdater.downloadUpdate.mockImplementation(async () => { updaterEvents.get("update-downloaded")?.({ version: "2.0.0" }); return []; });
       const install = module.quitAndInstallUpdate("2.0.0");
       if (platform === "darwin") {
@@ -4153,22 +4159,34 @@ describe("quitAndInstallUpdate", () => {
     } finally { restore(); }
   });
 
-  it("refuses non-darwin install when a queued channel change rejects the downloaded build", async () => {
-    const restore = stubProcess("win32", "/usr/bin/node");
+  it.each(["darwin", "win32"] as const)("refuses install when a queued channel change invalidates the staged build on %s", async (platform) => {
+    const restore = stubProcess(platform, "/usr/bin/node");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const { module, autoUpdater, updaterEvents } = await importAutoUpdater({ enabled: false, channel: "nightly", nightlyAck: true, feature: null });
+      const { module, autoUpdater, updaterEvents, nativeAutoUpdater } = await importAutoUpdater(
+        { enabled: false, channel: "nightly", nightlyAck: true, feature: null },
+        { nativeReadyManually: platform === "darwin" },
+      );
       await module.startAutoUpdates(stateDir);
       updaterEvents.get("update-downloaded")?.({ version: "2.1.0-nightly.1" });
+      if (platform === "darwin") nativeAutoUpdater.emit("update-downloaded");
 
-      autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.1.0-nightly.2" } });
       const channelSwitch = deferred<void>();
-      autoUpdater.downloadUpdate.mockImplementationOnce(async () => {
-        const queued = module.setUpdateSettings(stateDir, { enabled: false, channel: "latest", nightlyAck: false, feature: null });
-        updaterEvents.get("update-downloaded")?.({ version: "2.1.0-nightly.2" });
-        void queued.then(() => channelSwitch.resolve());
-        return [];
-      });
+      if (platform === "darwin") {
+        autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+          const queued = module.setUpdateSettings(stateDir, { enabled: false, channel: "latest", nightlyAck: false, feature: null });
+          void queued.then(() => channelSwitch.resolve());
+          return { isUpdateAvailable: true, updateInfo: { version: "2.1.0-nightly.1" } };
+        });
+      } else {
+        autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.1.0-nightly.2" } });
+        autoUpdater.downloadUpdate.mockImplementationOnce(async () => {
+          const queued = module.setUpdateSettings(stateDir, { enabled: false, channel: "latest", nightlyAck: false, feature: null });
+          updaterEvents.get("update-downloaded")?.({ version: "2.1.0-nightly.2" });
+          void queued.then(() => channelSwitch.resolve());
+          return [];
+        });
+      }
       await expect(module.quitAndInstallUpdate()).rejects.toThrow(/no longer ready/);
       await channelSwitch.promise;
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();

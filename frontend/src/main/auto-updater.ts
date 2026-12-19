@@ -1444,6 +1444,9 @@ function noteRequestedChannelChange(
     },
   };
   requestedChannelChange = marker;
+  if (pendingReplacementTarget && pendingReplacementTarget.channel !== effectiveChannel(marker.settings)) {
+    pendingReplacementTarget = undefined;
+  }
   return marker;
 }
 
@@ -1472,7 +1475,7 @@ function settleRequestedChannelChange(marker: typeof requestedChannelChange): vo
  * only lever that works on all three.
  */
 let awaitingStagedReplacement = false;
-let pendingReplacementTarget: string | undefined;
+let pendingReplacementTarget: { version: string; channel: string } | undefined;
 
 function discardStagedBuild(): void {
   timedOutNativePreparation = undefined;
@@ -3350,7 +3353,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     throw new Error("A valid confirmed update version is required.");
   }
   if (!app.isPackaged) return;
-  const confirmingReplacement = confirmedVersion !== undefined && confirmedVersion === pendingReplacementTarget;
+  const confirmingReplacement = confirmedVersion !== undefined && confirmedVersion === pendingReplacementTarget?.version;
   if (awaitingStagedReplacement && !confirmingReplacement) {
     throw new Error("Check for updates and download an update before restarting to install.");
   }
@@ -3425,6 +3428,9 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     const assertInstallActive = () => {
       if (installAbandoned) throw new Error("Update preparation cancelled. Confirm installation again.");
       if (nativePreparationError && nativePreparationError !== previousPreparationError) throw nativePreparationError;
+      if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
+        throw new AoError("UPDATE_TARGET_UNAVAILABLE", "The update is no longer ready to install on the selected channel. Check for updates again.");
+      }
     };
     let progress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
     try {
@@ -3522,8 +3528,10 @@ async function waitForNativePreparation(version: string): Promise<void> {
 // user explicitly confirmed a newer unstaged target.
 async function prepareUpdateForRestart(confirmedVersion?: string): Promise<UpdateInstallResult> {
   if (!escalationStateDir) throw new Error("Check for updates before restarting to install.");
-  pendingReplacementTarget = undefined;
   const settings = await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir));
+  if (pendingReplacementTarget && pendingReplacementTarget.channel !== effectiveChannel(settings)) {
+    pendingReplacementTarget = undefined;
+  }
   applyUpdaterPolicy(settings);
   configureFeed(settings);
   const staleStaged = stagedBuildIsStale(settings);
@@ -3562,7 +3570,9 @@ async function prepareUpdateForRestart(confirmedVersion?: string): Promise<Updat
       }
       if (!canReuseStaged || supersedesStagedBuild(latestVersion)) {
         if (confirmedVersion !== undefined && latestVersion !== confirmedVersion) {
-          if (awaitingStagedReplacement || !hasStagedBuild()) pendingReplacementTarget = latestVersion;
+          if (awaitingStagedReplacement || !hasStagedBuild()) {
+            pendingReplacementTarget = { version: latestVersion, channel: effectiveChannel(settings) };
+          }
           offeredReleaseNotes = latestNotes ?? offeredReleaseNotes;
           broadcastAvailable(latestVersion);
           return { state: "confirmation-required", version: latestVersion, releaseNotes: latestNotes };
@@ -3600,6 +3610,7 @@ async function prepareUpdateForRestart(confirmedVersion?: string): Promise<Updat
     } else if (!canFallbackToStaged) {
       throw new AoError("UPDATE_TARGET_UNAVAILABLE", "The update is no longer available on the selected channel. Check for updates and try again.");
     }
+    pendingReplacementTarget = undefined;
     if (lastStatus.state === "checking") broadcastCompletedCheck(stagedDownloadedStatus(), true);
     return undefined;
   } finally {
