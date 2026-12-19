@@ -75,7 +75,8 @@ export function Logo({ name, size = 20, className }: { name: string; size?: numb
 }
 
 // One colour per meaning, on the icon only: blue for notes, amber for
-// warnings and red for errors, each with its own shape, on a neutral panel.
+// warnings and red for errors, each with its own shape, on a tinted surface
+// with no edge.
 const CALLOUT_TONE: Record<string, { icon: typeof Info; mark: string }> = {
   info: { icon: Info, mark: "text-[var(--note)]" },
   warn: { icon: TriangleAlert, mark: "text-[var(--warning)]" },
@@ -87,7 +88,7 @@ export function Callout({ type = "info", title, children }: { type?: string; tit
   const tone = Object.hasOwn(CALLOUT_TONE, type) ? CALLOUT_TONE[type] : CALLOUT_TONE.info;
   const Icon = tone.icon;
   return (
-    <div className="not-prose my-6 flex gap-3 rounded-[var(--radius-card)] border border-[var(--border)] bg-card px-4 py-3.5">
+    <div className="not-prose my-6 flex gap-3 rounded-[var(--radius-card)] bg-[var(--secondary)] px-4 py-3.5">
       <Icon aria-hidden="true" className={`mt-[3px] size-4 shrink-0 ${tone.mark}`} />
       <div className="min-w-0 flex-1">
         {title && <div className="mb-1 text-[14px] font-medium leading-[22px] text-foreground">{title}</div>}

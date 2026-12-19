@@ -299,6 +299,7 @@ export function DocsShell({ tree, homeUrl, children }: { tree: PageTree.Root; ho
         </aside>
         <div className="docs-main">{children}</div>
       </div>
+      <div className="docs-panel-frame" aria-hidden="true" />
     </NavContext.Provider>
   );
 }

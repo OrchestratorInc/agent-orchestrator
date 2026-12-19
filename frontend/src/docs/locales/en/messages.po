@@ -60,13 +60,13 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Copy code"
 
-msgctxt "page actions"
-msgid "Copy for LLM"
-msgstr "Copy for LLM"
-
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Copy link to this section"
+
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "Copy page"
 
 msgid "Docs"
 msgstr "Docs"
@@ -74,6 +74,10 @@ msgstr "Docs"
 msgctxt "header"
 msgid "Download"
 msgstr "Download"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "Edit this page"
 
 msgctxt "sidebar section"
 msgid "Getting started"
@@ -91,12 +95,28 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Hide sidebar"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "Last updated {date}"
+
 msgid "Main site"
 msgstr "Main site"
 
 msgctxt "header"
 msgid "More"
 msgstr "More"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "More page actions"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "More pages"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "Next"
 
 msgctxt "pagination"
 msgid "Next"
@@ -139,6 +159,10 @@ msgstr "Overview"
 
 msgid "Page not found"
 msgstr "Page not found"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "Previous"
 
 msgctxt "pagination"
 msgid "Previous"

@@ -60,13 +60,13 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Salin kode"
 
-msgctxt "page actions"
-msgid "Copy for LLM"
-msgstr "Salin untuk LLM"
-
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Salin tautan ke bagian ini"
+
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "Salin halaman"
 
 msgid "Docs"
 msgstr "Dokumentasi"
@@ -74,6 +74,10 @@ msgstr "Dokumentasi"
 msgctxt "header"
 msgid "Download"
 msgstr "Unduh"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "Edit halaman ini"
 
 msgctxt "sidebar section"
 msgid "Getting started"
@@ -91,12 +95,28 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Sembunyikan bilah samping"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "Terakhir diperbarui {date}"
+
 msgid "Main site"
 msgstr "Situs utama"
 
 msgctxt "header"
 msgid "More"
 msgstr "Lainnya"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "Tindakan halaman lainnya"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "Halaman lainnya"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "Berikutnya"
 
 msgctxt "pagination"
 msgid "Next"
@@ -139,6 +159,10 @@ msgstr "Ikhtisar"
 
 msgid "Page not found"
 msgstr "Halaman tidak ditemukan"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "Sebelumnya"
 
 msgctxt "pagination"
 msgid "Previous"

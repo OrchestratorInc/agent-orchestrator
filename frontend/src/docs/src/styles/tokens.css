@@ -1,49 +1,50 @@
-/* The docs palette, taken from Orchestrator's landing page and the app's
-   design system: dark first, on a cool near-black, with off-white text and
-   hairlines drawn in white at low strength. Text runs in four strengths
+/* The docs palette, taken from the Orchestrator app's own surfaces: dark
+   first, on layered near-neutral charcoal. The chrome (header and sidebar)
+   is the darkest layer and the reading panel sits one step lighter inside
+   it, as the app's center panel does. Text runs in four strengths
    (foreground for titles and active rows, body for reading, muted for
-   secondary text, passive for hints; passive stays above 4.5:1), plus a
-   dimmed strength for the second line of a two-tone heading. Colour is kept
-   for meaning: links and inline code take the brand blue, callout icons take
-   the app's status colours. The light theme is the same system on a pale
-   cool canvas. */
+   secondary text, passive for hints; passive stays above 4.5:1). Colour is
+   kept for meaning: links and inline code take the brand blue, callout
+   icons take the app's status colours. The light theme is the same system
+   on a pale canvas. */
 :root {
   color-scheme: light;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, var(--font-geist-mono), SFMono-Regular, Menlo, monospace;
 
-  --background: #fbfbfc;
-  --foreground: #0a0c0e;
-  --body: #3e4753;
-  --muted-foreground: #515a68;
-  --passive: #677285;
-  --dimmed: #677285;
-  --card: #ffffff;
-  --card-foreground: #0a0c0e;
-  --inset: #f3f4f6;
-  --inset-hover: #eceef1;
-  --popover: #ffffff;
-  --popover-foreground: #0a0c0e;
-  --primary: #0a0c0e;
-  --primary-hover: #252b32;
-  --primary-foreground: #fafbfd;
-  --secondary: rgb(10 12 14 / 0.04);
-  --secondary-foreground: #0a0c0e;
-  --muted: #f3f4f6;
-  --accent: #eceef1;
-  --accent-foreground: #0a0c0e;
+  --chrome: oklch(0.968 0.002 80);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.18 0.002 70);
+  --body: oklch(0.34 0.003 70);
+  --muted-foreground: oklch(0.47 0.003 70);
+  --passive: oklch(0.54 0.003 70);
+  --dimmed: oklch(0.54 0.003 70);
+  --card: oklch(0.985 0.002 85);
+  --card-foreground: oklch(0.18 0.002 70);
+  --inset: oklch(0.975 0.002 80);
+  --inset-hover: oklch(0.955 0.002 80);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.18 0.002 70);
+  --primary: oklch(0.18 0.002 70);
+  --primary-hover: oklch(0.3 0.002 70);
+  --primary-foreground: oklch(0.985 0.002 85);
+  --secondary: oklch(0 0 0 / 0.04);
+  --secondary-foreground: oklch(0.18 0.002 70);
+  --muted: oklch(0.955 0.002 80);
+  --accent: oklch(0.94 0.002 80);
+  --accent-foreground: oklch(0.18 0.002 70);
   --destructive: #9d0006;
   --destructive-foreground: #ffffff;
-  --border: rgb(10 12 14 / 0.09);
-  --border-subtle: rgb(10 12 14 / 0.06);
-  --border-strong: rgb(10 12 14 / 0.16);
-  --input: rgb(10 12 14 / 0.12);
+  --border: oklch(0 0 0 / 0.08);
+  --border-subtle: oklch(0 0 0 / 0.055);
+  --border-strong: oklch(0 0 0 / 0.11);
+  --input: oklch(0 0 0 / 0.12);
   --ring: #2f6da4;
-  --header: rgb(251 251 252 / 0.94);
-  --hover: rgb(10 12 14 / 0.05);
-  --selected: rgb(10 12 14 / 0.07);
-  --code-inline: rgb(10 12 14 / 0.05);
+  --header: var(--chrome);
+  --hover: oklch(0 0 0 / 0.045);
+  --selected: oklch(0 0 0 / 0.065);
+  --code-inline: oklch(0 0 0 / 0.05);
   --shadow-popover: 0 12px 32px -12px rgb(10 12 14 / 0.22), 0 1px 3px rgb(10 12 14 / 0.06);
   --shadow-dock: 0 12px 32px -14px rgb(10 12 14 / 0.22);
 
@@ -79,42 +80,45 @@
   --header-height: 56px;
   --sidebar-width: 264px;
   --toc-width: 232px;
-  --article-width: 704px;
+  --article-width: 720px;
+  --panel-inset: 8px;
+  --radius-panel: 12px;
 }
 
 .dark {
   color-scheme: dark;
 
-  --background: #0a0c0e;
-  --foreground: #fafbfd;
-  --body: #d3d8df;
-  --muted-foreground: #a2abb7;
-  --passive: #7d8796;
-  --dimmed: #6f7b8d;
-  --card: #111418;
-  --card-foreground: #fafbfd;
-  --inset: #0e1114;
-  --inset-hover: #14181d;
-  --popover: #191d23;
-  --popover-foreground: #fafbfd;
-  --primary: #fafbfd;
-  --primary-hover: #e5e8ed;
-  --primary-foreground: #0a0c0e;
-  --secondary: rgb(255 255 255 / 0.06);
-  --secondary-foreground: #fafbfd;
-  --muted: #191d23;
-  --accent: #252b32;
-  --accent-foreground: #fafbfd;
+  --chrome: oklch(0.192 0.002 75);
+  --background: oklch(0.222 0.002 75);
+  --foreground: oklch(0.97 0.002 85);
+  --body: oklch(0.86 0.003 80);
+  --muted-foreground: oklch(0.73 0.003 80);
+  --passive: oklch(0.64 0.003 80);
+  --dimmed: oklch(0.64 0.003 80);
+  --card: oklch(0.252 0.002 75);
+  --card-foreground: oklch(0.97 0.002 85);
+  --inset: oklch(0.2 0.002 75);
+  --inset-hover: oklch(0.235 0.002 75);
+  --popover: oklch(0.29 0.002 75);
+  --popover-foreground: oklch(0.97 0.002 85);
+  --primary: oklch(0.97 0.002 85);
+  --primary-hover: oklch(0.9 0.002 85);
+  --primary-foreground: oklch(0.192 0.002 75);
+  --secondary: oklch(1 0 0 / 0.05);
+  --secondary-foreground: oklch(0.97 0.002 85);
+  --muted: oklch(0.252 0.002 75);
+  --accent: oklch(0.29 0.002 75);
+  --accent-foreground: oklch(0.97 0.002 85);
   --destructive: #fb4934;
-  --border: rgb(255 255 255 / 0.1);
-  --border-subtle: rgb(255 255 255 / 0.07);
-  --border-strong: rgb(255 255 255 / 0.15);
-  --input: rgb(255 255 255 / 0.15);
+  --border: oklch(1 0 0 / 0.08);
+  --border-subtle: oklch(1 0 0 / 0.055);
+  --border-strong: oklch(1 0 0 / 0.11);
+  --input: oklch(1 0 0 / 0.14);
   --ring: #66a4de;
-  --header: rgb(10 12 14 / 0.94);
-  --hover: rgb(255 255 255 / 0.05);
-  --selected: rgb(255 255 255 / 0.08);
-  --code-inline: rgb(255 255 255 / 0.07);
+  --header: var(--chrome);
+  --hover: oklch(1 0 0 / 0.05);
+  --selected: oklch(1 0 0 / 0.08);
+  --code-inline: oklch(1 0 0 / 0.07);
   --shadow-popover: 0 16px 40px -12px rgb(0 0 0 / 0.7);
   --shadow-dock: 0 16px 40px -16px rgb(0 0 0 / 0.8);
 

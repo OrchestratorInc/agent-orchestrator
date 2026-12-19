@@ -60,13 +60,13 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "코드 복사"
 
-msgctxt "page actions"
-msgid "Copy for LLM"
-msgstr "LLM용으로 복사"
-
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "이 섹션 링크 복사"
+
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "페이지 복사"
 
 msgid "Docs"
 msgstr "문서"
@@ -74,6 +74,10 @@ msgstr "문서"
 msgctxt "header"
 msgid "Download"
 msgstr "다운로드"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "이 페이지 편집"
 
 msgctxt "sidebar section"
 msgid "Getting started"
@@ -91,12 +95,28 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "사이드바 숨기기"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "마지막 업데이트: {date}"
+
 msgid "Main site"
 msgstr "메인 사이트"
 
 msgctxt "header"
 msgid "More"
 msgstr "더 보기"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "페이지 작업 더 보기"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "다른 페이지"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "다음"
 
 msgctxt "pagination"
 msgid "Next"
@@ -139,6 +159,10 @@ msgstr "개요"
 
 msgid "Page not found"
 msgstr "페이지를 찾을 수 없습니다"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "이전"
 
 msgctxt "pagination"
 msgid "Previous"

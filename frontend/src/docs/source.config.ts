@@ -3,6 +3,7 @@ import { defineDocs, defineConfig } from "fumadocs-mdx/config";
 import cliReference from "./.generated/cli-commands.json";
 import harnessRows from "./.generated/agent-harnesses.json";
 import { remarkCLIReference } from "./scripts/cli-reference.mjs";
+import { rehypeCodeTitles } from "./scripts/code-titles.mjs";
 import { remarkReferenceBlocks } from "./scripts/reference-blocks.mjs";
 
 export const docs = defineDocs({
@@ -22,6 +23,7 @@ export default defineConfig({
       [remarkCLIReference, { reference: cliReference }],
       ...preset,
     ],
+    rehypePlugins: (preset) => [rehypeCodeTitles, ...preset],
     remarkStructureOptions: {
       stringify: {
         stringify(node) {

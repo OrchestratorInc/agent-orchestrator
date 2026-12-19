@@ -60,13 +60,13 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Kodu kopyala"
 
-msgctxt "page actions"
-msgid "Copy for LLM"
-msgstr "LLM için kopyala"
-
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Bu bölümün bağlantısını kopyala"
+
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "Sayfayı kopyala"
 
 msgid "Docs"
 msgstr "Belgeler"
@@ -74,6 +74,10 @@ msgstr "Belgeler"
 msgctxt "header"
 msgid "Download"
 msgstr "İndir"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "Bu sayfayı düzenle"
 
 msgctxt "sidebar section"
 msgid "Getting started"
@@ -91,12 +95,28 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Kenar çubuğunu gizle"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "Son güncelleme: {date}"
+
 msgid "Main site"
 msgstr "Ana site"
 
 msgctxt "header"
 msgid "More"
 msgstr "Daha fazla"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "Diğer sayfa işlemleri"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "Diğer sayfalar"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "Sonraki"
 
 msgctxt "pagination"
 msgid "Next"
@@ -139,6 +159,10 @@ msgstr "Genel bakış"
 
 msgid "Page not found"
 msgstr "Sayfa bulunamadı"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "Önceki"
 
 msgctxt "pagination"
 msgid "Previous"

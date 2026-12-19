@@ -60,13 +60,13 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "コードをコピー"
 
-msgctxt "page actions"
-msgid "Copy for LLM"
-msgstr "LLM 用にコピー"
-
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "このセクションへのリンクをコピー"
+
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "ページをコピー"
 
 msgid "Docs"
 msgstr "ドキュメント"
@@ -74,6 +74,10 @@ msgstr "ドキュメント"
 msgctxt "header"
 msgid "Download"
 msgstr "ダウンロード"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "このページを編集"
 
 msgctxt "sidebar section"
 msgid "Getting started"
@@ -91,12 +95,28 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "サイドバーを隠す"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "最終更新日: {date}"
+
 msgid "Main site"
 msgstr "メインサイト"
 
 msgctxt "header"
 msgid "More"
 msgstr "その他"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "その他のページ操作"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "その他のページ"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "次へ"
 
 msgctxt "pagination"
 msgid "Next"
@@ -139,6 +159,10 @@ msgstr "概要"
 
 msgid "Page not found"
 msgstr "ページが見つかりません"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "前へ"
 
 msgctxt "pagination"
 msgid "Previous"

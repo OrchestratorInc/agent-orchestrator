@@ -15,7 +15,8 @@ import { source } from "@/lib/source";
 import { articleLocales, articlePath, localizeHref } from "@/lib/translations";
 import { Card, getMDXComponents } from "./mdx";
 import { PageEyebrow } from "./docs-shell";
-import { BottomBar, PageToc, TitleActions } from "./page-actions";
+import { lastModified } from "@/lib/last-modified";
+import { ArticleFooter, BottomBar, PageActions, PageToc } from "./page-actions";
 import { EnglishArticleNotice, LocalizedTitle } from "./page-locale";
 
 type Props = { params: Promise<{ slug?: string[] }> };
@@ -63,9 +64,11 @@ export function articleRoute(locale: SupportedLocale) {
             <>
               <header className="docs-article-header">
                 <PageEyebrow />
-                <h1 lang={locale} className="docs-title">{page.data.title}</h1>
-                {/* The Markdown copy is English, also for translated articles. */}
-                <TitleActions markdownPath={markdown} sourceUrl={githubUrl} />
+                <div className="docs-title-row">
+                  <h1 lang={locale} className="docs-title">{page.data.title}</h1>
+                  {/* The Markdown copy is English, also for translated articles. */}
+                  <PageActions markdownPath={markdown} sourceUrl={githubUrl} />
+                </div>
                 {page.data.description && (
                   <p lang={locale} className="docs-lead">{visibleProductName(page.data.description)}</p>
                 )}
@@ -74,11 +77,12 @@ export function articleRoute(locale: SupportedLocale) {
               <div lang={locale} className="docs-prose prose">
                 <MDX components={components} />
               </div>
+              <ArticleFooter modified={lastModified(page.path).toISOString()} sourceUrl={githubUrl} />
             </>
           )}
           <BottomBar />
         </article>
-        {!full && <PageToc toc={page.data.toc} markdownPath={markdown} sourceUrl={githubUrl} />}
+        {!full && <PageToc toc={page.data.toc} />}
         <JsonLd data={articleStructuredData({ title: page.data.title, description: page.data.description, slugs: page.slugs, url: page.url, locale, path: page.path })} />
       </div>
     );

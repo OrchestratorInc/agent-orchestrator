@@ -169,15 +169,27 @@ figure.shiki {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--card);
+  background: var(--inset);
   box-shadow: none;
 }
 
+/* The header bar: the language's icon and label (a command reads as
+   Terminal), with the copy button at its end. */
 figure.shiki > div:first-child:has(> figcaption, > [class*="truncate"]) {
-  height: 40px;
+  height: 38px;
+  gap: 8px;
+  padding-inline: 14px 6px;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--card);
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+figure.shiki > div:first-child:has(> figcaption, > [class*="truncate"]) > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--passive);
 }
 
 figure.shiki pre {
@@ -209,7 +221,7 @@ figure.shiki .line {
   padding-inline: 18px;
 }
 
-figure.shiki > div:has(> button[aria-label]) {
+figure.shiki > div:has(> button[aria-label]):not(:has(> figcaption, > [class*="truncate"])) {
   backdrop-filter: none;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
@@ -227,7 +239,7 @@ figure.shiki:is(:hover, :focus-within) > div:has(> button[aria-label]) {
 
 figure.shiki button[aria-label] {
   border-radius: var(--radius-control);
-  background: var(--card);
+  background: transparent;
   backdrop-filter: none;
   color: var(--muted-foreground);
 }
@@ -256,7 +268,7 @@ figure.shiki button[aria-label]:hover {
 .docs-prose thead th {
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
-  background: var(--inset);
+  background: var(--secondary);
   color: var(--muted-foreground);
   font-size: 13px;
   font-weight: 500;
@@ -340,9 +352,9 @@ figure.shiki button[aria-label]:hover {
   place-items: center;
   width: 26px;
   height: 26px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 9999px;
-  background: var(--card);
+  background: var(--background);
   color: var(--foreground);
   content: counter(docs-step);
   counter-increment: docs-step;

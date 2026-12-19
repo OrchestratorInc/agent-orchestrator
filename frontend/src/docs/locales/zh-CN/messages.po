@@ -60,13 +60,13 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "复制代码"
 
-msgctxt "page actions"
-msgid "Copy for LLM"
-msgstr "复制给 LLM"
-
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "复制此章节的链接"
+
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "复制页面"
 
 msgid "Docs"
 msgstr "文档"
@@ -74,6 +74,10 @@ msgstr "文档"
 msgctxt "header"
 msgid "Download"
 msgstr "下载"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "编辑此页"
 
 msgctxt "sidebar section"
 msgid "Getting started"
@@ -91,12 +95,28 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "隐藏侧边栏"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "最后更新于 {date}"
+
 msgid "Main site"
 msgstr "官网"
 
 msgctxt "header"
 msgid "More"
 msgstr "更多"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "更多页面操作"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "更多页面"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "下一页"
 
 msgctxt "pagination"
 msgid "Next"
@@ -139,6 +159,10 @@ msgstr "概览"
 
 msgid "Page not found"
 msgstr "页面未找到"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "上一页"
 
 msgctxt "pagination"
 msgid "Previous"

@@ -60,13 +60,13 @@ msgctxt "code block"
 msgid "Copy code"
 msgstr "Code kopiëren"
 
-msgctxt "page actions"
-msgid "Copy for LLM"
-msgstr "Kopiëren voor LLM"
-
 msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Link naar deze sectie kopiëren"
+
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "Pagina kopiëren"
 
 msgid "Docs"
 msgstr "Documentatie"
@@ -74,6 +74,10 @@ msgstr "Documentatie"
 msgctxt "header"
 msgid "Download"
 msgstr "Downloaden"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "Deze pagina bewerken"
 
 msgctxt "sidebar section"
 msgid "Getting started"
@@ -91,12 +95,28 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Zijbalk verbergen"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "Laatst bijgewerkt op {date}"
+
 msgid "Main site"
 msgstr "Hoofdsite"
 
 msgctxt "header"
 msgid "More"
 msgstr "Meer"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "Meer pagina-acties"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "Meer pagina's"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "Volgende"
 
 msgctxt "pagination"
 msgid "Next"
@@ -139,6 +159,10 @@ msgstr "Overzicht"
 
 msgid "Page not found"
 msgstr "Pagina niet gevonden"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "Vorige"
 
 msgctxt "pagination"
 msgid "Previous"

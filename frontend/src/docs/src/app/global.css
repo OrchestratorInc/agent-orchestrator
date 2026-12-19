@@ -34,6 +34,35 @@ body {
   overscroll-behavior: none;
 }
 
+/* On a wide screen the header and sidebar sit on the chrome and the page
+   reads in a panel inset from the window, as the app's center panel is. The
+   window still scrolls: the frame is a fixed outline whose outer shadow, in
+   the chrome colour, hides content as it scrolls past the panel's edges. */
+@media (min-width: 64rem) {
+  html,
+  body {
+    background: var(--chrome);
+  }
+
+  .docs-main {
+    margin-inline-end: var(--panel-inset);
+    background: var(--background);
+  }
+
+  .docs-panel-frame {
+    position: fixed;
+    top: var(--header-height);
+    right: var(--panel-inset);
+    bottom: var(--panel-inset);
+    left: var(--sidebar-width);
+    z-index: 40;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-panel);
+    box-shadow: 0 0 0 100vmax var(--chrome);
+    pointer-events: none;
+  }
+}
+
 ::selection {
   background: color-mix(in oklab, var(--color-brand-logo) 30%, transparent);
 }
@@ -74,13 +103,15 @@ body {
   height: var(--header-height);
   border-bottom: 1px solid transparent;
   background: var(--header);
-  backdrop-filter: saturate(1.4) blur(14px);
-  -webkit-backdrop-filter: saturate(1.4) blur(14px);
   transition: border-color var(--duration-moderate) var(--ease-out);
 }
 
-.docs-header[data-scrolled] {
-  border-bottom-color: var(--border-subtle);
+/* Below the panel breakpoint the page has no frame, so the header gains a
+   hairline once the page scrolls. */
+@media (max-width: 63.99rem) {
+  .docs-header[data-scrolled] {
+    border-bottom-color: var(--border-subtle);
+  }
 }
 
 .docs-logo {
@@ -299,6 +330,7 @@ body {
 
 .docs-sidebar {
   position: sticky;
+  z-index: 45;
   top: var(--header-height);
   display: none;
   width: var(--sidebar-width);
@@ -473,39 +505,182 @@ body {
 }
 
 .docs-eyebrow {
-  margin-bottom: 12px;
-  color: var(--muted-foreground);
+  margin-bottom: 10px;
+  color: var(--passive);
   font-size: 14px;
   line-height: 20px;
 }
 
+.docs-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
 .docs-title {
+  min-width: 0;
+  flex: 1 1 20rem;
   color: var(--foreground);
   font-size: 32px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.15;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
   text-wrap: balance;
 }
 
 @media (min-width: 64rem) {
   .docs-title {
-    font-size: 36px;
+    font-size: 40px;
+    line-height: 1.1;
   }
 }
 
-.docs-title-actions {
+/* Copy page: one control in two parts, the action and its menu, joined by
+   a hairline. */
+.docs-split {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  height: var(--size-control-form);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--background);
+}
+
+.docs-split-main,
+.docs-split-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--body);
+  font-size: 13px;
+  font-weight: 500;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+}
+
+.docs-split-main {
+  padding-inline: 10px 12px;
+  border-start-start-radius: calc(var(--radius-control) - 1px);
+  border-end-start-radius: calc(var(--radius-control) - 1px);
+}
+
+.docs-split-more {
+  justify-content: center;
+  width: 30px;
+  border-inline-start: 1px solid var(--border);
+  border-start-end-radius: calc(var(--radius-control) - 1px);
+  border-end-end-radius: calc(var(--radius-control) - 1px);
+}
+
+.docs-split svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.docs-split-main:hover,
+.docs-split-more:hover,
+.docs-split-more[data-state="open"] {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+.docs-split :is(.docs-split-main, .docs-split-more):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ── Article footer ──────────────────────────────────────────────────── */
+
+.docs-article-footer {
+  margin-top: 64px;
+}
+
+.docs-footer-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: 16px;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--passive);
+  font-size: 13px;
+  line-height: 20px;
 }
 
-@media (min-width: 80rem) {
-  .docs-page:not([data-full]) .docs-title-actions {
-    display: none;
+.docs-pager {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+@media (min-width: 40rem) {
+  .docs-pager {
+    grid-template-columns: 1fr 1fr;
   }
+}
+
+.docs-pager-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+
+.docs-pager-card[data-next] {
+  grid-column: 2;
+  align-items: flex-end;
+  text-align: end;
+}
+
+@media (max-width: 39.99rem) {
+  .docs-pager-card[data-next] {
+    grid-column: auto;
+  }
+}
+
+.docs-pager-card:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.docs-pager-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.docs-pager-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--passive);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.docs-pager-label svg {
+  width: 14px;
+  height: 14px;
+}
+
+.docs-pager-title {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .docs-dot {
@@ -535,7 +710,7 @@ body {
 
 .docs-lead {
   max-width: 42rem;
-  margin-top: 16px;
+  margin-top: 12px;
   color: var(--muted-foreground);
   font-size: 18px;
   line-height: 28px;
@@ -601,11 +776,6 @@ li[data-depth="3"] > .docs-toc-link {
   color: var(--foreground);
 }
 
-.docs-toc-rule {
-  height: 1px;
-  margin-block: 24px 20px;
-  background: var(--border-subtle);
-}
 
 /* ── Bottom bar ───────────────────────────────────────────────────────────
  * Pinned under the reading column, over a fade of the page: a search field,
