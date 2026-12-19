@@ -1799,6 +1799,28 @@ SELECT * FROM conversation_messages
 WHERE conversation_id = ? AND provider_item_id = ? AND provider_item_id <> ''
 LIMIT 1;
 
+-- A step's reasoning and reply share a provider item id; a later steer came too late for that reply.
+-- name: SelectSteersAfterStepReasoning :many
+SELECT steer.id FROM conversation_activities AS steer
+JOIN conversation_activities AS reasoning
+  ON reasoning.conversation_id = steer.conversation_id
+ AND reasoning.turn_id = steer.turn_id
+ AND reasoning.sequence < steer.sequence
+WHERE steer.conversation_id = sqlc.arg(conversation_id)
+  AND steer.turn_id = sqlc.arg(turn_id)
+  AND steer.kind = 'system'
+  AND json_valid(steer.detail_json)
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND reasoning.kind = 'reasoning'
+  AND reasoning.provider_item_id = sqlc.arg(provider_item_id)
+  AND reasoning.provider_item_id <> ''
+ORDER BY steer.sequence;
+
+-- name: MoveConversationActivityToSequence :exec
+UPDATE conversation_activities
+SET sequence = ?, revision = revision + 1, updated_at = ?
+WHERE id = ?;
+
 -- name: SelectConversationMessageByClientID :one
 SELECT * FROM conversation_messages
 WHERE conversation_id = ? AND client_message_id = ? AND client_message_id <> ''

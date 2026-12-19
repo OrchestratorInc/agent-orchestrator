@@ -3705,7 +3705,7 @@ func (s *Store) AppendAssistantDelta(
 			if seqErr != nil {
 				return errors.Errorf("allocate sequence: %w", seqErr)
 			}
-			return q.InsertConversationMessage(ctx, gen.InsertConversationMessageParams{
+			if err := q.InsertConversationMessage(ctx, gen.InsertConversationMessageParams{
 				ID:             messageID,
 				ConversationID: conversationID,
 				TurnID:         turnID,
@@ -3717,7 +3717,10 @@ func (s *Store) AppendAssistantDelta(
 				ProviderItemID: providerItemID,
 				CreatedAt:      now,
 				UpdatedAt:      now,
-			})
+			}); err != nil {
+				return err
+			}
+			return moveLateSteersBelowReply(ctx, q, conversationID, turnID, providerItemID, now)
 		})
 
 	default:
@@ -3753,7 +3756,7 @@ func (s *Store) SettleAssistantMessage(
 			if seqErr != nil {
 				return errors.Errorf("allocate sequence: %w", seqErr)
 			}
-			return q.InsertConversationMessage(ctx, gen.InsertConversationMessageParams{
+			if err := q.InsertConversationMessage(ctx, gen.InsertConversationMessageParams{
 				ID:             messageID,
 				ConversationID: conversationID,
 				TurnID:         turnID,
@@ -3764,7 +3767,10 @@ func (s *Store) SettleAssistantMessage(
 				ProviderItemID: providerItemID,
 				CreatedAt:      now,
 				UpdatedAt:      now,
-			})
+			}); err != nil {
+				return err
+			}
+			return moveLateSteersBelowReply(ctx, q, conversationID, turnID, providerItemID, now)
 		})
 	}
 	if err != nil {
@@ -3781,6 +3787,45 @@ func (s *Store) SettleAssistantMessage(
 		ProviderItemID: providerItemID,
 	}); err != nil {
 		return errors.Errorf("settle message %s: %w", providerItemID, err)
+	}
+	return nil
+}
+
+// Agents can finish the step they were in when a steer arrived, so that step's reply goes above the steer.
+func moveLateSteersBelowReply(
+	ctx context.Context,
+	q *gen.Queries,
+	conversationID string,
+	turnID sql.NullString,
+	providerItemID string,
+	now time.Time,
+) error {
+	if !turnID.Valid {
+		return nil
+	}
+	steers, err := q.SelectSteersAfterStepReasoning(ctx, gen.SelectSteersAfterStepReasoningParams{
+		ConversationID: conversationID,
+		TurnID:         turnID,
+		ProviderItemID: providerItemID,
+	})
+	if err != nil {
+		return errors.Errorf("find steers after reasoning %s: %w", providerItemID, err)
+	}
+	for _, id := range steers {
+		sequence, err := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
+			UpdatedAt: now,
+			ID:        conversationID,
+		})
+		if err != nil {
+			return errors.Errorf("allocate sequence: %w", err)
+		}
+		if err := q.MoveConversationActivityToSequence(ctx, gen.MoveConversationActivityToSequenceParams{
+			Sequence:  sequence,
+			UpdatedAt: now,
+			ID:        id,
+		}); err != nil {
+			return errors.Errorf("move steer %s below reply: %w", id, err)
+		}
 	}
 	return nil
 }

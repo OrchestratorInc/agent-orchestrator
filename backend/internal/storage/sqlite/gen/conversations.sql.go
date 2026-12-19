@@ -2296,6 +2296,23 @@ func (q *Queries) MoveConversationActivities(ctx context.Context, arg MoveConver
 	return err
 }
 
+const moveConversationActivityToSequence = `-- name: MoveConversationActivityToSequence :exec
+UPDATE conversation_activities
+SET sequence = ?, revision = revision + 1, updated_at = ?
+WHERE id = ?
+`
+
+type MoveConversationActivityToSequenceParams struct {
+	Sequence  int64
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) MoveConversationActivityToSequence(ctx context.Context, arg MoveConversationActivityToSequenceParams) error {
+	_, err := q.db.ExecContext(ctx, moveConversationActivityToSequence, arg.Sequence, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const moveConversationMessages = `-- name: MoveConversationMessages :exec
 UPDATE conversation_messages
 SET conversation_id = ?1, branch_id = ?2,
@@ -5854,6 +5871,53 @@ func (q *Queries) SelectSpanningPlanCopiesOnActivePath(ctx context.Context, conv
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const selectSteersAfterStepReasoning = `-- name: SelectSteersAfterStepReasoning :many
+SELECT steer.id FROM conversation_activities AS steer
+JOIN conversation_activities AS reasoning
+  ON reasoning.conversation_id = steer.conversation_id
+ AND reasoning.turn_id = steer.turn_id
+ AND reasoning.sequence < steer.sequence
+WHERE steer.conversation_id = ?1
+  AND steer.turn_id = ?2
+  AND steer.kind = 'system'
+  AND json_valid(steer.detail_json)
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND reasoning.kind = 'reasoning'
+  AND reasoning.provider_item_id = ?3
+  AND reasoning.provider_item_id <> ''
+ORDER BY steer.sequence
+`
+
+type SelectSteersAfterStepReasoningParams struct {
+	ConversationID string
+	TurnID         sql.NullString
+	ProviderItemID string
+}
+
+// A step's reasoning and reply share a provider item id; a later steer came too late for that reply.
+func (q *Queries) SelectSteersAfterStepReasoning(ctx context.Context, arg SelectSteersAfterStepReasoningParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, selectSteersAfterStepReasoning, arg.ConversationID, arg.TurnID, arg.ProviderItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
