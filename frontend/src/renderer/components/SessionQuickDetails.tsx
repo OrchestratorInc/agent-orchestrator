@@ -62,6 +62,7 @@ import {
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
+import { ChangeCountDescription } from "./ChangedFilesList";
 import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
 import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -472,8 +473,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					</span>
 					{diff.additions > 0 || diff.deletions > 0 ? (
 						<span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums" data-testid="quick-details-diff-stats">
-							{diff.additions > 0 ? <span className="text-success">+{numberFormat.format(diff.additions)}</span> : null}
-							{diff.deletions > 0 ? <span className="text-error">-{numberFormat.format(diff.deletions)}</span> : null}
+							{diff.additions > 0 ? <span aria-hidden="true" className="text-success">+{numberFormat.format(diff.additions)}</span> : null}
+							{diff.deletions > 0 ? <span aria-hidden="true" className="text-error">-{numberFormat.format(diff.deletions)}</span> : null}
+							<ChangeCountDescription additions={diff.additions} deletions={diff.deletions} />
 						</span>
 					) : (
 						<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
