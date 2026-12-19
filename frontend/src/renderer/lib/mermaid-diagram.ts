@@ -64,6 +64,10 @@ function cacheKey(code: string, theme: DiagramTheme): string {
 	return `${theme}:${code.length}:${(hash >>> 0).toString(36)}`;
 }
 
+export function getCachedMermaidDiagram(code: string, theme: DiagramTheme): string | undefined {
+	return isRenderableDiagram(code) ? cache.get(cacheKey(code, theme)) : undefined;
+}
+
 function store(key: string, svg: string): void {
 	if (svg.length > MAX_CHARS) return;
 	while (cache.size >= MAX_ENTRIES || cachedChars + svg.length > MAX_CHARS) {
