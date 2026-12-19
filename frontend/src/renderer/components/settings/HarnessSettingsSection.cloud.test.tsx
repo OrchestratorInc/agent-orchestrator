@@ -31,6 +31,12 @@ vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 	return { ...actual, useProviderConnections: () => ({ data: providerConnections.value, isSuccess: true }) };
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
+// The agents Cloud lists for the org; its own hook is covered in useCloudAgents.test.tsx.
+const cloudAgentsState = vi.hoisted(() => ({ pending: false }));
+vi.mock("../../hooks/useCloudAgents", async () => {
+	const { CLOUD_AGENT_PROVIDERS } = await import("../../lib/cloud-agents");
+	return { useCloudAgents: () => ({ agents: cloudAgentsState.pending ? undefined : CLOUD_AGENT_PROVIDERS, error: null }) };
+});
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
 const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
 // Whether the control-plane client counts as signed in, for hooks that wait for it.
@@ -260,8 +266,16 @@ describe("Cloud harness tab", () => {
 		offering.features = undefined;
 		cp.ready = false;
 		layout.wide = false;
+		cloudAgentsState.pending = false;
 	});
 	afterEach(() => cleanup());
+
+	it("says it is checking, not blank, while Cloud's agent list loads", async () => {
+		cloudAgentsState.pending = true;
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+		expect(await screen.findByRole("status")).toHaveTextContent("Checking…");
+		expect(document.querySelector("button[data-agent]")).toBeNull();
+	});
 
 	it("shows a harness with a saved base URL ready on its endpoint, not as not connected", async () => {
 		offering.features = ["custom-model-endpoints", "custom-model-sessions"];
