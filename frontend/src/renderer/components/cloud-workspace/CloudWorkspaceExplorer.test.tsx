@@ -291,6 +291,151 @@ describe("CloudWorkspaceExplorer", () => {
 		expect(retrySessionStartup).not.toHaveBeenCalled();
 	});
 
+	it("wakes a paused session only for a shown Files view with nothing read before", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused: WorkspaceSession = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } };
+		const explorer = (visible: boolean) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={paused} visible={visible} /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(explorer(false));
+		await act(async () => { await Promise.resolve(); });
+		expect(resumeSession).not.toHaveBeenCalled();
+		view.rerender(explorer(true));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+		view.unmount();
+
+		resumeSession.mockClear();
+		const clean = mixedReview();
+		clean.files = [];
+		clean.sections = { unstaged: [], staged: [], untracked: [], committed: [] };
+		clean.commits = [];
+		queryClient.setQueryData([...cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1"), "summary"], clean);
+		const cached = render(explorer(true));
+		await act(async () => { await Promise.resolve(); });
+		expect(resumeSession).not.toHaveBeenCalled();
+		act(() => useUiStore.getState().setCloudReviewUi(session.id, "", { showChanges: false }));
+		cached.rerender(explorer(true));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+	});
+
+	it("wakes a paused session for changed files whose diffs it has not read", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData([...cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1"), "summary"], mixedReview());
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={{ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } }} /></TooltipProvider>
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+	});
+
+	it("keeps a cached tree paused and wakes for a folder it has not read", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1");
+		queryClient.setQueryData([...key, "summary"], mixedReview());
+		queryClient.setQueryData([...key, "tree", ""], { entries: [{ type: "dir", name: "src", path: "src" }] });
+		act(() => useUiStore.getState().setCloudReviewUi(session.id, "", { showChanges: false }));
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={{ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } }} /></TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const folder = await screen.findByRole("treeitem", { name: /src/ });
+		expect(resumeSession).not.toHaveBeenCalled();
+		await userEvent.click(folder);
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+	});
+
+	it("keeps an earlier session's failed Files wake off the session shown now", async () => {
+		let refuse: (error: unknown) => void = () => {};
+		resumeSession.mockReset().mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; })).mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused = (id: string): WorkspaceSession => ({ ...session, id, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } });
+		const explorer = (id: string) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={paused(id)} /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(explorer("session-a"));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledWith("org-1", "session-a"));
+		view.rerender(explorer("session-b"));
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledWith("org-1", "session-b"));
+		await act(async () => { refuse(new Error("Session A could not wake")); await Promise.resolve(); });
+		expect(screen.queryByText("Session A could not wake")).not.toBeInTheDocument();
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+
+		resumeSession.mockReset().mockRejectedValue(new Error("Session C could not wake"));
+		view.rerender(explorer("session-c"));
+		expect(await screen.findByText("Session C could not wake")).toBeInTheDocument();
+		getWorkspaceReview.mockReset().mockReturnValue(new Promise(() => {}));
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={{ ...session, id: "session-d" }} /></TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText("Session C could not wake")).not.toBeInTheDocument();
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+	});
+
+	it("drops an automatic wake's refusal when the pause ends, including one that lands late", async () => {
+		getWorkspaceReview.mockReset().mockReturnValue(new Promise(() => {}));
+		resumeSession.mockReset().mockRejectedValueOnce(new Error("Refused while paused"));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused: WorkspaceSession = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } };
+		const running: WorkspaceSession = { ...paused, runtimeConnected: true, cloud: { ...paused.cloud!, desiredState: "running", observedState: "running" } };
+		const explorer = (shown: WorkspaceSession) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={shown} /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(explorer(paused));
+		expect(await screen.findByText("Refused while paused")).toBeInTheDocument();
+		view.rerender(explorer(running));
+		expect(screen.queryByText("Refused while paused")).not.toBeInTheDocument();
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+
+		let refuse: (error: unknown) => void = () => {};
+		resumeSession.mockReset().mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+		view.rerender(explorer(paused));
+		expect(screen.queryByText("Refused while paused")).not.toBeInTheDocument();
+		await waitFor(() => expect(resumeSession).toHaveBeenCalledTimes(1));
+		view.rerender(explorer(running));
+		await act(async () => { refuse(new Error("Late refusal")); await Promise.resolve(); });
+		view.rerender(explorer(paused));
+		expect(screen.queryByText("Late refusal")).not.toBeInTheDocument();
+	});
+
+	it("shows a refused wake over cached files, keeping them, with a Retry", async () => {
+		resumeSession.mockReset().mockRejectedValueOnce(new Error("Could not wake")).mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData([...cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1"), "summary"], mixedReview());
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><CloudWorkspaceExplorer session={{ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } }} /></TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("Could not wake");
+		expect(screen.getAllByText("src/App.tsx").length).toBeGreaterThan(0);
+		await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+		expect(resumeSession).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+	});
+
+	it("shows a refused Files wake with a Retry that resumes again", async () => {
+		resumeSession.mockReset().mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValue({});
+		renderExplorer({ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } });
+		expect(await screen.findByText("Network unavailable")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(resumeSession).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(screen.queryByText("Network unavailable")).not.toBeInTheDocument());
+	});
+
 	it("offers no Retry for a parked session that was then deleted", () => {
 		renderExplorer({
 			...session, runtimeConnected: false, isTerminated: true,

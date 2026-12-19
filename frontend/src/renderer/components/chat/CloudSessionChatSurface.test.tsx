@@ -3032,6 +3032,12 @@ describe("CloudSessionChatSurface", () => {
 				<CloudSessionChatSurface session={starting} />
 			</QueryClientProvider>,
 		);
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("restored draft", 3, false));
+		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("h", 1, true));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi", 2, true));
 		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledWith("org-1", session.id));
 		expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBeUndefined();
@@ -3442,9 +3448,95 @@ describe("CloudSessionChatSurface", () => {
 				<CloudSessionChatSurface session={{ ...session, runtimeConnected: false, cloud: { orgId: "org-1" } }} />
 			</QueryClientProvider>,
 		);
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError)
 			.toBe("This session was deleted. Restore it to continue."));
 		expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
+	});
+
+	it("pre-wakes once per pause per session, again after the session reconnected while another was shown", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset();
+		cloudMocks.resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused = (id: string, workerEpoch: number) => ({ ...session, id, runtimeConnected: false, cloud: { orgId: "org-1", workerEpoch } });
+		const surface = (shown: ReturnType<typeof paused>) => (
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={shown} />
+			</QueryClientProvider>
+		);
+		const view = render(surface(paused("session-a", 1)));
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("a", 1, true));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
+		view.rerender(surface(paused("session-b", 1)));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("b", 1, true));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledWith("org-1", "session-b"));
+		view.rerender(surface(paused("session-a", 1)));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("ab", 2, true));
+		expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(2);
+		view.rerender(surface(paused("session-b", 1)));
+		view.rerender(surface(paused("session-a", 2)));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("abc", 3, true));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(3));
+	});
+
+	it("pre-wakes for an edit made while the list still called a paused worker connected, if it settles soon", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.resumeSession.mockReset().mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const surface = (connected: boolean, workerEpoch = 1) => (
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, runtimeConnected: connected, cloud: { orgId: "org-1", workerEpoch } }} />
+			</QueryClientProvider>
+		);
+		const view = render(surface(true));
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hi", 2, true));
+		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
+		view.rerender(surface(false));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
+
+		cloudMocks.resumeSession.mockClear();
+		view.rerender(surface(true, 2));
+		const now = Date.now();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
+		const later = vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
+		view.rerender(surface(false, 2));
+		await act(async () => { await Promise.resolve(); });
+		later.mockRestore();
+		expect(cloudMocks.resumeSession).not.toHaveBeenCalled();
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello!", 6, true));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
+	});
+
+	it("drops a deleted-session refusal that lands after another session is shown", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset();
+		let refuse: (error: unknown) => void = () => {};
+		cloudMocks.resumeSession.mockReset().mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused = { ...session, runtimeConnected: false, cloud: { orgId: "org-1" } };
+		const view = render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={paused} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onComposerInput?.("hello", 5, true));
+		await waitFor(() => expect(cloudMocks.resumeSession).toHaveBeenCalledTimes(1));
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...paused, id: "session-2" }} />
+			</QueryClientProvider>,
+		);
+		await act(async () => {
+			refuse(new CloudCpError("This session was deleted. Restore it to continue.", { status: 409, code: "SESSION_TERMINATED" }));
+			await Promise.resolve();
+		});
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBeUndefined();
 	});
 
 	it("shows provider models and sends the selected model and effort with the next turn", async () => {

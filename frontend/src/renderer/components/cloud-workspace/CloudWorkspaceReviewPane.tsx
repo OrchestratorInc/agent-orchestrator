@@ -76,7 +76,7 @@ function isViewedRecord(file: CloudCpWorkspaceReviewFileSummary, records: Viewed
 }
 
 export function CloudWorkspaceReviewPane({
-	annotation, baseUrl, client, data, filter, onBrowseAll, onOpenFile, orgId, ready = true, repository, review, sessionId, split,
+	annotation, baseUrl, client, data, filter, onBrowseAll, onNeedsData, onOpenFile, orgId, ready = true, repository, review, sessionId, split,
 }: {
 	annotation: FileAnnotationModel;
 	baseUrl: string;
@@ -84,6 +84,8 @@ export function CloudWorkspaceReviewPane({
 	data: CloudCpWorkspaceReviewResponse;
 	filter: string;
 	onBrowseAll: () => void;
+	/** Called while a requested diff has nothing read before and the workspace cannot answer yet. */
+	onNeedsData?: () => void;
 	onOpenFile?: (path: string, options?: CloudFileOpenOptions) => void;
 	orgId: string;
 	/** False while the session's workspace cannot answer yet (useCloudWorkspaceReady): diffs wait, and those read before stay. */
@@ -171,6 +173,10 @@ export function CloudWorkspaceReviewPane({
 		enabled: ready && (!viewing || target.state === "ready"),
 		staleTime: Infinity,
 	})) });
+	const diffsWaiting = !ready && diffQueries.some((query) => query.data === undefined);
+	useEffect(() => {
+		if (diffsWaiting) onNeedsData?.();
+	}, [diffsWaiting, onNeedsData]);
 	// A view's diffs come from its commits, fenced to the tip and base its
 	// history listed; the version they carry names that content.
 	const workspaceVersion = viewing ? diffQueries.find((query) => query.data)?.data?.workspaceVersion ?? "" : data.workspaceVersion;
