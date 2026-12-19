@@ -2267,13 +2267,18 @@ paths:
       operationId: putBrowserSignins
       tags: [Projects]
       description: >-
-        Replace the caller's browser sign-ins in the project. They are stored
-        encrypted and loaded into the agent browser of every session the caller
-        starts in the project, except sessions issue intake starts. The coding
-        agent in those sessions can read every cookie. Localhost cookies are
-        refused with 422 validation_error. The response lists the caller's live
-        sessions in the project, which load the new sign-ins when told to
-        refresh.
+        Replace the caller's browser sign-ins in the project: cookies, including
+        partitioned (CHIPS) cookies with their partition, and the localStorage
+        of chosen sites. They are stored encrypted and loaded into the agent
+        browser of every session the caller starts in the project, except
+        sessions issue intake starts. Loading replaces only what the previous
+        sign-ins set, so what the person signed in to in the Browser panel
+        stays. The coding agent in those sessions can read every cookie and
+        storage item. Localhost cookies and origins are refused with 422
+        validation_error. A control plane that predates storage and partition
+        keys answers a send carrying them with 400 invalid_request. The response
+        lists the caller's live sessions in the project, which load the new
+        sign-ins when told to refresh.
       requestBody:
         required: true
         content:
@@ -2293,12 +2298,47 @@ paths:
       operationId: deleteBrowserSignins
       tags: [Projects]
       description: >-
-        Delete the caller's browser sign-ins in the project. The response lists
-        the caller's live sessions in the project, whose agent browsers clear
-        their cookies when told to refresh.
+        Delete the caller's browser sign-ins in the project, and stop keeping
+        the sign-ins of their sessions there. The response lists the caller's
+        live sessions in the project, whose agent browsers clear their cookies
+        when told to refresh.
       responses:
         "200":
           description: The sign-ins are deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins/keep:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    put:
+      operationId: putBrowserSigninsKeep
+      tags: [Projects]
+      description: >-
+        Turn keeping the sign-ins of the caller's Cloud sessions in the project
+        on or off. While on, what the agent browser of a session the caller
+        started holds (every cookie, and the localStorage of the sites it showed
+        and the sign-ins filled) replaces the caller's browser sign-ins, every
+        few minutes and when the session stops, so the next session starts
+        signed in. That includes what people the session is shared with sign in
+        to. The response lists the caller's live sessions in the project, whose
+        workers learn the change when told to refresh. With a version, the
+        change applies only while the setting is still at that version; one
+        that a later change or a clear moved past answers 409 keep_changed. A
+        control plane that predates keeping answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutBrowserSigninsKeepInput"
+      responses:
+        "200":
+          description: The caller's browser sign-ins, with the new setting.
           content:
             application/json:
               schema:
@@ -13561,6 +13601,17 @@ components:
           type: integer
         cookies:
           type: integer
+        storageOrigins:
+          type: integer
+          description: How many origins' localStorage the sign-ins hold. Absent from a control plane that predates storage.
+        keepFromSessions:
+          type: boolean
+          description: Whether the sign-ins of the caller's Cloud sessions in the project replace these. Absent from a control plane that predates keeping.
+        keepVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Moves on with every change to keepFromSessions and every clear; 0 before the caller ever chose. Absent from a control plane that predates it.
         updatedAt:
           type: string
           format: date-time
@@ -13569,6 +13620,18 @@ components:
           description: The caller's live sessions in the project, returned by PUT and DELETE.
           items:
             type: string
+    PutBrowserSigninsKeepInput:
+      type: object
+      additionalProperties: false
+      required: [keep]
+      properties:
+        keep:
+          type: boolean
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The keepVersion this change was made from. Without it, the change applies whatever came before.
     BrowserSigninCookie:
       type: object
       additionalProperties: false
@@ -13593,21 +13656,74 @@ components:
         expires:
           type: number
           description: Unix seconds; 0 for a session cookie.
+        partitionKey:
+          $ref: "#/components/schemas/BrowserSigninPartitionKey"
+    BrowserSigninPartitionKey:
+      type: object
+      additionalProperties: false
+      description: >-
+        The partition of a partitioned (CHIPS) cookie, which the browser keeps
+        only for pages under that top-level site. A partitioned cookie must be
+        secure.
+      required: [topLevelSite]
+      properties:
+        topLevelSite:
+          type: string
+          description: Scheme and registrable domain of the top-level page, e.g. https://example.com. Never localhost.
+        hasCrossSiteAncestor:
+          type: boolean
+    BrowserSigninOrigin:
+      type: object
+      additionalProperties: false
+      description: One origin's localStorage.
+      required: [origin, items]
+      properties:
+        origin:
+          type: string
+          description: An http or https origin with no path, e.g. https://app.example.com. Never localhost.
+        items:
+          type: array
+          minItems: 1
+          description: At most 5 MiB of keys and values.
+          items:
+            $ref: "#/components/schemas/BrowserSigninStorageItem"
+    BrowserSigninStorageItem:
+      type: object
+      additionalProperties: false
+      required: [key, value]
+      properties:
+        key:
+          type: string
+        value:
+          type: string
     PutBrowserSigninsInput:
       type: object
       additionalProperties: false
       required: [sites, cookies]
+      not:
+        description: Neither cookies nor storage has an entry.
+        properties:
+          cookies:
+            maxItems: 0
+          storage:
+            maxItems: 0
       properties:
         sites:
           type: integer
           minimum: 1
-          description: How many sites the cookies come from, for counts in logs and the UI.
+          description: How many sites the cookies and storage come from, for counts in logs and the UI.
         cookies:
           type: array
-          minItems: 1
+          description: May be empty when storage is sent.
           maxItems: 20000
           items:
             $ref: "#/components/schemas/BrowserSigninCookie"
+        storage:
+          type: array
+          description: Sites' localStorage, by origin; at most 16 MiB in all. At least one of cookies and storage must have an entry.
+          maxItems: 1000
+          items:
+            $ref: "#/components/schemas/BrowserSigninOrigin"
     ProjectEnvironment:
       type: object
       additionalProperties: false

@@ -5351,9 +5351,9 @@ registerCloudFolderPushIpc(ipcMain, {
 	chosenFolder: isChosenFolder,
 });
 registerCloudSigninsIpc(ipcMain, {
-	readCookies: (sourceId, profileIds, signal) => {
+	readSignins: (sourceId, profileIds, signal) => {
 		if (!browserProfileImporter) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser import is unavailable.");
-		return browserProfileImporter.readCookies(sourceId, profileIds, signal);
+		return browserProfileImporter.readSignins(sourceId, profileIds, signal);
 	},
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
@@ -5362,8 +5362,8 @@ registerCloudSigninsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
-ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
-	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
+ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, withPage: unknown) =>
+	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, withPage));
 
 function focusCloudWindow(): void {
 	const window = BaseWindow.getAllWindows()[0];

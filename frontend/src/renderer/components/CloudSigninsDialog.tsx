@@ -22,6 +22,7 @@ import { warningText } from "./settings/BrowserImportDialog";
 
 type Bridge = Partial<AoBridge>;
 type Prepared = Awaited<ReturnType<AoBridge["cloud"]["prepareBrowserSignins"]>>;
+export type CloudSigninsSent = Awaited<ReturnType<AoBridge["cloud"]["sendBrowserSignins"]>>;
 
 export function bridgeErrorMessage(reason: unknown): string {
 	const raw = reason instanceof Error ? reason.message : String(reason);
@@ -49,12 +50,14 @@ export function CloudSigninsDialog({
 	orgId,
 	projectId,
 	onSent,
+	initialSourceId,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	orgId: string;
 	projectId: string;
-	onSent: (sites: number, failed: number) => void;
+	onSent: (saved: CloudSigninsSent) => void;
+	initialSourceId?: string;
 }) {
 	const { t } = useTranslation();
 	const bridge = aoBridge as Bridge;
@@ -63,7 +66,7 @@ export function CloudSigninsDialog({
 	const [busy, setBusy] = useState<"" | "discover" | "read" | "send">("");
 	const [error, setError] = useState("");
 	const [read, setRead] = useState<Prepared | null>(null);
-	const [unticked, setUnticked] = useState<Set<string>>(new Set());
+	const [picked, setPicked] = useState<Set<string>>(new Set());
 	const [query, setQuery] = useState("");
 	const generation = useRef(0);
 
@@ -72,7 +75,7 @@ export function CloudSigninsDialog({
 		const opened = ++generation.current;
 		const live = () => generation.current === opened;
 		setRead(null);
-		setUnticked(new Set());
+		setPicked(new Set());
 		setQuery("");
 		setError("");
 		setBusy("discover");
@@ -81,25 +84,30 @@ export function CloudSigninsDialog({
 				if (!live()) return;
 				const found = profileChoices(discovery.sources);
 				setChoices(found);
-				setChoice(found.find((candidate) => candidate.profileId)?.key ?? "");
+				const preferred = found.find((candidate) => candidate.sourceId === initialSourceId);
+				setChoice((preferred?.profileId ? preferred : found.find((candidate) => candidate.profileId))?.key ?? "");
 				if (found.length === 0) setError(t("browser.signins.noSource"));
+				return preferred && !preferred.profileId ? choose(preferred.key, found) : undefined;
 			},
 			(reason) => live() && setError(bridgeErrorMessage(reason)),
 		).finally(() => live() && setBusy(""));
-		return () => void bridge.cloud?.discardBrowserSignins();
+		return () => {
+			generation.current += 1;
+			void bridge.cloud?.discardBrowserSignins();
+		};
 	}, [bridge, open, t]);
 
 	const shown = useMemo(() => {
 		const needle = query.trim().toLowerCase();
 		return (read?.sites ?? []).filter((site) => !needle || site.site.includes(needle));
 	}, [query, read]);
-	const ticked = (read?.sites ?? []).filter((site) => !unticked.has(site.site));
+	const ticked = (read?.sites ?? []).filter((site) => picked.has(site.site));
 
-	async function choose(key: string): Promise<void> {
+	async function choose(key: string, known = choices): Promise<void> {
 		setChoice(key);
 		setRead(null);
 		setError("");
-		const picked = choices.find((candidate) => candidate.key === key);
+		const picked = known.find((candidate) => candidate.key === key);
 		if (!picked || picked.profileId || !bridge.browserProfiles) return;
 		const mine = generation.current;
 		setBusy("discover");
@@ -134,7 +142,7 @@ export function CloudSigninsDialog({
 			const prepared = await bridge.cloud.prepareBrowserSignins({ sourceId: picked.sourceId, profileIds: [picked.profileId] });
 			if (generation.current !== mine) return;
 			setRead(prepared);
-			setUnticked(new Set());
+			setPicked(new Set());
 		} catch (reason) {
 			if (generation.current === mine) setError(bridgeErrorMessage(reason));
 		} finally {
@@ -150,7 +158,7 @@ export function CloudSigninsDialog({
 		try {
 			const saved = await bridge.cloud.sendBrowserSignins({ token: read.token, sites: ticked.map((site) => site.site), orgId, projectId });
 			if (generation.current === sent) onOpenChange(false);
-			onSent(saved.sites, saved.failed);
+			onSent(saved);
 		} catch (reason) {
 			if (generation.current === sent) setError(bridgeErrorMessage(reason));
 		} finally {
@@ -158,11 +166,19 @@ export function CloudSigninsDialog({
 		}
 	}
 
+	function contents(site: Prepared["sites"][number]): string {
+		const parts = [
+			...(site.cookies > 0 ? [t("browser.signins.cookies", { count: site.cookies })] : []),
+			...(site.origins > 0 ? [t("browser.signins.siteData")] : []),
+		];
+		return parts.join(" · ");
+	}
+
 	function toggle(site: string, on: boolean): void {
-		setUnticked((current) => {
+		setPicked((current) => {
 			const next = new Set(current);
-			if (on) next.delete(site);
-			else next.add(site);
+			if (on) next.add(site);
+			else next.delete(site);
 			return next;
 		});
 	}
@@ -194,7 +210,7 @@ export function CloudSigninsDialog({
 						<div className="flex min-h-0 flex-col gap-2">
 							<div className="flex items-center gap-2">
 								<Input aria-label={t("browser.signins.search", { count: read.sites.length })} className="flex-1" onChange={(event) => setQuery(event.target.value)} placeholder={t("browser.signins.search", { count: read.sites.length })} value={query} />
-								<Button onClick={() => setUnticked(ticked.length === 0 ? new Set() : new Set(read.sites.map((site) => site.site)))} type="button" variant="ghost">
+								<Button onClick={() => setPicked(ticked.length === 0 ? new Set(read.sites.map((site) => site.site)) : new Set())} type="button" variant="ghost">
 									{t(ticked.length === 0 ? "browser.signins.tickAll" : "browser.signins.untickAll")}
 								</Button>
 							</div>
@@ -202,9 +218,9 @@ export function CloudSigninsDialog({
 								{shown.map((site) => (
 									<li key={site.site}>
 										<label className="flex items-center gap-2 px-3 py-1.5 text-sm">
-											<Checkbox checked={!unticked.has(site.site)} onCheckedChange={(on) => toggle(site.site, on === true)} />
+											<Checkbox checked={picked.has(site.site)} onCheckedChange={(on) => toggle(site.site, on === true)} />
 											<span className="flex-1 truncate">{site.site}</span>
-											<span className="text-caption text-passive">{t("browser.signins.cookies", { count: site.cookies })}</span>
+											<span className="text-caption text-passive">{contents(site)}</span>
 										</label>
 									</li>
 								))}

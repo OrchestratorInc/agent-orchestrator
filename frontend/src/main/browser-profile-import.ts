@@ -1,4 +1,5 @@
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { isUtf8 } from "node:buffer";
 import { createDecipheriv, createHash, pbkdf2Sync, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -41,6 +42,21 @@ import {
 	normalizeBrowserProfileName,
 	type BrowserProfile,
 } from "../shared/browser-profiles";
+import { getDomain } from "tldts";
+import {
+	chromiumLocalStorage,
+	finishOrigins,
+	firefoxStorageOrigin,
+	firefoxStorageValue,
+	liveLevelDBFiles,
+	readLevelDB,
+	webOrigin,
+	type CookiePartitionKey,
+	type LevelDBFile,
+	type LocalStorageItem,
+	type LocalStorageOrigin,
+	type SigninCookie,
+} from "./browser-local-storage";
 import { BrowserHistoryStore, type BrowserHistoryEntry } from "./browser-history-store";
 import { BrowserProfileStore } from "./browser-profile-store";
 
@@ -52,6 +68,8 @@ const LOCAL_STATE_MAX_BYTES = 4 * 1024 * 1024;
 const STAGING_STALE_AGE_MS = 24 * 60 * 60 * 1_000;
 const SOURCE_ID_PATTERN = /^[0-9a-f]{32}$/;
 const OMITTED_COOKIE_WARNINGS = new Set<BrowserImportWarning["code"]>(["encrypted-cookies-skipped", "isolated-cookies-skipped", "invalid-cookies-skipped", "cookie-limit-truncated"]);
+const LOCAL_STORAGE_MAX_BYTES = 256 * 1024 * 1024;
+const LOCAL_STORAGE_MAX_FIREFOX_ORIGINS = 2_000;
 
 type BrowserFamily = "chromium" | "firefox" | "safari";
 
@@ -61,6 +79,7 @@ type BrowserDescriptor = {
 	family: BrowserFamily;
 	roots: (context: DiscoveryContext) => string[];
 	chromiumKeychainNames?: string[];
+	chromiumSecretApplications?: string[];
 };
 
 type DiscoveryContext = {
@@ -90,9 +109,11 @@ type InternalDiscoveryOptions = {
 	includeProtectedSource?: boolean;
 };
 
-type ImportedCookie = CookiesSetDetails & {
+type ImportedCookie = SigninCookie & {
 	dedupeKey: string;
 };
+
+type CookieReadOptions = { partitioned?: boolean };
 
 type ReadProfileData = {
 	profile: InternalSourceProfile;
@@ -141,6 +162,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Google Chrome",
 		family: "chromium",
 		chromiumKeychainNames: ["Chrome", "Google Chrome"],
+		chromiumSecretApplications: ["chrome"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "Google", "Chrome", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "Google", "Chrome")],
@@ -152,6 +174,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Microsoft Edge",
 		family: "chromium",
 		chromiumKeychainNames: ["Microsoft Edge"],
+		chromiumSecretApplications: ["microsoft-edge", "chromium"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "Microsoft", "Edge", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "Microsoft Edge")],
@@ -163,6 +186,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Brave",
 		family: "chromium",
 		chromiumKeychainNames: ["Brave", "Brave Browser"],
+		chromiumSecretApplications: ["brave", "chromium"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "BraveSoftware", "Brave-Browser", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "BraveSoftware", "Brave-Browser")],
@@ -174,6 +198,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Chromium",
 		family: "chromium",
 		chromiumKeychainNames: ["Chromium"],
+		chromiumSecretApplications: ["chromium"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "Chromium", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "Chromium")],
@@ -185,6 +210,7 @@ const DESCRIPTORS: BrowserDescriptor[] = [
 		name: "Vivaldi",
 		family: "chromium",
 		chromiumKeychainNames: ["Vivaldi"],
+		chromiumSecretApplications: ["vivaldi", "chromium"],
 		roots: (c) => platformPaths(c, {
 			win32: [joinEnv(c.env.LOCALAPPDATA, "Vivaldi", "User Data")],
 			darwin: [path.join(c.homeDir, "Library", "Application Support", "Vivaldi")],
@@ -554,14 +580,10 @@ async function hasImportableDatabase(
 
 function cookieCapability(
 	family: BrowserFamily,
-	platform: NodeJS.Platform,
 ): { support: BrowserImportSource["cookieSupport"]; reason: BrowserImportCookieSupportReason } {
 	if (family === "firefox") return { support: "supported", reason: "firefox-plaintext" };
 	if (family === "safari") return { support: "supported", reason: "safari-plaintext" };
-	return {
-		support: "partial",
-		reason: platform === "linux" ? "chromium-encryption-unsupported" : "chromium-encryption-partial",
-	};
+	return { support: "partial", reason: "chromium-encryption-partial" };
 }
 
 export class BrowserProfileImportService {
@@ -634,7 +656,7 @@ export class BrowserProfileImportService {
 				if (!root) continue;
 				const publicSourceId = opaqueSourceId(`${descriptor.id}:source`, root);
 				if (options.sourceId && publicSourceId !== options.sourceId) continue;
-				const capability = cookieCapability(descriptor.family, this.context.platform);
+				const capability = cookieCapability(descriptor.family);
 				if (descriptor.family === "safari" && !options.includeProtectedSource) {
 					sources.push({
 						descriptor,
@@ -686,7 +708,7 @@ export class BrowserProfileImportService {
 		return sources;
 	}
 
-	async readCookies(sourceId: unknown, profileIds: unknown, callerSignal: AbortSignal): Promise<{ cookies: CookiesSetDetails[]; warnings: BrowserImportWarning[] }> {
+	async readSignins(sourceId: unknown, profileIds: unknown, callerSignal: AbortSignal): Promise<{ cookies: SigninCookie[]; storage: LocalStorageOrigin[]; warnings: BrowserImportWarning[] }> {
 		if (this.disposed) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser profile import is unavailable.");
 		const signal = AbortSignal.any([callerSignal, this.lifetime.signal]);
 		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new AoError("BROWSER_IMPORT_SOURCE_INVALID", "Browser import source is invalid.");
@@ -700,18 +722,27 @@ export class BrowserProfileImportService {
 			const selected = selectedProfiles(source, profileIds);
 			await mkdir(staging, { recursive: true, mode: 0o700 });
 			const budget = new SourceBudget();
-			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, signal);
+			let created: Promise<ChromiumCookieDecryptor> | undefined;
+			const decryptor = () => created ??= ChromiumCookieDecryptor.create(source, this.context.platform, signal);
 			const cookies: ImportedCookie[] = [];
+			const storage = new Map<string, LocalStorageOrigin>();
 			const warnings: BrowserImportWarning[] = [];
 			for (const profile of selected) {
 				throwIfImportAborted(signal);
-				const data = await readProfileData(source, profile, { includeCookies: true, includeHistory: false }, staging, budget, decryptor, this.now());
+				const data = await readProfileData(source, profile, { includeCookies: true, includeHistory: false }, staging, budget, decryptor, this.now(), { partitioned: true });
 				cookies.push(...data.cookies);
 				warnings.push(...data.warnings.filter((warning) => OMITTED_COOKIE_WARNINGS.has(warning.code)));
+				throwIfImportAborted(signal);
+				const local = await readLocalStorage(source, profile, staging, signal);
+				for (const origin of local.origins) if (!storage.has(origin.origin)) storage.set(origin.origin, origin);
+				warnings.push(...local.warnings);
 			}
 			throwIfImportAborted(signal);
+			const combined = dedupeCookies(cookies);
+			if (combined.truncated > 0) warnings.push({ code: "cookie-limit-truncated", count: combined.truncated });
 			return {
-				cookies: dedupeCookies(cookies).cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details),
+				cookies: combined.cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details),
+				storage: [...storage.values()],
 				warnings: mergeWarnings(warnings),
 			};
 		} catch (error) {
@@ -954,8 +985,9 @@ async function readProfileData(
 	request: Pick<BrowserImportRequest, "includeCookies" | "includeHistory">,
 	staging: string,
 	budget: SourceBudget,
-	decryptor: ChromiumCookieDecryptor | null,
+	decryptor: ChromiumCookieDecryptor | null | (() => Promise<ChromiumCookieDecryptor>),
 	now: Date,
+	cookieOptions: CookieReadOptions = {},
 ): Promise<ReadProfileData> {
 	const warnings: BrowserImportWarning[] = [];
 	let cookies: ImportedCookie[] = [];
@@ -973,8 +1005,12 @@ async function readProfileData(
 			const outcome = source.descriptor.family === "safari"
 				? readSafariCookies(await readFile(await snapshotFile(cookieDatabase, profile.root, staging, budget)), now)
 				: source.descriptor.family === "chromium"
-					? readChromiumCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget, source.public.name), decryptor, now)
-					: readFirefoxCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget), now);
+					? await (async () => {
+						const snapshot = await snapshotSQLite(cookieDatabase, profile.root, staging, budget, source.public.name);
+						const key = typeof decryptor === "function" ? (hasEncryptedCookies(snapshot) ? await decryptor() : null) : decryptor;
+						return readChromiumCookies(snapshot, key, now, cookieOptions);
+					})()
+					: readFirefoxCookies(await snapshotSQLite(cookieDatabase, profile.root, staging, budget), now, cookieOptions);
 			if (!outcome) {
 				warnings.push({ code: "cookie-database-missing" });
 			} else {
@@ -1181,6 +1217,16 @@ async function copySQLiteSnapshot(
 }
 
 async function copyRegularFile(source: string, destination: string, maxBytes: number): Promise<void> {
+	const bytes = await readRegularFile(source, maxBytes);
+	const output = await open(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+	try {
+		await output.writeFile(bytes);
+	} finally {
+		await output.close();
+	}
+}
+
+async function readRegularFile(source: string, maxBytes: number): Promise<Buffer> {
 	const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
 	const input = await open(source, constants.O_RDONLY | noFollow);
 	try {
@@ -1190,12 +1236,7 @@ async function copyRegularFile(source: string, destination: string, maxBytes: nu
 		}
 		const bytes = await input.readFile();
 		if (bytes.length > maxBytes) throw new Error("Browser source file exceeds the snapshot size limit.");
-		const output = await open(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-		try {
-			await output.writeFile(bytes);
-		} finally {
-			await output.close();
-		}
+		return bytes;
 	} finally {
 		await input.close();
 	}
@@ -1239,36 +1280,53 @@ function withReadOnlyDatabase<T>(file: string, read: (database: Database) => T):
 	}
 }
 
-function readFirefoxCookies(file: string, now: Date): { cookies: ImportedCookie[]; skipped: number; warnings: BrowserImportWarning[] } | null {
+function readFirefoxCookies(file: string, now: Date, options: CookieReadOptions = {}): { cookies: ImportedCookie[]; skipped: number; warnings: BrowserImportWarning[] } | null {
 	return withReadOnlyDatabase(file, (database) => {
 		if (!hasTable(database, "moz_cookies")) return null;
 		const columns = tableColumns(database, "moz_cookies");
 		const hasOriginAttributes = columns.has("originAttributes");
 		const hasSameSite = columns.has("sameSite");
 		const expiryPerSecond = numberValue(database.pragma("user_version", { simple: true })) >= 16 ? 1_000 : 1;
-		const isolationWhere = hasOriginAttributes ? "WHERE COALESCE(originAttributes, '') = ''" : "";
+		const isolationWhere = !hasOriginAttributes
+			? ""
+			: options.partitioned
+				? "WHERE COALESCE(originAttributes, '') = '' OR originAttributes LIKE '^partitionKey=%'"
+				: "WHERE COALESCE(originAttributes, '') = ''";
 		const total = countRows(database, "moz_cookies");
 		const eligible = countRows(database, "moz_cookies", isolationWhere);
-		const isolatedSkipped = total - eligible;
 		const truncated = Math.max(0, eligible - BROWSER_IMPORT_MAX_COOKIES);
 		const orderBy = cookieOrder(columns, ["lastAccessed", "creationTime"]);
 		const rows = database.prepare(`
-			SELECT host, name, value, path, expiry, isSecure, isHttpOnly, ${hasSameSite ? "sameSite" : "-1 AS sameSite"}
+			SELECT host, name, value, path, expiry, isSecure, isHttpOnly, ${hasSameSite ? "sameSite" : "-1 AS sameSite"},
+				${hasOriginAttributes ? "originAttributes" : "'' AS originAttributes"}
 			FROM moz_cookies
 			${isolationWhere}
 			ORDER BY ${orderBy}
 			LIMIT ${BROWSER_IMPORT_MAX_COOKIES}
 		`).all() as Record<string, unknown>[];
-		const normalized = normalizeCookieRows(rows.map((row) => ({
-			domain: row.host,
-			name: row.name,
-			value: row.value,
-			path: row.path,
-			expires: numberValue(row.expiry) / expiryPerSecond,
-			secure: booleanValue(row.isSecure),
-			httpOnly: booleanValue(row.isHttpOnly),
-			sameSite: firefoxSameSite(numberValue(row.sameSite)),
-		})), now);
+		let partitionSkipped = 0;
+		const raw: Array<Record<string, unknown>> = [];
+		for (const row of rows) {
+			const attributes = stringValue(row.originAttributes);
+			const partitionKey = attributes ? firefoxPartitionKey(attributes, stringValue(row.host)) : undefined;
+			if (attributes && !partitionKey) {
+				partitionSkipped += 1;
+				continue;
+			}
+			raw.push({
+				domain: row.host,
+				name: row.name,
+				value: row.value,
+				path: row.path,
+				expires: numberValue(row.expiry) / expiryPerSecond,
+				secure: booleanValue(row.isSecure),
+				httpOnly: booleanValue(row.isHttpOnly),
+				sameSite: firefoxSameSite(numberValue(row.sameSite)),
+				partitionKey,
+			});
+		}
+		const normalized = normalizeCookieRows(raw, now);
+		const isolatedSkipped = total - eligible + partitionSkipped;
 		if (isolatedSkipped > 0) normalized.warnings.push({ code: "isolated-cookies-skipped", count: isolatedSkipped });
 		if (truncated > 0) normalized.warnings.push({ code: "cookie-limit-truncated", count: truncated });
 		if (!hasSameSite && rows.length > 0) normalized.warnings.push({ code: "cookie-attributes-defaulted", count: rows.length });
@@ -1277,23 +1335,196 @@ function readFirefoxCookies(file: string, now: Date): { cookies: ImportedCookie[
 	});
 }
 
+function firefoxPartitionKey(attributes: string, host: string): CookiePartitionKey | undefined {
+	const match = /^\^partitionKey=([^&]+)$/.exec(attributes);
+	if (!match) return undefined;
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(match[1]!);
+	} catch {
+		return undefined;
+	}
+	const parts = /^\((https?),([^,()]+)(?:,(\d{1,5}))?(?:,(f))?\)$/.exec(decoded);
+	if (!parts) return undefined;
+	const topLevelSite = webOrigin(`${parts[1]}://${parts[2]}`);
+	if (!topLevelSite) return undefined;
+	const cookieSite = registrableSite(host.replace(/^\./, ""));
+	const topSite = registrableSite(new URL(topLevelSite).hostname);
+	return { topLevelSite, hasCrossSiteAncestor: parts[4] === "f" || cookieSite !== topSite };
+}
+
+function registrableSite(host: string): string {
+	const bare = host.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+	return getDomain(bare, { allowPrivateDomains: true }) ?? bare;
+}
+
+async function readLocalStorage(
+	source: InternalSource,
+	profile: InternalSourceProfile,
+	staging: string,
+	signal: AbortSignal,
+): Promise<{ origins: LocalStorageOrigin[]; warnings: BrowserImportWarning[] }> {
+	if (source.descriptor.family === "safari") return { origins: [], warnings: [{ code: "local-storage-unsupported" }] };
+	try {
+		const read = source.descriptor.family === "chromium"
+			? await readChromiumLocalStorage(profile)
+			: await readFirefoxLocalStorage(profile, staging, signal);
+		const skipped = read.skipped + read.oversized;
+		return { origins: read.origins, warnings: skipped > 0 ? [{ code: "local-storage-skipped", count: skipped }] : [] };
+	} catch (error) {
+		throwIfImportAborted(signal);
+		return { origins: [], warnings: [{ code: "local-storage-skipped" }] };
+	}
+}
+
+async function readLiveLevelDBFiles(directory: string, names: string[], root: string): Promise<ReturnType<typeof liveLevelDBFiles>> {
+	if (!names.includes("CURRENT")) return null;
+	try {
+		const current = (await readRegularFile(await preflightContainedFile(path.join(directory, "CURRENT"), root, 4096, new SourceBudget()), 4096)).toString("utf8").trim();
+		if (!/^MANIFEST-\d+$/.test(current) || !names.includes(current)) return null;
+		const manifest = await preflightContainedFile(path.join(directory, current), root, LOCAL_STORAGE_MAX_BYTES, new SourceBudget());
+		return liveLevelDBFiles(await readRegularFile(manifest, LOCAL_STORAGE_MAX_BYTES));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") throw error;
+		return null;
+	}
+}
+
+function isLiveLevelDBFile(name: string, live: ReturnType<typeof liveLevelDBFiles>): boolean {
+	if (!live) return true;
+	const number = Number(name.slice(0, name.indexOf(".")));
+	return name.endsWith(".log") ? number >= live.minLog : live.tables.has(number);
+}
+
+async function readChromiumLocalStorage(profile: InternalSourceProfile): Promise<{ origins: LocalStorageOrigin[]; oversized: number; skipped: number }> {
+	const directory = path.join(profile.root, "Local Storage", "leveldb");
+	for (let attempt = 0; ; attempt += 1) {
+		let names: string[];
+		try {
+			names = await readdir(directory);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return { origins: [], oversized: 0, skipped: 0 };
+			throw error;
+		}
+		try {
+			const files: LevelDBFile[] = [];
+			let total = 0;
+			const live = await readLiveLevelDBFiles(directory, names, profile.root);
+			const tables = new Set(names.filter((candidate) => /^\d+\.(ldb|sst)$/.test(candidate)).map((candidate) => Number(candidate.slice(0, candidate.indexOf(".")))));
+			if (live && [...live.tables].some((table) => !tables.has(table))) {
+				if (attempt < 2) continue;
+				throw new AoError("BROWSER_SITE_DATA_UNREADABLE", "A LevelDB table the MANIFEST lists is missing.");
+			}
+			for (const name of names.filter((candidate) => /^\d+\.(log|ldb|sst)$/.test(candidate) && isLiveLevelDBFile(candidate, live)).sort()) {
+				const canonical = await preflightContainedFile(path.join(directory, name), profile.root, LOCAL_STORAGE_MAX_BYTES, new SourceBudget());
+				const bytes = await readRegularFile(canonical, LOCAL_STORAGE_MAX_BYTES - total);
+				total += bytes.length;
+				files.push({ name, bytes });
+			}
+			const level = readLevelDB(files);
+			const local = chromiumLocalStorage(level.entries);
+			return { origins: local.origins, oversized: local.oversized, skipped: level.unreadable };
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || attempt >= 2) throw error;
+		}
+	}
+}
+
+async function readFirefoxLocalStorage(
+	profile: InternalSourceProfile,
+	staging: string,
+	signal: AbortSignal,
+): Promise<{ origins: LocalStorageOrigin[]; oversized: number; skipped: number }> {
+	let names: string[];
+	try {
+		names = await readdir(path.join(profile.root, "storage", "default"));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { origins: [], oversized: 0, skipped: 0 };
+		throw error;
+	}
+	const budget = new SourceBudget();
+	const origins = new Map<string, LocalStorageItem[]>();
+	let skipped = 0;
+	let seen = 0;
+	for (const name of names.sort()) {
+		throwIfImportAborted(signal);
+		const origin = firefoxStorageOrigin(name);
+		if (!origin) continue;
+		let file: string | null;
+		try {
+			file = await findDatabase(profile.root, [path.join("storage", "default", name, "ls", "data.sqlite")], true);
+		} catch {
+			throwIfImportAborted(signal);
+			skipped += 1;
+			continue;
+		}
+		if (!file) continue;
+		seen += 1;
+		if (seen > LOCAL_STORAGE_MAX_FIREFOX_ORIGINS) {
+			skipped += 1;
+			continue;
+		}
+		let snapshot: string | undefined;
+		try {
+			snapshot = await snapshotSQLite(file, profile.root, staging, budget);
+			origins.set(origin, readFirefoxStorageItems(snapshot));
+		} catch {
+			throwIfImportAborted(signal);
+			skipped += 1;
+		} finally {
+			if (snapshot) await rm(snapshot, { force: true }).catch(() => undefined);
+		}
+	}
+	const finished = finishOrigins(origins);
+	return { origins: finished.origins, oversized: finished.oversized, skipped };
+}
+
+function readFirefoxStorageItems(file: string): LocalStorageItem[] {
+	return withReadOnlyDatabase(file, (database) => {
+		if (!hasTable(database, "data")) return [];
+		const columns = new Set((database.prepare("PRAGMA table_info(data)").all() as Array<{ name: string }>).map((column) => column.name));
+		const rows = database.prepare(`
+			SELECT key, value,
+				${columns.has("conversion_type") ? "conversion_type" : "NULL AS conversion_type"},
+				${columns.has("compression_type") ? "compression_type" : columns.has("compressed") ? "compressed AS compression_type" : "0 AS compression_type"}
+			FROM data
+		`).all() as Record<string, unknown>[];
+		const items: LocalStorageItem[] = [];
+		for (const row of rows) {
+			const conversion = row.conversion_type === null || row.conversion_type === undefined ? null : numberValue(row.conversion_type);
+			const value = firefoxStorageValue(row.value, conversion, numberValue(row.compression_type));
+			if (typeof row.key === "string" && value !== null) items.push({ key: row.key, value });
+		}
+		return items;
+	});
+}
+
+function hasEncryptedCookies(file: string): boolean {
+	return withReadOnlyDatabase(file, (database) => hasTable(database, "cookies") && tableColumns(database, "cookies").has("encrypted_value")
+		&& database.prepare("SELECT 1 FROM cookies WHERE COALESCE(value, '') = '' AND length(encrypted_value) > 0 LIMIT 1").get() !== undefined);
+}
+
 function readChromiumCookies(
 	file: string,
 	decryptor: ChromiumCookieDecryptor | null,
 	now: Date,
+	options: CookieReadOptions = {},
 ): { cookies: ImportedCookie[]; skipped: number; warnings: BrowserImportWarning[] } {
 	return withReadOnlyDatabase(file, (database) => {
 		requireTable(database, "cookies", "The selected Chromium profile does not contain supported cookie data.");
 		const columns = tableColumns(database, "cookies");
 		const hasPartitionKey = columns.has("top_frame_site_key");
-		const isolationWhere = hasPartitionKey ? "WHERE COALESCE(top_frame_site_key, '') = ''" : "";
+		const hasAncestor = columns.has("has_cross_site_ancestor");
+		const isolationWhere = hasPartitionKey && !options.partitioned ? "WHERE COALESCE(top_frame_site_key, '') = ''" : "";
 		const total = countRows(database, "cookies");
 		const eligible = countRows(database, "cookies", isolationWhere);
-		const isolatedSkipped = total - eligible;
+		let isolatedSkipped = total - eligible;
 		const truncated = Math.max(0, eligible - BROWSER_IMPORT_MAX_COOKIES);
 		const orderBy = cookieOrder(columns, ["last_access_utc", "creation_utc"]);
 		const rows = database.prepare(`
-			SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite
+			SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite,
+				${hasPartitionKey ? "top_frame_site_key" : "'' AS top_frame_site_key"},
+				${hasAncestor ? "has_cross_site_ancestor" : "1 AS has_cross_site_ancestor"}
 			FROM cookies
 			${isolationWhere}
 			ORDER BY ${orderBy}
@@ -1303,14 +1534,21 @@ function readChromiumCookies(
 		const raw: Array<Record<string, unknown>> = [];
 		for (const row of rows) {
 			const domain = stringValue(row.host_key);
+			const topFrame = stringValue(row.top_frame_site_key);
+			const topLevelSite = topFrame ? webOrigin(topFrame) : null;
+			if (topFrame && !topLevelSite) {
+				isolatedSkipped += 1;
+				continue;
+			}
 			let value = stringValue(row.value);
 			if (!value) {
 				const encrypted = Buffer.isBuffer(row.encrypted_value) ? row.encrypted_value : Buffer.alloc(0);
-				value = decryptor?.decrypt(encrypted, domain) ?? "";
-				if (!value && encrypted.length > 0) {
+				const decrypted = decryptor?.decrypt(encrypted, domain) ?? null;
+				if (decrypted === null && encrypted.length > 0) {
 					encryptedSkipped += 1;
 					continue;
 				}
+				value = decrypted ?? "";
 			}
 			raw.push({
 				domain,
@@ -1321,6 +1559,7 @@ function readChromiumCookies(
 				secure: booleanValue(row.is_secure),
 				httpOnly: booleanValue(row.is_httponly),
 				sameSite: chromiumSameSite(numberValue(row.samesite)),
+				...(topLevelSite ? { partitionKey: { topLevelSite, hasCrossSiteAncestor: booleanValue(row.has_cross_site_ancestor) } } : {}),
 			});
 		}
 		const normalized = normalizeCookieRows(raw, now);
@@ -1462,6 +1701,11 @@ function normalizeCookieRows(
 		const cookiePath = stringValue(row.path) || "/";
 		const secure = row.secure === true;
 		const sameSite = row.sameSite as CookiesSetDetails["sameSite"];
+		const partitionKey = row.partitionKey as CookiePartitionKey | undefined;
+		if (partitionKey && !secure) {
+			invalid += 1;
+			continue;
+		}
 		try {
 			const url = new URL(`${secure ? "https" : "http"}://${hostname}${cookiePath.startsWith("/") ? cookiePath : `/${cookiePath}`}`).href;
 			cookies.push({
@@ -1476,7 +1720,8 @@ function normalizeCookieRows(
 				httpOnly: row.httpOnly === true,
 				...(sameSite ? { sameSite } : {}),
 				...(expirationDate !== undefined ? { expirationDate } : {}),
-				dedupeKey: `${name}\0${domain}\0${cookiePath}`,
+				...(partitionKey ? { partitionKey } : {}),
+				dedupeKey: `${name}\0${domain}\0${cookiePath}${partitionKey ? `\0${partitionKey.topLevelSite}\0${partitionKey.hasCrossSiteAncestor}` : ""}`,
 			});
 		} catch {
 			invalid += 1;
@@ -1715,6 +1960,7 @@ class ChromiumCookieDecryptor {
 	private constructor(
 		private readonly platform: NodeJS.Platform,
 		private readonly key: Buffer | null,
+		private readonly linuxKeys: Buffer[] = [],
 	) {}
 
 	static async create(source: InternalSource, platform: NodeJS.Platform, signal: AbortSignal): Promise<ChromiumCookieDecryptor> {
@@ -1735,6 +1981,13 @@ class ChromiumCookieDecryptor {
 		if (platform === "darwin") {
 			return new ChromiumCookieDecryptor(platform, await readMacChromiumPassword(source.descriptor.chromiumKeychainNames ?? [], signal));
 		}
+		if (platform === "linux") {
+			const stored = await readLinuxChromiumPassword(source.descriptor.chromiumSecretApplications ?? [], signal);
+			return new ChromiumCookieDecryptor(platform, linuxChromiumKey("peanuts"), [
+				...(stored ? [linuxChromiumKey(stored)] : []),
+				linuxChromiumKey(""),
+			]);
+		}
 		return new ChromiumCookieDecryptor(platform, null);
 	}
 
@@ -1742,6 +1995,7 @@ class ChromiumCookieDecryptor {
 		if (encrypted.length === 0 || !this.key) return null;
 		if (this.platform === "win32") return decryptWindowsChromiumCookie(encrypted, this.key, host);
 		if (this.platform === "darwin") return decryptMacChromiumCookie(encrypted, this.key, host);
+		if (this.platform === "linux") return decryptLinuxChromiumCookie(encrypted, { v10: this.key, v11: this.linuxKeys }, host);
 		return null;
 	}
 }
@@ -1765,12 +2019,12 @@ export async function readMacChromiumPassword(
 			// Denial, cancellation and timeout must not trigger another prompt.
 			if ((error as { code?: unknown }).code === 44) continue;
 			if ((error as { killed?: boolean }).killed) {
-				throw new Error("Timed out waiting for macOS Safe Storage access. Retry and respond to the macOS prompt, or turn off cookies to import history only.");
+				throw new AoError("BROWSER_SAFE_STORAGE_TIMEOUT", "Timed out waiting for macOS Safe Storage access. Retry and respond to the macOS prompt, or turn off cookies to import history only.");
 			}
-			throw new Error("macOS did not grant access to the browser's Safe Storage key. Retry and allow access, or turn off cookies to import history only.");
+			throw new AoError("BROWSER_SAFE_STORAGE_DENIED", "macOS did not grant access to the browser's Safe Storage key. Retry and allow access, or turn off cookies to import history only.");
 		}
 	}
-	throw new Error("The browser's Safe Storage key was not found. Turn off cookies to import history only.");
+	throw new AoError("BROWSER_SAFE_STORAGE_MISSING", "The browser's Safe Storage key was not found. Turn off cookies to import history only.");
 }
 
 export function decryptWindowsChromiumCookie(encrypted: Buffer, key: Buffer, host: string): string | null {
@@ -1803,6 +2057,49 @@ function decryptMacChromiumCookie(encrypted: Buffer, password: Buffer, host: str
 	} catch {
 		return null;
 	}
+}
+
+export function linuxChromiumKey(password: string): Buffer {
+	return pbkdf2Sync(password, "saltysalt", 1, 16, "sha1");
+}
+
+export function decryptLinuxChromiumCookie(encrypted: Buffer, keys: { v10: Buffer; v11: Buffer[] }, host: string): string | null {
+	const prefix = encrypted.subarray(0, 3).toString();
+	for (const key of prefix === "v10" ? [keys.v10] : prefix === "v11" ? keys.v11 : []) {
+		const value = decryptChromiumCBC(encrypted, key, host);
+		if (value !== null) return value;
+	}
+	return null;
+}
+
+function decryptChromiumCBC(encrypted: Buffer, key: Buffer, host: string): string | null {
+	try {
+		const decipher = createDecipheriv("aes-128-cbc", key, Buffer.alloc(16, 0x20));
+		const value = stripChromiumCookieHostDigest(Buffer.concat([decipher.update(encrypted.subarray(3)), decipher.final()]), host);
+		return isUtf8(value) ? value.toString("utf8") : null;
+	} catch {
+		return null;
+	}
+}
+
+export async function readLinuxChromiumPassword(
+	applications: string[],
+	signal: AbortSignal,
+	run: typeof execFileAsync = execFileAsync,
+): Promise<string | null> {
+	for (const application of applications) {
+		try {
+			const { stdout } = await run("secret-tool", ["lookup", "application", application], {
+				timeout: 60_000, maxBuffer: 16 * 1024, signal,
+			});
+			const password = stdout.trim();
+			if (password) return password;
+		} catch (error) {
+			throwIfImportAborted(signal);
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		}
+	}
+	return null;
 }
 
 function stripChromiumCookieHostDigest(plaintext: Buffer, host: string): Buffer {

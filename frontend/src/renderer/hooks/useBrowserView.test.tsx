@@ -2005,11 +2005,42 @@ describe("useBrowserView", () => {
 				const lookup = vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValueOnce("").mockResolvedValue(agentUrl);
 				renderHook(() => useBrowserView({ sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false }));
 				await act(() => vi.advanceTimersByTimeAsync(0));
-				expect(lookup).toHaveBeenCalledWith("https://cp.example", "org-1", "ses-1");
+				expect(lookup).toHaveBeenCalledWith("https://cp.example", "org-1", "ses-1", false);
 				await act(() => vi.advanceTimersByTimeAsync(2_000));
 				expect(lookup).toHaveBeenCalledTimes(2);
 				expect(browser.openTab).toHaveBeenCalledWith({ viewId: "42:ses-1", url: agentUrl });
 				expect(remoteLookup).not.toHaveBeenCalled();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("brings a cloud session's agent browser back once the person closed its last tab and it shows a page again", async () => {
+			vi.useFakeTimers();
+			try {
+				const browser = setupBridge();
+				const agentTab = { id: "a1", url: "https://news.example/", title: "News", active: false, remote: { tabId: "R1" } };
+				const ownTab = { id: "t1", url: "", title: "", active: true };
+				let closed = false;
+				browser.getTabs.mockImplementation(async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: closed ? [ownTab] : [ownTab, agentTab] }));
+				const lookup = vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockImplementation(async (_base, _org, _session, withPage) =>
+					withPage && lookup.mock.calls.filter(([, , , page]) => page).length < 2 ? "" : agentUrl);
+				renderHook(() => useBrowserView({ sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false }));
+				await act(() => vi.advanceTimersByTimeAsync(0));
+				expect(browser.openTab).toHaveBeenCalledTimes(1);
+
+				await act(() => vi.advanceTimersByTimeAsync(15_000));
+				expect(lookup).toHaveBeenCalledTimes(1);
+				expect(browser.openTab).toHaveBeenCalledTimes(1);
+
+				closed = true;
+				await act(() => vi.advanceTimersByTimeAsync(15_000));
+				expect(lookup).toHaveBeenLastCalledWith("https://cp.example", "org-1", "ses-1", true);
+				expect(browser.openTab).toHaveBeenCalledTimes(1);
+
+				await act(() => vi.advanceTimersByTimeAsync(15_000));
+				expect(browser.openTab).toHaveBeenCalledTimes(2);
+				expect(browser.openTab).toHaveBeenLastCalledWith({ viewId: "42:ses-1", url: agentUrl });
 			} finally {
 				vi.useRealTimers();
 			}

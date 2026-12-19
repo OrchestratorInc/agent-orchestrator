@@ -167,12 +167,17 @@ describe("BrowserProfileStore", () => {
 
 	it("deletes a profile at the binding limit and reloads the retained Temporary bindings", async () => {
 		const stateDir = await makeStateDir();
-		const store = new BrowserProfileStore({ stateDir });
-		const kept = await store.createProfile("Personal");
-		const deleted = await store.createProfile("Work");
+		const created = new BrowserProfileStore({ stateDir });
+		const kept = await created.createProfile("Personal");
+		const deleted = await created.createProfile("Work");
+		const registryPath = path.join(stateDir, "browser-profiles.json");
+		const registry = JSON.parse(await readFile(registryPath, "utf8")) as { bindings: Record<string, { profileId: string; updatedAt: string }> };
 		for (let index = 0; index < BROWSER_PROFILE_MAX_BINDINGS; index += 1) {
-			await store.bindSession(`worker-${index}`, index % 2 === 0 ? deleted.id : kept.id);
+			registry.bindings[`worker-${index}`] = { profileId: index % 2 === 0 ? deleted.id : kept.id, updatedAt: new Date(index).toISOString() };
 		}
+		await writeFile(registryPath, JSON.stringify(registry), "utf8");
+		const store = new BrowserProfileStore({ stateDir });
+		expect((await store.load()).error).toBeUndefined();
 
 		await store.deleteProfile(deleted.id);
 

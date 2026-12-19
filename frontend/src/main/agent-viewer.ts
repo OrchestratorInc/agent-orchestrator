@@ -37,11 +37,12 @@ export const agentViewerUrl = (host: string, port: number): string => `https://$
  * agent first uses it and answers {"running":false} until then; showing the
  * viewer would start it.
  */
-export async function agentBrowserRunning(response: Response | null): Promise<boolean> {
+export async function agentBrowserRunning(response: Response | null, withPage = false): Promise<boolean> {
 	if (!response?.ok) {
 		await response?.body?.cancel().catch(() => undefined);
 		return false;
 	}
-	const stats: unknown = await response.json().catch(() => undefined);
-	return (stats as { running?: unknown } | null | undefined)?.running !== false;
+	const stats = (await response.json().catch(() => undefined)) as { running?: unknown; tabs?: unknown } | null | undefined;
+	if (stats?.running === false) return false;
+	return !withPage || (Array.isArray(stats?.tabs) && stats.tabs.length > 0);
 }

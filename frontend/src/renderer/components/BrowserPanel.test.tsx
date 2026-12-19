@@ -13,6 +13,8 @@ import { reorderBrowserTabs } from "../lib/browser-tab-order";
 import { useBrowserView, type BrowserNavState } from "../hooks/useBrowserView";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
+import { CloudSigninsDialog } from "./CloudSigninsDialog";
+import { CLOUD_SIGNINS_START_DISMISSED_KEY, resetBrowserImportStartCache } from "./BrowserImportStart";
 import type { WorkspaceSession } from "../types/workspace";
 import { tabFadeClassName, tabWideActionTitleClassName } from "./TerminalTabFrame";
 import { TooltipProvider } from "./ui/tooltip";
@@ -257,6 +259,8 @@ describe("BrowserPanel", () => {
 	}
 
 	beforeEach(() => {
+		resetBrowserImportStartCache();
+		window.localStorage.setItem(CLOUD_SIGNINS_START_DISMISSED_KEY, "1");
 		useUiStore.setState({ globalToast: null, settingsModal: null });
 		hookState.navigate.mockReset();
 		hookState.goBack.mockReset();
@@ -913,6 +917,152 @@ describe("BrowserPanel", () => {
 
 		await openBrowserControls();
 		expect(screen.getByRole("menuitem", { name: "Take a screenshot" })).toHaveAttribute("data-disabled");
+	});
+
+	it("asks before keeping a Cloud session's sign-ins and stops without asking", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		const status = vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue({ keepFromSessions: false });
+		const keep = vi.spyOn(aoBridge.cloud, "keepBrowserSignins").mockImplementation(async ({ keep }) => ({ keepFromSessions: keep, sessions: 0, failed: 0 }));
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+		await waitFor(() => expect(status).toHaveBeenCalledWith({ orgId: "org-1", projectId: "ws-1" }));
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions" }));
+		const confirm = await screen.findByRole("dialog", { name: "Keep sign-ins from Cloud sessions?" });
+		expect(within(confirm).getByText(/What they sign in to is kept as yours/)).toBeInTheDocument();
+		expect(keep).not.toHaveBeenCalled();
+		await userEvent.click(within(confirm).getByRole("button", { name: "Keep sign-ins" }));
+		await waitFor(() => expect(keep).toHaveBeenCalledWith({ orgId: "org-1", projectId: "ws-1", keep: true }));
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: true }));
+		await waitFor(() => expect(keep).toHaveBeenLastCalledWith({ orgId: "org-1", projectId: "ws-1", keep: false }));
+		expect(screen.queryByRole("dialog", { name: "Keep sign-ins from Cloud sessions?" })).not.toBeInTheDocument();
+	});
+
+	it("clears sign-ins only once the person confirms", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		const clear = vi.spyOn(aoBridge.cloud, "clearBrowserSignins");
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: /Clear sign-ins from/ })).getByRole("button", { name: "Cancel" }));
+		expect(clear).not.toHaveBeenCalled();
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: /Clear sign-ins from/ })).getByRole("button", { name: "Clear sign-ins" }));
+		await waitFor(() => expect(clear).toHaveBeenCalledWith({ orgId: "org-1", projectId: "ws-1" }));
+	});
+
+	it("starts the Cloud sign-ins dialog with no site ticked, so only the sites someone picks are sent", async () => {
+		vi.spyOn(aoBridge.browserProfiles, "discoverImportSources").mockResolvedValue({
+			sources: [{ id: "chrome", name: "Chrome", family: "chromium", profiles: [{ id: "Default", name: "Default", default: true }], cookieSupport: "supported", cookieSupportReason: "chromium-encryption-partial", historySupport: true }],
+		});
+		vi.spyOn(aoBridge.cloud, "prepareBrowserSignins").mockResolvedValue({
+			token: "t",
+			sites: [{ site: "github.com", cookies: 17, origins: 1 }, { site: "linear.app", cookies: 4, origins: 0 }],
+			warnings: [],
+		});
+		const send = vi.spyOn(aoBridge.cloud, "sendBrowserSignins");
+		render(<CloudSigninsDialog open onOpenChange={() => undefined} orgId="o" projectId="p" onSent={() => undefined} />);
+
+		await waitFor(() => expect(screen.getByRole("button", { name: "Read sign-ins" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("button", { name: "Read sign-ins" }));
+		const list = await screen.findByRole("list");
+		for (const box of within(list).getAllByRole("checkbox")) expect(box).not.toBeChecked();
+		expect(screen.getByRole("button", { name: "Send 0 sites" })).toBeDisabled();
+
+		await userEvent.click(within(list).getByText("github.com"));
+		await userEvent.click(screen.getByRole("button", { name: "Send 1 site" }));
+		await waitFor(() => expect(send).toHaveBeenCalledWith({ token: "t", sites: ["github.com"], orgId: "o", projectId: "p" }));
+	});
+
+	it("opens the Cloud sign-ins dialog on the browser picked from the blank tab, finding Safari's profiles first", async () => {
+		const chrome = { id: "chrome", name: "Chrome", family: "chromium" as const, profiles: [{ id: "Default", name: "Default", default: true }], cookieSupport: "supported" as const, cookieSupportReason: "chromium-encryption-partial" as const, historySupport: true as const };
+		const safari = { id: "safari", name: "Safari", family: "safari" as const, profiles: [], profilesDeferred: true as const, cookieSupport: "supported" as const, cookieSupportReason: "safari-plaintext" as const, historySupport: true as const };
+		const discover = vi.spyOn(aoBridge.browserProfiles, "discoverImportSources").mockImplementation(async (input) => input?.sourceId === "safari"
+			? { sources: [{ ...safari, profilesDeferred: undefined, profiles: [{ id: "personal", name: "Personal", default: true }] }] }
+			: { sources: [chrome, safari] });
+		const prepare = vi.spyOn(aoBridge.cloud, "prepareBrowserSignins").mockResolvedValue({ token: "t", sites: [], warnings: [] });
+		render(<CloudSigninsDialog initialSourceId="safari" open onOpenChange={() => undefined} orgId="o" projectId="p" onSent={() => undefined} />);
+
+		await waitFor(() => expect(discover).toHaveBeenCalledWith({ sourceId: "safari" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Read sign-ins" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("button", { name: "Read sign-ins" }));
+		expect(prepare).toHaveBeenCalledWith({ sourceId: "safari", profileIds: ["personal"] });
+	});
+
+	it("does not go on to find Safari's profiles when the Cloud sign-ins dialog closes while looking for browsers", async () => {
+		const safari = { id: "safari", name: "Safari", family: "safari" as const, profiles: [], profilesDeferred: true as const, cookieSupport: "supported" as const, cookieSupportReason: "safari-plaintext" as const, historySupport: true as const };
+		let answer: (discovery: { sources: Array<typeof safari> }) => void = () => undefined;
+		const discover = vi.spyOn(aoBridge.browserProfiles, "discoverImportSources").mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+		const view = render(<CloudSigninsDialog initialSourceId="safari" open onOpenChange={() => undefined} orgId="o" projectId="p" onSent={() => undefined} />);
+		await waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
+
+		view.rerender(<CloudSigninsDialog initialSourceId="safari" open={false} onOpenChange={() => undefined} orgId="o" projectId="p" onSent={() => undefined} />);
+		await act(async () => answer({ sources: [safari] }));
+		expect(discover).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not let a status read from before Clear turn keeping back on", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		let answerFirst: (status: { keepFromSessions: boolean }) => void = () => undefined;
+		const status = vi.spyOn(aoBridge.cloud, "browserSigninsStatus")
+			.mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }))
+			.mockResolvedValue({ keepFromSessions: false });
+		vi.spyOn(aoBridge.cloud, "clearBrowserSignins").mockResolvedValue({ sites: 0, cookies: 0, origins: 0, sessions: 0, failed: 0, skippedOrigins: 0, siteDataRefused: false, partitionedDropped: false });
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+		await waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: /Clear sign-ins from/ })).getByRole("button", { name: "Clear sign-ins" }));
+		await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+		await act(async () => answerFirst({ keepFromSessions: true }));
+
+		await openBrowserControls();
+		expect(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: false })).toBeInTheDocument();
+	});
+
+	it("reads keeping again when a Clear fails, so the switch shows what the server kept", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		const status = vi.spyOn(aoBridge.cloud, "browserSigninsStatus")
+			.mockResolvedValueOnce({ keepFromSessions: false })
+			.mockResolvedValue({ keepFromSessions: true });
+		vi.spyOn(aoBridge.cloud, "clearBrowserSignins").mockRejectedValue(new Error("Orchestrator Cloud answered 503."));
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+		await waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Clear sign-ins" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: /Clear sign-ins from/ })).getByRole("button", { name: "Clear sign-ins" }));
+		await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+
+		await openBrowserControls();
+		expect(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: true })).toBeInTheDocument();
+	});
+
+	it("does not apply a keep answer for the previous project to the next one", async () => {
+		const cloudSession: WorkspaceSession = { ...session, cloud: { orgId: "org-1" } };
+		vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue({ keepFromSessions: false });
+		let answerKeep: (kept: { keepFromSessions: boolean; sessions: number; failed: number }) => void = () => undefined;
+		vi.spyOn(aoBridge.cloud, "keepBrowserSignins").mockImplementation(() => new Promise((resolve) => { answerKeep = resolve; }));
+		const view = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />);
+
+		await openBrowserControls();
+		await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: "Keep sign-ins from Cloud sessions?" })).getByRole("button", { name: "Keep sign-ins" }));
+		view.rerender(
+			<TooltipProvider>
+				<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...cloudSession, workspaceId: "ws-2" }} />
+			</TooltipProvider>,
+		);
+		await act(async () => answerKeep({ keepFromSessions: true, sessions: 0, failed: 0 }));
+
+		await openBrowserControls();
+		expect(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions", checked: false })).toBeInTheDocument();
 	});
 
 	it("opens download history from the browser controls menu", async () => {

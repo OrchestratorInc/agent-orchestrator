@@ -198,6 +198,8 @@ export {
   shouldHandleAppShortcutInBrowserContext,
 };
 
+const AGENT_VIEWER_RETRY_MS = 15_000;
+
 export function createBrowserViewHost(
   options: BrowserViewHostOptions,
 ): BrowserViewHost {
@@ -717,9 +719,20 @@ export function createBrowserViewHost(
     const sendNavigationUsage = (kind: NavigationUsageKind | undefined) => {
       if (kind && isCurrentEntry()) shellWebContents.send("browser:usage", kind);
     };
+    // A viewer that failed to load still marks its tab as the agent's, so the
+    // panel would wait on it: load it again while the tab is open, unless the
+    // tab has moved on to another page since.
+    let viewerRetry: ReturnType<typeof setTimeout> | undefined;
+    view.webContents.on("destroyed", () => {
+      clearTimeout(viewerRetry);
+      viewerRetry = undefined;
+    });
     view.webContents.on("did-start-navigation", (event, _url, _inPlace, legacyMainFrame) => {
       const details = event as unknown as { isMainFrame?: boolean; initiator?: unknown };
-      if (!(details.isMainFrame ?? legacyMainFrame) || entry.agentTab !== undefined) return;
+      if (!(details.isMainFrame ?? legacyMainFrame)) return;
+      clearTimeout(viewerRetry);
+      viewerRetry = undefined;
+      if (entry.agentTab !== undefined) return;
       navigationStarted(navigationUsage, {
         agentActive: agentActiveHere(),
         frameInitiated: details.initiator != null,
@@ -745,8 +758,13 @@ export function createBrowserViewHost(
         navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
       );
     });
-    view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
+    view.webContents.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
       if (isMainFrame) navigationFailed(navigationUsage);
+      if (!isMainFrame || code === -3 || viewerRetry || entry.agentTab === undefined || !options.isAgentBrowserUrl?.(url)) return;
+      viewerRetry = setTimeout(() => {
+        viewerRetry = undefined;
+        if (isCurrentEntry() && !view.webContents.isDestroyed?.()) void view.webContents.loadURL(url).catch(() => undefined);
+      }, AGENT_VIEWER_RETRY_MS);
     });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;

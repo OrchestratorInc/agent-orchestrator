@@ -5243,6 +5243,47 @@ describe("agent browser runtime", () => {
 		await expect(host.host.execute("sess-1", "network-start")).rejects.toMatchObject({ code: "BROWSER_TARGET_MISMATCH" });
 	});
 
+	it("loads a failed agent viewer again while its tab is open, so the panel does not wait on an error page", async () => {
+		const host = setupTabHost();
+		const { viewId } = (await host.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		const viewer = `${AGENT_VIEWER}?embed=1&sq=70&ss=1`;
+		await host.invoke("browser:openTab", { viewId, url: viewer });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const view = host.views.find((candidate) => candidate.webContents.getURL() === viewer)!;
+		const failLoad = (code: number) => (view.listeners.get("did-fail-load") as (...args: unknown[]) => void)({}, code, "", viewer, true);
+		vi.useFakeTimers();
+		try {
+			view.webContents.loadURL.mockClear();
+			failLoad(-3);
+			vi.advanceTimersByTime(15_000);
+			expect(view.webContents.loadURL).not.toHaveBeenCalled();
+
+			failLoad(-102);
+			failLoad(-102);
+			vi.advanceTimersByTime(15_000);
+			expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
+			expect(view.webContents.loadURL).toHaveBeenCalledWith(viewer);
+
+			failLoad(-102);
+			(view.listeners.get("did-start-navigation") as (...args: unknown[]) => void)({ isMainFrame: true }, `${AGENT_VIEWER.replace("47663", "51000")}?embed=1`, false, true);
+			vi.advanceTimersByTime(15_000);
+			expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
+
+			failLoad(-102);
+			await host.invoke("browser:closeTab", { viewId, tabId: "a1" });
+			vi.advanceTimersByTime(15_000);
+			expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
+
+			const pending = vi.getTimerCount();
+			failLoad(-102);
+			expect(vi.getTimerCount()).toBe(pending + 1);
+			(view.listeners.get("destroyed") as () => void)();
+			expect(vi.getTimerCount()).toBe(pending);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("never makes a viewer tab the agent's own, so the person's next selection frees the agent", async () => {
 		const host = setupTabHost();
 		const { viewId } = (await host.invoke("browser:ensure", "sess-1")) as { viewId: string };

@@ -61,7 +61,9 @@ export type BrowserImportWarningCode =
 	| "expired-cookies-skipped"
 	| "invalid-cookies-skipped"
 	| "cookie-attributes-defaulted"
-	| "cookie-write-failed";
+	| "cookie-write-failed"
+	| "local-storage-skipped"
+	| "local-storage-unsupported";
 
 export type BrowserImportWarning = {
 	code: BrowserImportWarningCode;

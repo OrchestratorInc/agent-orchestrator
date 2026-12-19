@@ -1498,11 +1498,14 @@ export function useBrowserView({
 	// reopened window brings it back. A host with no agent browser to show yet
 	// (starting, asleep, redeploying, not set up, or an agent that has not
 	// used it) is asked again, backing off, for as long as the view stays.
+	// The agent's pages reach the panel through its agent tabs: once the
+	// person closed the last of a cloud session's, it comes back when the
+	// sandbox's browser shows a page again.
 	useEffect(() => {
 		const agentBrowserUrl = origin
 			? () => aoBridge.remotes.agentBrowserUrl(origin.hostId, origin.sessionId)
 			: cloudAgentBrowser
-				? () => aoBridge.cloudCp.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId)
+				? (withPage = false) => aoBridge.cloudCp.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId, withPage)
 				: undefined;
 		if (!hasNativeBrowser || !agentBrowserUrl || !viewId || viewIdRef.current !== viewId) return;
 		if (sessionEnded) {
@@ -1521,12 +1524,32 @@ export function useBrowserView({
 		const again = (attempt: number) => {
 			if (!cancelled) retry = window.setTimeout(() => ask(attempt + 1), Math.min(2_000 * 2 ** attempt, 15_000));
 		};
+		const watch = () => {
+			if (cancelled || !cloudAgentBrowser) return;
+			retry = window.setTimeout(() => {
+				void (async () => {
+					const tabs = (await window.ao!.browser.getTabs(viewId).catch(() => null))?.tabs;
+					if (cancelled || viewIdRef.current !== viewId) return;
+					if (!tabs || tabs.some((tab) => tab.remote)) return watch();
+					const url = await agentBrowserUrl(true).catch(() => "");
+					if (cancelled || viewIdRef.current !== viewId) return;
+					if (url) {
+						const state = await window.ao!.browser.openTab({ viewId, url });
+						if (cancelled || viewIdRef.current !== viewId) return;
+						setTabsState(state);
+					}
+					watch();
+				})().catch(() => watch());
+			}, 15_000);
+		};
 		const ask = (attempt: number) => {
 			void agentBrowserUrl().then(async (url) => {
 				if (cancelled || viewIdRef.current !== viewId) return;
 				if (!url) return again(attempt);
 				const state = await window.ao!.browser.openTab({ viewId, url });
-				if (viewIdRef.current === viewId) setTabsState(state);
+				if (cancelled || viewIdRef.current !== viewId) return;
+				setTabsState(state);
+				watch();
 			}).catch((error) => {
 				if (attempt === 0) console.warn("Unable to open the agent browser", error);
 				again(attempt);

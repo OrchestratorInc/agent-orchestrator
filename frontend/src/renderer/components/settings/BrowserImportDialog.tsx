@@ -9,7 +9,7 @@ import type {
 	BrowserImportWarning,
 } from "../../../shared/browser-profile-import";
 import { aoBridge } from "../../lib/bridge";
-import { appI18n, type MessageKey } from "../../i18n";
+import { appI18n, type MessageKey, type PluralMessageKey } from "../../i18n";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import {
@@ -638,7 +638,7 @@ function capabilityKey(reason: BrowserImportSource["cookieSupportReason"]): Mess
 	return "settings.browserImport.cookiesDescription";
 }
 
-function warningKey(code: BrowserImportWarning["code"]): MessageKey {
+function warningKey(code: BrowserImportWarning["code"]): MessageKey | PluralMessageKey {
 	switch (code) {
 		case "cookie-database-missing": return "settings.browserImport.warning.cookie-database-missing";
 		case "history-database-missing": return "settings.browserImport.warning.history-database-missing";
@@ -650,5 +650,7 @@ function warningKey(code: BrowserImportWarning["code"]): MessageKey {
 		case "invalid-cookies-skipped": return "settings.browserImport.warning.invalid-cookies-skipped";
 		case "cookie-attributes-defaulted": return "settings.browserImport.warning.cookie-attributes-defaulted";
 		case "cookie-write-failed": return "settings.browserImport.warning.cookie-write-failed";
+		case "local-storage-skipped": return "settings.browserImport.warning.local-storage-skipped";
+		case "local-storage-unsupported": return "settings.browserImport.warning.local-storage-unsupported";
 	}
 }
