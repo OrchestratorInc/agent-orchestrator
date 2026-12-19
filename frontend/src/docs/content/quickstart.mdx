@@ -6,7 +6,7 @@ description: Add a project, start one worker, and follow it from task to pull re
 This guide walks through a first task in the desktop app: add a repository, start a worker, follow its work, and review the result.
 
 <Callout type="info" title="From a terminal or a coding agent">
-	Run `ao setup --json` in the repository to start the daemon, check the agent and GitHub, and register the project in one command. Then run `ao task start "<brief>" --wait` to hand over a task and confirm it started, and `ao task status <task-id>` to follow it. See [Use Orchestrator from your coding agent](/agent-setup).
+	Run `ao setup --json` in the repository to start the daemon, check the agent and GitHub, and register the project in one command. It works with or without the desktop app; for a machine without it, see [Install the CLI only](/installation#install-the-cli-only). Then run `ao task start "<brief>" --wait` to hand over a task and confirm it started, and `ao task wait <task-id> --until done` to wait for its result (`ao task status <task-id>` checks once). See [Use Orchestrator from your coding agent](/agent-setup).
 </Callout>
 
 <Callout type="info" title="Before you start">
@@ -29,7 +29,7 @@ Choose a repository where you can create a branch and pull request. Good first t
 
 ### Add the repository
 
-Open Orchestrator, choose **Add project**, and select the local repository. The desktop app registers it and keeps the original checkout intact.
+Open Orchestrator, choose **New project**, then **Open a local folder**, and select the local repository. To start from a remote repository, choose **Import a repo** and Orchestrator clones it first. The desktop app registers the project and keeps the original checkout intact.
 
 </Step>
 <Step>
@@ -38,7 +38,7 @@ Open Orchestrator, choose **Add project**, and select the local repository. The 
 
 Click **New task** in the project to open a new chat, select an available coding agent, and send a specific prompt. The session starts when you send it. External agents appear after installation; Unreal Agent is built into Orchestrator for Chat on supported macOS and Linux. Orchestrator lists agents under **Agents** in Settings.
 
-New sessions open in the interface set under **Settings → General**; agents without Chat support start in their Terminal UI:
+New sessions open in the interface set by **Default session interface** under **Settings → General**; agents without Chat support start in their Terminal UI:
 
 - **Chat** for structured conversation, activities, approvals, plans, and durable history.
 - **Terminal UI** for the harness's native interactive terminal.
@@ -97,7 +97,7 @@ If offered, **Finish work, then switch** waits for accepted work. **Stop now and
 
 ## Optional CLI
 
-The CLI is a thin client for the app-owned daemon. It is useful for scripting and terminal-first workflows, but is not required for normal desktop use. The app bundles `ao` and links it onto your `PATH` on first launch when it can, and the Homebrew cask always does; [Installation](/installation#where-ao-is) shows where it is otherwise. To let a coding agent set up and drive Orchestrator, see [Use Orchestrator from your coding agent](/agent-setup).
+The CLI is a thin client for the local daemon, which the desktop app runs while it is open. It is useful for scripting and terminal-first workflows, but is not required for normal desktop use. The app bundles `ao` and links it onto your `PATH` on first launch when it can, and the Homebrew cask always does; [Installation](/installation#where-ao-is) shows where it is otherwise. Without the app, `ao serve` runs the daemon. See the [command reference](/cli/commands) for every command and flag. To let a coding agent set up and drive Orchestrator, see [Use Orchestrator from your coding agent](/agent-setup).
 
 ```bash
 ao status
@@ -105,7 +105,7 @@ ao session ls
 ao send --session <session-id> --message "Run the focused tests before you finish."
 ```
 
-Choose the default interface in **Settings → General**. Project agent settings choose the coding agent, model, reasoning effort, and provider execution mode. They do not set the global Chat or Terminal UI default.
+Choose the default interface with **Default session interface** in **Settings → General**. Project agent settings choose the coding agent, model, reasoning effort, and provider execution mode. They do not set the global Chat or Terminal UI default.
 
 <span id="next" />
 

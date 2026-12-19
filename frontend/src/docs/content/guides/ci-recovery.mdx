@@ -1,6 +1,6 @@
 ---
 title: CI recovery
-description: How AO observes failing GitHub checks and sends focused context to the owning session.
+description: How Orchestrator observes failing GitHub checks and sends focused context to the owning session.
 ---
 
 When a claimed GitHub pull request has a failing check, Orchestrator records it and sends a recovery message to the worker that owns the PR.
@@ -38,6 +38,8 @@ Use `--no-takeover` if the operation should fail when another active session alr
 Claiming records ownership, but does not check out the PR branch. Prepare the matching workspace before asking the worker to make a fix.
 
 `ao report` sends a worker update to an existing orchestrator. It does not claim PR ownership.
+
+Recovery messages go only to a session whose **Automatically fix CI failures** switch is on in its inspector. A PR claimed with `--review` turns it off. See [Handle CI and review feedback](/guides/reactions).
 
 ## What the agent receives
 

@@ -1,6 +1,8 @@
 import remarkGfm from "remark-gfm";
 import { defineDocs, defineConfig } from "fumadocs-mdx/config";
+import cliReference from "./.generated/cli-commands.json";
 import harnessRows from "./.generated/agent-harnesses.json";
+import { remarkCLIReference } from "./scripts/cli-reference.mjs";
 import { remarkReferenceBlocks } from "./scripts/reference-blocks.mjs";
 
 export const docs = defineDocs({
@@ -13,7 +15,13 @@ export const docs = defineDocs({
 
 export default defineConfig({
   mdxOptions: {
-    remarkPlugins: [remarkGfm, [remarkReferenceBlocks, { rows: harnessRows }]],
+    // Generated blocks go in before the preset's heading plugin, so their headings get ids and reach the table of contents.
+    remarkPlugins: (preset) => [
+      remarkGfm,
+      [remarkReferenceBlocks, { rows: harnessRows }],
+      [remarkCLIReference, { reference: cliReference }],
+      ...preset,
+    ],
     remarkStructureOptions: {
       stringify: {
         stringify(node) {
