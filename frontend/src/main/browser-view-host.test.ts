@@ -1248,6 +1248,7 @@ function setupTabHost(
 		isProjectBrowserTemporary?: (sessionId: string) => Promise<boolean>;
 		agentTabPrimeMs?: number;
 		agentIdleReleaseMs?: number;
+		agentDevTools?: import("./browser-host/types").BrowserViewHostOptions["agentDevTools"];
 		openInUserBrowser?: (url: string) => Promise<{ name: string; chrome: boolean }>;
 		routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
 		openSessionLink?: (url: string) => void;
@@ -1529,6 +1530,7 @@ function setupTabHost(
 		// Real hosts show a never-shown agent tab for 300 ms before parking it.
 		agentTabPrimeMs: overrides?.agentTabPrimeMs ?? 0,
 		agentIdleReleaseMs: overrides?.agentIdleReleaseMs,
+		agentDevTools: overrides?.agentDevTools,
 		onNativeViewAdded,
 		onTabCloseFailure,
 		// Kept only as a regression tripwire: the removed auto-send path used
@@ -5610,6 +5612,112 @@ describe("agent browser runtime", () => {
 			const tabs = async () => ((await host.invoke("browser:getTabs", viewId)) as { tabs: Tab[] }).tabs;
 			return { ...host, viewId, tabs, agent: host.views[1].webContents };
 		};
+		const setupInspector = async () => {
+			let open = false;
+			let closed = () => {};
+			const agentDevTools = {
+				open: vi.fn(() => { open = true; return true; }),
+				toggle: vi.fn(() => false),
+				close: vi.fn(() => { open = false; closed(); return true; }),
+				isOpen: vi.fn(() => open),
+				handles: vi.fn(() => true),
+				closeAll: vi.fn(),
+				onClosed: (listener: () => void) => { closed = listener; },
+			};
+			const harness = setupTabHost(undefined, false, undefined, undefined, undefined, { agentDevTools });
+			const { viewId } = await harness.invoke("browser:ensure", "sess-1") as BrowserNavState;
+			await harness.invoke("browser:openTab", { viewId, url: viewer });
+			await vi.waitFor(() => expect(harness.views[1].webContents.getURL()).toBe(viewer));
+			return { ...harness, viewId, agentDevTools };
+		};
+
+		it.each(["open", "toggle"])("%s reaches an existing inspector after the viewer becomes stale", async (operation) => {
+			const { host, invoke, views, viewId, agentDevTools } = await setupInspector();
+			views[1].webContents.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await invoke("browser:devtools", { viewId, operation: "open" });
+			agentDevTools.open.mockClear();
+			agentDevTools.handles.mockReturnValue(false);
+			views[1].listeners.get("focus")!();
+			if (operation === "toggle") {
+				await expect(host.toggleDevToolsForLastFocused()).resolves.toMatchObject({ open: false });
+				expect(agentDevTools.close).toHaveBeenCalledWith(viewer, "R1");
+			} else {
+				await expect(invoke("browser:devtools", { viewId, operation })).resolves.toMatchObject({ open: true });
+				expect(agentDevTools.open).toHaveBeenCalledWith(viewer, "R1", expect.any(String));
+			}
+			expect(views[1].webContents.openDevTools).not.toHaveBeenCalled();
+			host.destroy(viewId);
+		});
+
+		it.each([true, false])("closes panel DevTools when selecting a cloud agent tab with page known: %s", async (pageKnown) => {
+			const { host, invoke, views, viewId, agentDevTools } = await setupInspector();
+			if (pageKnown) views[1].webContents.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
+			await invoke("browser:navigate", { viewId, url: "https://example.test/" });
+			await invoke("browser:devtools", { viewId, operation: "open" });
+			expect(views[0].webContents.openDevTools).toHaveBeenCalled();
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			expect(views[0].webContents.closeDevTools).toHaveBeenCalled();
+			agentDevTools.open.mockReturnValue(false);
+			views[1].listeners.get("focus")!();
+			await expect(host.toggleDevToolsForLastFocused()).resolves.toMatchObject({ open: false });
+			expect(views[1].webContents.openDevTools).not.toHaveBeenCalled();
+			host.destroy(viewId);
+		});
+
+		it("reports inspector closure while another session's viewer has lost its contents", async () => {
+			const { host, invoke, views, viewId } = await setupInspector();
+			views[1].webContents.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await invoke("browser:devtools", { viewId, operation: "open" });
+			const other = await invoke("browser:ensure", "sess-2") as BrowserNavState;
+			await invoke("browser:openTab", { viewId: other.viewId, url: viewer });
+			await vi.waitFor(() => expect(views[3].webContents.getURL()).toBe(viewer));
+			views[3].webContents.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId: other.viewId, tabId: "a1" });
+			const page = views[3] as unknown as { webContents?: unknown; listeners: Map<string, () => void> };
+			page.webContents = undefined;
+			expect(() => host.destroy(viewId)).not.toThrow();
+			page.listeners.get("destroyed")!();
+			host.destroy(other.viewId);
+		});
+
+		it.each([true, false])("cleans up a destroyed agent viewer with inspector open: %s", async (openInspector) => {
+			let inspectorOpen = false;
+			const agentDevTools = {
+				open: vi.fn(() => { inspectorOpen = true; return true; }),
+				toggle: vi.fn(() => false),
+				close: vi.fn(() => { inspectorOpen = false; return true; }),
+				isOpen: () => inspectorOpen,
+				handles: () => true,
+				closeAll: vi.fn(),
+				onClosed: vi.fn(),
+			};
+			const { host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentDevTools });
+			const { viewId } = await invoke("browser:ensure", "sess-1") as BrowserNavState;
+			await invoke("browser:openTab", { viewId, url: viewer });
+			await vi.waitFor(() => expect(views[1].webContents.getURL()).toBe(viewer));
+			views[1].webContents.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			if (openInspector) {
+				await invoke("browser:devtools", { viewId, operation: "open" });
+				expect(agentDevTools.open).toHaveBeenCalledWith(viewer, "R1", expect.any(String));
+				expect(inspectorOpen).toBe(true);
+			}
+
+			const page = views[1] as unknown as { webContents?: unknown; listeners: Map<string, () => void> };
+			const destroyed = page.listeners.get("destroyed")!;
+			page.webContents = undefined;
+			destroyed();
+
+			if (openInspector) expect(agentDevTools.close).toHaveBeenCalledWith(viewer, "R1");
+			else expect(agentDevTools.close).not.toHaveBeenCalled();
+			expect(inspectorOpen).toBe(false);
+			expect(await invoke("browser:getTabs", viewId)).toMatchObject({ tabs: [{ id: "t1" }] });
+			host.destroy(viewId);
+		});
+
 		it("puts the agent tab in front of a panel with no tabs, so the panel always has an active tab", async () => {
 			const host = setupTabHost();
 			// The panel opened empty (or the person closed every tab) before the agent first browsed.
