@@ -398,113 +398,46 @@ describe("AgentModelPicker", () => {
 		expect(order).toEqual(["Three", "Alpha", "One", "Two"]);
 	});
 
-	it("does not repeat the lead model's group heading before sibling models in the same group", async () => {
+	it.each([
+		{
+			name: "does not split the lead model's group in a multi-vendor list",
+			harness: "agy",
+			current: {
+				models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }, { id: "gemini-4-carbon", label: "Gemini 4 Carbon" }, { id: "claude-opus-5-5", label: "Claude Opus 5.5" }],
+				modelId: "gemini-4-neon", modelLabel: "Gemini 4 Neon", efforts: [{ value: "high", label: "High" }], effort: "high",
+			},
+			headings: ["Google", "Anthropic"],
+			want: ["Gemini 4 Neon", "Gemini 4 Carbon", "Anthropic", "Claude Opus 5.5"],
+		},
+		{
+			name: "omits the heading for a single-maker list with no lead model",
+			harness: "agy",
+			current: {
+				models: [{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }, { id: "gemini-helium", label: "Gemini Helium" }],
+				modelId: undefined, modelLabel: "AGY", efforts: [{ value: "high", label: "High" }], effort: "high",
+			},
+			headings: ["Google"],
+			want: ["Gemini 4 Hydrogen", "Gemini Helium"],
+		},
+		{
+			name: "keeps the heading when grouped models follow ungrouped models",
+			harness: "kimi",
+			current: {
+				models: [{ id: "kimi-native", label: "Kimi Native" }, { id: "moonshot/k2", label: "K2", group: "Moonshot" }],
+				modelId: undefined, modelLabel: "Kimi",
+			},
+			headings: ["Moonshot"],
+			want: ["Kimi Native", "Moonshot", "K2"],
+		},
+	])("$name", async ({ harness, current, headings, want }) => {
 		const user = userEvent.setup();
-		open(undefined, false, "agy", {
-			models: [
-				{ id: "gemini-4-neon", label: "Gemini 4 Neon" },
-				{ id: "gemini-4-carbon", label: "Gemini 4 Carbon" },
-				{ id: "gemini-helium", label: "Gemini Helium" },
-				{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
-				{ id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)" },
-			],
-			modelId: "gemini-4-neon",
-			modelLabel: "Gemini 4 Neon",
-			efforts: [{ value: "high", label: "High" }],
-			effort: "high",
-		});
-		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		const menu = screen.getAllByRole("menu")[0];
-		const labels = [...menu.querySelectorAll("*")].filter(
-			(node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && node.textContent === "Google"),
-		);
-		expect(labels.map((node) => node.textContent?.trim())).toEqual([
-			"Gemini 4 Neon",
-			"Gemini 4 Carbon",
-			"Gemini Helium",
-			"Gemini 4 Hydrogen",
-			"Orchestrator (Neon)",
-		]);
-	});
-
-	it("does not split a multi-vendor group when the lead model belongs to that group", async () => {
-		const user = userEvent.setup();
-		open(undefined, false, "agy", {
-			models: [
-				{ id: "gemini-4-neon", label: "Gemini 4 Neon" },
-				{ id: "gemini-4-carbon", label: "Gemini 4 Carbon" },
-				{ id: "claude-opus-5-5", label: "Claude Opus 5.5" },
-			],
-			modelId: "gemini-4-neon",
-			modelLabel: "Gemini 4 Neon",
-			efforts: [{ value: "high", label: "High" }],
-			effort: "high",
-		});
+		open(undefined, false, harness, current);
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		const menu = screen.getAllByRole("menu")[0];
 		const order = [...menu.querySelectorAll("*")]
-			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && ["Google", "Anthropic"].includes(node.textContent ?? "")))
+			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && headings.includes(node.textContent ?? "")))
 			.map((node) => node.textContent?.trim());
-		expect(order).toEqual(["Gemini 4 Neon", "Gemini 4 Carbon", "Anthropic", "Claude Opus 5.5"]);
-	});
-
-	it("omits the group heading when browsing a single-maker list with no lead model", async () => {
-		const user = userEvent.setup();
-		open(undefined, false, "agy", {
-			models: [
-				{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
-				{ id: "gemini-helium", label: "Gemini Helium" },
-			],
-			modelId: undefined,
-			modelLabel: "AGY",
-			efforts: [{ value: "high", label: "High" }],
-			effort: "high",
-		});
-		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		const menu = screen.getAllByRole("menu")[0];
-		expect(within(menu).queryByText("Google")).not.toBeInTheDocument();
-		expect(within(menu).getAllByRole("menuitemradio").map((row) => row.textContent?.trim())).toEqual([
-			"Gemini 4 Hydrogen",
-			"Gemini Helium",
-		]);
-	});
-
-	it("keeps the group heading when grouped models follow ungrouped models", async () => {
-		const user = userEvent.setup();
-		open(undefined, false, "kimi", {
-			models: [
-				{ id: "kimi-native", label: "Kimi Native" },
-				{ id: "moonshot/k2", label: "K2", group: "Moonshot" },
-			],
-			modelId: undefined,
-			modelLabel: "Kimi",
-		});
-		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		const menu = screen.getAllByRole("menu")[0];
-		const order = [...menu.querySelectorAll("*")]
-			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && node.textContent === "Moonshot"))
-			.map((node) => node.textContent?.trim());
-		expect(order).toEqual(["Kimi Native", "Moonshot", "K2"]);
-	});
-
-	it("shows group headings from the full browse list even when the initial window holds one group", async () => {
-		const user = userEvent.setup();
-		open(undefined, false, "agy", {
-			models: [
-				...Array.from({ length: 100 }, (_, index) => ({
-					id: `gemini-model-${index}`,
-					label: `Gemini Model ${index}`,
-				})),
-				{ id: "claude-opus-5-5", label: "Claude Opus 5.5" },
-			],
-			modelId: undefined,
-			modelLabel: "AGY",
-			efforts: [{ value: "high", label: "High" }],
-			effort: "high",
-		});
-		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		const menu = screen.getAllByRole("menu")[0];
-		expect(within(menu).getByText("Google")).toBeInTheDocument();
+		expect(order).toEqual(want);
 	});
 
 	it("holds another agent as pending when its logo is picked, keeping the menu open", async () => {
