@@ -3390,9 +3390,10 @@ paths:
               description: >-
                 W/"<opaque>". Changes whenever anything in this response could
                 change for this caller and query. A session's updatedAt, and
-                the order it gives, may lag by up to about a minute; every
-                other field is exact. Absent on a control plane without
-                conditional reads.
+                the order it gives, may lag by up to about a minute, and a
+                change that comes only from time passing (such as an expiry)
+                by up to 15 seconds; every other field follows writes at
+                once. Absent on a control plane without conditional reads.
               schema:
                 type: string
             Cache-Control:
@@ -20006,7 +20007,9 @@ components:
         The data of a streamOrgSessionEvents `sessions` event. version changes
         whenever anything listSessions returns could change, for any caller in
         the organization. A session's updatedAt, and the order it gives, may
-        lag by up to about a minute; every other field is exact.
+        lag by up to about a minute, and a change that comes only from time
+        passing (such as an expiry) by up to 15 seconds; every other field
+        follows writes at once.
       required: [version]
       properties:
         version:
