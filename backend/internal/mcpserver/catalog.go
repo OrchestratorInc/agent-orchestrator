@@ -667,8 +667,7 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings. " +
-			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
+			"The project, agent and model default to this session's project and that project's settings.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),

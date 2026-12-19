@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
-import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { useWorkspaceQuery, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { isScratchpadWorkspace, type WorkspaceSummary } from "../../types/workspace";
 
@@ -39,6 +40,44 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 export function useOpenProjectBotView(workspace: Pick<WorkspaceSummary, "id" | "hostId">): () => void {
 	const navigate = useNavigate();
 	return () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} });
+}
+
+export type ProjectOrchestratorFace = { id: string; name: string; color: string };
+
+/**
+ * The projects' orchestrators as faces only, for the collapsed sidebar rail,
+ * where the project list is hidden. Each is drawn by `renderOrchestrator` in
+ * the rail's own button. Nothing in V1.
+ */
+export function ProjectOrchestratorsRail({ renderOrchestrator }: { renderOrchestrator: (props: { orchestrator: ProjectOrchestratorFace; active: boolean; open: () => void }) => ReactNode }) {
+	const mode = useOrchestratorMode();
+	return mode === "v2" ? <OrchestratorFaces renderOrchestrator={renderOrchestrator} /> : null;
+}
+
+function OrchestratorFaces({ renderOrchestrator }: Parameters<typeof ProjectOrchestratorsRail>[0]) {
+	const navigate = useNavigate();
+	const { data: workspaces = [] } = useWorkspaceQuery();
+	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
+	const showing = useRouterState({
+		select: (state) => {
+			const id = /^\/orchestrators\/([^/]+)$/.exec(state.location.pathname)?.[1];
+			if (!id) return undefined;
+			const host = (state.location.search as { host?: string }).host;
+			return `${host ?? ""}:${decodeURIComponent(id)}`;
+		},
+	});
+	return (
+		<>
+			{workspaces.filter(isProjectBotWorkspace).map((workspace) => {
+				const key = `${workspace.hostId ?? ""}:${workspace.id}`;
+				return renderOrchestrator({
+					orchestrator: { id: key, name: workspace.identity?.name ?? workspace.name, color: workspace.identity?.color ?? "" },
+					active: key === showing,
+					open: () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} }),
+				});
+			})}
+		</>
+	);
 }
 
 /** The project a page belongs to: its own page, one of its sessions, or the same on a self-hosted host. */

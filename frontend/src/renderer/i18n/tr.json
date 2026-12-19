@@ -7144,6 +7144,7 @@
 	"bots.setup.answers": "Kurulum yanıtları",
 	"bots.setup.onGitHub": "GitHub'da: {{repository}} · {{visibility}}",
 	"bots.setup.onGitHubRepo": "GitHub'da: {{repository}}",
+	"bots.sidebar.open": "{{name}} aç",
 	"settings.project.attribution": "Orchestrator atfı",
 	"settings.project.attributionCommitTrailer": "Commit'lerde Orchestrator'ı belirt",
 	"settings.project.attributionCommitTrailerDescription": "Yeni oturumlardaki commit'lere Co-authored-by: orchestrator-inc[bot] satırı ekler. Yazar siz kalırsınız, diğer ortak yazarlar korunur.",

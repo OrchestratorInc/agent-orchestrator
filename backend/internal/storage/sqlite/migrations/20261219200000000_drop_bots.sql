@@ -1,7 +1,7 @@
 -- +goose Up
--- Bots are retired: Orchestrator V2 shows projects as bots instead. Bots and
--- their repos are not carried over; none are expected, since bots were never
--- used.
+-- Bots are retired: Orchestrator V2 shows projects as orchestrators instead.
+-- Bots, their settings and their repos are deleted, not carried over. Their
+-- sessions are kept, archived.
 -- +goose StatementBegin
 DELETE FROM change_log WHERE event_type IN ('bot_created', 'bot_updated', 'bot_deleted');
 -- Archive every bot session as a standalone worker so none clutter the active

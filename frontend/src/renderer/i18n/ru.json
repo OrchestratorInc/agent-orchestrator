@@ -6792,6 +6792,7 @@
 	"bots.setup.answers": "Ответы настройки",
 	"bots.setup.onGitHub": "На GitHub: {{repository}} · {{visibility}}",
 	"bots.setup.onGitHubRepo": "На GitHub: {{repository}}",
+	"bots.sidebar.open": "Открыть {{name}}",
 	"settings.project.attribution": "Упоминание Orchestrator",
 	"settings.project.attributionCommitTrailer": "Указывать Orchestrator в коммитах",
 	"settings.project.attributionCommitTrailerDescription": "Добавляет строку Co-authored-by: orchestrator-inc[bot] в коммиты новых сессий. Автором остаётесь вы, другие соавторы сохраняются.",
