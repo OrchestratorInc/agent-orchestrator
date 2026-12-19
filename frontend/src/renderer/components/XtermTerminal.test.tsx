@@ -118,6 +118,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@xterm/xterm", () => ({
 	Terminal: class FakeTerminal {
+		static strings = { promptLabel: "Terminal input" };
+		textarea?: HTMLTextAreaElement;
 		options: Record<string, unknown>;
 		cols = 80;
 		screenElement = Object.assign(document.createElement("div"), {
@@ -216,7 +218,8 @@ vi.mock("@xterm/xterm", () => ({
 
 		loadAddon() {}
 		open(host: HTMLElement) {
-			host.appendChild(document.createElement("textarea"));
+			this.textarea = host.appendChild(document.createElement("textarea"));
+			this.textarea.setAttribute("aria-label", FakeTerminal.strings.promptLabel);
 			if (state.queueViewportSyncOnOpen) {
 				window.setTimeout(() => state.lifecycle.push("viewport-sync"), 0);
 			}
@@ -366,6 +369,21 @@ function testBufferLine(cells: TestBufferCell[], isWrapped = false) {
 }
 
 describe("XtermTerminal", () => {
+	it("updates the focused input's accessible name without replacing the terminal", () => {
+		const { rerender } = render(<XtermTerminal ariaLabel="Shell terminal" theme="dark" />);
+		const terminal = state.lastTerminal;
+		const input = screen.getByRole("textbox", { name: "Shell terminal" });
+		input.focus();
+
+		rerender(<XtermTerminal ariaLabel="シェルターミナル" theme="dark" />);
+		expect(state.lastTerminal).toBe(terminal);
+		expect(input).toHaveFocus();
+		expect(input).toHaveAccessibleName("シェルターミナル");
+
+		rerender(<XtermTerminal theme="dark" />);
+		expect(input).toHaveAccessibleName("Terminal input");
+	});
+
 	it("reports visible text only after xterm renders nonblank cells", () => {
 		const onVisibleContent = vi.fn();
 		render(<XtermTerminal onVisibleContent={onVisibleContent} theme="dark" />);
