@@ -3331,6 +3331,7 @@
 	"shell.sortBy": "Sort by",
 	"shell.sortRecent": "Recent",
 	"shell.sortName": "Name",
+	"shell.sortManual": "Manual",
 	"shell.newSessionIn": "New session in",
 	"shell.orchestratorNotStarted": "Not started",
 	"shell.runsInCloud": "Runs in the cloud",

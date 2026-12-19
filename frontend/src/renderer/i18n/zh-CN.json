@@ -2777,6 +2777,7 @@
 	"shell.sortBy": "排序方式",
 	"shell.sortRecent": "最近",
 	"shell.sortName": "名称",
+	"shell.sortManual": "手动",
 	"shell.newSessionIn": "新建会话于",
 	"shell.orchestratorNotStarted": "未启动",
 	"shell.runsInCloud": "在云端运行",

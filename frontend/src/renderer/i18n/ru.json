@@ -3335,6 +3335,7 @@
 	"shell.sortBy": "Сортировка",
 	"shell.sortRecent": "Недавние",
 	"shell.sortName": "Название",
+	"shell.sortManual": "Вручную",
 	"shell.newSessionIn": "Новая сессия в",
 	"shell.orchestratorNotStarted": "Не запущен",
 	"shell.runsInCloud": "Работает в облаке",

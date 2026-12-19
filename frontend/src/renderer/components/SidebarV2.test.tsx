@@ -394,7 +394,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", orchestratorProjectIds: [], orchestratorDensity: "compact", orchestratorSort: "recent" });
+	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorDensity: "compact", orchestratorSort: "recent" });
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
 	dragOvers.clear();
@@ -823,6 +823,35 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')).toHaveClass("pl-2.5");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveClass("[--nav-row-reach:3px]");
 		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
+	});
+
+	it("reorders orchestrator rows by dragging and switches sort to manual", async () => {
+		const user = userEvent.setup();
+		const alpha: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
+		const charlie: WorkspaceSummary = { ...workspace, id: "proj-2", name: "Charlie", path: "/tmp/charlie", sessions: [] };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "proj-0", "proj-2"] });
+		renderSidebar({ workspaces: [project, alpha, charlie, adhoc] });
+		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		expect(rows()).toEqual(["proj-1", "proj-0", "proj-2"]);
+
+		const onDragEnd = dragEnds.get("sidebar-orchestrators");
+		expect(onDragEnd).toBeDefined();
+		act(() => {
+			onDragEnd?.({ active: { id: "proj-2" }, over: { id: "proj-1" } });
+		});
+
+		expect(rows()).toEqual(["proj-2", "proj-1", "proj-0"]);
+		expect(useSidebarViewStore.getState()).toMatchObject({
+			orchestratorSort: "manual",
+			orchestratorOrder: ["proj-2", "proj-1", "proj-0"],
+		});
+
+		// Switching to Name re-sorts, and switching back to Manual restores the dragged order.
+		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "Name" }));
+		expect(rows()).toEqual(["proj-0", "proj-2", "proj-1"]);
+		await user.click(screen.getByRole("menuitemradio", { name: "Manual" }));
+		expect(rows()).toEqual(["proj-2", "proj-1", "proj-0"]);
 	});
 
 	it("previews an orchestrator's agent and running workers on hover, with its menu button top right inside the lit row", async () => {

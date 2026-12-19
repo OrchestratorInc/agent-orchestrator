@@ -3292,6 +3292,7 @@
 	"shell.sortBy": "Sırala",
 	"shell.sortRecent": "Son kullanılan",
 	"shell.sortName": "Ad",
+	"shell.sortManual": "Manuel",
 	"shell.newSessionIn": "Yeni oturum konumu",
 	"shell.orchestratorNotStarted": "Başlatılmadı",
 	"shell.runsInCloud": "Bulutta çalışır",

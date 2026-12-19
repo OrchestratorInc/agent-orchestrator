@@ -2851,6 +2851,7 @@
 	"shell.sortBy": "Ordenar por",
 	"shell.sortRecent": "Recientes",
 	"shell.sortName": "Nombre",
+	"shell.sortManual": "Manual",
 	"shell.newSessionIn": "Nueva sesión en",
 	"shell.orchestratorNotStarted": "Sin iniciar",
 	"shell.runsInCloud": "Se ejecuta en la nube",
