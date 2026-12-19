@@ -43,6 +43,21 @@ describe("CloudClient", () => {
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe("key-1");
     expect(fetchMock.mock.calls[3]?.[1]?.body).toBe('{"githubRepositoryId":"42"}');
   });
+  it("lists and decides repository requests", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ repositoryRequests: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.listProjectRepositoryRequests("org/1", "project/1");
+    await client.listProjectRepositoryRequests("org/1", "project/1", { status: "pending", sessionId: "s/1" });
+    await client.approveRepositoryRequest("org/1", "request/1");
+    await client.declineRepositoryRequest("org/1", "request/1");
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
+    expect(calls).toEqual([
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repository-requests"],
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repository-requests?status=pending&sessionId=s%2F1"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/repository-requests/request%2F1/approve"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/repository-requests/request%2F1/decline"],
+    ]);
+  });
   it("loads the authenticated account and organization memberships", async () => {
     const account = {
       user: {
