@@ -3385,10 +3385,6 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	pointer-events: none;
 }
 
-[data-slot="quick-details-card"][data-state="collapsed"] [data-quick-details-connectors-slot]:empty {
-	height: 0;
-}
-
 /* The card floats beside the rail, one layer under it. Opening or closing on
  * its own, it slides in and out from the right edge. Handing over with the
  * right sidebar it hides and returns in place, instantly. */

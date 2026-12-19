@@ -503,7 +503,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
 			    a bot's card holds none, so its name sits right above its rows. */}
-			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
+			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} /> : null}
 
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
