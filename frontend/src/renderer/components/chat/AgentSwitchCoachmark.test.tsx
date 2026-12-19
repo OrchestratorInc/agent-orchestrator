@@ -92,6 +92,18 @@ describe("AgentSwitchCoachmark", () => {
 		expect(useAgentSwitchCoachmarkStore.getState().done).toBe("dismissed");
 	});
 
+	it("opening the selector while the coachmark is hidden still ends it", async () => {
+		const { rerender } = render(<Composer />);
+		await waitFor(() => expect(coachmark()).not.toBeNull());
+		rerender(<Composer busy />);
+		await waitFor(() => expect(coachmark()).toBeNull());
+		act(() => screen.getByText("Claude Code").setAttribute("data-state", "open"));
+		await waitFor(() => expect(useAgentSwitchCoachmarkStore.getState().done).toBe("dismissed"));
+		rerender(<Composer />);
+		await tick();
+		expect(coachmark()).toBeNull();
+	});
+
 	it("never shows to an install that has switched", async () => {
 		window.localStorage.setItem("ao.agentSwitch.used.v1", "1");
 		resetAgentSwitchCoachmarkForTest();

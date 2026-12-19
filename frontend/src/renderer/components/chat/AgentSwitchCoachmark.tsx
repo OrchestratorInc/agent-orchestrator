@@ -77,15 +77,17 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 		markCoachmarkShown(owner, sessionId);
 		setOpen(coachmarkMayShow(useAgentSwitchCoachmarkStore.getState(), owner));
 	}, [busy, may, owner, pageChange, sessionId, tick]);
-	// Opening the selector, by click or shortcut, ends it.
+	// Opening the selector, by click or shortcut, ends it: watched for as long as this chat
+	// holds its showing, so opening it while the coachmark is hidden (blurred, busy) counts too.
+	const claimed = useAgentSwitchCoachmarkStore((state) => state.done === "shown" && state.owner === owner);
 	useEffect(() => {
-		if (!open || !trigger) return;
+		if (!claimed || !trigger) return;
 		const observer = new MutationObserver(() => {
 			if (trigger.getAttribute("data-state") === "open" || trigger.getAttribute("aria-expanded") === "true") dismissCoachmark("open_selector");
 		});
 		observer.observe(trigger, { attributes: true, attributeFilter: ["data-state", "aria-expanded"] });
 		return () => observer.disconnect();
-	}, [open, trigger]);
+	}, [claimed, trigger]);
 	const anchor = useMemo(() => ({ current: trigger }), [trigger]);
 	const label = t("agentSwitchCoachmark.dismiss");
 	return (
