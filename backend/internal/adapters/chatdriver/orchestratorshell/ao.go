@@ -16,8 +16,6 @@ var aoCommands = map[string][]string{
 	"artifact":     {"add", "get", "ls", "share", "shares", "unshare"},
 	"automation":   nil,
 	"automations":  nil,
-	"bot":          {"ls", "list", "show"},
-	"bots":         {"ls", "list", "show"},
 	"browser":      aoBrowserCommands,
 	"call":         nil,
 	"cloud":        nil,
