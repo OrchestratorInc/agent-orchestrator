@@ -266,6 +266,8 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		animation: "enter",
 	});
 	const openRef = useRef(false);
+	const suppressedRef = useRef(suppressed);
+	suppressedRef.current = suppressed;
 	const clickSuppressedRef = useRef(false);
 	const openTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const leaveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -287,7 +289,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 	const show = useCallback(
 		(animation: SessionPreviewAnimation) => {
 			clearTimeout(openTimerRef.current);
-			if (dragSuppressed) return;
+			if (dragSuppressed || suppressedRef.current) return;
 			if (activeHide && activeHide !== hide) activeHide();
 			activeHide = hide;
 			openRef.current = true;
@@ -302,7 +304,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		clearTimeout(leaveTimerRef.current);
 		clearTimeout(openTimerRef.current);
 		if (aim?.owner === hide) endAim();
-		if (dragSuppressed || clickSuppressedRef.current || openRef.current) return;
+		if (dragSuppressed || suppressedRef.current || clickSuppressedRef.current || openRef.current) return;
 		if (immediate) {
 			show("none");
 			return;

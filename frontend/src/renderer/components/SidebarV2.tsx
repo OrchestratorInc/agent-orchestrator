@@ -3196,12 +3196,12 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	listIsDragging: boolean;
 	dropTransitionDisabled: boolean;
 }) {
-	const { isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
+	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
 		id: project.id,
 	});
 	const reorder = useMemo(
-		() => ({ isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
-		[dropTransitionDisabled, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition],
+		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
+		[attributes, dropTransitionDisabled, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition],
 	);
 	return (
 		<OrchestratorListRow
@@ -3321,6 +3321,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				>
 					<NavRowHighlight active={active} disabled={dragging} />
 					<Pressable
+						{...(reorder?.attributes ?? {})}
 						aria-current={active ? "page" : undefined}
 						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${v2Bot?.name ?? project.name}`}
 						// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
@@ -4377,6 +4378,7 @@ function SessionReorderList({
 }
 
 type SessionReorder = Pick<SortableRow, "isDragging" | "listeners" | "setActivatorNodeRef" | "setNodeRef" | "transform" | "transition"> & {
+	attributes?: SortableRow["attributes"];
 	dropTransitionDisabled: boolean;
 };
 
