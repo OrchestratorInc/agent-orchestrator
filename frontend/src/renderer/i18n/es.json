@@ -4137,7 +4137,7 @@
 	"settings.harness.installFailed": "Installation failed.",
 	"settings.harness.installFailure.network": "No se pudo acceder al registro de npm. Revisa la red o el proxy de este equipo y vuelve a intentarlo.",
 	"settings.harness.installFailure.diskFull": "No hay suficiente espacio en disco para instalar. Libera espacio y vuelve a intentarlo.",
-	"settings.harness.installFailure.permissionDenied": "npm no tiene permiso para escribir en la carpeta de instalación. Revisa sus permisos y vuelve a intentarlo.",
+	"settings.harness.installFailure.permissionDenied": "npm no tuvo permiso para escribir un archivo. El diagnóstico muestra la ruta; después, vuelve a intentarlo.",
 	"settings.harness.installGuide": "Abrir guía de instalación",
 	"settings.harness.installed": "Installed",
 	"settings.harness.configured": "Configurado",
