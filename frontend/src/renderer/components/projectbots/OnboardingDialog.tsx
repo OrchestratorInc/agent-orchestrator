@@ -37,11 +37,11 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 				data-onboarding-dialog={step}
 			>
 				<DialogTitle className="sr-only">{t("projectBots.create.title")}</DialogTitle>
-				<div className="-m-2 flex min-h-125">
+				<div className="-m-2 flex h-125">
 					<div className="flex w-70 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-6 py-6 text-center" data-onboarding-preview="">
 						{preview}
 					</div>
-					<div className="flex min-w-0 flex-1 flex-col pt-1 pl-5">
+					<div className="flex min-h-0 min-w-0 flex-1 flex-col pt-1 pl-5">
 						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}
 						<div className="flex items-center gap-3">
 							<h2 className="min-w-0 flex-1 text-heading-sm font-semibold text-foreground">{heading}</h2>
@@ -49,10 +49,11 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 								<CloseButton aria-label={t("common.close")} disabled={closeDisabled} />
 							</DialogClose>
 						</div>
-						<div key={step} className="flex flex-1 flex-col" data-new-orchestrator-step={step}>
+						<div key={step} className="flex min-h-0 flex-1 flex-col" data-new-orchestrator-step={step}>
 							{subheading ? <p className="mt-1.5 text-sm text-muted-foreground">{subheading}</p> : null}
-							<div className="mt-5 flex flex-col">{children}</div>
-							<div className="mt-auto flex items-center gap-2 pt-5">{footer}</div>
+							{/* Every step keeps the pop-up's size: a long one scrolls here, its gutter leaving room for rows that reach toward the preview. */}
+							<div className="mt-5 -ml-3 flex min-h-0 flex-1 flex-col overflow-y-auto pl-3">{children}</div>
+							<div className="flex items-center gap-2 pt-5">{footer}</div>
 						</div>
 					</div>
 				</div>

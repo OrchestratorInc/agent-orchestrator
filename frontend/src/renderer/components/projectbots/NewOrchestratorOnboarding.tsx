@@ -15,7 +15,6 @@ import { BotColorPicker } from "../bots/BotColorPicker";
 import { BotMascot } from "../bots/BotMascot";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
@@ -61,12 +60,24 @@ function ObjectivePreview({ title, description, look }: { title: string; descrip
 	);
 }
 
-function CharacterPreview({ name, look }: { name: string; look: string }) {
+/** The identity step's preview: the orchestrator saying hello, with its name edited in place underneath, where step one shows the template's. */
+function CharacterPreview({ name, look, onName, onEnter }: { name: string; look: string; onName: (name: string) => void; onEnter: () => void }) {
 	const { t } = useTranslation();
 	return (
 		<>
 			<p className={cn(REPLY_BUBBLE_CLASS, "mb-5 max-w-full text-control")} aria-live="polite">{t("bots.setup.hello", { name: name.trim() || "…" })}</p>
 			<PreviewMascot look={look} />
+			<input
+				aria-label={t("bots.name")}
+				value={name}
+				maxLength={64}
+				autoFocus
+				onChange={(event) => onName(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key === "Enter") onEnter();
+				}}
+				className="mt-5 w-full rounded-md bg-transparent px-2 py-1 text-center text-subtitle font-semibold text-foreground outline-none hover:bg-interactive-hover focus-visible:bg-interactive-hover"
+			/>
 		</>
 	);
 }
@@ -108,15 +119,16 @@ function ScratchRow({ checked }: { checked: boolean }) {
 function CharacterGrid({ color, value, onChange }: { color: BotColor; value: BotCharacter; onChange: (character: BotCharacter) => void }) {
 	const { t } = useTranslation();
 	return (
-		<RadioGroupPrimitive.Root value={value} onValueChange={(next) => onChange(next as BotCharacter)} aria-label={t("bots.character")} className="grid grid-cols-5 gap-2">
+		<RadioGroupPrimitive.Root value={value} onValueChange={(next) => onChange(next as BotCharacter)} aria-label={t("bots.character")} className="grid grid-cols-10">
 			{BOT_CHARACTERS.map((character) => (
 				<RadioGroupPrimitive.Item
 					key={character}
 					value={character}
 					aria-label={t(BOT_CHARACTER_LABEL_KEYS[character].name)}
-					className="flex h-16 items-center justify-center rounded-lg bg-muted outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover data-[state=checked]:ring-1 data-[state=checked]:ring-border-strong"
+					// A clear border keeps the fills apart while the cells touch, so hover never drops between them.
+					className="flex h-10 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
 				>
-					<BotMascot color={botLookToken(color, character)} className="h-8 w-9.5" />
+					<BotMascot color={botLookToken(color, character)} className="h-6 w-7" />
 				</RadioGroupPrimitive.Item>
 			))}
 		</RadioGroupPrimitive.Root>
@@ -163,6 +175,9 @@ export function NewOrchestratorOnboarding() {
 	const [color, setColor] = useState<BotColor>(freeColor);
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
+	// The swatch under the pointer, shown on the bot until the pointer leaves the palette.
+	const [hoverColor, setHoverColor] = useState<BotColor>();
+	const shownColor = hoverColor ?? color;
 	// A template brings its own bot; from scratch starts from the next free colour and the Bandleader.
 	const pickObjective = (id: OrchestratorObjectiveId) => {
 		if (id === objectiveId) return;
@@ -227,7 +242,7 @@ export function NewOrchestratorOnboarding() {
 		return (
 			<OnboardingDialog
 				step="character"
-				preview={<CharacterPreview name={shownName} look={look} />}
+				preview={<CharacterPreview name={shownName} look={botLookToken(shownColor, character)} onName={setName} onEnter={toRepos} />}
 				heading={t("projectBots.create.identityTitle")}
 				onClose={close}
 				footer={
@@ -239,18 +254,7 @@ export function NewOrchestratorOnboarding() {
 					</>
 				}
 			>
-				<Label htmlFor="new-orchestrator-name" className="mb-2">{t("bots.name")}</Label>
-				<Input
-					id="new-orchestrator-name"
-					value={shownName}
-					maxLength={64}
-					autoFocus
-					onChange={(event) => setName(event.target.value)}
-					onKeyDown={(event) => {
-						if (event.key === "Enter") toRepos();
-					}}
-				/>
-				<Label htmlFor="new-orchestrator-objective" className="mt-4 mb-2">{t("projectBots.objective.title")}</Label>
+				<Label htmlFor="new-orchestrator-objective" className="mb-2">{t("projectBots.objective.title")}</Label>
 				<Textarea
 					id="new-orchestrator-objective"
 					value={objectiveValue}
@@ -263,9 +267,9 @@ export function NewOrchestratorOnboarding() {
 				/>
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 				<p className="mt-4 mb-2 text-sm font-medium text-foreground">{t("bots.character")}</p>
-				<CharacterGrid color={color} value={character} onChange={setCharacter} />
+				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
 				<p className="mt-4 mb-2.5 text-sm font-medium text-foreground">{t("bots.color")}</p>
-				<BotColorPicker value={color} onChange={setColor} />
+				<BotColorPicker value={color} onChange={setColor} onPreview={setHoverColor} />
 			</OnboardingDialog>
 		);
 	}
@@ -292,7 +296,7 @@ export function NewOrchestratorOnboarding() {
 				value={objectiveId}
 				onValueChange={(next) => pickObjective(next as OrchestratorObjectiveId)}
 				aria-label={t("projectBots.objective.title")}
-				className="-ml-2.75 flex max-h-96 flex-col overflow-y-auto"
+				className="-ml-2.75 flex flex-col"
 			>
 				<ScratchRow checked={objectiveId === "own"} />
 				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} />)}
