@@ -5162,6 +5162,8 @@ ipcMain.handle("notifications:keepAlertingInBackground", (event, enabled: boolea
 });
 
 ipcMain.handle("attention:get", () => desktopAttention?.attended() ?? false);
+// Until attention is set up someone is taken to be present, so nothing waits on it.
+ipcMain.handle("attention:getPresent", () => desktopAttention?.present() ?? true);
 
 ipcMain.handle("notifications:setBadge", (_event, count: number) => {
 	if (!mainWindow) return { error: "no mainWindow" };
@@ -5732,6 +5734,7 @@ app.whenReady().then(async () => {
 		getWindow: () => mainWindow,
 		powerMonitor,
 		onChange: (attended) => getShellWebContents()?.send("attention:changed", attended),
+		onPresentChange: (present) => getShellWebContents()?.send("attention:presentChanged", present),
 	});
 	powerMonitor.on("suspend", () => recordUpdateDiagnostic("power-suspend"));
 	powerMonitor.on("resume", () => recordUpdateDiagnostic("power-resume"));

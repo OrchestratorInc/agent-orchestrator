@@ -1,0 +1,307 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CloudCpStreamEvent } from "../../main/cloud-cp-proxy";
+import { aoBridge } from "../lib/bridge";
+import { resetOrgSessionsHubsForTests, sessionListPollMs } from "../lib/cloud-cp/org-sessions-hub";
+import { useCloudSessionsQuery } from "./useWorkspaceQuery";
+
+// A control plane that counts session list reads: it answers If-None-Match
+// with 304 while the list is unchanged and can send X-AO-Poll-Interval. Each
+// test uses its own organization, so no ETag or stream carries over.
+const cp = vi.hoisted(() => ({
+	orgId: "org-0",
+	version: 1,
+	items: [] as Record<string, unknown>[],
+	hint: undefined as string | undefined,
+	/** The If-None-Match of each list read, null when unconditional. */
+	reads: [] as (string | null)[],
+}));
+
+vi.mock("./useCloudCp", async () => {
+	const { createCloudCpClient } = await import("../lib/cloud-cp/client");
+	// Answers from the list as it is when the request arrives, 100 ms later.
+	const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+		const ifNoneMatch = new Headers(input instanceof Request ? input.headers : init?.headers).get("If-None-Match");
+		cp.reads.push(ifNoneMatch);
+		const etag = `W/"v${cp.version}"`;
+		const headers: Record<string, string> = { ETag: etag, "Cache-Control": "private, no-cache", ...(cp.hint === undefined ? {} : { "X-AO-Poll-Interval": cp.hint }) };
+		const body = ifNoneMatch === etag ? null : JSON.stringify({ items: cp.items, page: { hasMore: false } });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		if (body === null) return new Response(null, { status: 304, headers });
+		return new Response(body, { status: 200, headers: { ...headers, "Content-Type": "application/json" } });
+	};
+	const client = createCloudCpClient({ baseUrl: "https://cp.test", getToken: async () => "token", fetchImpl });
+	return { useCloudCp: () => ({ client, ready: true, baseUrl: "https://cp.test", userId: "u-1" }) };
+});
+vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: cp.orgId }, ready: true }) }));
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+
+// The organization's session-events stream: "up" sends the version on
+// connect and then whatever a test sends; "missing" is a control plane
+// without the route; "failing" answers 503.
+const stream = {
+	mode: "up" as "up" | "missing" | "failing",
+	opens: 0,
+	closes: 0,
+	listener: undefined as ((event: CloudCpStreamEvent) => void) | undefined,
+};
+
+function send(version: string): void {
+	stream.listener?.({ type: "chunk", data: `id: ${version}\nevent: sessions\ndata: {"version":"${version}"}\n\n` });
+}
+
+let presentListener: ((present: boolean) => void) | undefined;
+let hidden = false;
+
+function setHidden(next: boolean): void {
+	hidden = next;
+	document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function session(id: string, overrides: Record<string, unknown> = {}) {
+	const at = new Date(Date.now()).toISOString();
+	return { id, orgId: cp.orgId, projectId: "p-1", kind: "worker", status: "working", runtimeConnected: true, observedState: "running", desiredState: "running", isTerminated: false, createdAt: at, updatedAt: at, ...overrides };
+}
+
+let orgCounter = 0;
+let queryClient: QueryClient;
+const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+
+async function advance(ms: number): Promise<void> {
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(ms);
+	});
+}
+
+/** Mounts a view of the list and lets it settle for 5 s. */
+async function mount() {
+	const view = renderHook(() => useCloudSessionsQuery(), { wrapper });
+	await advance(5 * SECOND);
+	return view;
+}
+
+/** List reads during the next `ms`. */
+async function readsDuring(ms: number): Promise<number> {
+	const before = cp.reads.length;
+	await advance(ms);
+	return cp.reads.length - before;
+}
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-12-20T10:00:00Z"));
+	// No jitter: the fallback read comes every 60 s exactly.
+	vi.spyOn(Math, "random").mockReturnValue(0.5);
+	cp.orgId = `org-${++orgCounter}`;
+	cp.version = 1;
+	cp.items = [session("s-1")];
+	cp.hint = undefined;
+	cp.reads = [];
+	stream.mode = "up";
+	stream.opens = 0;
+	stream.closes = 0;
+	stream.listener = undefined;
+	vi.spyOn(aoBridge.cloudCp, "openStream").mockImplementation(async () => {
+		stream.opens++;
+		if (stream.mode === "missing") throw new Error("CLOUD_CP_STREAM_ERROR 404 not found");
+		if (stream.mode === "failing") throw new Error("CLOUD_CP_STREAM_ERROR 503 unavailable");
+		return { streamId: `stream-${stream.opens}` };
+	});
+	vi.spyOn(aoBridge.cloudCp, "onStreamEvent").mockImplementation((_id, listener) => {
+		stream.listener = listener;
+		// The control plane sends the current version on connect.
+		setTimeout(() => send(`v${cp.version}`), 0);
+		return () => {
+			if (stream.listener === listener) stream.listener = undefined;
+		};
+	});
+	vi.spyOn(aoBridge.cloudCp, "closeStream").mockImplementation(() => {
+		stream.closes++;
+	});
+	vi.spyOn(aoBridge.attention, "getPresent").mockResolvedValue(true);
+	vi.spyOn(aoBridge.attention, "onPresentChange").mockImplementation((listener) => {
+		presentListener = listener;
+		return () => {
+			presentListener = undefined;
+		};
+	});
+	hidden = false;
+	Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+	queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, refetchOnWindowFocus: false, networkMode: "always" } } });
+});
+
+afterEach(() => {
+	presentListener?.(true);
+	setHidden(false);
+	cleanup();
+	resetOrgSessionsHubsForTests();
+	queryClient.clear();
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+describe("the cloud session list follows the organization's stream", () => {
+	it("reads nothing in an idle hour while the stream is up", async () => {
+		await mount();
+		// The first read, then one conditional read for the version the stream opened with.
+		expect(cp.reads).toEqual([null, 'W/"v1"']);
+		expect(await readsDuring(HOUR)).toBe(0);
+		expect(stream.opens).toBe(1);
+	});
+
+	it("reads once per change, conditionally, and shows the change within a second", async () => {
+		const { result } = await mount();
+		cp.version = 2;
+		cp.items = [session("s-1"), session("s-2")];
+		send("v2");
+		expect(await readsDuring(SECOND)).toBe(1);
+		expect(cp.reads.at(-1)).toBe('W/"v1"');
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-1", "s-2"]);
+
+		// A repeated version reads nothing.
+		send("v2");
+		expect(await readsDuring(SECOND)).toBe(0);
+	});
+
+	it("keeps the cached list on a 304", async () => {
+		const { result } = await mount();
+		const before = result.current.data;
+		// A change this person's list does not show: the ETag stays.
+		send("v9");
+		expect(await readsDuring(SECOND)).toBe(1);
+		expect(cp.reads.at(-1)).toBe('W/"v1"');
+		expect(result.current.data).toBe(before);
+	});
+
+	it("follows a burst of changes during a read with one more read", async () => {
+		await mount();
+		const before = cp.reads.length;
+		cp.version = 2;
+		send("v2");
+		await advance(10);
+		cp.version = 4;
+		send("v3");
+		send("v4");
+		await advance(SECOND);
+		expect(cp.reads.slice(before)).toEqual(['W/"v1"', 'W/"v2"']);
+	});
+
+	it("shares one stream, one timer and one read per change among every view of the list", async () => {
+		const views = [];
+		for (let index = 0; index < 5; index++) views.push(await mount());
+		expect(stream.opens).toBe(1);
+		const settled = cp.reads.length;
+		cp.version = 2;
+		send("v2");
+		expect(await readsDuring(SECOND)).toBe(1);
+		expect(cp.reads.length - settled).toBe(1);
+		// A view that closes and opens again keeps the stream and reads nothing.
+		views[0]!.unmount();
+		await mount();
+		expect(stream.opens).toBe(1);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it("reads every 60 s while the stream fails, and retries the stream with backoff", async () => {
+		stream.mode = "failing";
+		await mount();
+		const opens = stream.opens;
+		const reads = await readsDuring(HOUR);
+		expect(reads).toBeGreaterThanOrEqual(59);
+		expect(reads).toBeLessThanOrEqual(60);
+		// Backoff grows to a minute: far fewer than one attempt every few seconds.
+		expect(stream.opens - opens).toBeLessThanOrEqual(90);
+		expect(cp.reads.slice(-3)).toEqual(['W/"v1"', 'W/"v1"', 'W/"v1"']);
+	});
+
+	it("reads every 60 s from a control plane without the stream, and tries the stream again every 30 minutes", async () => {
+		stream.mode = "missing";
+		await mount();
+		expect(stream.opens).toBe(1);
+		const reads = await readsDuring(HOUR);
+		expect(reads).toBeGreaterThanOrEqual(59);
+		expect(reads).toBeLessThanOrEqual(60);
+		expect(stream.opens).toBe(3);
+	});
+
+	it("switches to the stream when the control plane gains it", async () => {
+		stream.mode = "missing";
+		await mount();
+		stream.mode = "up";
+		await advance(31 * MINUTE);
+		expect(stream.opens).toBe(2);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it.each([
+		["120", 120],
+		["5", 15],
+		["3600", 600],
+	])("honors a poll hint of %s s as %i s while there is no stream", async (hint, seconds) => {
+		stream.mode = "missing";
+		cp.hint = hint;
+		await mount();
+		await advance(10 * MINUTE);
+		const reads = await readsDuring(HOUR);
+		// Each read takes 100 ms before the next interval starts.
+		const expected = HOUR / (seconds * SECOND);
+		expect(reads).toBeGreaterThanOrEqual(Math.floor(expected * 0.99) - 1);
+		expect(reads).toBeLessThanOrEqual(Math.ceil(expected));
+	});
+
+	it("reads every 15 s while a session is starting and there is no stream", async () => {
+		stream.mode = "missing";
+		cp.items = [session("s-1", { observedState: "provisioning", runtimeConnected: false })];
+		await mount();
+		const reads = await readsDuring(10 * MINUTE);
+		expect(reads).toBeGreaterThanOrEqual(38);
+		expect(reads).toBeLessThanOrEqual(40);
+	});
+
+	it("reads nothing while the app is hidden, closes the stream after 5 minutes, and reads once when shown", async () => {
+		const { result } = await mount();
+		setHidden(true);
+		cp.version = 2;
+		cp.items = [session("s-1"), session("s-2")];
+		send("v2");
+		expect(await readsDuring(MINUTE)).toBe(0);
+		await advance(4 * MINUTE);
+		expect(stream.closes).toBe(1);
+		expect(await readsDuring(HOUR)).toBe(0);
+		expect(stream.opens).toBe(1);
+
+		setHidden(false);
+		expect(await readsDuring(2 * SECOND)).toBe(1);
+		expect(cp.reads.at(-1)).toBe('W/"v1"');
+		expect(stream.opens).toBe(2);
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-1", "s-2"]);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it("reads nothing while nobody is at the computer and once on return", async () => {
+		stream.mode = "missing";
+		await mount();
+		presentListener?.(false);
+		expect(await readsDuring(HOUR)).toBe(0);
+		presentListener?.(true);
+		expect(await readsDuring(SECOND)).toBe(1);
+	});
+});
+
+describe("the fallback read interval", () => {
+	it("clamps the hint to 15..600 s, defaults to 60 s, and jitters by 20%", () => {
+		expect(sessionListPollMs(undefined, false, () => 0.5)).toBe(60 * SECOND);
+		expect(sessionListPollMs(1, false, () => 0.5)).toBe(15 * SECOND);
+		expect(sessionListPollMs(86_400, false, () => 0.5)).toBe(600 * SECOND);
+		expect(sessionListPollMs(60, false, () => 0)).toBe(48 * SECOND);
+		expect(sessionListPollMs(60, false, () => 1)).toBe(72 * SECOND);
+		// A starting session reads at the minimum unless the control plane asks for slower than the default.
+		expect(sessionListPollMs(undefined, true, () => 0.5)).toBe(15 * SECOND);
+		expect(sessionListPollMs(300, true, () => 0.5)).toBe(300 * SECOND);
+	});
+});

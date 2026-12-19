@@ -4,7 +4,12 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCloudSessionsQuery } from "./useWorkspaceQuery";
 
-const cloud = vi.hoisted(() => ({ listSessions: vi.fn(), listSessionArtifacts: vi.fn() }));
+const cloud = vi.hoisted(() => {
+	const listSessions = vi.fn();
+	// A control plane without ETags: every read is a full page.
+	const listSessionsIfChanged = async (orgId: string, query: unknown) => ({ notModified: false, etag: null, page: await listSessions(orgId, query) });
+	return { listSessions, listSessionsIfChanged, listSessionArtifacts: vi.fn() };
+});
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cp.test" }) }));
 vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, ready: true }) }));
 

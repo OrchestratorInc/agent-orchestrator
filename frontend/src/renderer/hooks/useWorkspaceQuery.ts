@@ -23,6 +23,8 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
+import { beginOrgSessionsRead, noteOrgSessionsRead, orgSessionsStreamOpen, subscribeOrgSessions } from "../lib/cloud-cp/org-sessions-hub";
+import { cloudLifecycleStage } from "../../../../packages/shared/cloud/session-lifecycle";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
@@ -955,25 +957,73 @@ function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
 	return results.map((result) => result.data);
 }
 
+/** How long a newly mounted view trusts the cached cloud session list while its stream is down. */
+const CLOUD_SESSION_LIST_STALE_MS = 15_000;
+/** How long a session may sit starting and still speed up the fallback read. */
+const CLOUD_SESSION_STARTING_WINDOW_MS = 15 * 60_000;
+
+/** Each person's newest cloud session list page per organization, with its ETag, for conditional reads. */
+const cloudSessionPages = new Map<string, { etag: string; items: CloudCpSession[] }>();
+
+/** Whether the control plane is starting or waking the session, so it changes without a client action. */
+function cloudSessionStarting(session: CloudCpSession, now: number): boolean {
+	if (session.observedState === "failed") return false;
+	const updatedAt = Date.parse(session.updatedAt);
+	if (!Number.isFinite(updatedAt) || now - updatedAt > CLOUD_SESSION_STARTING_WINDOW_MS) return false;
+	const stage = cloudLifecycleStage(session);
+	return stage === "resuming" || stage === "provisioning" || stage === "starting" || (stage === "restoring" && session.observedState === "bootstrapping");
+}
+
 export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
+	const queryClient = useQueryClient();
+	const enabled = options.enabled !== false && ready && orgId !== undefined;
+	// A sandbox changes state without a client action. The organization's
+	// session-events stream says when the list changed and the list is read
+	// then; while the stream is down it is read on a slow timer. One stream and
+	// one timer serve every view of the list.
+	const follows = enabled && options.subscribed !== false;
+	useEffect(() => {
+		if (!follows || orgId === undefined) return;
+		const queryKey = [...cloudSessionsQueryKey, baseUrl, orgId];
+		// A read under way is joined, not restarted: the hub reads again if it started too early.
+		return subscribeOrgSessions({ baseUrl, orgId }, { read: () => queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false }) });
+	}, [follows, baseUrl, orgId, queryClient]);
 	const list = useQuery({
 		queryKey: [...cloudSessionsQueryKey, baseUrl, orgId ?? ""],
-		enabled: options.enabled !== false && ready && orgId !== undefined,
+		enabled,
 		subscribed: options.subscribed,
 		retry: 1,
-		// A provisioning sandbox changes state without a client action, so poll to
-		// reflect requested -> running -> ready the same way local sessions stream.
-		refetchInterval: 5000,
+		// While the stream is open the cached list is current, so a view that mounts reads nothing.
+		staleTime: () => (orgId !== undefined && orgSessionsStreamOpen({ baseUrl, orgId }) ? Infinity : CLOUD_SESSION_LIST_STALE_MS),
 		queryFn: async (): Promise<CloudCpSession[]> => {
 			if (orgId === undefined) return [];
 			const readStartedAt = renameReadStarted();
-			const response = await client.listSessions(orgId, { limit: 100 });
+			const token = beginOrgSessionsRead();
+			const pageKey = `${baseUrl}|${userId}|${orgId}`;
+			const stored = cloudSessionPages.get(pageKey);
+			const response = await client.listSessionsIfChanged(orgId, { limit: 100 }, { etag: stored?.etag });
+			let items: CloudCpSession[];
+			if (!response.notModified) {
+				items = response.page.items;
+				if (response.etag) cloudSessionPages.set(pageKey, { etag: response.etag, items });
+				else cloudSessionPages.delete(pageKey);
+			} else if (stored) {
+				items = stored.items;
+			} else {
+				throw new CloudCpError("The control plane answered an unconditional session list read with 304.", { status: 304 });
+			}
+			const now = Date.now();
+			noteOrgSessionsRead({ baseUrl, orgId }, {
+				token,
+				pollIntervalSeconds: response.pollIntervalSeconds,
+				starting: items.some((session) => cloudSessionStarting(session, now)),
+			});
 			// Sessions an earlier build started ahead of a brief and never used.
 			void cleanUpLegacyPreparedCloudSessions(client, orgId);
-			return applyOptimisticCloudSessionTitles(response.items, readStartedAt);
+			return applyOptimisticCloudSessionTitles(items, readStartedAt);
 		},
 	});
 	// The list carries only an artifact count. Each session's files are read in

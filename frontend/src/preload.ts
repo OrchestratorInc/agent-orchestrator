@@ -1030,6 +1030,15 @@ const api = {
 				ipcRenderer.off("attention:changed", wrapped);
 			};
 		},
+		/** Whether someone can see the app now: window shown and not minimized, screen unlocked, input within 10 minutes. */
+		getPresent: () => ipcRenderer.invoke("attention:getPresent") as Promise<boolean>,
+		onPresentChange: (listener: (present: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, present: boolean) => listener(present);
+			ipcRenderer.on("attention:presentChanged", wrapped);
+			return () => {
+				ipcRenderer.off("attention:presentChanged", wrapped);
+			};
+		},
 	},
 	notifications: {
 		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) =>

@@ -8,10 +8,17 @@
  * and the screen is not locked and the machine is not asleep. A focused window
  * on a computer nobody is at must not keep the phone quiet, hence the idle and
  * lock checks.
+ *
+ * Present is looser: someone can see the app. The window is shown and not
+ * minimized, focused or not, the screen is not locked, the machine is not
+ * asleep, and there was input within PRESENT_IDLE_THRESHOLD_SECONDS. While
+ * nobody is present the app stops reading Cloud data on timers.
  */
 
 /** Seconds without input after which the person counts as away. */
 export const IDLE_THRESHOLD_SECONDS = 120;
+/** Seconds without input after which nobody counts as present. */
+export const PRESENT_IDLE_THRESHOLD_SECONDS = 600;
 /** How often idle state is polled: Electron has no event for it. */
 export const IDLE_POLL_MS = 15_000;
 
@@ -34,6 +41,8 @@ export type DesktopAttentionDeps = {
 	powerMonitor: AttentionPowerMonitor;
 	/** Called with each change, never twice in a row with the same value. */
 	onChange: (attended: boolean) => void;
+	/** Called with each change of present(), never twice in a row with the same value. */
+	onPresentChange?: (present: boolean) => void;
 	setInterval?: (callback: () => void, ms: number) => unknown;
 	clearInterval?: (handle: unknown) => void;
 };
@@ -41,6 +50,8 @@ export type DesktopAttentionDeps = {
 export type DesktopAttention = {
 	/** Whether the person is using the app now. */
 	attended(): boolean;
+	/** Whether someone can see the app now. */
+	present(): boolean;
 	/** Re-read the window and idle state; call on window focus, blur, show, hide, minimize and restore. */
 	refresh(): void;
 	dispose(): void;
@@ -50,6 +61,17 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 	let locked = false;
 	let asleep = false;
 	let current = false;
+	let presentNow = false;
+
+	const computePresent = (): boolean => {
+		if (locked || asleep) return false;
+		const window = deps.getWindow();
+		if (!window || window.isDestroyed() || !window.isVisible() || window.isMinimized()) return false;
+		// Where idle time cannot be read ("unknown") someone may be watching, so
+		// the app keeps reading.
+		const state = deps.powerMonitor.getSystemIdleState(PRESENT_IDLE_THRESHOLD_SECONDS);
+		return state !== "idle" && state !== "locked";
+	};
 
 	const compute = (): boolean => {
 		if (locked || asleep) return false;
@@ -62,6 +84,11 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 	};
 
 	const refresh = () => {
+		const nextPresent = computePresent();
+		if (nextPresent !== presentNow) {
+			presentNow = nextPresent;
+			deps.onPresentChange?.(nextPresent);
+		}
 		const next = compute();
 		if (next === current) return;
 		current = next;
@@ -83,6 +110,7 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 
 	return {
 		attended: () => current,
+		present: () => presentNow,
 		refresh,
 		dispose: () => {
 			stopTimer(timer);
