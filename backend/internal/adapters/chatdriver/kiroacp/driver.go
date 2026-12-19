@@ -43,7 +43,12 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 // tool-trust flags are documented for `chat` rather than `acp`, so AO resolves
 // permissions through ACP requests instead of guessing a launch flag.
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	if err := kiro.PrepareACPAgent(ctx, cfg.WorkspacePath, cfg.SystemPrompt); err != nil {
+	if err := kiro.PrepareACPAgent(ctx, ports.WorkspaceHookConfig{
+		WorkspacePath: cfg.WorkspacePath,
+		DataDir:       cfg.DataDir,
+		SessionID:     string(cfg.SessionID),
+		SystemPrompt:  cfg.SystemPrompt,
+	}); err != nil {
 		return nil, nil, err
 	}
 	return []string{"acp", "--agent", kiro.AgentName}, nil, nil

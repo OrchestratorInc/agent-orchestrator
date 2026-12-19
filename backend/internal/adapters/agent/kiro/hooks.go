@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 const (
@@ -119,14 +123,12 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		}
 	}
 
-	if strings.TrimSpace(cfg.SystemPrompt) != "" && strings.TrimSpace(cfg.SystemPromptFile) == "" {
-		return errors.Errorf("kiro.GetAgentHooks: %w", errors.New("kiro: system prompt file required to build agent config"))
-	}
-	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", cfg.SystemPromptFile, cfg.Config); err != nil {
+	prompt, err := kiroInlinePrompt(ctx, cfg.SystemPrompt, cfg.SystemPromptFile)
+	if err != nil {
 		return errors.Errorf("kiro.GetAgentHooks: %w", err)
 	}
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), kiroAgentFileName); err != nil {
-		return errors.Errorf("kiro.GetAgentHooks: gitignore: %w", err)
+	if err := installKiroAgent(ctx, hooksPath, topLevel, rawHooks, prompt, cfg.Config); err != nil {
+		return errors.Errorf("kiro.GetAgentHooks: %w", err)
 	}
 	return nil
 }
@@ -134,15 +136,15 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 // PrepareACPAgent installs the workspace-local custom agent selected by
 // `kiro-cli acp --agent ao`. Chat sessions call this immediately before launch;
 // unlike TUI sessions, they do not run GetAgentHooks during workspace setup.
-func PrepareACPAgent(ctx context.Context, workspacePath, systemPrompt string) error {
+func PrepareACPAgent(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(workspacePath) == "" {
+	if strings.TrimSpace(cfg.WorkspacePath) == "" {
 		return errors.New("kiro: workspace path is required for ACP agent")
 	}
 
-	agentPath := kiroAgentPath(workspacePath)
+	agentPath := kiroAgentPath(cfg.WorkspacePath)
 	topLevel, rawHooks, err := readKiroHooks(agentPath)
 	if err != nil {
 		return errors.Errorf("kiro: prepare ACP agent: %w", err)
@@ -151,19 +153,28 @@ func PrepareACPAgent(ctx context.Context, workspacePath, systemPrompt string) er
 		return err
 	}
 	// The Terminal UI path writes this same file. Chat picks its model through
-	// session/set_model, so keep a model the file already names, and keep its
-	// prompt (including a `file://` reference) when Chat has none to set. The
-	// standing prompt stays inline: Kiro's V3 engine refuses a `file://` prompt
-	// outside the workspace, such as AO's session-private prompt directory.
+	// session/set_model, so keep a model the file already names.
+	systemPrompt := cfg.SystemPrompt
+	var promptFile string
 	if strings.TrimSpace(systemPrompt) == "" {
 		systemPrompt = kiroStringField(topLevel, "prompt")
+		if strings.HasPrefix(strings.TrimSpace(systemPrompt), "file://") {
+			if filepath.IsLocal(cfg.SessionID) && filepath.Base(cfg.SessionID) == cfg.SessionID && filepath.IsAbs(cfg.DataDir) {
+				managedPath := filepath.Join(cfg.DataDir, "prompts", cfg.SessionID, "system.md")
+				if systemPrompt == "file://"+filepath.ToSlash(managedPath) {
+					promptFile = managedPath
+				}
+			}
+			systemPrompt = ""
+		}
 	}
-	keep := ports.AgentConfig{Model: kiroStringField(topLevel, "model")}
-	if err := writeKiroHooks(agentPath, topLevel, rawHooks, systemPrompt, "", keep); err != nil {
+	prompt, err := kiroInlinePrompt(ctx, systemPrompt, promptFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("kiro: prepare ACP agent: %w", err)
 	}
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(agentPath), kiroAgentFileName); err != nil {
-		return errors.Errorf("kiro: gitignore ACP agent: %w", err)
+	keep := ports.AgentConfig{Model: kiroStringField(topLevel, "model")}
+	if err := installKiroAgent(ctx, agentPath, topLevel, rawHooks, prompt, keep); err != nil {
+		return errors.Errorf("kiro: prepare ACP agent: %w", err)
 	}
 	return ctx.Err()
 }
@@ -209,7 +220,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		}
 	}
 
-	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", "", ports.AgentConfig{}); err != nil {
+	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", ports.AgentConfig{}); err != nil {
 		return errors.Errorf("kiro.UninstallHooks: %w", err)
 	}
 	return nil
@@ -280,10 +291,91 @@ func readKiroHooks(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 	return topLevel, rawHooks, nil
 }
 
+// Kiro's V3 engine rejects absolute prompt URIs and confines relative paths to the workspace.
+func kiroInlinePrompt(ctx context.Context, prompt, promptFile string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(prompt) == "" {
+		if path := strings.TrimSpace(promptFile); path != "" {
+			data, err := os.ReadFile(path) //nolint:gosec // AO-owned system prompt from the workspace hook config
+			if err != nil {
+				return "", errors.Errorf("read system prompt file: %w", err)
+			}
+			prompt = string(data)
+		}
+	}
+	if !utf8.ValidString(prompt) {
+		return "", errors.New("system prompt must be valid UTF-8")
+	}
+	return prompt, nil
+}
+
+func installKiroAgent(ctx context.Context, path string, topLevel, rawHooks map[string]json.RawMessage, prompt string, cfg ports.AgentConfig) error {
+	dir := filepath.Dir(path)
+	if err := hookutil.EnsureWorkspaceGitignore(dir, kiroAgentFileName); err != nil {
+		return errors.Errorf("gitignore: %w", err)
+	}
+	if strings.TrimSpace(prompt) != "" {
+		worktree, err := isGitWorktree(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if worktree {
+			cmd := process.CommandContext(ctx, "git", "check-ignore", "--quiet", "--", kiroAgentFileName)
+			cmd.Dir = dir
+			cmd.Env = workspaceGitEnv()
+			if output, err := cmd.CombinedOutput(); err != nil {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+					return errors.Errorf("%s must be untracked and ignored by Git before writing standing instructions", path)
+				}
+				return errors.Errorf("check Git exclusion for %s: %w: %s", path, err, strings.TrimSpace(string(output)))
+			}
+		}
+	}
+	return writeKiroHooks(path, topLevel, rawHooks, prompt, cfg)
+}
+
+func isGitWorktree(ctx context.Context, dir string) (bool, error) {
+	for current := filepath.Clean(dir); ; current = filepath.Dir(current) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if info, err := os.Stat(filepath.Join(current, ".git")); err == nil {
+			if info.IsDir() {
+				return true, nil
+			}
+			data, err := os.ReadFile(filepath.Join(current, ".git"))
+			if err != nil {
+				return false, err
+			}
+			text, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+			return found && strings.TrimSpace(text) != "", nil
+		}
+		if filepath.Dir(current) == current {
+			return false, nil
+		}
+	}
+}
+
+func workspaceGitEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(name) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_NAMESPACE":
+			return true
+		}
+		return false
+	})
+}
+
 // writeKiroHooks folds rawHooks back into topLevel and writes the file. An
 // empty hooks map drops the "hooks" key entirely.
-func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMessage, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig) error {
-	if err := setKiroAgentDefaults(topLevel, systemPrompt, systemPromptFile, agentConfig); err != nil {
+func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMessage, systemPrompt string, agentConfig ports.AgentConfig) error {
+	if err := setKiroAgentDefaults(topLevel, systemPrompt, agentConfig); err != nil {
 		return err
 	}
 
@@ -311,7 +403,7 @@ func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMess
 	return nil
 }
 
-func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig) error {
+func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt string, agentConfig ports.AgentConfig) error {
 	defaults := map[string]any{
 		"name":           kiroAgentName,
 		"description":    kiroAgentDescription,
@@ -326,8 +418,6 @@ func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt, sys
 	}
 	if strings.TrimSpace(systemPrompt) != "" {
 		defaults["prompt"] = systemPrompt
-	} else if promptFile := strings.TrimSpace(systemPromptFile); promptFile != "" {
-		defaults["prompt"] = "file://" + filepath.ToSlash(promptFile)
 	}
 	if model := strings.TrimSpace(agentConfig.Model); model != "" {
 		defaults["model"] = model
