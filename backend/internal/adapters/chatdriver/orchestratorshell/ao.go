@@ -115,11 +115,27 @@ func checkAO(c *checker, args []arg) string {
 		return c.aoOutput(rest, true, "--output", "-o")
 	case "render":
 		return c.aoOutput(rest, false, "--out")
+	case "pane split":
+		return checkPaneSplit(rest)
 	case "browser screenshot":
 		for _, a := range rest {
 			if !a.literal || (!strings.HasPrefix(a.text, "-") && !c.writable(a.text)) {
 				return "screenshots may be saved only in the artifacts folder"
 			}
+		}
+	}
+	return ""
+}
+
+// checkPaneSplit leaves out --run, which types a command into the user's terminal.
+func checkPaneSplit(args []arg) string {
+	for _, a := range args {
+		if !a.literal {
+			return "computed pane split arguments are not allowed"
+		}
+		name, _, _ := strings.Cut(a.text, "=")
+		if strings.HasPrefix(name, "-") && !slices.Contains([]string{"--beside", "--side", "--json", "--help", "-h"}, name) {
+			return "pane split " + name + " is not allowed for an orchestrator"
 		}
 	}
 	return ""

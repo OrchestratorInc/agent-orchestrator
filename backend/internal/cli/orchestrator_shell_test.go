@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
 )
@@ -61,5 +63,49 @@ func checkGroupAliases(t *testing.T, group *cobra.Command) {
 				t.Errorf("%s %s and %s %s differ", group.Name(), sub.Name(), alias, sub.Name())
 			}
 		}
+	}
+}
+
+// A flag may carry a command to run when its name or its help says so.
+var (
+	commandFlagName = regexp.MustCompile(`(^|-)(run|exec|command|cmd|shell|script|create|remove)$`)
+	commandFlagHelp = regexp.MustCompile(`(?i)\b(commands?|executable|shell|script)\b`)
+)
+
+// orchestratorSafeFlags look like they carry a command, but the orchestrator cannot run one with them. A new match
+// belongs here only if that holds; otherwise refuse the flag in orchestratorshell.
+var orchestratorSafeFlags = []string{
+	// Setup hooks: the daemon refuses them from a V2 agent (ORCHESTRATOR_ACCESS_USER_ONLY).
+	"orchestrator set-config --post-create", "orchestrator set-config --pre-remove",
+	"project set-config --post-create", "project set-config --pre-remove",
+	// A review run's id and text, and the name of an agent.
+	"review submit --run", "review submit --body-json", "spawn --harness",
+}
+
+func TestEveryCommandFlagIsRefusedOrKnownSafeForAnOrchestrator(t *testing.T) {
+	var allowed []string
+	var walk func(cmd *cobra.Command, path []string)
+	walk = func(cmd *cobra.Command, path []string) {
+		if len(path) > 0 && !orchestratorshell.AOCommandAllowed(path...) {
+			return
+		}
+		cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {
+			if len(path) == 0 || flag.Value.Type() == "bool" || (!commandFlagName.MatchString(flag.Name) && !commandFlagHelp.MatchString(flag.Usage)) {
+				return
+			}
+			name := strings.Join(path, " ") + " --" + flag.Name
+			if ok, _ := orchestratorshell.Allowed("ao "+name+" x", ""); ok {
+				allowed = append(allowed, name)
+			}
+		})
+		for _, sub := range cmd.Commands() {
+			walk(sub, append(slices.Clone(path), sub.Name()))
+		}
+	}
+	walk(NewRootCommand(Deps{}), nil)
+	slices.Sort(allowed)
+	want := slices.Sorted(slices.Values(orchestratorSafeFlags))
+	if !slices.Equal(allowed, want) {
+		t.Errorf("flags that may run a command and are allowed for an orchestrator =\n%s\nwant\n%s", strings.Join(allowed, "\n"), strings.Join(want, "\n"))
 	}
 }
