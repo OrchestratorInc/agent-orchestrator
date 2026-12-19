@@ -504,8 +504,23 @@ func (m *Manager) mutate(ctx context.Context, id domain.SessionID, fn func(domai
 	m.mu.Unlock()
 	// Notification side effects run outside the reducer lock, like the activity
 	// path does: a slow notification store must never stall lifecycle writes.
-	m.resolveNotifications(ctx, needsInputResolutions(rec, next, now)...)
+	m.resolveNotifications(ctx, staleSessionResolutions(rec, next, now)...)
 	return nil
+}
+
+// staleSessionResolutions reports the notifications a session write just made
+// stale: its needs-input one, and once it ends, its replies, which nobody is
+// waiting to read any more.
+func staleSessionResolutions(prev, next domain.SessionRecord, now time.Time) []ports.NotificationResolution {
+	resolutions := needsInputResolutions(prev, next, now)
+	if !prev.IsTerminated && next.IsTerminated {
+		resolutions = append(resolutions, ports.NotificationResolution{
+			Type:       domain.NotificationTurnFinished,
+			SessionID:  next.ID,
+			ResolvedAt: now,
+		})
+	}
+	return resolutions
 }
 
 // needsInputResolutions reports the needs-input notification a session write
@@ -1273,7 +1288,7 @@ retryProjection:
 	}
 	// Leaving the needs-input family is the user answering: the notification
 	// that pinged them has nothing left to resolve.
-	resolutions := needsInputResolutions(rec, next, now)
+	resolutions := staleSessionResolutions(rec, next, now)
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
 	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
 		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
@@ -2192,7 +2207,7 @@ func (m *Manager) changeControllerEpoch(
 	// The old runtime's open step never gets its post-hook; left in place it
 	// would show as the new controller's current tool.
 	delete(m.steps, id)
-	resolutions := needsInputResolutions(previous, next, now)
+	resolutions := staleSessionResolutions(previous, next, now)
 	waitingEvents := m.waitingInputEvents(
 		next, previous.Activity.State, previous.Activity.LastActivityAt, now,
 	)

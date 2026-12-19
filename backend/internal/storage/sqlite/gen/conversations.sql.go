@@ -5874,6 +5874,66 @@ func (q *Queries) SelectSupersededArmedEventTurn(ctx context.Context, newerID st
 	return i, err
 }
 
+const selectTurnLastAssistantText = `-- name: SelectTurnLastAssistantText :one
+SELECT text FROM conversation_messages
+WHERE conversation_id = ? AND turn_id = ? AND role = 'assistant'
+ORDER BY sequence DESC
+LIMIT 1
+`
+
+type SelectTurnLastAssistantTextParams struct {
+	ConversationID string
+	TurnID         sql.NullString
+}
+
+// The last thing the agent said in a turn.
+func (q *Queries) SelectTurnLastAssistantText(ctx context.Context, arg SelectTurnLastAssistantTextParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, selectTurnLastAssistantText, arg.ConversationID, arg.TurnID)
+	var text string
+	err := row.Scan(&text)
+	return text, err
+}
+
+const selectTurnLeadUserMessage = `-- name: SelectTurnLeadUserMessage :one
+SELECT m.origin, m.sender_session_id, m.authored_by_user,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM conversation_messages earlier
+           WHERE earlier.conversation_id = m.conversation_id
+             AND earlier.role = 'user'
+             AND earlier.sequence < m.sequence
+       ) AS INTEGER) AS first_user_message
+FROM conversation_messages m
+WHERE m.conversation_id = ? AND m.turn_id = ? AND m.role = 'user'
+ORDER BY m.sequence
+LIMIT 1
+`
+
+type SelectTurnLeadUserMessageParams struct {
+	ConversationID string
+	TurnID         sql.NullString
+}
+
+type SelectTurnLeadUserMessageRow struct {
+	Origin           domain.MessageOrigin
+	SenderSessionID  string
+	AuthoredByUser   int64
+	FirstUserMessage int64
+}
+
+// The message that started a turn: its first user message, and whether it is
+// the conversation's first user message (a spawned session's task).
+func (q *Queries) SelectTurnLeadUserMessage(ctx context.Context, arg SelectTurnLeadUserMessageParams) (SelectTurnLeadUserMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, selectTurnLeadUserMessage, arg.ConversationID, arg.TurnID)
+	var i SelectTurnLeadUserMessageRow
+	err := row.Scan(
+		&i.Origin,
+		&i.SenderSessionID,
+		&i.AuthoredByUser,
+		&i.FirstUserMessage,
+	)
+	return i, err
+}
+
 const selectUnarmedFailedConversationTurnsSince = `-- name: SelectUnarmedFailedConversationTurnsSince :many
 SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json FROM conversation_turns
 WHERE state = 'failed' AND handled_by_review_id IS NULL AND rolled_back_at IS NULL

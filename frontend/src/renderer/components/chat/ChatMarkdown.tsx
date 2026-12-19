@@ -86,6 +86,7 @@ import { ChatPathMenu, ChatPathMenuContext } from "../ChatPathMenu";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, type SessionLinkPreview } from "../SessionLinkPreviewCard";
 import {
 	explicitWorkspaceFilePath,
+	escapesCurrency,
 	createWorkspaceFileLookup,
 	isAbsoluteFileReference,
 	normalizeWorkspaceFileReference,
@@ -799,7 +800,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			rel="noreferrer noopener"
 			data-chat-chip={fileChip ? "" : undefined}
 			data-message-token={sessionChip ? "session" : undefined}
-			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5 align-middle") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
+			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{sessionChip && route ? (
 				canReadSessions
@@ -1070,7 +1071,9 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const insideFileChip = useContext(InsideFileChip);
 	const insideArtifactLink = useContext(InsideArtifactLink);
 	const text = typeof children === "string" ? children : undefined;
-	const file = useWorkspaceFile(text);
+	// An escaped amount (`~\$235/mo`) is text: its backslash is no path separator.
+	const pathText = text && !escapesCurrency(text) ? text : undefined;
+	const file = useWorkspaceFile(pathText);
 	if (isInlineMath(className)) return <span {...positions} data-excerpt-block=""><MathFormula tex={text ?? ""} /></span>;
 	// An artifact's name is not code: it reads in the UI font, like its rows and
 	// headers. It is still inline code in the source, so excerpts map it as one.
@@ -1090,8 +1093,8 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 		// files, cut short, a folder) still wears its icon, on a plain chip.
 		const named = text ? namedPath(text, findDir) : undefined;
 		const plain = named ? <NamedPathChip named={named}><code {...positions} data-excerpt-kind="inline-code" className="[overflow-wrap:anywhere]">{children}</code></NamedPathChip> : code;
-		if (text?.includes("/") && openSession) return <ArtifactPathCode text={text} unlisted={plain}>{name}</ArtifactPathCode>;
-		const path = text ? explicitWorkspaceFilePath(text) : undefined;
+		if (pathText?.includes("/") && openSession) return <ArtifactPathCode text={pathText} unlisted={plain}>{name}</ArtifactPathCode>;
+		const path = pathText ? explicitWorkspaceFilePath(pathText) : undefined;
 		return path ? <ChatPathMenu path={path}>{plain}</ChatPathMenu> : plain;
 	}
 	const openFile = () => file.open(workspaceFileReferenceLine(text ?? ""));
