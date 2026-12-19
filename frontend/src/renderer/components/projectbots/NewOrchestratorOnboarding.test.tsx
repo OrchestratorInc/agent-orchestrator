@@ -38,6 +38,7 @@ vi.mock("../../hooks/useProjectBot", () => ({
 vi.mock("../../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({ ready: true, isLoading: state.offeringLoading, org: { id: "org-1", displayName: "Acme" }, features: state.features }),
 }));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: undefined, refetch: async () => ({}) }) }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
 vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async () => ({ ready: true }), isRepoFolderRefusal: () => false }));

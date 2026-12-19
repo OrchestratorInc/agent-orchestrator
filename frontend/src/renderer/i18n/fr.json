@@ -7837,6 +7837,7 @@
 	"projectBots.routines.toggle": "Exécuter {{name}}",
 	"projectBots.create.title": "Nouvel orchestrateur",
 	"projectBots.create.cloudUpgrade": "Votre forfait Orchestrator Cloud n'inclut pas les orchestrateurs.",
+	"projectBots.create.cloudLoadFailed": "Impossible de joindre Orchestrator Cloud. Réessayez.",
 	"projectBots.objectives.writeOwn": "Écrire votre propre objectif",
 	"projectBots.objectives.tooLong": "Cet objectif est trop long. Raccourcissez-le pour continuer.",
 	"projectBots.create.cloneFromUrl": "Cloner depuis une URL",

@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -11,7 +12,8 @@ import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { botRepoCandidates } from "../../lib/bot-setup";
 import { aoBridge } from "../../lib/bridge";
 import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
-import { ORCHESTRATORS_FEATURE } from "../../lib/cloud-offering";
+import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
+import { queryClient } from "../../lib/query-client";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
@@ -188,6 +190,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const offering = useCloudOffering();
 	const session = useCloudSession();
 	const cloudOrgId = offering.org?.id;
+	const cloudOrg = useCloudOrg(draft.cloud);
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
 	const cloud = draft.cloud;
 	const latest = useRef(draft);
@@ -294,8 +297,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 
 	const busy = working || creating;
 	// Signed in, the organization and its offering load after: until they do, a plan with orchestrators is not known to be missing.
-	const offeringLoading = !offering.ready || (!offering.isError && (offering.isLoading || !cloudOrgId));
-	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringLoading ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
+	// A failed lookup is not a missing plan: it asks to retry, never to upgrade.
+	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
+	const offeringLoading = !offering.ready || offering.isLoading || !cloudOrgId;
+	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
 	const canMake = cloudState === "local" || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
 	const pickedBlocked = cloud ? draft.cloudPicked.some((repoUrl) => otherAccount(repoUrl)) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
@@ -397,6 +402,20 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				}}
 			>
 				{t("cloud.planLimit.upgrade")}
+			</Button>
+		</CloudGate>
+	);
+
+	const errorCard = (
+		<CloudGate text={t("projectBots.create.cloudLoadFailed")}>
+			<Button
+				variant="secondary"
+				onClick={() => {
+					void queryClient.refetchQueries({ queryKey: cloudMeQueryKey });
+					void cloudOrg.refetch();
+				}}
+			>
+				{t("createProject.retry")}
 			</Button>
 		</CloudGate>
 	);
@@ -564,7 +583,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			heading={t("bots.setup.reposQuestion")}
 			subheading={t("bots.setup.pickMore")}
 			onClose={onClose}
-			closeDisabled={busy}
+			// Once made, it is finished with Continue or Add later rather than left without repos.
+			closeDisabled={busy || Boolean(made)}
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
@@ -597,11 +617,13 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</div>
 			) : cloudState === "signIn" ? (
 				signInCard
+			) : cloudState === "error" ? (
+				errorCard
 			) : cloudState === "upgrade" ? (
 				upgradeCard
 			) : cloudState === "loading" ? (
 				<div className="mt-3 flex justify-center py-6"><Spinner /></div>
-			) : cloud && sources.asking ? (
+			) : cloud && sources.asking && !busy ? (
 				<div className="mt-3">{sources.element}</div>
 			) : (
 				<>
@@ -626,7 +648,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							{adds}
 						</div>
 					</div>
-					{cloud && sources.element ? <div className="mt-2">{sources.element}</div> : null}
+					{cloud && sources.element && !busy ? <div className="mt-2">{sources.element}</div> : null}
 				</>
 			)}
 			{shownError ? <p role="alert" className="mt-3 text-sm text-error">{shownError}</p> : null}

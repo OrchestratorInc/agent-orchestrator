@@ -7586,6 +7586,7 @@
 	"projectBots.routines.toggle": "{{name}} を実行",
 	"projectBots.create.title": "新しいオーケストレーター",
 	"projectBots.create.cloudUpgrade": "ご利用の Orchestrator Cloud プランにはオーケストレーターが含まれていません。",
+	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud に接続できませんでした。もう一度お試しください。",
 	"projectBots.objectives.writeOwn": "独自の目標を書く",
 	"projectBots.objectives.tooLong": "この目標は長すぎます。続けるには短くしてください。",
 	"projectBots.create.cloneFromUrl": "URL からクローン",

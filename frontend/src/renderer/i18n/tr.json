@@ -7566,6 +7566,7 @@
 	"projectBots.routines.toggle": "{{name}} çalıştır",
 	"projectBots.create.title": "Yeni orkestratör",
 	"projectBots.create.cloudUpgrade": "Orchestrator Cloud planınız orkestratörleri içermiyor.",
+	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud'a ulaşılamadı. Tekrar deneyin.",
 	"projectBots.objectives.writeOwn": "Kendi hedefinizi yazın",
 	"projectBots.objectives.tooLong": "Bu hedef çok uzun. Devam etmek için kısaltın.",
 	"projectBots.create.cloneFromUrl": "URL'den klonla",
