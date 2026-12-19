@@ -139,14 +139,19 @@ func (f *fakeStore) ListAutomations(_ context.Context, filter domain.AutomationF
 	return domain.AutomationPage{Items: items, Total: int64(len(items))}, nil
 }
 
-func (f *fakeStore) UpdateAutomation(_ context.Context, rec domain.Automation) (bool, error) {
-	if _, ok := f.automations[rec.ID]; !ok {
+func (f *fakeStore) UpdateAutomation(_ context.Context, id domain.AutomationID, edit func(domain.Automation) (domain.Automation, error)) (bool, error) {
+	rec, ok := f.automations[id]
+	if !ok {
 		return false, nil
 	}
-	if rec.OwnerID == "" {
-		rec.OwnerID, rec.OwnerName = f.automations[rec.ID].OwnerID, f.automations[rec.ID].OwnerName
+	updated, err := edit(rec)
+	if err != nil {
+		return false, err
 	}
-	f.automations[rec.ID] = rec
+	if updated.OwnerID == "" {
+		updated.OwnerID, updated.OwnerName = rec.OwnerID, rec.OwnerName
+	}
+	f.automations[id] = updated
 	return true, nil
 }
 

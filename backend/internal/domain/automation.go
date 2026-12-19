@@ -79,6 +79,7 @@ const (
 	AutomationCallDuplicate AutomationCallStatus = "duplicate"
 	AutomationCallQueueFull AutomationCallStatus = "queue_full"
 	AutomationCallDisabled  AutomationCallStatus = "disabled"
+	AutomationCallMissing   AutomationCallStatus = "missing"
 )
 
 // AutomationTemplateCustom and AutomationUseCaseUnknown preserve compatibility

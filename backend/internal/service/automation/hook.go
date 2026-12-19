@@ -87,6 +87,8 @@ func (s *Service) Call(ctx context.Context, key string, in CallInput) (CallResul
 		return CallResult{}, apierr.Internal("HOOK_CALL_FAILED", "Failed to handle hook call")
 	}
 	switch status {
+	case domain.AutomationCallMissing:
+		return CallResult{}, apierr.NotFound("HOOK_NOT_FOUND", "Unknown hook")
 	case domain.AutomationCallDisabled:
 		return CallResult{}, apierr.Conflict("HOOK_DISABLED", "This automation is turned off", nil)
 	case domain.AutomationCallQueueFull:

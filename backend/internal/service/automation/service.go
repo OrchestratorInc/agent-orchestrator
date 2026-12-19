@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -27,7 +28,7 @@ type Store interface {
 	CreateAutomation(context.Context, domain.Automation) (domain.Automation, error)
 	GetAutomation(context.Context, domain.AutomationID) (domain.Automation, bool, error)
 	ListAutomations(context.Context, domain.AutomationFilter) (domain.AutomationPage, error)
-	UpdateAutomation(context.Context, domain.Automation) (bool, error)
+	UpdateAutomation(context.Context, domain.AutomationID, func(domain.Automation) (domain.Automation, error)) (bool, error)
 	DeleteAutomation(context.Context, domain.AutomationID) (bool, error)
 	ListAutomationRuns(context.Context, domain.AutomationRunFilter) (domain.AutomationRunPage, error)
 	ListLatestAutomationRuns(context.Context, []domain.AutomationID) (map[domain.AutomationID]domain.AutomationRun, error)
@@ -329,10 +330,23 @@ func (s *Service) List(ctx context.Context, filter domain.AutomationFilter) (dom
 // Update validates a partial definition update and recomputes the next future
 // occurrence when a schedule changes or a disabled definition is re-enabled.
 func (s *Service) Update(ctx context.Context, id domain.AutomationID, input UpdateInput) (domain.Automation, error) {
-	rec, err := s.Get(ctx, id)
+	ok, err := s.store.UpdateAutomation(ctx, id, func(rec domain.Automation) (domain.Automation, error) {
+		return s.applyUpdate(rec, input)
+	})
 	if err != nil {
-		return domain.Automation{}, err
+		var validation *apierr.Error
+		if errors.As(err, &validation) {
+			return domain.Automation{}, validation
+		}
+		return domain.Automation{}, apierr.Internal("AUTOMATION_UPDATE_FAILED", "Failed to update automation")
 	}
+	if !ok {
+		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
+	}
+	return s.Get(ctx, id)
+}
+
+func (s *Service) applyUpdate(rec domain.Automation, input UpdateInput) (domain.Automation, error) {
 	if input.UseCase != nil {
 		if !domain.ValidAutomationUseCase(*input.UseCase) {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_USE_CASE", "Unknown automation use case", nil)
@@ -454,14 +468,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 	}
 	rec.UpdatedAt = now
-	ok, err := s.store.UpdateAutomation(ctx, rec)
-	if err != nil {
-		return domain.Automation{}, apierr.Internal("AUTOMATION_UPDATE_FAILED", "Failed to update automation")
-	}
-	if !ok {
-		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
-	}
-	return s.Get(ctx, id)
+	return rec, nil
 }
 
 // checkEffort refuses, before it is saved, an effort that every run would fail

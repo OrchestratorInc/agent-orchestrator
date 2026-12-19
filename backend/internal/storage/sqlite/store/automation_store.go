@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"reflect"
 	"strings"
 	"time"
 
@@ -107,15 +108,46 @@ func (s *Store) ListLatestAutomationRuns(ctx context.Context, ids []domain.Autom
 	return out, nil
 }
 
-// UpdateAutomation persists a complete validated mutable definition. Turning
+// UpdateAutomation applies edit to the latest definition and saves it. edit
+// runs outside the write lock because schedule checks can be slow; when another
+// write changed the row meanwhile, the edit is repeated on a fresh read.
+func (s *Store) UpdateAutomation(ctx context.Context, id domain.AutomationID, edit func(domain.Automation) (domain.Automation, error)) (bool, error) {
+	for range 8 {
+		cur, ok, err := s.GetAutomation(ctx, id)
+		if err != nil || !ok {
+			return false, err
+		}
+		rec, err := edit(cur)
+		if err != nil {
+			return false, err
+		}
+		saved, stale, err := s.saveAutomation(ctx, id, cur, rec)
+		if err != nil || !stale {
+			return saved, err
+		}
+	}
+	return false, errors.Errorf("update automation %s: changed by other writes on every attempt", id)
+}
+
+// saveAutomation writes rec when the stored row still equals read. Turning
 // off an automation that runs when called fails its queued calls in the same
 // transaction.
-func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bool, error) {
+func (s *Store) saveAutomation(ctx context.Context, id domain.AutomationID, read, rec domain.Automation) (saved, stale bool, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var rows int64
-	err := s.inTx(ctx, "update automation", func(q *gen.Queries) error {
-		var err error
+	err = s.inTx(ctx, "update automation", func(q *gen.Queries) error {
+		row, err := q.GetAutomation(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(automationFromGen(row), read) {
+			stale = true
+			return nil
+		}
 		rows, err = q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
 			DisplayName: rec.DisplayName,
 			Prompt:      rec.Prompt,
@@ -131,7 +163,7 @@ func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bo
 			NextRunAt:   rec.NextRunAt,
 			LastRunAt:   timePtrToNullTime(rec.LastRunAt),
 			UpdatedAt:   rec.UpdatedAt,
-			ID:          rec.ID,
+			ID:          id,
 
 			HookSecret:          rec.HookSecret,
 			HookSignatureHeader: rec.HookSignatureHeader,
@@ -146,14 +178,14 @@ func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bo
 		}
 		_, err = q.FailPendingAutomationRuns(ctx, gen.FailPendingAutomationRunsParams{
 			FinishedAt: timePtrToNullTime(&rec.UpdatedAt), ErrorMessage: nullableString("The automation was paused before this call ran"),
-			UpdatedAt: rec.UpdatedAt, AutomationID: rec.ID,
+			UpdatedAt: rec.UpdatedAt, AutomationID: id,
 		})
 		return err
 	})
 	if err != nil {
-		return false, errors.Errorf("update automation %s: %w", rec.ID, err)
+		return false, false, errors.Errorf("update automation %s: %w", id, err)
 	}
-	return rows > 0, nil
+	return rows > 0, stale, nil
 }
 
 // DeleteAutomation removes a definition. Database foreign keys cascade its
@@ -344,6 +376,10 @@ func (s *Store) InsertCalledAutomationRun(ctx context.Context, run domain.Automa
 	status := domain.AutomationCallAccepted
 	err := s.inTx(ctx, "insert called automation run", func(q *gen.Queries) error {
 		a, err := q.GetAutomation(ctx, run.AutomationID)
+		if errors.Is(err, sql.ErrNoRows) {
+			status = domain.AutomationCallMissing
+			return nil
+		}
 		if err != nil {
 			return err
 		}
