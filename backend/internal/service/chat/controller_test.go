@@ -5326,6 +5326,128 @@ func TestChatHandoffInterruptAbortSendsTheNextMessageWhenTheTurnEnds(t *testing.
 	}
 }
 
+type cancelOnQueueCancellationStore struct {
+	*sqlite.Store
+	onCancel func()
+}
+
+func (s *cancelOnQueueCancellationStore) CancelAllQueuedTurns(
+	ctx context.Context,
+	conversationID string,
+	now time.Time,
+) (int, error) {
+	if s.onCancel != nil {
+		s.onCancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.Store.CancelAllQueuedTurns(ctx, conversationID, now)
+}
+
+func TestChatHandoffPreserveFenceKeepsQueuedPromptParkedOnShutdown(t *testing.T) {
+	t.Run("interrupt", func(t *testing.T) {
+		shutdownCtx, stopDaemon := context.WithCancelCause(context.Background())
+		defer stopDaemon(nil)
+		h := newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store {
+			return &cancelOnQueueCancellationStore{
+				Store:    st,
+				onCancel: func() { stopDaemon(ports.ErrChatHandoffPreserveFence) },
+			}
+		})
+		ctx := context.Background()
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "run the dev server", ClientMessageID: "handoff-shutdown-1",
+		}); err != nil {
+			t.Fatalf("send running turn: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+		})
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "stay parked during quit", ClientMessageID: "handoff-shutdown-2",
+		}); err != nil {
+			t.Fatalf("queue second turn: %v", err)
+		}
+		if err := h.svc.ArmChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionInterrupt); err != nil {
+			t.Fatalf("arm interrupt handoff: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+			TurnState: domain.TurnStateCompleted,
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			states := turnStateByText(t, s)
+			return states["run the dev server"] == domain.TurnStateCompleted &&
+				states["stay parked during quit"] == domain.TurnStateQueued
+		})
+
+		if err := h.svc.PrepareChatHandoff(shutdownCtx, testSession, domain.SessionInterfaceTransitionInterrupt); !errors.Is(err, context.Canceled) {
+			t.Fatalf("prepare on shutdown = %v, want context.Canceled", err)
+		}
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "after shutdown cancel", ClientMessageID: "handoff-shutdown-3",
+		}); !errors.Is(err, chatsvc.ErrControllerHandoff) {
+			t.Fatalf("send after shutdown cancel = %v, want ErrControllerHandoff", err)
+		}
+		if got := h.conv.sentTexts(); len(got) != 1 {
+			t.Fatalf("provider received %v after shutdown cancel, want queued prompt parked", got)
+		}
+		snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+		if err != nil {
+			t.Fatalf("load snapshot: %v", err)
+		}
+		if got := turnStateByText(t, snapshot)["stay parked during quit"]; got != domain.TurnStateQueued {
+			t.Fatalf("queued turn state = %q, want queued", got)
+		}
+	})
+
+	t.Run("drain", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "still running", ClientMessageID: "handoff-drain-shutdown-1",
+		}); err != nil {
+			t.Fatalf("send running turn: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+		})
+		if err := h.svc.ArmChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); err != nil {
+			t.Fatalf("arm drain handoff: %v", err)
+		}
+
+		shutdownCtx, stopDaemon := context.WithCancelCause(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- h.svc.PrepareChatHandoff(shutdownCtx, testSession, domain.SessionInterfaceTransitionDrain)
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("drain prepare exited before shutdown: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		stopDaemon(ports.ErrChatHandoffPreserveFence)
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("drain prepare on shutdown = %v, want context.Canceled", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("drain prepare did not stop on shutdown")
+		}
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "after drain shutdown", ClientMessageID: "handoff-drain-shutdown-2",
+		}); !errors.Is(err, chatsvc.ErrControllerHandoff) {
+			t.Fatalf("send after drain shutdown = %v, want ErrControllerHandoff", err)
+		}
+	})
+}
+
 type completionOnInterruptConversation struct{ *fakeConversation }
 
 func (c *completionOnInterruptConversation) Interrupt(_ context.Context, turn string) error {
