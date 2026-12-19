@@ -102,7 +102,7 @@ func (c *conversation) Steer(
 		if refusal := steerRefusal(err); refusal != nil {
 			return ports.ChatTurnRef{}, refusal
 		}
-		return ports.ChatTurnRef{}, errors.Errorf("%s: %w", codexproto.MethodTurnSteer, err)
+		return ports.ChatTurnRef{}, asRefusal(errors.Errorf("%s: %w", codexproto.MethodTurnSteer, err))
 	}
 
 	turn := resp.TurnID

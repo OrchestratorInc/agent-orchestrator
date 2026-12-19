@@ -27,7 +27,7 @@ func steerConversation(t *testing.T) (*conversation, *scriptedServer) {
 	d, srv := newTestDriver(t)
 	srv.respondTo(codexproto.MethodTurnSteer, `{"turnId":"turn-1"}`)
 
-	opened, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	opened, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestSteerFallsBackToTheKnownActiveTurn(t *testing.T) {
 // asked to steer the empty string.
 func TestSteerWithoutAnyTurnIsTypedAndNeverReachesTheProvider(t *testing.T) {
 	d, srv := newTestDriver(t)
-	opened, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	opened, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -190,22 +190,30 @@ func TestSteerTranslatesNotSteerableRefusalFromItsStructuredPayload(t *testing.T
 	}
 }
 
-// A refusal AO does not model must stay a plain failure rather than being
-// mistranslated into "nothing to steer", which would tell the user to resend
-// guidance the agent may already have.
-func TestSteerLeavesUnknownProviderErrorsAlone(t *testing.T) {
-	conv, srv := steerConversation(t)
-	refuseSteer(srv, `{"code":-32603,"message":"internal error"}`)
+func TestSteerClassifiesProviderErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		response    string
+		wantRefusal bool
+	}{
+		{"invalid request", `{"code":-32600,"message":"thread not found: fixture"}`, true},
+		{"internal error", `{"code":-32603,"message":"internal error"}`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			conv, srv := steerConversation(t)
+			refuseSteer(srv, tt.response)
 
-	_, err := conv.Steer(context.Background(), "turn-1", ports.ChatUserMessage{Text: "guidance"})
-	if err == nil {
-		t.Fatal("Steer succeeded against a failing provider")
-	}
-	if errors.Is(err, ports.ErrChatNoSteerableTurn) || errors.Is(err, ports.ErrChatTurnNotSteerable) {
-		t.Fatalf("err = %v, want an untranslated failure", err)
-	}
-	if !strings.Contains(err.Error(), codexproto.MethodTurnSteer) {
-		t.Errorf("err = %v, want it to name the failing method", err)
+			_, err := conv.Steer(context.Background(), "turn-1", ports.ChatUserMessage{Text: "guidance"})
+			if err == nil || isRefusal(err) != tt.wantRefusal {
+				t.Fatalf("err = %v, want refusal = %v", err, tt.wantRefusal)
+			}
+			if errors.Is(err, ports.ErrChatNoSteerableTurn) || errors.Is(err, ports.ErrChatTurnNotSteerable) {
+				t.Fatalf("err = %v, want original provider failure", err)
+			}
+			if !strings.Contains(err.Error(), codexproto.MethodTurnSteer) {
+				t.Errorf("err = %v, want it to name the failing method", err)
+			}
+		})
 	}
 }
 
