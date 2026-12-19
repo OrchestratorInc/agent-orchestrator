@@ -1,49 +1,21 @@
 # Chat-first onboarding
 
-After first-run setup (Your tools, then Sign in), a new
-desktop install lands on one of two things:
-
-- `chat`: a short chat on Home, drawn with the app's own chat. Before
-  anything is sent it is the New chat surface: the opening question as its
-  heading and the normal chat box prefilled with "How can Orchestrator help
-  me?" (`introChat.prefill`). There are no answer chips, no Skip link and no
-  buttons of its own. The first message starts the
-  onboarding agent and the page becomes that session's real chat; the agent
-  outlines the sidebar's add project (+) button with `ao app highlight` when
-  it suggests starting.
-- `control`: Home with the Add Project dialog open (the old landing).
+After first-run setup (Your tools, then Sign in), a new desktop install lands
+on a short chat on Home, drawn with the app's own chat. Before anything is
+sent it is the New chat surface: the opening question as its heading and the
+normal chat box prefilled with "How can Orchestrator help me?"
+(`introChat.prefill`). There are no answer chips, no Skip link and no buttons
+of its own. The first message starts the onboarding agent and the page becomes
+that session's real chat; the agent outlines the sidebar's add project (+)
+button with `ao app highlight` when it suggests starting.
 
 The chat has no Skip: it ends when a project is added. It shows once per
-install: quitting mid-chat lands the next launch on Home with Add Project.
+install (`ao.introChatOffered` in local storage; installs that landed during
+the earlier A/B test, marked by `ao.onboardingExperiment`, are not offered it
+again): a later landing, or quitting mid-chat, lands on Home with Add Project.
 Reloading the renderer in the same window resumes the chat.
-Replays (Developer Mode), installs that already have a project, and Skip
-setup are not in the test.
-
-## Changing the split
-
-The split is one constant, `CHAT_FIRST_ONBOARDING_PERCENT` in
-`frontend/src/renderer/lib/onboarding-experiment.ts`:
-
-```ts
-export const CHAT_FIRST_ONBOARDING_PERCENT = 50;
-```
-
-Installs whose `experiment_cohort` (0 to 99, fixed per install, stored in
-`~/.ao/data/telemetry_experiment_cohort`) is below it get `chat`; the rest get
-`control`. **50 today: a 50/50 test** (cohorts 0 to 49 chat, 50 to 99 control). Set
-`100` to send every new install to the chat; nothing else changes.
-At 100 an install with no cohort (telemetry never started) also gets the
-chat; below 100 it gets control.
-
-The PostHog flag `onboarding-chat-first` is an off switch: when it loads as
-off, everyone gets control (`assigned_by: kill_switch`). A missing flag, or
-flags not loaded yet, leaves it to the cohort.
-
-Analytics are recorded the same way at any split, so data stays
-comparable when the split changes: `ao.onboarding.experiment_exposed` (once per
-install, with `variant` and `assigned_by`), `onboarding_variant` on every
-onboarding event and on `ao.projects.added`. Full list: `docs/telemetry.md`, "Chat-first
-onboarding test".
+Replays (Developer Mode) and installs that already have a project get Add
+Project; Skip setup lands on Home alone.
 
 ## How the chat answers
 
@@ -97,7 +69,6 @@ the CLI), marking the element, and updating the guide and
 
 | What | Where |
 | --- | --- |
-| Split, assignment, stored variant and problem | `frontend/src/renderer/lib/onboarding-experiment.ts` |
 | Landing after setup, `entry` | `frontend/src/renderer/components/onboarding/FirstTaskFunnel.tsx` |
 | The chat | `frontend/src/renderer/components/onboarding/IntroChat.tsx`, `lib/intro-chat.ts` |
 | Event allowlist | `frontend/src/renderer/lib/onboarding-telemetry-schema.ts` |

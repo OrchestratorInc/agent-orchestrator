@@ -14,10 +14,9 @@ import {
 	skipOnboardingStep,
 	useOnboardingActivation,
 } from "../../lib/onboarding-telemetry";
-import { closeIntroChat, introChatMounted, introChatOpen, openIntroChat } from "../../lib/intro-chat";
-import { CHAT_FIRST_EXPERIMENT, assignOnboardingVariant, recordOnboardingExposure } from "../../lib/onboarding-experiment";
+import { claimIntroChatOffer, closeIntroChat, introChatMounted, introChatOpen, openIntroChat } from "../../lib/intro-chat";
 import type { OnboardingProjectEntry } from "../../lib/onboarding-telemetry-schema";
-import { captureRendererEvent, experimentCohort, onboardingChatKillSwitchOff } from "../../lib/telemetry";
+import { captureRendererEvent } from "../../lib/telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 
@@ -202,12 +201,12 @@ export function openAddProjectForFunnel() {
 
 /**
  * Where onboarding lands once its pages are done: Home, with the funnel
- * started and either Add Project open (control) or the chat-first test's chat
- * (docs/onboarding.md). A skipped setup has no harness to run a project's
- * agents with, so it lands on Home without either. Replays and installs that
- * already have a project are not in the test and get Add Project, unless
- * the person imported projects during setup: then Home alone, the funnel
- * waiting for one of them (or a new one) to be opened.
+ * started and the onboarding chat open (docs/onboarding.md). The chat is
+ * offered once per install; a later landing gets Add Project. A skipped setup
+ * has no harness to run a project's agents with, so it lands on Home without
+ * either. Replays and installs that already have a project get Add Project,
+ * unless the person imported projects during setup: then Home alone, the
+ * funnel waiting for one of them (or a new one) to be opened.
  */
 export async function landAfterSetup(
 	navigateHome: () => Promise<unknown>,
@@ -215,17 +214,10 @@ export async function landAfterSetup(
 ) {
 	await navigateHome();
 	if (skipped) return;
-	if (!replay && !hasProject && !imported) {
-		const { assignment, first } = recordOnboardingExposure(assignOnboardingVariant(experimentCohort(), onboardingChatKillSwitchOff()));
-		// Once per install: a second landing (there should be none) is not re-exposed.
-		if (first) {
-			void captureRendererEvent("ao.onboarding.experiment_exposed", { experiment: CHAT_FIRST_EXPERIMENT, ...assignment });
-			if (assignment.variant === "chat") {
-				startFirstTaskFunnel();
-				openIntroChat();
-				return;
-			}
-		}
+	if (!replay && !hasProject && !imported && claimIntroChatOffer()) {
+		startFirstTaskFunnel();
+		openIntroChat();
+		return;
 	}
 	if (imported) {
 		startFirstTaskFunnel({ replay });

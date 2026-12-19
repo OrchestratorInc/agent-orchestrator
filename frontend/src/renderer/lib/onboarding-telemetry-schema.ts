@@ -67,7 +67,6 @@ export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.action_started",
 	"ao.onboarding.action_finished",
 	"ao.onboarding.activated",
-	"ao.onboarding.experiment_exposed",
 	"ao.onboarding.chat_problem_picked",
 	"ao.onboarding.chat_message_sent",
 	"ao.onboarding.chat_reply_failed",
@@ -161,12 +160,7 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "funnel_variant", oneOf(p?.funnel_variant, ONBOARDING_FUNNEL_VARIANTS));
 			return safe;
 		}
-		// The chat-first test's events: closed values, counts and buckets only.
-		case "ao.onboarding.experiment_exposed":
-			if (p?.experiment === "chat_first") safe.experiment = "chat_first";
-			set(safe, "variant", oneOf(p?.variant, ["chat", "control"] as const));
-			set(safe, "assigned_by", oneOf(p?.assigned_by, ["cohort", "kill_switch"] as const));
-			return safe;
+		// The onboarding chat's events: closed values, counts and buckets only.
 		case "ao.onboarding.chat_problem_picked":
 			set(safe, "typed_length_bucket", oneOf(p?.typed_length_bucket, TYPED_LENGTH_BUCKETS));
 			return safe;

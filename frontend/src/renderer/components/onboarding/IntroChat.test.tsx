@@ -52,7 +52,6 @@ import { apiClient } from "../../lib/api-client";
 import { setAnalyticsOptedOut } from "../../lib/analytics-opt-out";
 import { readChatSessionDraft } from "../../lib/chat-drafts";
 import { closeIntroChat, getIntroChat, noteIntroChatHighlightClicked, openIntroChat, reconcileIntroChatFollowUps, trackIntroChatFollowUp, updateIntroChat } from "../../lib/intro-chat";
-import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment";
 import { resetOnboardingTelemetryForTests } from "../../lib/onboarding-telemetry";
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { useUiStore } from "../../stores/ui-store";
@@ -72,7 +71,6 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	errorCode.value = undefined;
 	window.localStorage.clear();
-	resetOnboardingExperimentMemory();
 	resetOnboardingTelemetryForTests();
 	workspaces.data = [];
 	useUiStore.setState({ createProjectNonce: 0, projectCreationPending: false });

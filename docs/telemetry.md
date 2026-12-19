@@ -1991,27 +1991,20 @@ not both:
   `ao.renderer.cloud_signed_in` with `source` `onboarding`.
 - `activated` with `during_tour` true and `step_completed` (`first_task`).
 
-### Chat-first onboarding test
+### Chat-first onboarding
 
-After setup, installs in the `chat` variant land on a short chat on Home
-instead of Add Project (`docs/onboarding.md`). The variant comes from the
-install's `experiment_cohort`: cohorts below `CHAT_FIRST_ONBOARDING_PERCENT`
-(`frontend/src/renderer/lib/onboarding-experiment.ts`, 50 today: a 50/50
-split) are `chat`, the rest `control`. The PostHog flag
-`onboarding-chat-first` is an off switch: loaded as off, everyone gets
-control. Replays and installs that already have a project are not in the test.
+After setup, new installs land on a short chat on Home instead of Add Project
+(`docs/onboarding.md`). Replays and installs that already have a project get
+Add Project.
 The chat's typed text is never sent: only closed values, counts and buckets.
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
-| `ao.onboarding.experiment_exposed` | Setup finishes and the chat or Add Project is about to show. Once per installation | `experiment` (`chat_first`), `variant` (`chat`, `control`), `assigned_by` (`cohort`, `kill_switch`) |
 | `ao.onboarding.chat_problem_picked` | The first question sent in the chat. Once per installation | `typed_length_bucket` |
 | `ao.onboarding.chat_message_sent` | Each retry attempt after a failed chat start, including attempts that fail again, and each follow-up accepted while the onboarding chat is open and analytics is enabled | `message_index` (2 for the second counted send); `typed_length_bucket` only for chat start retries |
 | `ao.onboarding.chat_reply_failed` | The chat's agent could not start | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
 
 - `typed_length_bucket` is `1_20`, `21_80`, `81_200` or `201_plus` characters.
-- `onboarding_variant` (`chat`, `control`) is on every `ao.onboarding.*` event
-  and on `ao.projects.added` once the installation was exposed.
 - `entry` on `tour_project`'s `step_completed`: `chat` (a click on the add project button the chat or its agent outlined),
   `chat_agent` (a project added while the chat was open, not through Add
   Project: the chat's agent ran `ao project add`), `dialog` (the Add Project

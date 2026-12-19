@@ -180,8 +180,6 @@ describe("onboarding telemetry allowlist", () => {
 
 describe("chat-first onboarding events", () => {
 	it("keeps only closed values and buckets, never typed text", () => {
-		expect(sanitizeOnboardingProperties("ao.onboarding.experiment_exposed", { experiment: "chat_first", variant: "chat", assigned_by: "cohort", cohort: 12 }))
-			.toEqual({ experiment: "chat_first", variant: "chat", assigned_by: "cohort" });
 		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "typed", input: "typed", typed_length_bucket: "21_80", text: "my repo at /Users/me/app" }))
 			.toEqual({ typed_length_bucket: "21_80" });
 		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "secret", input: "tap" })).toEqual({});

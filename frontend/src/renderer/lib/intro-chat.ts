@@ -142,6 +142,34 @@ export function reconcileIntroChatFollowUps(sessionId: string, acceptedIds: Read
 	}
 }
 
+// The chat is offered once per install. The old key marks installs that landed
+// while onboarding was an A/B test, so they are not offered it again.
+const OFFERED_KEY = "ao.introChatOffered";
+const LEGACY_OFFERED_KEY = "ao.onboardingExperiment";
+let offeredThisLaunch = false;
+
+/** True the first time an install lands after setup; records it so later landings get Add Project. */
+export function claimIntroChatOffer(): boolean {
+	if (offeredThisLaunch) return false;
+	try {
+		if (window.localStorage.getItem(OFFERED_KEY) !== null || window.localStorage.getItem(LEGACY_OFFERED_KEY) !== null) return false;
+	} catch {
+		// Unreadable storage: remembered in memory for this launch.
+	}
+	offeredThisLaunch = true;
+	try {
+		window.localStorage.setItem(OFFERED_KEY, "1");
+	} catch {
+		// Kept in memory above for this launch.
+	}
+	return true;
+}
+
+/** Test seam: forget this launch's offer. */
+export function resetIntroChatOfferMemory(): void {
+	offeredThisLaunch = false;
+}
+
 export function openIntroChat(now = Date.now()) {
 	pendingFollowUps.clear();
 	countedFollowUps.clear();
