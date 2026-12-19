@@ -2521,6 +2521,17 @@ describe("slash commands", () => {
 		expect(reachedPage).not.toHaveBeenCalled();
 	});
 
+	it("says why the skills failed, without a spinner, and asks again from Retry", async () => {
+		const onRetrySkills = vi.fn();
+		const { field } = renderComposer({ skills: [], skillsFailed: true, skillsError: "The session is busy or still starting.", onRetrySkills });
+		await typeInComposer(field, "/");
+		const note = screen.getByRole("status");
+		expect(note).toHaveTextContent("Couldn't load this session's skills. The session is busy or still starting.");
+		expect(note.querySelector(".animate-spin")).toBeNull();
+		await userEvent.click(within(note).getByRole("button", { name: "Retry" }));
+		expect(onRetrySkills).toHaveBeenCalledTimes(1);
+	});
+
 	it("says the files are loading on the first @, and closes with Escape", async () => {
 		const { field } = renderComposer({ filePaths: [], filePathsLoading: true });
 		await typeInComposer(field, "@src");
