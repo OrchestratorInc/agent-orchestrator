@@ -373,11 +373,12 @@ func appendModelFlag(cmd *[]string, cfg ports.AgentConfig) {
 // refuses `--gemini-dir`, which only `agy acp` accepts (agy 1.5.18).
 func GeminiDirFlag(dir string) string { return "--gemini_dir=" + dir }
 
-// appendGeminiDirFlag passes the launch's GEMINI_HOME as agy's folder flag:
-// agy reads its folder from the flag only. A session on a saved Antigravity
-// account has the account's folder here.
+// appendGeminiDirFlag passes the launch's GEMINI_HOME, else the daemon's, as
+// agy's folder flag: agy reads its folder from the flag only. A session on a
+// saved Antigravity account has the account's folder here. Chat and the
+// handoff resolve the folder the same way, so the terminal resumes there.
 func appendGeminiDirFlag(cmd *[]string, env map[string]string) {
-	if home := strings.TrimSpace(env[GeminiHomeEnv]); home != "" {
+	if home := configuredGeminiHome(env); home != "" {
 		*cmd = append(*cmd, GeminiDirFlag(home))
 	}
 }

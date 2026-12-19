@@ -306,7 +306,9 @@ func TestImportedTerminalRestoreUsesPrivateRootAndRefusesMissingHistory(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := ports.RestoreConfig{Session: ports.SessionRef{WorkspacePath: launch, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: ref.NativeSessionID, ports.MetadataKeyImportSourceNativeID: importTestID, ports.MetadataKeyImportResumeNativeID: ref.NativeSessionID, ports.MetadataKeyImportConfigDir: ref.ConfigDir}}}
+	// The import's private root wins over any session or daemon folder.
+	t.Setenv("GEMINI_HOME", t.TempDir())
+	cfg := ports.RestoreConfig{Env: map[string]string{"GEMINI_HOME": t.TempDir()}, Session: ports.SessionRef{WorkspacePath: launch, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: ref.NativeSessionID, ports.MetadataKeyImportSourceNativeID: importTestID, ports.MetadataKeyImportResumeNativeID: ref.NativeSessionID, ports.MetadataKeyImportConfigDir: ref.ConfigDir}}}
 	cmd, ok, err := p.GetRestoreCommand(ctx, cfg)
 	if err != nil || !ok {
 		t.Fatalf("restore = %v,%v,%v", cmd, ok, err)
