@@ -6690,6 +6690,7 @@
 	"bots.chat.startedSubagents_many": "J'ai lancé {{count}} sous-agents : {{list}}.",
 	"bots.chat.startedSubagents_other": "J'ai lancé {{count}} sous-agents : {{list}}.",
 	"bots.setup.clone.askLink": "Quel dépôt dois-je cloner ?",
+	"bots.setup.clone.hostCredentialsHint": "Les dépôts privés utilisent les identifiants Git déjà configurés sur {{host}}.",
 	"bots.setup.clone.folderQuestion": "Où dois-je le cloner ?",
 	"bots.setup.clone.folderHint": "Le dépôt sera créé dans {{path}}.",
 	"bots.setup.clone.otherFolder": "Choisir un autre dossier",

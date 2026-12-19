@@ -6801,6 +6801,7 @@
 	"bots.chat.startedSubagents_many": "Я запустил {{count}} субагентов: {{list}}.",
 	"bots.chat.startedSubagents_other": "Я запустил {{count}} субагента: {{list}}.",
 	"bots.setup.clone.askLink": "Какой репозиторий клонировать?",
+	"bots.setup.clone.hostCredentialsHint": "Для приватных репозиториев используются учётные данные Git, уже настроенные на {{host}}.",
 	"bots.setup.clone.folderQuestion": "Куда его клонировать?",
 	"bots.setup.clone.folderHint": "Репозиторий будет создан в {{path}}.",
 	"bots.setup.clone.otherFolder": "Выбрать другую папку",

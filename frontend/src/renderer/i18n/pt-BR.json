@@ -6690,6 +6690,7 @@
 	"bots.chat.startedSubagents_many": "Iniciei {{count}} subagentes: {{list}}.",
 	"bots.chat.startedSubagents_other": "Iniciei {{count}} subagentes: {{list}}.",
 	"bots.setup.clone.askLink": "Qual repo devo clonar?",
+	"bots.setup.clone.hostCredentialsHint": "Repositórios privados usam as credenciais do Git já configuradas em {{host}}.",
 	"bots.setup.clone.folderQuestion": "Onde devo cloná-lo?",
 	"bots.setup.clone.folderHint": "O repositório será criado em {{path}}.",
 	"bots.setup.clone.otherFolder": "Escolher outra pasta",

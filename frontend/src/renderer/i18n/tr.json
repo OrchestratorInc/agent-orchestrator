@@ -7153,6 +7153,7 @@
 	"bots.chat.startedSubagents_one": "Bir alt ajan başlattım: {{list}}.",
 	"bots.chat.startedSubagents_other": "{{count}} alt ajan başlattım: {{list}}.",
 	"bots.setup.clone.askLink": "Hangi depoyu klonlayayım?",
+	"bots.setup.clone.hostCredentialsHint": "Özel depolar {{host}} üzerinde Git için yapılandırılmış kimlik bilgilerini kullanır.",
 	"bots.setup.clone.folderQuestion": "Nereye klonlayayım?",
 	"bots.setup.clone.folderHint": "Depo {{path}} konumunda oluşturulacak.",
 	"bots.setup.clone.otherFolder": "Başka bir klasör seç",

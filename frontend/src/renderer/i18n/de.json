@@ -6488,6 +6488,7 @@
 	"bots.chat.startedSubagents_one": "Ich habe einen Subagenten gestartet: {{list}}.",
 	"bots.chat.startedSubagents_other": "Ich habe {{count}} Subagenten gestartet: {{list}}.",
 	"bots.setup.clone.askLink": "Welches Repo soll ich klonen?",
+	"bots.setup.clone.hostCredentialsHint": "Private Repositorys verwenden die Git-Zugangsdaten, die bereits auf {{host}} eingerichtet sind.",
 	"bots.setup.clone.folderQuestion": "Wohin soll ich es klonen?",
 	"bots.setup.clone.folderHint": "Das Repository wird unter {{path}} angelegt.",
 	"bots.setup.clone.otherFolder": "Anderen Ordner wählen",

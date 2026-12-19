@@ -6488,6 +6488,7 @@
 	"bots.chat.startedSubagents_one": "サブエージェントを{{count}}件開始しました: {{list}}。",
 	"bots.chat.startedSubagents_other": "サブエージェントを{{count}}件開始しました: {{list}}。",
 	"bots.setup.clone.askLink": "どのリポジトリをクローンしますか？",
+	"bots.setup.clone.hostCredentialsHint": "プライベートリポジトリでは、{{host}} の Git に設定済みの認証情報を使用します。",
 	"bots.setup.clone.folderQuestion": "どこにクローンしますか？",
 	"bots.setup.clone.folderHint": "リポジトリは {{path}} に作成されます。",
 	"bots.setup.clone.otherFolder": "別のフォルダを選択",
