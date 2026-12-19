@@ -7,12 +7,14 @@ import { getSessions, type DashboardSession, type OrchestratorLink, resetArchive
 import type { ServerConfig } from "../config";
 import { lookUpSession } from "./sessionLookup";
 import {
+	archivedSessionHref,
 	currentSessionLookup,
 	isRuntimeGone,
 	sessionLookupDue,
 	sessionLookupKey,
 	sessionLookupSettled,
 	sessionRouteView,
+	showsArchivedChat,
 	type SessionLookup,
 } from "./sessionRoute";
 
@@ -350,5 +352,38 @@ describe("isRuntimeGone", () => {
 		expect(isRuntimeGone(orchestrator({ status: "merged" }))).toBe(false);
 		expect(isRuntimeGone(orchestrator({ isTerminal: true }))).toBe(true);
 		expect(isRuntimeGone(orchestrator({ hasRuntime: false }))).toBe(true);
+	});
+});
+
+describe("showsArchivedChat", () => {
+	const ended = worker({ isTerminated: true, status: "terminated" });
+
+	it("shows an archived chat opened from the archive read-only", () => {
+		expect(showsArchivedChat(ended, "1")).toBe(true);
+	});
+
+	it("shows the live chat once it is restored, or when it was not opened from the archive", () => {
+		expect(showsArchivedChat(worker({ status: "working" }), "1")).toBe(false);
+		expect(showsArchivedChat(ended, undefined)).toBe(false);
+	});
+
+	it("leaves a terminal session and an orchestrator to their own screens", () => {
+		expect(showsArchivedChat(worker({ isTerminated: true, mode: "tui" }), "1")).toBe(false);
+		expect(showsArchivedChat(orchestrator({ isTerminal: true }), "1")).toBe(false);
+	});
+});
+
+describe("archivedSessionHref", () => {
+	it("opens the session on its own machine, marked archived", () => {
+		expect(archivedSessionHref({ ...worker(), hostId: "mac" } as DashboardSession, "host-1")).toEqual({
+			pathname: "/session/[id]",
+			params: { id: "proj-1", projectId: "proj", hostId: "mac", archived: "1" },
+		});
+		expect(archivedSessionHref(worker(), "host-1").params.hostId).toBe("host-1");
+	});
+
+	it("opens a session shared from another organization in that organization", () => {
+		const shared = worker({ cloudShare: { orgId: "org-2" } as DashboardSession["cloudShare"] });
+		expect(archivedSessionHref(shared, "cloud").params).toMatchObject({ orgId: "org-2", archived: "1" });
 	});
 });

@@ -41,6 +41,29 @@ export function isRuntimeGone(session: RouteSession): boolean {
 	return session.isTerminated === true || session.status === "terminated";
 }
 
+/**
+ * The route an archived row opens: its conversation, read-only, with Restore.
+ * A session shared from another organization opens in that organization, as a
+ * live row's does.
+ */
+export function archivedSessionHref(session: DashboardSession, fallbackHostId: string | null | undefined) {
+	return {
+		pathname: "/session/[id]" as const,
+		params: { id: session.id, projectId: session.projectId, hostId: ("hostId" in session && typeof session.hostId === "string" ? session.hostId : undefined) ?? fallbackHostId ?? undefined, archived: "1", ...(session.cloudShare ? { orgId: session.cloudShare.orgId } : {}) },
+	};
+}
+
+/**
+ * Whether the route shows a session as an archived, read-only conversation:
+ * opened from the archive, still a terminated worker, and a chat. Once it is
+ * restored it is a live session again and the ordinary chat takes over. A
+ * terminal session keeps its own screen, which offers Restore over the
+ * terminal it no longer has.
+ */
+export function showsArchivedChat(session: RouteSession, archivedParam: string | string[] | undefined): session is DashboardSession {
+	return archivedParam === "1" && !("projectName" in session) && session.mode === "chat" && isRuntimeGone(session);
+}
+
 const pending: SessionLookup = { state: "pending" };
 
 export function sessionLookupKey(machine: string, id: string): string {

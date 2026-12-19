@@ -2,6 +2,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
 import { shouldPoll } from "../../lib/appStatePoll";
+import { ArchivedChatScreen } from "../../lib/chat/ArchivedChatScreen";
 import { ChatSessionScreen } from "../../lib/chat/ChatSessionScreen";
 import { CloudSessionScreen } from "../../lib/cloud/CloudSessionScreen";
 import { isCloudHost } from "../../lib/cloud/mapping";
@@ -16,6 +17,7 @@ import {
 	sessionLookupDue,
 	sessionLookupKey,
 	sessionRouteView,
+	showsArchivedChat,
 	type KeyedSessionLookup,
 } from "../../lib/session/sessionRoute";
 import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
@@ -54,7 +56,8 @@ function sameSessionItem<T>(a: T | undefined, b: T | undefined): boolean {
 }
 
 function SessionRouteContent() {
-	const { id: rawId, hostId: routeHostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
+	// `archived` is set by an archived row: the session opens read-only, with Restore.
+	const { id: rawId, hostId: routeHostId, archived } = useLocalSearchParams<{ id: string; hostId?: string; archived?: string }>();
 	const id = String(rawId ?? "");
 	const router = useRouter();
 	// `machine` and `paired`, not `config`: the verified connection drops on every
@@ -168,7 +171,9 @@ function SessionRouteContent() {
 		case "screen":
 			return (
 				<View style={styles.screen}>
-					{view.session.mode === "chat" ? (
+					{showsArchivedChat(view.session, archived) ? (
+						<ArchivedChatScreen session={view.session} />
+					) : view.session.mode === "chat" ? (
 						<ChatSessionScreen session={view.session} />
 					) : (
 						<TerminalSessionScreen session={view.session} />
