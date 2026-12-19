@@ -452,10 +452,10 @@ func TestStandaloneAndScratchRefineTitleWithImageAttachments(t *testing.T) {
 		st := newFakeStore()
 		cmd := &fakeCommander{
 			backgroundResult: "Fix sidebar card alignment",
-			spawnFunc: func(_ context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
+			spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
 				rec := domain.SessionRecord{ID: "standalone-1", Kind: cfg.Kind, Harness: cfg.Harness, DisplayName: cfg.DisplayName}
 				st.sessions[rec.ID] = rec
-				return rec, 0, 0, nil
+				return rec
 			},
 		}
 		svc := &Service{store: st, manager: cmd, runBackground: func(work func()) { work() }}
@@ -479,10 +479,10 @@ func TestStandaloneAndScratchRefineTitleWithImageAttachments(t *testing.T) {
 		st.projects["scratch"] = domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch}
 		cmd := &fakeCommander{
 			backgroundResult: "Fix sidebar card alignment",
-			spawnFunc: func(_ context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
+			spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
 				rec := domain.SessionRecord{ID: "scratch-1", ProjectID: cfg.ProjectID, Kind: cfg.Kind, DisplayName: cfg.DisplayName}
 				st.sessions[rec.ID] = rec
-				return rec, 0, 0, nil
+				return rec
 			},
 		}
 		svc := &Service{store: st, manager: cmd, runBackground: func(work func()) { work() }}

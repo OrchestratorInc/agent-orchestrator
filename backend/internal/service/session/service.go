@@ -711,7 +711,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	}
 	s.recordSpawnOutcome(ctx, cfg, rec, domain.ActivityStatusCompleted, nil)
 	if project.ID == "" && cfg.Kind == domain.KindWorker && !cfg.DisplayNameExplicit &&
-		!rec.ClientRequestCommitted && (s.titleRefinementSlots != nil || s.runBackground != nil) &&
+		(s.titleRefinementSlots != nil || s.runBackground != nil) &&
 		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
 		s.refineSessionTitleInBackground(rec.ID, rec.DisplayName, DelegateTaskInput{
 			Brief:       cfg.Prompt,
