@@ -1013,6 +1013,8 @@ export interface CloudCpClient {
 	createOrchestrator(orgId: string, body: CloudCpCreateOrchestratorRequest, options?: CloudCpMutationOptions): Promise<CloudCpProjectResponse>;
 	/** PATCH /orgs/{orgId}/projects/{projectId}/bot: the orchestrator's name, look, objective and setup state. */
 	setOrchestratorIdentity(orgId: string, projectId: string, body: CloudCpSetOrchestratorIdentityRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
+	/** PATCH /orgs/{orgId}/projects/{projectId}/orchestrator-mode: V1 or V2, for everyone in the project. */
+	setOrchestratorMode(orgId: string, projectId: string, mode: "v1" | "v2", options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
 	/** GET /orgs/{orgId}/projects/{projectId}/repos: every repository, its main one first. */
 	listProjectRepositories(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ repositories: CloudCpProjectRepository[] }>;
 	/** POST /orgs/{orgId}/projects/{projectId}/repos: adds one repository the organization grants. */
@@ -2046,6 +2048,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		setOrchestratorIdentity: (orgId, projectId, body, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/identity`, { body, signal: o?.signal }),
+		setOrchestratorMode: (orgId, projectId, mode, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator-mode`, { body: { mode }, signal: o?.signal }),
 		listProjectRepositories: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { signal: o?.signal }),
 		addProjectRepository: (orgId, projectId, githubRepositoryId, o) =>

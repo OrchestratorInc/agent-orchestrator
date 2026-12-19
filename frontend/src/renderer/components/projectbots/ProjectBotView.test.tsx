@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { state, navigate, setBot, refetch } = vi.hoisted(() => ({
+const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
+	ensureEnabled: vi.fn(),
 	state: {
 		workspace: undefined as object | undefined,
 		ensure: { data: undefined as object | undefined, error: null as object | null },
@@ -15,13 +16,17 @@ const { state, navigate, setBot, refetch } = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
 vi.mock("../../hooks/useRemoteHosts", () => ({ useRemoteHosts: () => ({ hosts: state.hosts }) }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 	useRemoteHostWorkspacesQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 }));
 vi.mock("../../hooks/useProjectBot", () => ({
-	useEnsureChatOrchestrator: () => ({ ...state.ensure, refetch }),
+	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean) => {
+		ensureEnabled(enabled);
+		return { ...state.ensure, refetch };
+	},
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
 	useProjectRepos: () => ({ data: [] }),
 }));
@@ -116,5 +121,29 @@ describe("ProjectBotView after ready", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ ...orchestrator, isTerminated: true }], identity: bot };
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(refetch).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("ProjectBotView for a guest of a project shared from another organization", () => {
+	const shared = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", shared: { wholeProject: {} }, identity: { ...bot, setUp: false } };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		state.ensure = { data: undefined, error: null };
+	});
+
+	it("joins the running orchestrator without starting it or asking to set it up", () => {
+		state.workspace = { ...shared, sessions: [{ id: "orch-1", kind: "orchestrator", mode: "chat", status: "idle", isTerminated: false }] };
+		show();
+		expect(screen.getByText("chat orch-1")).toBeInTheDocument();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+	});
+
+	it("says who starts it when it isn't running", () => {
+		state.workspace = { ...shared, sessions: [] };
+		show();
+		expect(screen.getByRole("status")).toHaveTextContent("It starts when the project's owner opens it.");
+		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
 });

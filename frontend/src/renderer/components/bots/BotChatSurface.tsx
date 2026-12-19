@@ -14,7 +14,7 @@ import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
 import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords, BotSetupStack } from "./BotSetup";
-import type { BotView } from "./bot-ops";
+import { type BotView, useOptionalBotOps } from "./bot-ops";
 
 // The bot panel uses a session panel's rail, but keeps a width of its own.
 // Narrower than a session panel's 500px by default.
@@ -62,8 +62,10 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
-	const isNew = bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
-	const setupActive = setupRecord ? !setupRecord.done : isNew;
+	// Someone else's orchestrator is theirs to set up.
+	const readOnly = useOptionalBotOps()?.readOnly === true;
+	const isNew = !readOnly && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
+	const setupActive = setupRecord && !readOnly ? !setupRecord.done : isNew;
 	const setupUnknown = !setupRecord && lastMessage.isPending && Boolean(homeSessionId);
 	useEffect(() => {
 		if (setupActive && !setupRecord) setSetupRecord({});

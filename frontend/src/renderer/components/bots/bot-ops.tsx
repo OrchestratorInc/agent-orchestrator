@@ -41,6 +41,8 @@ export type BotView = {
 export type BotRecentRepo = { path: string; name: string; addedAt?: string };
 
 export type BotOps = {
+	/** Someone else's orchestrator: it is shown and talked to, with nothing to edit. */
+	readOnly?: boolean;
 	/**
 	 * Saves the bot's whole repo list, by path; paths not yet its repos are
 	 * added. A path is a folder on the bot's machine, or for a cloud
@@ -184,9 +186,11 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 	const cloudOrgId = target.cloudOrgId;
 	const queryClient = useQueryClient();
 	const setBot = useSetOrchestratorIdentity(projectId, target);
-	const repos = useProjectRepos(projectId, target);
+	// The control plane answers a guest's reads of these with a refusal.
+	const readOnly = Boolean(workspace.shared);
+	const repos = useProjectRepos(projectId, target, !readOnly);
 	const { client: cloudClient } = useCloudCp(Boolean(cloudOrgId));
-	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
+	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId) && !readOnly);
 	const routines = useQuery({
 		queryKey: ["project-routines", hostId ?? "local", projectId],
 		queryFn: async () => {
@@ -293,6 +297,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			.filter((session) => session.id !== homeSessionId && session.kind !== "orchestrator" && session.isTerminated !== true)
 			.sort((a, b) => Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""));
 		return {
+			...(readOnly ? { readOnly } : {}),
 			saveRepos: (paths: string[]) => save.mutateAsync(paths),
 			...(cloudOrgId ? { repoKind: "github" as const, cloudOrgId } : {}),
 			...(hostId ? { host: { id: hostId, label: hostLabel || hostId } } : {}),
@@ -312,5 +317,5 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 				pausing,
 			},
 		};
-	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, routines.data, routines.isError, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }

@@ -8078,6 +8078,7 @@
 	"projectBots.chat.switching": "Переключение оркестратора в чат…",
 	"projectBots.chat.waiting": "Ожидание завершения работы оркестратора перед переключением в чат…",
 	"projectBots.chat.failed": "Не удалось переключить оркестратор в чат.",
+	"projectBots.chat.ownerStarts": "Оркестратор не запущен. Он запустится, когда его откроет владелец проекта.",
 	"projectBots.chat.retry": "Повторить",
 	"projectBots.nameCard.save": "Сохранить",
 	"projectBots.objective.title": "Цель",
@@ -8143,5 +8144,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Этот репозиторий в другом аккаунте GitHub, не в {{account}}. Все репозитории оркестратора — из одного аккаунта.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Экспериментально. Показывает каждый проект как оркестратор. Вернуться к V1 можно в любой момент — ничего не потеряется.",
-	"settings.orchestratorModeSaveFailed": "Не удалось переключить режим Orchestrator. Попробуйте ещё раз."
+	"settings.orchestratorModeSaveFailed": "Не удалось переключить режим Orchestrator. Попробуйте ещё раз.",
+	"settings.orchestratorModeCloudFailed": "Здесь режим переключён, но некоторые ваши проекты Cloud — нет. Попробуйте ещё раз."
 }

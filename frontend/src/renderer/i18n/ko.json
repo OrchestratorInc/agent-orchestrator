@@ -7584,6 +7584,7 @@
 	"projectBots.chat.switching": "오케스트레이터를 채팅으로 전환하는 중…",
 	"projectBots.chat.waiting": "오케스트레이터가 작업을 마칠 때까지 기다린 후 채팅으로 전환합니다…",
 	"projectBots.chat.failed": "오케스트레이터를 채팅으로 전환하지 못했습니다.",
+	"projectBots.chat.ownerStarts": "오케스트레이터가 실행 중이 아닙니다. 프로젝트 소유자가 열면 시작됩니다.",
 	"projectBots.chat.retry": "다시 시도",
 	"projectBots.nameCard.save": "저장",
 	"projectBots.objective.title": "목표",
@@ -7649,5 +7650,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "이 저장소는 {{account}}와(과) 다른 GitHub 계정에 있습니다. 오케스트레이터의 저장소는 모두 하나의 계정에서 옵니다.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "실험 기능. 모든 프로젝트를 오케스트레이터로 보여줍니다. 언제든 V1로 돌아갈 수 있으며 아무것도 사라지지 않습니다.",
-	"settings.orchestratorModeSaveFailed": "Orchestrator 모드를 전환하지 못했습니다. 다시 시도하세요."
+	"settings.orchestratorModeSaveFailed": "Orchestrator 모드를 전환하지 못했습니다. 다시 시도하세요.",
+	"settings.orchestratorModeCloudFailed": "여기서는 전환되었지만 일부 Cloud 프로젝트는 전환되지 않았습니다. 다시 시도하세요."
 }

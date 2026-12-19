@@ -1283,6 +1283,26 @@ export interface paths {
         patch: operations["setOrchestratorIdentity"];
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Switch the project's orchestrator between Orchestrator V1 and V2, for everyone in the project. Only the person who made the project (createdByUserId) may, or an organization owner or admin when that is not known (403 project_creator_required). Offered when the project has an orchestratorMode. A running orchestrator is told with its next message. Not offered for a standalone agent (404). */
+        patch: operations["setOrchestratorMode"];
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos": {
         parameters: {
             query?: never;
@@ -6945,6 +6965,14 @@ export interface components {
             /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying identity, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
             config?: components["schemas"]["ProjectConfig"] & unknown;
         };
+        /**
+         * @description Which orchestrator a project runs, the same for everyone in it.
+         * @enum {string}
+         */
+        OrchestratorMode: "v1" | "v2";
+        SetOrchestratorModeInput: {
+            mode: components["schemas"]["OrchestratorMode"];
+        };
         /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. */
         SetOrchestratorIdentityInput: {
             name?: string | null;
@@ -7011,6 +7039,13 @@ export interface components {
             /** @description True for an orchestrator created with POST .../orchestrators: its owner's own, listed and worked in only by them. Absent otherwise. */
             privateOrchestrator?: boolean;
             identity?: components["schemas"]["OrchestratorIdentityView"];
+            /** @description The mode the project's orchestrator runs: the one its creator chose, else v2 for a private orchestrator and v1 for any other project. Absent for a standalone agent and from older servers. */
+            orchestratorMode?: components["schemas"]["OrchestratorMode"];
+            /**
+             * Format: uuid
+             * @description Who made the project: the person who may switch its orchestratorMode. Absent when that is not known, for someone the project is shared with from outside its organization, and from older servers.
+             */
+            createdByUserId?: string;
             /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
             canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
@@ -13935,6 +13970,34 @@ export interface operations {
         };
         responses: {
             /** @description The project with its orchestrator's identity. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setOrchestratorMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrchestratorModeInput"];
+            };
+        };
+        responses: {
+            /** @description The project in its new mode. */
             200: {
                 headers: {
                     [name: string]: unknown;

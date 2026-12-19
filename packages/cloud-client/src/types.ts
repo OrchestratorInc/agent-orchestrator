@@ -39,6 +39,7 @@ export type OrchestratorId = Schemas["OrchestratorId"];
 export type OrchestratorIdentityView = Schemas["OrchestratorIdentityView"];
 export type OrchestratorIdentity = Schemas["OrchestratorIdentity"];
 export type CreateOrchestratorInput = Schemas["CreateOrchestratorInput"];
+export type OrchestratorMode = Schemas["OrchestratorMode"];
 export type SetOrchestratorIdentityInput = Schemas["SetOrchestratorIdentityInput"];
 export type ProjectRepositoryEntry = Schemas["ProjectRepositoryEntry"];
 export type ProjectRepositoryList = Schemas["ProjectRepositoryList"];

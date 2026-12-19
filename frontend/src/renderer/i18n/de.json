@@ -7584,6 +7584,7 @@
 	"projectBots.chat.switching": "Orchestrator wird auf Chat umgestellt…",
 	"projectBots.chat.waiting": "Warte, bis der Orchestrator fertig ist, bevor er auf Chat umgestellt wird…",
 	"projectBots.chat.failed": "Der Orchestrator konnte nicht auf Chat umgestellt werden.",
+	"projectBots.chat.ownerStarts": "Der Orchestrator läuft nicht. Er startet, wenn der Besitzer des Projekts ihn öffnet.",
 	"projectBots.chat.retry": "Erneut versuchen",
 	"projectBots.nameCard.save": "Speichern",
 	"projectBots.objective.title": "Ziel",
@@ -7649,5 +7650,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Dieses Repo liegt in einem anderen GitHub-Konto als {{account}}. Alle Repos eines Orchestrators stammen aus einem Konto.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimentell. Zeigt jedes Projekt als Orchestrator. Du kannst jederzeit zu V1 zurückwechseln; nichts geht verloren.",
-	"settings.orchestratorModeSaveFailed": "Orchestrator-Modus konnte nicht gewechselt werden. Versuche es erneut."
+	"settings.orchestratorModeSaveFailed": "Orchestrator-Modus konnte nicht gewechselt werden. Versuche es erneut.",
+	"settings.orchestratorModeCloudFailed": "Hier gewechselt, aber einige deiner Cloud-Projekte nicht. Versuche es erneut."
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useOrchestratorMode, useOrchestratorModeSupported, useUpdateOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { type OrchestratorMode, useOrchestratorMode, useOrchestratorModeSupported, useUpdateOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { useSwitchMyCloudProjects } from "../../hooks/useCloudOrchestratorMode";
 import { cn } from "../../lib/utils";
 import { useLeaveSettingsForOrchestrator } from "../projectbots/ProjectBotsSidebar";
 import { OrchestratorV2Intro } from "../projectbots/OrchestratorV2Intro";
@@ -17,7 +18,15 @@ export function OrchestratorModeRow() {
 	const { t } = useTranslation();
 	const supported = useOrchestratorModeSupported();
 	const mode = useOrchestratorMode();
-	const { update, save, saving, error } = useUpdateOrchestratorMode();
+	const { save: saveMode, saving, error } = useUpdateOrchestratorMode();
+	// The Cloud projects this person made follow the switch, for everyone in them.
+	const { switchMine, failed: cloudFailed } = useSwitchMyCloudProjects();
+	const save = async (next: OrchestratorMode) => {
+		const saved = await saveMode(next);
+		if (saved) void switchMine(next);
+		return saved;
+	};
+	const update = (next: OrchestratorMode) => void save(next);
 	const turnedOn = useRef<Promise<boolean>>(Promise.resolve(false));
 	const toggle = useRef<HTMLButtonElement>(null);
 	// Not now saves V1 while the pop-up closes, and the switch is disabled while it saves, so
@@ -36,8 +45,8 @@ export function OrchestratorModeRow() {
 		<SettingsRow
 			label={t("settings.orchestratorMode")}
 			description={
-				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
-					{error ? t("settings.orchestratorModeSaveFailed") : t("settings.orchestratorModeHint")}
+				<span className={cn((error || cloudFailed) && "text-error")} role={error || cloudFailed ? "alert" : undefined}>
+					{error ? t("settings.orchestratorModeSaveFailed") : cloudFailed ? t("settings.orchestratorModeCloudFailed") : t("settings.orchestratorModeHint")}
 				</span>
 			}
 		>

@@ -7566,6 +7566,7 @@
 	"projectBots.chat.switching": "正在将编排器切换到聊天…",
 	"projectBots.chat.waiting": "正在等待编排器完成后再切换到聊天…",
 	"projectBots.chat.failed": "编排器无法切换到聊天。",
+	"projectBots.chat.ownerStarts": "编排器未在运行。项目所有者打开它后即会启动。",
 	"projectBots.chat.retry": "重试",
 	"projectBots.nameCard.save": "保存",
 	"projectBots.objective.title": "目标",
@@ -7631,5 +7632,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "此仓库位于 {{account}} 之外的另一个 GitHub 帐户中。一个编排器的所有仓库都来自同一个帐户。",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "实验性功能。将每个项目显示为一个编排器。可随时切回 V1,不会丢失任何内容。",
-	"settings.orchestratorModeSaveFailed": "无法切换 Orchestrator 模式,请重试。"
+	"settings.orchestratorModeSaveFailed": "无法切换 Orchestrator 模式,请重试。",
+	"settings.orchestratorModeCloudFailed": "此处已切换,但你的部分 Cloud 项目未切换。请重试。"
 }
