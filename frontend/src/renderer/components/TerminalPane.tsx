@@ -1595,6 +1595,7 @@ function AttachedTerminal({
 					onChangeFontSize={onChangeFontSize}
 					onError={handleInitError}
 					onLinkOpen={onLinkOpen ?? handleLinkOpen}
+					remoteHost={Boolean(session?.hostId)}
 					onSessionLinkOpen={handleSessionLinkOpen}
 					onReady={handleReady}
 					onVisibleContent={() => setHasVisibleContent(true)}

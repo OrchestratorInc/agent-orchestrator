@@ -9,15 +9,15 @@ const url = "https://github.com/aoagents/agent-orchestrator/pull/42";
 afterEach(() => vi.restoreAllMocks());
 
 describe("AppLink", () => {
-	it("opens PR links in ao even when the product link stops propagation", () => {
+	it("opens PR links in the system browser even when the product link stops propagation", () => {
 		const open = vi.fn();
 		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(<AppBrowserLinkContext.Provider value={open}>
 			<ProductExternalLink href={url} stopPropagation>PR #42</ProductExternalLink>
 		</AppBrowserLinkContext.Provider>);
 		fireEvent.click(screen.getByRole("link"));
-		expect(open).toHaveBeenCalledExactlyOnceWith(url);
-		expect(external).not.toHaveBeenCalled();
+		expect(external).toHaveBeenCalledExactlyOnceWith(url);
+		expect(open).not.toHaveBeenCalled();
 	});
 
 	it("offers ao, external, and copy actions without opening on right-click", async () => {
