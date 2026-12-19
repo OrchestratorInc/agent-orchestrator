@@ -3575,6 +3575,103 @@ func TestProviderPromptFailureSettlesTurnAndRecordsRecoveryOnce(t *testing.T) {
 	}
 }
 
+// #7673: an account reading that finds the login working clears the chat's
+// sign-in demand, but the session kept the waiting_input the refusal set, so an
+// idle chat read needs_input until its next turn. A pending approval is a real
+// pause and must survive the same release.
+func TestConfirmedLoginReleasesTheSignInHold(t *testing.T) {
+	ctx := context.Background()
+	refuse := func(t *testing.T, h *harness) store.ConversationSnapshot {
+		t.Helper()
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "hello", ClientMessageID: "signed-out", Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.conv.emit(
+			ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID},
+			ports.ChatEvent{
+				Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+				ProviderEventID: "host:1", TurnState: domain.TurnStateCompleted,
+				Err: ports.NewChatProviderFailure("Not logged in", "Please run /login", ports.ErrChatAuthRequired),
+			},
+		)
+		snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return s.Conversation.Account != nil && s.Conversation.Account.ReauthRequiredAt != nil &&
+				hasActivitySignal(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.account.reauth")
+		})
+		// The recorder does not write the row the release reads.
+		rec, found, err := h.st.GetSession(ctx, testSession)
+		if err != nil || !found {
+			t.Fatalf("read session: found=%v, err=%v", found, err)
+		}
+		rec.Activity = domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: h.now()}
+		if err := h.st.UpdateSession(ctx, rec); err != nil {
+			t.Fatalf("hold the session on the user: %v", err)
+		}
+		if rec.Metadata.ControllerGeneration == "" {
+			t.Fatal("started controller claimed no generation")
+		}
+		return snapshot
+	}
+	confirm := func(t *testing.T, h *harness, demandedAt time.Time) {
+		t.Helper()
+		cleared, err := h.st.ConfirmConversationLogin(ctx, h.ctrl.ConversationID(), demandedAt.Add(time.Second), h.now())
+		if err != nil || !cleared {
+			t.Fatalf("confirm login: cleared=%v, err=%v", cleared, err)
+		}
+	}
+
+	t.Run("returns the settled chat to idle", func(t *testing.T) {
+		h := newHarness(t)
+		snapshot := refuse(t, h)
+		if err := h.svc.ReleaseLoginHold(ctx, testSession, *snapshot.Conversation.Account.ReauthRequiredAt); err != nil {
+			t.Fatalf("stale confirmation: %v", err)
+		}
+		if hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, chatsvc.SignedInEvent) {
+			t.Fatal("stale confirmation released the sign-in hold")
+		}
+		if err := h.svc.ReleaseLoginHold(ctx, testSession, snapshot.Conversation.Account.ReauthRequiredAt.Add(time.Second)); err != nil {
+			t.Fatalf("ReleaseLoginHold: %v", err)
+		}
+		confirm(t, h, *snapshot.Conversation.Account.ReauthRequiredAt)
+		released := false
+		for _, signal := range h.activity.snapshot() {
+			if signal.Event != chatsvc.SignedInEvent {
+				continue
+			}
+			released = true
+			if signal.State != domain.ActivityIdle || signal.ControllerGeneration == "" || signal.ExpectedRevision == nil {
+				t.Fatalf("release signal = %#v", signal)
+			}
+		}
+		if !released {
+			t.Fatal("confirmed login left the session paused on the user")
+		}
+	})
+
+	t.Run("keeps a pending approval waiting", func(t *testing.T) {
+		h := newHarness(t)
+		snapshot := refuse(t, h)
+		h.conv.emit(ports.ChatEvent{
+			Kind: ports.ChatEventApprovalRequested, ProviderItemID: "0", RequestID: "0",
+			ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusPending,
+			Summary:   "Run tests",
+			Decisions: []ports.ChatDecisionOption{{ID: "accept", Label: "Approve", Kind: ports.ChatDecisionAllowOnce}},
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+		})
+		if err := h.svc.ReleaseLoginHold(ctx, testSession, snapshot.Conversation.Account.ReauthRequiredAt.Add(time.Second)); err != nil {
+			t.Fatalf("ReleaseLoginHold: %v", err)
+		}
+		if hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, chatsvc.SignedInEvent) {
+			t.Fatal("release answered a pending approval on the user's behalf")
+		}
+	})
+}
+
 // Claude's adapter sends "Not logged in · Please run /login" as a typed login
 // failure. The chat turns that into a sign-in button, so the turn carries the
 // code; a failure that is not about the login carries none.
