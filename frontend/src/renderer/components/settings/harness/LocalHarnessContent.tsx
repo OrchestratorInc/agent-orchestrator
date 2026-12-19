@@ -794,7 +794,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			.find((agent) => agent.id === workflow.agentId)?.authentication.account;
 		const activeEnvKey = authAccount?.sourceKind === "environment" ? authAccount.source?.trim() : undefined;
 		let storedKey: ProviderKey | undefined;
-		if (signingIn && result?.agent?.authStatus === "configured" && activeEnvKey && !clearedKeyName) {
+		if (signingIn && result?.agent?.authStatus === "configured" && activeEnvKey) {
 			const keys = await queryClient.fetchQuery({
 				queryKey: providerKeysQueryKey(hostId),
 				queryFn: () => fetchProviderKeys(hostId),
@@ -812,9 +812,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				&& key.agents[0] === workflow.agentId,
 			);
 		}
-		const overrideKey = clearedKeyName && result?.agent?.authStatus === "configured" && activeEnvKey === clearedKeyName
-			? { name: clearedKeyName, clearable: false }
-			: storedKey?.revision ? { name: storedKey.name, clearable: true, revision: storedKey.revision }
+		const overrideKey = storedKey?.revision
+			? { name: storedKey.name, clearable: true, revision: storedKey.revision }
+			: clearedKeyName && result?.agent?.authStatus === "configured" && activeEnvKey === clearedKeyName
+				? { name: clearedKeyName, clearable: false }
 				: undefined;
 		setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 			...current,
