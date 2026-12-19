@@ -2710,6 +2710,8 @@
 	"settings.notifications.kind.needsInput.description": "Un agente está esperando tu respuesta o aprobación.",
 	"settings.notifications.kind.agentCompleted": "Agente terminado",
 	"settings.notifications.kind.agentCompleted.description": "Un agente en la nube completó su trabajo.",
+	"settings.notifications.kind.turnFinished": "Respuestas",
+	"settings.notifications.kind.turnFinished.description": "Una sesión terminó de responder a tu mensaje.",
 	"settings.notifications.kind.agentFailed": "Agente detenido por un error",
 	"settings.notifications.kind.agentFailed.description": "Un agente en la nube se detuvo por un error.",
 	"settings.notifications.kind.prOpened": "Pull request abierto",

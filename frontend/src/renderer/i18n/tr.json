@@ -3151,6 +3151,8 @@
 	"settings.notifications.kind.needsInput.description": "Bir ajan girdini veya onayını bekliyor.",
 	"settings.notifications.kind.agentCompleted": "Ajan bitirdi",
 	"settings.notifications.kind.agentCompleted.description": "Bir bulut ajanı işini tamamladı.",
+	"settings.notifications.kind.turnFinished": "Yanıtlar",
+	"settings.notifications.kind.turnFinished.description": "Bir oturum mesajınızı yanıtlamayı bitirdi.",
 	"settings.notifications.kind.agentFailed": "Ajan hatayla durdu",
 	"settings.notifications.kind.agentFailed.description": "Bir bulut ajanı bir hata nedeniyle durdu.",
 	"settings.notifications.kind.prOpened": "Pull request açıldı",

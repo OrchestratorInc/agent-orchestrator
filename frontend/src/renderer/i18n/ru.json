@@ -3190,6 +3190,8 @@
 	"settings.notifications.kind.needsInput.description": "Агент ждёт вашего ответа или подтверждения.",
 	"settings.notifications.kind.agentCompleted": "Агент завершил работу",
 	"settings.notifications.kind.agentCompleted.description": "Облачный агент завершил свою работу.",
+	"settings.notifications.kind.turnFinished": "Ответы",
+	"settings.notifications.kind.turnFinished.description": "Сессия закончила отвечать на ваше сообщение.",
 	"settings.notifications.kind.agentFailed": "Агент остановился с ошибкой",
 	"settings.notifications.kind.agentFailed.description": "Облачный агент остановился из-за ошибки.",
 	"settings.notifications.kind.prOpened": "Открыт пул-реквест",
