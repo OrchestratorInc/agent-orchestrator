@@ -47,7 +47,7 @@ func prepareWorkspaceProject(ctx context.Context, parent string, projectID domai
 	if err := validateWorkspaceParent(ctx, parent); err != nil {
 		return nil, err
 	}
-	parentIsGit := isGitRepo(parent)
+	parentIsGit := isGitRepo(ctx, parent)
 	children, err := detectWorkspaceChildren(ctx, parent, projectID, registeredAt)
 	if err != nil {
 		return nil, err
@@ -239,7 +239,7 @@ func detectWorkspaceChildren(ctx context.Context, parent string, projectID domai
 			RegisteredAt: registeredAt,
 			GitStatus:    domain.GitStatusNeedsInit,
 		}
-		if !isGitRepo(child) {
+		if !isGitRepo(ctx, child) {
 			out.records = append(out.records, needsInit)
 			continue
 		}
