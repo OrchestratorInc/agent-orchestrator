@@ -1112,24 +1112,9 @@ const ROWS_PAGE_SHAPE = new Set(["messages", "activities", "turns", "oldestSeque
 const conversationRowEnvelopes = new WeakMap<QueryClient, Map<string, Record<string, unknown>>>();
 let rowsDigestMismatchWarned = false;
 
-/** FNV-1a 64 of the UTF-8 bytes of `text`, as 16 lowercase hex digits, in two 32-bit halves. */
-export function fnv1a64Hex(text: string): string {
-	let hi = 0xcbf29ce4;
-	let lo = 0x84222325;
-	for (const byte of utf8.encode(text)) {
-		lo = (lo ^ byte) >>> 0;
-		// The prime is 2^40 + 0x1b3: lo * 2^40 lands in the high half as lo << 8.
-		const low = lo * 0x1b3;
-		const high = hi * 0x1b3 + Math.floor(low / 2 ** 32) + ((lo << 8) >>> 0);
-		hi = high >>> 0;
-		lo = low >>> 0;
-	}
-	return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
-}
-
 /**
- * The daemon's digest of a chat's rows above `from`: their count, then FNV-1a 64
- * of `id:sequence:revision;` for each message and activity in sequence order.
+ * The daemon's digest of a chat's rows above `from`: settledRowsDigest over every
+ * message and activity the pages hold above it, in sequence order.
  */
 export function conversationRowsDigest(pages: readonly ConversationSnapshot[], from: number): string {
 	const rows = new Map<string, ConversationItem>();
@@ -1138,7 +1123,7 @@ export function conversationRowsDigest(pages: readonly ConversationSnapshot[], f
 		for (const item of pages[index]!.items) if (item.sequence > from) rows.set(`${item.kind}:${item.id}`, item);
 	}
 	const sorted = [...rows.values()].sort((a, b) => a.sequence - b.sequence);
-	return `${sorted.length}-${fnv1a64Hex(sorted.map((item) => `${item.id}:${item.sequence}:${item.revision};`).join(""))}`;
+	return settledRowsDigest({ items: sorted } as unknown as ConversationSnapshot, from, Number.POSITIVE_INFINITY);
 }
 
 /**
@@ -1259,8 +1244,12 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string, 
 		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
 		return;
 	}
-	// Rows between the held floor and the frame's may have changed unseen.
-	const stale = frame.mode === "sync" && remoteConversationFloor(live) < from;
+	// Rows between the held floor and the frame's may have changed unseen, and
+	// patching would raise the held floor past them, so the read starts from it.
+	if (frame.mode === "sync" && remoteConversationFloor(live) < from) {
+		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		return;
+	}
 	const rows = new Map(incoming.items.map((item) => [`${item.kind}:${item.id}`, item]));
 	const turns = new Map(incoming.turns.map((turn) => [turn.id, turn]));
 	const removedRows = new Set([
@@ -1288,7 +1277,11 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string, 
 			liveTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
 		}
 	}
-	const next: ConversationSnapshot = { ...incoming, items, turns: liveTurns, oldestSequence: live.oldestSequence, hasMoreBefore: live.hasMoreBefore };
+	const next: ConversationSnapshot = {
+		...incoming, items, turns: liveTurns, oldestSequence: live.oldestSequence, hasMoreBefore: live.hasMoreBefore,
+		// A frame lists only the deliveries above its floor; the held ones below it stay.
+		batchedDeliveries: mergeBatchedDeliveries([live, incoming]),
+	};
 	// Page fields that did not change keep the held objects, so their readers do not re-render.
 	const fields = next as unknown as Record<string, unknown>;
 	const held = live as unknown as Record<string, unknown>;
@@ -1306,7 +1299,6 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string, 
 		return;
 	}
 	afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, next.controller.state, from + 1);
-	if (stale) refreshRemoteConversationOnce(queryClient, sessionId, hostId);
 }
 
 /** What a merged tail read does after it lands, for a frame that was applied. */
@@ -3410,6 +3402,12 @@ function applyQueuedTurnOrderToPages(
 	};
 }
 
+/** Every delivery the pages list, the last page's copy winning. */
+function mergeBatchedDeliveries(pages: readonly ConversationSnapshot[]): ConversationSnapshot["batchedDeliveries"] {
+	const deliveries = new Map(pages.flatMap((page) => page.batchedDeliveries ?? []).map((delivery) => [delivery.turnId, delivery]));
+	return deliveries.size > 0 ? [...deliveries.values()] : undefined;
+}
+
 const olderAggregateCache = new WeakMap<ConversationSnapshot, { tailPages: ConversationSnapshot[]; merged: ConversationSnapshot }>();
 
 function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
@@ -3417,12 +3415,10 @@ function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
 	if (pages.length === 1) return live;
 	const items = new Map<string, ConversationItem>();
 	const turns = new Map<string, ConversationSnapshot["turns"][number]>();
-	const deliveries = new Map<string, NonNullable<ConversationSnapshot["batchedDeliveries"]>[number]>();
 	for (let i = pages.length - 1; i >= 0; i--) {
 		const page = pages[i]!;
 		for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
 		for (const turn of page.turns) turns.set(turn.id, turn);
-		for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
 	}
 	const oldest = pages[pages.length - 1] ?? live;
 	return {
@@ -3431,7 +3427,8 @@ function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
 		hasMoreBefore: oldest.hasMoreBefore,
 		items: [...items.values()].sort((a, b) => a.sequence - b.sequence),
 		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
-		batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
+		// Oldest first, so the live page's copy wins.
+		batchedDeliveries: mergeBatchedDeliveries([...pages].reverse()),
 	};
 }
 
