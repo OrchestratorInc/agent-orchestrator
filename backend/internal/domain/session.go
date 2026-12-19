@@ -106,12 +106,6 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
-// RequestedOutputOnboarding marks the standalone chat a new user starts by
-// typing in the desktop's first-run chat. Its deliverable is an answer about
-// Orchestrator and, at most, a first project: the worker prompt is replaced by
-// the onboarding guide (session_manager/onboarding_prompt.go).
-const RequestedOutputOnboarding RequestedOutput = "onboarding"
-
 // RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
 // routine. It is hidden from the user, reports to the orchestrator, and is
 // removed after its result is delivered. Only the daemon sets it.
@@ -119,7 +113,7 @@ const RequestedOutputRoutine RequestedOutput = "routine"
 
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
-	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding
+	return k == "" || k == RequestedOutputArtifact
 }
 
 // HasPR reports whether a session's output includes a claimed/observed PR.
@@ -546,7 +540,7 @@ type SessionRecord struct {
 	OutputType         SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
 	// RequestedOutput is the deliverable requested at spawn. It is fixed after
 	// insertion so restore and agent switching rebuild the same worker prompt.
-	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
+	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
 	Metadata        SessionMetadata `json:"-"`
 	// CleanupGeneration is a monotonic counter bumped each time the session is
 	// un-terminated (spawn/restore). The terminal-resource reconciler stamps its
