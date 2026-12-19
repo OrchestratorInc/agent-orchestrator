@@ -529,6 +529,7 @@ func (a *API) Register(root chi.Router) {
 						pattern == "/api/v1/sessions/{sessionId}/preview/files/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/preview/artifacts/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/artifact-files/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/media/{mediaId}" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/hub/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/open" {
 						next.ServeHTTP(w, req)
