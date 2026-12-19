@@ -4410,12 +4410,12 @@ describe("sending a dictated message", () => {
 		});
 		return () => chooser.mockRestore();
 	});
-	it("offers the microphone without Developer Mode", async () => {
+	it("offers the microphone only in Developer Mode", async () => {
 		const previous = useUiStore.getState();
 		useUiStore.setState({ developerMode: false, dictation: true });
 		try {
 			render(<ChatComposer onSend={vi.fn()} />);
-			expect(screen.getByRole("button", { name: /^Dictate$/ })).toBeEnabled();
+			expect(screen.queryByRole("button", { name: /^Dictate$/ })).not.toBeInTheDocument();
 		} finally {
 			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
 		}
@@ -4456,7 +4456,7 @@ describe("sending a dictated message", () => {
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
 		const previous = useUiStore.getState().developerMode;
 		const previousDictation = useUiStore.getState().dictation;
-		useUiStore.setState({ developerMode: false, dictation: true });
+		useUiStore.setState({ developerMode: true, dictation: true });
 		const view = render(<ChatComposer onSend={vi.fn()} />);
 		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
 		try {

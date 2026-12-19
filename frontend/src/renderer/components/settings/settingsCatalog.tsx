@@ -64,6 +64,8 @@ type CatalogContext = {
 	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
+	/** Developer mode with the Dictation toggle on — gates the Dictation settings page. */
+	dictation?: boolean;
 	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
 	/**
@@ -221,6 +223,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "dictation",
 		icon: Mic,
 		label: (t) => t("settings.dictation"),
+		visible: ({ dictation }) => Boolean(dictation),
 		render: (_t, titleHidden) => <DictationSection titleHidden={titleHidden} />,
 	},
 	{

@@ -825,7 +825,9 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (typingLocked) detachDictation();
 	}, [detachDictation, typingLocked]);
-	const canDictate = useUiStore((state) => state.dictation);
+	// Dictation records on this machine, so a session on another host never offers it.
+	const dictationEnabled = useUiStore((state) => state.developerMode && state.dictation);
+	const canDictate = dictationEnabled && !remoteHost;
 	// A model download carries on in the background: the mic button shows how far along it is.
 	const dictationInstall = useDictationInstall();
 	useEffect(() => {
