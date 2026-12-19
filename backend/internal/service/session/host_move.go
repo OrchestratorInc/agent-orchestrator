@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // HostMoveRequest starts a move to another computer that this daemon runs.
@@ -275,6 +276,9 @@ func (m *hostMover) move(ctx context.Context) error {
 	}
 	t, err := m.s.PrepareTransfer(ctx, m.id, m.in.TransferID, "", dest, m.in.StopTurn)
 	if err != nil {
+		if errors.Is(err, sessionmanager.ErrTransferDestinationConflict) {
+			return err
+		}
 		return m.cancelAndResume(ctx, m.in.TransferID, err)
 	}
 	// An unfinished earlier move to this computer comes back instead of a new one.
