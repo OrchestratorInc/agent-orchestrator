@@ -185,8 +185,8 @@ type chatRowsPusher struct {
 	// the stream left out because frames replace them.
 	covered int64
 	// revoked reports whether the stream's credential was revoked since it
-	// opened; nil never. Checked before each chat's read and again before the
-	// frames are written, so no transcript read after a revocation leaves.
+	// opened; nil never. Checked before each chat's read and before each frame
+	// is written, so no write starts once a revocation is seen.
 	revoked func() bool
 }
 
@@ -308,15 +308,16 @@ func (p *chatRowsPusher) flush(ctx context.Context, w http.ResponseWriter, flush
 			frames = append(frames, frame)
 		}
 	}
-	// A revocation during the reads above still keeps their frames.
-	if len(frames) > 0 && p.isRevoked() {
-		return errChatRowsCredentialRevoked
-	}
 	id := p.covered
 	if id <= *sentSeq {
 		id = 0
 	}
 	for i, frame := range frames {
+		// A revocation during the reads above, or while an earlier frame was
+		// written, keeps the frames not yet started.
+		if p.isRevoked() {
+			return errChatRowsCredentialRevoked
+		}
 		var err error
 		if i == len(frames)-1 && id > 0 {
 			_, err = fmt.Fprintf(w, "id: %d\nevent: chat_rows\ndata: %s\n\n", id, frame) //nolint:gosec // G705: frame is JSON from json.Marshal and holds no newline.
