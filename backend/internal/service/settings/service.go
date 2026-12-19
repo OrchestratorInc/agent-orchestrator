@@ -67,6 +67,11 @@ type Snapshot struct {
 	// Developer mode). Off by default. It gates nothing in the daemon: bots,
 	// their API and the CLI work either way, and their data is kept.
 	BotsExperience bool
+	// NotificationsRevamp mirrors the app's Notifications revamp preview
+	// (Settings, Developer mode), which the app keeps in step with its own
+	// switch. Off by default. While it is off the daemon records no
+	// session-reply notifications.
+	NotificationsRevamp bool
 	// OrchestratorMode is which interface the app shows over the same
 	// projects. It gates nothing in the daemon.
 	OrchestratorMode domain.OrchestratorMode
@@ -128,11 +133,12 @@ type ChatCapability interface {
 
 // Service reads and writes preferences.
 type Service struct {
-	store           Store
-	chat            ChatCapability
-	offering        Offering
-	now             func() time.Time
-	chatHibernation atomic.Bool
+	store            Store
+	chat             ChatCapability
+	offering         Offering
+	now              func() time.Time
+	chatHibernation  atomic.Bool
+	harnessDefaultMu sync.Mutex
 	// versionRefresh caches the durable toggle: 0 unread, 1 on, 2 off.
 	versionRefresh atomic.Int32
 	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
@@ -157,11 +163,20 @@ func (s *Service) SetOrchestratorModeChanged(changed func(context.Context, domai
 
 // OrchestratorMode is the saved mode, V1 when it cannot be read.
 func (s *Service) OrchestratorMode(ctx context.Context) domain.OrchestratorMode {
-	snapshot, err := s.store.GetAppSettings(ctx)
+	mode, err := s.LoadOrchestratorMode(ctx)
 	if err != nil {
 		return domain.OrchestratorModeV1
 	}
-	return snapshot.OrchestratorMode.WithDefault()
+	return mode
+}
+
+// LoadOrchestratorMode is the saved mode, or the error that kept it from being read.
+func (s *Service) LoadOrchestratorMode(ctx context.Context) (domain.OrchestratorMode, error) {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.OrchestratorMode.WithDefault(), nil
 }
 
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.
@@ -441,6 +456,35 @@ func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot
 	return s.Get(ctx)
 }
 
+// NotificationsRevampStore persists the Notifications revamp switch. It is
+// separate from Store so stores that predate it need not implement it.
+type NotificationsRevampStore interface {
+	SetNotificationsRevamp(ctx context.Context, enabled bool, now time.Time) error
+}
+
+// ErrNotificationsRevampUnsupported reports a store that cannot save the switch.
+var ErrNotificationsRevampUnsupported = errors.New("notifications revamp setting is not supported by this store")
+
+// NotificationsRevampEnabled reports whether the app's Notifications revamp
+// preview is on. It is read each time a session reply could notify; a read
+// failure counts as off.
+func (s *Service) NotificationsRevampEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.NotificationsRevamp
+}
+
+// SetNotificationsRevamp saves the app's Notifications revamp switch.
+func (s *Service) SetNotificationsRevamp(ctx context.Context, enabled bool) (Snapshot, error) {
+	store, ok := s.store.(NotificationsRevampStore)
+	if !ok {
+		return Snapshot{}, ErrNotificationsRevampUnsupported
+	}
+	if err := store.SetNotificationsRevamp(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
 // OrchestratorModeStore persists the Orchestrator mode.
 type OrchestratorModeStore interface {
 	SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error
@@ -580,18 +624,43 @@ var ErrInvalidHarnessDefault = errors.New("invalid harness default")
 // ErrUnknownHarness marks a preference for a harness AO does not know.
 var ErrUnknownHarness = errors.New("unknown harness")
 
-// SetHarnessDefault replaces the selected harness's picker preference. The
-// store writes only that harness's entry, so concurrent saves for other
-// harnesses are kept.
-func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (Snapshot, error) {
+// DefaultPermissions is the mode harness's new sessions start in when neither
+// the session nor its project sets one; empty when the user chose none.
+func (s *Service) DefaultPermissions(ctx context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return ""
+	}
+	return snapshot.HarnessDefaults[string(harness)].Permissions
+}
+
+// UpdateHarnessDefault changes the selected harness's preferences; nil keeps
+// the saved value. The store writes only that harness's entry, so concurrent
+// saves for other harnesses are kept.
+func (s *Service) UpdateHarnessDefault(ctx context.Context, agent domain.AgentHarness, disabledModels *[]string, permissions *domain.PermissionMode) (Snapshot, error) {
 	if !slices.Contains(domain.AllHarnesses, agent) {
 		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
-	disabled, ok := normalizeDisabledModels(value.DisabledModels)
-	if !ok {
-		return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+	s.harnessDefaultMu.Lock()
+	defer s.harnessDefaultMu.Unlock()
+	saved, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return Snapshot{}, err
 	}
-	value.DisabledModels = disabled
+	value := saved.HarnessDefaults[string(agent)]
+	if disabledModels != nil {
+		disabled, ok := normalizeDisabledModels(*disabledModels)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+		}
+		value.DisabledModels = disabled
+	}
+	if permissions != nil {
+		if *permissions != "" && (agent != domain.HarnessClaudeCode || !slices.Contains(ports.PermissionModesStrictestFirst, *permissions)) {
+			return Snapshot{}, errors.Errorf("%w: %s does not take default permissions %q", ErrInvalidHarnessDefault, agent, *permissions)
+		}
+		value.Permissions = *permissions
+	}
 	if err := s.store.SetHarnessDefault(ctx, agent, value, s.now()); err != nil {
 		return Snapshot{}, err
 	}

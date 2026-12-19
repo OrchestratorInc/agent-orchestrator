@@ -1,6 +1,7 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWindowZoomFactor } from "../hooks/useWindowZoomFactor";
+import { useSyncNotificationsRevamp } from "../hooks/useSyncNotificationsRevamp";
 import { useAutoSpawnPauseNotice } from "../hooks/useAutoSpawnPauseNotice";
 import { evictArtifactFramesForCloud, evictArtifactFramesForHost, keepArtifactFrameHosts } from "../lib/artifact-frame-cache";
 import { AppBrowserLinkContext } from "../components/AppLink";
@@ -450,6 +451,7 @@ function ShellLayout() {
 	useEffect(() => aoBridge.updates.shellShown(), []);
 	useWorkspacePolling();
 	useSettingsPolling();
+	useSyncNotificationsRevamp();
 	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data ?? [];
 	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();

@@ -62,6 +62,7 @@ import {
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
+import { ChangeCountDescription } from "./ChangedFilesList";
 import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
 import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -349,13 +350,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		</>
 	) : null;
 
-	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
-	// has no PR view there, on its provider.
+	// A session's PR, local or Cloud, opens in its PR view.
 	// ⌘-click (Ctrl-click off macOS) opens it on its provider instead, as a link would.
 	const openPR = (url: string, event?: { metaKey: boolean; ctrlKey: boolean }, browserUrl = url) => {
 		if (!url) return;
 		const inBrowser = Boolean(event && (isMacPlatform() ? event.metaKey : event.ctrlKey));
-		if (!session.cloud && !inBrowser) {
+		if (!inBrowser) {
 			openPRInSession(uiSessionId, url);
 			return;
 		}
@@ -363,12 +363,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	};
 
 	// A PR row's right-click menu, words only, built from what the row already
-	// read so it opens on its final rows. Open goes where a click does; a Cloud
-	// session's click already opens the provider, so its menu leaves Open out.
+	// read so it opens on its final rows. Open goes where a click does.
 	const prLinkEntries = (url: string, summary: SessionPRSummary | undefined): MenuEntry[] => {
 		const browserUrl = summary?.htmlUrl || url;
 		const entries: MenuEntry[] = [];
-		if (!session.cloud) entries.push({ kind: "item", id: "pr-open", label: t("command.open"), onSelect: () => openPR(url), accelerator: "o" });
+		entries.push({ kind: "item", id: "pr-open", label: t("command.open"), onSelect: () => openPR(url), accelerator: "o" });
 		entries.push({
 			kind: "item",
 			id: "pr-open-provider",
@@ -474,8 +473,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					</span>
 					{diff.additions > 0 || diff.deletions > 0 ? (
 						<span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums" data-testid="quick-details-diff-stats">
-							{diff.additions > 0 ? <span className="text-success">+{numberFormat.format(diff.additions)}</span> : null}
-							{diff.deletions > 0 ? <span className="text-error">-{numberFormat.format(diff.deletions)}</span> : null}
+							{diff.additions > 0 ? <span aria-hidden="true" className="text-success">+{numberFormat.format(diff.additions)}</span> : null}
+							{diff.deletions > 0 ? <span aria-hidden="true" className="text-error">-{numberFormat.format(diff.deletions)}</span> : null}
+							<ChangeCountDescription additions={diff.additions} deletions={diff.deletions} />
 						</span>
 					) : (
 						<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
@@ -1033,7 +1033,7 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 }) {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const [confirm, setConfirm] = useState<"admin" | "close" | null>(null);
+	const [confirm, setConfirm] = useState<{ kind: "admin"; expectedHeadSha: string } | { kind: "close" } | null>(null);
 	const closeConfirm = () => setConfirm(null);
 	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm);
 	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
@@ -1053,11 +1053,11 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	// mounted still counts.
 	if (mergeable) {
 		if (canMerge) {
-			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method: prMergeMethod(pr) }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
+			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method: prMergeMethod(pr), expectedHeadSha: pr.headSha }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
 		} else if (canBypass) {
 			// Only for an account GitHub lets bypass the rules, and with no
 			// letter: bypassing them is never one key away.
-			actions.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: t(blockedSentence[blockReason ?? "provider"]), disabled: busy, onSelect: () => { merge.reset(); setConfirm("admin"); } });
+			actions.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: t(blockedSentence[blockReason ?? "provider"]), disabled: busy, onSelect: () => { merge.reset(); setConfirm({ kind: "admin", expectedHeadSha: pr.headSha }); } });
 		} else {
 			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: true, title: t(blockedSentence[blockReason ?? "provider"]) });
 		}
@@ -1069,7 +1069,7 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	if (pr.state === "open" || pr.state === "draft") {
 		entries.push(
 			{ kind: "separator", id: "pr-close-sep" },
-			{ kind: "item", id: "pr-close", label: t("pr.actions.close"), destructive: true, disabled: busy, onSelect: () => { change.reset(); setConfirm("close"); } },
+			{ kind: "item", id: "pr-close", label: t("pr.actions.close"), destructive: true, disabled: busy, onSelect: () => { change.reset(); setConfirm({ kind: "close" }); } },
 		);
 	}
 	return (
@@ -1080,11 +1080,13 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 				confirmLabel={t("pr.merge.adminConfirm")}
 				description={t("pr.merge.adminConfirmDescription", { number: pr.number })}
 				destructive
-				error={confirm === "admin" && merge.error instanceof Error ? merge.error.message : null}
+				error={confirm?.kind === "admin" && merge.error instanceof Error ? merge.error.message : null}
 				initialFocus="cancel"
-				onConfirm={() => merge.mutate({ method: prMergeMethod(pr), admin: true })}
+				onConfirm={() => {
+					if (confirm?.kind === "admin") merge.mutate({ method: prMergeMethod(pr), expectedHeadSha: confirm.expectedHeadSha, admin: true });
+				}}
 				onOpenChange={(next) => { if (!next) { setConfirm(null); merge.reset(); } }}
-				open={confirm === "admin"}
+				open={confirm?.kind === "admin"}
 				title={t("pr.merge.adminConfirmTitle", { number: pr.number })}
 			/>
 			<ConfirmDialog
@@ -1092,10 +1094,10 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 				confirmLabel={t("pr.actions.close")}
 				description={t("pr.state.confirmCloseDescription", { number: pr.number })}
 				destructive
-				error={confirm === "close" && change.error instanceof Error ? change.error.message : null}
+				error={confirm?.kind === "close" && change.error instanceof Error ? change.error.message : null}
 				onConfirm={() => change.mutate("close")}
 				onOpenChange={(next) => { if (!next) { setConfirm(null); change.reset(); } }}
-				open={confirm === "close"}
+				open={confirm?.kind === "close"}
 				title={t("pr.state.confirmCloseTitle", { number: pr.number })}
 			/>
 		</>

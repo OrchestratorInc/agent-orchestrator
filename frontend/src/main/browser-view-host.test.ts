@@ -3729,6 +3729,21 @@ describe("normalizeBrowserURL", () => {
 		expect(normalizeBrowserURL("time: now").href).toBe("https://www.google.com/search?q=time%3A%20now");
 	});
 
+	it("searches bare two- and three-part numbers instead of expanding them to IPv4", async () => {
+		expect(normalizeBrowserURL("2.5").href).toBe("https://www.google.com/search?q=2.5");
+		expect(normalizeBrowserURL("1.2.3").href).toBe("https://www.google.com/search?q=1.2.3");
+		expect(normalizeBrowserURL("127.1").href).toBe("https://www.google.com/search?q=127.1");
+		expect(normalizeBrowserURL("https://2.5").href).toBe("https://2.0.0.5/");
+		expect(normalizeBrowserURL("127.1:8080").href).toBe("https://127.0.0.1:8080/");
+		expect(normalizeBrowserURL("1.2.3/notes").href).toBe("https://1.2.0.3/notes");
+		expect(normalizeBrowserURL("1.2.3.4").href).toBe("https://1.2.3.4/");
+
+		const { invoke, webContents } = setupHost();
+		const state = await invoke("browser:ensure", "sess-1");
+		await invoke("browser:navigate", { viewId: state.viewId, url: "2.5" });
+		expect(webContents.loadURL).toHaveBeenLastCalledWith("https://www.google.com/search?q=2.5");
+	});
+
 	it("rejects file URLs because the browser target is automatable", () => {
 		expect(() => normalizeBrowserURL("file:///tmp/preview/index.html")).toThrow("Unsupported browser URL scheme");
 		expect(() => normalizeBrowserURL("file:///C:/tmp/index.html")).toThrow("Unsupported browser URL scheme");
@@ -4042,6 +4057,9 @@ describe("agent browser runtime", () => {
 			code: "BROWSER_URL_FORBIDDEN",
 		});
 		await expect(host.execute("sess-1", "open", { url: "search these words" })).rejects.toMatchObject({
+			code: "INVALID_URL",
+		});
+		await expect(host.execute("sess-1", "open", { url: "2.5" })).rejects.toMatchObject({
 			code: "INVALID_URL",
 		});
 		expect(webContents.loadURL.mock.calls.some(([url]) => url !== "about:blank")).toBe(false);
