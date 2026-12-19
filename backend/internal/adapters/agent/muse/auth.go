@@ -36,7 +36,9 @@ func museLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 		return ports.AgentAuthStatusUnknown, false, err
 	}
 	status, ok, err := museStoredAuthStatus(ctx)
-	if err == nil && ok && status.HasCredential() {
+	// Only a verified stored result wins outright; a configured keychain
+	// record still lets META_API_KEY decide.
+	if err == nil && ok && status == ports.AgentAuthStatusAuthorized {
 		return status, true, nil
 	}
 	if authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, museAPIKeyEnvVar) != "" {

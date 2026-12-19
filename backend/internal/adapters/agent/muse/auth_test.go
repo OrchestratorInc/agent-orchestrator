@@ -86,6 +86,18 @@ func TestMuseLocalAuthStatusKeepsKeychainLoginConfigured(t *testing.T) {
 	}
 }
 
+func TestMuseLocalAuthStatusEnvironmentKeyOverridesKeychainLogin(t *testing.T) {
+	clearMuseAuthEnv(t)
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv(museAPIKeyEnvVar, "test-api-key")
+	writeMuseAuthFixture(t, filepath.Join(root, "muse", "auth.json"), `{"providers":{"meta":{"mechanism":"oauth","storage":"keychain","user_email":"dev@example.com"}}}`)
+	status, ok, err := museLocalAuthStatus(context.Background())
+	if err != nil || !ok || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("status = (%q, %v, %v), want (authorized, true, nil)", status, ok, err)
+	}
+}
+
 func TestMuseAuthJSONStatusKeychainOAuthRequiresAccount(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "auth.json")
 	writeMuseAuthFixture(t, path, `{"providers":{"meta":{"mechanism":"oauth","storage":"keychain"}}}`)
