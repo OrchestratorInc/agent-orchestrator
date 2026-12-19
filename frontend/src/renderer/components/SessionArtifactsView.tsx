@@ -456,7 +456,7 @@ function ArtifactViewerFrame({
 		if (!fullscreen) return;
 		// Escape from a menu or dialog opened over the artifact is theirs.
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented || !frame.contains(event.target as Node)) return;
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !frame.contains(event.target as Node)) return;
 			event.preventDefault();
 			onExitFullscreen();
 		};

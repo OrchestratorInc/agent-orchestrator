@@ -259,6 +259,32 @@ describe("ReviewDiffBody", () => {
 		expect(model.submit).toHaveBeenCalledTimes(2);
 	});
 
+	it.each([
+		{ isComposing: true, keyCode: 0 },
+		{ isComposing: false, keyCode: 229 },
+	])("leaves composition keys to the IME (%j)", async (composition) => {
+		const model = noopAnnotation();
+		model.targets = [{ path: "src/App.tsx", side: "new", line: 3, surface: "review" }];
+		const { rerender } = render(<FileAnnotationComposer annotation={model} target={model.targets[0]} />);
+		const textarea = screen.getByRole("textbox", { name: /Feedback for src\/App\.tsx/ });
+		await waitFor(() => expect(textarea).toHaveFocus());
+		fireEvent.change(textarea, { target: { value: "Keep this draft" } });
+
+		expect(fireEvent.keyDown(textarea, { ...composition, key: "Escape" })).toBe(true);
+		expect(fireEvent.keyDown(textarea, { ...composition, key: "Enter", ctrlKey: true })).toBe(true);
+		expect(model.cancel).not.toHaveBeenCalled();
+		expect(model.submit).not.toHaveBeenCalled();
+
+		const add = vi.fn();
+		rerender(<FileAnnotationComposer annotation={{ ...model, add }} target={model.targets[0]} />);
+		expect(fireEvent.keyDown(textarea, { ...composition, key: "Enter" })).toBe(true);
+		expect(fireEvent.keyDown(textarea, { ...composition, key: "Enter", metaKey: true })).toBe(true);
+		expect(add).not.toHaveBeenCalled();
+		expect(model.submit).not.toHaveBeenCalled();
+		expect(textarea).toHaveFocus();
+		expect(textarea).toHaveValue("Keep this draft");
+	});
+
 	it("puts Send beside Cancel below the field and sends the typed text on click", () => {
 		const model = noopAnnotation();
 		model.targets = [{ path: "src/App.tsx", side: "file", surface: "review" }];
