@@ -863,9 +863,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuCompacting = conversation.pendingActions.includes("compact");
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
-	const previewReady = useSessionPreview(config, session.id);
+	const previewReady = useSessionPreview(config, session.id, chatViewing);
 	// Only a local worker can hold a simulator or emulator.
-	const menuDeviceName = useSessionDevice("projectName" in session ? undefined : config, session.id)?.device.name;
+	const menuDeviceName = useSessionDevice("projectName" in session ? undefined : config, session.id, chatViewing)?.device.name;
 	// Offered only where the agent can carry the conversation on in Terminal UI.
 	const menuCanSwitch = Boolean(interfaceSwitch.status?.supported);
 	const menuSwitching = interfaceSwitch.starting || switchingToTerminal;
