@@ -696,6 +696,50 @@ export function seedCreatedStandaloneAgent(queryClient: QueryClient, baseUrl: st
 		current === undefined || current.some((candidate) => candidate.id === project.id) ? current : [...current, project]);
 }
 
+/** Cloud projects opened by link that the first page of the list may not hold, by control plane, account and org. */
+const linkedCloudProjects = new Map<string, Map<string, CloudCpProject>>();
+const linkedKey = (baseUrl: string, userId: string, orgId: string) => JSON.stringify([baseUrl, userId, orgId]);
+
+/**
+ * Keeps a Cloud project opened by link in the projects list for the rest of
+ * this run, so its board has it even when the list's first page leaves it out.
+ */
+export function retainLinkedCloudProject(queryClient: QueryClient, baseUrl: string, userId: string, orgId: string, project: CloudCpProject): void {
+	const key = linkedKey(baseUrl, userId, orgId);
+	linkedCloudProjects.set(key, new Map(linkedCloudProjects.get(key)).set(project.id, project));
+	seedCreatedStandaloneAgent(queryClient, baseUrl, orgId, project);
+}
+
+/**
+ * The projects opened by link that this read of the list left out, each read
+ * again so it carries what was saved since. One gone or no longer shared is
+ * forgotten; one that can't be read now keeps what was read before.
+ */
+async function readLinkedCloudProjects(client: CloudCpClient, key: string, orgId: string, fetched: readonly CloudCpProject[]): Promise<CloudCpProject[]> {
+	const retained = linkedCloudProjects.get(key);
+	if (!retained) return [];
+	const missing = [...retained.values()].filter((project) => !fetched.some((other) => other.id === project.id));
+	const read = await Promise.all(missing.map(async (project) => {
+		try {
+			const { project: fresh } = await client.getProject(orgId, project.id);
+			retained.set(fresh.id, fresh);
+			return fresh;
+		} catch (error) {
+			if (error instanceof CloudCpError && (error.status === 404 || error.status === 403)) {
+				retained.delete(project.id);
+				return undefined;
+			}
+			return project;
+		}
+	}));
+	return read.filter((project): project is CloudCpProject => project !== undefined);
+}
+
+/** Forgets the projects opened by link; tests start from none. */
+export function forgetLinkedCloudProjects(): void {
+	linkedCloudProjects.clear();
+}
+
 export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: string, orgId: string, session: CloudCpSession): void {
 	if (!startsInPlace(session.sandboxProvider)) return;
 	queryClient.setQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId], (current) =>
@@ -896,7 +940,7 @@ export function refetchCloudProjectsForUnknownSessions(
 }
 
 export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl } = useCloudCp(options.enabled !== false);
+	const { client, ready, baseUrl, userId } = useCloudCp(options.enabled !== false);
 	const { org } = useCloudOrg(options.enabled !== false);
 	const orgId = org?.id;
 	return useQuery({
@@ -919,9 +963,11 @@ export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}
 				client.listProjects(orgId, { limit: 100, standaloneAgents: "only" }),
 			]);
 			const listed = new Set(projects.items.map((project) => project.id));
+			const fetched = [...projects.items, ...agents.items.filter((project) => !listed.has(project.id))];
+			const linked = await readLinkedCloudProjects(client, linkedKey(baseUrl, userId, orgId), orgId, fetched);
 			// The control plane archives a removed project after answering, so it
 			// can still list one the user just removed.
-			return [...projects.items, ...agents.items.filter((project) => !listed.has(project.id))]
+			return [...fetched, ...linked]
 				.filter((project) => !isOptimisticallyRemovedProject(project.id, undefined, true));
 		},
 	});
