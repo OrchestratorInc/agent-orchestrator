@@ -444,3 +444,59 @@ func TestSpawnNamesImplicitWorkerBranchesFromEveryEntryPoint(t *testing.T) {
 		})
 	}
 }
+
+func TestStandaloneAndScratchRefineTitleWithImageAttachments(t *testing.T) {
+	img := ports.SpawnAttachment{Ext: ".png", Data: []byte("\x89PNG\r\n\x1a\nshot")}
+
+	t.Run("standalone", func(t *testing.T) {
+		st := newFakeStore()
+		cmd := &fakeCommander{
+			backgroundResult: "Fix sidebar card alignment",
+			spawnFunc: func(_ context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
+				rec := domain.SessionRecord{ID: "standalone-1", Kind: cfg.Kind, Harness: cfg.Harness, DisplayName: cfg.DisplayName}
+				st.sessions[rec.ID] = rec
+				return rec, 0, 0, nil
+			},
+		}
+		svc := &Service{store: st, manager: cmd, runBackground: func(work func()) { work() }}
+		if _, _, _, err := svc.Spawn(t.Context(), ports.SpawnConfig{
+			Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+			DisplayName: "obvious alignment issues here", Prompt: "obvious alignment issues here",
+			Attachments: []ports.SpawnAttachment{img},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(cmd.backgroundCalls) != 1 || len(cmd.backgroundCalls[0].attachments) != 1 {
+			t.Fatalf("backgroundCalls = %#v, want 1 call with attachment", cmd.backgroundCalls)
+		}
+		if got := st.sessions["standalone-1"].DisplayName; got != "Fix sidebar card alignment" {
+			t.Fatalf("displayName = %q, want Fix sidebar card alignment", got)
+		}
+	})
+
+	t.Run("scratch image-only", func(t *testing.T) {
+		st := newFakeStore()
+		st.projects["scratch"] = domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch}
+		cmd := &fakeCommander{
+			backgroundResult: "Fix sidebar card alignment",
+			spawnFunc: func(_ context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
+				rec := domain.SessionRecord{ID: "scratch-1", ProjectID: cfg.ProjectID, Kind: cfg.Kind, DisplayName: cfg.DisplayName}
+				st.sessions[rec.ID] = rec
+				return rec, 0, 0, nil
+			},
+		}
+		svc := &Service{store: st, manager: cmd, runBackground: func(work func()) { work() }}
+		if _, err := svc.DelegateTask(t.Context(), DelegateTaskInput{
+			ProjectID:   "scratch",
+			Attachments: []ports.SpawnAttachment{img},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(cmd.backgroundCalls) != 1 || len(cmd.backgroundCalls[0].attachments) != 1 {
+			t.Fatalf("backgroundCalls = %#v, want 1 call with attachment", cmd.backgroundCalls)
+		}
+		if got := st.sessions["scratch-1"].DisplayName; got != "Fix sidebar card alignment" {
+			t.Fatalf("displayName = %q, want Fix sidebar card alignment", got)
+		}
+	})
+}
