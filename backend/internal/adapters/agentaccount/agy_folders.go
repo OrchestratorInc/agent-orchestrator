@@ -213,9 +213,12 @@ func (a *Agy) prepare(home string) error {
 	if a.DeviceHome == "" {
 		return errors.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
 	}
-	errs := []error{shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
-		return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
-	})}
+	errs := []error{
+		unlinkSharedMarker(home, a.DeviceHome),
+		shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
+			return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
+		}),
+	}
 	for _, dir := range agyStorageDirs {
 		account, device := filepath.Join(home, dir), filepath.Join(a.DeviceHome, dir)
 		if err := os.MkdirAll(account, 0o700); err != nil {
@@ -323,4 +326,29 @@ func readAgyUnifiedSignIn(data []byte) domain.AgentAccountIdentityCheck {
 		email = jwtEmail(login.IDToken)
 	}
 	return domain.AgentAccountIdentityCheck{SignedIn: signedIn, LoggedIn: signedIn, Email: email}
+}
+
+func unlinkSharedMarker(home, deviceHome string) error {
+	link := filepath.Join(home, agyUnifiedSessionMarker)
+	info, err := os.Lstat(link)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	dest, err := os.Readlink(link)
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(dest) {
+		dest = filepath.Join(home, dest)
+	}
+	if filepath.Clean(dest) != filepath.Join(filepath.Clean(deviceHome), agyUnifiedSessionMarker) {
+		return nil
+	}
+	return os.Remove(link)
 }

@@ -63,6 +63,27 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(home, "antigravity-cli", "cache", "onboarding.json")); err != nil || !strings.Contains(string(data), "true") {
 		t.Fatalf("onboarding not carried: %q %v", data, err)
 	}
+
+	// An inherited symlink to the computer's unified-session marker is removed,
+	// while a real account-owned marker is kept.
+	markerLink := filepath.Join(home, "antigravity-unified-session")
+	if err := os.Symlink(filepath.Join(device, "antigravity-unified-session"), markerLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	absent(t, markerLink)
+	if _, err := os.Stat(filepath.Join(device, "antigravity-unified-session")); err != nil {
+		t.Fatalf("Prepare removed device marker: %v", err)
+	}
+	write(t, markerLink, "acct")
+	if err := a.Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(markerLink); err != nil || string(data) != "acct" {
+		t.Fatalf("account-owned marker = %q, %v; want preserved", data, err)
+	}
 }
 
 // absentLink checks that a known shared name links into device, and that an
