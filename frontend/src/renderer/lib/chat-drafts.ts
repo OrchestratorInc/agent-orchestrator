@@ -1176,6 +1176,20 @@ export function markChatComposerDeliveryAccepted(
 	return result.ok ? result : { ok: false, draft: loaded.draft };
 }
 
+/** A steer that goes out as a message instead (its turn had ended): a retry resends it as one, with the same id. */
+export function markChatComposerDeliveryAsSend(
+	scope: ChatDraftScopeInput,
+	clientMessageId: string,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftWriteResult {
+	const loaded = loadChatSessionDraft(scope, storage);
+	const delivery = loaded.draft.composer.delivery;
+	if (!loaded.ok || !delivery || delivery.clientMessageId !== clientMessageId || delivery.state === "accepted") return { ok: false, draft: loaded.draft };
+	if (delivery.kind === "send") return { ok: true, draft: loaded.draft };
+	const result = persistDraftProven({ ...loaded.draft, composer: { ...loaded.draft.composer, delivery: { ...delivery, kind: "send" } } }, storage);
+	return result.ok ? result : { ok: false, draft: loaded.draft };
+}
+
 /**
  * Restore a definitively refused draft, or keep its delivery beside newer input
  * for retry. Legacy sends and steers only lose their delivery journal.
