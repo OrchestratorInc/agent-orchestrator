@@ -472,7 +472,6 @@ func (r *acpRelay) providerFrame(
 	generation uint64,
 	attached bool,
 ) ([]byte, bool, error) {
-	r.lastActivityAt = time.Now()
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(frame, &envelope) != nil {
 		return frame, false, nil //nolint:nilerr // preserve malformed output for the SDK's protocol error
@@ -482,6 +481,11 @@ func (r *acpRelay) providerFrame(
 	id := envelope["id"]
 
 	if method != "" {
+		// Provider-initiated traffic (session/update, permission requests, etc.)
+		// proves the turn's stream is making progress; responses to unrelated
+		// side-channel RPCs (such as background-task polling) must not reset the
+		// stall watchdog below.
+		r.lastActivityAt = time.Now()
 		if len(id) > 0 && string(id) != "null" {
 			rewritten, key, created := r.providerRequest(envelope, frame)
 			if created && r.state.ActivePrompt {
@@ -521,6 +525,9 @@ func (r *acpRelay) providerFrame(
 	delete(r.pending, string(id))
 	r.captureResponse(request, envelope)
 
+	if request.method == "session/prompt" {
+		r.lastActivityAt = time.Now()
+	}
 	if request.method == "session/prompt" && keepsTurn(request.params) {
 		// A steer command's answer is never the turn's result; that comes from
 		// the turn's own prompts.
