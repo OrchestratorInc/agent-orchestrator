@@ -158,7 +158,7 @@ export function MarkdownFileView({
 					</code>
 				),
 
-			img: ({ src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />,
+			img: ({ src, alt }) => <MarkdownImage interactive={!thumbnail} src={typeof src === "string" ? src : undefined} alt={alt} />,
 
 			// A dispatcher, not a single link renderer: a same-page heading fragment
 			// scrolls to that heading; a genuine http(s)/mailto link opens

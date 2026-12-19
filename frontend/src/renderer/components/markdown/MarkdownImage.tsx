@@ -25,7 +25,7 @@ export function MarkdownImageLinkScope({ children }: { children: ReactNode }) {
  * (a shields.io badge, a hosted screenshot) cannot load at all. Alt text is what
  * that reference actually has to offer here.
  */
-export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+export function MarkdownImage({ src, alt, interactive = true }: { src?: string; alt?: string; interactive?: boolean }) {
 	const { t } = useTranslation();
 	const context = useContext(MarkdownFileContext);
 	const inLink = useContext(InMarkdownLink);
@@ -45,7 +45,7 @@ export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
 				: src;
 
 	const label = alt ?? "";
-	const usable = Boolean(resolvedSrc && resolvedSrc !== failedSrc && !inLink);
+	const usable = Boolean(resolvedSrc && resolvedSrc !== failedSrc && interactive && !inLink);
 	const viewerItem = useMemo<MediaViewerItem | null>(
 		() => (usable && resolvedSrc ? { kind: "image", src: resolvedSrc, name: label || t("chat.image.untitled") } : null),
 		[label, resolvedSrc, t, usable],
@@ -54,7 +54,7 @@ export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
 
 	if (!resolvedSrc || resolvedSrc === failedSrc) return <span className="text-muted-foreground">{label}</span>;
 
-	if (inLink) {
+	if (!interactive || inLink) {
 		return <img crossOrigin={mediaCrossOrigin(resolvedSrc)} src={resolvedSrc} alt={label} onError={() => setFailedSrc(resolvedSrc)} />;
 	}
 
