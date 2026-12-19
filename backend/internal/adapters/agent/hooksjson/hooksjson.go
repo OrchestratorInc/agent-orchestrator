@@ -12,6 +12,7 @@
 package hooksjson
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -353,6 +354,9 @@ func (m Manager) managedEvents() []string {
 	return events
 }
 
+// utf8BOM is the UTF-8 byte order mark some editors prepend to text files.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
 // readHooksFile loads the file into a top-level raw map plus the decoded "hooks"
 // sub-map, preserving every key AO doesn't manage. A missing or empty file
 // yields empty maps.
@@ -367,6 +371,9 @@ func readHooksFile(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 	if err != nil {
 		return nil, nil, errors.Errorf("read %s: %w", hooksPath, err)
 	}
+	// Editors on Windows often save JSON with a UTF-8 byte order mark, which
+	// encoding/json rejects. Drop one leading BOM; the rest stays strict.
+	data = bytes.TrimPrefix(data, utf8BOM)
 	if strings.TrimSpace(string(data)) == "" {
 		return topLevel, rawHooks, nil
 	}
