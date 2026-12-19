@@ -1211,10 +1211,11 @@ var (
 	// What may follow a numbered menu's last entry while it is still the
 	// prompt on screen: cursor glyphs, key hints, and a final input prompt
 	// holding at most the digit typed into it.
-	nativeMenuGlyphs  = regexp.MustCompile(`^[\s>❯›»?:·•●○◉*-]*$`)
-	nativeMenuPrompt  = regexp.MustCompile(`^.{0,60}[:?>❯›]\s*[1-9]?$`)
-	nativeMenuHint    = regexp.MustCompile(`(?i)(arrow|↑|↓|enter|esc|navigate|confirm|cancel|number)`)
-	nativeSecretWords = regexp.MustCompile(`(?i)(api key|token|password|secret|credential|paste|\bcode\b)`)
+	nativeMenuGlyphs     = regexp.MustCompile(`^[\s>❯›»?:·•●○◉*-]*$`)
+	nativeMenuPrompt     = regexp.MustCompile(`^.{0,60}[:?>❯›]\s*[1-9]?$`)
+	nativeMenuHint       = regexp.MustCompile(`(?i)(arrow|↑|↓|enter|esc|navigate|confirm|cancel|number)`)
+	nativeSecretWords    = regexp.MustCompile(`(?i)(api key|token|password|secret|credential|paste|\bcode\b)`)
+	nativeFollowUpPrompt = regexp.MustCompile(`(?i)(?:\b(?:paste|enter|provide|type|input)\b[^\r\n]{0,40}\b(?:api key|key|token|password|secret|credential|code)\b|^\s*(?:api key|token|password|secret|credential|code)\s*[:?>❯›])`)
 )
 
 // nativeScreenLines bounds how far above the end of the output an arrow
@@ -1258,11 +1259,14 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 	}
 	screen := lines[max(0, len(lines)-nativeScreenLines):]
 	for i := len(screen) - 1; i >= 0; i-- {
+		if nativeFollowUpPrompt.MatchString(screen[i]) {
+			return "terminal_required", "", nil, nil
+		}
 		match := nativeSelectedLine.FindStringSubmatch(screen[i])
 		if match == nil || nativeNumberedLine.MatchString(screen[i]) {
 			continue // an entry of a numbered menu already answered
 		}
-		label := nativeOptionLabel(match[1])
+		label := nativeOptionLabel(screen[i], match[1])
 		if strings.Trim(label, "0123456789") == "" {
 			continue // the digit typed into an answered numbered menu
 		}
@@ -1277,32 +1281,36 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 	return "waiting", "", nil, nil
 }
 
-func nativeOptionLabel(raw string) string {
+func nativeOptionLabel(line, raw string) string {
 	label := strings.TrimSpace(raw)
-	stripped := false
-	for _, suffix := range []string{
+	if !strings.HasPrefix(strings.TrimSpace(line), "→") {
+		return strings.ToLower(label)
+	}
+	for _, kind := range []string{" [subscription]", " [account]", " [API key]"} {
+		if trimmed, ok := stripPiSelectorSuffix(label, kind); ok {
+			label = strings.TrimSuffix(trimmed, " ✦")
+			break
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(label))
+}
+
+func stripPiSelectorSuffix(label, kind string) (string, bool) {
+	for _, status := range []string{
 		" • not configured",
 		" • stored key did not resolve",
 		" • subscription configured",
 		" • account configured",
 		" • API key configured",
 	} {
-		if trimmed, ok := strings.CutSuffix(label, suffix); ok {
-			label = trimmed
-			stripped = true
-			break
+		if trimmed, ok := strings.CutSuffix(label, kind+status); ok {
+			return trimmed, true
 		}
 	}
-	if !stripped {
-		if idx := strings.LastIndex(label, " ✓ "); idx >= 0 {
-			label = label[:idx]
-		}
+	if idx := strings.LastIndex(label, kind+" ✓ "); idx >= 0 {
+		return label[:idx], true
 	}
-	for _, suffix := range []string{" [subscription]", " [account]", " [API key]"} {
-		label = strings.TrimSuffix(label, suffix)
-	}
-	label = strings.TrimSuffix(label, " ✦")
-	return strings.ToLower(strings.TrimSpace(label))
+	return label, false
 }
 
 // lastTextLines returns up to n of the last lines that hold letters, skipping
