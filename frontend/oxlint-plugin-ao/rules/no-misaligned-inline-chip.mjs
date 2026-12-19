@@ -16,16 +16,25 @@ const MESSAGE =
 	"Inline baseline-aligned chips must use vertical-align: baseline (the default), not align-middle or another align-* override: align-middle aligns to baseline + half x-height and shifts the chip below the text ink center.";
 
 function isNonBaselineAlign(utility) {
-	return NON_BASELINE_ALIGN.has(utility) || /^align-\[.+\]$/u.test(utility);
+	return NON_BASELINE_ALIGN.has(utility) || /^align-(?:\[.+\]|\(.+\))$/u.test(utility);
 }
 
-function utilitiesOf(text) {
+function targetsDescendant(variants) {
+	return variants.some((variant) => variant === "*" || variant === "**" || /^\[&[\s_>+~]/u.test(variant));
+}
+
+function selfUtilitiesOf(text) {
 	if (typeof text !== "string" || text.length === 0) return [];
-	return classTokens(text).map((token) => parseClass(token).utility);
+	const utilities = [];
+	for (const token of classTokens(text)) {
+		const { variants, utility } = parseClass(token);
+		if (!targetsDescendant(variants)) utilities.push(utility);
+	}
+	return utilities;
 }
 
 export function inlineBaselineAlignMessage(text) {
-	const utilities = utilitiesOf(text);
+	const utilities = selfUtilitiesOf(text);
 	if (utilities.includes("items-baseline") && utilities.includes("align-middle")) {
 		return MESSAGE;
 	}
@@ -33,7 +42,7 @@ export function inlineBaselineAlignMessage(text) {
 }
 
 export function chipAlignOverrideMessage(text) {
-	const utilities = utilitiesOf(text);
+	const utilities = selfUtilitiesOf(text);
 	if (utilities.some(isNonBaselineAlign)) {
 		return MESSAGE;
 	}
@@ -49,39 +58,63 @@ function isChipClassRef(node) {
 	return false;
 }
 
-function collectStrings(node, out = []) {
-	if (!node) return out;
+/** Collects strings reachable from `node`, split into unconditional (`always`) and guarded (`maybe`). */
+function collectStrings(node) {
+	const result = { always: [], maybe: [] };
+	if (!node) return result;
+	const merge = (child, conditional) => {
+		if (conditional) {
+			result.maybe.push(...child.always, ...child.maybe);
+		} else {
+			result.always.push(...child.always);
+			result.maybe.push(...child.maybe);
+		}
+	};
 	switch (node.type) {
 		case "Literal":
-			if (typeof node.value === "string") out.push({ node, text: node.value });
+			if (typeof node.value === "string") result.always.push({ node, text: node.value });
 			break;
 		case "TemplateLiteral":
 			for (const quasi of node.quasis) {
-				out.push({ node: quasi, text: quasi.value.cooked ?? quasi.value.raw });
+				result.always.push({ node: quasi, text: quasi.value.cooked ?? quasi.value.raw });
 			}
-			for (const expr of node.expressions) collectStrings(expr, out);
+			for (const expr of node.expressions) merge(collectStrings(expr), false);
 			break;
 		case "JSXExpressionContainer":
-			collectStrings(node.expression, out);
+			merge(collectStrings(node.expression), false);
 			break;
 		case "LogicalExpression":
-			collectStrings(node.left, out);
-			collectStrings(node.right, out);
+			merge(collectStrings(node.left), true);
+			merge(collectStrings(node.right), true);
 			break;
 		case "ConditionalExpression":
-			collectStrings(node.consequent, out);
-			collectStrings(node.alternate, out);
+			merge(collectStrings(node.consequent), true);
+			merge(collectStrings(node.alternate), true);
 			break;
 		case "ArrayExpression":
-			for (const element of node.elements) collectStrings(element, out);
+			for (const element of node.elements) merge(collectStrings(element), false);
 			break;
 		case "CallExpression":
 			if (node.callee.type === "Identifier" && node.callee.name === "cn") {
-				for (const arg of node.arguments) collectStrings(arg, out);
+				for (const arg of node.arguments) merge(collectStrings(arg), false);
 			}
 			break;
 	}
-	return out;
+	return result;
+}
+
+function checkCoexisting(collected, reportOnce) {
+	const all = [...collected.always, ...collected.maybe];
+	const alwaysHasBaseline = collected.always.some((entry) => selfUtilitiesOf(entry.text).includes("items-baseline"));
+	const alwaysHasMiddle = collected.always.some((entry) => selfUtilitiesOf(entry.text).includes("align-middle"));
+	if (!alwaysHasBaseline && !alwaysHasMiddle) return;
+	const anyHasBaseline = alwaysHasBaseline || collected.maybe.some((entry) => selfUtilitiesOf(entry.text).includes("items-baseline"));
+	if (!anyHasBaseline) return;
+	for (const entry of all) {
+		if (selfUtilitiesOf(entry.text).includes("align-middle")) {
+			reportOnce(entry.node, MESSAGE);
+		}
+	}
 }
 
 export default {
@@ -105,14 +138,10 @@ export default {
 				reportOnce(node, inlineBaselineAlignMessage(node.value));
 			},
 			TemplateLiteral(node) {
-				const quasis = node.quasis.map((quasi) => ({ node: quasi, text: quasi.value.cooked ?? quasi.value.raw }));
-				const hasItemsBaseline = quasis.some((entry) => utilitiesOf(entry.text).includes("items-baseline"));
-				if (!hasItemsBaseline) return;
-				for (const entry of quasis) {
-					if (utilitiesOf(entry.text).includes("align-middle")) {
-						reportOnce(entry.node, MESSAGE);
-					}
-				}
+				checkCoexisting(collectStrings(node), reportOnce);
+			},
+			ArrayExpression(node) {
+				checkCoexisting(collectStrings(node), reportOnce);
 			},
 			JSXOpeningElement(node) {
 				if (node.name.type !== "JSXIdentifier" || !CHIP_COMPONENTS.has(node.name.name)) return;
@@ -120,37 +149,21 @@ export default {
 					(attr) => attr.type === "JSXAttribute" && attr.name.type === "JSXIdentifier" && attr.name.name === "className",
 				);
 				if (!classAttr?.value) return;
-				for (const entry of collectStrings(classAttr.value)) {
+				const collected = collectStrings(classAttr.value);
+				for (const entry of [...collected.always, ...collected.maybe]) {
 					reportOnce(entry.node, chipAlignOverrideMessage(entry.text));
 				}
 			},
 			CallExpression(node) {
 				if (node.callee.type !== "Identifier" || node.callee.name !== "cn") return;
+				const collected = collectStrings(node);
 				if (node.arguments.some(isChipClassRef)) {
-					for (const arg of node.arguments) {
-						for (const entry of collectStrings(arg)) {
-							reportOnce(entry.node, chipAlignOverrideMessage(entry.text));
-						}
+					for (const entry of [...collected.always, ...collected.maybe]) {
+						reportOnce(entry.node, chipAlignOverrideMessage(entry.text));
 					}
 					return;
 				}
-				const perArg = node.arguments.map((arg) => collectStrings(arg));
-				const baselineArgIndexes = new Set();
-				perArg.forEach((entries, index) => {
-					if (entries.some((entry) => utilitiesOf(entry.text).includes("items-baseline"))) {
-						baselineArgIndexes.add(index);
-					}
-				});
-				if (baselineArgIndexes.size === 0) return;
-				perArg.forEach((entries, index) => {
-					const otherHasBaseline = baselineArgIndexes.size > (baselineArgIndexes.has(index) ? 1 : 0);
-					if (!otherHasBaseline) return;
-					for (const entry of entries) {
-						if (utilitiesOf(entry.text).includes("align-middle")) {
-							reportOnce(entry.node, MESSAGE);
-						}
-					}
-				});
+				checkCoexisting(collected, reportOnce);
 			},
 		};
 	},
