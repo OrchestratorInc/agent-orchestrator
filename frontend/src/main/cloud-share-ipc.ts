@@ -31,12 +31,13 @@ import {
 	type HostShareLink,
 } from "../shared/cloud-share";
 import {
+	buildSharedCanvasManifest,
 	CANVAS_SHARE_NAME,
 	CANVAS_SHARE_PATH,
+	canvasFrameScanHtml,
 	readCanvasForShare,
-	renderSharedCanvasHtml,
 	resolveCanvasFrameFiles,
-	writeHtmlSnapshot,
+	writeCanvasManifestSnapshot,
 } from "./cloud-share-canvas";
 import {
 	CloudShareError,
@@ -1041,14 +1042,15 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		const doc = await readCanvasForShare(deps.daemonDataDir(), file.sessionId);
 		if (!file.fingerprint || !sameShareFingerprint(doc.fingerprint, file.fingerprint)) return await changed();
 		const frameFiles = await resolveCanvasFrameFiles(doc);
-		const html = renderSharedCanvasHtml(doc.frames);
-		const htmlBytes = Buffer.byteLength(html, "utf8");
+		const manifest = buildSharedCanvasManifest(doc);
+		const scanHtml = canvasFrameScanHtml(doc.frames);
+		const manifestBytes = Buffer.byteLength(JSON.stringify(manifest), "utf8");
 		const framesBytes = frameFiles.reduce((sum, entry) => sum + entry.file.size, 0);
-		await ensureSnapshotRoom(deps.snapshotDir(), htmlBytes + framesBytes);
+		await ensureSnapshotRoom(deps.snapshotDir(), manifestBytes + framesBytes);
 		let snapshot: ShareSnapshot | undefined;
 		const fileSnapshots: ShareSnapshot[] = [];
 		try {
-			snapshot = await writeHtmlSnapshot(html, deps.snapshotDir(), doc.fingerprint);
+			snapshot = await writeCanvasManifestSnapshot(manifest, deps.snapshotDir(), doc.fingerprint);
 			if (controller.signal.aborted) return { status: "cancelled" };
 			let copied = snapshot.size;
 			let total = (snapshot.size + framesBytes) * 2;
@@ -1097,7 +1099,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const features = pageFeaturesOnce(deps, file.baseUrl, controller.signal);
 			const found = await findPageFiles(
 				CANVAS_SHARE_PATH,
-				html,
+				scanHtml,
 				async (relative) => {
 					const resolved = byRelativePath.get(relative);
 					if (!resolved) throw new CloudShareError("file_missing", "The file is no longer available.");
@@ -1127,7 +1129,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				referenced,
 			};
 			const libraries = await copyPageLibraries(
-				{ relativePath: CANVAS_SHARE_PATH, html, snapshot, external: found.external, importMaps: found.importMaps },
+				{ relativePath: CANVAS_SHARE_PATH, html: scanHtml, snapshot, external: found.external, importMaps: found.importMaps },
 				pageFiles,
 				features,
 				{ snapshotDir: deps.snapshotDir(), ...(deps.fetchLibrary ? { fetcher: deps.fetchLibrary } : {}), signal: controller.signal, made: fileSnapshots },

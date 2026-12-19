@@ -1742,7 +1742,7 @@ describe("cloudShare IPC for a remote host's file", () => {
 });
 
 describe("canvas sharing", () => {
-	const canvasFile = { source: "canvas", baseUrl: "https://cp.test", sessionId: "sess-1", path: "canvas.html", projectId: "proj-9" };
+	const canvasFile = { source: "canvas", baseUrl: "https://cp.test", sessionId: "sess-1", path: "canvas.json", projectId: "proj-9" };
 
 	async function writeCanvas(
 		doc: { revision: number; frames: Array<{ id: string; title: string; x: number; y: number; width: number; height: number; revision: number; page?: string }>; comments?: unknown[] },
@@ -1756,7 +1756,7 @@ describe("canvas sharing", () => {
 		}
 	}
 
-	it("publishes a canvas with its frames, records the link separately from artifacts, and cleans up snapshots", async () => {
+	it("publishes a canvas manifest with its frames, records the link separately from artifacts, and cleans up snapshots", async () => {
 		await writeCanvas(
 			{
 				revision: 2,
@@ -1774,16 +1774,22 @@ describe("canvas sharing", () => {
 		const result = await publish(canvasFile);
 		expect(result).toMatchObject({ status: "published", share: { id: SHARE_ID }, pageFiles: { included: 2, skipped: 0 } });
 		expect(bodies.get("/api/cloud/v1/me/artifact-shares/uploads")).toMatchObject({
-			name: "Canvas.html",
+			name: "Canvas.json",
 			project: "proj-9",
 			feature: "sess-1/canvas",
 		});
-		const viewerHtml = uploaded.get("tok") ?? "";
-		expect(viewerHtml).toContain('src="frames/hero.html"');
-		expect(viewerHtml).toContain('src="frames/card.html"');
-		expect(viewerHtml).toContain("Hero &lt;Landing&gt;");
-		expect(await records.get(shareRecordKey("https://cp.test", "canvas:sess-1", "canvas.html"))).toBe(SHARE_ID);
-		expect(await records.get(shareRecordKey("https://cp.test", "sess-1", "canvas.html"))).toBeUndefined();
+		const manifest = JSON.parse(uploaded.get("tok") ?? "{}") as { format: string; version: number; revision: number; frames: Array<Record<string, unknown>> };
+		expect(manifest).toEqual({
+			format: "orchestrator-canvas",
+			version: 1,
+			revision: 2,
+			frames: [
+				{ id: "hero", title: "Hero <Landing>", x: 0, y: 0, width: 1440, height: 900, revision: 1, path: "frames/hero.html" },
+				{ id: "card", title: "Pricing Card", x: 1520, y: 0, width: 400, height: 600, revision: 1, path: "frames/card.html" },
+			],
+		});
+		expect(await records.get(shareRecordKey("https://cp.test", "canvas:sess-1", "canvas.json"))).toBe(SHARE_ID);
+		expect(await records.get(shareRecordKey("https://cp.test", "sess-1", "canvas.json"))).toBeUndefined();
 		expect(await snapshots()).toEqual([]);
 	});
 
@@ -1832,7 +1838,7 @@ describe("canvas sharing", () => {
 	it("returns no link on linkOnly inspect when a session has no canvas", async () => {
 		const { invoke } = setup();
 		await expect(invoke("cloudShare:inspect", canvasFile, { linkOnly: true })).resolves.toEqual({
-			name: "Canvas.html",
+			name: "Canvas.json",
 			unsupported: false,
 			fingerprint: "",
 		});

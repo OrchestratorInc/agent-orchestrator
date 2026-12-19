@@ -859,8 +859,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 							) : null}
 							{!hostId && projectId ? (
 								<ShareArtifactButton
-									file={{ source: "canvas", sessionId, projectId, path: "canvas.html" }}
-									name="Canvas.html"
+									file={{ source: "canvas", sessionId, projectId, path: "canvas.json" }}
+									name="Canvas.json"
 									revision={String(canvas?.revision ?? 0)}
 								/>
 							) : null}
