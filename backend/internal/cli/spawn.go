@@ -64,9 +64,12 @@ type spawnRequest struct {
 	BaseBranch          string `json:"baseBranch,omitempty"`
 	Prompt              string `json:"prompt,omitempty"`
 	Model               string `json:"model,omitempty"`
+	DefaultModel        bool   `json:"defaultModel,omitempty"`
+	AgentMode           string `json:"agentMode,omitempty"`
 	Effort              string `json:"effort,omitempty"`
 	EffortOverride      *bool  `json:"effortOverride,omitempty"`
 	ApprovalMode        string `json:"approvalMode,omitempty"`
+	Review              bool   `json:"review,omitempty"`
 	AccountID           string `json:"accountId,omitempty"`
 	RequestedOutput     string `json:"requestedOutput,omitempty"`
 	DisplayName         string `json:"displayName"`
@@ -116,6 +119,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.review && opts.kind != "" && opts.kind != "worker" {
 				return usageError{fmt.Errorf("--review sessions must be workers; --kind orchestrator is not supported with --review")}
 			}
+			if opts.review && strings.TrimSpace(opts.permission) != "" {
+				return usageError{fmt.Errorf("--permission cannot be used with --review; review sessions use an Orchestrator-managed permission mode")}
+			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
 				return usageError{fmt.Errorf("--name is required")}
@@ -162,12 +168,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.kind == "" {
 				opts.kind = "worker"
 			}
-			if opts.output != "" && opts.output != "artifact" {
-				return usageError{fmt.Errorf(`--output must be "artifact"`)}
-			}
-			if opts.output != "" && opts.kind != "worker" {
-				return usageError{fmt.Errorf("--output is supported for worker sessions only")}
-			}
 
 			tp := strings.TrimSpace(opts.trackerProvider)
 			if tp == "" {
@@ -192,66 +192,43 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.review && opts.kind == "worker" {
 				role = "reviewer"
 			}
-			// The bot worker path keeps its own harness handling (checkBotSpawn
-			// validates the explicit agent); reviewer routing, model/effort
-			// inheritance and approval-mode pinning only apply to normal
-			// project spawns.
 			var reviewer *reviewerConfig
 			reviewerHarnessMatches := false
 			approvalMode := strings.TrimSpace(opts.permission)
+			defaultModel := false
+			agentMode := ""
 			inheritedEffort := false
 			if !botWorker {
+				explicitHarness := strings.TrimSpace(opts.harness)
+				explicitModel := strings.TrimSpace(opts.model) != ""
 				opts.harness = resolveSpawnHarness(opts.harness, role, project)
 				if role == "reviewer" && project.Config != nil && len(project.Config.Reviewers) > 0 {
 					reviewer = &project.Config.Reviewers[0]
 				}
 				if reviewer != nil {
-					pinned := strings.TrimSpace(reviewer.Harness)
-					// An empty pinned harness in the config must NOT match every harness
-					// the caller passes; it means "whatever the resolver chose", which is
-					// opts.harness after resolveSpawnHarness ran. Only treat it as a match
-					// when the resolver already resolved the reviewer's own harness from the
-					// config (i.e. no explicit --agent was passed that overrides the reviewer).
-					if pinned == "" {
-						// Empty config harness: match only when the caller did not force a
-						// different agent (the resolved harness came from the reviewer config).
-						explicit := strings.TrimSpace(opts.harness) // already resolved
-						reviewerHarnessMatches = explicit == "" || explicit == resolveSpawnHarness("", "reviewer", project)
+					if pinned := strings.TrimSpace(reviewer.Harness); pinned == "" {
+						reviewerHarnessMatches = explicitHarness == "" || opts.harness == resolveSpawnHarness("", "reviewer", project)
 					} else {
 						reviewerHarnessMatches = pinned == opts.harness
 					}
 				}
-				// Only inherit reviewer model when role is reviewer and no explicit model
-				if role == "reviewer" && reviewerHarnessMatches && opts.model == "" &&
-					reviewer != nil && reviewer.AgentConfig != nil {
-					opts.model = reviewer.AgentConfig.Model
-				}
-				// Only inherit reviewer effort when the model was inherited from the
-				// reviewer too (or equals the reviewer's model). Reviewer effort is
-				// tuned for the reviewer's model; attaching it to a caller-picked model
-				// would fail the daemon's strict catalog check.
-				reviewerModel := ""
-				if reviewer != nil && reviewer.AgentConfig != nil {
-					reviewerModel = reviewer.AgentConfig.Model
-				}
-				modelMatchesReviewer := opts.model == "" || opts.model == reviewerModel
-				if role == "reviewer" && reviewerHarnessMatches && opts.effort == "" && modelMatchesReviewer &&
-					reviewer != nil && reviewer.AgentConfig != nil {
-					opts.effort = reviewer.AgentConfig.Effort
-					inheritedEffort = opts.effort != ""
-				}
-				// A review spawn can run on a different agent than the worker. The
-				// daemon merges the worker role's permissions into any worker-kind
-				// session, so inherit the reviewer's own permission policy when it
-				// has one and the harness matches the reviewer config, and otherwise
-				// pin a non-escalating mode rather than let a worker's
-				// bypass-permissions reach a rerouted reviewer agent.
-				if role == "reviewer" && approvalMode == "" {
-					switch {
-					case reviewerHarnessMatches && reviewer != nil && reviewer.AgentConfig != nil && strings.TrimSpace(reviewer.AgentConfig.Permissions) != "":
-						approvalMode = strings.TrimSpace(reviewer.AgentConfig.Permissions)
-					case reviewerRunsOnDifferentAgent(project, opts.harness):
-						approvalMode = string(domain.PermissionModeDefault)
+				if role == "reviewer" {
+					if reviewerHarnessMatches && !explicitModel && reviewer != nil && reviewer.AgentConfig != nil {
+						opts.model = strings.TrimSpace(reviewer.AgentConfig.Model)
+						agentMode = strings.TrimSpace(reviewer.AgentConfig.Mode)
+					}
+					if strings.TrimSpace(opts.model) == "" {
+						defaultModel = true
+					}
+					reviewerModel := ""
+					if reviewer != nil && reviewer.AgentConfig != nil {
+						reviewerModel = strings.TrimSpace(reviewer.AgentConfig.Model)
+					}
+					modelMatchesReviewer := !explicitModel || strings.TrimSpace(opts.model) == reviewerModel
+					if reviewerHarnessMatches && strings.TrimSpace(opts.effort) == "" && modelMatchesReviewer &&
+						reviewer != nil && reviewer.AgentConfig != nil {
+						opts.effort = strings.TrimSpace(reviewer.AgentConfig.Effort)
+						inheritedEffort = opts.effort != ""
 					}
 				}
 			}
@@ -305,9 +282,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				BaseBranch:          strings.TrimSpace(opts.baseBranch),
 				Prompt:              opts.prompt,
 				Model:               strings.TrimSpace(opts.model),
+				DefaultModel:        defaultModel,
+				AgentMode:           agentMode,
 				Effort:              strings.TrimSpace(opts.effort),
 				EffortOverride:      effortOverride,
 				ApprovalMode:        approvalMode,
+				Review:              opts.review,
 				AccountID:           strings.TrimSpace(opts.account),
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
@@ -584,55 +564,31 @@ func resolveSpawnHarness(explicit, kind string, project projectDetails) string {
 	if harness := strings.TrimSpace(explicit); harness != "" {
 		return harness
 	}
+	if kind == "reviewer" {
+		worker := ""
+		if project.Config != nil {
+			if len(project.Config.Reviewers) > 0 {
+				if harness := strings.TrimSpace(project.Config.Reviewers[0].Harness); harness != "" {
+					return harness
+				}
+			}
+			worker = strings.TrimSpace(project.Config.Worker.Agent)
+		}
+		return string((domain.ProjectConfig{}).ResolveReviewerHarness(domain.AgentHarness(worker)))
+	}
 	if project.Config != nil {
 		switch kind {
 		case "orchestrator":
 			if harness := strings.TrimSpace(project.Config.Orchestrator.Agent); harness != "" {
 				return harness
 			}
-		case "reviewer":
-			if len(project.Config.Reviewers) > 0 {
-				if harness := strings.TrimSpace(project.Config.Reviewers[0].Harness); harness != "" {
-					return harness
-				}
-			}
-			// Mirror the daemon's reviewer rule: inherit only the unattended-safe
-			// reviewer set from the worker, and otherwise fall back to the default
-			// reviewer rather than the daemon's most-preferred (possibly
-			// interactive) agent. An empty worker resolves to the fallback too.
-			cfg := domain.ProjectConfig{}
-			return string(cfg.ResolveReviewerHarness(domain.AgentHarness(strings.TrimSpace(project.Config.Worker.Agent))))
 		default:
 			if harness := strings.TrimSpace(project.Config.Worker.Agent); harness != "" {
 				return harness
 			}
 		}
 	}
-	// The project names no agent for this role. The daemon gives the project
-	// its most preferred agent for every empty role and spawns on it.
 	return ""
-}
-
-// reviewerRunsOnDifferentAgent reports whether a review session launches on a
-// harness other than the project's configured worker. When it does, the daemon
-// would otherwise merge the worker role's permissions into the worker-kind
-// review session.
-//
-// When worker.agent is empty (no pin), the daemon selects its preferred agent
-// for the worker. We cannot know that choice at CLI time, so treat an empty
-// worker as "different": the safe fallback is to pin the non-escalating default
-// rather than risk inheriting an unrelated agent's bypass-permissions.
-func reviewerRunsOnDifferentAgent(project projectDetails, harness string) bool {
-	if project.Config == nil {
-		return false
-	}
-	worker := strings.TrimSpace(project.Config.Worker.Agent)
-	if worker == "" {
-		// No configured worker agent: reviewer harness is unknown relative to
-		// whatever the daemon will choose, so default to the safe side.
-		return strings.TrimSpace(harness) != ""
-	}
-	return strings.TrimSpace(harness) != "" && worker != strings.TrimSpace(harness)
 }
 
 func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra.Command, agentID string) error {
