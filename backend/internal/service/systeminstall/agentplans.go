@@ -451,7 +451,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 				plan = managed
 				plan.managed = true
 				plan.managedPin = record.Version
-				argv, _ := managedInstallCommand(plan.Method, record.Package, record.Version, filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
+				argv, _ := managedInstallCommand(plan.Target, plan.Method, record.Package, record.Version, filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
 				plan.Command, plan.Prepare = argv, nil
 				return plan
 			}
@@ -555,7 +555,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 			// platform: the update is safe while sessions run.
 			plan.managed = true
 			plan.UpdateWhileRunning = UpdateWhileRunningSafe
-			argv, _ := managedInstallCommand(plan.Method, packageWithoutLatest(plan.Package), "", filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
+			argv, _ := managedInstallCommand(plan.Target, plan.Method, packageWithoutLatest(plan.Package), "", filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
 			plan.Command, plan.Prepare = argv, nil
 		}
 		return plan
@@ -711,13 +711,20 @@ func (s *Service) planPowerShellInstaller(target Target, url string) Plan {
 	return Plan{Target: target, Unsupported: true, Method: "official-installer", Reason: "PowerShell was not found on PATH."}
 }
 
+func uvPythonConstraint(target Target) string {
+	if target == TargetTau {
+		return ">=3.12"
+	}
+	return ""
+}
+
 func (s *Service) planUV(target Target, pkg string) Plan {
 	if _, err := s.executables.LookPath("uv"); err != nil {
 		return Plan{Target: target, Unsupported: true, Method: "uv", Reason: "uv was not found on PATH. Install uv, then retry."}
 	}
 	command := []string{"uv", "tool", "install"}
-	if target == TargetTau {
-		command = append(command, "--python", ">=3.12")
+	if python := uvPythonConstraint(target); python != "" {
+		command = append(command, "--python", python)
 	}
 	command = append(command, pkg)
 	return Plan{Target: target, Method: "uv", Command: command, Package: pkg}

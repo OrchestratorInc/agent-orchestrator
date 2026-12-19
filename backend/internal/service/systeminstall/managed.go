@@ -174,7 +174,7 @@ func managedBinRel(goos, method, cli string) string {
 }
 
 // managedInstallCommand builds the install of pkgSpec into dir for method.
-func managedInstallCommand(method, pkg, pin, dir string) (argv, env []string) {
+func managedInstallCommand(target Target, method, pkg, pin, dir string) (argv, env []string) {
 	switch method {
 	case "npm":
 		spec := pkg + "@latest"
@@ -201,7 +201,12 @@ func managedInstallCommand(method, pkg, pin, dir string) (argv, env []string) {
 		if pin != "" {
 			spec = pkg + "==" + pin
 		}
-		return []string{"uv", "tool", "install", "--force", spec},
+		argv := []string{"uv", "tool", "install", "--force"}
+		if python := uvPythonConstraint(target); python != "" {
+			argv = append(argv, "--python", python)
+		}
+		argv = append(argv, spec)
+		return argv,
 			[]string{"UV_TOOL_DIR=" + filepath.Join(dir, "tools"), "UV_TOOL_BIN_DIR=" + filepath.Join(dir, "bin")}
 	case "pipx":
 		spec := pkg
@@ -284,7 +289,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 		}
 		binRel = recipe.binRel
 	} else {
-		argv, extraEnv := managedInstallCommand(plan.Method, pkg, pin, dir)
+		argv, extraEnv := managedInstallCommand(plan.Target, plan.Method, pkg, pin, dir)
 		if argv == nil {
 			return installFailed(fmt.Sprintf("%s cannot install a side-by-side copy.", installMethodLabel(plan.Method)), nil)
 		}
