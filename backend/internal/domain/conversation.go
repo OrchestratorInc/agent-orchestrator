@@ -930,6 +930,9 @@ var ErrNoConversation = errors.New("session has no conversation")
 // queue is the normal case, not an error.
 var ErrNoQueuedTurn = errors.New("no queued turn")
 
+// ErrQueueHoldRecovery means a replacement controller cannot safely drain the queue.
+var ErrQueueHoldRecovery = errors.New("could not recover the conversation queue hold")
+
 // ErrSessionNotProvisioning rejects a pre-controller turn after startup ended.
 var ErrSessionNotProvisioning = errors.New("session is not provisioning")
 
