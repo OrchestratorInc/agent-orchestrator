@@ -2793,6 +2793,7 @@
 	"shell.sortBy": "Sortieren nach",
 	"shell.sortRecent": "Zuletzt aktiv",
 	"shell.sortName": "Name",
+	"shell.sortManual": "Manuell",
 	"shell.newSessionIn": "Neue Sitzung in",
 	"shell.orchestratorNotStarted": "Nicht gestartet",
 	"shell.runsInCloud": "Läuft in der Cloud",

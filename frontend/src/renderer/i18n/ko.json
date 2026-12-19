@@ -2793,6 +2793,7 @@
 	"shell.sortBy": "정렬 기준",
 	"shell.sortRecent": "최근",
 	"shell.sortName": "이름",
+	"shell.sortManual": "수동",
 	"shell.newSessionIn": "새 세션 위치",
 	"shell.orchestratorNotStarted": "시작 전",
 	"shell.runsInCloud": "클라우드에서 실행",

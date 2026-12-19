@@ -287,6 +287,7 @@ if (EMPTY_DRAG_IMAGE) EMPTY_DRAG_IMAGE.src = "data:image/gif;base64,R0lGODlhAQAB
 
 /** Stable drag-context id per project's session list. */
 const sessionDndId = (projectId: string) => `sidebar-sessions-${projectId}`;
+const ORCHESTRATORS_DND_ID = "sidebar-orchestrators";
 
 // Module constants: useSensor memoizes on the options object, and new sensors
 // change dnd-kit's context, which re-renders every sortable row in the list.
@@ -2749,6 +2750,7 @@ function OrchestratorsSection({
 }) {
 	const { t } = useTranslation();
 	const savedProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
+	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
 	const projectIds = useMemo(() => savedProjectIds ?? recentOrchestratorProjectIds(projects), [savedProjectIds, projects]);
 	const addOrchestrator = useSidebarViewStore((state) => state.addOrchestrator);
 	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
@@ -2756,6 +2758,7 @@ function OrchestratorsSection({
 	const sort = useSidebarViewStore((state) => state.orchestratorSort);
 	const setDensity = useSidebarViewStore((state) => state.setOrchestratorDensity);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
+	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
 	const [openOnMount, setOpenOnMount] = useState<string | null>(null);
 	// In Orchestrator V2 every project is its orchestrator, so the list is all
 	// of them from the start; nothing needs adding before it shows.
@@ -2768,6 +2771,7 @@ function OrchestratorsSection({
 				const project = byId.get(id);
 				return project ? [project] : [];
 			});
+		if (sort === "manual") return applyOrder(added, (project) => project.id, orchestratorOrder, "end");
 		if (sort === "name") return [...added].sort((a, b) => a.name.localeCompare(b.name));
 		// Newest message first; one that was never started keeps its place at the end.
 		const lastMessage = (project: WorkspaceSummary) => {
@@ -2775,7 +2779,66 @@ function OrchestratorsSection({
 			return parsedTime(orchestrator?.lastInteractionAt ?? orchestrator?.lastUserMessageAt);
 		};
 		return [...added].sort((a, b) => lastMessage(b) - lastMessage(a));
-	}, [byId, projectIds, projects, sort, v2]);
+	}, [byId, orchestratorOrder, projectIds, projects, sort, v2]);
+	const listedIds = useMemo(() => listed.map((project) => project.id), [listed]);
+	const sensors = useReorderSensors();
+	const dragClickGuard = usePostDragClickGuard();
+	const [listDragging, setListDragging] = useState(false);
+	const [dropTransitionDisabledId, setDropTransitionDisabledId] = useState<string | null>(null);
+	const dropTransitionFrameRef = useRef<number | null>(null);
+	useGrabbingCursor(listDragging);
+
+	const clearDropTransitionFrame = useCallback(() => {
+		if (dropTransitionFrameRef.current !== null) {
+			cancelAnimationFrame(dropTransitionFrameRef.current);
+			dropTransitionFrameRef.current = null;
+		}
+	}, []);
+	useEffect(() => clearDropTransitionFrame, [clearDropTransitionFrame]);
+
+	const handleRowOpened = useCallback((projectId: string) => {
+		setOpenOnMount((current) => (current === projectId ? null : current));
+	}, []);
+	const handleRowRemove = useCallback((projectId: string) => {
+		removeOrchestrator(projectId, projectIds);
+	}, [projectIds, removeOrchestrator]);
+
+	const handleSortChange = useCallback((value: string) => {
+		const next = value as SidebarOrchestratorSort;
+		const savedOrder = useSidebarViewStore.getState().orchestratorOrder;
+		if (next === "manual" && !listedIds.some((id) => savedOrder.includes(id))) {
+			setOrchestratorOrder(listedIds);
+			return;
+		}
+		setSort(next);
+	}, [listedIds, setOrchestratorOrder, setSort]);
+
+	const onDragEnd = useCallback(({ active, over }: DragEndEvent) => {
+		const activeId = String(active.id);
+		dragClickGuard.markDragEnded(activeId);
+		clearDropTransitionFrame();
+		if (!over) {
+			setListDragging(false);
+			setDropTransitionDisabledId(null);
+			return;
+		}
+		const next = reorderById(listedIds, activeId, String(over.id));
+		flushSync(() => {
+			if (next) setOrchestratorOrder(next);
+			setListDragging(false);
+			setDropTransitionDisabledId(activeId);
+		});
+		dropTransitionFrameRef.current = requestAnimationFrame(() => {
+			dropTransitionFrameRef.current = null;
+			setDropTransitionDisabledId(null);
+		});
+	}, [clearDropTransitionFrame, dragClickGuard, listedIds, setOrchestratorOrder]);
+
+	const onDragCancel = useCallback(() => {
+		clearDropTransitionFrame();
+		setListDragging(false);
+		setDropTransitionDisabledId(null);
+	}, [clearDropTransitionFrame]);
 	const densityLabel: Record<SidebarDensity, string> = {
 		compact: t("shell.densityCompact"),
 		detailed: t("shell.densityDetailed"),
@@ -2783,6 +2846,7 @@ function OrchestratorsSection({
 	const sortLabel: Record<SidebarOrchestratorSort, string> = {
 		recent: t("shell.sortRecent"),
 		name: t("shell.sortName"),
+		manual: t("shell.sortManual"),
 	};
 	// A shared project's orchestrator belongs to someone else.
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
@@ -2882,8 +2946,8 @@ function OrchestratorsSection({
 								</DropdownMenuSegment>
 							))}
 						</DropdownMenuSegmentedRow>
-						<DropdownMenuSegmentedRow data-orchestrators-sort="" label={t("shell.sortBy")} onValueChange={(value) => setSort(value as SidebarOrchestratorSort)} value={sort}>
-							{(["recent", "name"] as const).map((value) => (
+						<DropdownMenuSegmentedRow data-orchestrators-sort="" label={t("shell.sortBy")} onValueChange={handleSortChange} value={sort}>
+							{(["recent", "name", "manual"] as const).map((value) => (
 								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 									{sortLabel[value]}
 								</DropdownMenuSegment>
@@ -2897,31 +2961,46 @@ function OrchestratorsSection({
 				testId="sidebar-orchestrators-scroller"
 				wrapperClassName="flex flex-col flex-1"
 			>
-				{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
-				<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
-					{starter ? (
-						<OrchestratorStarterRow
-							detailed={density === "detailed"}
-							onCreate={() => {
-								addOrchestrator(starter.id, projectIds);
-								setOpenOnMount(starter.id);
-							}}
-							project={starter}
-						/>
-					) : null}
-					{listed.map((project) => (
-						<OrchestratorListRow
-							activeSessionId={activeSessionId}
-							avatarUrl={avatars.get(projectAvatarKey(project))}
-							detailed={density === "detailed"}
-							key={project.id}
-							onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
-							onRemove={() => removeOrchestrator(project.id, projectIds)}
-							openOnMount={openOnMount === project.id}
-							project={project}
-						/>
-					))}
-				</div>
+				<DndContext
+					collisionDetection={closestCenter}
+					id={ORCHESTRATORS_DND_ID}
+					modifiers={[restrictToListBounds]}
+					onDragCancel={onDragCancel}
+					onDragEnd={onDragEnd}
+					onDragStart={() => setListDragging(true)}
+					sensors={sensors}
+				>
+					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
+						{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
+						<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
+							{starter ? (
+								<OrchestratorStarterRow
+									detailed={density === "detailed"}
+									onCreate={() => {
+										addOrchestrator(starter.id, projectIds);
+										setOpenOnMount(starter.id);
+									}}
+									project={starter}
+								/>
+							) : null}
+							{listed.map((project) => (
+								<SortableOrchestratorListRow
+									activeSessionId={activeSessionId}
+									avatarUrl={avatars.get(projectAvatarKey(project))}
+									consumeDragClick={dragClickGuard.consumeClick}
+									detailed={density === "detailed"}
+									dropTransitionDisabled={dropTransitionDisabledId === project.id}
+									key={project.id}
+									listIsDragging={listDragging}
+									onOpened={handleRowOpened}
+									onRemove={handleRowRemove}
+									openOnMount={openOnMount === project.id}
+									project={project}
+								/>
+							))}
+						</div>
+					</SortableContext>
+				</DndContext>
 			</SidebarSectionScroller>
 		</div>
 	);
@@ -3094,8 +3173,7 @@ function UnreadDot({ session }: { session: WorkspaceSession }) {
 	return useSessionUnread(session) ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-working" data-unread-dot="" /> : null;
 }
 
-/** One Orchestrators row: the project's icon and name, opening its orchestrator. */
-function OrchestratorListRow({
+const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	project,
 	avatarUrl,
 	detailed,
@@ -3103,6 +3181,56 @@ function OrchestratorListRow({
 	openOnMount,
 	onOpened,
 	onRemove,
+	consumeDragClick,
+	listIsDragging,
+	dropTransitionDisabled,
+}: {
+	project: WorkspaceSummary;
+	avatarUrl?: string;
+	detailed: boolean;
+	activeSessionId?: string;
+	openOnMount: boolean;
+	onOpened: (projectId: string) => void;
+	onRemove: (projectId: string) => void;
+	consumeDragClick: (id: string) => boolean;
+	listIsDragging: boolean;
+	dropTransitionDisabled: boolean;
+}) {
+	const { isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
+		id: project.id,
+	});
+	const reorder = useMemo(
+		() => ({ isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
+		[dropTransitionDisabled, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition],
+	);
+	return (
+		<OrchestratorListRow
+			activeSessionId={activeSessionId}
+			avatarUrl={avatarUrl}
+			consumeDragClick={consumeDragClick}
+			detailed={detailed}
+			listIsDragging={listIsDragging}
+			onOpened={onOpened}
+			onRemove={onRemove}
+			openOnMount={openOnMount}
+			project={project}
+			reorder={reorder}
+		/>
+	);
+});
+
+/** One Orchestrators row: the project's icon and name, opening its orchestrator. */
+const OrchestratorListRow = memo(function OrchestratorListRow({
+	project,
+	avatarUrl,
+	detailed,
+	activeSessionId,
+	openOnMount,
+	onOpened,
+	onRemove,
+	consumeDragClick,
+	listIsDragging = false,
+	reorder,
 }: {
 	project: WorkspaceSummary;
 	avatarUrl?: string;
@@ -3110,8 +3238,11 @@ function OrchestratorListRow({
 	detailed: boolean;
 	activeSessionId?: string;
 	openOnMount: boolean;
-	onOpened: () => void;
-	onRemove: () => void;
+	onOpened: (projectId: string) => void;
+	onRemove: (projectId: string) => void;
+	consumeDragClick?: (id: string) => boolean;
+	listIsDragging?: boolean;
+	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
 	const orchestrator = newestActiveOrchestrator(project.sessions);
@@ -3141,9 +3272,9 @@ function OrchestratorListRow({
 	openRef.current = open;
 	useEffect(() => {
 		if (!openOnMount) return;
-		onOpened();
+		onOpened(project.id);
 		openRef.current();
-	}, [openOnMount, onOpened]);
+	}, [openOnMount, onOpened, project.id]);
 	const activity = busy
 		? t("shell.activityWorking")
 		: !orchestrator
@@ -3154,7 +3285,17 @@ function OrchestratorListRow({
 	// Hovering previews the orchestrator and its workers, as a session row
 	// previews its session; never with the row menu open.
 	const [menuOpen, setMenuOpen] = useState(false);
-	const preview = useSessionPreviewHover(menuOpen);
+	const dragging = Boolean(reorder?.isDragging || listIsDragging);
+	const preview = useSessionPreviewHover(Boolean(menuOpen || dragging));
+	const setPreviewRow = preview.rowRef;
+	const setSortableNode = reorder?.setNodeRef;
+	const rowNodeRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			setPreviewRow(node);
+			setSortableNode?.(node);
+		},
+		[setPreviewRow, setSortableNode],
+	);
 
 	return (
 		<HoverCard closeDelay={0} onOpenChange={(open) => !open && preview.hide()} open={preview.open} openDelay={0}>
@@ -3167,14 +3308,18 @@ function OrchestratorListRow({
 						"group/orch-row flex items-center rounded-lg",
 						detailed ? "h-12" : "h-8",
 						active ? "text-foreground" : "text-muted-foreground",
+						reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
 					)}
+					data-dragging={reorder?.isDragging ? "true" : undefined}
 					data-orchestrator-density={detailed ? "detailed" : "compact"}
 					data-orchestrator-row={project.id}
 					data-preview-open={preview.open ? "" : undefined}
-					ref={preview.rowRef}
+					ref={rowNodeRef}
+					// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
+					style={reorder ? sortableRowStyle(reorder) : undefined}
 					{...preview.triggerProps}
 				>
-					<NavRowHighlight active={active} />
+					<NavRowHighlight active={active} disabled={dragging} />
 					<Pressable
 						aria-current={active ? "page" : undefined}
 						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${v2Bot?.name ?? project.name}`}
@@ -3182,13 +3327,17 @@ function OrchestratorListRow({
 						className={cn(
 							"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 							detailed ? "pl-2.5" : "pl-1.5",
+							reorder?.isDragging && "!cursor-grabbing",
 						)}
 						data-orchestrator-open=""
 						data-telemetry-id="sidebar.orchestrator_row"
+						{...(reorder?.listeners ?? {})}
 						onClick={() => {
+							if (consumeDragClick?.(project.id)) return;
 							preview.hide();
 							open();
 						}}
+						ref={reorder?.setActivatorNodeRef}
 						type="button"
 					>
 						{v2Bot ? (
@@ -3215,7 +3364,10 @@ function OrchestratorListRow({
 					    mark when it needs something, otherwise the time of its last
 					    message. Hovered, the row menu takes this place. */}
 					<span
-						className="pointer-events-none absolute right-2 top-1 z-[1] flex h-6 items-center gap-1 group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0"
+						className={cn(
+							"pointer-events-none absolute right-2 top-1 z-[1] flex h-6 items-center gap-1",
+							!dragging && "group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0",
+						)}
 						data-orchestrator-meta=""
 					>
 						{busy ? (
@@ -3240,7 +3392,11 @@ function OrchestratorListRow({
 						<DropdownMenuTrigger asChild>
 							<Button
 								aria-label={t(v2Bot ? "shell.orchestratorActions" : "shell.projectActions", { name: project.name })}
-								className={cn("absolute right-1 top-1 z-[1] size-6 opacity-0 group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", ROW_ACTION_BUTTON_CLASS)}
+								className={cn(
+									"absolute right-1 top-1 z-[1] size-6 opacity-0",
+									!dragging && "group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
+									ROW_ACTION_BUTTON_CLASS,
+								)}
 								data-orchestrator-menu=""
 								size="none"
 								type="button"
@@ -3250,7 +3406,7 @@ function OrchestratorListRow({
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-40">
-							<DropdownMenuItem onSelect={onRemove}>{t("shell.removeFromList")}</DropdownMenuItem>
+							<DropdownMenuItem onSelect={() => onRemove(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
 						</DropdownMenuContent>
 					</DropdownMenu>
 					)}
@@ -3271,7 +3427,7 @@ function OrchestratorListRow({
 			) : null}
 		</HoverCard>
 	);
-}
+});
 
 /** Workers listed in an orchestrator's hover card before "N more". */
 const ORCHESTRATOR_PREVIEW_WORKERS = 3;
