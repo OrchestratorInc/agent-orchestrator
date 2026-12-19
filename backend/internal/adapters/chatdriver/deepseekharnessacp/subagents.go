@@ -52,7 +52,7 @@ const (
 	// endWaitFor bounds how long a run's end waits for the child's own log to
 	// close the run: the two sessions write in separate batches.
 	endWaitFor = 2 * time.Second
-	// maxChildren caps the children one conversation follows.
+	// maxChildren caps the children whose logs one conversation reads at once.
 	maxChildren = 64
 )
 
@@ -129,6 +129,10 @@ type childLog struct {
 	// gone is set once the child's log cannot be followed: its steps are lost,
 	// but the parent still says how each run ended.
 	gone bool
+	// settled is set once the parent records how the child's latest run ended,
+	// and cleared when the parent sends it more work. parked is set while its
+	// log is not read, to leave room for children still working.
+	settled, parked bool
 	// inSeed holds a forked child's inherited history, which is the parent's,
 	// not the child's.
 	inSeed     bool
@@ -171,7 +175,7 @@ func (r *recordReader) Busy() bool {
 		if child.launch == "" {
 			continue
 		}
-		if (r.current(child) && !child.gone) || len(child.ends) > 0 {
+		if (!child.parked && r.current(child) && !child.gone) || len(child.ends) > 0 {
 			return true
 		}
 	}
@@ -208,25 +212,43 @@ func (r *recordReader) Read(ctx context.Context) ([]acpdriver.RecordedUpdate, er
 		}
 	}
 	var out []acpdriver.RecordedUpdate
-	for _, child := range r.order {
-		if child.launch == "" {
-			continue
-		}
-		if !child.gone {
-			err := r.readChild(ctx, child, &out)
-			if err != nil {
-				if ctx.Err() != nil {
-					return out, err
-				}
-				// A child log that cannot be followed leaves its launch without
-				// its steps; the rest are unaffected.
-				child.gone = true
-				child.runOpen = false
+	// Children reported in this read make room for ones parked with work left.
+	for pass := r.order; len(pass) > 0; pass = r.admitParked() {
+		for _, child := range pass {
+			if child.launch == "" || child.parked {
+				continue
 			}
+			if !child.gone {
+				err := r.readChild(ctx, child, &out)
+				if err != nil {
+					if ctx.Err() != nil {
+						return out, err
+					}
+					// A child log that cannot be followed leaves its launch without
+					// its steps; the rest are unaffected.
+					child.gone = true
+					child.runOpen = false
+				}
+			}
+			r.releaseEnds(child, &out)
 		}
-		r.releaseEnds(child, &out)
 	}
 	return out, nil
+}
+
+// admitParked follows the parked children that have work left, as far as
+// there is room, and returns them.
+func (r *recordReader) admitParked() []*childLog {
+	var admitted []*childLog
+	for _, child := range r.order {
+		if child.parked && (!child.settled || len(child.ends) > 0) {
+			r.follow(child)
+			if !child.parked {
+				admitted = append(admitted, child)
+			}
+		}
+	}
+	return admitted
 }
 
 // startTurn moves the turn's start to a new prompt. What was waiting from the
@@ -265,9 +287,23 @@ func (r *recordReader) parentEvent(event deepseekharness.NativeHistoryEvent) {
 	switch event.Type {
 	case "tool/call":
 		var call nativeReplayCall
-		if json.Unmarshal(event.Data, &call) == nil && call.CallID != "" &&
-			(call.Name == launchTool || call.Name == forkLaunchTool) {
+		if json.Unmarshal(event.Data, &call) != nil || call.CallID == "" {
+			return
+		}
+		switch call.Name {
+		case launchTool, forkLaunchTool:
 			r.launchCalls[call.CallID] = true
+		case resumeTool:
+			var input struct {
+				Agent string `json:"agent"`
+			}
+			if json.Unmarshal([]byte(call.Arguments), &input) != nil {
+				return
+			}
+			if child := r.byName[input.Agent]; child != nil {
+				child.settled = false
+				r.follow(child)
+			}
 		}
 	case "tool/result":
 		var data struct {
@@ -294,17 +330,17 @@ func (r *recordReader) parentEvent(event deepseekharness.NativeHistoryEvent) {
 		// Before v3 a child had no name to link it to its launch, and an
 		// external child has no session of its own here.
 		if json.Unmarshal(event.Data, &entry) != nil || entry.Version < 3 || entry.Name == "" ||
-			entry.Mode == "external" || entry.ChildID == "" || r.children[entry.ChildID] != nil ||
-			len(r.order) >= maxChildren {
+			entry.Mode == "external" || entry.ChildID == "" || r.children[entry.ChildID] != nil {
 			return
 		}
-		child := &childLog{id: entry.ChildID, name: entry.Name, launch: r.launchOf[entry.Name], calls: map[string]nativeReplayCall{}}
+		child := &childLog{id: entry.ChildID, name: entry.Name, launch: r.launchOf[entry.Name], calls: map[string]nativeReplayCall{}, parked: true}
 		r.children[child.id] = child
 		r.order = append(r.order, child)
 		if r.byName == nil {
 			r.byName = map[string]*childLog{}
 		}
 		r.byName[child.name] = child
+		r.follow(child)
 	case "user/message":
 		var message struct {
 			Source struct {
@@ -320,8 +356,12 @@ func (r *recordReader) parentEvent(event deepseekharness.NativeHistoryEvent) {
 			return
 		}
 		child := r.children[message.Source.SenderSessionID]
+		if child == nil {
+			return
+		}
+		child.settled = true
 		// A run that ended in an earlier turn is that turn's, filed or not.
-		if child == nil || event.Seq < r.turnSeq {
+		if event.Seq < r.turnSeq {
 			return
 		}
 		texts := make([]string, 0, len(message.Content))
@@ -337,7 +377,37 @@ func (r *recordReader) parentEvent(event deepseekharness.NativeHistoryEvent) {
 			run:   child.endCount,
 			since: r.now(),
 		})
+		// A parked child's log holds the run that ended, which goes out before
+		// its end.
+		r.follow(child)
 	}
+}
+
+// follow reads a parked child's log again. When maxChildren logs are read
+// already, it parks one whose run has ended and been reported to make room,
+// and leaves child parked if none has.
+func (r *recordReader) follow(child *childLog) {
+	if !child.parked {
+		return
+	}
+	var followed int
+	var idle *childLog
+	for _, other := range r.order {
+		if other.parked {
+			continue
+		}
+		followed++
+		if idle == nil && other.settled && !other.runOpen && len(other.ends) == 0 {
+			idle = other
+		}
+	}
+	if followed >= maxChildren {
+		if idle == nil {
+			return
+		}
+		idle.parked = true
+	}
+	child.parked = false
 }
 
 // settledRun reads a settlement notice: a one-line summary, then the child's

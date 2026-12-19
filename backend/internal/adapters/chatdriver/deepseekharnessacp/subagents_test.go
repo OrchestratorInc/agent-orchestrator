@@ -563,3 +563,81 @@ func TestReaderNamesTheRunOfEachUpdateAndEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestReaderMakesRoomForNewChildrenOnceEarlierOnesSettle(t *testing.T) {
+	home := t.TempDir()
+	parent := newDSHLog(t, home, parentSession, nil)
+	parent.prompt("Go.")
+	parent.launch("call-working", "subagent", "working", otherChild)
+	working := newDSHLog(t, home, otherChild, childHeader())
+	working.runStart(1)
+	r := openReader(home)
+	read(t, r)
+	children := make([]*dshLog, 0, maxChildren)
+	for i := range maxChildren {
+		id, name, call := fmt.Sprintf("22222222-2222-4222-8222-%012d", i), fmt.Sprintf("agent-%d", i), fmt.Sprintf("call-%d", i)
+		parent.launch(call, "subagent", name, id)
+		child := newDSHLog(t, home, id, childHeader())
+		child.runStart(1)
+		child.runWork(1, "Done.")
+		child.runEnd(1, "completed")
+		parent.settled(id, name, "completed", "finished.", "Its closing message:", "Done.")
+		got := read(t, r)
+		if len(got) == 0 || got[len(got)-1] != call+` end completed "Done."` {
+			t.Fatalf("child %d: %v", i, got)
+		}
+		children = append(children, child)
+	}
+	working.add("tool/call", map[string]any{"turn": 1, "step": 1, "callId": "grep", "name": "bash", "arguments": `{"command":"grep -r cart"}`})
+	expectLines(t, read(t, r), `call-working tool_call bash map[command:grep -r cart]`)
+
+	parent.add("tool/call", map[string]any{"turn": 2, "step": 3, "callId": "msg", "name": "send_message",
+		"arguments": `{"agent":"agent-0","message":"Check the totals."}`})
+	read(t, r)
+	children[0].runStart(2)
+	children[0].add("assistant/message", map[string]any{"turn": 2, "step": 1, "stream": []any{}, "message": map[string]any{
+		"id": "again", "role": "assistant", "content": []any{text("Checking the totals.")}}})
+	expectLines(t, read(t, r), `call-0 said again "Checking the totals."`)
+
+	// Waking it set another settled child aside. One the parent's records
+	// show ran again is read once the parent says how that run ended.
+	children[1].runStart(2)
+	children[1].runWork(2, "Done again.")
+	children[1].runEnd(2, "completed")
+	parent.settled("22222222-2222-4222-8222-000000000001", "agent-1", "completed", "finished.", "Its closing message:", "Done again.")
+	expectLines(t, read(t, r),
+		`call-1 said said-2 "Looking at the cart."`,
+		`call-1 tool_call bash map[command:ls src]`,
+		`call-1 tool_update call-2 completed`,
+		`call-1 said closing-2 "Done again."`,
+		`call-1 end completed "Done again."`,
+	)
+}
+
+func TestReaderReportsMoreChildrenThanItReadsAtOnceInOneRead(t *testing.T) {
+	home := t.TempDir()
+	parent := newDSHLog(t, home, parentSession, nil)
+	parent.prompt("Go.")
+	for i := range maxChildren + 1 {
+		id, name := fmt.Sprintf("22222222-2222-4222-8222-%012d", i), fmt.Sprintf("agent-%d", i)
+		parent.launch(fmt.Sprintf("call-%d", i), "subagent", name, id)
+		child := newDSHLog(t, home, id, childHeader())
+		child.runStart(1)
+		child.runWork(1, "Done.")
+		child.runEnd(1, "completed")
+		parent.settled(id, name, "completed", "finished.", "Its closing message:", "Done.")
+	}
+	r := openReader(home)
+	ended := map[string]bool{}
+	for _, line := range read(t, r) {
+		if launch, found := strings.CutSuffix(line, ` end completed "Done."`); found {
+			ended[launch] = true
+		}
+	}
+	if len(ended) != maxChildren+1 {
+		t.Fatalf("%d of %d children reported", len(ended), maxChildren+1)
+	}
+	if r.Busy() {
+		t.Fatal("every child has reported, so none is busy")
+	}
+}
