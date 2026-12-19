@@ -205,6 +205,12 @@ export function ArtifactsView() {
 					? left.row.name.localeCompare(right.row.name)
 					: (Date.parse(right.row.updatedAt) || 0) - (Date.parse(left.row.updatedAt) || 0)));
 	}, [visibleGroups, pinnedArtifactIds, hostLabels, cloudUserId, sort, t]);
+	const mediaArtifacts = useMemo(
+		() => cards
+			.filter(({ row }) => !row.shared && !row.cloud && (fileMediaKind(row.path) === "image" || fileMediaKind(row.path) === "video"))
+			.map(({ row, projectName }) => ({ row, projectName })),
+		[cards],
+	);
 	// Only the cards on screen and near it are built; a long list would otherwise build every card at once.
 	// Recently opened sits above the list under All; when it folds or grows the list moves.
 	const recentLayoutKey = useArtifactsViewStore((state) => String(state.collapsedSections.includes(RECENT_SECTION_ID)));
@@ -781,6 +787,8 @@ export function ArtifactsView() {
 				onSharedViewed={recordSharedView}
 				onSharedFailed={sharedOpenFailed}
 				sharedUnavailableAction={unavailableAction}
+				mediaArtifacts={mediaArtifacts}
+				onSelectArtifact={openPreview}
 			/>
 			<ConfirmDialog
 				confirmLabel={t("artifacts.recentlyOpened.clear")}

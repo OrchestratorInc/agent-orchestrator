@@ -1,0 +1,483 @@
+import {
+	createContext,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type HTMLAttributeReferrerPolicy,
+	type ImgHTMLAttributes,
+	type ReactNode,
+	type RefObject,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Download, FilePlus, Image, Play, X } from "@/components/app-icons";
+import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
+import { mediaCrossOrigin } from "../lib/file-media";
+import { useUiStore } from "../stores/ui-store";
+import { saveChatImage } from "./chat/chat-image-actions";
+import { ProductExternalLink } from "./ProductExternalLink";
+import { Button, type ButtonProps } from "./ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { Pressable } from "./ui/pressable";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
+import { VideoPlayer } from "./VideoPlayer";
+
+export interface MediaViewerItem {
+	kind: "image" | "video";
+	src?: string;
+	name: string;
+	details?: string;
+	key?: string;
+	/** Explicit CORS mode; omitted defaults to `mediaCrossOrigin(src)`. */
+	crossOrigin?: ImgHTMLAttributes<HTMLImageElement>["crossOrigin"];
+	referrerPolicy?: HTMLAttributeReferrerPolicy;
+	openOriginalUrl?: string;
+	canSave?: boolean;
+	onSave?: () => void;
+	onSaveAsArtifact?: () => void;
+	artifactBusy?: boolean;
+	autoPlay?: boolean;
+	wrapMedia?: (media: ReactNode) => ReactNode;
+	onError?: () => void;
+	errorFallback?: ReactNode;
+	loadingFallback?: ReactNode;
+	extraActions?: ReactNode;
+}
+
+function ViewerAction({ label, children, ...props }: ButtonProps & { label: string }) {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button variant="media" size="icon-sm" aria-label={label} {...props}>
+					{children}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{label}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+function resolveCrossOrigin(item: MediaViewerItem): ImgHTMLAttributes<HTMLImageElement>["crossOrigin"] {
+	if ("crossOrigin" in item) return item.crossOrigin;
+	return item.src ? mediaCrossOrigin(item.src) : undefined;
+}
+
+function MinimapThumb({
+	item,
+	active,
+	index,
+	onSelect,
+}: {
+	item: MediaViewerItem;
+	active: boolean;
+	index: number;
+	onSelect: () => void;
+}) {
+	const { t } = useTranslation();
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+	const buttonRef = useRef<HTMLButtonElement>(null);
+	const broken = !item.src || failedSrc === item.src;
+	const crossOrigin = resolveCrossOrigin(item);
+
+	useEffect(() => {
+		if (!active) return;
+		buttonRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+	}, [active]);
+
+	return (
+		<Pressable
+			ref={buttonRef}
+			aria-current={active ? "true" : undefined}
+			aria-label={t("pr.description.showImage", { index: index + 1 })}
+			className="media-viewer-thumb focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			onClick={onSelect}
+			type="button"
+		>
+			{broken ? (
+				<Image aria-hidden="true" className="size-icon-sm text-passive" />
+			) : item.kind === "video" ? (
+				<>
+					<video
+						crossOrigin={crossOrigin}
+						muted
+						onError={() => setFailedSrc(item.src ?? null)}
+						playsInline
+						preload="metadata"
+						src={item.src}
+						tabIndex={-1}
+						className="pointer-events-none size-full object-cover"
+					/>
+					<span aria-hidden="true" className="media-viewer-thumb-play">
+						<Play className="size-icon-xs fill-current" />
+					</span>
+				</>
+			) : (
+				<img
+					alt=""
+					className="size-full object-cover object-top"
+					crossOrigin={crossOrigin}
+					onError={() => setFailedSrc(item.src ?? null)}
+					referrerPolicy={item.referrerPolicy}
+					src={item.src}
+				/>
+			)}
+		</Pressable>
+	);
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	const tag = target.tagName;
+	return tag === "INPUT" || tag === "TEXTAREA" || tag === "VIDEO" || target.isContentEditable;
+}
+
+export function MediaViewer({
+	items,
+	index,
+	onIndexChange,
+	onOpenChange,
+	ariaDescription,
+	testId,
+}: {
+	items: readonly MediaViewerItem[];
+	/** Active item index, or null when closed. */
+	index: number | null;
+	onIndexChange?: (index: number | null) => void;
+	onOpenChange?: (open: boolean) => void;
+	ariaDescription?: string;
+	testId?: string;
+}) {
+	const { t } = useTranslation();
+	const open = index !== null;
+	const restoreFocusOnClose = useRestoreFocusOnClose(open);
+	const pressStartedOutside = useRef(false);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const [last, setLast] = useState(0);
+	const [failedKeys, setFailedKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+	const close = useCallback(() => {
+		onIndexChange?.(null);
+		onOpenChange?.(false);
+	}, [onIndexChange, onOpenChange]);
+
+	const select = useCallback((next: number) => {
+		onIndexChange?.(next);
+	}, [onIndexChange]);
+
+	useEffect(() => {
+		if (index !== null) setLast(index);
+	}, [index]);
+
+	useEffect(() => {
+		if (index !== null && index >= items.length) close();
+	}, [close, index, items.length]);
+
+	const count = items.length;
+	const shown = Math.min(index ?? last, Math.max(0, count - 1));
+	const item = items[shown];
+
+	const step = useCallback((delta: number) => {
+		if (index === null || count < 2) return;
+		select((index + delta + count) % count);
+	}, [count, index, select]);
+
+	useEffect(() => {
+		if (index === null || count < 2) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (isEditableTarget(event.target)) return;
+			if (event.key === "ArrowRight") {
+				event.preventDefault();
+				step(1);
+			} else if (event.key === "ArrowLeft") {
+				event.preventDefault();
+				step(-1);
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [count, index, step]);
+
+	if (!item) return null;
+
+	const itemKey = item.key ?? `${item.src ?? ""}-${shown}`;
+	const crossOrigin = resolveCrossOrigin(item);
+	const broken = Boolean(item.src && failedKeys.has(itemKey));
+	const hasMinimap = count > 1;
+
+	const handleError = () => {
+		if (item.errorFallback) {
+			setFailedKeys((current) => new Set(current).add(itemKey));
+		}
+		item.onError?.();
+	};
+
+	const canSave = item.canSave ?? (item.kind === "image" && Boolean(item.src) && !item.openOriginalUrl);
+	const save = () => {
+		if (item.onSave) {
+			item.onSave();
+			return;
+		}
+		if (!item.src) return;
+		void saveChatImage(item.src, item.name).catch((error: unknown) =>
+			showGlobalToast(t("chat.image.saveFailed"), error instanceof Error ? error.message : undefined, "error"),
+		);
+	};
+
+	let bare: ReactNode;
+	if (!item.src && item.loadingFallback) {
+		bare = <div className="media-viewer-fallback">{item.loadingFallback}</div>;
+	} else if (broken && item.errorFallback) {
+		bare = <div className="media-viewer-fallback">{item.errorFallback}</div>;
+	} else if (!item.src) {
+		bare = (
+			<div className="media-viewer-fallback">
+				<Image aria-hidden="true" className="size-icon-md text-passive" />
+			</div>
+		);
+	} else if (item.kind === "video") {
+		bare = (
+			<div className="media-viewer-video">
+				<VideoPlayer
+					autoPlay={item.autoPlay ?? true}
+					crossOrigin={crossOrigin}
+					key={itemKey}
+					label={item.name}
+					onError={handleError}
+					preload="auto"
+					src={item.src}
+				/>
+			</div>
+		);
+	} else {
+		bare = (
+			<img
+				alt={item.name}
+				className="media-viewer-image"
+				crossOrigin={crossOrigin}
+				key={itemKey}
+				onError={handleError}
+				referrerPolicy={item.referrerPolicy}
+				src={item.src}
+			/>
+		);
+	}
+
+	return (
+		<Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
+			<DialogContent
+				showCloseButton={false}
+				surface="bare"
+				{...(ariaDescription ? {} : { "aria-describedby": undefined })}
+				data-has-minimap={hasMinimap ? "" : undefined}
+				data-testid={testId}
+				onCloseAutoFocus={restoreFocusOnClose}
+				onOpenAutoFocus={(event) => {
+					event.preventDefault();
+					(event.target as HTMLElement).focus({ preventScroll: true });
+				}}
+				onMouseDown={(event) => {
+					pressStartedOutside.current = event.target === event.currentTarget;
+				}}
+				onClick={(event) => {
+					if (pressStartedOutside.current && event.target === event.currentTarget) close();
+					pressStartedOutside.current = false;
+				}}
+				className="flex flex-col items-center justify-center gap-3 data-[state=open]:animate-lightbox-in"
+			>
+				{ariaDescription ? <DialogDescription className="sr-only">{ariaDescription}</DialogDescription> : null}
+				<TooltipProvider>
+					{hasMinimap ? (
+						<>
+							<div className="fixed left-5 top-1/2 z-10 -translate-y-1/2">
+								<Button aria-label={t("pr.description.previousImage")} onClick={() => step(-1)} size="icon" type="button" variant="media">
+									<ChevronLeft aria-hidden="true" className="size-icon-md" />
+								</Button>
+							</div>
+							<div className="fixed right-5 top-1/2 z-10 -translate-y-1/2">
+								<Button aria-label={t("pr.description.nextImage")} onClick={() => step(1)} size="icon" type="button" variant="media">
+									<ChevronRight aria-hidden="true" className="size-icon-md" />
+								</Button>
+							</div>
+						</>
+					) : null}
+					<div className="relative">
+						<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
+							{item.extraActions}
+							{item.openOriginalUrl ? (
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button asChild variant="media" size="icon-sm">
+											<ProductExternalLink ariaLabel={t("pr.description.openOriginal")} href={item.openOriginalUrl}>
+												<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+											</ProductExternalLink>
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent>{t("pr.description.openOriginal")}</TooltipContent>
+								</Tooltip>
+							) : null}
+							{canSave ? (
+								<ViewerAction label={t("chat.media.save")} onClick={save}>
+									<Download aria-hidden="true" className="size-icon-sm" />
+								</ViewerAction>
+							) : null}
+							{item.onSaveAsArtifact ? (
+								<ViewerAction label={t("chat.media.saveAsArtifact")} disabled={item.artifactBusy} onClick={item.onSaveAsArtifact}>
+									<FilePlus aria-hidden="true" className="size-icon-sm" />
+								</ViewerAction>
+							) : null}
+							<DialogClose asChild>
+								<ViewerAction label={t("common.close")}>
+									<X aria-hidden="true" className="size-icon-sm" />
+								</ViewerAction>
+							</DialogClose>
+						</div>
+						{item.wrapMedia ? item.wrapMedia(bare) : bare}
+					</div>
+				</TooltipProvider>
+				<div className="media-viewer-caption pointer-events-none flex flex-col items-center gap-0.5 text-center leading-tight">
+					<div className="flex max-w-full items-baseline gap-2">
+						<DialogTitle className="min-w-0 truncate text-control font-normal text-foreground">{item.name}</DialogTitle>
+						{hasMinimap ? (
+							<span className="shrink-0 text-label text-muted-foreground tabular-nums">
+								{t("pr.description.imagePosition", { index: shown + 1, count })}
+							</span>
+						) : null}
+					</div>
+					{item.details ? <span className="max-w-full truncate text-label text-muted-foreground tabular-nums">{item.details}</span> : null}
+				</div>
+				{hasMinimap ? (
+					<div className="media-viewer-minimap" role="group" aria-label={t("chat.image.gallery")}>
+						{items.map((entry, i) => (
+							<MinimapThumb
+								key={entry.key ?? `${entry.src ?? ""}-${i}`}
+								item={entry}
+								active={i === shown}
+								index={i}
+								onSelect={() => select(i)}
+							/>
+						))}
+					</div>
+				) : null}
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+interface GalleryEntry {
+	id: string;
+	order: number;
+	element: HTMLElement | null;
+	item: MediaViewerItem;
+}
+
+interface MediaGalleryContextValue {
+	register: (id: string, item: MediaViewerItem, element: HTMLElement | null) => void;
+	unregister: (id: string) => void;
+	open: (id: string) => void;
+}
+
+const MediaGalleryContext = createContext<MediaGalleryContextValue | null>(null);
+
+function compareEntries(a: GalleryEntry, b: GalleryEntry): number {
+	if (a.element && b.element && a.element !== b.element && typeof a.element.compareDocumentPosition === "function") {
+		const pos = a.element.compareDocumentPosition(b.element);
+		if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+		if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+	}
+	return a.order - b.order;
+}
+
+export function MediaGalleryProvider({ children }: { children: ReactNode }) {
+	const entriesRef = useRef<Map<string, GalleryEntry>>(new Map());
+	const nextOrderRef = useRef(0);
+	const [openId, setOpenId] = useState<string | null>(null);
+	const openIdRef = useRef<string | null>(null);
+	openIdRef.current = openId;
+	const [snapshot, setSnapshot] = useState<GalleryEntry[]>([]);
+
+	const syncSnapshot = useCallback(() => {
+		const sorted = [...entriesRef.current.values()].sort(compareEntries);
+		setSnapshot(sorted);
+	}, []);
+
+	const register = useCallback((id: string, item: MediaViewerItem, element: HTMLElement | null) => {
+		const existing = entriesRef.current.get(id);
+		entriesRef.current.set(id, {
+			id,
+			order: existing?.order ?? nextOrderRef.current++,
+			element,
+			item,
+		});
+		if (openIdRef.current !== null) syncSnapshot();
+	}, [syncSnapshot]);
+
+	const unregister = useCallback((id: string) => {
+		entriesRef.current.delete(id);
+		if (openIdRef.current !== null) {
+			syncSnapshot();
+			if (openIdRef.current === id) setOpenId(null);
+		}
+	}, [syncSnapshot]);
+
+	const open = useCallback((id: string) => {
+		openIdRef.current = id;
+		syncSnapshot();
+		setOpenId(id);
+	}, [syncSnapshot]);
+
+	const value = useMemo<MediaGalleryContextValue>(() => ({ register, unregister, open }), [open, register, unregister]);
+	const items = useMemo(() => snapshot.map((entry) => entry.item), [snapshot]);
+	const activeIndex = useMemo(() => {
+		if (openId === null) return null;
+		const found = snapshot.findIndex((entry) => entry.id === openId);
+		return found >= 0 ? found : null;
+	}, [openId, snapshot]);
+
+	return (
+		<MediaGalleryContext.Provider value={value}>
+			{children}
+			<MediaViewer
+				items={items}
+				index={activeIndex}
+				onIndexChange={(next) => {
+					if (next === null) {
+						setOpenId(null);
+						return;
+					}
+					const target = snapshot[next];
+					if (target) setOpenId(target.id);
+				}}
+			/>
+		</MediaGalleryContext.Provider>
+	);
+}
+
+export function useMediaGalleryItem(id: string, item: MediaViewerItem | null, elementRef?: RefObject<HTMLElement | null>): (() => void) | null {
+	const gallery = useContext(MediaGalleryContext);
+	const itemRef = useRef(item);
+	itemRef.current = item;
+	const enabled = Boolean(item);
+	const kind = item?.kind;
+	const src = item?.src;
+	const name = item?.name;
+	const details = item?.details;
+	const artifactBusy = item?.artifactBusy;
+	const openOriginalUrl = item?.openOriginalUrl;
+
+	useLayoutEffect(() => {
+		if (!gallery || !enabled || !itemRef.current) return;
+		gallery.register(id, itemRef.current, elementRef?.current ?? null);
+		return () => gallery.unregister(id);
+	}, [gallery, id, enabled, kind, src, name, details, artifactBusy, openOriginalUrl, elementRef]);
+
+	const openInGallery = useCallback(() => {
+		if (!gallery || !itemRef.current) return;
+		gallery.register(id, itemRef.current, elementRef?.current ?? null);
+		gallery.open(id);
+	}, [gallery, id, elementRef]);
+
+	return gallery && enabled ? openInGallery : null;
+}
