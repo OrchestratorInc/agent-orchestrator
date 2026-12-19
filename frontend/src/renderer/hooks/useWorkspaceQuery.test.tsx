@@ -53,8 +53,9 @@ vi.mock("./useCloudOrg", () => ({
 }));
 
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
-import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost, workspaceQueryOptions } from "./useWorkspaceQuery";
 import { forgetSharedSessions, sessionWasSharedWithYou } from "../lib/shared-session-memory";
+import { markSessionArchiveStale, resetSessionArchive } from "../lib/session-archive";
 
 it("preserves the existing local and remote workspace cache keys", () => {
 	expect(workspaceQueryKeyForHost()).toBe(workspaceQueryKey);
@@ -78,7 +79,13 @@ function respondWith(payload: {
 	});
 }
 
+/** A read of the live session list, which every workspace refresh makes. */
+function isLiveSessionsCall([url, options]: unknown[]): boolean {
+	return url === "/api/v1/sessions" && (options as { params?: { query?: { active?: boolean } } } | undefined)?.params?.query?.active === true;
+}
+
 beforeEach(() => {
+	resetSessionArchive();
 	captureRendererEventMock.mockClear();
 	getMock.mockReset();
 	hasTrustedApiBaseUrlMock.mockReset().mockReturnValue(true);
@@ -948,7 +955,7 @@ describe("useWorkspaceQuery", () => {
 		});
 		await waitFor(() => expect(fetchingSeen.at(-1)).toBe(false));
 
-		expect(getMock.mock.calls.filter(([url]) => url === "/api/v1/sessions")).toHaveLength(2);
+		expect(getMock.mock.calls.filter(isLiveSessionsCall)).toHaveLength(2);
 		// Same lists back: the data reader is not drawn again.
 		expect(dataRenders).toBe(settledRenders);
 	});
@@ -1039,6 +1046,95 @@ describe("useWorkspaceScope board presentation", () => {
 });
 
 describe("useWorkspacePolling", () => {
+	it("does not list an archive read from another daemon beside the live sessions", async () => {
+		getMock.mockImplementation(async (url: string, options?: { params?: { query?: { active?: boolean } } }) => {
+			if (url === "/api/v1/projects") return { data: { projects: [{ id: "proj-1", name: "my-app", path: "/p" }] }, error: undefined };
+			const live = options?.params?.query?.active === true;
+			return {
+				data: {
+					sessions: [live
+						? { id: "live-1", projectId: "proj-1", kind: "worker", createdAt: "2026-02-01T00:00:00Z", updatedAt: "2026-02-01T00:00:00Z" }
+						: { id: "old-1", projectId: "proj-1", kind: "worker", isTerminated: true, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }],
+				},
+				error: undefined,
+				// The daemon was replaced between the live read and the archive read.
+				response: { url: live ? "http://127.0.0.1:3001/api/v1/sessions?active=true" : "http://127.0.0.1:4001/api/v1/sessions?active=false" },
+			};
+		});
+		const queryClient = new QueryClient();
+		const workspaces = await queryClient.fetchQuery(workspaceQueryOptions);
+		expect(workspaces[0]?.sessions.map((session) => session.id)).toEqual(["live-1"]);
+	});
+
+	it("polls only live sessions and re-reads the archive only when it changed", async () => {
+		vi.useFakeTimers();
+		try {
+			let archive = [
+				{ id: "old-1", projectId: "proj-1", displayName: "old one", kind: "worker", isTerminated: true, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" },
+			];
+			let summary = { total: 1, byProject: { "proj-1": 1 } };
+			getMock.mockImplementation(async (url: string, options?: { params?: { query?: { active?: boolean } } }) => {
+				if (url === "/api/v1/projects") return { data: { projects: [{ id: "proj-1", name: "my-app", path: "/p" }] }, error: undefined };
+				if (url === "/api/v1/sessions" && options?.params?.query?.active === true) {
+					return {
+						data: {
+							sessions: [{ id: "live-1", projectId: "proj-1", displayName: "live one", kind: "worker", createdAt: "2026-02-01T00:00:00Z", updatedAt: "2026-02-01T00:00:00Z" }],
+							archived: summary,
+						},
+						error: undefined,
+					};
+				}
+				if (url === "/api/v1/sessions" && options?.params?.query?.active === false) return { data: { sessions: archive }, error: undefined };
+				throw new Error(`unexpected GET ${url} ${JSON.stringify(options)}`);
+			});
+			const archiveReads = () => getMock.mock.calls.filter(([url, options]) => url === "/api/v1/sessions" && (options as { params?: { query?: { active?: boolean } } })?.params?.query?.active === false).length;
+			const unfilteredReads = () => getMock.mock.calls.filter(([url, options]) => url === "/api/v1/sessions" && options?.params?.query?.active === undefined).length;
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+			const shared = ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+			);
+			const { result } = renderHook(
+				() => {
+					useWorkspacePolling();
+					return useWorkspaceQuery({ includeCloud: false });
+				},
+				{ wrapper: shared },
+			);
+			await vi.advanceTimersByTimeAsync(0);
+			// Terminated sessions are still in the list, in creation order.
+			expect(result.current.data?.[0]?.sessions.map((session) => session.id)).toEqual(["old-1", "live-1"]);
+			expect(archiveReads()).toBe(1);
+
+			// Two polls with the archive unchanged read only the live list.
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(getMock.mock.calls.filter(isLiveSessionsCall).length).toBe(3);
+			expect(archiveReads()).toBe(1);
+			expect(unfilteredReads()).toBe(0);
+
+			// A live-session event leaves the archive alone; one naming an archived session does not.
+			markSessionArchiveStale(["live-1"]);
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(archiveReads()).toBe(1);
+			archive = [{ ...archive[0]!, displayName: "renamed" }];
+			markSessionArchiveStale(["old-1"]);
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(archiveReads()).toBe(2);
+			// TanStack notifies subscribers on a timer.
+			await vi.advanceTimersByTimeAsync(1);
+			expect(result.current.data?.[0]?.sessions.find((session) => session.id === "old-1")?.title).toBe("renamed");
+
+			// A session ending changes the archive summary, which re-reads it.
+			archive = [...archive, { id: "old-2", projectId: "proj-1", displayName: "old two", kind: "worker", isTerminated: true, createdAt: "2026-03-01T00:00:00Z", updatedAt: "2026-03-01T00:00:00Z" }];
+			summary = { total: 2, byProject: { "proj-1": 2 } };
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(archiveReads()).toBe(3);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(result.current.data?.[0]?.sessions.map((session) => session.id)).toEqual(["old-1", "live-1", "old-2"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("polls once per interval however many components subscribe", async () => {
 		vi.useFakeTimers();
 		try {
@@ -1057,7 +1153,7 @@ describe("useWorkspacePolling", () => {
 				{ wrapper: shared },
 			);
 			await vi.advanceTimersByTimeAsync(0);
-			const sessionFetches = () => getMock.mock.calls.filter(([url]) => url === "/api/v1/sessions").length;
+			const sessionFetches = () => getMock.mock.calls.filter(isLiveSessionsCall).length;
 			const afterMount = sessionFetches();
 			await vi.advanceTimersByTimeAsync(15_000);
 			expect(sessionFetches()).toBe(afterMount + 1);

@@ -4,6 +4,7 @@ import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBa
 import { setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { markSessionArchiveStale } from "./session-archive";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import type { WorkspaceSummary } from "../types/workspace";
@@ -512,6 +513,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				let idOnlySessionUpdate = false;
 				// The sessions whose PR summaries this event can change; none means all.
 				const prSummarySessions: string[] = [];
+				// Whether the event was read, so the sessions it names are known. The
+				// cached archive is re-read only for one naming an archived session, or
+				// for anything unread (a lifecycle refresh, a malformed frame).
+				let eventRead = false;
 				if (event === undefined || event.type === "session_created" || event.type === "session_deleted") backgroundMembershipInvalidationPending = true;
 				if (event === undefined) {
 					// A lifecycle refresh -- reconnect, daemon status change, base-URL change --
@@ -552,6 +557,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 										projectId?: unknown;
 								  })
 								: undefined;
+						eventRead = true;
 						if (typeof decoded.sessionId === "string" && decoded.sessionId) prSummarySessions.push(decoded.sessionId);
 						// Tasks of a chat with no readable provider are read again when its session changes.
 						if (decoded.type === "session_updated" && typeof decoded.sessionId === "string" && decoded.sessionId
@@ -635,9 +641,12 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					} catch {
 						// A malformed CDC payload still invalidates workspaces; it simply
 						// cannot target a conversation cache precisely.
+						eventRead = false;
 					}
 				}
 				if (!conversationOnly && !modelCatalogOnly) {
+					// A project-level event names no session and leaves the archive alone.
+					markSessionArchiveStale(eventRead ? prSummarySessions : undefined);
 					// Older daemons send only the session ID for both PR reports and usage updates.
 					if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
 					else workspaceInvalidationPending = true;
