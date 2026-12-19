@@ -1640,6 +1640,7 @@ func TestBotHomeTalksConciselyAndWorkersAreUnchanged(t *testing.T) {
 		"Answer only what the user asked, directly and concisely",
 		"Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers",
 		"Never paste the error.",
+		"put a line holding only three dashes (---), with a blank line on each side, between them: each shows as its own bubble",
 	} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home prompt lacks %q", want)
