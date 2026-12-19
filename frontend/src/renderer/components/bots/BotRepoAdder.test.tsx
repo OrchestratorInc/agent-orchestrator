@@ -8,12 +8,14 @@ vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory } } }));
 vi.mock("../../hooks/usePreparedClone", () => ({ usePreparedClone: (hostId?: string) => cloneHost(hostId) ?? ({ cancel: vi.fn(), prepare: vi.fn(), cleanup: vi.fn(), checkDestination: vi.fn() }) }));
 vi.mock("../CloneRepositoryDialog", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../CloneRepositoryDialog")>()),
-	default: ({ open, value, disabled, error, onContinue, onCancel }: { open: boolean; value: { destinationParent: string }; disabled: boolean; error: string | null; onContinue: (selection: object) => void; onCancel: () => void }) => open ? (
+	default: ({ open, value, disabled, error, onContinue, onCancel, onClose, onUseExisting }: { open: boolean; value: { destinationParent: string }; disabled: boolean; error: string | null; onContinue: (selection: object) => void; onCancel: () => void; onClose: () => void; onUseExisting: (path: string) => void }) => open ? (
 		<div>
 			<p>into {value.destinationParent}</p>
 			{error ? <p role="alert">{error}</p> : null}
 			<button type="button" disabled={disabled} onClick={() => onContinue({ remoteUrl: "https://github.com/acme/api.git", destinationParent: "/srv" })}>clone</button>
 			<button type="button" onClick={onCancel}>cancel clone</button>
+			<button type="button" onClick={onClose}>close dialog</button>
+			<button type="button" onClick={() => onUseExisting("/srv/old")}>use existing</button>
 		</div>
 	) : null,
 }));
@@ -72,6 +74,26 @@ describe("BotRepoAdder", () => {
 		cleanup();
 		await act(async () => handOver());
 		expect(onAdd).not.toHaveBeenCalled();
+	});
+
+	it("stops adding a folder already there when the dialog is closed", async () => {
+		let settle = () => {};
+		const onAdd = show({ id: "box-b", label: "Box B" });
+		onAdd.mockReturnValue(new Promise<void>((resolve) => { settle = resolve; }));
+		const open = async () => {
+			await userEvent.click(screen.getByRole("button", { name: "Add repo" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Clone a repo" }));
+		};
+		await open();
+		await userEvent.click(screen.getByRole("button", { name: "use existing" }));
+		const signal = onAdd.mock.lastCall?.[1] as AbortSignal;
+		expect(signal.aborted).toBe(false);
+		await userEvent.click(screen.getByRole("button", { name: "close dialog" }));
+		expect(signal.aborted).toBe(true);
+		// Settling late does not close a dialog opened since.
+		await open();
+		await act(async () => settle());
+		expect(screen.getByRole("button", { name: "use existing" })).toBeInTheDocument();
 	});
 
 	it("still offers a clone when storage is blocked", async () => {
