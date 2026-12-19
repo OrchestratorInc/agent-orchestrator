@@ -23,7 +23,8 @@ function createCommentMode(notify, zoomOf) {
     // comments on, as the page has focus.
     var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
     var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
-    var pendingRange = null, pendingText = null, hostPending = null, selectionScheduled = false;
+    // Each pick since comments went on, by the quote the host names it with as its pending box.
+    var picks = new Map(), pendingRange = null, selectionScheduled = false;
     // A new reveal scrolls its text into view once, when that text is first found: it may render after the reveal.
     var scrollPending = false;
     function commentUi(node) {
@@ -120,10 +121,8 @@ function createCommentMode(notify, zoomOf) {
         var part = node.data.slice(start, end);
         for (var i = 0, seen = 0; i < part.length; i++) {
           if (/\S/.test(part[i]) && visible + ++seen === limit) {
-            if (i + 1 < part.length) {
-              part = part.slice(0, i + 1);
-              cut = { node: node, offset: start + i + 1 };
-            }
+            part = part.slice(0, i + 1);
+            cut = { node: node, offset: start + i + 1 };
             break;
           }
         }
@@ -175,8 +174,24 @@ function createCommentMode(notify, zoomOf) {
       if (picked && picked === pendingRange) picked = null;
       if (!pendingRange) return;
       pendingRange = null;
-      pendingText = null;
       paintPending();
+    }
+    function remember(quote, target) {
+      picks.delete(quote);
+      picks.set(quote, target);
+      if (picks.size > 50) picks.delete(picks.keys().next().value);
+    }
+    // The host's open box is on `quote`: its text is tinted and its place followed.
+    function applyPending(quote) {
+      var target = quote === null ? undefined : picks.get(quote);
+      if (target && !target.nodeType) {
+        pendingRange = target;
+        picked = target;
+        paintPending();
+        return;
+      }
+      clearPending();
+      if (target) picked = target;
     }
     function scheduleSelectionPick() {
       if (selectionScheduled) return;
@@ -191,20 +206,21 @@ function createCommentMode(notify, zoomOf) {
       var range = pageSelection();
       if (!range) return;
       var quoted = rangeText(range, 5000);
-      var text = quoted.text.replace(/\s+/g, " ").trim().slice(0, 5000);
+      var text = quoted.text.replace(/\s+/g, " ").trim();
       if (!text) {
         clearSelection();
         return;
       }
-      pendingRange = range.cloneRange();
+      var pick = range.cloneRange();
       // The tint, and the box it reports, cover only the quoted text.
-      if (quoted.cut) pendingRange.setEnd(quoted.cut.node, quoted.cut.offset);
-      pendingText = text;
-      picked = pendingRange;
+      if (quoted.cut) pick.setEnd(quoted.cut.node, quoted.cut.offset);
+      remember(text, pick);
       clearSelection();
+      pendingRange = pick;
+      picked = pick;
       paintPending();
       var el = elementOf(range.commonAncestorContainer);
-      notify("ao/commentPick", { text: text, name: "", tag: el ? el.localName : "body", rect: boxOf(pendingRange.getBoundingClientRect()) });
+      notify("ao/commentPick", { text: text, name: "", tag: el ? el.localName : "body", rect: boxOf(pick.getBoundingClientRect()) });
     }
     function textIndex() {
       var text = "", at = [];
@@ -302,10 +318,12 @@ function createCommentMode(notify, zoomOf) {
       // A selection made before comment mode is not one to comment on.
       if (picking && !wasPicking) clearSelection();
       if (!picking && markLayer) markLayer.style.pointerEvents = "";
-      if (!commentOn) picked = null;
-      var nextPending = commentOn && typeof c.pending === "string" ? c.pending : null;
-      if (!commentOn || (pendingText !== null && hostPending === pendingText && nextPending !== pendingText)) clearPending();
-      hostPending = nextPending;
+      if (commentOn) applyPending(typeof c.pending === "string" ? c.pending : null);
+      else {
+        clearPending();
+        picked = null;
+        picks.clear();
+      }
       if (typeof c.accent === "string") accent = c.accent;
       if (typeof c.tint === "string") tint = c.tint;
       marks = commentOn && Array.isArray(c.marks) ? c.marks.filter(function (m) {
@@ -394,9 +412,10 @@ function createCommentMode(notify, zoomOf) {
       picked = el;
       // Its text as the page holds it, so findQuote finds it again for the pin; an element
       // with no text (an image, a chart) sends its name instead, and is told by that.
-      var text = pageTextOf(el).replace(/\s+/g, " ").trim();
+      var text = pageTextOf(el).replace(/\s+/g, " ").trim().slice(0, 600).trim();
       var name = text ? "" : (el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
-      notify("ao/commentPick", { text: text.slice(0, 600), name: name.slice(0, 200), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
+      if (text) remember(text, el);
+      notify("ao/commentPick", { text: text, name: name.slice(0, 200), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
     }, true);
     document.addEventListener("keydown", function (e) {
       if (commentOn && e.key === "Escape") notify("ao/commentEscape", {});

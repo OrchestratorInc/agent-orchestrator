@@ -404,6 +404,30 @@ describe("render page bootstrap", () => {
 		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
 	});
 
+	it("in comment mode, cuts a long selection's quote and tint at 5000 visible characters", () => {
+		const page = bootPage();
+		const first = page.page.createElement("p");
+		first.textContent = "a ".repeat(4999) + "b";
+		const second = page.page.createElement("p");
+		second.textContent = "after the cut";
+		page.page.body.append(first, second);
+		const view = page.page.defaultView as unknown as { Range: typeof Range };
+		const measured: string[] = [];
+		view.Range.prototype.getBoundingClientRect = function (this: Range) {
+			measured.push(this.toString());
+			return new DOMRect(0, 0, 10, 10);
+		};
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		page.page.getSelection()!.selectAllChildren(page.page.body);
+		page.emitDocument("mouseup", { isTrusted: true, button: 0, target: first, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		page.frames.splice(0).forEach((frame) => frame());
+		const pick = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { text: string } }).find((message) => message.method === "ao/commentPick");
+		// The node ends right at the cap: neither the quote nor the box it reports reach the next one.
+		expect(pick?.params.text).toBe(("a ".repeat(4999) + "b"));
+		expect(measured.at(-1)).toBe(first.textContent);
+		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+	});
+
 	it("in comment mode, comments on no selection made before it, and keeps focus moves from the page", () => {
 		const page = bootPage();
 		const paragraph = page.page.createElement("p");

@@ -119,15 +119,21 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 			method: "ao/commentPick",
 			params: { text: "Revenue up Costs down", name: "", tag: "section", rect: { x: 5, y: 6, w: 70, h: 40 } },
 		}, "*");
-		// Its tint lasts while the host's open box is on this text, and goes when that box closes.
-		const highlights = new Map<string, unknown>();
-		Object.assign(cloud.view, { CSS: { highlights }, Highlight: class {} });
-		cloud.page.getSelection()!.selectAllChildren(section);
-		cloud.emitDocument("mouseup", { isTrusted: true, target: section, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
-		expect(highlights.has("ao-comment-pending")).toBe(true);
-		cloud.context({ comments: { on: true, picking: true, pending: "An earlier box", marks: [] } });
-		cloud.context({ comments: { on: true, picking: false, pending: "Revenue up Costs down", marks: [] } });
-		expect(highlights.has("ao-comment-pending")).toBe(true);
+		// The tint follows the box the host has open: a new pick's text, an earlier pick's again once that box is back, none without a box.
+		const highlights = new Map<string, { ranges: Range[] }>();
+		Object.assign(cloud.view, { CSS: { highlights }, Highlight: class { ranges: Range[]; constructor(...ranges: Range[]) { this.ranges = ranges; } } });
+		const tinted = () => highlights.get("ao-comment-pending")?.ranges.map((range) => range.toString());
+		const release = () => cloud.emitDocument("mouseup", { isTrusted: true, button: 0, target: section, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		cloud.page.getSelection()!.selectAllChildren(section.firstElementChild!);
+		release();
+		cloud.context({ comments: { on: true, picking: true, pending: "Revenue up", marks: [] } });
+		cloud.page.getSelection()!.selectAllChildren(section.lastElementChild!);
+		release();
+		expect(tinted()).toEqual(["Costs down"]);
+		cloud.context({ comments: { on: true, picking: false, pending: "Costs down", marks: [] } });
+		expect(tinted()).toEqual(["Costs down"]);
+		cloud.context({ comments: { on: true, picking: false, pending: "Revenue up", marks: [] } });
+		expect(tinted()).toEqual(["Revenue up"]);
 		cloud.context({ comments: { on: true, picking: false, pending: null, marks: [] } });
 		expect(highlights.has("ao-comment-pending")).toBe(false);
 	});

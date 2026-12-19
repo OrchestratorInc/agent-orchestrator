@@ -143,6 +143,17 @@ describe("LocalArtifactPageComments", () => {
 		const before = box().style.top;
 		fromPage("ao/commentPickRect", { rect: { x: 10, y: 100, w: 200, h: 24 } });
 		await waitFor(() => expect(box().style.top).not.toBe(before));
+
+		// Picking an earlier written box's text again brings that box back, so the page tints what the box is on; both drafts stay.
+		drafts[fileAnnotationKey({ ...heading, quote: "Next steps" })] = "Add owners";
+		fromPage("ao/commentPick", { text: "Open questions", tag: "h2", rect: { x: 10, y: 500, w: 200, h: 24 } });
+		await waitFor(() => expect(pending()).toBe("Open questions"));
+		await userEvent.type(screen.getAllByRole("textbox").at(-1)!, "Who decides?");
+		const calls = begin.mock.calls.length;
+		fromPage("ao/commentPick", { text: "Next steps", tag: "h2", rect: { x: 10, y: 400, w: 200, h: 24 } });
+		expect(begin).toHaveBeenCalledTimes(calls);
+		await waitFor(() => expect(pending()).toBe("Next steps"));
+		expect(drafts[fileAnnotationKey({ ...heading, quote: "Open questions" })]).toBe("Who decides?");
 	});
 });
 
