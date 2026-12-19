@@ -57,6 +57,7 @@ type workspaceReview struct {
 func (workspace *workspaceReview) batch(ctx context.Context, worker domain.SessionRecord, prs []domain.PullRequest, due []PRReviewState, auto bool, activeCheckout string) ([]PRReviewState, string, error) {
 	owners := pullRequestsByURL(prs)
 	var selected []PRReviewState
+	var first domain.PullRequest
 	var directory string
 	var firstErr error
 	var busy bool
@@ -79,10 +80,12 @@ func (workspace *workspaceReview) batch(ctx context.Context, worker domain.Sessi
 			busy = true
 			continue
 		}
-		if len(selected) > 0 && !sameWorkspacePath(path, directory) {
+		if len(selected) > 0 && (!sameWorkspacePath(path, directory) || !workspace.renames.samePRRepository(ctx, pr, first)) {
 			continue
 		}
-		directory = path
+		if len(selected) == 0 {
+			first, directory = pr, path
+		}
 		selected = append(selected, state)
 	}
 	if len(selected) == 0 && !auto {

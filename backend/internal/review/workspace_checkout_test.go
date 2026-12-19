@@ -321,6 +321,21 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		}
 	})
 
+	t.Run("fork and upstream sharing the root checkout are reviewed separately", func(t *testing.T) {
+		fixture := *catalog
+		fixture.project.Config.CanonicalRepoURL = "https://github.com/upstream/root"
+		head := git(root, "rev-parse", "HEAD")
+		fork := domain.PullRequest{URL: "https://github.com/fixture/root/pull/5", Provider: "github", Host: "github.com", Repo: "fixture/root", Number: 5, HeadSHA: head}
+		upstream := domain.PullRequest{URL: "https://github.com/upstream/root/pull/6", Provider: "github", Host: "github.com", Repo: "upstream/root", Number: 6, HeadSHA: head}
+		launcher := &fakeLauncher{handle: "fork-pane"}
+		eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{fork, upstream}}, &fixture, launcher)
+		eng.githubRepos = fakeGitHubRepos{"fixture/root": 1, "upstream/root": 2}
+		result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+		if err != nil || len(result.CreatedRuns) != 1 || result.CreatedRuns[0].PRURL != fork.URL || launcher.gotSpec.WorkspacePath != root {
+			t.Fatalf("batch spans repositories: runs=%+v checkout=%q err=%v", result.CreatedRuns, launcher.gotSpec.WorkspacePath, err)
+		}
+	})
+
 	t.Run("legacy root without a session worktree row", func(t *testing.T) {
 		project := catalog.project
 		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root", HeadSHA: git(root, "rev-parse", "HEAD")}
