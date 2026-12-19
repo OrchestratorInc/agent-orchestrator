@@ -103,6 +103,26 @@ test("a long question scrolls on its own and leaves the answers and actions reac
 	expect(await question.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
 });
 
+test("long unbroken choice text wraps inside the narrow answer area @T0", async ({ page }) => {
+	const label = "LongChoiceIdentifier".repeat(12);
+	const description = `https://example.com/${"LongPathSegment".repeat(16)}`;
+	const dock = await openDock(page, {
+		inputMode: "form",
+		message: "Which choice should I use?",
+		schema: { type: "object", required: ["choice"], properties: {
+			choice: { type: "string", title: "Choice", oneOf: [
+				{ const: "long", title: label, description },
+				{ const: "short", title: "Short choice" },
+			] },
+		} },
+	});
+
+	for (const region of [dock.getByText(label, { exact: true }), dock.getByText(description, { exact: true }), dock.getByTestId("elicitation-scroll-body")]) {
+		await expect(region).toBeVisible();
+		expect(await region.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+	}
+});
+
 test("every focused answer row keeps its whole focus ring inside the scrolling answers @T0", async ({ page }) => {
 	// Enough choices that the answers scroll, so moving focus scrolls rows in to the body's edges.
 	const choices = Array.from({ length: 12 }, (_, index) => ({
