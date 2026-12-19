@@ -59,3 +59,40 @@ func TestTurnStartReadsWhoLedTheTurnAndTheReply(t *testing.T) {
 		t.Fatalf("a turn no message led: ok=%v err=%v", ok, err)
 	}
 }
+
+// A retry resends the prompt without its sender, so the sender comes from the
+// turn the retries began with; the reply and turn id stay the retry's own.
+func TestTurnStartReadsTheSenderOfARetriedPrompt(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	brief := domain.ConversationMessage{ID: "brief-msg", Text: "fix the build", Origin: domain.MessageOriginHuman, SenderSessionID: "orchestrator-1"}
+	if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", brief, "turn-brief", histClock); err != nil || !created {
+		t.Fatalf("append brief: created=%v err=%v", created, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "turn-brief", "provider-turn-brief", histClock); err != nil {
+		t.Fatalf("bind brief: %v", err)
+	}
+	if err := s.SettleTurn(ctx, conversation, "provider-turn-brief", domain.TurnStateFailed, "", histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("fail brief: %v", err)
+	}
+
+	later := histClock.Add(2 * time.Minute)
+	retry := domain.ConversationMessage{ID: "retry-msg", Text: "fix the build", Origin: domain.MessageOriginHuman, ClientMessageID: "retry:turn-retry"}
+	if created, err := s.AppendRetryUserMessage(ctx, conversation, session, "gen-1", retry, "turn-retry", "turn-brief", later); err != nil || !created {
+		t.Fatalf("append retry: created=%v err=%v", created, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "turn-retry", "provider-turn-retry", later); err != nil {
+		t.Fatalf("bind retry: %v", err)
+	}
+	if err := s.AppendAssistantDelta(ctx, conversation, "item-r", "provider-turn-retry", "Fixed.", "delta-r", later); err != nil {
+		t.Fatalf("retry reply: %v", err)
+	}
+
+	start, ok, err := s.TurnStart(ctx, conversation, "provider-turn-retry")
+	if err != nil || !ok {
+		t.Fatalf("TurnStart retry: ok=%v err=%v", ok, err)
+	}
+	if start.TurnID != "turn-retry" || start.SenderSessionID != "orchestrator-1" || start.UserSent() || !start.FirstUserMessage || start.Reply != "Fixed." {
+		t.Fatalf("retry turn start = %+v; want the brief's sender with the retry's own id and reply", start)
+	}
+}
