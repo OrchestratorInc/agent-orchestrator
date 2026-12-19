@@ -947,6 +947,14 @@ describe("titleHighlights", () => {
 		expect(titleHighlights("tgl", "Toggle")).toEqual([{ start: 0, end: 1 }, { start: 2, end: 3 }, { start: 4, end: 5 }]);
 		expect(titleHighlights("zz", "Toggle")).toEqual([]);
 	});
+
+	it("maps lowercase matches to the original title offsets", () => {
+		expect(titleHighlights("logo", "İ-logo.svg")).toEqual([{ start: 2, end: 6 }]);
+		expect(titleHighlights("logo svg", "İ-logo.svg")).toEqual([{ start: 2, end: 6 }, { start: 7, end: 10 }]);
+		expect(titleHighlights("lg", "İ-logo.svg")).toEqual([{ start: 2, end: 3 }, { start: 4, end: 5 }]);
+		expect(titleHighlights("\u0307-logo", "İ-logo.svg")).toEqual([{ start: 0, end: 6 }]);
+		expect(titleHighlights("logo", "😀İ-logo.svg")).toEqual([{ start: 4, end: 8 }]);
+	});
 });
 
 describe("loose keyword matches", () => {
