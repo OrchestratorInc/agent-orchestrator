@@ -789,6 +789,9 @@ type Report struct {
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
 	TargetSessionID        string
+	Audience               string
+	AudienceSessionID      string
+	EscalatedAt            sql.NullTime
 	DeliveredTurnID        string
 	FilterDecision         sql.NullString
 	FilterReason           sql.NullString

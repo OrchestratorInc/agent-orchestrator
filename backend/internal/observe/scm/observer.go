@@ -487,6 +487,63 @@ func (o *Observer) ReviewThreads(ctx context.Context, obs ports.SCMObservation) 
 	return review, err
 }
 
+// ReviewThreadsByID re-reads the review threads ids of obs's PR by id, for
+// the ones a partial ReviewThreads read did not reach. A provider that cannot
+// returns ports.ErrSCMUnsupported.
+func (o *Observer) ReviewThreadsByID(ctx context.Context, obs ports.SCMObservation, ids []string) ([]ports.SCMReviewThreadObservation, error) {
+	reader, ok := o.provider.(ports.SCMReviewThreadsByID)
+	if !ok {
+		return nil, ports.ErrSCMUnsupported
+	}
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	threads, err := reader.FetchReviewThreadsByID(ctx, ports.SCMPRRef{Repo: repo, Number: obs.PR.Number, URL: obs.PR.URL}, ids)
+	o.logProviderRequest("fetch_review_threads_by_id", repoFullName(repo), started, err)
+	return threads, err
+}
+
+// BranchHistory lists a branch's head and first parents in obs's repository,
+// for telling a failure a PR inherits from its base branch from its own. A
+// provider that cannot returns ports.ErrSCMUnsupported.
+func (o *Observer) BranchHistory(ctx context.Context, obs ports.SCMObservation, branch string, depth int) ([]string, error) {
+	reader, ok := o.provider.(ports.SCMBranchChecks)
+	if !ok {
+		return nil, ports.ErrSCMUnsupported
+	}
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	history, err := reader.FetchBranchHistory(ctx, repo, branch, depth)
+	o.logProviderRequest("fetch_branch_history", repoFullName(repo), started, err)
+	return history, err
+}
+
+// CommitChecks reads the checks on one commit of obs's repository: the base
+// commit a PR was last pushed against.
+func (o *Observer) CommitChecks(ctx context.Context, obs ports.SCMObservation, sha string) (ports.SCMBranchCheckSet, error) {
+	reader, ok := o.provider.(ports.SCMBranchChecks)
+	if !ok {
+		return ports.SCMBranchCheckSet{}, ports.ErrSCMUnsupported
+	}
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	set, err := reader.FetchCommitChecks(ctx, repo, sha)
+	o.logProviderRequest("fetch_commit_checks", repoFullName(repo), started, err)
+	return set, err
+}
+
+// CheckRunFailures reads the tests a failed check run names.
+func (o *Observer) CheckRunFailures(ctx context.Context, obs ports.SCMObservation, runID string) ([]string, error) {
+	reader, ok := o.provider.(ports.SCMBranchChecks)
+	if !ok {
+		return nil, ports.ErrSCMUnsupported
+	}
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	tests, err := reader.FetchCheckRunFailures(ctx, repo, runID)
+	o.logProviderRequest("fetch_check_run_failures", repoFullName(repo), started, err)
+	return tests, err
+}
+
 // RequestSessionRefresh immediately re-fetches sessionID's non-merged PRs in
 // the background without waiting on the global poll loop or its guards, for a
 // local signal that a command probably changed them (for example `gh pr merge`).
@@ -2224,7 +2281,10 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			decision = obs.Review.Decision
 		}
 		updatedAtProvider := obs.PR.UpdatedAtProvider
-		if !forcedFor(forced, s.known) && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) && !o.unresolvedThreadsDue(ctx, pkey, s.known, now) {
+		// A PR with a stored unresolved thread is re-read on its own interval:
+		// resolving a thread moves neither signal needsReviewRefresh watches.
+		reread := o.unresolvedThreadsDue(ctx, pkey, s.known, now)
+		if !forcedFor(forced, s.known) && !reread && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) {
 			continue
 		}
 		// A rate-limited provider gets no calls until its cooldown ends, a forced
@@ -2262,6 +2322,9 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		if review.Decision != "" && reviewDecisionPriority(domain.ReviewDecision(review.Decision)) >= reviewDecisionPriority(domain.ReviewDecision(obs.Review.Decision)) {
 			obs.Review.Decision = review.Decision
 		}
+		if reread && review.Partial {
+			review.Threads = append(review.Threads, o.changedOutsideWindow(ctx, s, review.Threads)...)
+		}
 		obs.Review.Reviews = review.Reviews
 		obs.Review.Threads = review.Threads
 		obs.Review.Partial = review.Partial
@@ -2275,6 +2338,53 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		}
 		cacheDelete(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, pkey)
 	}
+}
+
+// changedOutsideWindow re-reads by id the stored unresolved threads a partial
+// review read did not reach, and returns those that changed: resolved since,
+// or with a new reply, so the merge write records them. One unchanged is left
+// out, so a quiet PR's review hash stays put.
+func (o *Observer) changedOutsideWindow(ctx context.Context, s *subject, window []ports.SCMReviewThreadObservation) []ports.SCMReviewThreadObservation {
+	reader, ok := o.provider.(ports.SCMReviewThreadsByID)
+	if !ok {
+		return nil
+	}
+	stored, err := o.store.ListPRReviewThreads(ctx, s.known.URL)
+	if err != nil {
+		o.logger.Warn("scm observer: list stored review threads failed", "pr", s.known.URL, "err", err)
+		return nil
+	}
+	inWindow := make(map[string]bool, len(window))
+	for _, th := range window {
+		inWindow[th.ID] = true
+	}
+	var ids []string
+	storedHash := map[string]string{}
+	for _, th := range stored {
+		if !th.Resolved && !inWindow[th.ThreadID] {
+			ids = append(ids, th.ThreadID)
+			storedHash[th.ThreadID] = th.SemanticHash
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	started := time.Now()
+	threads, err := reader.FetchReviewThreadsByID(ctx, ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL}, ids)
+	o.logProviderRequest("fetch_review_threads_by_id", repoFullName(s.repo), started, err)
+	if err != nil {
+		if !errors.Is(err, ports.ErrSCMUnsupported) {
+			o.logger.Warn("scm observer: re-read stored review threads failed", "pr", s.known.URL, "err", err)
+		}
+		return nil
+	}
+	var changed []ports.SCMReviewThreadObservation
+	for _, th := range threads {
+		if th.Resolved || threadSemanticHash(th) != storedHash[th.ID] {
+			changed = append(changed, th)
+		}
+	}
+	return changed
 }
 
 // reviewDecisionPriority returns a numeric priority for a review decision.

@@ -772,6 +772,17 @@ var catalog = []catalogTool{
 	destructive(routed("review_cancel", "Cancel code reviews", "Cancels every running review of a worker session's pull request.", true,
 		map[string]any{"sessionId": sessionProp}, nil,
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/reviews/cancel", pick: func(m map[string]any) any { return keep(m, "reviews") }})),
+	routed("session_set_blockers", "Say what a session waits on",
+		"Replaces the open pull requests and live sessions a session waits on, so its card says Waiting on them and theirs say Blocks it, "+
+			"and Orchestrator does not follow up its pull requests meanwhile. Use this instead of writing \"waiting on #N\" in a report. "+
+			"Each clears itself when its pull request merges or closes, or its session ends. Pass empty lists to clear them all. "+
+			"Orchestrator keeps them in memory only: after it restarts, set them again if the session still waits.", true,
+		map[string]any{
+			"sessionId": sessionProp,
+			"prs":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Pull requests it waits on to merge: URLs, or #N in the repository of the session's own pull request."},
+			"sessions":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Ids of live sessions it waits on."},
+		}, nil,
+		routeTool{method: http.MethodPut, path: "sessions/{sessionId}/blockers"}),
 	routed("automation_create", "Create an automation", "Creates a recurring automation that starts a session on a schedule.", true,
 		map[string]any{
 			"projectId":   stringProp("Project id."),
@@ -806,10 +817,11 @@ var catalog = []catalogTool{
 			"Elsewhere checkpoint, needs_input, stuck and done also work.",
 		props: map[string]any{
 			"state":      enumProp("What kind of report this is.", "done", "blocked", "waiting", "checkpoint", "needs_input", "stuck"),
-			"note":       stringProp("What happened, in one or two sentences."),
+			"note":       stringProp("What happened, in one or two sentences. A needs_input note asks a question, with its question mark."),
 			"message":    stringProp("A free-form message for the orchestrator. Not taken under Orchestrator V2."),
 			"waitingFor": stringProp("With waiting under Orchestrator V2: how long the wait should take, such as 30m (1m to 24h)."),
 			"followUpId": stringProp("Id of the orchestrator's follow-up this report answers; the report closes it."),
+			"for":        enumProp("Who a needs_input, stuck or blocked report asks. Omitted: the project's orchestrator, unless the note names the user.", "user", "orchestrator"),
 		},
 		required: []string{"state"},
 		call:     callReport,

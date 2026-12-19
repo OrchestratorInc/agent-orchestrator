@@ -59,6 +59,7 @@ type Store interface {
 	ListCurrentHeadReviewRunsForSession(ctx context.Context, id domain.SessionID) ([]domain.CurrentHeadReviewRun, error)
 	ListCurrentHeadReviewRunsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.CurrentHeadReviewRun, error)
 	ListInterruptedSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
+	ListReportClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
 	ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]string, error)
 	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
@@ -236,6 +237,8 @@ type Service struct {
 	prMoved           PRMovedNotifier
 	usageLimits       UsageLimitAdvisor
 	manager           commander
+	followUps         followUpPlanner
+	blockers          blockerRegistry
 	terminalTitles    terminalTitleSource
 	remoteHandoffNote func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
 	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
@@ -503,6 +506,48 @@ func (s *Service) SetComputerLoginCheck(check func(ctx context.Context, harness 
 
 // PRMovedNotifier is told when session to takes PR pr from live session from.
 type PRMovedNotifier func(ctx context.Context, from, to domain.SessionID, pr domain.PullRequest)
+
+// followUpPlanner reports what the PR follow-up sweep will next do about a PR.
+type followUpPlanner interface {
+	FollowUpPlan(prURL string) (domain.FollowUpPlan, bool)
+}
+
+// SetFollowUpPlanner wires the follow-up sweep's plans into the board's next
+// step.
+func (s *Service) SetFollowUpPlanner(p followUpPlanner) { s.followUps = p }
+
+// blockerRegistry holds what sessions declared they wait on: open PRs and
+// live sessions, in memory only.
+type blockerRegistry interface {
+	SetBlockers(ctx context.Context, id domain.SessionID, prs, sessions []string) ([]domain.PRBlockLink, error)
+	DeclaredBlockers(id domain.SessionID) []domain.PRBlockLink
+	DeclaredBlocking(id domain.SessionID, prURLs []string) []domain.PRBlockLink
+}
+
+// SetBlockerRegistry wires the declared blockers into the board's Waiting on
+// and Blocks, and into SetBlockers.
+func (s *Service) SetBlockerRegistry(r blockerRegistry) { s.blockers = r }
+
+// ErrBlockersUnavailable marks a daemon without a blocker registry.
+var ErrBlockersUnavailable = errors.New("session blockers are not available")
+
+// SetBlockers replaces the open PRs (URLs, or "#N" in the repository of the
+// session's own PR) and live sessions session id waits on; empty lists clear
+// them. It returns the blockers as stored.
+func (s *Service) SetBlockers(ctx context.Context, id domain.SessionID, prs, sessions []string) ([]domain.PRBlockLink, error) {
+	if s.blockers == nil {
+		return nil, ErrBlockersUnavailable
+	}
+	links, err := s.blockers.SetBlockers(ctx, id, prs, sessions)
+	var invalid domain.InvalidBlockerError
+	if errors.As(err, &invalid) {
+		return nil, apierr.Invalid("BLOCKER_INVALID", invalid.Reason, nil)
+	}
+	if err != nil {
+		return nil, toAPIError(err)
+	}
+	return links, nil
+}
 
 // SetPRMovedNotifier wires the notice sent to a session whose PR was claimed
 // by another session.
@@ -1771,6 +1816,15 @@ func (s *Service) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 	return toAPIError(s.manager.SendWithOptions(ctx, id, message, attachment, options))
 }
 
+// MessageQueued reports that a message just sent to id waits for its agent to
+// be woken: a chat session whose agent is not running.
+func (s *Service) MessageQueued(ctx context.Context, id domain.SessionID) bool {
+	queued, ok := s.manager.(interface {
+		ChatMessageQueued(context.Context, domain.SessionID) bool
+	})
+	return ok && queued.ChatMessageQueued(ctx, id)
+}
+
 // Rename updates the user-facing session display name.
 //
 // The project orchestrator is refused: the app labels it "Orchestrator" rather
@@ -2148,6 +2202,10 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	if err != nil {
 		return nil, errors.Errorf("list interrupted sessions: %w", err)
 	}
+	claims, err := s.store.ListReportClaims(ctx, ids)
+	if err != nil {
+		return nil, errors.Errorf("list latest report claims: %w", err)
+	}
 	artifactsBySession, err := s.store.ListSessionArtifactsForSessions(ctx, ids)
 	if err != nil {
 		return nil, errors.Errorf("list session artifacts: %w", err)
@@ -2165,7 +2223,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	for _, rec := range filtered {
 		rec = withSubagentActivity(rec, subagents)
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], claims[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {
 			return nil, err
 		}
@@ -2289,7 +2347,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, claims domain.ReportClaims, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2345,7 +2403,22 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	// ReconcileSessionOutputType is the sole writer); it is deliberately not
 	// recomputed here so the API and Kanban see the same durable
 	// classification rather than a value that can differ read to read.
-	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, now, s.harnessSignals(rec.Harness))
+	if s.followUps != nil {
+		for i := range prs {
+			if plan, ok := s.followUps.FollowUpPlan(prs[i].URL); ok {
+				prs[i].FollowUp = plan
+			}
+		}
+	}
+	var declared, blocking []domain.PRBlockLink
+	if s.blockers != nil {
+		urls := make([]string, 0, len(prs))
+		for _, pr := range prs {
+			urls = append(urls, pr.URL)
+		}
+		declared, blocking = s.blockers.DeclaredBlockers(rec.ID), s.blockers.DeclaredBlocking(rec.ID, urls)
+	}
+	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claims, declared, blocking, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
@@ -2353,6 +2426,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		readiness = recovery.SessionStatusReadiness(rec)
 	}
 	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
+	blockedBy, blocks := sessionBlockers(rec.ID, prs, declared, blocking)
 	if s.statusObserver != nil {
 		s.statusObserver(rec, status, now)
 	}
@@ -2369,6 +2443,11 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		SCMStatus:        deriveSCMStatus(prs),
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,
+		NextStep:         presentation.NextStep,
+		NextStepLinks:    presentation.NextStepLinks,
+		BlockedBy:        blockedBy,
+		Blocks:           blocks,
+		BaseFailure:      sessionBaseFailure(prs),
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,
@@ -2792,11 +2871,15 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("interrupted turn %s: %w", rec.ID, err)
 	}
+	claims, err := s.store.ListReportClaims(ctx, []domain.SessionID{rec.ID})
+	if err != nil {
+		return domain.Session{}, errors.Errorf("latest report claim %s: %w", rec.ID, err)
+	}
 	artifacts, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{rec.ID})
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup)
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], claims[rec.ID], artifacts[rec.ID], cleanup)
 	if err != nil {
 		return domain.Session{}, err
 	}

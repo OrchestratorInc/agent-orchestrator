@@ -87,6 +87,25 @@ func TestSend_Success(t *testing.T) {
 	}
 }
 
+func TestSend_SaysAMessageToASleepingAgentIsQueued(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv, _ := sendServer(t, http.StatusOK,
+		`{"ok":true,"sessionId":"agent-orchestrator-2","message":"hello","status":"queued; waking the agent"}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{
+		ProcessAlive: func(int) bool { return true },
+	}, "send", "--session", "agent-orchestrator-2", "--message", "hello")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	if strings.TrimSpace(out) != "queued; waking the agent" {
+		t.Fatalf("stdout = %q, want the queued status", out)
+	}
+}
+
 func TestSend_SteerActiveTurnUsesProviderSteeringWithoutQueueing(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "source-2")
 	clearCallerEnv(t)

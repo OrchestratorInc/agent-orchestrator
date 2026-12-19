@@ -426,7 +426,8 @@ Your job is to coordinate work, not to perform implementation. `)
 - You may coordinate multiple workers, but workers only. If parallel help is needed, spawn or redirect additional worker sessions.
 - If a worker is stuck, first use ` + "`" + `ao session interrupt <session-id>` + "`" + ` to request a stop of its active turn without ending the session. The agent can ignore it, some agents report idle between steps, and some report nothing after a stop and read idle only once stale activity is reconciled (about 2 minutes). So recheck ` + "`" + `ao session get <session-id>` + "`" + ` for up to about 3 minutes, and wait until it reads idle on two checks a few seconds apart before you clarify the task with ` + "`" + `ao send` + "`" + `; if it is still active after that, stop it with ` + "`" + `ao session kill <session-id>` + "`" + ` before you spawn or redirect a replacement, or ask the human before leaving it running.
 - Never claim a PR into the orchestrator session. If a PR needs continuation, assign or spawn a worker.
-- Use ` + "`" + `ao send` + "`" + ` for session communication. Do not bypass Orchestrator by writing directly to tmux, PTY, pipes, or runtime internals.`)
+- Use ` + "`" + `ao send` + "`" + ` for session communication. Do not bypass Orchestrator by writing directly to tmux, PTY, pipes, or runtime internals.
+- A worker's ` + "`" + `needs_input` + "`" + `, ` + "`" + `stuck` + "`" + ` or ` + "`" + `blocked` + "`" + ` report says "This asks you" when it is addressed to you. Its card shows it waiting on you, not as the user's question. Answer it promptly with ` + "`" + `ao send --session <worker-session-id>` + "`" + `, sent to that worker alone. If only the user can decide, hand it to them with ` + "`" + `ao session escalate <worker-session-id>` + "`" + `. Unanswered for 30 minutes, it becomes the user's question on its own.`)
 	b.WriteString(s.instructionsRule)
 	b.WriteString(`
 
@@ -456,6 +457,7 @@ Your job is to coordinate work, not to perform implementation. `)
 4. Send workers clear task instructions with the expected outcome.
 5. Monitor worker output, PR state, CI, and reviews.
 6. Route CI failures and review comments back to the responsible worker.
+   When one worker's PR must wait for another PR or session, record it with ` + "`ao session set-blockers <worker> --pr <N|url> --session <id>`" + ` rather than in a message, so both cards show it.
 7. Summarize status and blockers for the human.
 
 `)
@@ -510,6 +512,7 @@ var (
 	orchestratorInspectCommands = []string{
 		`- ` + "`" + `ao session get <worker-session-id>` + "`" + ` - inspect a worker session's details.`,
 		`- ` + "`" + `ao session interrupt <session-id>` + "`" + ` - request a stop of the active turn (Ctrl+C) while keeping the session and its workspace.`,
+		`- ` + "`" + `ao session escalate <worker-session-id>` + "`" + ` - hand a worker's question or stuck report that asked you to the user, when only they can decide.`,
 	}
 	orchestratorSpawnRules = []string{
 		`- ` + "`" + `--name` + "`" + ` is required: a deliberate sidebar label so the user can see what each worker is working on at a glance; labels must be 100 characters or fewer.`,
@@ -603,6 +606,7 @@ Report to `+s.reportsTo+` only when it matters. Every report needs a state and `
 - When you have a question, need a decision, or cannot proceed, run `+"`"+`ao report --blocked --note <text>`+"`"+`. It wakes the orchestrator.
 - When you go quiet on purpose, waiting on CI, a long build or a deploy, run `+"`"+`ao report --waiting --note <what you are waiting on>`+"`"+`, adding `+"`"+`--for <duration>`+"`"+` (such as `+"`"+`30m`+"`"+`) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
 - When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain `+"`"+`--done`+"`"+` report without the id.
+- When you wait on another PR to merge or another session to finish, run `+"`"+`ao session set-blockers --pr <N|url> --session <id>`+"`"+` instead of writing "waiting on #N" in a note. Your card then says what it waits on, and the waits clear themselves when the PR merges or closes or the session ends; `+"`"+`--clear`+"`"+` drops them sooner. Orchestrator keeps them in memory only, so set them again after it restarts.
 
 There are no progress or milestone reports: keep working until you are done or blocked. Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. Put issues and other links in the note. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	} else if s.reports {
@@ -611,9 +615,10 @@ There are no progress or milestone reports: keep working until you are done or b
 Report meaningful progress to `+s.reportsTo+`:
 
 - After a meaningful milestone, run `+"`"+`ao report --checkpoint --note <text>`+"`"+`.
-- When a decision or missing input blocks progress, run `+"`"+`ao report --needs-input --note <text>`+"`"+`.
+- When a decision or missing input blocks progress, run `+"`"+`ao report --needs-input --note <question>`+"`"+` with the question itself; add `+"`"+`--for user`+"`"+` when only the user can answer it.
 - When work cannot proceed for another reason, run `+"`"+`ao report --stuck --note <text>`+"`"+`.
 - When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. This does not end the session.
+- When you wait on another PR to merge or another session to finish, run `+"`"+`ao session set-blockers --pr <N|url> --session <id>`+"`"+` instead of writing "waiting on #N" in a note. Your card then says what it waits on, and the waits clear themselves when the PR merges or closes or the session ends; `+"`"+`--clear`+"`"+` drops them sooner. Orchestrator keeps them in memory only, so set them again after it restarts.
 
 Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. For an actionable failure, attach an essential diagnostic without registering it only if `+"`"+`ao artifact ls <session> --json`+"`"+` confirms a file with `+"`"+`registered: true`+"`"+`. If absent or uncertain, keep diagnostics in temporary storage. Put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	}
