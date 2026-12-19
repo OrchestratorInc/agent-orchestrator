@@ -140,6 +140,23 @@ describe("active time", () => {
 		expect(store().activeMs).toBe(ACTIVE_TICK_MS * 4);
 	});
 
+	it("credits only the time since the window became active again", () => {
+		stop = startActiveTimeTracker();
+		focused = false;
+		vi.advanceTimersByTime(ACTIVE_TICK_MS - 1_000);
+		focused = true;
+		window.dispatchEvent(new Event("focus"));
+		vi.advanceTimersByTime(1_000);
+		expect(readActiveMs()).toBe(1_000);
+	});
+
+	it("keeps counting in memory when storage refuses the write", () => {
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+		stop = startActiveTimeTracker();
+		vi.advanceTimersByTime(ACTIVE_TICK_MS * 3);
+		expect(store().activeMs).toBe(ACTIVE_TICK_MS * 3);
+	});
+
 	it("stops counting once there is no input for a while", () => {
 		stop = startActiveTimeTracker();
 		vi.advanceTimersByTime(IDLE_AFTER_MS + ACTIVE_TICK_MS * 4);
