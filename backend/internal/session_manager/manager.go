@@ -1292,13 +1292,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			}
 			v2Worker = false
 		}
-		if !parentFound || isOrchestrator {
-			// An AO_SESSION_ID this daemon does not know (another data dir) is
-			// ignored, and an orchestrator stands for its project, so the
-			// sessions it starts sit at the project's top level: neither is
-			// recorded as the parent.
-			cfg.ParentSessionID = ""
-		}
 		if sameProject {
 			// Compared by what each mode allows: Codex's default is full access.
 			ceiling := domain.PortablePermissionMode(resolvedHarness, projectPermission)
@@ -1336,6 +1329,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions, v2Worker && projectPermission == ""); err != nil {
 				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
+		}
+		if !parentFound || isOrchestrator {
+			// An AO_SESSION_ID this daemon does not know (another data dir) is
+			// ignored, and an orchestrator stands for its project, so the
+			// sessions it starts sit at the project's top level: neither is
+			// recorded as the parent. Cleared only now, because the permission
+			// checks above still need the session that asked.
+			cfg.ParentSessionID = ""
 		}
 	}
 	if cfg.AgentConfig.Permissions == "" && !inheritsOrchestrator {
