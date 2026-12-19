@@ -78,20 +78,43 @@ func TestResolveUnixShellHonorsSelectedPath(t *testing.T) {
 		t.Skip("unix shell selection")
 	}
 	dir := t.TempDir()
-	fish := filepath.Join(dir, "fish")
+	bin := filepath.Join(dir, "bin")
+	fish := filepath.Join(bin, "fish")
 	writeTestExecutable(t, fish)
+	bash := filepath.Join(bin, "bash")
+	writeTestExecutable(t, bash)
+	literal := filepath.Join(bin, "my-shell ")
+	writeTestExecutable(t, literal)
+	if err := os.Mkdir(filepath.Join(dir, "fish"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	t.Setenv("PATH", bin)
 	t.Setenv("SHELL", "/bin/sh")
 
-	if argv, fallback := resolveUserLoginShell(fish); fallback || len(argv) != 1 || argv[0] != fish {
-		t.Fatalf("selected path argv = %v fallback = %v, want [%s]", argv, fallback, fish)
-	}
-	for _, auto := range []string{"", "auto", " AUTO "} {
-		if argv, fallback := resolveUserLoginShell(auto); fallback || len(argv) != 1 || argv[0] != "/bin/sh" {
-			t.Fatalf("%q argv = %v fallback = %v, want $SHELL", auto, argv, fallback)
+	for _, selection := range []string{fish, "fish"} {
+		if argv, unavailable, override := resolveUserLoginShell(selection); unavailable || len(argv) != 1 || argv[0] != fish || override != "" {
+			t.Fatalf("selected shell %q: argv = %v, unavailable = %v, SHELL override = %q; want [%s] with no override", selection, argv, unavailable, override, fish)
 		}
 	}
-	if argv, fallback := resolveUserLoginShell(filepath.Join(dir, "missing")); !fallback || len(argv) != 1 || argv[0] != "/bin/sh" {
-		t.Fatalf("missing path argv = %v fallback = %v, want $SHELL with fallback", argv, fallback)
+	missing := filepath.Join(dir, "missing")
+	if _, unavailable, _ := resolveUserLoginShell(missing); !unavailable {
+		t.Fatal("explicit missing shell was not reported as unavailable")
+	}
+
+	for _, test := range []struct {
+		preference, shell, wantPath, wantOverride string
+	}{
+		{"", "/bin/sh", "/bin/sh", ""},
+		{" AUTO ", literal, literal, ""},
+		{"auto", "fish", fish, ""},
+		{"auto", missing, bash, bash},
+	} {
+		t.Setenv("SHELL", test.shell)
+		argv, unavailable, override := resolveUserLoginShell(test.preference)
+		if unavailable || len(argv) != 1 || argv[0] != test.wantPath || override != test.wantOverride {
+			t.Fatalf("Automatic with SHELL=%q: argv = %v, unavailable = %v, SHELL override = %q; want [%s] and override %q", test.shell, argv, unavailable, override, test.wantPath, test.wantOverride)
+		}
 	}
 }
 
@@ -102,8 +125,8 @@ func TestResolveUnixShellIgnoresWindowsSelectors(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("PATH", t.TempDir())
 	for _, selector := range []string{"git-bash", "powershell", "cmd", "wsl", "pwsh", "Git-Bash"} {
-		if argv, fallback := resolveUserLoginShell(selector); fallback || len(argv) != 1 || argv[0] != "/bin/sh" {
-			t.Fatalf("%q argv = %v fallback = %v, want $SHELL without an error", selector, argv, fallback)
+		if argv, unavailable, override := resolveUserLoginShell(selector); unavailable || len(argv) != 1 || argv[0] != "/bin/sh" || override != "" {
+			t.Fatalf("%q: argv = %v, unavailable = %v, SHELL override = %q; want $SHELL without an error or override", selector, argv, unavailable, override)
 		}
 	}
 }
