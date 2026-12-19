@@ -172,11 +172,11 @@ func runOpenCodeV2Auth(ctx context.Context, harness catalogHarness, dataHome, ke
 	opencodev2.SetDataHome(overrides, dataHome)
 	cmd.Env = providerkeys.EnvList(append(os.Environ(), "NO_COLOR=1", "TERM=dumb"), overrides)
 	cmd.Stdin = bytes.NewReader(stdin)
-	var output bytes.Buffer
+	stderr := &limitedWriter{limit: 2048}
 	cmd.Stdout = io.Discard
-	cmd.Stderr = &limitedWriter{buf: &output, limit: 2048}
+	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		reason := strings.TrimSpace(strings.ReplaceAll(output.String(), key, "[redacted]"))
+		reason := strings.TrimSpace(strings.ReplaceAll(stderr.String(), key, "[redacted]"))
 		reason, _, _ = strings.Cut(reason, "\n")
 		return reason, err
 	}
