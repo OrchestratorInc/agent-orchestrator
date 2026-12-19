@@ -619,6 +619,17 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		},
 	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, chatFollowUpMode, windowTranslucency, pointerCursor, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
+	// Artifacts whose name (or project) matches, best first; none until something is
+	// typed. Read only while the palette is open on its root list; closed, the
+	// palette neither reads them nor re-renders on their updates.
+	const artifactsShown = isOpen && view.mode === "root";
+	const { groups: artifactGroups, hostLabels: artifactHostLabels, remote: remoteWorkspaceQuery } = useAllArtifacts({ enabled: artifactsShown });
+	const remoteWorkspaces = remoteWorkspaceQuery.data;
+	const archiveWorkspaces = useMemo(
+		() => (params.hostId ? remoteWorkspaces.filter((workspace) => workspace.hostId === params.hostId) : workspaces),
+		[params.hostId, remoteWorkspaces, workspaces],
+	);
+
 	const rootItems = useMemo(
 		() => [
 			...buildCommands({
@@ -626,6 +637,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				currentProjectId,
 				currentSessionId: params.sessionId,
 				currentHostId: params.hostId,
+				archiveWorkspaces,
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
 				cloudReady,
@@ -653,7 +665,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					]
 				: []),
 		],
-		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[botsExperience, workspaces, archiveWorkspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -814,11 +826,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// shown but disabled: they may not match what is typed now, so neither a
 	// click, the arrow keys nor Enter can pick one until this query's rows land.
 	const sessionRowsStale = !sessionSearchRows.current;
-	// Artifacts whose name (or project) matches, best first; none until something is
-	// typed. Read only while the palette is open on its root list; closed, the
-	// palette neither reads them nor re-renders on their updates.
-	const artifactsShown = isOpen && view.mode === "root";
-	const { groups: artifactGroups, hostLabels: artifactHostLabels, remote: remoteWorkspaceQuery } = useAllArtifacts({ enabled: artifactsShown });
 	// The opens are read again each time the palette opens.
 	const openedArtifacts = useMemo(() => (artifactsShown ? readOpenedArtifacts() : NO_OPENED_ARTIFACTS), [artifactsShown]);
 	const searchingArtifacts = artifactsShown && query.trim() !== "";
