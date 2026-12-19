@@ -786,6 +786,7 @@ export function toCloudWorkspaceSession(
 			...(session.createdByUserId ? { createdByUserId: session.createdByUserId } : {}),
 			...(session.automationRunId ? { automationRunId: session.automationRunId } : {}),
 			...(session.agentUsageLimit ? { agentUsageLimit: session.agentUsageLimit } : {}),
+			...(session.keepAwakeUntil ? { keepAwakeUntil: session.keepAwakeUntil } : {}),
 			...(session.sideChats ? { sideChats: session.sideChats } : {}),
 		},
 		outputType: session.outputType,

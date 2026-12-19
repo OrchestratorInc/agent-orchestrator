@@ -314,6 +314,32 @@ ao session rename mer-3 "fix-auth-bug"
 
 ---
 
+### ao session keep-awake
+
+Keep an AO Cloud session's sandbox from pausing when idle, for a dev server or a long job nobody is watching. It still pauses when paused by hand, when it ends, or when its plan's limits stop it, and the time is billed as usual. Needs `--host cloud`; a session on this computer never pauses when idle.
+
+**Syntax:**
+```
+ao session keep-awake <id> --host cloud [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--for duration` | How long, 5m to 24h | `4h` |
+| `--off` | Let it pause when idle again | - |
+| `--json` | Print `{sessionId, keepAwakeUntil}` | - |
+
+**Examples:**
+
+```bash
+ao session keep-awake 3f2c9a1e-0000-4000-8000-000000000000 --host cloud --for 8h
+ao session keep-awake 3f2c9a1e-0000-4000-8000-000000000000 --host cloud --off
+```
+
+---
+
 ### ao session restore
 
 Restore a terminated session, resume an exited agent, or retry a session that failed to start.

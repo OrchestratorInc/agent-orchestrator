@@ -31,6 +31,8 @@ import type {
   CurrentAccount,
   DeleteProjectResponse,
   DeleteSessionResponse,
+  SessionKeepAwakeResponse,
+  ProjectSetupSnapshotStatus,
   SessionPinResponse,
   SessionAgentUsageLimitResponse,
   UpdateSessionInput,
@@ -289,6 +291,11 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/orchestrator/ensure-chat`), {
       method: "POST", body: input, signal: options.signal,
     });
+  }
+
+  /** The project's setup snapshot state, and why its last build failed (owners and admins). */
+  getProjectSetupSnapshot(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectSetupSnapshotStatus> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/setup-snapshot`), options);
   }
 
   getProjectEnvironment(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectEnvironment> {
@@ -822,6 +829,27 @@ export class CloudClient {
       this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/pin`),
       { method: pinned ? "POST" : "DELETE", signal: options.signal },
     );
+  }
+
+  /**
+   * Keeps the session's sandbox from its idle pause for minutes (absent: 240),
+   * or, with null, lets it pause when idle again.
+   */
+  setSessionKeepAwake(
+    orgId: string,
+    sessionId: string,
+    minutes: number | null | undefined,
+    options: RequestOptions = {},
+  ): Promise<SessionKeepAwakeResponse> {
+    const path = this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/keep-awake`);
+    if (minutes === null) {
+      return this.request(path, { method: "DELETE", signal: options.signal });
+    }
+    return this.request(path, {
+      method: "POST",
+      body: minutes === undefined ? {} : { minutes },
+      signal: options.signal,
+    });
   }
 
   /**

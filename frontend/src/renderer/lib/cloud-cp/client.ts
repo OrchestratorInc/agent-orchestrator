@@ -177,6 +177,8 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionForkOptions,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
+	CloudCpSessionKeepAwakeResponse,
+	CloudCpProjectSetupSnapshotStatus,
 	CloudCpSessionPinResponse,
 	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
@@ -318,6 +320,8 @@ export interface CloudCpClient {
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpProjectResponse>;
 	getProject(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
+	/** The project's setup snapshot state and why its last build failed; owners and admins only. */
+	getProjectSetupSnapshot(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectSetupSnapshotStatus>;
 	updateProjectSettings(orgId: string, projectId: string, body: CloudCpProjectSettingsRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
 	/** GET /orgs/{orgId}/projects/{projectId}/environment: values only for an owner or admin. */
 	getProjectEnvironment(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
@@ -379,6 +383,8 @@ export interface CloudCpClient {
 	renameSession(orgId: string, sessionId: string, displayName: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Pin or unpin a session in the caller's own sidebar. */
 	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
+	/** Keeps the session's sandbox from its idle pause for minutes, or with null lets it pause as usual again (keep-awake feature). */
+	setSessionKeepAwake(orgId: string, sessionId: string, minutes: number | null, options?: CloudCpRequestOptions): Promise<CloudCpSessionKeepAwakeResponse>;
 	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
 	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
@@ -1345,6 +1351,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		getProject: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, { signal: o?.signal }),
+		getProjectSetupSnapshot: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/setup-snapshot`, { signal: o?.signal }),
 		updateProjectSettings: (orgId, projectId, body, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/settings`, {
 				body: withoutProjectLayout(body),
@@ -1424,6 +1432,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { body: { displayName }, signal: o?.signal }),
 		setSessionPinned: (orgId, sessionId, pinned, o) =>
 			requestJson(pinned ? "POST" : "DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pin`, { signal: o?.signal }),
+		setSessionKeepAwake: (orgId, sessionId, minutes, o) =>
+			minutes === null
+				? requestJson("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/keep-awake`, { signal: o?.signal })
+				: requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/keep-awake`, { body: { minutes }, signal: o?.signal }),
 		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
 		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>
