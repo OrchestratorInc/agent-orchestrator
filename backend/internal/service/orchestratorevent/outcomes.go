@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // Fallback timing for a wake that ended without ao wake done.
@@ -62,6 +65,8 @@ type OutcomeDeps struct {
 	Now    func() time.Time
 	Logger *slog.Logger
 	NewKey func() string
+	// ArtifactDir is a session's default artifact directory, where a routine's handed-over files are linked from.
+	ArtifactDir func(domain.SessionID) string
 }
 
 // Outcomes builds every V2 wake, tracks it until the orchestrator says how it ended, and applies that outcome.
@@ -71,7 +76,6 @@ type Outcomes struct {
 	// open holds, per orchestrator, its delivered wakes that have no outcome yet, oldest first.
 	open     map[domain.SessionID][]*openWake
 	held     []heldTell
-	tells    map[domain.ProjectID][]time.Time
 	lastUser map[domain.ProjectID]time.Time
 	away     bool
 	// repos holds, per orchestrator, the repo names it was last told; absent means not told since the daemon started.
@@ -91,6 +95,8 @@ type openWake struct {
 	StartedAt   time.Time
 	// TurnID is the orchestrator turn the wake started, read for its reply when the wake ends without an outcome.
 	TurnID string
+	// RoutineResults are the results of routine workers in the wake, shown in full under its tell.
+	RoutineResults []string
 }
 
 type heldTell struct {
@@ -99,8 +105,6 @@ type heldTell struct {
 	since   time.Time
 	// digestID is the digest line that stands in for the tell if the daemon restarts before it is released.
 	digestID string
-	// mustAct is a fallback tell for something that needs the user; it skips the ping cap.
-	mustAct bool
 }
 
 // NewOutcomes constructs Outcomes.
@@ -114,7 +118,7 @@ func NewOutcomes(d OutcomeDeps) *Outcomes {
 	if d.NewKey == nil {
 		d.NewKey = func() string { return "wk_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] }
 	}
-	return &Outcomes{d: d, open: map[domain.SessionID][]*openWake{}, tells: map[domain.ProjectID][]time.Time{}, lastUser: map[domain.ProjectID]time.Time{}, repos: map[domain.SessionID][]string{}}
+	return &Outcomes{d: d, open: map[domain.SessionID][]*openWake{}, lastUser: map[domain.ProjectID]time.Time{}, repos: map[domain.SessionID][]string{}}
 }
 
 func (o *Outcomes) v2(ctx context.Context) bool {
@@ -200,7 +204,7 @@ func reportWhy(r domain.ReportRecord, fired []domain.OrchestratorFollowUp) strin
 		return fmt.Sprintf("%s %s. Your timer on %s was waiting for this, so it closed early.", name, stateVerb(r.State), name)
 	}
 	switch r.State {
-	case domain.ReportNeedsInput, domain.ReportStuck, domain.ReportDone, domain.ReportSilent:
+	case domain.ReportNeedsInput, domain.ReportStuck, domain.ReportBlocked, domain.ReportDone, domain.ReportSilent:
 		return fmt.Sprintf("%s %s.", name, stateVerb(r.State))
 	}
 	return ""
@@ -214,6 +218,8 @@ func stateVerb(state domain.ReportState) string {
 		return "needs input"
 	case domain.ReportStuck:
 		return "is stuck"
+	case domain.ReportBlocked:
+		return "is blocked"
 	case domain.ReportSilent:
 		return "stopped without reporting"
 	case domain.ReportWaiting:
@@ -338,6 +344,13 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 			wake.Facts = append(wake.Facts, plainReportName(r)+" needs your input"+factSuffix(note))
 		case domain.ReportStuck:
 			wake.Facts = append(wake.Facts, plainReportName(r)+" is stuck"+factSuffix(note))
+		case domain.ReportDone:
+			holder := o.routineFileHolder(ctx, r.SessionID, target)
+			if result := routineResultText(r, holder, o.artifactDir(ctx, holder)); r.SessionHidden && result != "" {
+				wake.RoutineResults = append(wake.RoutineResults, result)
+			}
+		case domain.ReportBlocked:
+			wake.Facts = append(wake.Facts, plainReportName(r)+" is blocked"+factSuffix(note))
 		}
 	}
 	for _, e := range in.Events {
@@ -428,7 +441,7 @@ func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in doma
 		res.Actions = []string{in.Message}
 		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, "On my own: "+in.Message)
 	case domain.WakeOutcomeTell:
-		err = o.tell(ctx, *wake, in.Message, false, &res)
+		err = o.tell(ctx, *wake, in.Message, &res)
 	}
 	undelivered := err == nil && res.Outcome != domain.WakeOutcomeSilent && res.NotificationID == "" && res.DigestItemID == "" && !res.Held
 	if err != nil {
@@ -478,7 +491,7 @@ func (o *Outcomes) take(sessionID domain.SessionID, key string) *openWake {
 }
 
 // tell messages the user, unless a guardrail turns it into a digest line or holds it.
-func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, mustAct bool, res *wakeResult) error {
+func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, res *wakeResult) error {
 	project, _, err := o.d.Store.GetProject(ctx, string(wake.ProjectID))
 	if err != nil {
 		return err
@@ -487,17 +500,16 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 	switch {
 	case project.Config.Paused:
 		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePaused
-	case !mustAct && o.tellsSince(wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault():
-		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePingCap
 	case o.userActive(ctx, wake, now):
 		res.DowngradedBy, res.Held = domain.WakeDowngradeQuietWindow, true
-		// Its stand-in row is written even with the digest off, so a restart cannot lose it.
-		digestID, err := o.createDigestItem(ctx, heldDigestPrefix+newDigestKey(), wake.ProjectID, wake.Key, message)
+		// Its stand-in row is written even with the digest off, so a restart cannot lose it, nor the routine
+		// results shown under the tell, kept apart from the message so the digest shows only the headline.
+		digestID, err := o.createDigestItem(ctx, heldDigestPrefix+newDigestKey(), wake.ProjectID, wake.Key, message, strings.Join(wake.RoutineResults, "\n\n"))
 		if err != nil {
 			return err
 		}
 		o.mu.Lock()
-		o.held = append(o.held, heldTell{wake: wake, message: message, since: now, digestID: digestID, mustAct: mustAct})
+		o.held = append(o.held, heldTell{wake: wake, message: message, since: now, digestID: digestID})
 		o.mu.Unlock()
 		return nil
 	}
@@ -507,19 +519,6 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, must
 	}
 	res.NotificationID, err = o.sendTell(ctx, wake, message)
 	return err
-}
-
-func (o *Outcomes) tellsSince(projectID domain.ProjectID, since time.Time) int {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	kept := o.tells[projectID][:0]
-	for _, at := range o.tells[projectID] {
-		if at.After(since) {
-			kept = append(kept, at)
-		}
-	}
-	o.tells[projectID] = kept
-	return len(kept)
 }
 
 // userActive reports a user who sent the orchestrator a chat message inside the quiet window.
@@ -533,6 +532,10 @@ func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) b
 
 func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) (string, error) {
 	text, detail := domain.SplitTell(message)
+	if len(wake.RoutineResults) > 0 {
+		detail = strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n")
+		detail = strings.TrimSpace(detail)
+	}
 	id := ""
 	if o.d.Notify != nil {
 		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
@@ -544,9 +547,6 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 		}
 		id = rec.ID
 	}
-	o.mu.Lock()
-	o.tells[wake.ProjectID] = append(o.tells[wake.ProjectID], o.d.Now().UTC())
-	o.mu.Unlock()
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
 			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, NotificationID: id,
@@ -561,7 +561,7 @@ func (o *Outcomes) queue(ctx context.Context, projectID domain.ProjectID, wakeKe
 	if on, err := o.digestOn(ctx, projectID); err != nil || !on {
 		return "", err
 	}
-	return o.createDigestItem(ctx, newDigestID(), projectID, wakeKey, text)
+	return o.createDigestItem(ctx, newDigestID(), projectID, wakeKey, text, "")
 }
 
 // heldDigestPrefix marks the row standing in for a tell held through the quiet window.
@@ -571,9 +571,15 @@ func isHeldStandIn(item domain.OrchestratorDigestItem) bool {
 	return strings.HasPrefix(item.ID, heldDigestPrefix)
 }
 
-func (o *Outcomes) createDigestItem(ctx context.Context, id string, projectID domain.ProjectID, wakeKey, text string) (string, error) {
+// tellOnly reports a held tell's stand-in that carries routine results: the digest, which shows only its line, never
+// takes it, so the results reach the user under the tell.
+func tellOnly(item domain.OrchestratorDigestItem) bool {
+	return isHeldStandIn(item) && item.Detail != ""
+}
+
+func (o *Outcomes) createDigestItem(ctx context.Context, id string, projectID domain.ProjectID, wakeKey, text, detail string) (string, error) {
 	_, err := o.d.Store.CreateOrchestratorDigestItem(ctx, domain.OrchestratorDigestItem{
-		ID: id, ProjectID: projectID, WakeKey: wakeKey, Text: strings.TrimSpace(text), CreatedAt: o.d.Now().UTC(),
+		ID: id, ProjectID: projectID, WakeKey: wakeKey, Text: strings.TrimSpace(text), Detail: strings.TrimSpace(detail), CreatedAt: o.d.Now().UTC(),
 	})
 	if err != nil {
 		return "", err
@@ -603,6 +609,7 @@ func (o *Outcomes) pendingDigest(ctx context.Context) (map[domain.ProjectID][]do
 }
 
 func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID, items []domain.OrchestratorDigestItem, why string) error {
+	items = slices.DeleteFunc(slices.Clone(items), tellOnly)
 	if len(items) == 0 {
 		return nil
 	}
@@ -667,12 +674,22 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		if !isHeldStandIn(item) || held[item.ID] || now.Sub(item.CreatedAt) < domain.TellQuietWindow {
 			continue
 		}
+		// A user writing again since the restart keeps it waiting, as the quiet window would have.
+		if o.userActive(ctx, openWake{ProjectID: item.ProjectID}, now) {
+			continue
+		}
 		project, _, err := o.d.Store.GetProject(ctx, string(item.ProjectID))
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if project.Config.Digest.Enabled {
+		// With the digest on, the digest takes the stand-in, except one with routine results, which is sent as a tell.
+		if project.Config.Digest.Enabled && !tellOnly(item) {
+			continue
+		}
+		// A pause, as on a normal release, turns it into a digest line when there is a digest.
+		if project.Config.Digest.Enabled && project.Config.Paused {
+			errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, item.Text, item.ID, now))
 			continue
 		}
 		deliveredIn := "digest-off"
@@ -686,7 +703,11 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 			if !ok {
 				continue
 			}
-			id, err := o.sendTell(ctx, openWake{Key: item.WakeKey, ProjectID: item.ProjectID, SessionID: orchestrator.ID}, item.Text)
+			wake := openWake{Key: item.WakeKey, ProjectID: item.ProjectID, SessionID: orchestrator.ID}
+			if item.Detail != "" {
+				wake.RoutineResults = []string{item.Detail}
+			}
+			id, err := o.sendTell(ctx, wake, item.Text)
 			if err != nil {
 				errs = append(errs, err)
 				continue
@@ -698,6 +719,20 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// toDigestLine queues a held tell's headline as a digest line and retires its stand-in. The line's ID comes from
+// the stand-in's, so a retry after a failed retire, or a restart between the two, adds no second line.
+func (o *Outcomes) toDigestLine(ctx context.Context, projectID domain.ProjectID, wakeKey, text, standIn string, now time.Time) error {
+	if on, err := o.digestOn(ctx, projectID); err != nil {
+		return err
+	} else if on {
+		if _, err := o.createDigestItem(ctx, "dg_"+strings.TrimPrefix(standIn, heldDigestPrefix), projectID, wakeKey, text, ""); err != nil {
+			return err
+		}
+	}
+	_, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{standIn}, "digest-line", now)
+	return err
 }
 
 func newestLiveOrchestrator(sessions []domain.SessionRecord) (domain.SessionRecord, bool) {
@@ -886,9 +921,9 @@ func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectReco
 		switch {
 		case returned:
 			why = "user returned"
-		case len(items) >= project.Config.Digest.MaxItemsOrDefault():
+		case len(items) >= domain.DigestMaxItems:
 			why = "max items"
-		case now.Sub(items[0].CreatedAt) >= project.Config.Digest.MaxAgeOrDefault():
+		case now.Sub(items[0].CreatedAt) >= domain.DigestMaxAge:
 			why = "max age"
 		default:
 			continue
@@ -932,7 +967,7 @@ func (o *Outcomes) sweepWakes(ctx context.Context, sessions []domain.SessionReco
 			res.Fallback = "tell"
 			res.Message = strings.Join(w.Facts, " ")
 			tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
-			err = o.tell(ctx, w, res.Message, true, &tell)
+			err = o.tell(ctx, w, res.Message, &tell)
 			res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
 		} else {
 			err = o.replyFallback(ctx, w, &res)
@@ -962,7 +997,7 @@ func (o *Outcomes) replyFallback(ctx context.Context, w openWake, res *wakeResul
 	if asksUser(reply) && !domain.TellTooLong(reply) {
 		res.Fallback = "tell"
 		tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
-		err = o.tell(ctx, w, reply, false, &tell)
+		err = o.tell(ctx, w, reply, &tell)
 		res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
 		return err
 	}
@@ -1012,21 +1047,23 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		if h.digestID != "" && !pending[h.digestID] {
 			continue
 		}
-		// The guardrails apply again on release: a pause or a reached ping cap leaves it to its digest line.
+		// A pause applies again on release: it leaves the tell to its digest line.
 		project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
 		if err != nil {
 			keep(h)
 			errs = append(errs, err)
 			continue
 		}
-		if project.Config.Paused ||
-			!h.mustAct && o.tellsSince(h.wake.ProjectID, now.Add(-time.Hour)) >= project.Config.Tell.MaxPerHourOrDefault() {
-			o.d.Logger.Info("orchestrator held tell not sent: paused or ping cap reached", "wakeKey", h.wake.Key, "paused", project.Config.Paused)
+		if project.Config.Paused {
+			o.d.Logger.Info("orchestrator held tell not sent: paused", "wakeKey", h.wake.Key)
 			// With the digest off its stand-in shows nowhere, so it is retired rather than sent later.
 			if !project.Config.Digest.Enabled {
 				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {
 					errs = append(errs, err)
 				}
+			} else if len(h.wake.RoutineResults) > 0 {
+				// The digest does not take a stand-in with routine results, so its headline joins it as a line.
+				errs = append(errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, h.message, h.digestID, now))
 			}
 			continue
 		}
@@ -1124,4 +1161,60 @@ func (o *Outcomes) digestOn(ctx context.Context, projectID domain.ProjectID) (bo
 		return false, err
 	}
 	return project.Config.Digest.Enabled, nil
+}
+
+// routineFileHolder is the orchestrator holding a routine worker's handed-over files: its parent, which a
+// replacement orchestrator that the report was delivered to is not; target when the parent is not known.
+func (o *Outcomes) routineFileHolder(ctx context.Context, worker, target domain.SessionID) domain.SessionID {
+	if session, ok, err := o.d.Store.GetSession(ctx, worker); err == nil && ok && session.ParentSessionID != "" {
+		return session.ParentSessionID
+	}
+	return target
+}
+
+// artifactDir is a session's artifact directory, or "" when it is not known.
+func (o *Outcomes) artifactDir(ctx context.Context, id domain.SessionID) string {
+	if session, ok, err := o.d.Store.GetSession(ctx, id); err == nil && ok && session.Metadata.ArtifactDir != "" {
+		return session.Metadata.ArtifactDir
+	}
+	if o.d.ArtifactDir != nil {
+		return o.d.ArtifactDir(id)
+	}
+	return ""
+}
+
+// routineResultText is a routine worker's result as the user reads it under a tell: its note and the links of what it made.
+// A file handed to the orchestrator, a copy in its artifact directory dir, links there; any other file is named only.
+func routineResultText(r domain.ReportRecord, orchestrator domain.SessionID, dir string) string {
+	parts := []string{strings.TrimSpace(cmp.Or(r.Note, r.Message))}
+	for _, output := range r.Outputs {
+		switch output.Kind {
+		case domain.ReportOutputPRCreated, domain.ReportOutputPRReviewed:
+			parts = append(parts, "- PR: "+output.Reference)
+		case domain.ReportOutputArtifact:
+			parts = append(parts, "- File: "+routineFileLink(r.ProjectID, orchestrator, dir, output))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+// routineFileLink links a file only by where it is, never by its label, which the reporter chose.
+func routineFileLink(project domain.ProjectID, orchestrator domain.SessionID, dir string, output domain.ReportOutput) string {
+	rel, ok := "", false
+	if filepath.IsAbs(output.Reference) {
+		rel, ok = sessionartifacts.RelPath(dir, output.Reference)
+	}
+	if ok {
+		_, err := os.Lstat(output.Reference)
+		ok = err == nil
+	}
+	if !ok || project == "" || orchestrator == "" {
+		return filepath.Base(output.Reference)
+	}
+	segments := strings.Split(rel, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]").Replace(rel)
+	return "[" + label + "](ao://sessions/" + url.PathEscape(string(project)) + "/" + url.PathEscape(string(orchestrator)) + "/artifacts/" + strings.Join(segments, "/") + ")"
 }

@@ -124,8 +124,8 @@ describe("chat composer pill", () => {
 	// The press used to tap and the landing to buzz success: two haptics for one
 	// send. The one that stays is the outcome.
 	it("fires one haptic per send, when it lands", () => {
-		expect(composer).toContain('onPress={() => void submit("send")}');
-		expect(composer).toContain('onPress={() => void submit("steer")}');
+		expect(composer).toContain('onPress={() => send("send")}');
+		expect(composer).toContain('onPress={() => send("steer")}');
 		expect(composer).not.toMatch(/haptics\.tap\(\);\s*void submit/);
 		expect(composer).not.toMatch(/haptics\.tap\(\);\s*set(Promoting|Cancelling)QueuedTurnId/);
 	});

@@ -516,6 +516,8 @@ type ConversationMCPServer struct {
 	// FailureReason is the provider's classification, e.g.
 	// "reauthenticationRequired", which is actionable in a way a message is not.
 	FailureReason string `json:"failureReason,omitempty"`
+	// Origin is a remote server's scheme and host, for showing its site icon.
+	Origin string `json:"origin,omitempty"`
 }
 
 // PlanStepStatus is where one plan step stands.
