@@ -72,6 +72,11 @@ import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName,
 const QA_TEXT = "Test each pull request I open by running end-to-end checks on the affected flows.";
 const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
 const next = () => userEvent.click(screen.getByRole("button", { name: "Continue" }));
+/** Opens it and picks PR Reviewer, which brings the violet Listener. */
+const start = async () => {
+	renderOnboarding();
+	await userEvent.click(screen.getByRole("radio", { name: /PR Reviewer/ }));
+};
 
 describe("NewOrchestratorOnboarding", () => {
 	beforeEach(() => {
@@ -98,7 +103,9 @@ describe("NewOrchestratorOnboarding", () => {
 			expect.stringContaining("QA Engineer"),
 			expect.stringContaining("Security Engineer"),
 		]);
-		expect(within(objectives).getByRole("radio", { name: /PR Reviewer/ })).toHaveAttribute("aria-checked", "true");
+		// Nothing is picked until the user picks, and Continue waits for it.
+		expect(within(objectives).getAllByRole("radio").map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 		await userEvent.click(within(objectives).getByRole("radio", { name: /QA Engineer/ }));
 		// The pick previews on the left by name.
 		expect(screen.getByRole("heading", { name: "QA Engineer" })).toBeInTheDocument();
@@ -116,7 +123,7 @@ describe("NewOrchestratorOnboarding", () => {
 		// The preview names the repos it will coordinate.
 		expect(within(document.querySelector<HTMLElement>("[data-onboarding-preview]")!).getByText("web-app")).toBeInTheDocument();
 		await next();
-		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "green", objective: expect.stringContaining(QA_TEXT) });
+		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: expect.stringContaining(QA_TEXT) });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web"]);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { names: ["web-app"], paths: ["/src/web"] }, done: true });
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
@@ -141,7 +148,7 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("keeps an edited name, and the picked repos, through Back", async () => {
-		renderOnboarding();
+		await start();
 		await next();
 		await userEvent.clear(screen.getByRole("textbox", { name: "Name" }));
 		await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Kiki");
@@ -157,7 +164,7 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("picks a character from the grid and makes it in that look", async () => {
-		renderOnboarding();
+		await start();
 		await next();
 		const characters = screen.getByRole("radiogroup", { name: "Character" });
 		expect(within(characters).getAllByRole("radio")).toHaveLength(10);
@@ -165,12 +172,12 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(within(characters).getByRole("radio", { name: "Drummer" })).toHaveAttribute("aria-checked", "true");
 		await next();
 		await next();
-		expect(create).toHaveBeenCalledWith(expect.objectContaining({ color: "green.drummer" }));
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ color: "violet.drummer" }));
 	});
 
 	it("filters a long list of repos and keeps the picks of rows it hides", async () => {
 		state.workspaces = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"].map((name) => ({ id: name, name, path: `/src/${name}`, sessions: [] }));
-		renderOnboarding();
+		await start();
 		await next();
 		await next();
 		expect(screen.getByText("1 selected")).toBeInTheDocument();
@@ -186,7 +193,7 @@ describe("NewOrchestratorOnboarding", () => {
 
 	it("clones a link added with Clone from URL in its row when Continue is pressed", async () => {
 		prepare.mockResolvedValue({ path: "/Users/me/ao/projects/agent-orchestrator", remoteUrl: "" });
-		renderOnboarding();
+		await start();
 		await next();
 		await next();
 		await userEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
@@ -204,7 +211,7 @@ describe("NewOrchestratorOnboarding", () => {
 
 	it("asks a signed-out user to sign in on the repos step before Cloud can make it", async () => {
 		state.session = "unauthenticated";
-		renderOnboarding();
+		await start();
 		await next();
 		await next();
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
@@ -215,7 +222,7 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("offers an upgrade where the Cloud plan has no orchestrators", async () => {
-		renderOnboarding();
+		await start();
 		await next();
 		await next();
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
@@ -226,7 +233,7 @@ describe("NewOrchestratorOnboarding", () => {
 
 	it("waits for the Cloud plan to load before offering an upgrade", async () => {
 		state.offeringLoading = true;
-		renderOnboarding();
+		await start();
 		await next();
 		await next();
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
@@ -237,14 +244,14 @@ describe("NewOrchestratorOnboarding", () => {
 	it("makes it in Cloud with the repos picked from GitHub", async () => {
 		state.features = ["orchestrators"];
 		state.connected = false;
-		renderOnboarding();
+		await start();
 		await next();
 		await next();
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		await userEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
 		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
 		await next();
-		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "green", objective: expect.stringContaining("Keep my PR review queue clear.") });
+		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear.") });
 		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api"]);
 		expect(create).not.toHaveBeenCalled();
 	});

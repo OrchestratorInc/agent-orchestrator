@@ -69,20 +69,17 @@ function CharacterPreview({ name, look }: { name: string; look: string }) {
 	);
 }
 
-const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left ring-inset";
+const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ring-inset";
 const rowState = (checked: boolean) => (checked ? "bg-interactive-hover ring-1 ring-border-strong" : "hover:bg-interactive-hover");
 
 function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
 	const { t } = useTranslation();
-	const Icon = objective.icon;
 	return (
 		<RadioGroupPrimitive.Item value={objective.id} className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective={objective.id}>
-			<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-				<Icon className="size-icon-sm" />
-			</span>
+			<BotMascot color={botLookToken(objective.color, objective.character)} className="h-8 w-9.5 shrink-0" />
 			<span className="flex min-w-0 flex-1 flex-col">
-				<span className="text-control font-medium text-foreground">{t(objective.title)}</span>
-				<span className="text-label text-muted-foreground">{t(objective.subtitle)}</span>
+				<span className="truncate text-control font-medium text-foreground">{t(objective.title)}</span>
+				<span className="truncate text-label text-muted-foreground">{t(objective.subtitle)}</span>
 			</span>
 			<RadioDot checked={checked} />
 		</RadioGroupPrimitive.Item>
@@ -94,7 +91,7 @@ function OwnObjectiveRow({ value, checked, onSelect, onChange }: { value: string
 	const { t } = useTranslation();
 	return (
 		<label className={cn(ROW_CLASS, "items-start", rowState(checked))} data-objective="own">
-			<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+			<span aria-hidden="true" className="flex h-8 w-9.5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
 				<PencilLine className="size-icon-sm" />
 			</span>
 			<textarea
@@ -148,10 +145,11 @@ export function NewOrchestratorOnboarding() {
 	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
 	const addRepos = useAddNewOrchestratorRepos(cloudOrgId);
 	const [step, setStep] = useState<OnboardingStep>("objective");
-	const [objectiveId, setObjectiveId] = useState<OrchestratorObjectiveId>("pr-reviewer");
+	// Nothing is picked until the user picks: Continue waits for an objective.
+	const [objectiveId, setObjectiveId] = useState<OrchestratorObjectiveId>();
 	const [written, setWritten] = useState("");
 	const objective = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === objectiveId);
-	const objectiveText = objective ? t(objective.text) : written.trim();
+	const objectiveText = objective ? t(objective.text) : objectiveId === "own" ? written.trim() : "";
 	// The daemon caps an objective in UTF-8 bytes, which maxLength (UTF-16 units) does not.
 	const objectiveTooLong = new TextEncoder().encode(objectiveText).length > ORCHESTRATOR_OBJECTIVE_MAX_LENGTH;
 
@@ -163,9 +161,18 @@ export function NewOrchestratorOnboarding() {
 	const [made, setMade] = useState<{ id: string; cloud: boolean; name: string }>();
 	// Once made it keeps the name it was made with: its own name now counts as taken for the suggestion.
 	const shownName = made?.name ?? name ?? suggestedName;
-	const [color, setColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : []))));
+	const [freeColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : []))));
+	const [color, setColor] = useState<BotColor>(freeColor);
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
+	// A ready objective brings its own bot; writing one's own starts from the next free colour and the Bandleader.
+	const pickObjective = (id: OrchestratorObjectiveId) => {
+		if (id === objectiveId) return;
+		const ready = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === id);
+		setObjectiveId(id);
+		setColor(ready?.color ?? freeColor);
+		setCharacter(ready?.character ?? DEFAULT_BOT_CHARACTER);
+	};
 	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
 
 	const [creating, setCreating] = useState(false);
@@ -267,15 +274,15 @@ export function NewOrchestratorOnboarding() {
 			}
 		>
 			<RadioGroupPrimitive.Root
-				value={objectiveId === "own" ? "" : objectiveId}
-				onValueChange={(next) => setObjectiveId(next as OrchestratorObjectiveId)}
+				value={objectiveId === "own" ? "" : (objectiveId ?? "")}
+				onValueChange={(next) => pickObjective(next as OrchestratorObjectiveId)}
 				aria-label={t("projectBots.objective.title")}
 				className="flex flex-col gap-1"
 			>
 				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} />)}
 			</RadioGroupPrimitive.Root>
 			<div className="mt-1">
-				<OwnObjectiveRow value={written} checked={objectiveId === "own"} onSelect={() => setObjectiveId("own")} onChange={setWritten} />
+				<OwnObjectiveRow value={written} checked={objectiveId === "own"} onSelect={() => pickObjective("own")} onChange={setWritten} />
 			</div>
 			{objectiveTooLong ? <p role="alert" className="mt-2 px-3 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 		</OnboardingDialog>
