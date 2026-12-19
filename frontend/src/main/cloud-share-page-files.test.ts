@@ -20,7 +20,6 @@ import {
 	pageImportMap,
 	readLocalPageFile,
 	resolveImport,
-	MAX_SCRIPT_BUILT_PATHS,
 	scriptBuiltReferences,
 	scriptReferences,
 	servedPath,
@@ -1244,7 +1243,7 @@ const icon = new Image(); icon.src = "icons/" + kind;
 		const html = `<script src="app.js"></script><script>const x = "extra.png";</script>`;
 		const found = await findPageFiles("proto/index.html", html, resolveAll, read, { limits: { files: 2, lookups: 50 } });
 		expect(found.files.map((file) => file.path)).toEqual(["app.js", "needed.json"]);
-		expect(found.skipped).toEqual([]);
+		expect(found.skipped).toEqual([{ reference: "extra.png", reason: "limit" }]);
 	});
 
 	it("keeps guesses in the page's folder, even when files beside it may go", async () => {
@@ -1298,6 +1297,51 @@ const icon = new Image(); icon.src = "icons/" + kind;
 		expect(skipped).toEqual([]);
 	});
 
+	const anyFile = async (relative: string) => ({ relativePath: relative, size: 3 });
+
+	it("reports each guessed file that is there but over the limit", async () => {
+		const html = `<script>const all = ["a.png", "b.png", "c.png"]; i.src = "photos/" + all[0];</script>`;
+		const only = async (relative: string) => {
+			if (!relative.startsWith("proto/photos/")) throw new CloudShareError("file_missing", "gone");
+			return anyFile(relative);
+		};
+		const { files, skipped } = await findPageFiles("proto/index.html", html, only, undefined, { limits: { files: 2, lookups: 50 } });
+		expect(files.map((file) => file.path)).toEqual(["photos/a.png", "photos/b.png"]);
+		expect(skipped).toEqual([{ reference: "photos/c.png", reason: "limit" }]);
+	});
+
+	it("asks for the real limits when guessed files pass the listed ones", async () => {
+		const names = Array.from({ length: MAX_PAGE_FILES + 1 }, (_, i) => `"p${i}.jpg"`).join(",");
+		const only = async (relative: string) => {
+			if (!relative.startsWith("proto/photos/")) throw new CloudShareError("file_missing", "gone");
+			return anyFile(relative);
+		};
+		const limits = vi.fn(async () => ({ files: 1000, lookups: 5000 }));
+		const { files, skipped } = await findPageFiles("proto/index.html", `<script>const all = [${names}]; i.src = "photos/" + all[0];</script>`, only, undefined, { limits });
+		expect(files).toHaveLength(MAX_PAGE_FILES + 1);
+		expect(skipped).toEqual([]);
+		expect(limits).toHaveBeenCalledTimes(1);
+	});
+
+	it("says a guessed video's format, not that no file was found", async () => {
+		const html = `<script>const n = "a.ogv"; v.src = "clips/" + n;</script>`;
+		const only = async (relative: string) => {
+			if (relative !== "proto/clips/a.ogv") throw new CloudShareError("file_missing", "gone");
+			return anyFile(relative);
+		};
+		const { files, skipped } = await findPageFiles("proto/index.html", html, only);
+		expect(files).toEqual([]);
+		expect(skipped).toEqual([{ reference: "clips/a.ogv", reason: "video_format" }]);
+	});
+
+	it("keeps a file only a left-out script names behind the ones the page names", async () => {
+		const texts: Record<string, string> = { "proto/_ao/bad.js": `fetch("extra.png")`, "proto/good.js": `fetch("needed.json")` };
+		const read = async (file: { relativePath: string }) => (texts[file.relativePath] ? { text: texts[file.relativePath] } : null);
+		const html = `<script src="_ao/bad.js"></script><script src="good.js"></script><script>const x = "extra.png";</script>`;
+		const { files } = await findPageFiles("proto/index.html", html, anyFile, read, { limits: { files: 2, lookups: 50 } });
+		expect(files.map((file) => file.path)).toEqual(["good.js", "needed.json"]);
+	});
+
 	it("fills in a built path only from the page its script runs in", async () => {
 		const frame = `<script>const n = "star.svg"; icon.src = "icons/" + n;</script>`;
 		const html = `<iframe src="sub/frame.html"></iframe>${frame}`;
@@ -1317,8 +1361,8 @@ describe("scriptBuiltReferences", () => {
 	it("fills built paths with the script's names, and guesses media names alone", () => {
 		const js = `const a = { logo: "x.png", label: "Launch" }; el.innerHTML = \`<img src="img/\${a.logo}">\`;`;
 		expect(scriptBuiltReferences(js)).toEqual([
-			{ url: "x.png", fromDocument: true, guessed: true },
 			{ url: "img/x.png", fromDocument: true, guessed: true, patterns: ["img/…"] },
+			{ url: "x.png", fromDocument: true, guessed: true },
 			{ url: "", fromDocument: true, guessed: true, patterns: ["img/…"] },
 		]);
 	});
@@ -1334,10 +1378,30 @@ describe("scriptBuiltReferences", () => {
 		expect(scriptBuiltReferences(`const a = ["notes.md?x.png", "data.json#a.svg"];`)).toEqual([]);
 		expect(scriptBuiltReferences(`const n = "a.png"; img.src = \`${"d".repeat(201)}/\${n}\`;`)).toEqual([{ url: "a.png", fromDocument: true, guessed: true }]);
 	});
-	it("shares one budget among a page's inline scripts", () => {
-		const html = `<script>${"`${x}`;".repeat(MAX_SCRIPT_BUILT_PATHS)}</script><script>const n = "a.png"; img.src = \`icons/\${n}\`;</script>`;
-		expect(pageFileReferences(html).filter((reference) => reference.patterns)).toEqual([]);
-		expect(scriptBuiltReferences(`const n = "a.png"; img.src = \`icons/\${n}\`;`).filter((reference) => reference.patterns)).not.toEqual([]);
+	const built = (js: string) => scriptBuiltReferences(js).filter((reference) => reference.patterns);
+	it.each([
+		["a concatenated ending", `const n = ['logo']; i.src = 'icons/' + n[0] + '.png'`, "icons/logo.png", "icons/….png"],
+		["a concatenated call", `i.src = "icons/" + pick(a, "b") + ".png"; const n = "logo"`, "icons/logo.png", "icons/….png"],
+		["markup in concatenated strings", `el.innerHTML = '<img src="icons/' + n + '.png">'; const n = "logo"`, "icons/logo.png", "icons/….png"],
+		["compact JSON after a string with a space", `const n={"My App":"x.png"};i.src="icons/"+n`, "icons/x.png", "icons/…"],
+		["a link tag's href", `h.innerHTML = \`<link rel="icon" href="icons/\${n}">\`; const n = "x.png"`, "icons/x.png", "icons/…"],
+	])("guesses from %s", (_, js, url, shown) => {
+		const references = built(js);
+		expect(references).toContainEqual({ url, fromDocument: true, guessed: true, patterns: [shown] });
+		expect(references).toContainEqual({ url: "", fromDocument: true, guessed: true, patterns: [shown] });
+	});
+	it.each([`el.innerHTML = \`<a href="docs/\${slug}">\``, `location.href = 'docs/' + slug`, `a.setAttribute("href", "docs/" + slug)`])("takes no link for a file the page loads: %s", (js) => {
+		expect(built(js)).toEqual([]);
+	});
+	it("guesses built paths before bare names, and says when it stops early", () => {
+		const gallery = (count: number) => `const all = [${Array.from({ length: count }, (_, i) => `"p${i}.jpg"`).join(",")}]; i.src = \`photos/\${x}\`;`;
+		expect(built(gallery(300)).filter((reference) => reference.url)).toHaveLength(300);
+		expect(built(gallery(300)).at(-1)).not.toHaveProperty("cut");
+		expect(built(gallery(1001)).at(-1)).toEqual({ url: "", fromDocument: true, guessed: true, patterns: ["photos/…"], cut: true });
+	});
+	it("fills a path one inline script builds from the names another holds", () => {
+		const html = `<script>const DATA = ["a.png"];</script><script>i.src = "icons/" + DATA[0];</script>`;
+		expect(pageFileReferences(html)).toContainEqual({ url: "icons/a.png", fromDocument: true, guessed: true, patterns: ["icons/…"] });
 	});
 	it("names a built path only where the page loads it", () => {
 		const js = `const route = \`users/\${id}\`; const cls = \`chip-\${kind}\`;`;

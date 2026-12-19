@@ -369,11 +369,7 @@ export type CloudSharePageFileSkipReason =
 	| "library_limit"
 	/** From a known CDN, on a page in a cloud session: not copied there yet. */
 	| "cloud_session"
-	/**
-	 * A path a script builds at run time ("icons/…"), which no file the
-	 * script's own strings name fills in: what the page loads there may be
-	 * missing. The reference is the path, with "…" where the script fills it.
-	 */
+	/** A path a script builds, shown as "icons/…", that no file was found for. */
 	| "script_path";
 
 /** One file a shared page uses that was left out: the reference as the page writes it, and why. */

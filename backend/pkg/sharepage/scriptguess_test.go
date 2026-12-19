@@ -1,7 +1,9 @@
 package sharepage
 
 import (
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,14 +47,12 @@ func TestFilesGuessesScriptBuiltPaths(t *testing.T) {
 		t.Fatalf("guessed from a script that doesn't run: %v", guessed)
 	}
 
-	paths := ScriptPaths(builtPage)
-	if !reflect.DeepEqual(paths, []string{"sidebar-options/…", "photos/person-….jpg"}) {
-		t.Fatalf("ScriptPaths = %v", paths)
-	}
-	included := []File{{Served: "sidebar-options/org-vercel.png", Guessed: true, Patterns: []string{"sidebar-options/…"}}}
+	_, _, paths := Scan("proto/index.html", builtPage)
+	report := NewGuessReport(paths)
+	report.Found(File{Patterns: []string{"sidebar-options/…"}})
 	want := []Skip{{Reference: "photos/person-….jpg", Reason: SkipScriptPath}}
-	if got := UnfilledScriptPaths(paths, included); !reflect.DeepEqual(got, want) {
-		t.Fatalf("UnfilledScriptPaths = %+v", got)
+	if got := report.Skipped(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Skipped = %+v", got)
 	}
 }
 
@@ -63,14 +63,14 @@ func TestScriptGuessesStayInThePagesFolder(t *testing.T) {
 		t.Fatalf("guesses = %+v, loaded = %v", guesses, loaded)
 	}
 	guesses, loaded = scriptGuesses(`const icon = new Image(); icon.src = "icons/" + kind; const k = "star.svg";`)
-	if !reflect.DeepEqual(loaded, []string{"icons/…"}) || len(guesses) != 2 || guesses[1].url != "icons/star.svg" {
+	if !reflect.DeepEqual(loaded, []ScriptPath{{Shown: "icons/…"}}) || len(guesses) != 2 || guesses[0].url != "icons/star.svg" {
 		t.Fatalf("guesses = %+v, loaded = %v", guesses, loaded)
 	}
 }
 
 func TestScriptGuessesSingleQuotedConcatenation(t *testing.T) {
 	guesses, loaded := scriptGuesses(`img.src = 'icons/' + kind; const k = 'star.svg';`)
-	if !reflect.DeepEqual(loaded, []string{"icons/…"}) || len(guesses) != 2 || guesses[1].url != "icons/star.svg" {
+	if !reflect.DeepEqual(loaded, []ScriptPath{{Shown: "icons/…"}}) || len(guesses) != 2 || guesses[0].url != "icons/star.svg" {
 		t.Fatalf("guesses = %+v, loaded = %v", guesses, loaded)
 	}
 }
@@ -101,8 +101,11 @@ func TestFilesKeepsAGuesssPatternsOnAFileThePageNames(t *testing.T) {
 	if logo == nil || logo.Guessed || !reflect.DeepEqual(logo.Patterns, []string{"icons/…"}) {
 		t.Fatalf("icons/logo.png = %+v", logo)
 	}
-	if got := UnfilledScriptPaths(ScriptPaths(page), []File{*logo}); len(got) != 0 {
-		t.Fatalf("UnfilledScriptPaths = %+v", got)
+	_, _, paths := Scan("index.html", page)
+	report := NewGuessReport(paths)
+	report.Found(*logo)
+	if got := report.Skipped(); len(got) != 0 {
+		t.Fatalf("Skipped = %+v", got)
 	}
 }
 
@@ -132,10 +135,65 @@ func TestFilesMergesTheBuiltPathsOfAGuessSpelledTwice(t *testing.T) {
 	}
 }
 
-func TestPageGuessingSharesOneBudget(t *testing.T) {
-	page := "<script>" + strings.Repeat("`${x}`;", MaxScriptBuiltPaths) + "</script>" +
-		"<script>const n = 'a.png'; img.src = `icons/${n}`;</script>"
-	if paths := ScriptPaths(page); len(paths) != 0 {
-		t.Fatalf("ScriptPaths = %v", paths)
+func TestScriptGuessesFromBuiltPaths(t *testing.T) {
+	for _, test := range []struct{ name, js, url, shown string }{
+		{"concatenated ending", `const n = ['logo']; i.src = 'icons/' + n[0] + '.png'`, "icons/logo.png", "icons/….png"},
+		{"concatenated call", `i.src = "icons/" + pick(a, "b") + ".png"; const n = "logo"`, "icons/logo.png", "icons/….png"},
+		{"markup in strings", `el.innerHTML = '<img src="icons/' + n + '.png">'; const n = "logo"`, "icons/logo.png", "icons/….png"},
+		{"compact JSON", `const n={"My App":"x.png"};i.src="icons/"+n`, "icons/x.png", "icons/…"},
+		{"link tag", "h.innerHTML = `<link rel=\"icon\" href=\"icons/${n}\">`; const n = 'x.png'", "icons/x.png", "icons/…"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			guesses, loaded := scriptGuesses(test.js)
+			found := slices.ContainsFunc(guesses, func(guess scriptGuess) bool {
+				return guess.url == test.url && slices.Contains(guess.patterns, test.shown)
+			})
+			if !found || !slices.Contains(loaded, ScriptPath{Shown: test.shown}) {
+				t.Fatalf("guesses = %+v, loaded = %v", guesses, loaded)
+			}
+		})
+	}
+}
+
+func TestScriptGuessesTakeNoLinkForALoadedFile(t *testing.T) {
+	for _, js := range []string{"el.innerHTML = `<a href=\"docs/${slug}\">`", `location.href = 'docs/' + slug`, `a.setAttribute("href", "docs/" + slug)`} {
+		if _, loaded := scriptGuesses(js); len(loaded) != 0 {
+			t.Errorf("%s: loaded = %v", js, loaded)
+		}
+	}
+}
+
+func TestScanFillsLargeGalleriesAndSaysWhenItStops(t *testing.T) {
+	gallery := func(count int) string {
+		var names strings.Builder
+		for i := range count {
+			fmt.Fprintf(&names, "%q,", fmt.Sprintf("p%d.jpg", i))
+		}
+		return "<script>const all = [" + names.String() + "]</script><script>i.src = `photos/${x}`</script>"
+	}
+	for _, test := range []struct {
+		count int
+		cut   bool
+	}{{300, false}, {MaxScriptGuesses + 1, true}} {
+		files, _, paths := Scan("index.html", gallery(test.count))
+		for i := range min(test.count, MaxScriptGuesses) {
+			if want := fmt.Sprintf("photos/p%d.jpg", i); files[i].Served != want {
+				t.Fatalf("files[%d] = %s, want %s", i, files[i].Served, want)
+			}
+		}
+		if !reflect.DeepEqual(paths, []ScriptPath{{Shown: "photos/…", Cut: test.cut}}) {
+			t.Fatalf("%d names: paths = %+v", test.count, paths)
+		}
+	}
+}
+
+func TestScanMarksGuessedVideos(t *testing.T) {
+	files, _, _ := Scan("index.html", `<script>const n='a.mp4'; v.src='clips/'+n</script>`)
+	if len(files) == 0 || files[0].Served != "clips/a.mp4" || !files[0].Video {
+		t.Fatalf("files = %+v", files)
+	}
+	_, skipped, paths := Scan("index.html", `<video src="clips/a.mp4"></video><script>const n='a.mp4'; v.src='clips/'+n</script>`)
+	if got := append(skipped, NewGuessReport(paths).Skipped()...); !reflect.DeepEqual(got, []Skip{{Reference: "clips/a.mp4", Reason: SkipVideo}}) {
+		t.Fatalf("skipped = %+v", got)
 	}
 }

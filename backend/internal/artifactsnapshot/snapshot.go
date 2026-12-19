@@ -286,25 +286,27 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 	lookups, skipped, scriptPaths := sharepage.Scan(snap.path, page)
 	snap.versions = map[string]string{}
 	total := snap.main.size
-	// A guess from a script's strings that is left out, most often a file
-	// that isn't there, is no file the page asked for: it is not reported.
+	report := sharepage.NewGuessReport(scriptPaths)
 	leave := func(lookup sharepage.File, reason string) {
 		if !lookup.Guessed {
+			report.Found(lookup)
 			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: reason})
 		}
 	}
-	var included []sharepage.File
 	for index, lookup := range lookups {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if index >= sharepage.MaxLookups || len(snap.pageFiles) >= sharepage.MaxFiles {
+		full := len(snap.pageFiles) >= sharepage.MaxFiles
+		if index >= sharepage.MaxLookups || (full && !lookup.Guessed) {
 			leave(lookup, sharepage.SkipLimit)
+			if lookup.Guessed {
+				report.Cut(lookup)
+			}
 			continue
 		}
 		relative, source, info, err := resolve(realRoot, lookup.Relative)
 		switch {
-		// A guess that changes while it is resolved is left out: the page and what it names still go.
 		case lookup.Guessed && errors.Is(err, ErrChanged):
 			continue
 		case errors.Is(err, ErrNotFound):
@@ -320,20 +322,24 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 			return err
 		}
 		// A symlink in the page's folder may lead out of it: only what is in it goes.
-		// A guess goes only as media, however its name reads, as the file it resolves to too.
 		if !sharepage.InFolder(snap.path, relative) || (lookup.Guessed && !sharepage.GuessedType(relative)) {
 			_ = source.Close()
 			leave(lookup, sharepage.SkipOutside)
 			continue
 		}
-		if total+info.Size() > MaxSnapshotBytes {
+		report.Found(lookup)
+		if lookup.Video {
 			_ = source.Close()
-			leave(lookup, sharepage.SkipLimit)
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipVideo})
+			continue
+		}
+		if full || total+info.Size() > MaxSnapshotBytes {
+			_ = source.Close()
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipLimit})
 			continue
 		}
 		target := filepath.Join(snap.dir, fmt.Sprint(len(snap.pageFiles)+1))
 		copied, err := copyInto(ctx, source, info, target)
-		// A guess that changes while it is copied is left out: the page and what it names still go.
 		if lookup.Guessed && errors.Is(err, ErrChanged) {
 			_ = os.Remove(target)
 			continue
@@ -346,10 +352,8 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		snap.versions[lookup.Relative] = fmt.Sprintf("%s\n%d:%d", relative, info.Size(), info.ModTime().UnixMilli())
 		total += copied.size
 		snap.pageFiles = append(snap.pageFiles, copied)
-		included = append(included, lookup)
 	}
-	skipped = append(skipped, sharepage.UnfilledScriptPaths(scriptPaths, included)...)
-	snap.skipped = skipped
+	snap.skipped = append(skipped, report.Skipped()...)
 	return nil
 }
 
