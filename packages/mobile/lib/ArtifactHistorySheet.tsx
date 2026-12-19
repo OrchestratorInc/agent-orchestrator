@@ -23,7 +23,8 @@ const AVATAR = 24;
  * Cloud keeps its versions by itself, so its list is read once).
  * `onSelect` gets null for the current version, which is the live file.
  */
-export function ArtifactHistorySheet({ sessionId, path, name, onSelect }: { sessionId: string; path: string; name: string; onSelect(version: number | null): void }) {
+/** `published` is the version a share link serves, tagged where it is known (opened from Share). */
+export function ArtifactHistorySheet({ sessionId, path, name, published, onSelect }: { sessionId: string; path: string; name: string; published?: number; onSelect(version: number | null, picked: number): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { sessions } = useApp();
@@ -80,20 +81,22 @@ export function ArtifactHistorySheet({ sessionId, path, name, onSelect }: { sess
 			}
 			renderItem={({ item, index }) => {
 				const isCurrent = item.version === current;
+				const isPublished = item.version === published;
 				const label = formatVersionTime(item.createdAt, now);
 				const note = restoredNote(item, versions ?? [], now);
 				const author = versionAuthor(item, fallbackHarness);
 				return (
 					<Pressable
 						accessibilityRole="button"
-						accessibilityLabel={`${label}${isCurrent ? ", current" : ""}${note ? `, ${note}` : ""}, ${author.kind === "user" ? "saved by you" : "written by the agent"}`}
-						onPress={() => { haptics.select(); onSelect(isCurrent ? null : item.version); }}
+						accessibilityLabel={`${label}${isCurrent ? ", current" : ""}${isPublished ? ", published" : ""}${note ? `, ${note}` : ""}, ${author.kind === "user" ? "saved by you" : "written by the agent"}`}
+						onPress={() => { haptics.select(); onSelect(isCurrent ? null : item.version, item.version); }}
 						style={({ pressed }) => [styles.row, index > 0 && styles.rowDivider, pressed && styles.pressed]}
 					>
 						<View style={styles.rowText}>
 							<View style={styles.titleLine}>
 								<Text style={styles.time}>{label || `Version ${item.version}`}</Text>
 								{isCurrent ? <Text style={styles.current}>Current</Text> : null}
+								{isPublished ? <Text style={styles.published}>Published</Text> : null}
 							</View>
 							{note ? <Text numberOfLines={1} style={styles.note}>{note}</Text> : null}
 						</View>
@@ -123,6 +126,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	titleLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
 	time: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "500", fontVariant: ["tabular-nums"] },
 	current: { fontFamily: "Geist_500Medium", color: t.accent, fontSize: type.caption2.fontSize, fontWeight: "500" },
+	published: { fontFamily: "Geist_500Medium", color: t.green, fontSize: type.caption2.fontSize, fontWeight: "500" },
 	note: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 	userAvatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSubtle },
 });
