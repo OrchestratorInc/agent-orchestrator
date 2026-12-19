@@ -1,16 +1,20 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
+import { aoBridge } from "../lib/bridge";
 import { hasConfirmedHarnessUpdate, maintenanceMethodId, harnessUpdateNoticeKey, installJobsQueryKeyForHost, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin, syncHarnessUpdateToHosts, updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
 
-const hostAdvisories = vi.hoisted(() => new Map<string, unknown>());
+type FakeHost = { advisory?: unknown; unreachable?: boolean; install?: unknown };
+const fakeHosts = vi.hoisted(() => new Map<string, FakeHost>());
 const hostInstalls = vi.hoisted(() => [] as Array<{ hostId: string; body: unknown }>);
 vi.mock("../lib/host-clients", () => ({
-	connectedHosts: () => [...hostAdvisories.keys()],
 	clientForSessionHost: (hostId: string) => ({
-		GET: async () => hostAdvisories.get(hostId) ? { data: hostAdvisories.get(hostId) } : { error: { error: { code: "AGENT_NOT_INSTALLED", message: "not installed" } } },
+		GET: async () => {
+			if (fakeHosts.get(hostId)?.unreachable) throw new Error("fetch failed");
+			return { data: fakeHosts.get(hostId)?.advisory };
+		},
 		POST: async (_path: string, options: { body: unknown }) => {
 			hostInstalls.push({ hostId, body: options.body });
-			return { data: { target: "codex", status: "running" } };
+			return fakeHosts.get(hostId)?.install ?? { data: { target: "codex", status: "running" } };
 		},
 	}),
 }));
@@ -66,15 +70,37 @@ describe("harness job and login helpers", () => {
 });
 
 describe("syncHarnessUpdateToHosts", () => {
-	it("updates the harness only on connected hosts that have it behind", async () => {
-		const advisory = { agentId: "codex", status: "behind_latest", currentVersion: "0.160.0", latestVersion: "0.167.0", maintenanceMethod: "npm", checkedAt: "2026-12-17T00:00:00Z" };
-		hostAdvisories.set("behind", advisory);
-		hostAdvisories.set("current", { ...advisory, status: "current", currentVersion: "0.167.0" });
-		hostAdvisories.set("unowned", { ...advisory, maintenanceMethod: undefined, source: "official-release" });
-		hostAdvisories.set("missing", undefined);
+	it("updates only connected hosts that have the harness behind and says why each other host was skipped", async () => {
+		const behind = { agentId: "codex", status: "behind_latest", binaryPath: "/bin/codex", currentVersion: "0.160.0", latestVersion: "0.167.0", maintenanceMethod: "npm", checkedAt: "2026-12-17T00:00:00Z" };
+		const conflict = { error: { error: "conflict", code: "HARNESS_ACTIVE", message: "end active sessions", requestId: "r1", details: { count: 1, sessionIds: ["s1"] } } };
+		const refused = { error: { error: "bad_request", code: "INSTALL_FAILED", message: "disk full", requestId: "r2" } };
+		fakeHosts.set("behind", { advisory: behind });
+		fakeHosts.set("current", { advisory: { ...behind, status: "current", currentVersion: "0.167.0" } });
+		fakeHosts.set("unconfirmed", { advisory: { ...behind, status: "unknown", maintenanceMethod: undefined, reason: "ownership_unconfirmed" } });
+		fakeHosts.set("missing", { advisory: { agentId: "codex", status: "unknown", reason: "ownership_unconfirmed", checkedAt: "2026-12-17T00:00:00Z" } });
+		fakeHosts.set("unreachable", { unreachable: true });
+		fakeHosts.set("busy", { advisory: behind, install: conflict });
+		fakeHosts.set("refusing", { advisory: behind, install: refused });
+		const log = vi.spyOn(aoBridge.remotes, "logHarnessSync");
 		const queryClient = new QueryClient();
-		await syncHarnessUpdateToHosts(queryClient, "codex");
-		expect(hostInstalls).toEqual([{ hostId: "behind", body: { method: "npm", operation: "update", expectedVersion: "0.167.0" } }]);
+		const hosts = ["behind", "current", "unconfirmed", "missing", "unreachable", "busy", "refusing"].map((hostId) => ({ hostId, label: hostId, status: "connected" as const }));
+		const results = await syncHarnessUpdateToHosts(queryClient, "codex", [...hosts, { hostId: "asleep", label: "asleep", status: "offline" }]);
+		expect(results.map((result) => [result.hostId, result.outcome === "started" ? `started ${result.version}` : result.reason])).toEqual([
+			["behind", "started 0.167.0"],
+			["current", "current"],
+			["unconfirmed", "unconfirmed"],
+			["missing", "not_installed"],
+			["unreachable", "offline"],
+			["busy", "busy"],
+			["refusing", "failed"],
+			["asleep", "offline"],
+		]);
+		expect(results.find((result) => result.hostId === "refusing")).toMatchObject({ detail: "disk full" });
+		expect(hostInstalls.map((install) => install.hostId)).toEqual(["behind", "busy", "refusing"]);
+		expect(hostInstalls[0]?.body).toEqual({ method: "npm", operation: "update", expectedVersion: "0.167.0" });
 		expect(queryClient.getQueryData(installJobsQueryKeyForHost("behind"))).toEqual([{ target: "codex", status: "running" }]);
+		expect(log).toHaveBeenCalledWith("harness sync: codex on behind (behind): started update to 0.167.0");
+		expect(log).toHaveBeenCalledWith("harness sync: codex on asleep (asleep): skipped (offline)");
+		expect(log).toHaveBeenCalledWith("harness sync: codex on unconfirmed (unconfirmed): skipped (unconfirmed: ownership_unconfirmed)");
 	});
 });

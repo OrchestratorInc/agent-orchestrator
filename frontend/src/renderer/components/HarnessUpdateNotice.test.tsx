@@ -10,6 +10,7 @@ import { appI18n } from "../i18n";
 import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey } from "../hooks/useHarnessUpdates";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
 
 function mountNotice(enabled = true, client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })) {
@@ -229,6 +230,22 @@ describe("startup harness update notice", () => {
 		}));
 		expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", expect.objectContaining({ params: expect.objectContaining({ query: { refresh: true } }) }));
 		expect(useUiStore.getState().settingsModal).toBe(before);
+	});
+
+	it("says per saved host what the sync did, and syncs nothing with the switch off", async () => {
+		publishSavedRemoteHosts([{ hostId: "h-tryy", label: "tryy", status: "offline" }]);
+		useUiStore.setState({ syncHarnessUpdates: false });
+		const first = mountNotice();
+		await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything()));
+		expect(screen.queryByText("Claude Code on your other hosts")).toBeNull();
+		first.unmount();
+		useUiStore.setState({ syncHarnessUpdates: true });
+		mountNotice();
+		await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+		expect(await screen.findByText("Claude Code on your other hosts")).toBeTruthy();
+		expect(screen.getByText("tryy: not updated, not connected")).toBeTruthy();
+		publishSavedRemoteHosts([]);
 	});
 
 	it("updates the collapsed notification stack once and continues after a failed start", async () => {

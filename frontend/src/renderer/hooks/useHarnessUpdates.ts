@@ -6,8 +6,10 @@ import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "../lib/api-client";
-import { clientForSessionHost, connectedHosts } from "../lib/host-clients";
+import { aoBridge } from "../lib/bridge";
+import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
+import { savedRemoteHosts, type SavedRemoteHost } from "../lib/saved-remote-hosts";
 import type { AgentAuthPlan } from "./useAgentAuth";
 import type { AgentReadiness } from "./useAgentReadinessQuery";
 
@@ -218,26 +220,57 @@ export function useStartHarnessUpdate(hostId?: string) {
 	}, [hostId, queryClient, t]);
 }
 
+export type HarnessSyncSkipReason = "offline" | "not_installed" | "current" | "unconfirmed" | "busy" | "failed";
+
+export type HarnessSyncResult = { hostId: string; label: string } & (
+	| { outcome: "started"; version: string }
+	| { outcome: "skipped"; reason: HarnessSyncSkipReason; detail?: string }
+);
+
+function syncLogLine(agentId: AgentId, result: HarnessSyncResult): string {
+	const host = `${result.label} (${result.hostId})`;
+	if (result.outcome === "started") return `harness sync: ${agentId} on ${host}: started update to ${result.version}`;
+	return `harness sync: ${agentId} on ${host}: skipped (${result.reason}${result.detail ? `: ${result.detail}` : ""})`;
+}
+
+async function syncHarnessUpdateToHost(queryClient: QueryClient, agentId: AgentId, host: SavedRemoteHost): Promise<HarnessSyncResult> {
+	const base = { hostId: host.hostId, label: host.label };
+	if (host.status !== "connected") return { ...base, outcome: "skipped", reason: "offline" };
+	let advisory: AgentUpdateAdvisory;
+	try {
+		advisory = await fetchUpdateAdvisory(agentId, host.hostId, true);
+	} catch (error) {
+		return { ...base, outcome: "skipped", reason: "offline", detail: error instanceof Error ? error.message : String(error) };
+	}
+	queryClient.setQueryData(updateAdvisoryQueryKey(agentId, host.hostId), advisory);
+	if (!advisory.binaryPath && !advisory.currentVersion?.trim()) return { ...base, outcome: "skipped", reason: "not_installed" };
+	if (advisory.status === "current" || advisory.status === "ahead_of_latest") return { ...base, outcome: "skipped", reason: "current" };
+	const methodId = maintenanceMethodId(advisory);
+	if (!methodId || !hasConfirmedHarnessUpdate(advisory)) return { ...base, outcome: "skipped", reason: "unconfirmed", ...(advisory.reason ? { detail: advisory.reason } : {}) };
+	try {
+		const { data, error } = await clientForSessionHost(host.hostId).POST("/api/v1/agents/{agent}/install", {
+			params: { path: { agent: agentId } },
+			body: { method: methodId, operation: "update", expectedVersion: advisory.latestVersion },
+		});
+		if (harnessInUseFromError(error)) return { ...base, outcome: "skipped", reason: "busy" };
+		if (error || !data) return { ...base, outcome: "skipped", reason: "failed", detail: apiErrorMessage(error, appI18n.t("settings.harness.updateFailed")) };
+		queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(host.hostId), (current) => upsertInstallJob(current, data));
+		return { ...base, outcome: "started", version: advisory.latestVersion ?? "" };
+	} catch (error) {
+		return { ...base, outcome: "skipped", reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+	}
+}
+
 /**
- * Starts the same harness's update on each connected remote host that has it
- * installed and behind, through that host's own update method. A host that
- * refuses or fails keeps its update for its own notice. AO Cloud is not a
- * connected host and is never changed here.
+ * Starts the same harness's update on each saved remote host that is connected
+ * and has it installed and behind, through that host's own update method, and
+ * says for every host what happened. AO Cloud is not a saved host and is never
+ * changed here.
  */
-export async function syncHarnessUpdateToHosts(queryClient: QueryClient, agentId: AgentId, hostIds: readonly string[] = connectedHosts()): Promise<void> {
-	await Promise.all(hostIds.filter((hostId) => hostId !== LOCAL_HOST).map(async (hostId) => {
-		try {
-			const advisory = await fetchUpdateAdvisory(agentId, hostId, true);
-			queryClient.setQueryData(updateAdvisoryQueryKey(agentId, hostId), advisory);
-			const methodId = maintenanceMethodId(advisory);
-			if (!methodId || !hasConfirmedHarnessUpdate(advisory)) return;
-			const { data } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/install", {
-				params: { path: { agent: agentId } },
-				body: { method: methodId, operation: "update", expectedVersion: advisory.latestVersion },
-			});
-			if (data) queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(hostId), (current) => upsertInstallJob(current, data));
-		} catch { /* Not installed there, offline, or refused: that host is left as it is. */ }
-	}));
+export async function syncHarnessUpdateToHosts(queryClient: QueryClient, agentId: AgentId, hosts: readonly SavedRemoteHost[] = savedRemoteHosts()): Promise<HarnessSyncResult[]> {
+	const results = await Promise.all(hosts.filter((host) => host.hostId !== LOCAL_HOST).map((host) => syncHarnessUpdateToHost(queryClient, agentId, host)));
+	for (const result of results) void aoBridge.remotes.logHarnessSync(syncLogLine(agentId, result)).catch(() => undefined);
+	return results;
 }
 
 export function maintenanceMethodId(advisory?: AgentUpdateAdvisory): string {
