@@ -1,12 +1,13 @@
-import { ChevronLeft, ChevronRight } from "@/components/app-icons";
+import { PencilLine } from "@/components/app-icons";
 import { useNavigate } from "@tanstack/react-router";
-import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
-import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botColorVar, botLookToken, parseBotLook } from "../../lib/bot-palette";
+import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -17,9 +18,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Pressable } from "../ui/pressable";
-import { Textarea } from "../ui/textarea";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
-import { OnboardingDialog, type OnboardingStep } from "./OnboardingDialog";
+import { OnboardingBack, OnboardingDialog, type OnboardingStep, PreviewMascot, RadioDot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
 
 /** The order the daemon hands default colours out in (domain.ProjectBotDefaultColors), so new orchestrators continue it. */
@@ -50,97 +50,84 @@ export function uniqueOrchestratorName(base: string, taken: readonly string[]): 
 	}
 }
 
-/** The band around the objective: the chosen character in every colour, the chosen colour in the middle. */
-const BAND: readonly { color: BotColor; x: number; y: number; width: number; turn: number }[] = [
-	{ color: "amber", x: 30, y: 10, width: 56, turn: -6 },
-	{ color: "orange", x: 128, y: 0, width: 42, turn: 4 },
-	{ color: "violet", x: 196, y: 6, width: 58, turn: 7 },
-	{ color: "teal", x: 0, y: 86, width: 64, turn: -8 },
-	{ color: "blue", x: 214, y: 88, width: 64, turn: 6 },
-	{ color: "red", x: 52, y: 142, width: 46, turn: 5 },
-	{ color: "pink", x: 176, y: 146, width: 44, turn: -5 },
-];
-
-function ObjectivePreview({ objective, look }: { objective: OrchestratorObjective; look: string }) {
-	const { t } = useTranslation();
-	const { color, character } = parseBotLook(look);
-	const others = BAND.filter((member) => member.color !== color);
+function ObjectivePreview({ title, text, look }: { title: string; text: string; look: string }) {
 	return (
-		<div className="flex flex-col items-center text-center">
-			<span aria-hidden="true" className="relative h-48 w-70">
-				<span className="absolute top-33 left-23 h-4 w-28 rounded-full bg-black/35" />
-				{others.map((member) => (
-					<span
-						key={member.color}
-						className="absolute top-(--y) left-(--x) h-(--h) w-(--w) rotate-(--turn)"
-						style={{ "--x": `${member.x}px`, "--y": `${member.y}px`, "--w": `${member.width}px`, "--h": `${Math.round(member.width * 0.85)}px`, "--turn": `${member.turn}deg` } as CSSProperties}
-					>
-						<BotMascot color={botLookToken(member.color, character)} className="size-full" />
-					</span>
-				))}
-				<BotMascot color={look} className="absolute top-11.5 left-23.5 h-22 w-26" />
-			</span>
-			<h3 className="mt-4.5 text-subtitle font-semibold text-foreground">{t(objective.title)}</h3>
-			<p className="mt-2 max-w-75 text-sm text-muted-foreground">{objective.text ? t(objective.text) : t("bots.settings.objectiveHint")}</p>
-		</div>
+		<>
+			<PreviewMascot look={look} />
+			<h3 className="mt-6 text-subtitle font-semibold text-foreground">{title}</h3>
+			<p className="mt-2 line-clamp-6 text-sm text-muted-foreground">{text}</p>
+		</>
 	);
 }
 
-function CharacterPreview({ name, look, character, onCharacter }: { name: string; look: string; character: BotCharacter; onCharacter: (character: BotCharacter) => void }) {
+function CharacterPreview({ name, look }: { name: string; look: string }) {
 	const { t } = useTranslation();
-	const count = BOT_CHARACTERS.length;
-	const index = BOT_CHARACTERS.indexOf(character);
-	const step = (by: number) => onCharacter(BOT_CHARACTERS[(index + by + count) % count]);
-	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-		event.preventDefault();
-		step(event.key === "ArrowLeft" ? -1 : 1);
-	};
 	return (
-		<div className="flex flex-col items-center gap-3.5">
-			<p className={cn(REPLY_BUBBLE_CLASS, "max-w-full text-control")} aria-live="polite">{t("bots.setup.hello", { name: name.trim() || "…" })}</p>
-			<span className="relative flex h-37.5 w-42.5 items-end justify-center">
-				<span aria-hidden="true" className="absolute bottom-0.5 h-4.5 w-37.5 rounded-full bg-(--bot-shadow)" style={{ "--bot-shadow": `color-mix(in oklch, ${botColorVar(look)} 42%, black)` } as CSSProperties} />
-				<BotMascot color={look} character={character} className="relative mb-2 h-32 w-37.5" />
-			</span>
-			<div role="group" aria-label={t("bots.character")} className="flex items-center gap-3" onKeyDown={onKeyDown}>
-				<Button variant="outline" size="icon-sm" shape="pill" aria-label={t("bots.character.previous")} onClick={() => step(-1)}>
-					<ChevronLeft aria-hidden="true" />
-				</Button>
-				<span className="flex min-w-23 flex-col items-center">
-					<span aria-live="polite" className="text-sm font-semibold text-foreground">{t(BOT_CHARACTER_LABEL_KEYS[character].name)}</span>
-					<span className="text-caption tabular-nums text-passive">{t("bots.character.count", { current: index + 1, total: count })}</span>
-				</span>
-				<Button variant="outline" size="icon-sm" shape="pill" aria-label={t("bots.character.next")} onClick={() => step(1)}>
-					<ChevronRight aria-hidden="true" />
-				</Button>
-			</div>
-		</div>
+		<>
+			<p className={cn(REPLY_BUBBLE_CLASS, "mb-5 max-w-full text-control")} aria-live="polite">{t("bots.setup.hello", { name: name.trim() || "…" })}</p>
+			<PreviewMascot look={look} />
+		</>
 	);
 }
+
+const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left ring-inset";
+const rowState = (checked: boolean) => (checked ? "bg-interactive-hover ring-1 ring-border-strong" : "hover:bg-interactive-hover");
 
 function ObjectiveRow({ objective, checked, onSelect }: { objective: OrchestratorObjective; checked: boolean; onSelect: () => void }) {
 	const { t } = useTranslation();
 	const Icon = objective.icon;
 	return (
-		<Pressable
-			role="radio"
-			aria-checked={checked}
-			onClick={onSelect}
-			className={cn("flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left ring-inset", checked ? "bg-interactive-hover ring-1 ring-border-strong" : "hover:bg-interactive-hover")}
-			data-objective={objective.id}
-		>
+		<Pressable role="radio" aria-checked={checked} onClick={onSelect} className={cn(ROW_CLASS, rowState(checked))} data-objective={objective.id}>
 			<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
 				<Icon className="size-icon-sm" />
 			</span>
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="text-control font-medium text-foreground">{t(objective.title)}</span>
-				{objective.subtitle ? <span className="text-label text-muted-foreground">{t(objective.subtitle)}</span> : null}
+				<span className="text-label text-muted-foreground">{t(objective.subtitle)}</span>
 			</span>
-			<span aria-hidden="true" className={cn("flex size-4.5 shrink-0 items-center justify-center rounded-full", checked ? "bg-foreground" : "ring-1 ring-inset ring-foreground/30")}>
-				{checked ? <span className="size-1.5 rounded-full bg-background" /> : null}
-			</span>
+			<RadioDot checked={checked} />
 		</Pressable>
+	);
+}
+
+/** Under the ready objectives, a box to write one instead: typing in it, or focusing it, picks it. */
+function OwnObjectiveRow({ value, checked, onSelect, onChange }: { value: string; checked: boolean; onSelect: () => void; onChange: (value: string) => void }) {
+	const { t } = useTranslation();
+	return (
+		<label className={cn(ROW_CLASS, "items-start", rowState(checked))} data-objective="own">
+			<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+				<PencilLine className="size-icon-sm" />
+			</span>
+			<textarea
+				aria-label={t("projectBots.objectives.writeOwn")}
+				placeholder={t("projectBots.objectives.writeOwn")}
+				value={value}
+				maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
+				rows={checked ? 3 : 1}
+				onFocus={onSelect}
+				onChange={(event) => onChange(event.target.value)}
+				className="min-h-8 flex-1 resize-none bg-transparent py-1.5 text-control text-foreground outline-none placeholder:text-muted-foreground"
+			/>
+		</label>
+	);
+}
+
+/** Every character at once, in the chosen colour: arrow keys move, Space picks, each one named for screen readers. */
+function CharacterGrid({ color, value, onChange }: { color: BotColor; value: BotCharacter; onChange: (character: BotCharacter) => void }) {
+	const { t } = useTranslation();
+	return (
+		<RadioGroupPrimitive.Root value={value} onValueChange={(next) => onChange(next as BotCharacter)} aria-label={t("bots.character")} className="grid grid-cols-5 gap-2">
+			{BOT_CHARACTERS.map((character) => (
+				<RadioGroupPrimitive.Item
+					key={character}
+					value={character}
+					aria-label={t(BOT_CHARACTER_LABEL_KEYS[character].name)}
+					className="flex h-16 items-center justify-center rounded-lg bg-muted outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover data-[state=checked]:ring-1 data-[state=checked]:ring-border-strong"
+				>
+					<BotMascot color={botLookToken(color, character)} className="h-8 w-9.5" />
+				</RadioGroupPrimitive.Item>
+			))}
+		</RadioGroupPrimitive.Root>
 	);
 }
 
@@ -164,21 +151,21 @@ export function NewOrchestratorOnboarding() {
 	const [step, setStep] = useState<OnboardingStep>("objective");
 	const [objectiveId, setObjectiveId] = useState<OrchestratorObjectiveId>("pr-reviewer");
 	const [written, setWritten] = useState("");
-	const objective = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === objectiveId) ?? ORCHESTRATOR_OBJECTIVES[0];
-	const objectiveText = objective.text ? t(objective.text) : written.trim();
+	const objective = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === objectiveId);
+	const objectiveText = objective ? t(objective.text) : written.trim();
 
 	const taken = projects.flatMap((project) => [project.name, project.identity?.name ?? ""]).filter(Boolean);
 	// Until the name is edited it follows the objective: a ready one names it, from scratch it is "Orchestrator N".
-	const suggestedName = objective.text ? uniqueOrchestratorName(t(objective.title), taken) : nextOrchestratorName(taken, (n) => t("projectBots.create.defaultName", { n }));
+	const suggestedName = objective ? uniqueOrchestratorName(t(objective.title), taken) : nextOrchestratorName(taken, (n) => t("projectBots.create.defaultName", { n }));
 	const [name, setName] = useState<string>();
 	const shownName = name ?? suggestedName;
 	const [color, setColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : []))));
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
-	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, local: [], cloudPicked: [] });
+	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
 
 	// An orchestrator made by an earlier Continue whose repos then failed to join: Continue only adds them again.
-	const made = useRef<{ id: string; cloud: boolean }>();
+	const made = useRef<{ id: string; cloud: boolean }>(undefined);
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string>();
 	useEffect(() => setError(undefined), [step]);
@@ -212,6 +199,7 @@ export function NewOrchestratorOnboarding() {
 			<NewOrchestratorRepos
 				draft={repos}
 				onDraft={setRepos}
+				name={shownName}
 				look={look}
 				creating={creating}
 				error={error}
@@ -222,58 +210,67 @@ export function NewOrchestratorOnboarding() {
 		);
 	}
 
+	const toRepos = () => {
+		if (shownName.trim()) setStep("repos");
+	};
 	if (step === "character") {
 		return (
 			<OnboardingDialog
 				step="character"
-				preview={<CharacterPreview name={shownName} look={look} character={character} onCharacter={setCharacter} />}
-				onBack={() => setStep("objective")}
+				preview={<CharacterPreview name={shownName} look={look} />}
+				heading={t("projectBots.create.identityTitle")}
 				onClose={close}
-			>
-				<h2 className="text-heading-sm font-semibold text-foreground">{t("projectBots.create.identityTitle")}</h2>
-				<form
-					className="flex flex-1 flex-col"
-					onSubmit={(event) => {
-						event.preventDefault();
-						if (shownName.trim()) setStep("repos");
-					}}
-				>
-					<Label htmlFor="new-orchestrator-name" className="mt-4.5 mb-2">{t("bots.name")}</Label>
-					<Input id="new-orchestrator-name" value={shownName} maxLength={64} autoFocus onChange={(event) => setName(event.target.value)} />
-					<p className="mt-4.5 mb-2.5 text-sm font-medium text-muted-foreground">{t("bots.color")}</p>
-					<BotColorPicker value={color} onChange={setColor} />
-					<div className="mt-auto flex justify-end pt-5.5">
-						<Button type="submit" variant="primary" size="lg" className="min-w-35" disabled={!shownName.trim()}>
+				footer={
+					<>
+						<OnboardingBack onClick={() => setStep("objective")} />
+						<Button variant="primary" size="lg" className="min-w-28" disabled={!shownName.trim()} onClick={toRepos}>
 							{t("bots.setup.continue")}
 						</Button>
-					</div>
-				</form>
+					</>
+				}
+			>
+				<Label htmlFor="new-orchestrator-name" className="mb-2">{t("bots.name")}</Label>
+				<Input
+					id="new-orchestrator-name"
+					value={shownName}
+					maxLength={64}
+					autoFocus
+					onChange={(event) => setName(event.target.value)}
+					onKeyDown={(event) => {
+						if (event.key === "Enter") toRepos();
+					}}
+				/>
+				<p className="mt-5 mb-2 text-sm font-medium text-foreground">{t("bots.character")}</p>
+				<CharacterGrid color={color} value={character} onChange={setCharacter} />
+				<p className="mt-5 mb-2.5 text-sm font-medium text-foreground">{t("bots.color")}</p>
+				<BotColorPicker value={color} onChange={setColor} />
 			</OnboardingDialog>
 		);
 	}
 
 	return (
-		<OnboardingDialog step="objective" preview={<ObjectivePreview objective={objective} look={look} />} onClose={close}>
-			<h2 className="text-heading-sm font-semibold text-foreground">{t("projectBots.objective.placeholder")}</h2>
-			<div role="radiogroup" aria-label={t("projectBots.create.step.objective")} className="mt-4 flex flex-col gap-1">
-				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} onSelect={() => setObjectiveId(item.id)} />)}
-			</div>
-			{objective.text ? null : (
-				<Textarea
-					aria-label={t("projectBots.objective.title")}
-					placeholder={t("projectBots.objective.placeholder")}
-					value={written}
-					maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
-					rows={3}
-					autoFocus
-					onChange={(event) => setWritten(event.target.value)}
-					className="mt-2.5 resize-none"
+		<OnboardingDialog
+			step="objective"
+			preview={
+				<ObjectivePreview
+					title={objective ? t(objective.title) : t("projectBots.objective.title")}
+					text={objectiveText || t("bots.settings.objectiveHint")}
+					look={look}
 				/>
-			)}
-			<div className="mt-auto flex justify-end pt-5.5">
-				<Button variant="primary" size="lg" className="min-w-35" disabled={!objectiveText} onClick={() => setStep("character")}>
+			}
+			heading={t("projectBots.objective.placeholder")}
+			onClose={close}
+			footer={
+				<Button variant="primary" size="lg" className="ml-auto min-w-28" disabled={!objectiveText} onClick={() => setStep("character")}>
 					{t("bots.setup.continue")}
 				</Button>
+			}
+		>
+			<div role="radiogroup" aria-label={t("projectBots.objective.title")} className="flex flex-col gap-1">
+				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} onSelect={() => setObjectiveId(item.id)} />)}
+			</div>
+			<div className="mt-1">
+				<OwnObjectiveRow value={written} checked={objectiveId === "own"} onSelect={() => setObjectiveId("own")} onChange={setWritten} />
 			</div>
 		</OnboardingDialog>
 	);

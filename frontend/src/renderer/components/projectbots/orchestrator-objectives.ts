@@ -1,4 +1,4 @@
-import { GitPullRequest, Plus, ShieldCheck, Video } from "@/components/app-icons";
+import { GitPullRequest, ShieldCheck, Video } from "@/components/app-icons";
 
 /** What a new orchestrator can start out working toward: three ready objectives, or one the user writes. */
 export const ORCHESTRATOR_OBJECTIVES = [
@@ -23,8 +23,8 @@ export const ORCHESTRATOR_OBJECTIVES = [
 		subtitle: "projectBots.objectives.securityEngineer.subtitle",
 		text: "projectBots.objectives.securityEngineer.text",
 	},
-	{ id: "scratch", icon: Plus, title: "projectBots.objectives.scratch", subtitle: undefined, text: undefined },
 ] as const;
 
 export type OrchestratorObjective = (typeof ORCHESTRATOR_OBJECTIVES)[number];
-export type OrchestratorObjectiveId = OrchestratorObjective["id"];
+/** A ready objective, or "own" for one the user writes. */
+export type OrchestratorObjectiveId = OrchestratorObjective["id"] | "own";

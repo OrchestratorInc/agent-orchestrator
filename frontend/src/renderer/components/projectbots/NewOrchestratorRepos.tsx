@@ -1,4 +1,4 @@
-import { Cloud, FolderOpen, Laptop, LoaderCircle, Plus, XIcon } from "@/components/app-icons";
+import { Cloud, FolderOpen, GitFork, Laptop, LoaderCircle, Search, XIcon } from "@/components/app-icons";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
@@ -24,11 +24,9 @@ import { projectTileColor } from "../ProjectIcon";
 import { SearchablePicker } from "../SearchablePicker";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
 import { Spinner } from "../ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
-import { OnboardingDialog } from "./OnboardingDialog";
+import { OnboardingBack, OnboardingDialog, PreviewMascot, RadioDot } from "./OnboardingDialog";
 
 /** A repo the orchestrator will coordinate: a folder (or, in Cloud, a GitHub URL) and its name. */
 export type PickedRepo = { path: string; name: string };
@@ -92,46 +90,74 @@ function RepoRow({ tile, name, detail, mono, busy, warning, checked, onToggle }:
 	);
 }
 
-function AddAnotherRow({ disabled, onClick }: { disabled?: boolean; onClick: () => void }) {
-	const { t } = useTranslation();
+/** An action at the end of the list, drawn as a row: an outlined tile and what it does. */
+function AddRow({ icon, label, disabled, onClick }: { icon: ReactNode; label: string; disabled?: boolean; onClick: () => void }) {
 	return (
 		<Pressable disabled={disabled} onClick={onClick} className="flex min-h-12.5 items-center gap-3.5 rounded-md px-3 text-left hover:bg-interactive-hover disabled:opacity-50">
-			<RepoTile className="border border-dashed border-border-strong text-muted-foreground"><Plus className="size-icon-sm" /></RepoTile>
-			<span className="text-control font-medium text-foreground">{t("projectBots.create.addAnother")}</span>
+			<RepoTile className="text-muted-foreground ring-1 ring-inset ring-border-strong">{icon}</RepoTile>
+			<span className="text-control font-medium text-foreground">{label}</span>
 		</Pressable>
 	);
 }
 
-function OrDivider() {
+/** Where its agents work, as two cards that are radios. */
+function PlaceCards({ cloud, disabled, onCloud }: { cloud: boolean; disabled?: boolean; onCloud: (cloud: boolean) => void }) {
 	const { t } = useTranslation();
+	const card = (value: boolean, Icon: typeof Laptop, label: string) => (
+		<Pressable
+			role="radio"
+			aria-checked={cloud === value}
+			disabled={disabled}
+			onClick={() => onCloud(value)}
+			className={cn(
+				"flex h-12 items-center gap-2.5 rounded-lg px-4 text-left text-control font-medium ring-inset",
+				cloud === value ? "bg-interactive-hover text-foreground ring-1 ring-border-strong" : "text-muted-foreground ring-1 ring-border hover:bg-interactive-hover",
+			)}
+		>
+			<Icon aria-hidden="true" className="size-icon-md" />
+			<span className="flex-1">{label}</span>
+			<RadioDot checked={cloud === value} />
+		</Pressable>
+	);
 	return (
-		<div className="flex items-center gap-2.5 text-xs text-muted-foreground" aria-hidden="true">
-			<span className="h-px flex-1 bg-border" />
-			{t("common.or")}
-			<span className="h-px flex-1 bg-border" />
+		<div role="radiogroup" aria-label={t("projectBots.create.placementQuestion")} className="grid grid-cols-2 gap-2.5">
+			{card(false, Laptop, t("createProject.placementLocal"))}
+			{card(true, Cloud, t("createProject.placementCloud"))}
 		</div>
 	);
 }
 
-/** Add another, open: a link to clone (on this computer) or a repository to search (in Cloud), or a local folder. */
-function AddPanel({ children, onCancel, onFolder, folderDisabled }: { children: ReactNode; onCancel: () => void; onFolder: () => void; folderDisabled?: boolean }) {
-	const { t } = useTranslation();
+/** A Cloud step that comes before the repos (sign in, or a plan with orchestrators): one centred block. */
+function CloudGate({ text, children }: { text: string; children: ReactNode }) {
 	return (
-		<div className="my-1 flex animate-in fade-in-0 duration-moderate flex-col gap-2.5 rounded-md border border-border bg-popover p-3 motion-reduce:animate-none" data-repo-add-panel="">
-			<div className="flex items-center gap-2">
-				<div className="flex min-w-0 flex-1 items-center gap-2">{children}</div>
-				<Button variant="quiet" size="icon" aria-label={t("createProject.cancel")} onClick={onCancel}>
-					<XIcon aria-hidden="true" className="size-icon-md" />
-				</Button>
-			</div>
-			<OrDivider />
-			<Button variant="secondary" disabled={folderDisabled} onClick={onFolder}>
-				<FolderOpen aria-hidden="true" />
-				{t("bots.repos.openFolder")}
-			</Button>
+		<div className="mt-3 flex flex-col items-center rounded-lg bg-input/50 px-6 py-6.5 text-center ring-1 ring-inset ring-border">
+			<RepoTile className="size-10 bg-muted text-muted-foreground"><Cloud className="size-icon-lg" /></RepoTile>
+			<p className="mt-3.5 mb-4 max-w-85 text-sm text-muted-foreground">{text}</p>
+			{children}
 		</div>
 	);
 }
+
+const SHOWN_CHIPS = 4;
+
+/** The preview on the repos step: the orchestrator, its name and the repos it will coordinate. */
+function ReposPreview({ name, look, picked, note }: { name: string; look: string; picked: readonly string[]; note: string }) {
+	const { t } = useTranslation();
+	return (
+		<>
+			<PreviewMascot look={look} />
+			<h3 className="mt-5 text-heading-sm font-semibold text-foreground">{name.trim() || "…"}</h3>
+			<p className="mt-1 mb-3.5 text-control text-muted-foreground">{note}</p>
+			<div className="flex flex-wrap justify-center gap-1.5">
+				{picked.slice(0, SHOWN_CHIPS).map((repo) => <span key={repo} className="rounded-sm bg-interactive-hover px-2 py-0.5 font-mono text-xs text-foreground">{repo}</span>)}
+				{picked.length > SHOWN_CHIPS ? <span className="px-2 py-0.5 text-xs text-muted-foreground">{t("projectBots.create.moreRepos", { n: picked.length - SHOWN_CHIPS })}</span> : null}
+			</div>
+		</>
+	);
+}
+
+/** Past this many repos the list gets a filter and scrolls inside its card. */
+const LONG_LIST = 6;
 
 /**
  * The New orchestrator pop-up's last step: which repos it coordinates, with
@@ -140,9 +166,10 @@ function AddPanel({ children, onCancel, onFolder, folderDisabled }: { children: 
  * in, the repositories its GitHub App grants and a folder to upload. Links
  * clone, in their rows, when Continue is pressed; then `onCreate` makes it.
  */
-export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, onBack, onClose, onCreate }: {
+export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, error, onBack, onClose, onCreate }: {
 	draft: RepoDraft;
 	onDraft: (draft: RepoDraft) => void;
+	name: string;
 	look: string;
 	creating: boolean;
 	error?: string;
@@ -163,6 +190,7 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 
 	const [adding, setAdding] = useState(false);
 	const [url, setUrl] = useState("");
+	const [query, setQuery] = useState("");
 	const [urlError, setUrlError] = useState<string>();
 	const [cloneParent, setCloneParent] = useState(lastCloneParent);
 	// What each row is doing while Continue clones it, or why it can't join.
@@ -178,7 +206,7 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 		if (session.status === "authenticated") setSignInStarted(false);
 	}, [session.status]);
 
-	// This computer's projects as folders to suggest; never a folder Orchestrator owns.
+	// Every one of this computer's projects, as folders to pick; never a folder Orchestrator owns.
 	const { data: workspaces = [] } = useWorkspaceQuery();
 	const candidates = useMemo(
 		() => botRepoCandidates(
@@ -186,6 +214,7 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 			workspaces
 				.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path && !workspace.rootManaged)
 				.map((workspace) => ({ path: workspace.path, name: workspace.name })),
+			Number.POSITIVE_INFINITY,
 		),
 		[workspaces],
 	);
@@ -318,11 +347,9 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 	};
 
 	const signInCard = (
-		<div className="mt-3.5 flex flex-col gap-3 rounded-lg bg-muted p-4" data-cloud-sign-in="">
-			<p className="text-sm text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
+		<CloudGate text={t("createProject.cloudSignInPrompt")}>
 			<Button
 				variant="primary"
-				size="lg"
 				loading={signInStarted}
 				loadingLabel={t("cloudSuggest.signingInShort")}
 				disabled={session.status === "loading"}
@@ -334,16 +361,14 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 			>
 				{t("shell.signInToAOCloud")}
 			</Button>
-			{signInStarted ? <p className="text-center text-xs text-muted-foreground" aria-live="polite">{t("cloudSuggest.signingIn")}</p> : null}
-		</div>
+			{signInStarted ? <p className="mt-2.5 text-xs text-muted-foreground" aria-live="polite">{t("cloudSuggest.signingIn")}</p> : null}
+		</CloudGate>
 	);
 
 	const upgradeCard = (
-		<div className="mt-3.5 flex flex-col gap-3 rounded-lg bg-muted p-4" data-cloud-upgrade="">
-			<p className="text-sm text-muted-foreground">{t("projectBots.create.cloudUpgrade")}</p>
+		<CloudGate text={t("projectBots.create.cloudUpgrade")}>
 			<Button
 				variant="primary"
-				size="lg"
 				onClick={() => {
 					onClose();
 					openCloudUpgrade("plan_refusal");
@@ -351,13 +376,19 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 			>
 				{t("cloud.planLimit.upgrade")}
 			</Button>
-		</div>
+		</CloudGate>
 	);
 
-	let list: ReactNode;
+	const folderRow = (onClick: () => void, disabled?: boolean) => (
+		<AddRow icon={<FolderOpen className="size-icon-sm" />} label={t("bots.repos.openFolder")} disabled={disabled} onClick={onClick} />
+	);
+
+	let rows: ReactNode;
+	let adds: ReactNode = null;
+	let long = false;
 	if (cloud) {
 		const progress = sources.progress;
-		list = (
+		rows = (
 			<>
 				{draft.cloudPicked.map((repoUrl) => {
 					const fullName = sources.granted.find((repo) => repo.url === repoUrl)?.fullName ?? gitHubFullNameFromRemote(repoUrl) ?? repoUrl;
@@ -381,46 +412,46 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 					<div className="flex min-h-14.5 items-center gap-3.5 px-3">
 						<GitHubTile />
 						<span className="flex-1 text-control font-medium text-foreground">{t("report.github")}</span>
-						<Button variant="primary" size="sm" disabled={sources.connecting} onClick={sources.connect}>
+						<Button variant="secondary" size="sm" disabled={sources.connecting} onClick={sources.connect}>
 							{t("projectBots.cloudRepos.connectGitHub")}
 						</Button>
 					</div>
 				)}
-				{adding ? (
-					<AddPanel
-						onCancel={() => setAdding(false)}
-						folderDisabled={sources.busy}
-						onFolder={() => {
-							setAdding(false);
-							sources.openFolder();
-						}}
-					>
-						{sources.connected ? (
-							<SearchablePicker
-								ariaLabel={t("cloudRepos.selectAdditional")}
-								placeholder={t("createProject.searchRepositories")}
-								searchPlaceholder={t("createProject.searchRepositories")}
-								value=""
-								defaultOpen
-								className="w-full"
-								options={sources.granted.filter((repo) => !draft.cloudPicked.includes(repo.url)).map((repo) => ({ value: repo.url, label: repo.fullName, private: repo.isPrivate }))}
-								onChange={(repoUrl) => {
-									if (!repoUrl) return;
-									update({ cloudPicked: [...draft.cloudPicked, repoUrl] });
-									setAdding(false);
-								}}
-							/>
-						) : null}
-					</AddPanel>
-				) : (
-					<AddAnotherRow disabled={busy || sources.busy} onClick={() => setAdding(true)} />
-				)}
+			</>
+		);
+		adds = adding && sources.connected ? (
+			<div className="flex items-center gap-1 px-1 py-1">
+				<SearchablePicker
+					ariaLabel={t("cloudRepos.selectAdditional")}
+					placeholder={t("createProject.searchRepositories")}
+					searchPlaceholder={t("createProject.searchRepositories")}
+					value=""
+					defaultOpen
+					className="min-w-0 flex-1"
+					options={sources.granted.filter((repo) => !draft.cloudPicked.includes(repo.url)).map((repo) => ({ value: repo.url, label: repo.fullName, private: repo.isPrivate }))}
+					onChange={(repoUrl) => {
+						if (!repoUrl) return;
+						update({ cloudPicked: [...draft.cloudPicked, repoUrl] });
+						setAdding(false);
+					}}
+				/>
+				<Button variant="quiet" size="icon" aria-label={t("createProject.cancel")} onClick={() => setAdding(false)}>
+					<XIcon aria-hidden="true" className="size-icon-md" />
+				</Button>
+			</div>
+		) : (
+			<>
+				{sources.connected ? <AddRow icon={<Search className="size-icon-sm" />} label={t("createProject.searchRepositories")} disabled={busy || sources.busy} onClick={() => setAdding(true)} /> : null}
+				{folderRow(sources.openFolder, busy || sources.busy)}
 			</>
 		);
 	} else {
-		list = (
+		long = localRows.length > LONG_LIST;
+		const needle = query.trim().toLowerCase();
+		const shown = long && needle ? localRows.filter((row) => row.name.toLowerCase().includes(needle)) : localRows;
+		rows = (
 			<>
-				{localRows.map((row) => {
+				{shown.map((row) => {
 					const status = rowStatus[row.key];
 					return (
 						<RepoRow
@@ -436,75 +467,92 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 						/>
 					);
 				})}
-				{adding ? (
-					<AddPanel onCancel={() => setAdding(false)} onFolder={() => void openLocalFolder()}>
-						<Input
-							aria-label={t("createProject.cloneRepositoryUrl")}
-							placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
-							value={url}
-							autoFocus
-							maxLength={4096}
-							aria-invalid={urlError ? true : undefined}
-							onChange={(event) => {
-								setUrl(event.target.value);
-								setUrlError(undefined);
+				{shown.length === 0 ? <p className="px-3 py-4 text-sm text-muted-foreground">{t("projectBots.create.noReposMatch", { query: query.trim() })}</p> : null}
+			</>
+		);
+		adds = adding ? (
+			<div className="flex animate-in fade-in-0 duration-moderate flex-col gap-2 px-1.5 pt-1.5 pb-1 motion-reduce:animate-none" data-repo-add-panel="">
+				<div className="flex h-control-lg items-center gap-1 rounded-(--radius-control) bg-input/50 pr-1 pl-3 ring-1 ring-inset ring-border focus-within:ring-border-strong">
+					<GitFork aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+					<input
+						aria-label={t("createProject.cloneRepositoryUrl")}
+						placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
+						value={url}
+						autoFocus
+						maxLength={4096}
+						aria-invalid={urlError ? true : undefined}
+						onChange={(event) => {
+							setUrl(event.target.value);
+							setUrlError(undefined);
+						}}
+						onKeyDown={(event) => {
+							if (event.key === "Enter") {
+								event.preventDefault();
+								addClone();
+							}
+						}}
+						className="h-full min-w-0 flex-1 bg-transparent px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground"
+					/>
+					<Button variant="quiet" size="icon-sm" aria-label={t("createProject.cancel")} onClick={() => setAdding(false)}>
+						<XIcon aria-hidden="true" className="size-icon-sm" />
+					</Button>
+					<Button variant="secondary" size="sm" disabled={!url.trim()} onClick={addClone}>
+						{t("createProject.clone")}
+					</Button>
+				</div>
+				{repoName ? (
+					<p className="px-0.5 text-xs text-muted-foreground">
+						{t("bots.setup.clone.folderHint", { path: joinCloneDestination(cloneParent, repoName) })}{" "}
+						<Pressable
+							className="font-medium text-foreground hover:underline"
+							onClick={() => {
+								void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
+									if (chosen) setCloneParent(chosen);
+								});
 							}}
-							onKeyDown={(event) => {
-								if (event.key === "Enter") {
-									event.preventDefault();
-									addClone();
-								}
-							}}
-						/>
-						<Button variant="primary" disabled={!url.trim()} onClick={addClone}>
-							{t("createProject.clone")}
-						</Button>
-					</AddPanel>
-				) : (
-					<AddAnotherRow disabled={busy} onClick={() => setAdding(true)} />
-				)}
+						>
+							{t("bots.setup.clone.otherFolder")}
+						</Pressable>
+					</p>
+				) : null}
+			</div>
+		) : (
+			<>
+				<AddRow icon={<GitFork className="size-icon-sm" />} label={t("projectBots.create.cloneFromUrl")} disabled={busy} onClick={() => setAdding(true)} />
+				{folderRow(() => void openLocalFolder(), busy)}
 			</>
 		);
 	}
 
-	const clonePath = adding && !cloud && repoName ? (
-		<div className="-mt-1 mb-1 flex items-center gap-2.5 px-1">
-			<p className="min-w-0 flex-1 text-xs text-muted-foreground">{t("bots.setup.clone.folderHint", { path: joinCloneDestination(cloneParent, repoName) })}</p>
-			<Button
-				variant="secondary"
-				size="xs"
-				onClick={() => {
-					void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
-						if (chosen) setCloneParent(chosen);
-					});
-				}}
-			>
-				{t("bots.setup.clone.otherFolder")}
-			</Button>
-		</div>
-	) : null;
-
+	const pickedNames = cloud
+		? draft.cloudPicked.map((repoUrl) => (sources.granted.find((repo) => repo.url === repoUrl)?.fullName ?? gitHubFullNameFromRemote(repoUrl) ?? repoUrl).split("/").pop() ?? repoUrl)
+		: pickedLocalRows.map((row) => row.name);
+	const note = pickedNames.length ? t("projectBots.create.willCoordinate") : t("projectBots.create.noReposYet");
 	const shownError = stepError ?? error ?? urlError;
 	return (
-		<OnboardingDialog step="repos" onBack={busy ? undefined : onBack} onClose={onClose}>
-			<h2 className="text-heading-sm font-semibold text-foreground">{t("bots.setup.reposQuestion")}</h2>
-			<p className="mt-0.5 text-sm text-muted-foreground">{t("bots.setup.pickMore")}</p>
-			{cloudEnabled || cloudLoading ? (
-				<Tabs value={cloud ? "cloud" : "local"} onValueChange={(value) => !busy && update({ cloud: value === "cloud" })}>
-					<TabsList variant="segmented" aria-label={t("projectBots.create.placementQuestion")} className="mt-4 grid w-full grid-cols-2">
-						<TabsTrigger value="local" disabled={busy}>
-							<Laptop aria-hidden="true" className="size-icon-sm" />
-							{t("createProject.placementLocal")}
-						</TabsTrigger>
-						<TabsTrigger value="cloud" disabled={busy}>
-							<Cloud aria-hidden="true" className="size-icon-sm" />
-							{t("createProject.placementCloud")}
-						</TabsTrigger>
-					</TabsList>
-				</Tabs>
-			) : null}
+		<OnboardingDialog
+			step="repos"
+			preview={<ReposPreview name={name} look={look} picked={pickedNames} note={note} />}
+			heading={t("bots.setup.reposQuestion")}
+			subheading={t("bots.setup.pickMore")}
+			onClose={onClose}
+			footer={toSetUp ? null : (
+				<>
+					<OnboardingBack onClick={onBack} disabled={busy} />
+					<Button variant="secondary" size="lg" disabled={busy || !canMake} onClick={() => void onCreate(cloud, [])}>
+						{t("bots.setup.later")}
+					</Button>
+					{canMake ? (
+						<Button variant="primary" size="lg" className="min-w-28" loading={busy} disabled={busy || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
+							{t("bots.setup.continue")}
+						</Button>
+					) : null}
+				</>
+			)}
+		>
+			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} disabled={busy} onCloud={(value) => update({ cloud: value })} /> : null}
 			{toSetUp ? (
-				<div className="mt-3.5">
+				<div className="mt-3">
 					<BotRepoSetupQueue
 						items={toSetUp}
 						look={look}
@@ -523,31 +571,36 @@ export function NewOrchestratorRepos({ draft, onDraft, look, creating, error, on
 			) : cloudState === "upgrade" ? (
 				upgradeCard
 			) : cloudState === "loading" ? (
-				<div className="mt-3.5 flex justify-center py-6"><Spinner /></div>
+				<div className="mt-3 flex justify-center py-6"><Spinner /></div>
 			) : cloud && sources.asking ? (
-				<div className="mt-3.5">{sources.element}</div>
+				<div className="mt-3">{sources.element}</div>
 			) : (
 				<>
-					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3.5 flex flex-col rounded-lg border border-border bg-input/50 p-1.5">
-						{list}
+					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col rounded-lg bg-input/50 p-1.5 ring-1 ring-inset ring-border">
+						{long ? (
+							<div className="mb-1 flex h-10 items-center gap-2 border-b border-border pr-3 pl-3">
+								<Search aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+								<input
+									aria-label={t("projectBots.create.filterRepos")}
+									placeholder={t("projectBots.create.filterRepos")}
+									value={query}
+									onChange={(event) => setQuery(event.target.value)}
+									className="h-full min-w-0 flex-1 bg-transparent text-control text-foreground outline-none placeholder:text-muted-foreground"
+								/>
+								<span className="shrink-0 text-xs text-muted-foreground">{t("projectBots.create.reposSelected", { count: pickedLocalRows.length })}</span>
+							</div>
+						) : null}
+						<div className={cn("flex flex-col", long && (adding ? "max-h-37 overflow-y-auto" : "max-h-49 overflow-y-auto"))} data-repo-list="">
+							{rows}
+						</div>
+						<div className={cn(long && !adding ? "mt-1 grid grid-cols-2 gap-1 border-t border-border pt-1" : "flex flex-col", long && adding && "mt-1 border-t border-border")}>
+							{adds}
+						</div>
 					</div>
-					{clonePath}
 					{cloud && sources.element ? <div className="mt-2">{sources.element}</div> : null}
 				</>
 			)}
 			{shownError ? <p role="alert" className="mt-3 text-sm text-error">{shownError}</p> : null}
-			{toSetUp ? null : (
-				<div className="mt-auto flex gap-2.5 pt-4.5">
-					<Button variant="quiet" size="lg" className="mr-auto" disabled={busy || !canMake} onClick={() => void onCreate(cloud, [])}>
-						{t("bots.setup.later")}
-					</Button>
-					{canMake ? (
-						<Button variant="primary" size="lg" className="min-w-35" loading={busy} disabled={busy || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
-							{t("bots.setup.continue")}
-						</Button>
-					) : null}
-				</div>
-			)}
 		</OnboardingDialog>
 	);
 }
