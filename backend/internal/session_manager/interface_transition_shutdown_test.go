@@ -456,6 +456,7 @@ type hookTransitionChat struct {
 	*transitionChat
 	onPreflight func() error
 	onArm       func() error
+	onPrepare   func(context.Context) error
 	onStart     func() error
 }
 
@@ -479,6 +480,17 @@ func (c *hookTransitionChat) ArmChatHandoff(ctx context.Context, id domain.Sessi
 		}
 	}
 	return c.transitionChat.ArmChatHandoff(ctx, id, policy)
+}
+
+func (c *hookTransitionChat) PrepareChatHandoff(ctx context.Context, id domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
+	if c.onPrepare != nil {
+		hook := c.onPrepare
+		c.onPrepare = nil
+		if err := hook(ctx); err != nil {
+			return err
+		}
+	}
+	return c.transitionChat.PrepareChatHandoff(ctx, id, policy)
 }
 
 func (c *hookTransitionChat) StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error) {
@@ -1150,4 +1162,45 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 		}
 		assertNextSwitchCompletes(t, restarted, reopened, sessionID, domain.SessionModeChat, domain.SessionInterfaceTransitionDrain)
 	})
+}
+
+func TestInterfaceTransitionDaemonShutdownDuringPreparePreservesChatDispatchFence(t *testing.T) {
+	daemonCtx, stopDaemon := context.WithCancel(context.Background())
+	defer stopDaemon()
+	m, st, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	m.backgroundContext = daemonCtx
+	entered := make(chan struct{})
+	var prepareCause error
+	m.chat = &hookTransitionChat{
+		transitionChat: chat,
+		onPrepare: func(ctx context.Context) error {
+			close(entered)
+			<-ctx.Done()
+			prepareCause = context.Cause(ctx)
+			return ctx.Err()
+		},
+	}
+
+	tr, err := m.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeTUI,
+		domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	if err != nil {
+		t.Fatalf("start transition: %v", err)
+	}
+	<-entered
+
+	stopDaemon()
+	waitTransitionRunDone(t, m, "session-1")
+
+	if !errors.Is(prepareCause, ports.ErrChatHandoffPreserveFence) {
+		t.Fatalf("prepare cancellation cause = %v, want ErrChatHandoffPreserveFence", prepareCause)
+	}
+	select {
+	case <-chat.aborted:
+		t.Fatal("daemon shutdown during prepare aborted the Chat dispatch fence")
+	default:
+	}
+	got, found, err := st.GetSessionInterfaceTransition(context.Background(), tr.ID)
+	if err != nil || !found || got.Phase != domain.SessionInterfaceTransitionDraining {
+		t.Fatalf("transition after shutdown = %+v found=%v err=%v, want active draining", got, found, err)
+	}
 }
