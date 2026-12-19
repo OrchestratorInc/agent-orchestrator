@@ -94,7 +94,10 @@ function ScratchRow({ checked }: { checked: boolean }) {
 			<span aria-hidden="true" className="flex h-6 w-7 shrink-0 items-center justify-center text-muted-foreground">
 				<PencilLine className="size-icon-sm" />
 			</span>
-			<span className="min-w-0 flex-1 truncate text-control font-medium text-foreground">{t("projectBots.objectives.scratch")}</span>
+			<span className="flex min-w-0 flex-1 flex-col">
+				<span className="truncate text-control font-medium text-foreground">{t("projectBots.objectives.scratch")}</span>
+				<span className="truncate text-label text-muted-foreground">{t("projectBots.objectives.writeOwn")}</span>
+			</span>
 		</RadioGroupPrimitive.Item>
 	);
 }
