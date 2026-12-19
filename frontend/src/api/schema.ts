@@ -10579,10 +10579,13 @@ export interface components {
             url: string;
         };
         ControllersUsageCloudHour: {
+            /** @description The coding agent whose account made the requests, which the usage is counted under: a review's reviewer, or the agent before a switch, can differ from harness. Defaults to harness. */
+            agent?: string;
             /** Format: int64 */
             cacheCreationInputTokens: number;
             /** Format: int64 */
             cacheReadInputTokens: number;
+            /** @description The session's coding agent now. */
             harness?: string;
             /** Format: date-time */
             hour: string;

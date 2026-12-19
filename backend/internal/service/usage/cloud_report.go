@@ -50,13 +50,19 @@ func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.U
 	cached := max(hour.CacheReadInputTokens, 0)
 	output := max(hour.OutputTokens, 0)
 	var zero int64
+	// The usage is the agent's whose account made the requests, not the
+	// session's agent now: a Claude Code session's agy review is agy's.
+	agent := hour.Agent
+	if agent == "" {
+		agent = hour.Harness
+	}
 	event := domain.UsageReportEvent{
 		CreatedAt: hour.Hour, ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model,
 		// InputTokens is left out: an hour's sum must not be read as one
 		// request's long context.
 		Tokens:           domain.UsageTokenMetrics{CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &output},
 		CacheWriteTokens: &write, CacheWrite1hTokens: &zero,
-		Harness: hour.Harness, SessionID: hour.SessionID, ProjectID: hour.ProjectID, SessionTitle: hour.SessionTitle,
+		Harness: agent, SessionHarness: hour.Harness, SessionID: hour.SessionID, ProjectID: hour.ProjectID, SessionTitle: hour.SessionTitle,
 		Requests: max(hour.Requests, 1),
 	}
 	if snapshot == nil {

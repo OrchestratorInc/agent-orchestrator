@@ -59,7 +59,11 @@ export function cloudReportHours(hours: readonly CloudCpTokenUsageHour[]) {
 		hour: hour.hour,
 		sessionId: hour.sessionId,
 		sessionTitle: hour.sessionTitle,
+		// The session's agent now, for its row in the Session breakdown; the
+		// usage itself is counted under agent, the one whose account made the
+		// requests (a review's reviewer, the agent before a switch).
 		harness: hour.harness || hour.agent,
+		agent: hour.agent,
 		projectId: hour.projectId,
 		upstream: hour.upstream,
 		model: hour.model,
