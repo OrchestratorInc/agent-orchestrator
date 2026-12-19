@@ -1252,9 +1252,11 @@ func TestSandboxAllowsNetworkFollowsTheCodexSandbox(t *testing.T) {
 	}{
 		{"full access at launch", false, false, ports.PermissionModeDefault, "", true},
 		{"accept edits at launch", false, false, ports.PermissionModeAcceptEdits, "", false},
-		{"auto at launch", false, false, ports.PermissionModeAuto, "", false},
+		{"auto at launch", false, false, ports.PermissionModeAuto, "", true},
 		{"turn narrows full access", false, false, ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, false},
 		{"turn widens accept edits", false, false, ports.PermissionModeAcceptEdits, ports.PermissionModeDefault, true},
+		{"auto turn widens accept edits", false, false, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto, true},
+		{"accept-edits turn narrows auto", false, false, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, false},
 		{"read-only reviewer", true, false, ports.PermissionModeAcceptEdits, "", true},
 		{"read-only background", true, true, ports.PermissionModeAcceptEdits, "", false},
 		{"background cannot widen access", true, true, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, false},
@@ -1282,6 +1284,57 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly, false)
 		if policy != tc.policy || sandbox != tc.sandbox || reviewer != tc.reviewer {
 			t.Errorf("approval settings(%q, readOnly=%t) = %q/%q/%q, want %q/%q/%q", tc.mode, tc.readOnly, policy, sandbox, reviewer, tc.policy, tc.sandbox, tc.reviewer)
+		}
+	}
+}
+
+// Auto keeps Codex's workspace-write sandbox but must keep network so a worker
+// can reach AO's loopback daemon; accept-edits stays network-free.
+func TestAutoTurnKeepsNetworkForTheDaemon(t *testing.T) {
+	params := map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, false, false, false)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "workspaceWrite", "networkAccess": true}) {
+		t.Fatalf("auto turn sandbox = %#v", params["sandboxPolicy"])
+	}
+	params = map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAcceptEdits}, false, false, false)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "workspaceWrite", "networkAccess": false}) {
+		t.Fatalf("accept-edits turn sandbox = %#v", params["sandboxPolicy"])
+	}
+	params = map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, false, false, true)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "workspaceWrite", "networkAccess": false}) {
+		t.Fatalf("network-isolated auto turn sandbox = %#v", params["sandboxPolicy"])
+	}
+	// A turn that names no approval sends no sandbox, so the thread's own
+	// launch posture (threadConfig) decides network.
+	params = map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{}, false, false, false)
+	if _, ok := params["sandboxPolicy"]; ok {
+		t.Fatalf("empty-approval turn sent a sandbox: %#v", params)
+	}
+}
+
+// An Auto thread opens with workspace-write network on, so a caller that never
+// sets a per-turn approval (an Auto side chat) still reaches AO's daemon.
+// Other modes and restricted launches keep their sandbox untouched.
+func TestThreadConfigGrantsAutoNetwork(t *testing.T) {
+	const key = "sandbox_workspace_write.network_access"
+	for _, tc := range []struct {
+		name string
+		conv *conversation
+		want bool
+	}{
+		{"auto", &conversation{launchMode: ports.PermissionModeAuto}, true},
+		{"accept edits", &conversation{launchMode: ports.PermissionModeAcceptEdits}, false},
+		{"full access", &conversation{launchMode: ports.PermissionModeDefault}, false},
+		{"auto read-only", &conversation{launchMode: ports.PermissionModeAuto, readOnly: true}, false},
+		{"auto no file edits", &conversation{launchMode: ports.PermissionModeAuto, noFileEdits: true}, false},
+		{"auto network disabled", &conversation{launchMode: ports.PermissionModeAuto, disableNetwork: true}, false},
+	} {
+		_, got := tc.conv.threadConfig("", nil)[key]
+		if got != tc.want {
+			t.Errorf("%s: %s set = %v, want %v", tc.name, key, got, tc.want)
 		}
 	}
 }

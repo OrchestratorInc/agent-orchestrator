@@ -645,7 +645,8 @@ func applyTurnSettings(
 		policy, sandbox := approvalSettings(settings.Approval)
 		params["approvalPolicy"] = policy
 		params["approvalsReviewer"] = approvalReviewer(settings.Approval)
-		params["sandboxPolicy"] = turnSandboxPolicy(sandbox)
+		auto := ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto
+		params["sandboxPolicy"] = turnSandboxPolicy(sandbox, auto && !disableNetwork)
 	}
 	if noFileEdits && !readOnly {
 		// Every turn restates the no-edit posture, so no approval mode can reopen
@@ -665,11 +666,12 @@ func applyTurnSettings(
 }
 
 // turnSandboxPolicy converts a thread-level sandbox name into the tagged object
-// turn/start expects.
-func turnSandboxPolicy(sandbox string) map[string]any {
+// turn/start expects. Workspace-write always states its network access, so an
+// accept-edits turn on an Auto thread closes the network Auto opened.
+func turnSandboxPolicy(sandbox string, networkAccess bool) map[string]any {
 	switch sandbox {
 	case "workspace-write":
-		return map[string]any{"type": "workspaceWrite"}
+		return map[string]any{"type": "workspaceWrite", "networkAccess": networkAccess}
 	case "read-only":
 		return map[string]any{"type": "readOnly"}
 	default:

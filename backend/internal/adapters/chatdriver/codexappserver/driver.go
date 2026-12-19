@@ -656,6 +656,11 @@ func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServer
 	if effort != "" {
 		config["model_reasoning_effort"] = effort
 	}
+	if c.autoKeepsNetwork() {
+		// Same override the TUI passes for Auto, so a thread opened without a
+		// per-turn approval (an Auto side chat) still reaches AO's daemon.
+		config["sandbox_workspace_write.network_access"] = true
+	}
 	if len(servers) == 0 {
 		return config
 	}
@@ -937,9 +942,9 @@ func approvalReviewer(mode ports.PermissionMode) string {
 }
 
 // SandboxAllowsNetwork reports whether this thread's agent can reach the
-// network. Codex's workspace-write sandbox, used for accept-edits and auto, has
-// no network (AO never grants it), while full access and the read-only
-// reviewer sandbox do.
+// network. Auto keeps network in its workspace-write sandbox so a worker can
+// reach AO's loopback daemon, accept-edits does not, and full access and the
+// read-only reviewer sandbox do.
 func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool {
 	if c.disableNetwork {
 		return false
@@ -950,8 +955,19 @@ func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool 
 	if turnMode == "" {
 		turnMode = c.launchMode
 	}
+	if ports.NormalizePermissionMode(turnMode) == ports.PermissionModeAuto {
+		return true
+	}
 	_, sandbox := approvalSettings(turnMode)
 	return sandbox == "danger-full-access"
+}
+
+// autoKeepsNetwork reports whether the thread opens in Auto's workspace-write
+// sandbox with network on. Read-only, no-file-edits and network-isolated
+// launches keep their own sandbox.
+func (c *conversation) autoKeepsNetwork() bool {
+	return ports.NormalizePermissionMode(c.launchMode) == ports.PermissionModeAuto &&
+		!c.readOnly && !c.noFileEdits && !c.disableNetwork
 }
 
 // launchApprovalSettings maps a launch onto Codex's thread settings. A reviewer

@@ -37,8 +37,13 @@ func TestSideConversationsPreserveProviderToolDefaults(t *testing.T) {
 				t.Fatal(err)
 			}
 			config := params["config"].(map[string]any)
-			if len(config) != 3 || config["model_reasoning_effort"] != "high" || params["developerInstructions"] != cfg.SystemPrompt || params["sandbox"] == "read-only" {
+			if len(config) != 4 || config["model_reasoning_effort"] != "high" || params["developerInstructions"] != cfg.SystemPrompt || params["sandbox"] == "read-only" {
 				t.Fatalf("inherited configuration changed: %+v", params)
+			}
+			// Side turns carry no per-turn approval, so the Auto thread itself
+			// must open with network to reach AO's daemon.
+			if config["sandbox_workspace_write.network_access"] != true {
+				t.Fatalf("auto side %s opened without network: %+v", operation, config)
 			}
 			// Every open path, including the fork, carries AO's tool server so a
 			// side has its tools from the first turn rather than after a restart.
