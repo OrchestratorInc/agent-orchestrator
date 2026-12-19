@@ -188,6 +188,8 @@ describe("the cloud session list follows the organization's stream", () => {
 	it("keeps the cached list on a 304", async () => {
 		const { result } = await mount();
 		const before = result.current.data;
+		// Mounting already ended on a 304 (the stream's first version), so the stored page must be what it shows.
+		expect(before?.map((item) => item.id)).toEqual(["s-1"]);
 		// A change this person's list does not show: the ETag stays.
 		send("v9");
 		expect(await readsDuring(SECOND)).toBe(1);
