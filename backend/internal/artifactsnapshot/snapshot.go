@@ -353,7 +353,8 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		total += copied.size
 		snap.pageFiles = append(snap.pageFiles, copied)
 	}
-	snap.skipped = append(skipped, report.Skipped()...)
+	skipped = append(skipped, report.Skipped()...)
+	snap.skipped = skipped
 	return nil
 }
 

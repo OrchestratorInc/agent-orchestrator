@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import {
 	isSharePage,
 	MAX_PAGE_FILES,
 	MAX_PAGE_LOOKUPS,
+	MAX_SCRIPT_GUESSES,
 	pageFileReferences,
 	pageImportMap,
 	readLocalPageFile,
@@ -27,6 +28,8 @@ import {
 	maskedSource,
 	MAX_SCANNED_PAGE_FILES_BYTES,
 } from "./cloud-share-page-files";
+
+const SHARED_CASES = JSON.parse(readFileSync(path.resolve(__dirname, "../../../backend/pkg/sharepage/testdata/script_guesses.json"), "utf8")) as Array<{ name: string; js: string; guesses: string[]; loads: string[] }>;
 
 describe("pageFileReferences", () => {
 	it("takes a script's src only for a type a browser runs, or one a library on the page fetches", () => {
@@ -1212,8 +1215,8 @@ const icon = new Image(); icon.src = "icons/" + kind;
 		const { files, skipped } = await findPageFiles("proto/index.html", html, resolve);
 		expect(files).toEqual([]);
 		expect(skipped).toEqual([
-			{ reference: "photos/person-….jpg", reason: "script_path" },
 			{ reference: "icons/…", reason: "script_path" },
+			{ reference: "photos/person-….jpg", reason: "script_path" },
 		]);
 	});
 
@@ -1323,6 +1326,26 @@ const icon = new Image(); icon.src = "icons/" + kind;
 		expect(limits).toHaveBeenCalledTimes(1);
 	});
 
+	it("asks for the real limits when the page names exactly the listed ones and a guess is left", async () => {
+		const images = Array.from({ length: MAX_PAGE_FILES }, (_, i) => `<img src="n${i}.jpg">`).join("");
+		const limits = vi.fn(async () => ({ files: 1000, lookups: 5000 }));
+		const { files, skipped } = await findPageFiles("proto/index.html", `${images}<script>const n = "logo"; i.src = "icons/" + n + ".png";</script>`, anyFile, undefined, { limits });
+		expect(files.map((file) => file.path)).toContain("icons/logo.png");
+		expect(skipped).toEqual([]);
+		expect(limits).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports a limit, not a missing file, for a built path it had no lookups left for", async () => {
+		const gone = async () => {
+			throw new CloudShareError("file_missing", "gone");
+		};
+		const names = (folder: string) => Array.from({ length: MAX_PAGE_LOOKUPS / 2 }, (_, i) => `"${folder}${i}.jpg"`).join(",");
+		const read = async (file: { relativePath: string }) => (file.relativePath === "proto/app.js" ? { text: `i.src = "late/" + n; const n = "a.png";` } : null);
+		const html = `<script src="app.js"></script><script>const all = [${names("a")},${names("b")}]; i.src = "photos/" + all[0];</script>`;
+		const { skipped } = await findPageFiles("proto/index.html", html, async (relative) => (relative === "proto/app.js" ? { relativePath: relative, size: 9 } : gone()), read);
+		expect(skipped).toContainEqual({ reference: "late/…", reason: "limit" });
+	});
+
 	it("says a guessed video's format, not that no file was found", async () => {
 		const html = `<script>const n = "a.ogv"; v.src = "clips/" + n;</script>`;
 		const only = async (relative: string) => {
@@ -1379,19 +1402,21 @@ describe("scriptBuiltReferences", () => {
 		expect(scriptBuiltReferences(`const n = "a.png"; img.src = \`${"d".repeat(201)}/\${n}\`;`)).toEqual([{ url: "a.png", fromDocument: true, guessed: true }]);
 	});
 	const built = (js: string) => scriptBuiltReferences(js).filter((reference) => reference.patterns);
-	it.each([
-		["a concatenated ending", `const n = ['logo']; i.src = 'icons/' + n[0] + '.png'`, "icons/logo.png", "icons/….png"],
-		["a concatenated call", `i.src = "icons/" + pick(a, "b") + ".png"; const n = "logo"`, "icons/logo.png", "icons/….png"],
-		["markup in concatenated strings", `el.innerHTML = '<img src="icons/' + n + '.png">'; const n = "logo"`, "icons/logo.png", "icons/….png"],
-		["compact JSON after a string with a space", `const n={"My App":"x.png"};i.src="icons/"+n`, "icons/x.png", "icons/…"],
-		["a link tag's href", `h.innerHTML = \`<link rel="icon" href="icons/\${n}">\`; const n = "x.png"`, "icons/x.png", "icons/…"],
-	])("guesses from %s", (_, js, url, shown) => {
-		const references = built(js);
-		expect(references).toContainEqual({ url, fromDocument: true, guessed: true, patterns: [shown] });
-		expect(references).toContainEqual({ url: "", fromDocument: true, guessed: true, patterns: [shown] });
+	it.each(SHARED_CASES)("agrees with the Go scanner: $name", ({ js, guesses, loads }) => {
+		const references = scriptBuiltReferences(js);
+		expect(references.filter((reference) => reference.url).map((reference) => reference.url)).toEqual(guesses);
+		expect(references.filter((reference) => !reference.url).flatMap((reference) => reference.patterns)).toEqual(loads);
 	});
-	it.each([`el.innerHTML = \`<a href="docs/\${slug}">\``, `location.href = 'docs/' + slug`, `a.setAttribute("href", "docs/" + slug)`])("takes no link for a file the page loads: %s", (js) => {
-		expect(built(js)).toEqual([]);
+	it("guesses from a Babel script, which the browser doesn't run itself", () => {
+		const html = `<script type="text/babel">const n = "logo"; const A = () => <img src={\`icons/\${n}.png\`}/></script>`;
+		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual(["icons/logo.png", ""]);
+	});
+	it("tries the names nearest a built path first", () => {
+		const library = Array.from({ length: 3 * MAX_SCRIPT_GUESSES }, (_, i) => `x("word${i}");`).join("");
+		const references = built(`${library}y(\`other/\${z}.png\`); const n = "logo"; i.src = \`icons/\${n}.png\`;`);
+		expect(references.some((reference) => reference.url === "icons/logo.png")).toBe(true);
+		expect(references.filter((reference) => reference.url).length).toBeLessThanOrEqual(MAX_SCRIPT_GUESSES);
+		expect(references.at(-1)).toMatchObject({ url: "", patterns: ["icons/….png"], cut: true });
 	});
 	it("guesses built paths before bare names, and says when it stops early", () => {
 		const gallery = (count: number) => `const all = [${Array.from({ length: count }, (_, i) => `"p${i}.jpg"`).join(",")}]; i.src = \`photos/\${x}\`;`;

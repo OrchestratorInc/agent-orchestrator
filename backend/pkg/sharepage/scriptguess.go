@@ -5,8 +5,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
+// Limits on guessing from scripts, the same as the desktop's.
 const (
 	MaxScriptGuesses    = 1000
 	MaxBareGuesses      = 300
@@ -21,11 +23,13 @@ const (
 
 var (
 	guessedTypes = regexp.MustCompile(`(?i)\.(?:png|jpe?g|gif|svg|webp|avif|ico|bmp|apng|mp4|webm|m4v|mov|ogv|mp3|wav|ogg|oga|m4a|aac|flac|opus|woff2?|ttf|otf)$`)
-	fillName     = regexp.MustCompile(`^[\w\-.~%@+][\w\-./~%@+]*$`)
-	concatenated = regexp.MustCompile("[\"'`]\\s*\\+")
+	// Words a path's ending completes: "logo" for icons/….png.
+	fillWord     = regexp.MustCompile(`^[\w@%\x{80}-\x{10ffff}](?:[\w\-./~%@+\x{80}-\x{10ffff}]*[\w\-~%@\x{80}-\x{10ffff}])?$`)
+	concatenated = regexp.MustCompile("[\"'`][ \\t\\r\\n]*\\+")
+	commentedOut = regexp.MustCompile(`\n[ \t]*//[^\n]*$`)
 	// href counts only on tags that load a file: a link's href opens a page.
-	loadsBefore       = regexp.MustCompile("(?i)(?:\\b(?:src|poster|srcset)\\s*=\\s*\\{?\\s*|<(?:link|image|feImage)\\b[^<>]*\\bhref\\s*=\\s*\\{?\\s*|url\\(\\s*|setAttribute\\(\\s*[\"'](?:src|poster)[\"']\\s*,\\s*)\\\\?[\"'`]?$")
-	scriptOpenPattern = regexp.MustCompile(`(?is)^<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>`)
+	loadsBefore     = regexp.MustCompile("(?i)(?:\\b(?:src|poster|srcset)[\"']?\\s*[=:]\\s*\\{?\\s*|<(?:link|image|feImage)\\b[^<>]*\\bhref\\s*=\\s*\\{?\\s*|url\\(\\s*|setAttribute\\(\\s*[\"'](?:src|poster)[\"']\\s*,\\s*)\\\\?[\"'`]?$")
+	commentOrScript = regexp.MustCompile(`(?is)<!--.*?-->|<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>(.*?)</script\b`)
 )
 
 type scriptGuess struct {
@@ -44,11 +48,17 @@ type ScriptPath struct {
 
 type builtPath struct {
 	prefix, suffix, shown string
-	loads, cut            bool
+	at                    int
+	loads                 bool
+}
+
+type quotedName struct {
+	text string
+	at   int
 }
 
 func isPathChar(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_-.~%@+/", c) >= 0
+	return c >= 0x80 || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_-.~%@+/", c) >= 0
 }
 
 func isQuote(c byte) bool {
@@ -57,7 +67,7 @@ func isQuote(c byte) bool {
 
 func guessable(relative string) bool {
 	decoded, err := url.PathUnescape(relative)
-	if err != nil {
+	if err != nil || !utf8.ValidString(decoded) {
 		return false
 	}
 	decoded = strings.ReplaceAll(decoded, `\`, "/")
@@ -68,30 +78,64 @@ func guessable(relative string) bool {
 }
 
 // quotedNames takes every quote as a possible opening one, so a string it can't use never hides the next.
-func quotedNames(js string) []string {
-	var names []string
-	seen := map[string]bool{}
+func quotedNames(js string) (media, words []quotedName) {
 	for i := 0; i < len(js); i++ {
 		if !isQuote(js[i]) {
 			continue
 		}
 		end := i + 1
-		for end < len(js) && end-i <= maxNameLength && strings.IndexByte("\"'` \t\r\n\f\v\\<>{}()$|,;", js[end]) < 0 {
+		for end < len(js) && end-i <= maxNameLength && strings.IndexByte("\"'`\t\r\n\\<>{}$|;", js[end]) < 0 {
 			end++
 		}
 		closing := end
 		if closing < len(js) && js[closing] == '\\' {
 			closing++
 		}
-		if end == i+1 || closing >= len(js) || js[closing] != js[i] {
+		if closing >= len(js) || js[closing] != js[i] {
 			continue
 		}
-		if name := js[i+1 : end]; !seen[name] {
-			seen[name] = true
-			names = append(names, name)
+		name := quotedName{text: js[i+1 : end], at: i}
+		if guessedTypes.MatchString(name.text) && strings.TrimSpace(name.text) == name.text && guessable(name.text) {
+			media = append(media, name)
+		}
+		if fillWord.MatchString(name.text) {
+			words = append(words, name)
 		}
 	}
-	return names
+	return media, words
+}
+
+// nearest picks up to limit distinct names, those closest to at first, and returns them in the script's order.
+func nearest(names []quotedName, at, limit int, tries *int) (picked []quotedName, cut bool) {
+	after, _ := slices.BinarySearchFunc(names, at, func(name quotedName, at int) int { return name.at - at })
+	before := after - 1
+	seen := map[string]bool{}
+	for before >= 0 || after < len(names) {
+		var name quotedName
+		if after >= len(names) || before >= 0 && at-names[before].at <= names[after].at-at {
+			name = names[before]
+			before--
+		} else {
+			name = names[after]
+			after++
+		}
+		if *tries <= 0 {
+			cut = true
+			break
+		}
+		*tries--
+		if seen[name.text] {
+			continue
+		}
+		if len(picked) >= limit {
+			cut = true
+			break
+		}
+		seen[name.text] = true
+		picked = append(picked, name)
+	}
+	slices.SortFunc(picked, func(a, b quotedName) int { return a.at - b.at })
+	return picked, cut
 }
 
 func closingBrace(js string, from int, work *int) int {
@@ -153,7 +197,8 @@ func concatSuffix(js string, from int, work *int) string {
 		case strings.IndexByte("([{", c) >= 0:
 			depth++
 		case strings.IndexByte(")]}", c) >= 0:
-			if depth--; depth < 0 {
+			depth--
+			if depth < 0 {
 				return ""
 			}
 		case depth == 0 && (strings.IndexByte(",;:=<>&|", c) >= 0 || c == '?' && (i+1 >= len(js) || js[i+1] != '.')):
@@ -180,12 +225,13 @@ func builtPaths(js string) []*builtPath {
 		shown := prefix + "…" + suffix
 		built := byShown[shown]
 		if built == nil {
-			built = &builtPath{prefix: prefix, suffix: suffix, shown: shown}
+			built = &builtPath{prefix: prefix, suffix: suffix, shown: shown, at: at}
 			byShown[shown] = built
 			found = append(found, built)
 		}
 		start := at - len(prefix)
-		built.loads = built.loads || loadsBefore.MatchString(js[max(0, start-maxContext):start])
+		ahead := js[max(0, start-maxContext):start]
+		built.loads = built.loads || loadsBefore.MatchString(ahead) && !commentedOut.MatchString(ahead)
 	}
 	for offset := 0; work > 0; {
 		next := strings.Index(js[offset:], "${")
@@ -207,104 +253,87 @@ func builtPaths(js string) []*builtPath {
 		}
 		add(match[0], concatSuffix(js, match[1], &work))
 	}
-	// What the page loads is guessed first, so nothing else uses up its tries.
-	slices.SortStableFunc(found, func(a, b *builtPath) int {
-		switch {
-		case a.loads == b.loads:
-			return 0
-		case a.loads:
-			return -1
-		}
-		return 1
-	})
 	return found
 }
 
-// scriptGuesses must match the desktop's scriptBuiltReferences (frontend/src/main/cloud-share-page-files.ts).
+// scriptGuesses must match the desktop's scriptBuiltReferences: testdata/script_guesses.json holds both to it.
 func scriptGuesses(js string) ([]scriptGuess, []ScriptPath) {
-	names := quotedNames(js)
-	var fills, mediaFills []string
-	for _, name := range names {
-		if !fillName.MatchString(name) {
-			continue
-		}
-		fills = append(fills, name)
-		if guessedTypes.MatchString(name) {
-			mediaFills = append(mediaFills, name)
-		}
-	}
+	media, words := quotedNames(js)
 	var guesses []scriptGuess
 	var loaded []ScriptPath
 	index := map[string]int{}
-	tries := 0
+	tries := MaxScriptGuessTries
+	// What the page loads is guessed first, and whole names before words, so a library's strings use up neither's tries.
+	var order [4][]*builtPath
 	for _, built := range builtPaths(js) {
-		var candidates []string
-		switch {
-		case guessedTypes.MatchString(built.suffix):
-			candidates = fills
-		case built.suffix == "":
-			candidates = mediaFills
+		rank := 0
+		if !built.loads {
+			rank = 2
 		}
-		for _, name := range candidates {
-			if tries >= MaxScriptGuessTries {
-				built.cut = true
-				break
-			}
-			tries++
-			guess := built.prefix + name + built.suffix
-			if at, ok := index[guess]; ok {
-				guesses[at].patterns = append(guesses[at].patterns, built.shown)
-				continue
-			}
-			if !guessable(guess) {
-				continue
-			}
-			if len(guesses) >= MaxScriptGuesses {
-				built.cut = true
-				break
-			}
-			index[guess] = len(guesses)
-			guesses = append(guesses, scriptGuess{url: guess, patterns: []string{built.shown}})
+		if built.suffix != "" {
+			rank++
 		}
-		if built.loads {
-			loaded = append(loaded, ScriptPath{Shown: built.shown, Cut: built.cut})
+		if built.suffix == "" || guessedTypes.MatchString(built.suffix) {
+			order[rank] = append(order[rank], built)
+		} else if built.loads {
+			loaded = append(loaded, ScriptPath{Shown: built.shown})
+		}
+	}
+	for _, group := range order {
+		for i, built := range group {
+			names := media
+			if built.suffix != "" {
+				names = words
+			}
+			share := (MaxScriptGuesses - len(guesses) + len(group) - i - 1) / (len(group) - i)
+			picked, cut := nearest(names, built.at, share, &tries)
+			for _, name := range picked {
+				guess := built.prefix + name.text + built.suffix
+				if at, ok := index[guess]; ok {
+					guesses[at].patterns = append(guesses[at].patterns, built.shown)
+				} else if guessable(guess) {
+					index[guess] = len(guesses)
+					guesses = append(guesses, scriptGuess{url: guess, patterns: []string{built.shown}})
+				}
+			}
+			if built.loads {
+				loaded = append(loaded, ScriptPath{Shown: built.shown, Cut: cut})
+			}
 		}
 	}
 	bare := 0
-	for _, name := range names {
-		if _, ok := index[name]; ok || !guessedTypes.MatchString(name) || !guessable(name) {
+	for _, name := range media {
+		if _, ok := index[name.text]; ok {
 			continue
 		}
-		if bare++; bare > MaxBareGuesses {
+		if bare == MaxBareGuesses {
 			break
 		}
-		index[name] = len(guesses)
-		guesses = append(guesses, scriptGuess{url: name})
+		bare++
+		index[name.text] = len(guesses)
+		guesses = append(guesses, scriptGuess{url: name.text})
 	}
 	return guesses, loaded
 }
 
-func runsAsScript(attrs map[string]string) bool {
+func readsAsScript(attrs map[string]string) bool {
 	if _, ok := attrs["src"]; ok {
 		return false
 	}
 	kind := strings.ToLower(strings.TrimSpace(attrs["type"]))
-	return kind == "" || kind == "module" || strings.Contains(kind, "javascript") || strings.Contains(kind, "ecmascript") || strings.Contains(kind, "jscript")
+	if slices.Contains([]string{"", "module", "text/babel", "text/jsx", "text/typescript"}, kind) {
+		return true
+	}
+	return strings.Contains(kind, "javascript") || strings.Contains(kind, "ecmascript") || strings.Contains(kind, "jscript")
 }
 
 // pageScriptGuesses reads the page's scripts as one: the names one script holds may fill a path another builds.
 func pageScriptGuesses(page string) ([]scriptGuess, []ScriptPath) {
 	var bodies []string
-	for _, script := range scriptPattern.FindAllString(commentPattern.ReplaceAllString(page, ""), -1) {
-		open := scriptOpenPattern.FindStringSubmatch(script)
-		if len(open) < 2 || !runsAsScript(attributes(open[1])) {
-			continue
+	for _, match := range commentOrScript.FindAllStringSubmatch(page, -1) {
+		if !strings.HasPrefix(match[0], "<!--") && readsAsScript(attributes(match[1])) {
+			bodies = append(bodies, match[2])
 		}
-		body := script[len(open[0]):]
-		if end := strings.LastIndex(strings.ToLower(body), "</script"); end >= 0 {
-			body = body[:end]
-		}
-		bodies = append(bodies, body)
 	}
 	return scriptGuesses(strings.Join(bodies, "\n"))
 }
@@ -315,6 +344,7 @@ type GuessReport struct {
 	found, cut map[string]bool
 }
 
+// NewGuessReport starts a report on the paths Scan returned.
 func NewGuessReport(paths []ScriptPath) *GuessReport {
 	return &GuessReport{paths: paths, found: map[string]bool{}, cut: map[string]bool{}}
 }
@@ -333,13 +363,17 @@ func (r *GuessReport) Cut(file File) {
 	}
 }
 
+// Skipped lists the built paths to report as left out.
 func (r *GuessReport) Skipped() []Skip {
 	var skipped []Skip
 	for _, path := range r.paths {
+		found := path.Reported || r.found[path.Shown]
+		// Words completing an ending are mostly not names, so untried ones matter only when nothing was found.
+		wholeNames := strings.HasSuffix(path.Shown, "…")
 		switch {
-		case path.Cut || r.cut[path.Shown]:
+		case (path.Cut || r.cut[path.Shown]) && (wholeNames || !found):
 			skipped = append(skipped, Skip{Reference: path.Shown, Reason: SkipLimit})
-		case !path.Reported && !r.found[path.Shown]:
+		case !found:
 			skipped = append(skipped, Skip{Reference: path.Shown, Reason: SkipScriptPath})
 		}
 	}

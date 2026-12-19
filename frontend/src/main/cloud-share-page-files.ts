@@ -653,13 +653,15 @@ const BUILT_PATH_WORK = 400;
 const MAX_PATH_PART = 200;
 const MAX_EXPRESSION = 1000;
 const MAX_CONTEXT = 200;
-const PATH_CHAR = /[\w\-.~%@+/]/;
+const PATH_CHAR = /[\w\-.~%@+/\u0080-\uffff]/;
 /** Takes every quote as a possible opening one, so a string it can't use never hides the next. */
-const QUOTED_NAME = /(["'`])(?=([^"'`\s\\<>{}()$|,;]{1,200})\\?\1)/g;
-const FILL_NAME = /^[\w\-.~%@+][\w\-./~%@+]*$/;
-const CONCATENATED = /["'`]\s*\+(?![+=])/g;
+const QUOTED_NAME = /(["'`])(?=([^"'`\t\r\n\\<>{}$|;]{1,200})\\?\1)/g;
+/** Words a path's ending completes: "logo" for icons/….png. */
+const FILL_WORD = /^[\w@%\u0080-\uffff](?:[\w\-./~%@+\u0080-\uffff]*[\w\-~%@\u0080-\uffff])?$/;
+const CONCATENATED = /["'`][ \t\r\n]*\+(?![+=])/g;
+const COMMENTED_OUT = /\n[ \t]*\/\/[^\n]*$/;
 /** href counts only on tags that load a file: a link's href opens a page. */
-const LOADS_BEFORE = /(?:\b(?:src|poster|srcset)\s*=\s*\{?\s*|<(?:link|image|feImage)\b[^<>]*\bhref\s*=\s*\{?\s*|url\(\s*|setAttribute\(\s*["'](?:src|poster)["']\s*,\s*)\\?["'`]?$/i;
+const LOADS_BEFORE = /(?:\b(?:src|poster|srcset)["']?\s*[=:]\s*\{?\s*|<(?:link|image|feImage)\b[^<>]*\bhref\s*=\s*\{?\s*|url\(\s*|setAttribute\(\s*["'](?:src|poster)["']\s*,\s*)\\?["'`]?$/i;
 
 function guessable(relative: string): boolean {
 	let decoded: string;
@@ -721,7 +723,7 @@ function concatSuffix(js: string, from: number, work: GuessWork): string {
 	return "";
 }
 
-type BuiltPath = { prefix: string; suffix: string; shown: string; loads: boolean; cut: boolean };
+type BuiltPath = { prefix: string; suffix: string; shown: string; at: number; loads: boolean };
 
 function builtPaths(js: string): BuiltPath[] {
 	const found = new Map<string, BuiltPath>();
@@ -732,10 +734,11 @@ function builtPaths(js: string): BuiltPath[] {
 		work.left -= BUILT_PATH_WORK;
 		if (!guessable(`${prefix}x${suffix}`)) return;
 		const shown = `${prefix}…${suffix}`;
-		const built = found.get(shown) ?? { prefix, suffix, shown, loads: false, cut: false };
+		const built = found.get(shown) ?? { prefix, suffix, shown, at, loads: false };
 		found.set(shown, built);
 		const start = at - prefix.length;
-		built.loads ||= LOADS_BEFORE.test(js.slice(Math.max(0, start - MAX_CONTEXT), start));
+		const ahead = js.slice(Math.max(0, start - MAX_CONTEXT), start);
+		built.loads ||= LOADS_BEFORE.test(ahead) && !COMMENTED_OUT.test(ahead);
 	};
 	for (let at = js.indexOf("${"); at !== -1 && work.left > 0; at = js.indexOf("${", at + 2)) {
 		const close = closingBrace(js, at + 2, work);
@@ -745,50 +748,70 @@ function builtPaths(js: string): BuiltPath[] {
 		if (work.left <= 0) break;
 		add(match.index, concatSuffix(js, match.index + match[0].length, work));
 	}
-	// What the page loads is guessed first, so nothing else uses up its tries.
-	return [...found.values()].sort((a, b) => Number(b.loads) - Number(a.loads));
+	return [...found.values()];
 }
 
-/**
- * The files a script may load by a path it builds, guessed from its own
- * strings: `icons/${p.logo}` and logo: "vercel.png" give icons/vercel.png.
- * It must match scriptGuesses in backend/pkg/sharepage/scriptguess.go.
- */
+type QuotedName = { text: string; at: number };
+
+/** Picks up to limit distinct names, those closest to at first, and returns them in the script's order. */
+function nearest(names: QuotedName[], at: number, limit: number, tries: GuessWork): { picked: QuotedName[]; cut: boolean } {
+	let after = 0;
+	for (let high = names.length; after < high; ) {
+		const middle = (after + high) >> 1;
+		if (names[middle].at < at) after = middle + 1;
+		else high = middle;
+	}
+	let before = after - 1;
+	const picked = new Map<string, QuotedName>();
+	let cut = false;
+	while (before >= 0 || after < names.length) {
+		const back = after >= names.length || (before >= 0 && at - names[before].at <= names[after].at - at);
+		const name = back ? names[before--] : names[after++];
+		if (tries.left <= 0) {
+			cut = true;
+			break;
+		}
+		tries.left -= 1;
+		if (picked.has(name.text)) continue;
+		if (picked.size >= limit) {
+			cut = true;
+			break;
+		}
+		picked.set(name.text, name);
+	}
+	return { picked: [...picked.values()].sort((a, b) => a.at - b.at), cut };
+}
+
+/** Must match scriptGuesses in backend/pkg/sharepage/scriptguess.go: testdata/script_guesses.json there holds both to it. */
 export function scriptBuiltReferences(js: string): PageReference[] {
-	const names = [...new Set(Array.from(js.matchAll(QUOTED_NAME), (match) => match[2]))];
-	const fills = names.filter((name) => FILL_NAME.test(name));
-	const mediaFills = fills.filter((name) => GUESSED_TYPES.test(name));
+	const quoted = Array.from(js.matchAll(QUOTED_NAME), (match): QuotedName => ({ text: match[2], at: match.index }));
+	const media = quoted.filter(({ text }) => GUESSED_TYPES.test(text) && text.trim() === text && guessable(text));
+	const words = quoted.filter(({ text }) => FILL_WORD.test(text));
 	const guesses = new Map<string, PageReference & { patterns: string[] }>();
-	const built = builtPaths(js);
-	let tries = 0;
-	for (const path of built) {
-		const candidates = GUESSED_TYPES.test(path.suffix) ? fills : path.suffix === "" ? mediaFills : [];
-		for (const name of candidates) {
-			if (tries >= MAX_SCRIPT_GUESS_TRIES) {
-				path.cut = true;
-				break;
+	const loaded: PageReference[] = [];
+	const load = (shown: string, cut: boolean) => loaded.push({ url: "", fromDocument: true, guessed: true, patterns: [shown], ...(cut ? { cut: true as const } : {}) });
+	const tries: GuessWork = { left: MAX_SCRIPT_GUESS_TRIES };
+	// What the page loads is guessed first, and whole names before words, so a library's strings use up neither's tries.
+	const order: BuiltPath[][] = [[], [], [], []];
+	for (const built of builtPaths(js)) {
+		if (built.suffix === "" || GUESSED_TYPES.test(built.suffix)) order[(built.loads ? 0 : 2) + (built.suffix === "" ? 0 : 1)].push(built);
+		else if (built.loads) load(built.shown, false);
+	}
+	for (const group of order) {
+		for (const [i, built] of group.entries()) {
+			const share = Math.ceil((MAX_SCRIPT_GUESSES - guesses.size) / (group.length - i));
+			const { picked, cut } = nearest(built.suffix === "" ? media : words, built.at, share, tries);
+			for (const { text } of picked) {
+				const url = `${built.prefix}${text}${built.suffix}`;
+				const earlier = guesses.get(url);
+				if (earlier) earlier.patterns.push(built.shown);
+				else if (guessable(url)) guesses.set(url, { url, fromDocument: true, guessed: true, patterns: [built.shown] });
 			}
-			tries += 1;
-			const url = `${path.prefix}${name}${path.suffix}`;
-			const earlier = guesses.get(url);
-			if (earlier) {
-				earlier.patterns.push(path.shown);
-				continue;
-			}
-			if (!guessable(url)) continue;
-			if (guesses.size >= MAX_SCRIPT_GUESSES) {
-				path.cut = true;
-				break;
-			}
-			guesses.set(url, { url, fromDocument: true, guessed: true, patterns: [path.shown] });
+			if (built.loads) load(built.shown, cut);
 		}
 	}
-	const bare = names.filter((name) => !guesses.has(name) && GUESSED_TYPES.test(name) && guessable(name)).slice(0, MAX_BARE_GUESSES);
-	return [
-		...guesses.values(),
-		...bare.map((url): PageReference => ({ url, fromDocument: true, guessed: true })),
-		...built.filter((path) => path.loads).map((path): PageReference => ({ url: "", fromDocument: true, guessed: true, patterns: [path.shown], ...(path.cut ? { cut: true as const } : {}) })),
-	];
+	const bare = [...new Set(media.map(({ text }) => text))].filter((text) => !guesses.has(text)).slice(0, MAX_BARE_GUESSES);
+	return [...guesses.values(), ...bare.map((url): PageReference => ({ url, fromDocument: true, guessed: true })), ...loaded];
 }
 
 /**
@@ -894,7 +917,7 @@ export function pageFileReferences(html: string): PageReference[] {
 			else if (runsAsScript(attrs)) {
 				for (const reference of scriptReferences(text)) scripts.push(reference);
 				inline.push(text);
-			}
+			} else if (FETCHED_SCRIPT_TYPES.has((attrs.get("type") ?? "").trim().toLowerCase())) inline.push(text);
 			continue;
 		}
 		if (name === "style") for (const url of cssURLs(text)) push(url);
@@ -1690,7 +1713,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		const lookups = [...new Set(scanning.flatMap(take))];
 		// Past what a page has without asking: whether it may have more is asked once.
 		const named = lookups.filter((lookup) => !lookup.guessed).length;
-		if (askLimits && (lookedUp + named > limits.lookups || includable + named > limits.files)) {
+		const fills = includable + named + (lookups.length > named ? 1 : 0);
+		if (askLimits && (lookedUp + named > limits.lookups || fills > limits.files)) {
 			limits = await askLimits();
 			askLimits = undefined;
 		}
@@ -1950,7 +1974,10 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		for (const failed of new Set(writings.filter(broken).map((writing) => writing.reference))) skipped.push({ reference: failed, reason: brokenReason });
 	}
 	for (const [key, { reference, namers, cut }] of loadedPaths) {
-		if (namers.some(live) && (cut || !filled.has(key))) skipped.push({ reference, reason: cut ? "limit" : "script_path" });
+		if (!namers.some(live)) continue;
+		// Words completing an ending are mostly not names, so untried ones matter only when nothing was found.
+		if (cut && (reference.endsWith("…") || !filled.has(key))) skipped.push({ reference, reason: "limit" });
+		else if (!filled.has(key)) skipped.push({ reference, reason: "script_path" });
 	}
 	const backLinks = new Set(selfWritings.filter((writing) => live(writing) && broken(writing)).map((writing) => writing.reference));
 	for (const reference of backLinks) skipped.push({ reference, reason: brokenReason });
