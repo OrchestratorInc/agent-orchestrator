@@ -154,7 +154,7 @@ func detectWindowsShells() ShellCatalog {
 		add("cmd", cmd)
 	}
 	add("git-bash", resolveGitBash())
-	add("wsl", resolveKnownWindowsShell("wsl.exe"))
+	add("wsl", resolveWSL())
 	catalog := ShellCatalog{Shells: shells, Default: AvailableShell{ID: "auto"}}
 	if argv := resolveAutomaticWindowsShell(); len(argv) > 0 {
 		catalog.Default.Path = argv[0]

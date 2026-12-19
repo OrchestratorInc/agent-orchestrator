@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -48,6 +49,28 @@ func TestResolveWindowsShellHonorsNamedSelections(t *testing.T) {
 	}
 }
 
+func TestResolveWindowsShellFindsWSLOffPath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("SystemRoot", root)
+	t.Setenv("PATH", t.TempDir())
+
+	wslPath := filepath.Join(root, "System32", "wsl.exe")
+	writeTestExecutable(t, wslPath)
+	t.Run("launch", func(t *testing.T) {
+		argv, fallback := resolveWindowsShell("wsl")
+		if fallback || !slices.Equal(argv, []string{wslPath}) {
+			t.Fatalf("argv = %v, fallback = %v, want [%s] without fallback", argv, fallback, wslPath)
+		}
+	})
+	t.Run("discovery", func(t *testing.T) {
+		catalog := detectWindowsShells()
+		want := AvailableShell{ID: "wsl", Name: "WSL", Path: wslPath}
+		if !slices.Contains(catalog.Shells, want) {
+			t.Fatalf("shells = %+v, want %+v", catalog.Shells, want)
+		}
+	})
+}
+
 func TestResolveWindowsShellFindsGitBashFromGitInstall(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Git")
 	gitPath := filepath.Join(root, "cmd", "git.exe")
@@ -87,15 +110,14 @@ func TestResolveWindowsShellFallsBackWhenSelectionIsUnavailable(t *testing.T) {
 	pwshPath := filepath.Join(dir, "pwsh.exe")
 	writeTestExecutable(t, pwshPath)
 	t.Setenv("PATH", dir)
+	t.Setenv("SystemRoot", dir)
 
-	argv, usedFallback := resolveWindowsShell(filepath.Join(dir, "missing.exe"))
-
-	if !usedFallback {
-		t.Fatal("did not report the automatic fallback")
-	}
 	want := []string{pwshPath, "-NoLogo"}
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("argv = %#v, want %#v", argv, want)
+	for _, preference := range []string{filepath.Join(dir, "missing.exe"), "wsl"} {
+		argv, fallback := resolveWindowsShell(preference)
+		if !fallback || !slices.Equal(argv, want) {
+			t.Fatalf("%q: argv = %v, fallback = %v, want %v with fallback", preference, argv, fallback, want)
+		}
 	}
 }
 
