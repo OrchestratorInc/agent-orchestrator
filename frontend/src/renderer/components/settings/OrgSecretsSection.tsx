@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from "@/components/app-icons";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -8,11 +8,37 @@ import { formatRelativeTime } from "../../lib/usage-format";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import { cn } from "../../lib/utils";
 import { Label } from "../ui/label";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 export const orgSecretsQueryKey = ["cloud-org-secrets"] as const;
+
+/**
+ * A secret's value, masked, keeping line breaks: a password input drops them,
+ * which breaks a pasted PEM key. Chromium masks a textarea with text-security.
+ */
+export function SecretValueField({ value, onChange, revealed = false, className, ...props }: Omit<ComponentProps<typeof Textarea>, "value" | "onChange"> & {
+	value: string;
+	onChange: (value: string) => void;
+	revealed?: boolean;
+}) {
+	return (
+		<div className={cn("min-w-0 flex-1", !revealed && "secret-masked")} data-masked={revealed ? undefined : "true"}>
+			<Textarea
+				{...props}
+				autoComplete="off"
+				spellCheck={false}
+				rows={1}
+				className={cn("field-sizing-content min-h-0 max-h-40 resize-none", className)}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+			/>
+		</div>
+	);
+}
 
 /** A name a project's Environment would take: a shell name, not an AO_ one. */
 export function validSecretName(name: string): boolean {
@@ -45,6 +71,15 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 	const removing = removingState?.identity === identity ? removingState.name : null;
 	const [name, setName] = useState("");
 	const [value, setValue] = useState("");
+	// Another server, person or org closes both dialogs and drops what was typed.
+	const [seenIdentity, setSeenIdentity] = useState(identity);
+	if (seenIdentity !== identity) {
+		setSeenIdentity(identity);
+		setEditing(null);
+		setRemoving(null);
+		setName("");
+		setValue("");
+	}
 	// A save or removal belongs to the org it started in: its busy state, error
 	// and cleanup never touch a dialog opened since in another org.
 	const [busyFor, setBusyFor] = useState<string | null>(null);
@@ -74,7 +109,10 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 		}
 	};
 	const trimmed = name.trim();
-	const nameError = trimmed !== "" && !validSecretName(trimmed) ? t("settings.orgSecrets.invalidName") : "";
+	// Adding a name that exists (any case) would quietly replace it, or near-duplicate it.
+	const taken = editing === "" && (secrets.data?.secrets ?? []).some((secret) => secret.name.toUpperCase() === trimmed.toUpperCase());
+	const nameError = trimmed === "" ? "" : !validSecretName(trimmed) ? t("settings.orgSecrets.invalidName") : taken ? t("settings.orgSecrets.nameTaken", { name: trimmed }) : "";
+	const valueError = value.includes("\0") ? t("settings.orgSecrets.invalidValue") : "";
 	const now = new Date();
 
 	return (
@@ -136,8 +174,8 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 				description={t("settings.orgSecrets.dialogDescription")}
 				confirmLabel={t("settings.orgSecrets.save")}
 				busy={busy}
-				error={error || nameError || null}
-				confirmDisabled={!validSecretName(trimmed) || value === ""}
+				error={error || nameError || valueError || null}
+				confirmDisabled={!validSecretName(trimmed) || taken || value === "" || valueError !== ""}
 				onConfirm={() => void run(() => client.setOrgSecret(orgId, trimmed, value))}
 			>
 				<div className="flex flex-col gap-3">
@@ -149,7 +187,7 @@ export function OrgSecretsSection({ titleHidden }: { titleHidden?: boolean }) {
 					) : null}
 					<div className="flex flex-col gap-1.5">
 						<Label htmlFor="org-secret-value">{t("settings.orgSecrets.value")}</Label>
-						<Input id="org-secret-value" autoComplete="off" type="password" value={value} onChange={(event) => setValue(event.target.value)} />
+						<SecretValueField id="org-secret-value" value={value} onChange={setValue} />
 					</div>
 				</div>
 			</ConfirmDialog>

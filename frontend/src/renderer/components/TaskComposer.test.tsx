@@ -321,6 +321,8 @@ describe("parseEnvironmentRows", () => {
 		expect(parseEnvironmentRows([{ name: "AO_X", value: "1" }]).invalidRow).toBe(1);
 		expect(parseEnvironmentRows([{ name: "", value: "orphan" }]).invalidRow).toBe(1);
 		expect(Object.keys(parseEnvironmentRows([{ name: "__proto__", value: "x" }]).env)).toEqual(["__proto__"]);
+		expect(parseEnvironmentRows([{ name: "A", value: "1" }, { name: "B", value: "x\0y" }])).toMatchObject({ invalidRow: 2, invalidValue: true });
+		expect(parseEnvironmentRows([{ name: "PEM", value: "-----BEGIN\nabc\n-----END" }]).env.PEM).toBe("-----BEGIN\nabc\n-----END");
 	});
 });
 
@@ -4811,6 +4813,54 @@ describe("useTaskLaunch Cloud start on send", () => {
 		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
 		expect(standalone.environment?.rows).toEqual([]);
 		expect(standalone.environment?.count).toBe(0);
+		// Back in the first org, the values are gone too, not just hidden.
+		h.cloudOrgId = "org-1";
+		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		expect(standalone.environment?.rows).toEqual([]);
+	});
+
+	// A start that succeeds clears only the rows it sent, never rows typed while it ran.
+	it("keeps standalone secrets typed while a start was on its way", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		let finish!: (value: unknown) => void;
+		h.cloudCreateStandaloneAgent.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
+		let launching!: Promise<string>;
+		act(() => { launching = standalone.launch("Do it", { clientRequestId: "req-e6" }); });
+		await waitFor(() => expect(h.cloudCreateStandaloneAgent).toHaveBeenCalled());
+		act(() => standalone.environment?.onChange([{ name: "NEXT_TOKEN", value: "def" }]));
+		await act(async () => { finish({ project: { id: "agent-e6", standaloneAgent: true }, session: { id: "s-e6", harness: "codex" } }); await launching; });
+		expect(standalone.environment?.rows).toEqual([{ name: "NEXT_TOKEN", value: "def" }]);
+	});
+
+	// A session with files sends its secrets on the same create.
+	it("sends a standalone session's secrets with its files", async () => {
+		const queryClient = freestyleFixture();
+		h.cloudFeatures = ["standalone_agents.environment"];
+		h.cloudMaxAttachmentBytes = 25 * 1024 * 1024;
+		h.cloudCreateStandaloneAgent.mockResolvedValue({ project: { id: "agent-e7", standaloneAgent: true }, session: { id: "s-e7", harness: "codex", interfaceMode: "chat" } });
+		h.cloudUpload.mockResolvedValue({ id: "file-1" });
+		h.cloudSendSessionMessage.mockResolvedValue({});
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => standalone.environment?.onChange([{ name: "API_TOKEN", value: "abc" }]));
+		await act(async () => { await standalone.launch("Look at this", { clientRequestId: "req-e7", interfaceMode: "chat", attachments: [{ mimeType: "image/png", data: "aGk=", name: "shot.png" }] }); });
+		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
+			expect.objectContaining({ interfaceMode: "chat", environment: { API_TOKEN: "abc" } }),
+			{ idempotencyKey: expect.stringMatching(/^req-e7:files:/) });
 	});
 
 	// Only a flag is saved with a pending send; after a reload its retry waits
@@ -4863,6 +4913,8 @@ describe("useTaskLaunch Cloud start on send", () => {
 		rerender(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
 		await act(async () => { await standalone.launch("Do it", { clientRequestId: "req-e5", replay: { ...standalone.launchSnapshot(), withEnvironment: true } }); });
 		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1", expect.not.objectContaining({ environment: expect.anything() }), { idempotencyKey: "req-e5" });
+		// The person is told the session has no secrets.
+		expect(useUiStore.getState().globalToasts.some((toast) => toast.title.includes("started without its secrets"))).toBe(true);
 	});
 
 	// A project's create never takes an environment: its sessions read the project's.

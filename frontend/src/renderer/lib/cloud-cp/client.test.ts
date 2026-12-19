@@ -73,11 +73,14 @@ describe("Cloud control-plane interface transitions", () => {
 		await client.listOrgSecrets("org");
 		await client.setOrgSecret("org", "API_TOKEN", "s3cret");
 		await client.deleteOrgSecret("org", "API_TOKEN");
+		// A name is one path segment, whatever it holds.
+		await client.deleteOrgSecret("org", "A/B ?#");
 		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
 		expect(calls[0]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/secrets", expect.objectContaining({ method: "GET" })]);
 		expect(calls[1]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/secrets/API_TOKEN", expect.objectContaining({ method: "PUT" })]);
 		expect(JSON.parse(calls[1][1].body as string)).toEqual({ value: "s3cret" });
 		expect(calls[2]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/secrets/API_TOKEN", expect.objectContaining({ method: "DELETE" })]);
+		expect(calls[3][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/secrets/A%2FB%20%3F%23");
 	});
 	it("gives a run now an Idempotency-Key when the caller names none", async () => {
 		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ run: {} }), { status: 202, headers: { "Content-Type": "application/json" } }));

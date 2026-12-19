@@ -118,6 +118,11 @@ type CreateTaskInput = {
 	environment?: Record<string, string>;
 };
 
+async function sha256Hex(text: string): Promise<string> {
+	const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** One secret given for a Cloud standalone session only. */
 export type EnvironmentRow = { name: string; value: string };
 const NO_ENVIRONMENT_ROWS: EnvironmentRow[] = [];
@@ -127,13 +132,15 @@ const NO_ENVIRONMENT_ROWS: EnvironmentRow[] = [];
  * is the first row whose name is not a shell name, is the app's own (AO_), or
  * repeats another, ignoring case.
  */
-export function parseEnvironmentRows(rows: EnvironmentRow[]): { env: Record<string, string>; count: number; invalidRow?: number } {
+export function parseEnvironmentRows(rows: EnvironmentRow[]): { env: Record<string, string>; count: number; invalidRow?: number; invalidValue?: boolean } {
 	const entries: Array<[string, string]> = [];
 	const names = new Set<string>();
 	for (const [index, row] of rows.entries()) {
 		const name = row.name.trim();
 		if (!name && !row.value) continue;
 		if (!validSecretName(name) || names.has(name.toUpperCase())) return { env: {}, count: 0, invalidRow: index + 1 };
+		// The control plane refuses a NUL in a value, and would name no row.
+		if (row.value.includes("\0")) return { env: {}, count: 0, invalidRow: index + 1, invalidValue: true };
 		names.add(name.toUpperCase());
 		entries.push([name, row.value]);
 	}
@@ -375,7 +382,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The draft belongs to the Cloud server, person and org it was typed for:
 	// after a switch it reads empty, so it never goes to another org.
 	const environmentIdentity = `${cloudBaseUrl}|${cloudUserId ?? ""}|${cloudOrg?.id ?? ""}`;
-	const [environmentDraft, setEnvironmentDraft] = useState<{ identity: string; rows: EnvironmentRow[] }>({ identity: "", rows: [] });
+	const [environmentDraft, setEnvironmentDraft] = useState<{ identity: string; rows: EnvironmentRow[] }>(() => ({ identity: environmentIdentity, rows: NO_ENVIRONMENT_ROWS }));
+	// Another server, person or org drops the draft, so its values never come back.
+	if (environmentDraft.identity !== environmentIdentity) setEnvironmentDraft({ identity: environmentIdentity, rows: NO_ENVIRONMENT_ROWS });
 	const environmentRows = environmentDraft.identity === environmentIdentity ? environmentDraft.rows : NO_ENVIRONMENT_ROWS;
 	const setEnvironmentRows = (rows: EnvironmentRow[]) => setEnvironmentDraft({ identity: environmentIdentity, rows });
 	const parsedEnvironment = useMemo(() => parseEnvironmentRows(environmentRows), [environmentRows]);
@@ -1442,8 +1451,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
 			if (offersEnvironment && parsedEnvironment.invalidRow) {
-				throw new TaskCreateError(t("newTask.environmentInvalid", { line: parsedEnvironment.invalidRow }), "ENVIRONMENT_INVALID");
+				throw new TaskCreateError(t(parsedEnvironment.invalidValue ? "newTask.environmentInvalidValue" : "newTask.environmentInvalid", { line: parsedEnvironment.invalidRow }), "ENVIRONMENT_INVALID");
 			}
+			// The rows this start sends: only they are cleared once it succeeds.
+			const launchedRows = environmentRows;
 			const environment = offersEnvironment && parsedEnvironment.count > 0 ? parsedEnvironment.env : undefined;
 			// A retry of a send that carried an environment, after a reload lost it,
 			// waits for it to be entered again; it keeps its request id meanwhile.
@@ -1488,8 +1499,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const taskEndpointId = replay ? replay.modelConnectionId
 				: request.agent ? usableHarnessConnection(customConnections, request.agent)?.id : undefined;
 			if (taskEndpointId) request.modelConnectionId = taskEndpointId;
-			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
-			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
+			const { taskPreparation: _, attachments: _attachments, environment: _environment, ...requestPayload } = request;
+			// Secrets are compared by digest, so their values are not kept after the start.
+			const environmentDigest = environment ? await sha256Hex(JSON.stringify(environment)) : undefined;
+			const payload = JSON.stringify({ ...requestPayload, environmentDigest, attachmentIds: attachments.map((attachment) => attachment.id) });
 			if (requestRef.current?.payload !== payload) {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
@@ -1518,7 +1531,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 			}
 			// The values went with this task alone; the next one starts without them.
-			if (environment) setEnvironmentRows([]);
+			// Rows typed since (another org's, or edits) are left alone.
+			if (environment) setEnvironmentDraft((draft) => draft.rows === launchedRows ? { ...draft, rows: NO_ENVIRONMENT_ROWS } : draft);
+			// A retry the control plane took without its secrets says so.
+			if (replay?.withEnvironment && !environment) {
+				useUiStore.getState().showGlobalToast(t("newTask.environmentDropped"), undefined, { tone: "info", dismissible: true });
+			}
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
 			// DELETE is intentionally idempotent after a successful claim. It also
@@ -1761,6 +1779,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			onChange: setEnvironmentRows,
 			count: parsedEnvironment.count,
 			invalidRow: parsedEnvironment.invalidRow,
+			invalidValue: parsedEnvironment.invalidValue,
 		} : undefined,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({

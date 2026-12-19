@@ -62,17 +62,17 @@ describe("NewChatEnvironmentDialog", () => {
 		const ui = (rows: Array<{ name: string; value: string }>) => <QueryClientProvider client={client}><NewChatEnvironmentDialog open onOpenChange={vi.fn()} rows={rows} onChange={onChange} /></QueryClientProvider>;
 		const { rerender } = render(ui([{ name: "A", value: "1" }]));
 		await user.click(screen.getByRole("button", { name: "Show value" }));
-		expect((screen.getByLabelText("Value 1") as HTMLInputElement).type).toBe("text");
+		expect(screen.getByLabelText("Value 1").parentElement).not.toHaveAttribute("data-masked");
 		rerender(ui([]));
 		rerender(ui([{ name: "", value: "" }]));
-		expect((screen.getByLabelText("Value 1") as HTMLInputElement).type).toBe("password");
+		expect(screen.getByLabelText("Value 1").parentElement).toHaveAttribute("data-masked", "true");
 	});
 
 	it("adds, edits and removes this chat's own secrets, values masked", async () => {
 		const user = userEvent.setup();
 		mocks.listOrgSecrets.mockResolvedValue({ secrets: [], editable: true });
 		const { onChange } = renderDialog({ rows: [{ name: "API_TOKEN", value: "abc" }], invalidRow: 1 });
-		expect((screen.getByLabelText("Value 1") as HTMLInputElement).type).toBe("password");
+		expect(screen.getByLabelText("Value 1").parentElement).toHaveAttribute("data-masked", "true");
 		expect(screen.getByRole("alert").textContent).toContain("Secret 1");
 		await user.click(screen.getByRole("button", { name: "Add secret" }));
 		expect(onChange).toHaveBeenLastCalledWith([{ name: "API_TOKEN", value: "abc" }, { name: "", value: "" }]);

@@ -7,7 +7,7 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { ORG_SECRETS_FEATURE } from "../lib/cloud-offering";
 import { useUiStore } from "../stores/ui-store";
-import { orgSecretsQueryKey } from "./settings/OrgSecretsSection";
+import { orgSecretsQueryKey, SecretValueField } from "./settings/OrgSecretsSection";
 import type { EnvironmentRow } from "./TaskComposer";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -18,12 +18,14 @@ import { Input } from "./ui/input";
  * organization's secrets it receives (names only, kept in Settings), and
  * secrets given for this session alone, which win over a secret of the same name.
  */
-export function NewChatEnvironmentDialog({ open, onOpenChange, rows, onChange, invalidRow }: {
+export function NewChatEnvironmentDialog({ open, onOpenChange, rows, onChange, invalidRow, invalidValue }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	rows: EnvironmentRow[];
 	onChange: (rows: EnvironmentRow[]) => void;
 	invalidRow?: number;
+	/** The invalid row's value, not its name, is the problem. */
+	invalidValue?: boolean;
 }) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl, userId } = useCloudCp();
@@ -82,11 +84,11 @@ export function NewChatEnvironmentDialog({ open, onOpenChange, rows, onChange, i
 						</div>
 						<p className="text-xs text-muted-foreground">{t("newTask.environmentChatSecretsHint")}</p>
 						{rows.map((row, index) => (
-							<div key={index} className="flex items-center gap-2">
+							<div key={index} className="flex items-start gap-2">
 								<Input aria-label={`${t("settings.orgSecrets.name")} ${index + 1}`} autoComplete="off" spellCheck={false} placeholder={t("settings.orgSecrets.name")}
 									value={row.name} onChange={(event) => update(index, { name: event.target.value })} />
-								<Input aria-label={`${t("settings.orgSecrets.value")} ${index + 1}`} autoComplete="off" placeholder={t("settings.orgSecrets.value")}
-									type={shown.has(index) ? "text" : "password"} value={row.value} onChange={(event) => update(index, { value: event.target.value })} />
+								<SecretValueField aria-label={`${t("settings.orgSecrets.value")} ${index + 1}`} placeholder={t("settings.orgSecrets.value")}
+									revealed={shown.has(index)} value={row.value} onChange={(value) => update(index, { value })} />
 								<Button type="button" variant="quiet" size="icon-sm" className="shrink-0"
 									aria-label={shown.has(index) ? t("settings.project.hideVariable") : t("settings.project.showVariable")}
 									onClick={() => setShown((current) => { const next = new Set(current); if (!next.delete(index)) next.add(index); return next; })}>
@@ -99,7 +101,7 @@ export function NewChatEnvironmentDialog({ open, onOpenChange, rows, onChange, i
 								</Button>
 							</div>
 						))}
-						{invalidRow ? <p role="alert" className="text-xs text-error">{t("newTask.environmentInvalid", { line: invalidRow })}</p> : null}
+						{invalidRow ? <p role="alert" className="text-xs text-error">{t(invalidValue ? "newTask.environmentInvalidValue" : "newTask.environmentInvalid", { line: invalidRow })}</p> : null}
 					</section>
 				</div>
 				<DialogFooter>

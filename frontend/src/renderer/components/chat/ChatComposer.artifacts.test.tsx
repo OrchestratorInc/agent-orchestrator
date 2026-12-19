@@ -66,6 +66,7 @@ describe("ChatComposer artifact picker", () => {
 		rerender(<ChatComposer onSend={vi.fn()} artifactPicker addMenuWithoutFiles addMenuItems={<button type="button" role="menuitem" onClick={onSelect}>Page row</button>} />);
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		expect(await screen.findByRole("menuitem", { name: /Files/ })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByRole("menuitem", { name: /Artifacts/ })).toHaveAttribute("aria-disabled", "true");
 		await userEvent.click(screen.getByRole("menuitem", { name: "Page row" }));
 		expect(onSelect).toHaveBeenCalled();
 	});

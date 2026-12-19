@@ -10887,3 +10887,9 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 		transition: none;
 	}
 }
+
+/* A secret value while hidden (SecretValueField): a textarea keeps the line
+   breaks a password input drops, so Chromium masks it instead. Inherited. */
+.secret-masked {
+	-webkit-text-security: disc;
+}

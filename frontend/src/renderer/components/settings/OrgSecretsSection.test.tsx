@@ -163,6 +163,52 @@ describe("OrgSecretsSection", () => {
 		expect(screen.queryByLabelText("Value")).toBeNull();
 	});
 
+	it("drops an open dialog and its typed value on an org switch, also after switching back", async () => {
+		const user = userEvent.setup();
+		mocks.listOrgSecrets.mockResolvedValue({ secrets: [{ name: "API_TOKEN" }], editable: true });
+		const { rerender } = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Replace API_TOKEN" }));
+		await user.type(screen.getByLabelText("Value"), "typed-in-org-1");
+		mocks.orgId = "org-2";
+		rerender();
+		mocks.orgId = "org-1";
+		rerender();
+		await screen.findByRole("button", { name: "Replace API_TOKEN" });
+		expect(screen.queryByLabelText("Value")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Replace API_TOKEN" }));
+		expect(screen.getByLabelText("Value")).toHaveValue("");
+	});
+
+	it("refuses to add a name that exists, in any case", async () => {
+		const user = userEvent.setup();
+		mocks.listOrgSecrets.mockResolvedValue({ secrets: [{ name: "API_TOKEN" }], editable: true });
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Add secret" }));
+		await user.type(screen.getByLabelText("Name"), "api_token");
+		await user.type(screen.getByLabelText("Value"), "x");
+		expect(screen.getByText(/A secret named api_token already exists/)).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	});
+
+	it("keeps a multi-line value whole and refuses a NUL, masking it", async () => {
+		const user = userEvent.setup();
+		mocks.listOrgSecrets.mockResolvedValue({ secrets: [], editable: true });
+		mocks.setOrgSecret.mockResolvedValue({ name: "PEM_KEY" });
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Add secret" }));
+		await user.type(screen.getByLabelText("Name"), "PEM_KEY");
+		const value = screen.getByLabelText("Value");
+		expect(value.parentElement).toHaveAttribute("data-masked", "true");
+		await user.click(value);
+		await user.paste("x\0y");
+		expect(screen.getByText("A value can't contain a null character.")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		await user.clear(value);
+		await user.paste("-----BEGIN KEY-----\nabc\n-----END KEY-----");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.setOrgSecret).toHaveBeenCalledWith("org-1", "PEM_KEY", "-----BEGIN KEY-----\nabc\n-----END KEY-----"));
+	});
+
 	it("takes shell names that are not the app's own", () => {
 		expect(validSecretName("API_TOKEN")).toBe(true);
 		expect(validSecretName("_x1")).toBe(true);
