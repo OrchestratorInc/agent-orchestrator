@@ -712,14 +712,15 @@ func chatRowsServer(feed *chatRowsTestFeed, pages chatPageReader) *httptest.Serv
 }
 
 // After every change, the client's chat built only from frames equals a fresh
-// read of the conversation over the rows it holds, in either page shape: a
-// remote page cuts each output to outputLimit, a local page (no outputLimit)
-// keeps it whole.
+// read of the conversation over the rows it holds, in either page shape: one
+// that cuts each output to outputLimit, as desktop's local and remote streams
+// ask, and one with no outputLimit, which keeps outputs whole for a client that
+// sends none.
 func TestChatRowsFramesKeepTheClientEqualToAFreshRead(t *testing.T) {
 	for _, shape := range []struct {
 		name        string
 		outputLimit int64
-	}{{"remote", 512}, {"local", 0}} {
+	}{{"capped", 512}, {"uncapped", 0}} {
 		for _, mode := range []string{"whole", "append"} {
 			patches := 0
 			t.Run(shape.name+"/"+mode, func(t *testing.T) {
