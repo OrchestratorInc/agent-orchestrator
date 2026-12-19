@@ -1380,13 +1380,15 @@ export function SessionQuickDetailsFloatingPanel({
 		const slot = cardRef.current?.querySelector<HTMLElement>("[data-quick-details-connectors-slot]");
 		if (!slot) return;
 		if (isOpen || settledClosed || !animate) {
-			slot.style.minHeight = "";
+			slot.style.height = "";
+			slot.style.overflow = "";
 			return;
 		}
-		const h = slot.getBoundingClientRect().height;
-		if (h > 0) slot.style.minHeight = `${h}px`;
+		slot.style.height = `${slot.getBoundingClientRect().height}px`;
+		slot.style.overflow = "hidden";
 		return () => {
-			slot.style.minHeight = "";
+			slot.style.height = "";
+			slot.style.overflow = "";
 		};
 	}, [animate, isOpen, settledClosed]);
 	useLayoutEffect(() => {
