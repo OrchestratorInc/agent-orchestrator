@@ -1233,6 +1233,9 @@ func (e *Engine) readoptable(ctx stdctx.Context, run domain.ReviewRun, review do
 	if review.InterfaceMode != domain.ReviewerInterfaceChat && (run.LaunchID == "" || run.LaunchID != review.ReviewerLaunchID) {
 		return false
 	}
+	if review.InterfaceMode != domain.ReviewerInterfaceChat && !e.launcherPolicyCurrent(review.Harness, review.ReviewerHandleID, review.ReviewerLaunchID) {
+		return false
+	}
 	probe := e.probeReviewer(ctx, review, probes)
 	return probe.alive
 }

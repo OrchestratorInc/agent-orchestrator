@@ -190,6 +190,9 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := ctx.refuseReviewerHost("post GitHub review"); err != nil {
+				return err
+			}
 			var request struct {
 				Endpoint string          `json:"endpoint"`
 				RunID    string          `json:"runId"`
@@ -207,9 +210,10 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 			}
 			// OpenCode V2 task prompts still use the endpoint-only form.
 			// Even an empty explicit flag opts in to the run guard, so Codex
-			// cannot fall back when a shell strips all reviewer environment.
+			// and Agy cannot fall back when a shell strips all reviewer environment.
 			explicit := cmd.Flags().Changed("session")
-			if explicit || request.RunID != "" || os.Getenv("AO_REVIEW_HARNESS") == string(domain.ReviewerCodex) {
+			harness := os.Getenv("AO_REVIEW_HARNESS")
+			if explicit || request.RunID != "" || harness == string(domain.ReviewerCodex) || harness == string(domain.ReviewerAgy) {
 				worker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID"))
 				if explicit {
 					requested := strings.TrimSpace(session)
@@ -243,7 +247,7 @@ func (c *commandContext) checkReviewPostRun(ctx context.Context, worker, runID, 
 	var res struct {
 		Runs []reviewRun `json:"runs"`
 	}
-	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(worker)+"/reviews", &res); err != nil {
+	if err := c.getReviewJSON(ctx, "sessions/"+url.PathEscape(worker)+"/reviews", &res); err != nil {
 		return err
 	}
 	for _, run := range res.Runs {
@@ -319,13 +323,30 @@ func newReviewSubmitCommand(ctx *commandContext) *cobra.Command {
 	return markJSON(cmd)
 }
 
+// refuseReviewerHost rejects --host from a reviewer process. Its worker
+// binding (AO_REVIEW_WORKER_SESSION_ID) names a session on this machine, and
+// reviewer permission rules match commands by prefix, so an appended --host
+// could otherwise post to or record on a same-named worker on another host.
+func (c *commandContext) refuseReviewerHost(action string) error {
+	if strings.TrimSpace(c.host) == "" || strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID")) == "" {
+		return nil
+	}
+	return exitError{code: exitRefused, err: errors.New(action + ": --host is refused for a reviewer bound to a local worker")}
+}
+
 func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts reviewSubmitOptions) error {
+	if err := c.refuseReviewerHost("submit review"); err != nil {
+		return err
+	}
 	session := strings.TrimSpace(opts.session)
 	if len(args) == 1 {
 		session = strings.TrimSpace(args[0])
 	}
 	if session == "" {
 		return usageError{errors.New("usage: worker session id is required (positional or --session)")}
+	}
+	if reviewerWorker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID")); reviewerWorker != "" && session != reviewerWorker {
+		return errors.New("submit review: target worker does not match the reviewer worker")
 	}
 	if strings.TrimSpace(opts.reviews) != "" {
 		return c.submitReviewBatch(cmd, session, opts)
@@ -420,17 +441,36 @@ func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, o
 	return c.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("recorded %d review(s) for %s", count, session))
 }
 
+// getReviewJSON retries transport-level daemon unavailability while checking
+// active review run state so a brief daemon restart does not abort GitHub
+// posting or discard the reviewer's verdict.
+func (c *commandContext) getReviewJSON(ctx context.Context, path string, out any) error {
+	return c.retryReviewDaemon(ctx, func(attemptCtx context.Context) error {
+		return c.getJSON(attemptCtx, path, out)
+	}, func(lastErr error) error {
+		return fmt.Errorf("%w; Orchestrator remained temporarily unavailable after retrying for %s", lastErr, reviewSubmitRetryWindow)
+	})
+}
+
 // postReviewJSON retries only transport-level daemon unavailability. The
 // service accepts an identical completed result idempotently, so replay is safe
 // even when a connection drops after the daemon committed the first request.
 // Validation/API errors still return immediately and are never retried.
 func (c *commandContext) postReviewJSON(ctx context.Context, path string, body submitReviewRequest, out *reviewRunResponse) error {
+	return c.retryReviewDaemon(ctx, func(attemptCtx context.Context) error {
+		return c.postJSON(attemptCtx, path, body, out)
+	}, func(lastErr error) error {
+		return fmt.Errorf("%w; could not confirm the review result after retrying for %s. It may already be recorded; retry with the same review results", lastErr, reviewSubmitRetryWindow)
+	})
+}
+
+func (c *commandContext) retryReviewDaemon(ctx context.Context, call func(context.Context) error, onTimeout func(error) error) error {
 	retryCtx, cancel := context.WithTimeout(ctx, reviewSubmitRetryWindow)
 	defer cancel()
 
 	var lastErr error
 	for {
-		err := c.postJSON(retryCtx, path, body, out)
+		err := call(retryCtx)
 		if err == nil {
 			return nil
 		}
@@ -442,7 +482,7 @@ func (c *commandContext) postReviewJSON(ctx context.Context, path string, body s
 		}
 		lastErr = err
 		if retryCtx.Err() != nil {
-			return fmt.Errorf("%w; could not confirm the review result after retrying for %s. It may already be recorded; retry with the same review results", lastErr, reviewSubmitRetryWindow)
+			return onTimeout(lastErr)
 		}
 
 		// Deps.Sleep keeps this loop deterministic in unit tests. The short
@@ -452,7 +492,7 @@ func (c *commandContext) postReviewJSON(ctx context.Context, path string, body s
 			return ctx.Err()
 		}
 		if retryCtx.Err() != nil {
-			return fmt.Errorf("%w; could not confirm the review result after retrying for %s. It may already be recorded; retry with the same review results", lastErr, reviewSubmitRetryWindow)
+			return onTimeout(lastErr)
 		}
 	}
 }

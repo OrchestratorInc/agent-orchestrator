@@ -2,8 +2,10 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -188,6 +190,10 @@ type agentLauncher struct {
 	// pending holds review tasks still waiting for their reviewer to become
 	// ready after the launch returned.
 	pending pendingDeliveries
+	// policyMu guards launchPolicies, which mirrors on-disk launch policy stamps
+	// (and serves as the store when dataDir is empty in tests).
+	policyMu       sync.Mutex
+	launchPolicies map[string]launchPolicyStamp
 	// deliveryFailed reports a background task send that failed after the
 	// launch or Notify had already returned, naming the runs whose tasks were
 	// never typed (empty means every run of the launch). Set once by the
@@ -662,6 +668,11 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	})
 	if err != nil {
 		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
+	}
+	if vp, ok := reviewer.(ports.ReviewerPolicyVersion); ok {
+		if version := strings.TrimSpace(vp.ReviewPolicyVersion()); version != "" {
+			l.recordLaunchPolicy(handle.ID, strings.TrimSpace(spec.LaunchID), version)
+		}
 	}
 	if spec.DeferInitialMessage {
 		if err := l.gateDeferredTask(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID)); err != nil {
@@ -1357,6 +1368,121 @@ func (l *agentLauncher) Reusable(harness domain.ReviewerHarness) bool {
 	}
 	policy, ok := reviewer.(ports.ReviewerReusePolicy)
 	return !ok || policy.ReviewProcessReusable()
+}
+
+type launchPolicyStamp struct {
+	LaunchID      string `json:"launchId"`
+	PolicyVersion string `json:"policyVersion"`
+}
+
+// PolicyCurrent reports whether a live terminal reviewer pane was launched
+// with the adapter's current launch-time policy. Adapters without a
+// ReviewerPolicyVersion always return true; adapters with one require a
+// matching recorded launch stamp so pre-upgrade panes are replaced rather than
+// reused with incompatible task prompts.
+func (l *agentLauncher) PolicyCurrent(harness domain.ReviewerHarness, handleID, launchID string) bool {
+	reviewer, ok := l.reviewers.Reviewer(harness)
+	if !ok {
+		return true
+	}
+	vp, ok := reviewer.(ports.ReviewerPolicyVersion)
+	if !ok {
+		return true
+	}
+	want := strings.TrimSpace(vp.ReviewPolicyVersion())
+	if want == "" {
+		return true
+	}
+	handleID = strings.TrimSpace(handleID)
+	launchID = strings.TrimSpace(launchID)
+	if handleID == "" || launchID == "" {
+		return false
+	}
+	stamp, ok := l.readLaunchPolicy(handleID)
+	return ok && stamp.LaunchID == launchID && stamp.PolicyVersion == want
+}
+
+func (l *agentLauncher) launchPolicyPath(handleID string) string {
+	if strings.TrimSpace(l.dataDir) == "" {
+		return ""
+	}
+	return filepath.Join(l.dataDir, "reviewer-runtime", "launch-policies", url.PathEscape(handleID)+".json")
+}
+
+func (l *agentLauncher) recordLaunchPolicy(handleID, launchID, version string) {
+	handleID = strings.TrimSpace(handleID)
+	launchID = strings.TrimSpace(launchID)
+	if handleID == "" || launchID == "" || version == "" {
+		return
+	}
+	stamp := launchPolicyStamp{LaunchID: launchID, PolicyVersion: version}
+	l.policyMu.Lock()
+	if l.launchPolicies == nil {
+		l.launchPolicies = map[string]launchPolicyStamp{}
+	}
+	l.launchPolicies[handleID] = stamp
+	l.policyMu.Unlock()
+
+	path := l.launchPolicyPath(handleID)
+	if path == "" {
+		return
+	}
+	raw, err := json.Marshal(stamp)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		slog.Warn("review: failed to create launch policy directory", "handle", handleID, "err", err)
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".policy-*.json")
+	if err != nil {
+		slog.Warn("review: failed to write launch policy stamp", "handle", handleID, "err", err)
+		return
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		slog.Warn("review: failed to commit launch policy stamp", "handle", handleID, "err", err)
+	}
+}
+
+// readLaunchPolicy prefers the stamp this process recorded: it is always the
+// latest launch on the handle, even when persisting it to disk failed (which
+// recordLaunchPolicy only logs) and an older stamp is still on disk. The disk
+// copy serves stamps recorded before a daemon restart.
+func (l *agentLauncher) readLaunchPolicy(handleID string) (launchPolicyStamp, bool) {
+	l.policyMu.Lock()
+	stamp, ok := l.launchPolicies[handleID]
+	l.policyMu.Unlock()
+	if ok {
+		return stamp, true
+	}
+	path := l.launchPolicyPath(handleID)
+	if path == "" {
+		return launchPolicyStamp{}, false
+	}
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is derived from AO dataDir and url.PathEscape(handleID).
+	if err != nil {
+		return launchPolicyStamp{}, false
+	}
+	if err := json.Unmarshal(raw, &stamp); err != nil {
+		return launchPolicyStamp{}, false
+	}
+	return stamp, true
 }
 
 // ReportsActivity reports whether the harness's terminal reviewer reliably
