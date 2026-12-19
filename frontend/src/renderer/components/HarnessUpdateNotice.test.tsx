@@ -259,8 +259,11 @@ describe("startup harness update notice", () => {
 			mountNotice();
 			const notice = await screen.findByRole("region", { name: "Agent updates available" });
 			expect(within(notice).getByRole("button", { name: "Update" })).toBeTruthy();
+			// The idle check is timed from the first jobs read, which can land after the notice shows.
+			await waitFor(() => expect(vi.mocked(apiClient.GET).mock.calls.some(([path]) => path === "/api/v1/agents/install-jobs")).toBe(true));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 			jobs = [{ target: "claude-code", status: "installing", method: "official-installer", startedAt: "2026-12-19T10:00:00Z", updatedAt: "2026-12-19T10:00:00Z" }];
-			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
 			expect(await within(notice).findByRole("button", { name: "Updating…" })).toBeTruthy();
 		} finally {
 			vi.useRealTimers();
