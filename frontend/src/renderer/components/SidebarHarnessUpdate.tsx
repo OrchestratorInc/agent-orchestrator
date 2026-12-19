@@ -178,42 +178,38 @@ function useStrip(enabled: boolean) {
 	return strip ? { strip, onOpen: () => open(strip) } : null;
 }
 
-const ROW_CLASS = "flex min-h-9 w-full items-center gap-2 rounded-lg bg-[var(--color-bg-secondary)] py-1 pr-1 pl-3 text-left hover:bg-[var(--color-bg-tertiary)] focus-visible:bg-[var(--color-bg-tertiary)]";
-
-/** The expanded footer's agent-update strip, beside AO's own update strip. */
-export function SidebarHarnessUpdateRow({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
+/** The expanded footer's agent-update badge, on AO's update strip line, at its end. */
+export function SidebarHarnessUpdateBadge({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
 	const current = useStrip(enabled);
 	if (!current) return null;
-	return <SidebarHarnessUpdateRowView onOpen={current.onOpen} strip={current.strip} tabIndex={tabIndex} />;
+	return <SidebarHarnessUpdateBadgeView onOpen={current.onOpen} strip={current.strip} tabIndex={tabIndex} />;
 }
 
-function SidebarHarnessUpdateRowView({ strip, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; tabIndex: number; onOpen: () => void }) {
+function SidebarHarnessUpdateBadgeView({ strip, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; tabIndex: number; onOpen: () => void }) {
 	const { title, note, label } = useStripText(strip);
-	const row = (
-		<Pressable aria-label={label} className={ROW_CLASS} data-testid={`sidebar-harness-update-${strip.kind}`} onClick={onOpen} tabIndex={tabIndex} type="button">
-			<span className="min-w-0 flex-1 truncate text-control font-medium tracking-tight text-foreground">
-				{title}
-				{note ? <span className="ml-1.5 text-xs font-normal tabular-nums text-passive">{note}</span> : null}
-			</span>
-			<span className="ml-auto flex min-w-control-md shrink-0 items-center justify-center">
-				<StripMark stacked strip={strip} />
-			</span>
-		</Pressable>
-	);
 	return (
 		<>
 			<span aria-live="polite" className="sr-only">{title}</span>
-			{strip.kind === "active" && strip.items.length > 1 ? (
-				<Tooltip>
-					<TooltipTrigger asChild>{row}</TooltipTrigger>
-					<TooltipContent side="top"><StripTooltip note={note} strip={strip} title={title} /></TooltipContent>
-				</Tooltip>
-			) : row}
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Pressable
+						aria-label={label}
+						className="ml-auto flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-bg-secondary)] px-1.5 hover:bg-[var(--color-bg-tertiary)] focus-visible:bg-[var(--color-bg-tertiary)]"
+						data-testid={`sidebar-harness-update-${strip.kind}`}
+						onClick={onOpen}
+						tabIndex={tabIndex}
+						type="button"
+					>
+						<StripMark stacked strip={strip} />
+					</Pressable>
+				</TooltipTrigger>
+				<TooltipContent side="top"><StripTooltip note={note} strip={strip} title={title} /></TooltipContent>
+			</Tooltip>
 		</>
 	);
 }
 
-/** Icon-rail variant of {@link SidebarHarnessUpdateRow} for the collapsed sidebar. */
+/** Icon-rail variant of {@link SidebarHarnessUpdateBadge} for the collapsed sidebar. */
 export function SidebarHarnessUpdateRail({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
 	const current = useStrip(enabled);
 	if (!current) return null;

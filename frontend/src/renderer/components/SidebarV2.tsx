@@ -174,7 +174,7 @@ import { captureRendererException } from "../lib/telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { NotificationCenter } from "./NotificationCenter";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
-import { SidebarHarnessUpdateRail, SidebarHarnessUpdateRow } from "./SidebarHarnessUpdate";
+import { SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHarnessUpdate";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
@@ -1600,8 +1600,8 @@ export const SidebarV2 = memo(function SidebarV2({
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}
 							tabIndex={isCollapsed ? -1 : 0}
+							trailing={<SidebarHarnessUpdateBadge enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? -1 : 0} />}
 						/>
-						<SidebarHarnessUpdateRow enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? -1 : 0} />
 					</div>
 					{settingsPage ? (
 						<div className={FOOTER_BOTTOM_ROW_CLASS}>

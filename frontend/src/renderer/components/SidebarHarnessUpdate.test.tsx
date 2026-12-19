@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { harnessUpdateStrip, SidebarHarnessUpdateRail, SidebarHarnessUpdateRow } from "./SidebarHarnessUpdate";
+import { harnessUpdateStrip, SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHarnessUpdate";
 import type { InstallJob } from "../hooks/useHarnessUpdates";
 import { installJobsQueryKey } from "../hooks/useHarnessUpdates";
 import { appI18n } from "../i18n";
@@ -69,7 +69,7 @@ describe("sidebar harness update strip", () => {
 
 	function mount(view: "row" | "rail" = "row", enabled = true) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-		const Strip = view === "row" ? SidebarHarnessUpdateRow : SidebarHarnessUpdateRail;
+		const Strip = view === "row" ? SidebarHarnessUpdateBadge : SidebarHarnessUpdateRail;
 		render(<QueryClientProvider client={client}><TooltipProvider><Strip enabled={enabled} tabIndex={0} /></TooltipProvider></QueryClientProvider>);
 		return client;
 	}
@@ -87,7 +87,7 @@ describe("sidebar harness update strip", () => {
 		mount();
 		const strip = await screen.findByRole("button", { name: "Open Claude Code in Agents settings" });
 		expect(screen.getByText("Updating Claude Code", { selector: "[aria-live]" })).toBeInTheDocument();
-		expect(strip).toHaveTextContent("Updating Claude Code45%");
+		expect(await tooltipFor(strip)).toHaveTextContent("Updating Claude Code · 45%");
 		await userEvent.click(strip);
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", { focusAgentId: "claude-code", harnessView: "local", preserveProject: true });
 	});
@@ -126,7 +126,7 @@ describe("sidebar harness update strip", () => {
 	it("says Waiting while an update waits for idle sessions", async () => {
 		jobs = [job("codex", "waiting_for_idle")];
 		mount();
-		expect(await screen.findByTestId("sidebar-harness-update-active")).toHaveTextContent("Updating CodexWaiting");
+		expect(await tooltipFor(await screen.findByTestId("sidebar-harness-update-active"))).toHaveTextContent("Updating Codex · Waiting");
 	});
 
 	it("keeps a failure until it is opened, then opens its diagnostics", async () => {
