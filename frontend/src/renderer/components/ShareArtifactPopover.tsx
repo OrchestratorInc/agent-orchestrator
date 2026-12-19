@@ -1118,7 +1118,6 @@ function SharePanel({
 	);
 	/** Secondary footer text, such as the plan usage. */
 	const meta = (text: string) => <span className="block truncate text-caption text-muted-foreground tabular-nums">{text}</span>;
-	const spinner = <Loader2 aria-hidden="true" className="size-icon-xs animate-spin motion-reduce:animate-none" />;
 	const ownerIdentity = { name: owner?.displayName, email: owner?.email };
 	// Sharing a link with everyone at a workspace is off for now: the app
 	// cannot yet tell a workspace on a Cloud plan from a free one. Only a
@@ -1253,9 +1252,8 @@ function SharePanel({
 							{onThisComputer ? (
 								<Button onClick={() => void aoBridge.cloudShare.cancel()} size="sm" type="button" variant="ghost">{t("artifacts.share.cancel")}</Button>
 							) : null}
-							<Button disabled size="sm" type="button" variant="primary">
-								{spinner}
-								{t("artifacts.share.publishing")}
+							<Button loading loadingLabel={t("artifacts.share.publishing")} size="sm" type="button" variant="primary">
+								{t("artifacts.share.publish")}
 							</Button>
 						</>,
 					)}
@@ -1282,9 +1280,8 @@ function SharePanel({
 								<Button disabled={busy} onClick={() => unpublishOnOpen ? onClose() : setPhase({ ...phase, unpublishing: undefined })} size="sm" type="button" variant="ghost">
 									{t("artifacts.share.cancel")}
 								</Button>
-								<Button disabled={busy} onClick={() => void unpublish(phase)} size="sm" type="button" variant="destructive">
-									{busy ? spinner : null}
-									{t(busy ? "artifacts.share.unpublishing" : "artifacts.share.unpublish")}
+								<Button loading={busy} loadingLabel={t("artifacts.share.unpublishing")} onClick={() => void unpublish(phase)} size="sm" type="button" variant="destructive">
+									{t("artifacts.share.unpublish")}
 								</Button>
 							</>,
 						)}

@@ -197,6 +197,7 @@ function useViewedFiles(sessionId: string, selectionKey: string, files: readonly
 }
 
 export function WorkspaceReviewPane({
+	allowVerticalScrollChaining = false,
 	annotation,
 	target,
 	onRetry,
@@ -218,6 +219,7 @@ export function WorkspaceReviewPane({
 	onThreadRequestHandled,
 	onThreadRequestMissed,
 }: {
+	allowVerticalScrollChaining?: boolean;
 	annotation: FileAnnotationModel;
 	/** What to review: the Files header's branch and changes. */
 	target: ReviewTarget;
@@ -1010,7 +1012,10 @@ export function WorkspaceReviewPane({
 					<CodeView<"feedback">
 						key={`${pageKey}:${pageIndex}`}
 						ref={codeViewRef}
-						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain px-1 pt-1"
+						className={cn(
+							"ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto px-1 pt-1",
+							allowVerticalScrollChaining ? "overscroll-x-contain" : "overscroll-contain",
+						)}
 						disableWorkerPool={typeof Worker === "undefined"}
 						items={items}
 						renderCodeViewFooter={renderFallbackFiles}

@@ -158,6 +158,8 @@ export type MobileConversation = {
 	 * read-only until the first live read replaces it.
 	 */
 	saved?: boolean;
+	/** The board's `boardReplyAt` when the newest answered read was sent: the reply this conversation shows. */
+	shownReplyAt?: string;
 	loading: boolean;
 	loadingOlder: boolean;
 	olderError?: string;
@@ -240,6 +242,7 @@ export function useMobileConversation(
 	options?: {
 		reviewId?: string;
 		eventSessionId?: string;
+		boardReplyAt?: string | null;
 		/**
 		 * The machine's verified connection once its running check finds one
 		 * (useApp's waitForConnection). Actions taken while the connection is
@@ -319,6 +322,13 @@ export function useMobileConversation(
 	const [loading, setLoading] = useState(initialState.loading);
 	// The page loaded from the phone, and whether no live read has answered since.
 	const [savedShown, setSavedShown] = useState(false);
+	const [shownReply, setShownReplyState] = useState<{ key: string; replyAt: string }>();
+	const shownReplyAtRef = useRef<string | undefined>(undefined);
+	const setShownReplyAt = useCallback((key: string, value: string | undefined) => {
+		if (shownReplyAtRef.current === value) return;
+		shownReplyAtRef.current = value;
+		setShownReplyState(value ? { key, replyAt: value } : undefined);
+	}, []);
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ key: string; at: number; message: string } | undefined>(undefined);
@@ -380,6 +390,8 @@ export function useMobileConversation(
 	const quietFailures = useRef(0);
 	const quietRef = useRef(options?.quietUnanswered);
 	quietRef.current = options?.quietUnanswered;
+	const boardReplyAtRef = useRef(options?.boardReplyAt);
+	boardReplyAtRef.current = options?.boardReplyAt;
 	// The newest `refresh`, for reads scheduled outside it.
 	const refreshRef = useRef<() => Promise<void>>(async () => {});
 	const scheduleQuietRetry = useCallback(() => {
@@ -481,6 +493,7 @@ export function useMobileConversation(
 		// answer is shown, where a newer request used to discard the older one's.
 		// On a slow link that left the transcript still for the whole reply.
 		await refreshQueue.run(async (isCurrent) => {
+			const replyAtSent = boardReplyAtRef.current ?? undefined;
 			try {
 				const live = options?.reviewId
 					? await getReviewerConversationPage(cfg, options.reviewId)
@@ -496,6 +509,7 @@ export function useMobileConversation(
 				quietFailures.current = 0;
 				setSavedShown(false);
 				savedShownNow.current = false;
+				if (replyAtSent) setShownReplyAt(cacheKey, replyAtSent);
 				setUnavailable(undefined);
 				setError(undefined);
 				setErrorUnreachable(false);
@@ -588,6 +602,14 @@ export function useMobileConversation(
 		};
 		refreshTimer.current = setTimeout(fire, remaining());
 	}, [refresh]);
+	// A reply the board reports after the last read was sent is read again, so it can show as read.
+	const boardReplyAt = options?.boardReplyAt ?? undefined;
+	const boardReplyAtSeen = useRef(boardReplyAt);
+	useEffect(() => {
+		if (boardReplyAtSeen.current === boardReplyAt) return;
+		boardReplyAtSeen.current = boardReplyAt;
+		if (boardReplyAt && boardReplyAt !== shownReplyAtRef.current) scheduleRefresh();
+	}, [boardReplyAt, scheduleRefresh]);
 
 	const loadOlder = useCallback(async () => {
 		if (!cfg || !snapshot?.hasMoreBefore || loadingOlder) return;
@@ -620,6 +642,7 @@ export function useMobileConversation(
 		setLoading(cached.loading);
 		setUnavailable(undefined);
 		setSavedShown(false);
+		setShownReplyAt(cacheKey, undefined);
 		// Another chat's saved page is not this one's.
 		savedPage.current = undefined;
 		// Nothing in memory (the app was closed since): the page saved on the phone
@@ -1275,6 +1298,7 @@ export function useMobileConversation(
 		snapshot,
 		liveReplies,
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
+		shownReplyAt: shownReply?.key === cacheKey ? shownReply.replyAt : undefined,
 		loading,
 		loadingOlder,
 		olderError: olderFailure?.key === cacheKey && olderFailure.at === snapshot?.oldestSequence ? olderFailure.message : undefined,

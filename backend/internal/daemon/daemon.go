@@ -89,6 +89,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
@@ -101,6 +102,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	prpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/prpreview"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
@@ -111,6 +113,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
@@ -550,6 +553,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	chatSvc := chatsvc.New(chatsvc.Options{
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
 		PRCreated:           createdPRs.ClaimCreatedPRs,
+		Notify:              notificationWriter.Notify,
+		ResolveNotification: notificationWriter.Resolve,
+		RepliesNotify:       settingsSvc.NotificationsRevampEnabled,
 		TurnsDispatched:     lcStack.LCM.ChatTurnsDispatched,
 		Store:               store,
 		Sessions:            store,
@@ -1050,6 +1056,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Store:    store,
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 		Held:     orchestratorevent.PausedCheck(store, settingsSvc.OrchestratorMode),
+		ArtifactDir: func(id domain.SessionID) string {
+			return sessionartifacts.Dir(cfg.DataDir, id)
+		},
 	})
 	wakeFilter := orchestratorevent.NewFilter(store, reportCoordinator, nil)
 	reportCoordinator.SetEventSource(wakeFilter)
@@ -1059,7 +1068,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
 		Logger:   log,
 	})
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive})
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
+		Orchestrated: func(ctx context.Context, projectID domain.ProjectID) bool {
+			active := true
+			orchestrators, err := sessionSvc.List(ctx, sessionsvc.ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
+			return err == nil && len(orchestrators) > 0
+		}})
 	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
@@ -1085,12 +1099,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
 		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.NotifyRecord,
 		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
+		ArtifactDir: func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
-	healthLoop.AddTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
+	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
 	healthDone := healthLoop.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
@@ -1155,6 +1170,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// desktop-launched daemon's PATH rarely includes.
 	cuaDriver := cuadriver.New()
 	systemInstall.SetSystemTargetResolver(systeminstall.TargetCuaDriver, cuaDriver.Locate)
+	dictationService := dictation.New(cfg.DataDir)
+	defer dictationService.Close()
 	computerUse := computeruse.New(cuaDriver, cfg.DataDir)
 	// Computer-use calls run only while "Let agents use this computer" is on,
 	// and it turns on only with Cua Driver installed.
@@ -1184,6 +1201,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
+	chatSvc.SetMCPServerOrigins(func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string {
+		var env map[string]string
+		if agentAccountSvc != nil {
+			env, _ = agentAccountSvc.SessionLaunchEnv(ctx, sessionID, harness)
+		}
+		return connectors.NativeOrigins(ctx, harness, workspace, repoPath, env)
+	})
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})
@@ -1586,6 +1610,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
+		OrchestratorMode:     settingsSvc.OrchestratorMode,
+		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
+
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
@@ -1599,6 +1626,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		AgentAccounts:      freshAccountUsage{agentAccountSvc, usagePipeline},
 		SystemChecks:       systemChecks,
 		Installer:          systemInstall,
+		Dictation:          dictationService,
 		ComputerUse:        computerUse,
 		Sessions:           sessionSvc,
 		SessionMoves:       sessionSvc,
@@ -1671,6 +1699,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
 		LatestMessages:     store,
+		SessionReads:       store,
 		Telemetry:          telemetrySink,
 		TelemetryIdentity:  telemetryIdentity,
 		LifetimeSessions:   store.LifetimeSessions,

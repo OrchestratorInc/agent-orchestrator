@@ -135,13 +135,14 @@ type LoginSnapshot struct {
 }
 
 type loginOperation struct {
-	snapshot      LoginSnapshot
-	cancel        context.CancelFunc
-	done          chan struct{}
-	terminalID    string
-	cleanupFailed bool
-	stdin         io.WriteCloser
-	codeSubmitted bool
+	snapshot        LoginSnapshot
+	cancel          context.CancelFunc
+	done            chan struct{}
+	terminalID      string
+	cleanupFailed   bool
+	alreadyLoggedIn bool
+	stdin           io.WriteCloser
+	codeSubmitted   bool
 	// rejectionsSeen counts the plan's codeRejected text in the output last
 	// observed before the code was typed, so only a rejection printed after
 	// it fails the login.
@@ -428,6 +429,14 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		err := cmd.Wait()
 		if op.stdin != nil {
 			_ = op.stdin.Close()
+		}
+		if err != nil && agentID == "kiro" && loginCtx.Err() == nil {
+			s.mu.Lock()
+			alreadyLoggedIn := op.alreadyLoggedIn
+			s.mu.Unlock()
+			if alreadyLoggedIn && s.probeOwnAccountSignIn(afterLogin, agentID) {
+				err = nil
+			}
 		}
 		// A successful sign-in also replaces an AO-saved key that would
 		// override it. Do that before "succeeded" is visible, so no session
@@ -1076,13 +1085,28 @@ func (s *Service) signInConfirmedWhileRunning(ctx context.Context, op *loginOper
 // satisfied by it, and given back unless the probe finds the harness's own
 // sign-in.
 func (s *Service) probeOwnSignIn(ctx context.Context, agentID string) bool {
+	return s.probeOwnSignInWith(ctx, agentID, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State)
+	})
+}
+
+func (s *Service) probeOwnAccountSignIn(ctx context.Context, agentID string) bool {
+	return s.probeOwnSignInWith(ctx, agentID, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State) &&
+			auth.Account != nil &&
+			auth.Account.Method == domain.AgentAccountMethodAccount &&
+			auth.Account.SourceKind != domain.AgentCredentialSourceEnvironment
+	})
+}
+
+func (s *Service) probeOwnSignInWith(ctx context.Context, agentID string, accept func(domain.AgentAuthenticationObservation) bool) bool {
 	probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer probeCancel()
 	released, err := s.releaseSubscriptionKey(probeCtx, agentID)
 	if err != nil {
 		return false
 	}
-	if nativeSignInFound(s.nativeSignInState(probeCtx, agentID)) {
+	if auth, ok := s.nativeSignInObservation(probeCtx, agentID); ok && accept(auth) {
 		return true
 	}
 	restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -1186,21 +1210,29 @@ type signInProber interface {
 // nativeSignInState probes agentID afresh after its native sign-in exited.
 // Without a prober, or when the probe fails, the state is unknown.
 func (s *Service) nativeSignInState(ctx context.Context, agentID string) domain.AgentAuthenticationState {
-	prober, ok := s.agents.(signInProber)
+	auth, ok := s.nativeSignInObservation(ctx, agentID)
 	if !ok {
 		return domain.AgentAuthenticationUnknown
+	}
+	return auth.State
+}
+
+func (s *Service) nativeSignInObservation(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, bool) {
+	prober, ok := s.agents.(signInProber)
+	if !ok {
+		return domain.AgentAuthenticationObservation{}, false
 	}
 	prober.InvalidateAgentAuthentication(agentID)
 	snapshot, err := prober.EnsureAgentReadiness(ctx, agentID, domain.AgentReadinessPurposeLaunch)
 	if err != nil {
-		return domain.AgentAuthenticationUnknown
+		return domain.AgentAuthenticationObservation{}, false
 	}
 	// An inconclusive check keeps the last state it saw, marked stale: after
 	// a CLI signs out, that is the old sign-in. Only a fresh check counts.
 	if snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
-		return domain.AgentAuthenticationUnknown
+		return domain.AgentAuthenticationObservation{}, false
 	}
-	return snapshot.Authentication.State
+	return snapshot.Authentication, true
 }
 
 var (
@@ -1532,7 +1564,9 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 	}
 	if method == "browser" {
 		switch agentID {
-		case "kiro", "cursor", "continue", "grok", "command-code":
+		case "kiro":
+			return []string{"login", "--license", "free"}, false, nil
+		case "cursor", "continue", "grok", "command-code":
 			return []string{"login"}, false, nil
 		}
 	}
@@ -1840,6 +1874,9 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 	w.tail += string(p)
 	if len(w.tail) > 16*1024 {
 		w.tail = w.tail[len(w.tail)-16*1024:]
+	}
+	if w.operation.snapshot.AgentID == "kiro" && strings.Contains(strings.ToLower(w.tail), "already logged in") {
+		w.operation.alreadyLoggedIn = true
 	}
 	// Never publish a link whose query string might still be arriving.
 	end := strings.LastIndexAny(w.tail, "\r\n")

@@ -32,7 +32,7 @@ import { latestEventAt } from "../../../lib/archive/archiveOrder";
 import { useLatestArchivedAt } from "../../../lib/archive/useLatestArchivedAt";
 import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
-import { hostedProjectKey } from "../../../lib/hostedRows";
+import { hostedProjectKey, type HostedProjectRow } from "../../../lib/hostedRows";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
 import { useWorkerSearch, WorkerSearchField } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
@@ -105,13 +105,35 @@ export default function FleetScreen() {
 	// the board: to the machine chip, and to the project the filter picked.
 	// Rows follow the Projects page's order (needs attention first).
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
-	const orchestratorRows = useMemo(
-		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
+	const prevOrchestratorRows = useRef<readonly HostedProjectRow[]>([]);
+	const orchestratorRows = useMemo(() => {
+		const next = hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
 			.flatMap((section) => section.data)
 			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
-			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId),
-		[cloud, hostStates, workerEnvironmentId, workerProjectId],
-	);
+			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId);
+		const prev = prevOrchestratorRows.current;
+		if (
+			prev.length === next.length &&
+			prev.every((row, index) => {
+				const other = next[index];
+				return (
+					hostedProjectKey(row.project) === hostedProjectKey(other.project) &&
+					row.project.name === other.project.name &&
+					row.project.hostName === other.project.hostName &&
+					row.project.repo === other.project.repo &&
+					row.action === other.action &&
+					row.link?.id === other.link?.id &&
+					row.link?.status === other.link?.status &&
+					row.link?.hasRuntime === other.link?.hasRuntime &&
+					row.link?.isTerminal === other.link?.isTerminal
+				);
+			})
+		) {
+			return prev;
+		}
+		prevOrchestratorRows.current = next;
+		return next;
+	}, [cloud, hostStates, workerEnvironmentId, workerProjectId]);
 	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),

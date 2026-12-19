@@ -710,6 +710,14 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		return domain.Session{}, 0, 0, apiErr
 	}
 	s.recordSpawnOutcome(ctx, cfg, rec, domain.ActivityStatusCompleted, nil)
+	if project.ID == "" && cfg.Kind == domain.KindWorker && !cfg.DisplayNameExplicit && !rec.DisplayNameExplicit &&
+		(s.titleRefinementSlots != nil || s.runBackground != nil) &&
+		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
+		s.refineSessionTitleInBackground(rec.ID, rec.DisplayName, DelegateTaskInput{
+			Brief:       cfg.Prompt,
+			Attachments: cfg.Attachments,
+		})
+	}
 	sess, err := s.toSession(ctx, rec)
 	if err != nil {
 		return domain.Session{}, 0, 0, err
@@ -741,7 +749,8 @@ func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
 func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
 	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
-		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {
+		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" &&
+		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""
 	}

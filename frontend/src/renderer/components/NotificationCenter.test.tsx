@@ -179,11 +179,12 @@ vi.mock("../lib/notifications", async (importOriginal) => ({
 
 function renderNotificationCenter(
 	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+	placement?: "topbar" | "footer" | "rail",
 ) {
 	return render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<NotificationCenter />
+				<NotificationCenter placement={placement} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -253,7 +254,7 @@ beforeEach(() => {
 	cloudNotificationsMock.mockReset().mockReturnValue(emptyCloudResult);
 	connectMock.mockReset();
 	paramsMock.mockReset().mockReturnValue({});
-	useUiStore.setState({ visibleTerminalKindBySession: {} });
+	useUiStore.setState({ visibleTerminalKindBySession: {}, developerMode: false, notificationsRevamp: false });
 	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	fetchNextPageMock.mockReset().mockResolvedValue(undefined);
 	markAllMock.mockReset().mockResolvedValue(0);
@@ -347,7 +348,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		const trigger = screen.getByRole("button", { name: /unread notifications/ });
 		const bell = trigger.querySelector("svg");
-		const badge = trigger.querySelector("span:not([data-nav-row-highlight])");
+		const badge = trigger.querySelector("span:not([data-nav-row-highlight]):not([data-bell-ring])");
 
 		expect(bell?.classList.contains("size-icon-md")).toBe(true);
 		expect(badge?.classList.contains("h-3")).toBe(true);
@@ -738,7 +739,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("shows the empty state when the all list loaded with nothing", async () => {
@@ -749,7 +750,8 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="notifications"]')).not.toBeNull();
 		expect(screen.getByRole("button", { name: "Clear all" })).toBeDisabled();
 	});
 
@@ -762,7 +764,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("keeps the confirmed empty state when a background refresh fails after clear", async () => {
@@ -779,7 +781,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter(queryClient);
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
 		expect(screen.queryByText("Could not load notifications.")).not.toBeInTheDocument();
 	});
 
@@ -1315,7 +1317,7 @@ describe("NotificationCenter with notification preferences", () => {
 		mute({ mutedSources: ["local", "cloud"] });
 		renderNotificationCenter();
 		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
-		await screen.findByText("No notifications yet.");
+		await screen.findByText("No notifications yet");
 
 		await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
 		expect(clearAllMock).toHaveBeenCalledTimes(1);
@@ -1333,7 +1335,7 @@ describe("NotificationCenter with notification preferences", () => {
 		await screen.findByRole("dialog", { name: "Notifications" });
 
 		await waitFor(() => expect(fetchNextPageMock).toHaveBeenCalledTimes(1));
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 
@@ -1629,5 +1631,104 @@ describe("NotificationCenter aside reply rows", () => {
 		await userEvent.click(screen.getByText("Chen Li mentioned you"));
 		expect(peekOpenAside("csess-guest")?.asideId).toBe("aside-1");
 		expect(peekMentionFocus()).toMatchObject({ kind: "mention", asideId: "aside-1" });
+	});
+});
+
+describe("NotificationCenter with the Notifications revamp", () => {
+	beforeEach(() => useUiStore.setState({ developerMode: true, notificationsRevamp: true }));
+
+	it.each(["footer", "rail"] as const)("opens the panel from the sidebar %s", async (placement) => {
+		renderNotificationCenter(undefined, placement);
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toHaveAttribute("data-telemetry-id", "sidebar.notifications");
+
+		await clickOpen();
+
+		expect(screen.getByRole("dialog", { name: "Notifications" })).toBeInTheDocument();
+	});
+
+	it("keeps the footer bell highlighted while its panel is open", async () => {
+		renderNotificationCenter(undefined, "footer");
+		const trigger = screen.getByRole("button", { name: /unread notifications/ });
+		expect(trigger).not.toHaveAttribute("data-active");
+
+		await clickOpen();
+
+		expect(trigger).toHaveAttribute("data-active", "true");
+	});
+
+	it("marks an unread row with a dot after its time", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(rowOf("Checkout flow needs input").querySelector("[data-unread-dot]")).not.toBeNull();
+		expect(rowOf("Docs sweep needs input").querySelector("[data-unread-dot]")).toBeNull();
+	});
+
+	it("shows the PR title over one line with its state and project", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+
+		const title = screen.getByLabelText("Fix checkout totals · PR #67");
+		const row = title.closest('[role="listitem"]');
+		expect(row).not.toBeNull();
+		expect(row).toHaveTextContent("Ready to merge · acme/app");
+		expect(row).not.toHaveTextContent("Checkout flow");
+	});
+
+	it("drops the stock body of a legacy ready notification", async () => {
+		const legacyReady = {
+			...allNotifications[0],
+			title: "Checkout flow is ready to merge",
+			body: "CI passed with no blocking review feedback.",
+		};
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: {
+				pageParams: [""],
+				pages: [
+					{
+						notifications: [legacyReady],
+						unreadCount: 1,
+						unresolvedCount: 1,
+					},
+				],
+			},
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.getByLabelText("PR #67 is ready to merge")).toBeInTheDocument();
+		expect(screen.queryByText(/CI passed/)).not.toBeInTheDocument();
+		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["needs_input", "api-retries needs your input", "Your agent is waiting on you to continue.", null],
+		["pr_merged", "PR #12 merged", "Retry failed webhooks is now on main.", "Retry failed webhooks"],
+		["pr_closed_unmerged", "PR #12 closed", "Retry failed webhooks was closed without merging. Reopen it if this wasn't intended.", "Retry failed webhooks"],
+		["review_completed", "Review complete for PR #12", "Orchestrator finished reviewing this pull request and approved it.", "Approved"],
+		["ready_to_merge", "Retry failed webhooks · PR #12", "CI passed with no blocking review feedback.", "Ready to merge"],
+	] as const)("keeps only what the %s body adds to its title", async (type, title, body, detail) => {
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: {
+				pageParams: [""],
+				pages: [{ notifications: [{ ...allNotifications[0], type, title, body }], unreadCount: 1, unresolvedCount: 1 }],
+			},
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.queryByText(body)).not.toBeInTheDocument();
+		if (detail) expect(screen.getByText(detail)).toBeInTheDocument();
+	});
+
+	it("draws the earlier panel and rows with the switch off", async () => {
+		useUiStore.setState({ notificationsRevamp: false });
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.getByRole("dialog", { name: "Notifications" })).not.toHaveAttribute("data-notifications-panel");
+		expect(rowOf("Checkout flow needs input").querySelector("[data-unread-dot]")).toBeNull();
 	});
 });

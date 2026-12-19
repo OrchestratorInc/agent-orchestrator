@@ -3396,6 +3396,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3438,6 +3444,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3479,6 +3491,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3523,6 +3541,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3573,6 +3597,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3685,6 +3715,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -7223,6 +7259,70 @@ paths:
       summary: Report how pairing a phone over Wireless debugging is going
       tags:
       - devices
+  /api/v1/dictation:
+    get:
+      operationId: getDictation
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DictationStatus'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List local dictation models and installation progress
+      tags:
+      - dictation
+    post:
+      operationId: changeDictation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DictationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DictationStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Install, select or delete a local speech model
+      tags:
+      - dictation
+  /api/v1/dictation/stream:
+    get:
+      operationId: streamDictation
+      responses:
+        "101":
+          description: Switching Protocols
+      summary: Stream 16 kHz mono float32 audio to local dictation over WebSocket
+      tags:
+      - dictation
   /api/v1/endpoints:
     get:
       operationId: getEndpoints
@@ -14788,6 +14888,68 @@ paths:
       summary: List the models the provider offers for a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/output:
+    get:
+      operationId: getSessionConversationOutput
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The activity's conversation sequence, as its page row carries
+          it.
+        in: query
+        name: sequence
+        required: true
+        schema:
+          description: The activity's conversation sequence, as its page row carries
+            it.
+          format: int64
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationOutputResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the whole output of one activity a page cut to its head and tail
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/prompt-suggestion:
     post:
       operationId: suggestSessionConversationPrompt
@@ -19881,6 +20043,57 @@ paths:
       summary: Switch an idle Chat session to another provider
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/read:
+    post:
+      operationId: markSessionRead
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkSessionReadRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mark a session read up to a reply, or its last reply unread
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/renders:
     post:
       operationId: publishSessionRender
@@ -22934,6 +23147,50 @@ paths:
         out files that look like secrets
       tags:
       - settings
+  /api/v1/settings/cloud-skills/pack:
+    post:
+      operationId: packChosenSkill
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackSkillRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/gzip:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pack a skill folder or .zip the person picked as a gzipped tar for
+        AO Cloud, with the same rules as their own skills
+      tags:
+      - settings
   /api/v1/settings/commit-attribution:
     patch:
       operationId: updateCommitAttribution
@@ -23065,6 +23322,43 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Choose which models one harness's pickers offer
+      tags:
+      - settings
+  /api/v1/settings/notifications-revamp:
+    patch:
+      operationId: updateNotificationsRevamp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNotificationsRevampRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mirror the app's Notifications revamp switch
       tags:
       - settings
   /api/v1/settings/orchestrator-mode:
@@ -24943,6 +25237,8 @@ components:
           - codex
           - agy
           type: string
+        refreshing:
+          type: boolean
         sameLoginAs:
           type: string
         signedIn:
@@ -30456,6 +30752,16 @@ components:
           items:
             $ref: '#/components/schemas/SessionPRFacts'
           type: array
+        readAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        replyAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         requestedOutput:
           enum:
           - artifact
@@ -30536,6 +30842,8 @@ components:
           type: string
         terminateOnPrMerge:
           type: boolean
+        unread:
+          type: boolean
         updatedAt:
           format: date-time
           type: string
@@ -30578,6 +30886,7 @@ components:
       - status
       - kanbanColumn
       - displayStatus
+      - unread
       - lastEventAt
       - prs
       type: object
@@ -30887,6 +31196,8 @@ components:
           - auto
           - bypass-permissions
           type: string
+        unavailableReason:
+          type: string
         value:
           type: string
       required:
@@ -31155,6 +31466,9 @@ components:
           type: string
         name:
           type: string
+        origin:
+          description: Scheme and host of a remote server.
+          type: string
         status:
           type: string
       required:
@@ -31292,6 +31606,22 @@ components:
       required:
       - models
       - selected
+      type: object
+    ConversationOutputResponse:
+      properties:
+        id:
+          description: The activity at that sequence. A client checks it is the row
+            it asked about.
+          type: string
+        output:
+          description: The whole output. Absent when the activity has no text output.
+          type: string
+        revision:
+          format: int64
+          type: integer
+      required:
+      - id
+      - revision
       type: object
     ConversationPlanResponse:
       properties:
@@ -31898,6 +32228,7 @@ components:
             closes it early; with user, the user event to watch for.
           enum:
           - checkpoint
+          - blocked
           - needs_input
           - stuck
           - done
@@ -31933,14 +32264,16 @@ components:
     CreateReportRequest:
       properties:
         followUpId:
-          description: Id of an open watch that asked this worker to confirm a condition;
-            the report confirms it.
+          description: Id of an open follow-up about this worker; the report closes
+            it, or confirms a watch's condition.
           type: string
         message:
           maxLength: 1000
           type: string
         note:
-          maxLength: 1000
+          description: At most 1000 characters, or 4000 for a routine worker's done
+            report.
+          maxLength: 4000
           type: string
         outputs:
           items:
@@ -31955,6 +32288,12 @@ components:
           - stuck
           - done
           - waiting
+          - blocked
+          type: string
+        waitingFor:
+          description: 'With state waiting in Orchestrator V2: how long the wait is
+            expected to last, as a Go duration from 1m to 24h. Orchestrator flags
+            the worker when it is still quiet after that.'
           type: string
       required:
       - sessionId
@@ -32389,6 +32728,85 @@ components:
       - platform
       - booted
       type: object
+    DictationModel:
+      properties:
+        available:
+          type: boolean
+        description:
+          type: string
+        downloadBytes:
+          format: int64
+          type: integer
+        id:
+          type: string
+        installed:
+          type: boolean
+        languages:
+          items:
+            type: string
+          type: array
+        license:
+          type: string
+        name:
+          type: string
+        unavailableReason:
+          type: string
+      required:
+      - id
+      - name
+      - downloadBytes
+      - installed
+      - available
+      type: object
+    DictationRequest:
+      properties:
+        action:
+          enum:
+          - install
+          - select
+          - delete
+          - cancel
+          type: string
+        model:
+          type: string
+      required:
+      - action
+      type: object
+    DictationStatus:
+      properties:
+        error:
+          type: string
+        installing:
+          type: string
+        models:
+          items:
+            $ref: '#/components/schemas/DictationModel'
+          type: array
+        preparing:
+          type: boolean
+        progressDone:
+          format: int64
+          type: integer
+        progressTotal:
+          format: int64
+          type: integer
+        recording:
+          type: boolean
+        selected:
+          type: string
+        stage:
+          type: string
+      required:
+      - selected
+      - models
+      - installing
+      - stage
+      - progressDone
+      - progressTotal
+      - error
+      - recording
+      - preparing
+      type: object
     DomainActivity:
       properties:
         lastActivityAt:
@@ -32414,14 +32832,8 @@ components:
       type: object
     DomainDigestConfig:
       properties:
-        doneMaxAge:
-          type: string
         enabled:
           type: boolean
-        maxAge:
-          type: string
-        maxItems:
-          type: integer
       type: object
     DomainRetentionConfig:
       properties:
@@ -32568,11 +32980,6 @@ components:
       - revision
       - selection
       - sourceRole
-      type: object
-    DomainTellConfig:
-      properties:
-        maxPerHour:
-          type: integer
       type: object
     EditConversationMessageRequest:
       properties:
@@ -33059,6 +33466,13 @@ components:
             type: string
           maxItems: 20000
           type: array
+        permissions:
+          enum:
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type: string
       type: object
     HostMoveResponse:
       properties:
@@ -34118,6 +34532,16 @@ components:
       required:
       - status
       type: object
+    MarkSessionReadRequest:
+      properties:
+        unread:
+          type: boolean
+        upTo:
+          format: date-time
+          type:
+          - "null"
+          - string
+      type: object
     MemoryPressureResponse:
       properties:
         pressureRaw:
@@ -34310,6 +34734,8 @@ components:
           type: boolean
         accountLinked:
           type: boolean
+        accountOwner:
+          type: string
         browserRemoteAccess:
           type: boolean
         enabled:
@@ -34652,8 +35078,9 @@ components:
         sessionId:
           type: string
         status:
-          description: Seen state. unread means the user has not opened the notification
-            panel since it arrived.
+          description: 'Seen state. unread means the user has not seen it yet: opening
+            the notification panel, viewing its session, or AO resolving it reads
+            it.'
           enum:
           - unread
           - read
@@ -34671,6 +35098,7 @@ components:
           - review_completed
           - review_changes_requested
           - orchestrator_message
+          - turn_finished
           type: string
       required:
       - id
@@ -34804,6 +35232,9 @@ components:
     OrchestratorRoutine:
       properties:
         catchUp:
+          deprecated: true
+          description: Deprecated and ignored. A routine whose scheduled time was
+            missed always runs once when Orchestrator is back.
           type: string
         createdAt:
           format: date-time
@@ -35031,6 +35462,14 @@ components:
       - baseBranch
       - open
       - layers
+      type: object
+    PackSkillRequest:
+      properties:
+        path:
+          description: Absolute path of the skill folder or .zip file.
+          type: string
+      required:
+      - path
       type: object
     PostPRCommentRequest:
       properties:
@@ -35321,8 +35760,6 @@ components:
           items:
             type: string
           type: array
-        tell:
-          $ref: '#/components/schemas/DomainTellConfig'
         terminateOnPrMerge:
           type:
           - "null"
@@ -36842,12 +37279,17 @@ components:
     RoutineResponse:
       properties:
         catchUp:
+          deprecated: true
+          description: Deprecated and ignored; always next. A routine whose scheduled
+            time was missed always runs once when Orchestrator is back.
           type: string
         id:
           type: string
         instruction:
           type: string
         lastResult:
+          description: What the last due run did. missed is only on runs recorded
+            by older versions, which skipped a run past its catch-up window.
           enum:
           - woke
           - skipped_unchanged
@@ -37419,6 +37861,9 @@ components:
         lastTool:
           type: string
         name:
+          type: string
+        origin:
+          description: Scheme and host of a server URL connector.
           type: string
         status:
           enum:
@@ -39160,6 +39605,12 @@ components:
           type: object
         localEnabled:
           type: boolean
+        notificationsRevamp:
+          description: 'Developer mode: the app''s Notifications revamp preview is
+            on. The app keeps it in step with its own switch. While it is off the
+            daemon records no notification when a session finishes replying to the
+            user.'
+          type: boolean
         orchestratorMode:
           description: 'Which interface the app shows over the same projects: v1 (projects)
             or v2 (bots). The daemon behaves the same in both. A host whose settings
@@ -39197,6 +39648,7 @@ components:
       - skillSharing
       - canvas
       - botsExperience
+      - notificationsRevamp
       - orchestratorMode
       - archiveOnMerge
       - sessionRetentionDays
@@ -40942,8 +41394,16 @@ components:
           type:
           - "null"
           - array
-      required:
-      - disabledModels
+        permissions:
+          enum:
+          - ""
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type:
+          - "null"
+          - string
       type: object
     UpdateMemoryFileRequest:
       properties:
@@ -40960,6 +41420,15 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateNotificationsRevampRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateOrchestratorModeRequest:
       properties:
@@ -41489,7 +41958,6 @@ components:
         downgradedBy:
           enum:
           - none
-          - ping_cap
           - quiet_window
           - paused
           type: string

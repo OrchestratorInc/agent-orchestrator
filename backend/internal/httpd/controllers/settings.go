@@ -17,7 +17,7 @@ import (
 type SettingsService interface {
 	Get(ctx context.Context) (settingssvc.Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (settingssvc.Snapshot, error)
-	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error)
+	UpdateHarnessDefault(ctx context.Context, agent domain.AgentHarness, disabledModels *[]string, permissions *domain.PermissionMode) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCanvas(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -62,6 +62,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	c.registerSharedSkills(r)
 	r.Patch("/settings/canvas", c.setCanvas)
 	r.Patch("/settings/bots-experience", c.setBotsExperience)
+	r.Patch("/settings/notifications-revamp", c.setNotificationsRevamp)
 	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
@@ -194,19 +195,30 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
 		return
 	}
-	var req UpdateBotsExperienceRequest
+	c.patchOptionalSwitch(w, r, "/api/v1/settings/bots-experience", "BOTS_EXPERIENCE_INVALID",
+		settingssvc.ErrBotsExperienceUnsupported, svc.SetBotsExperience)
+}
+
+// patchOptionalSwitch saves an `{"enabled": bool}` switch whose service setter
+// is optional. unsupported is the setter's error for a store that cannot save it.
+func (c *SettingsController) patchOptionalSwitch(w http.ResponseWriter, r *http.Request, path, invalidCode string, unsupported error,
+	set func(context.Context, bool) (settingssvc.Snapshot, error),
+) {
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
 	if req.Enabled == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"BOTS_EXPERIENCE_INVALID", "enabled must be true or false", nil)
+			invalidCode, "enabled must be true or false", nil)
 		return
 	}
-	snapshot, err := svc.SetBotsExperience(r.Context(), *req.Enabled)
-	if errors.Is(err, settingssvc.ErrBotsExperienceUnsupported) {
+	snapshot, err := set(r.Context(), *req.Enabled)
+	if errors.Is(err, unsupported) {
 		// The service has the setter but its store cannot save it.
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
+		apispec.NotImplemented(w, r, "PATCH", path)
 		return
 	}
 	if err != nil {
@@ -214,6 +226,25 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// NotificationsRevampSettings switches the Notifications revamp setting. It is
+// separate from SettingsService so services that predate it need not
+// implement it.
+type NotificationsRevampSettings interface {
+	SetNotificationsRevamp(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+}
+
+// setNotificationsRevamp saves the app's Notifications revamp switch. While it
+// is off the daemon records no session-reply notifications.
+func (c *SettingsController) setNotificationsRevamp(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(NotificationsRevampSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/notifications-revamp")
+		return
+	}
+	c.patchOptionalSwitch(w, r, "/api/v1/settings/notifications-revamp", "NOTIFICATIONS_REVAMP_INVALID",
+		settingssvc.ErrNotificationsRevampUnsupported, svc.SetNotificationsRevamp)
 }
 
 // OrchestratorModeSettings switches the Orchestrator mode. It is separate
@@ -474,6 +505,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
 		BotsExperience:         snapshot.BotsExperience,
+		NotificationsRevamp:    snapshot.NotificationsRevamp,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
 		SessionRetentionDays:   snapshot.SessionRetentionDays,
 		CloudEnabled:           offering.CloudEnabled(),
@@ -493,12 +525,12 @@ func (c *SettingsController) setHarnessDefault(w http.ResponseWriter, r *http.Re
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.DisabledModels == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "disabledModels is required; use an empty list to offer every model", nil)
+	if req.DisabledModels == nil && req.Permissions == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "disabledModels or permissions is required; use an empty disabledModels list to offer every model", nil)
 		return
 	}
 	agent := domain.AgentHarness(chi.URLParam(r, "agent"))
-	snapshot, err := c.Svc.SetHarnessDefault(r.Context(), agent, domain.HarnessDefault{DisabledModels: *req.DisabledModels})
+	snapshot, err := c.Svc.UpdateHarnessDefault(r.Context(), agent, req.DisabledModels, req.Permissions)
 	if errors.Is(err, settingssvc.ErrUnknownHarness) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "HARNESS_NOT_FOUND", err.Error(), nil)
 		return

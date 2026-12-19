@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ArtifactPoster } from "../../lib/ArtifactPoster";
 import { useArtifactActions } from "../../lib/artifact-menu";
@@ -18,6 +18,7 @@ import { ToastHost } from "../../lib/Toast";
 import { fontScaleCap, press, radius, space, type } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
 import { useSessionArtifacts } from "../../lib/useSessionArtifacts";
+import { MINUTE_MS, useNow } from "../../lib/useNow";
 
 /** Session-scoped counterpart of the desktop's Artifacts inspector tab. */
 export default function SessionArtifactsScreen() {
@@ -77,9 +78,37 @@ function SessionArtifactsContent() {
 	// Previews load only for cards on screen; FlatList wants these callbacks stable.
 	const [visiblePaths, setVisiblePaths] = useState<ReadonlySet<string>>(() => new Set());
 	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: SessionArtifact | null }> }) => {
-		setVisiblePaths(new Set(viewableItems.flatMap((token) => token.item ? [token.item.path] : [])));
+		const nextPaths = viewableItems.flatMap((token) => (token.item ? [token.item.path] : []));
+		setVisiblePaths((prev) => {
+			if (prev.size === nextPaths.length && nextPaths.every((path) => prev.has(path))) return prev;
+			return new Set(nextPaths);
+		});
 	}).current;
 	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 120 }).current;
+	const openCardMenu = useCallback((artifact: SessionArtifact) => {
+		openMenu(artifact, {
+			onOpen: () => open(artifact),
+			onPublish: () => openPublish(artifact),
+			onAsk: () => ask(artifact),
+			onHistory: () => openHistory(artifact),
+		});
+	}, [ask, open, openHistory, openMenu, openPublish]);
+	const now = useNow(MINUTE_MS);
+	const renderArtifactCard = useCallback(({ item }: { item: (typeof listedArtifacts)[number] }) => (
+		<View style={{ width: `${100 / columns}%`, paddingHorizontal: space.xs }}>
+			<ArtifactCard
+				artifact={item}
+				backend={backend}
+				sessionId={sessionId}
+				visible={visiblePaths.has(item.path)}
+				refreshes={refreshes}
+				now={now}
+				versionOf={versionOf}
+				onOpen={open}
+				onMenu={item.bundle ? undefined : openCardMenu}
+			/>
+		</View>
+	), [backend, columns, now, open, openCardMenu, refreshes, sessionId, versionOf, visiblePaths]);
 
 	const onRefresh = useCallback(async () => {
 		haptics.tap();
@@ -118,11 +147,7 @@ function SessionArtifactsContent() {
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={t.accent} />}
 				ListHeaderComponent={title ? <Text numberOfLines={1} style={styles.caption}>{title}</Text> : undefined}
 				ListEmptyComponent={<EmptyState icon={{ ios: "doc.text", android: "description" }} title="No artifacts yet" message="Pages and documents the agent writes for this session show up here." />}
-				renderItem={({ item }) => (
-					<View style={{ width: `${100 / columns}%`, paddingHorizontal: space.xs }}>
-						<ArtifactCard artifact={item} backend={backend} sessionId={sessionId} visible={visiblePaths.has(item.path)} refreshes={refreshes} versionOf={versionOf} onOpen={() => open(item)} onMenu={item.bundle ? undefined : () => openMenu(item, { onOpen: () => open(item), onPublish: () => openPublish(item), onAsk: () => ask(item), onHistory: () => openHistory(item) })} />
-					</View>
-				)}
+				renderItem={renderArtifactCard}
 			/>
 			{menu}
 			<ToastHost toast={toast} />
@@ -130,7 +155,7 @@ function SessionArtifactsContent() {
 	);
 }
 
-function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, versionOf, onOpen, onMenu }: {
+const ArtifactCard = memo(function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, now, versionOf, onOpen, onMenu }: {
 	artifact: SessionArtifact;
 	backend: ArtifactsBackend | null;
 	sessionId: string;
@@ -138,23 +163,26 @@ function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, versio
 	visible: boolean;
 	/** Pulls to refresh so far; a failed preview is tried again after one. */
 	refreshes: number;
+	now: number;
 	versionOf(path: string): string | undefined;
-	onOpen(): void;
-	onMenu?(): void;
+	onOpen(artifact: SessionArtifact): void;
+	onMenu?(artifact: SessionArtifact): void;
 }) {
 	const styles = useThemedStyles(makeStyles);
-	const age = relativeTime(artifact.updatedAt);
+	const age = relativeTime(artifact.updatedAt, now);
 	const visibility = artifact.shareUrl ? (artifact.shareAccess === "restricted" ? "Private" : "Public") : "";
 	const meta = [visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
+	const handlePress = useCallback(() => onOpen(artifact), [artifact, onOpen]);
+	const handleMenu = useCallback(() => onMenu?.(artifact), [artifact, onMenu]);
 	return (
 		<Pressable
 			accessibilityRole="button"
 			accessibilityLabel={`${artifact.name}, ${meta}`}
 			accessibilityHint="Opens the artifact. Long-press for more actions."
 			accessibilityActions={[{ name: "longpress", label: "More actions" }]}
-			onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "longpress") onMenu?.(); }}
-			onPress={onOpen}
-			onLongPress={onMenu}
+			onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "longpress") onMenu?.(artifact); }}
+			onPress={handlePress}
+			onLongPress={onMenu ? handleMenu : undefined}
 			delayLongPress={350}
 			style={styles.card}
 		>
@@ -170,7 +198,7 @@ function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, versio
 			</>)}
 		</Pressable>
 	);
-}
+});
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	screen: { flex: 1, backgroundColor: t.bgBase },

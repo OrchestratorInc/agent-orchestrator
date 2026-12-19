@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Disable motion animations so AnimatePresence unmounts children immediately
 // (no exit-animation timer keeps them alive after conditional removal).
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" data-testid="notification-bell" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return {
@@ -223,6 +224,7 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 });
 
 vi.mock("../hooks/useSettings", () => ({
+	settingsQueryKey: ["settings"],
 	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
 }));
 
@@ -682,6 +684,19 @@ describe("Sidebar", () => {
 			expect(conversationReads()).toBe(1);
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it("reads a session's Quick Details on press, before the click opens it", () => {
+		trustedApi.current = true;
+		const developerMode = useUiStore.getState().developerMode;
+		useUiStore.setState({ developerMode: true });
+		try {
+			renderSidebar({ workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat" }] }] });
+			fireEvent.pointerDown(screen.getByLabelText("Open fix login"));
+			expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/connectors", { params: { path: { sessionId: session.id } } });
+		} finally {
+			useUiStore.setState({ developerMode });
 		}
 	});
 
@@ -2971,6 +2986,29 @@ describe("Sidebar", () => {
 		const collapsedRailContainer = collapsedRailSettings?.closest('[aria-hidden="true"]');
 		expect(collapsedRailContainer).toBeInTheDocument();
 		expect(collapsedRailContainer).not.toBe(settingsBackRow);
+	});
+
+	it("has no bell without the Notifications revamp", () => {
+		renderSidebar();
+		expect(screen.queryByTestId("notification-bell")).not.toBeInTheDocument();
+	});
+
+	it("keeps one bell in the footer, in Settings and in the collapsed rail with the Notifications revamp", async () => {
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		const user = userEvent.setup();
+		renderSidebar({ withSettingsProvider: true });
+		const bell = () => screen.getByTestId("notification-bell");
+		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
+
+		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+		await screen.findByRole("button", { name: "Back" });
+		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
+		cleanup();
+		useUiStore.setState({ settingsModal: null });
+
+		renderSidebar({ initialOpen: false });
+		expect(bell().closest("[data-sidebar-rail-footer]")).not.toBeNull();
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 	});
 
 	it("opens the Mobile settings page from the footer and starts pairing", async () => {

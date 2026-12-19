@@ -1,4 +1,4 @@
-import { Check, Copy, LoaderCircle, RefreshCw } from "@/components/app-icons";
+import { Check, Copy, RefreshCw } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
@@ -74,9 +74,9 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 			</HarnessDetailRow> : null}
 		</HarnessDetailGroup> : null}
 		<div className="flex flex-wrap gap-2">
-			<Button type="button" size="sm" variant="secondary" disabled={checking || details.busy} onClick={onCheckAgain}>
-				{checking ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
-				{t(checking ? "settings.harness.health.checking" : "settings.harness.health.checkAgain")}
+			<Button loading={checking} loadingLabel={t("settings.harness.health.checking")} type="button" size="sm" variant="secondary" disabled={details.busy} onClick={onCheckAgain}>
+				<RefreshCw aria-hidden="true" />
+				{t("settings.harness.health.checkAgain")}
 			</Button>
 			<Button type="button" size="sm" variant="ghost" onClick={onCopyReport}>
 				{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.copied" : "settings.harness.copyDiagnostics")}

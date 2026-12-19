@@ -27,7 +27,8 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
-import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { baseUrlForHost, clientForSessionHost } from "../lib/host-clients";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
@@ -456,6 +457,8 @@ export function invalidateConversationProviderCatalogs(queryClient: QueryClient,
 
 const LOCAL_INITIAL_PAGE_SIZE = 30;
 const LOCAL_OLDER_PAGE_SIZE = 200;
+// The local event stream asks for pushed rows in the live page's shape: no output cap.
+export { LOCAL_INITIAL_PAGE_SIZE };
 // A remote page crosses a tunnel, often on the host's upload: a small live page,
 // larger pages on scroll.
 const REMOTE_LIVE_PAGE_SIZE = 30;
@@ -464,9 +467,74 @@ const REMOTE_OLDER_PAGE_SIZE = 100;
 const OUTPUT_LIMIT = 512;
 // The remote event stream asks for pushed rows in the same page shape.
 const REMOTE_OUTPUT_LIMIT = OUTPUT_LIMIT;
-export { REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT };
+export { OUTPUT_LIMIT, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT };
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
-const CONFIG_OPTIONS_POLL_INTERVAL_MS = 5_000;
+const MAX_FULL_CONVERSATIONS = 2;
+const MAX_CACHED_CONVERSATIONS = 5;
+const CONVERSATION_GC_TIME_MS = 10 * 60_000;
+interface ConversationLruEntry {
+	queryKey: readonly unknown[];
+	sessionId: string;
+	hostId?: string;
+}
+
+const conversationLruByClient = new WeakMap<QueryClient, Map<string, ConversationLruEntry>>();
+
+function hasActiveTurnOrDispatch(
+	queryClient: QueryClient,
+	entryUiKey: string,
+	data: InfiniteData<ConversationSnapshot> | undefined,
+): boolean {
+	const dispatchTracking = queryClient.getQueryData<ConversationDispatchTrackingBySession>(conversationDispatchTrackingQueryKey);
+	if (dispatchTracking?.[entryUiKey]) return true;
+	const livePage = data?.pages[0];
+	if (!livePage) return false;
+	if (livePage.controller.state === "busy") return true;
+	return livePage.turns.some((turn) => turn.state === "running" || turn.state === "queued");
+}
+
+function touchConversationLru(queryClient: QueryClient, sessionId: string, hostId?: string): void {
+	let lru = conversationLruByClient.get(queryClient);
+	if (!lru) {
+		lru = new Map();
+		conversationLruByClient.set(queryClient, lru);
+	}
+	const uiKey = sessionUiKey(sessionId, hostId);
+	const queryKey = conversationQueryKey(sessionId, hostId);
+	lru.delete(uiKey);
+	lru.set(uiKey, { queryKey, sessionId, hostId });
+	if (lru.size <= MAX_FULL_CONVERSATIONS) return;
+	const entries = Array.from(lru.entries());
+	const total = entries.length;
+	for (let i = 0; i < total; i++) {
+		const [entryUiKey, entry] = entries[i]!;
+		if (entryUiKey === uiKey) continue;
+		const rankFromNewest = total - i;
+		if (rankFromNewest <= MAX_FULL_CONVERSATIONS) continue;
+		const query = queryClient.getQueryCache().find({ queryKey: entry.queryKey, exact: true });
+		if (!query) {
+			lru.delete(entryUiKey);
+			continue;
+		}
+		if (query.getObserversCount() > 0 || query.state.fetchStatus !== "idle") continue;
+		if (!entry.hostId && localConversationRefreshes.get(queryClient)?.has(entry.sessionId)) continue;
+		const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
+		if (hasActiveTurnOrDispatch(queryClient, entryUiKey, data)) continue;
+		if (rankFromNewest > MAX_CACHED_CONVERSATIONS) {
+			queryClient.removeQueries({ queryKey: entry.queryKey, exact: true });
+			lru.delete(entryUiKey);
+		} else if (data && data.pages.length > 1) {
+			const wasInvalidated = query.state.isInvalidated;
+			queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(entry.queryKey, {
+				pages: [data.pages[0]!],
+				pageParams: [data.pageParams[0]],
+			});
+			if (wasInvalidated) {
+				void queryClient.invalidateQueries({ queryKey: entry.queryKey, exact: true, refetchType: "none" });
+			}
+		}
+	}
+}
 const CONFIG_OPTION_WRITE_TIMEOUT_MS = 60_000;
 /**
  * A send with no answer by now is treated as unanswered: the composer keeps it as
@@ -540,8 +608,31 @@ export async function fetchRecentConversation(sessionId: string, hostId?: string
 	return toSnapshot(await fetchConversationWire(sessionId, hostId, { limit: 200, outputLimit: 64 }));
 }
 
-/** The whole output of one activity, for a page that carries only its head and tail. */
+/**
+ * The base URL at which each client's daemon had no output route. A host that
+ * reconnects gets a new client, and the local daemon restarting on another port
+ * changes the URL, so either one is asked again.
+ */
+const outputRouteMissingAt = new WeakMap<object, string>();
+
+/**
+ * The whole output of one activity, for a page that carries only its head and tail.
+ * The output route answers with just the output. A daemon from before it reads
+ * the one-row page instead, and is remembered so later outputs go straight there.
+ */
 export async function fetchActivityOutput(sessionId: string, hostId: string | undefined, sequence: number, activityId: string): Promise<string | undefined> {
+	const client = clientForSessionHost(hostId);
+	const baseUrl = (hostId ? baseUrlForHost(hostId) : getApiBaseUrl()) ?? "";
+	if (outputRouteMissingAt.get(client) !== baseUrl) {
+		const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/conversation/output", {
+			params: { path: { sessionId }, query: { sequence } },
+		});
+		if (!error) return data?.id === activityId ? data.output : undefined;
+		const code = apiErrorCode(error);
+		if (code === "CONVERSATION_OUTPUT_NOT_FOUND") return undefined;
+		if (code !== "ROUTE_NOT_FOUND") throw error;
+		outputRouteMissingAt.set(client, baseUrl);
+	}
 	const wire = await fetchConversationWire(sessionId, hostId, { beforeSequence: sequence + 1, afterSequence: sequence > 1 ? sequence - 1 : undefined, limit: 1 });
 	const activity = wire.activities?.find((candidate) => candidate.id === activityId);
 	return (activity?.detail as { output?: unknown } | undefined)?.output as string | undefined;
@@ -843,6 +934,7 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
 	const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
+	const answers = acceptedAnswers.get(hashKey(key));
 	let latest: ConversationSnapshot;
 	const priorControllerState = prior?.controller.state;
 	try {
@@ -850,6 +942,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		if (prior && floor >= 1) {
 			const settled = settledConversationRows(prior, floor);
 			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
+			if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
 			// The digest is rechecked against the current page: another write may land during the read.
@@ -874,6 +967,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		}
 		throw error;
 	}
+	if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
 	const currentLive = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 	if (prior && (currentLive?.conversationId !== prior.conversationId || currentLive?.activeBranchId !== prior.activeBranchId)) return;
@@ -929,9 +1023,10 @@ function forgetRereadsOnControllerChange(queryClient: QueryClient, sessionId: st
  * in the live page came with the read and are left alone. Best effort: a row
  * that cannot be read keeps what its page held.
  */
-async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string, coveredFrom: number): Promise<void> {
+async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string | undefined, coveredFrom: number): Promise<void> {
 	const pages = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages ?? [];
-	const unchanged = unchangedRereadsFor(queryClient, sessionId, hostId);
+	// A local chat's rereads are kept under the empty host id.
+	const unchanged = unchangedRereadsFor(queryClient, sessionId, hostId ?? "");
 	const unsettled = pages
 		.flatMap((page, index) => index === 0 ? page.items.filter((item) => item.sequence < coveredFrom) : page.items)
 		.filter((item): item is ConversationActivity => item.kind === "activity" && (item.status === "running" || item.status === "pending"))
@@ -963,6 +1058,34 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 				const read = fresh.get(item.id);
 				return read && read.revision > item.revision ? read : item;
 			}),
+		})),
+	});
+}
+
+const acceptedAnswers = new Map<string, number>();
+
+function pendingActivityId(queryClient: QueryClient, key: QueryKey, requestId: string): string | undefined {
+	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages
+		.flatMap((page) => page.items)
+		.reduce<ConversationItem | undefined>((latest, item) =>
+			item.kind === "activity" && item.status === "pending" && item.requestId === requestId && (!latest || item.sequence > latest.sequence) ? item : latest, undefined)?.id;
+}
+
+function settleAnsweredRequest(
+	queryClient: QueryClient,
+	key: QueryKey,
+	activityId: string | undefined,
+	answer: (activity: ConversationActivity) => Partial<ConversationActivity>,
+): void {
+	acceptedAnswers.set(hashKey(key), (acceptedAnswers.get(hashKey(key)) ?? 0) + 1);
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
+		...current,
+		pages: current.pages.map((page) => ({
+			...page,
+			items: page.items.map((item) =>
+				item.kind === "activity" && item.status === "pending" && item.id === activityId
+					? { ...item, ...answer(item), status: "resolved" }
+					: item),
 		})),
 	});
 }
@@ -1046,12 +1169,15 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
 	const merged = mergeConversationTailRead(prior, wire, floor, settled);
 	if (!merged) return false;
-	// A settings pick whose write is still pending is newer than the daemon's answer.
-	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
-		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
-	const live = picking ? { ...merged, settings: current.pages[0].settings } : merged;
+	const live = settingsPickPending(queryClient, sessionId) ? { ...merged, settings: current.pages[0].settings } : merged;
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [live, ...current.pages.slice(1)] });
 	return true;
+}
+
+/** A settings pick whose write is still pending is newer than the daemon's answer. */
+function settingsPickPending(queryClient: QueryClient, sessionId: string): boolean {
+	return queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
+		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
 }
 
 const remoteConversationRefreshes = new WeakMap<QueryClient, Map<string, { dirty: boolean }>>();
@@ -1081,10 +1207,42 @@ export function refreshRemoteConversationOnce(queryClient: QueryClient, sessionI
 	})();
 }
 
+/** Whether a read of a remote chat started by refreshRemoteConversationOnce is still running. */
+export function remoteConversationReading(queryClient: QueryClient, sessionId: string, hostId: string): boolean {
+	return Boolean(remoteConversationRefreshes.get(queryClient)?.has(`${hostId}\0${sessionId}`));
+}
+
 /**
- * One chat_rows frame of a remote event stream that pushes a followed chat's
- * changed rows instead of a notice to re-read its tail (the daemon's
- * backend/internal/httpd/chat_rows.go is the protocol's source of truth).
+ * Whether a remote chat's followed event stream has kept its cache current, as
+ * the event transport answers it: the stream pushes the chat's rows, is still
+ * delivering, and applied the chat's last frame with nothing left to read.
+ */
+const remoteChatsKeptCurrent = new WeakMap<QueryClient, (sessionId: string, hostId: string) => boolean>();
+
+export function provideRemoteChatsKeptCurrent(queryClient: QueryClient, check: (sessionId: string, hostId: string) => boolean): () => void {
+	remoteChatsKeptCurrent.set(queryClient, check);
+	return () => {
+		if (remoteChatsKeptCurrent.get(queryClient) === check) remoteChatsKeptCurrent.delete(queryClient);
+	};
+}
+
+/**
+ * A loaded remote chat that its stream keeps current, with no read or fetch of
+ * its own in flight, has nothing to catch up on when it opens.
+ */
+export function remoteConversationKeptCurrent(queryClient: QueryClient, sessionId: string, hostId: string): boolean {
+	if (!remoteChatsKeptCurrent.get(queryClient)?.(sessionId, hostId) || remoteConversationReading(queryClient, sessionId, hostId)) return false;
+	// A read that failed since the last frame shows an alert that only a read clears.
+	if (queryClient.getQueryData(remoteConversationRefreshErrorKey(sessionId, hostId)) === true) return false;
+	const query = queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId, hostId), exact: true });
+	return query?.state.data !== undefined && query.state.fetchStatus !== "fetching";
+}
+
+/**
+ * One chat_rows frame of an event stream (a remote host's or the local
+ * daemon's) that pushes a followed chat's changed rows instead of a notice to
+ * re-read its tail (the daemon's backend/internal/httpd/chat_rows.go is the
+ * protocol's source of truth).
  */
 export type ConversationRowsFrame = {
 	v: number;
@@ -1127,10 +1285,11 @@ export function conversationRowsDigest(pages: readonly ConversationSnapshot[], f
 }
 
 /**
- * What a remote stream tells the daemon it already holds of a loaded chat,
+ * What a stream tells the daemon it already holds of a loaded chat,
  * `sessionId~floor~digest`, so a matching sync frame can leave its rows out.
+ * Local and remote chats share the floor rule, so the daemon finds the same one.
  */
-export function conversationRowsHave(queryClient: QueryClient, sessionId: string, hostId: string): string | undefined {
+export function conversationRowsHave(queryClient: QueryClient, sessionId: string, hostId?: string): string | undefined {
 	const pages = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages;
 	if (!pages?.length) return undefined;
 	const floor = remoteConversationFloor(pages[0]!);
@@ -1188,24 +1347,28 @@ function patchConversationRows(
 }
 
 /**
- * Applies a chat_rows frame to a remote chat's cache. Anything it cannot apply
- * safely (no page fields to build on, a sync for another conversation or branch,
- * a held page that may be stale below the frame's floor, rows that do not match
- * the frame's digest, or the daemon no longer following the chat) falls back to
- * reading the tail over HTTP as a notice would. A chat not loaded yet only
- * records the page fields; its open read loads it.
+ * Applies a chat_rows frame to a chat's cache: a remote chat's (hostId set) or a
+ * local one's. Anything it cannot apply safely (no page fields to build on, a
+ * sync for another conversation or branch, a held page that may be stale below
+ * the frame's floor, rows that do not match the frame's digest, or the daemon no
+ * longer following the chat) falls back to `refresh`, the read a notice would
+ * start: by default a remote chat's tail read, or a local chat's reload. A chat
+ * not loaded yet only records the page fields; its open read loads it.
  */
-export function applyConversationRows(queryClient: QueryClient, hostId: string, frame: ConversationRowsFrame): void {
+export function applyConversationRows(queryClient: QueryClient, hostId: string | undefined, frame: ConversationRowsFrame, refresh?: () => void): void {
 	const { sessionId } = frame;
 	const key = conversationQueryKey(sessionId, hostId);
+	const reread = refresh ?? (hostId
+		? () => refreshRemoteConversationOnce(queryClient, sessionId, hostId)
+		: () => void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false }));
 	let envelopes = conversationRowEnvelopes.get(queryClient);
 	if (!envelopes) conversationRowEnvelopes.set(queryClient, (envelopes = new Map()));
-	const chat = rereadChatKey(hostId, sessionId);
+	const chat = rereadChatKey(hostId ?? "", sessionId);
 	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 	const live = current?.pages[0];
 	if (frame.mode === "error" || (frame.mode === "page" && !frame.page)) {
 		envelopes.delete(chat);
-		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		reread();
 		return;
 	}
 	if (frame.mode === "page") {
@@ -1220,12 +1383,12 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string, 
 			return before && sameConversationItem(before, item) ? before : item;
 		});
 		queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [{ ...latest, items }], pageParams: [undefined] });
-		afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, latest.controller.state, latest.oldestSequence);
+		afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, latest.controller.state, latest.oldestSequence, reread);
 		return;
 	}
 	const prior = envelopes.get(chat);
 	if (frame.mode === "rows" && !prior) {
-		if (live) refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		if (live) reread();
 		return;
 	}
 	const envelope: Record<string, unknown> = frame.mode === "sync" ? { ...frame.set } : { ...prior, ...frame.set };
@@ -1241,13 +1404,13 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string, 
 		incoming.nativeForkAvailableAfterSequence !== live.nativeForkAvailableAfterSequence
 	) {
 		// The rows the client holds below the floor belong to another history.
-		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		reread();
 		return;
 	}
 	// Rows between the held floor and the frame's may have changed unseen, and
 	// patching would raise the held floor past them, so the read starts from it.
 	if (frame.mode === "sync" && remoteConversationFloor(live) < from) {
-		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		reread();
 		return;
 	}
 	const rows = new Map(incoming.items.map((item) => [`${item.kind}:${item.id}`, item]));
@@ -1288,6 +1451,8 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string, 
 	for (const field of Object.keys(fields)) {
 		if (field !== "items" && field !== "turns" && deepEqualValue(held[field], fields[field])) fields[field] = held[field];
 	}
+	// A local settings pick still being written stays on screen, as a tail read keeps it.
+	if (!hostId && settingsPickPending(queryClient, sessionId)) next.settings = live.settings;
 	pages[0] = next;
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages });
 	if (frame.rowsDigest && conversationRowsDigest(pages, from) !== frame.rowsDigest) {
@@ -1295,27 +1460,25 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string, 
 			rowsDigestMismatchWarned = true;
 			console.warn(`Pushed chat rows for ${sessionId} do not match the host's digest; reading the chat instead.`);
 		}
-		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		reread();
 		return;
 	}
-	afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, next.controller.state, from + 1);
+	afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, next.controller.state, from + 1, reread);
 }
 
 /** What a merged tail read does after it lands, for a frame that was applied. */
-function afterConversationRowsApplied(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string, before: string, after: string, coveredFrom: number): void {
-	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
-	forgetRereadsOnControllerChange(queryClient, sessionId, hostId, before, after);
+function afterConversationRowsApplied(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string | undefined, before: string, after: string, coveredFrom: number, reread: () => void): void {
+	if (hostId) queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
+	forgetRereadsOnControllerChange(queryClient, sessionId, hostId ?? "", before, after);
 	// A read already in flight may have started before this frame and would write
-	// the older rows back when it lands, so it reads once more after.
-	const inFlight = remoteConversationRefreshes.get(queryClient)?.get(`${hostId}\0${sessionId}`);
+	// the older rows back when it lands, so it reads once more after. (A local
+	// tail read finds the live page changed under it and reads again by itself.)
+	const inFlight = hostId ? remoteConversationRefreshes.get(queryClient)?.get(`${hostId}\0${sessionId}`) : undefined;
 	if (inFlight) {
 		inFlight.dirty = true;
 	} else {
 		const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
-		if (query?.state.fetchStatus === "fetching") {
-			const catchUp = () => refreshRemoteConversationOnce(queryClient, sessionId, hostId);
-			void query.promise?.then(catchUp, catchUp);
-		}
+		if (query?.state.fetchStatus === "fetching") void query.promise?.then(reread, reread);
 	}
 	void rereadUncoveredUnsettledActivities(queryClient, key, sessionId, hostId, coveredFrom);
 }
@@ -1384,6 +1547,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 		try {
 			do {
 				missed = false;
+				const answers = acceptedAnswers.get(hash);
 				// Marking an already stale query stale again records nothing, so take the
 				// mark off while reading for an event during the read to be seen.
 				const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
@@ -1440,6 +1604,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 						if (afterFallback?.conversationId !== now.conversationId || afterFallback?.activeBranchId !== now.activeBranchId) continue;
 					}
 				}
+				if (acceptedAnswers.get(hash) !== answers) continue;
 				applyLiveConversationPage(queryClient, key, latest);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
@@ -1473,7 +1638,11 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	return infiniteQueryOptions({
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
-		queryFn: ({ pageParam }) => fetchConversationPage(sessionId, hostId, pageParam),
+		queryFn: async ({ client, pageParam }) => {
+			const page = await fetchConversationPage(sessionId, hostId, pageParam);
+			touchConversationLru(client, sessionId, hostId);
+			return page;
+		},
 		getNextPageParam: (page) => (page.hasMoreBefore ? page.oldestSequence : undefined),
 		// A local chat changes only through events, which invalidate it even while
 		// it is closed, and a reconnect invalidates every chat. Opening an unchanged
@@ -1482,7 +1651,7 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 		// useConversation), so a cached chat is never refetched whole on open.
 		staleTime: Infinity,
 		refetchOnMount: false,
-		gcTime: 30 * 60_000,
+		gcTime: CONVERSATION_GC_TIME_MS,
 		// A mode mismatch is authoritative for this committed controller epoch, so
 		// retrying the same request cannot help and would leave the surface loading
 		// instead of explaining why there is no conversation. Only genuinely
@@ -1518,11 +1687,14 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	const snapshot = useMemo(() => pages && mergeConversationPages(pages), [pages]);
 	useEffect(() => {
 		if (!sessionId) return;
+		touchConversationLru(queryClient, sessionId, hostId);
 		const cached = queryClient.getQueryState(conversationQueryKey(sessionId, hostId));
 		if (cached?.data === undefined) return;
 		// A cached remote page (an earlier visit, a prefetch, or the disk copy) shows
-		// at once; the open reads what changed since.
+		// at once; the open reads what changed since, unless its followed stream's
+		// frames already kept it current.
 		if (hostId) {
+			if (remoteConversationKeptCurrent(queryClient, sessionId, hostId)) return;
 			forgetRemoteConversationRereads(queryClient, hostId, sessionId);
 			refreshRemoteConversationOnce(queryClient, sessionId, hostId);
 		}
@@ -1880,6 +2052,8 @@ export function useConversationCommands(
 
 	const resolve = useMutation({
 		mutationFn: async (input: { requestId: string; decisionId: string }) => {
+			const key = conversationQueryKey(sessionId as string, hostId);
+			const answered = pendingActivityId(queryClient, key, input.requestId);
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve",
 				{
@@ -1892,7 +2066,8 @@ export function useConversationCommands(
 					body: { decisionId: input.decisionId },
 				},
 			);
-			if (error && !(hostId && apiErrorCode(error) === "CHAT_REQUEST_NOT_PENDING")) throw error;
+			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
@@ -1904,6 +2079,8 @@ export function useConversationCommands(
 			action: "accept" | "decline" | "cancel";
 			content?: Record<string, unknown>;
 		}) => {
+			const key = conversationQueryKey(sessionId as string, hostId);
+			const answered = pendingActivityId(queryClient, key, input.requestId);
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve",
 				{
@@ -1916,7 +2093,8 @@ export function useConversationCommands(
 					body: { action: input.action, content: input.content },
 				},
 			);
-			if (error && !(hostId && apiErrorCode(error) === "CHAT_REQUEST_NOT_PENDING")) throw error;
+			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, () => ({ inputResponse: { action: input.action, content: input.content } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
@@ -2712,6 +2890,7 @@ function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
 	return {
 		status: "not-accepted",
 		reason: steerRefusal(error) ?? apiErrorMessage(error),
+		code,
 	};
 }
 
@@ -2793,11 +2972,6 @@ function toChatConfigOptions(options: WireConfigOption[] | undefined): ChatConfi
 export function useConversationConfigOptions(sessionId: string | undefined, enabled: boolean, hostId?: string) {
 	const queryClient = useQueryClient();
 	const queryKey = conversationConfigOptionsQueryKey(sessionId ?? "", hostId);
-	// Set for as long as a selection is being written. Cancelling in-flight reads
-	// only closes half the race — without also holding the poll, the interval can
-	// start a fresh read mid-write whose pre-change catalog lands after the
-	// mutation's own result and reverts the picker the user just used.
-	const [writing, setWriting] = useState(false);
 	// Picks can overlap while one is being saved: each is written after the one before
 	// it, and only the newest one's answer replaces the catalog.
 	const writes = useRef({
@@ -2823,10 +2997,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		queryKey,
 		enabled: readEnabled,
 		retry: false,
-		// ACP can push a replacement catalog when one option changes. Until the
-		// renderer consumes daemon change events, a light poll keeps those updates
-		// visible without coupling them to conversation history polling.
-		refetchInterval: writing ? false : CONFIG_OPTIONS_POLL_INTERVAL_MS,
+		refetchInterval: () => (writes.current.open > 0 || (!hostId && getEventsConnectionState() === "connected") ? false : 5_000),
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/conversation/config-options",
@@ -2858,7 +3029,6 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		onMutate: async ({ optionId, value }) => {
 			writes.current.open += 1;
 			writes.current.pendingByOption.set(optionId, (writes.current.pendingByOption.get(optionId) ?? 0) + 1);
-			setWriting(true);
 			await queryClient.cancelQueries({ queryKey });
 			const previous = queryClient.getQueryData<ChatConfigOption[]>(queryKey);
 			queryClient.setQueryData<ChatConfigOption[]>(queryKey, previous?.map((option) => option.id !== optionId ? option
@@ -2884,7 +3054,6 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			else writes.current.pendingByOption.delete(optionId);
 			if (writes.current.open === 0) {
 				writes.current.confirmed = undefined;
-				setWriting(false);
 				if (configOptionsChangedWhileWriting.delete(JSON.stringify(queryKey))) void queryClient.invalidateQueries({ queryKey });
 			}
 		},
@@ -3273,6 +3442,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 						status: server.status as McpServer["status"],
 						error: server.error || undefined,
 						failureReason: server.failureReason || undefined,
+						origin: server.origin || undefined,
 					}),
 				)
 			: undefined,

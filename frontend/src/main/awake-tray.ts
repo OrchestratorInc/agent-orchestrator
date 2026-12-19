@@ -7,10 +7,26 @@ export function createAwakeTrayMonitor(options: {
 	setState: (active: boolean | null) => void;
 	/** Each change in the daemon's Stay Awake state, as GET /api/v1/awake returns it. */
 	onAwakeState?: (state: unknown) => void;
+	pollIntervalMs?: number;
+	idlePollIntervalMs?: number;
 }) {
+	const activeIntervalMs = options.pollIntervalMs ?? 5000;
+	const idleIntervalMs = options.idlePollIntervalMs ?? activeIntervalMs;
 	let disposed = false;
 	let inFlight = false;
 	let lastAwake: string | undefined;
+	let lastActive: boolean | null = null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const schedule = () => {
+		if (disposed) return;
+		if (timer !== undefined) clearTimeout(timer);
+		const delayMs = lastActive === false ? idleIntervalMs : activeIntervalMs;
+		timer = setTimeout(() => {
+			timer = undefined;
+			void poll();
+		}, delayMs);
+		timer.unref?.();
+	};
 	// The sidebar shows the same state; forwarding each change saves it a poll of its own.
 	const publishAwake = (state: unknown, base: string) => {
 		if (disposed || base !== options.baseURL() || !options.onAwakeState) return;
@@ -22,7 +38,12 @@ export function createAwakeTrayMonitor(options: {
 	const poll = async () => {
 		if (disposed || inFlight) return;
 		const base = options.baseURL();
-		if (!base) { options.setState(null); return; }
+		if (!base) {
+			lastActive = null;
+			options.setState(null);
+			schedule();
+			return;
+		}
 		inFlight = true;
 		try {
 			const read = async (route: string) => {
@@ -38,18 +59,23 @@ export function createAwakeTrayMonitor(options: {
 			const active = states.some((state) => state.status === "fulfilled" && state.value === true)
 				? true
 				: states.every((state) => state.status === "fulfilled" && state.value === false) ? false : null;
-			if (!disposed && base === options.baseURL()) options.setState(active);
+			if (!disposed && base === options.baseURL()) {
+				lastActive = active;
+				options.setState(active);
+			}
 		} finally {
 			inFlight = false;
+			schedule();
 		}
 	};
 	void poll();
-	const timer = setInterval(() => void poll(), 5000);
-	timer.unref?.();
 	return {
 		dispose() {
 			disposed = true;
-			clearInterval(timer);
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
 		},
 	};
 }

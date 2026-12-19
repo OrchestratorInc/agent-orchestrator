@@ -57,6 +57,24 @@ describe("a bot's typing bubble", () => {
 		expect(away(view.container)).toBe(false);
 	});
 
+	it("gives its place to a message of the bot's as it lands, instead of being pushed down under it", () => {
+		const gone = (root: HTMLElement) => (root.querySelector(".bot-typing-presence") as HTMLElement).hidden;
+		const view = render(live({ task: "Thinking", replies: 0 }));
+		// The reply starts above: nothing under way to name, one more message.
+		view.rerender(live({ replies: 1 }));
+		expect(gone(view.container)).toBe(true);
+		view.rerender(live({ task: "Thinking", replies: 1 }));
+		act(() => void vi.advanceTimersByTime(750));
+		expect(gone(view.container)).toBe(false);
+		expect(away(view.container)).toBe(false);
+		// A task changing, with no message, still fades in place.
+		view.rerender(live({ task: "Run tests", step: step("a"), replies: 1 }));
+		act(() => void vi.advanceTimersByTime(2000));
+		view.rerender(live({ task: "Run tests", step: step("b"), replies: 1 }));
+		expect(away(view.container)).toBe(true);
+		expect(gone(view.container)).toBe(false);
+	});
+
 	it("does not flicker through quick tasks in a row", () => {
 		const view = render(live({ task: "Run tests", step: step("a") }));
 		act(() => void vi.advanceTimersByTime(300));

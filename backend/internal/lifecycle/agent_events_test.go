@@ -196,6 +196,10 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 			if got := strings.Join(events.ends, ","); got != tc.want {
 				t.Fatalf("turn ends = %q, want %q", got, tc.want)
 			}
+			// The phone's unread mark follows the same turn ends, held ones included.
+			if len(st.replies) != len(events.ends) {
+				t.Fatalf("replies = %v, want one per turn end %q", st.replies, tc.want)
+			}
 		})
 	}
 }
