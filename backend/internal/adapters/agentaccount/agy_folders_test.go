@@ -191,6 +191,57 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 	}
 }
 
+// TestAgyFolderSignInRejectedByAgy: when agy asks for a sign-in in a folder
+// whose file sign-in it was given, the folder is signed out and keeps its
+// email, so it is offered for sign-in again. Failures that say nothing about
+// the login keep it signed in with only its limits unknown (#10322).
+func TestAgyFolderSignInRejectedByAgy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the CLI")
+	}
+	const signInRequired = `echo "Error: authentication required. Run 'agy' to log in." >&2
+printf '%s\n' '{"status":"ERROR","error":"authentication failed or timed out"}'
+exit 1`
+	for _, tc := range []struct {
+		name, script string
+		signedIn     bool
+		limitsErr    string
+	}{
+		{"agy asks for a sign-in", signInRequired, false, ports.ErrAgentAccountSignedOut.Error()},
+		{"renewal cannot reach Google", `if [ "$2" = "--log-file" ] && [ -n "$3" ]; then
+  echo 'W1205 13:49:38.100000 84 browser.go:256] token refresh failed due to network error: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host' > "$3"
+fi
+` + signInRequired, true, "no such host"},
+		{"api key usage refusal", `echo "Usage quota is unavailable when using GEMINI_API_KEY." >&2
+exit 2`, true, ports.ErrAgentAccountSignedOut.Error()},
+		{"usage failure", `echo "Error: quota service unavailable" >&2
+exit 1`, true, "quota service unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token"), `{"token":{"refresh_token":"r"},"id_token_email":"b@example.com"}`)
+			bin := filepath.Join(t.TempDir(), "agy")
+			write(t, bin, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"1.5.24\"; exit 0; fi\n"+tc.script+"\n")
+			if err := os.Chmod(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+			probe := a.ReadAccount(context.Background(), home)
+			got := probe.Identity
+			if probe.IdentityErr != nil || got.SignedIn != tc.signedIn || got.LoggedIn != tc.signedIn || got.Email != "b@example.com" {
+				t.Fatalf("identity = %+v, %v, want signed in %v as b@example.com", got, probe.IdentityErr, tc.signedIn)
+			}
+			if probe.Limits != nil || probe.LimitsErr == nil || !strings.Contains(probe.LimitsErr.Error(), tc.limitsErr) {
+				t.Fatalf("limits = %+v, %v, want an error naming %q", probe.Limits, probe.LimitsErr, tc.limitsErr)
+			}
+			limits, err := a.Limits(context.Background(), home)
+			if err == nil || len(limits.Windows) != 0 {
+				t.Fatalf("Limits = %+v, %v, want a failure", limits, err)
+			}
+		})
+	}
+}
+
 // TestAgyDeviceIdentityIgnoresAFileSignIn: a sign-in file in the
 // computer's own folder is not the computer's login, which agy keeps in the
 // keyring; only agy answers for it.
