@@ -55,9 +55,9 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 	const chat = {
 		itemFilter: botChatItems,
 		welcomeHeading: bot.objective || (bot.orchestrator ? t("orchestratorView.pageTitle") : t("bots.page.title")),
-		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />,
+		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating || ops.readOnly} onChange={(color) => ops.update({ color })} />,
 		welcomePrompts: false,
-		composerTray: <BotRepoTray bot={bot} />,
+		composerTray: ops.readOnly ? undefined : <BotRepoTray bot={bot} />,
 		timelineStart,
 		// An open setup question shows even while older messages are still unread.
 		timelineStartWithOlder: setupActive,

@@ -60,7 +60,7 @@ function invalidateProject(queryClient: ReturnType<typeof useQueryClient>, proje
 }
 
 /** A project's repos as V2 lists them. */
-export function useProjectRepos(projectId: string, target: OrchestratorTarget = {}) {
+export function useProjectRepos(projectId: string, target: OrchestratorTarget = {}, enabled = true) {
 	const { client } = useCloudCp(Boolean(target.cloudOrgId));
 	return useQuery({
 		queryKey: projectReposQueryKey(projectId, target),
@@ -73,7 +73,7 @@ export function useProjectRepos(projectId: string, target: OrchestratorTarget = 
 			if (error) throw error;
 			return data.repos ?? [];
 		},
-		enabled: Boolean(projectId),
+		enabled: enabled && Boolean(projectId),
 	});
 }
 
@@ -130,13 +130,17 @@ const ENSURE_CHAT_POLL_MS = 2_000;
  * that names no orchestrator agent starts one on the agent cloud
  * orchestrators prefer.
  */
-export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true) {
+export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true, switchToV2 = false) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(target.cloudOrgId));
 	return useQuery({
 		queryKey: ["ensure-chat", orchestratorTargetKey(target), projectId],
 		queryFn: async (): Promise<EnsureChatResult> => {
 			if (target.cloudOrgId) {
+				// Its creator opening it in V2 is the switch for everyone in it, made
+				// before its orchestrator starts. The control plane refuses anyone else,
+				// whose own V2 only changes what they see.
+				if (switchToV2) await client.setOrchestratorMode(target.cloudOrgId, projectId, "v2").catch(() => undefined);
 				// Only a fallback: the control plane starts the agent the project names
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);

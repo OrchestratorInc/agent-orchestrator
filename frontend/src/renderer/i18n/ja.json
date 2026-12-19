@@ -7584,6 +7584,7 @@
 	"projectBots.chat.switching": "オーケストレーターをチャットに切り替えています…",
 	"projectBots.chat.waiting": "オーケストレーターの処理が終わるのを待ってからチャットに切り替えます…",
 	"projectBots.chat.failed": "オーケストレーターをチャットに切り替えられませんでした。",
+	"projectBots.chat.ownerStarts": "オーケストレーターは起動していません。プロジェクトの所有者が開くと起動します。",
 	"projectBots.chat.retry": "再試行",
 	"projectBots.nameCard.save": "保存",
 	"projectBots.objective.title": "目標",
@@ -7649,5 +7650,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "このリポジトリは {{account}} とは別の GitHub アカウントにあります。オーケストレーターのリポジトリはすべて 1 つのアカウントのものです。",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "試験運用中。すべてのプロジェクトをオーケストレーターとして表示します。いつでも V1 に戻せ、何も失われません。",
-	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。"
+	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。",
+	"settings.orchestratorModeCloudFailed": "ここでは切り替わりましたが、一部の Cloud プロジェクトは切り替わりませんでした。もう一度お試しください。"
 }

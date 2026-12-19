@@ -2782,6 +2782,85 @@ paths:
                 $ref: "#/components/schemas/ProjectResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator-mode:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    patch:
+      operationId: setOrchestratorMode
+      tags: [Projects]
+      description: >-
+        Switch the project's orchestrator between Orchestrator V1 and V2, for
+        everyone in the project. Only the person who made the project
+        (createdByUserId) may, or an organization owner or admin when that is
+        not known (403 project_creator_required). Offered when the project has
+        an orchestratorMode. A running orchestrator is told with its next
+        message. Not offered for a standalone agent (404).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetOrchestratorModeInput"
+      responses:
+        "200":
+          description: The project in its new mode.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectRoutines
+      tags: [Projects]
+      description: >-
+        What the project's Orchestrator V2 orchestrator does on a schedule,
+        oldest first. The orchestrator adds and removes them itself when asked.
+      responses:
+        "200":
+          description: The project's routines.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRoutineList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: routineId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: pauseProjectRoutine
+      tags: [Projects]
+      description: >-
+        Pause or resume one routine. A resumed one skips the runs it missed and
+        runs at its next time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PauseProjectRoutineInput"
+      responses:
+        "200":
+          description: The project's routines after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRoutineList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -14377,6 +14456,62 @@ components:
                       coder:
                         required: [extraRepos]
                     required: [coder]
+    OrchestratorMode:
+      type: string
+      enum: [v1, v2]
+      description: Which orchestrator a project runs, the same for everyone in it.
+    ProjectRoutine:
+      type: object
+      required: [id, name, instruction, schedule, scheduleText, timezone, paused, nextRunAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        instruction:
+          type: string
+          description: What the orchestrator does at each run.
+        schedule:
+          type: string
+          description: A 5-field cron expression, in timezone.
+        scheduleText:
+          type: string
+          description: The schedule in words, such as "Weekdays at 9:00 am", or the expression itself.
+        timezone:
+          type: string
+          description: An IANA time zone name.
+        paused:
+          type: boolean
+        nextRunAt:
+          type: string
+          format: date-time
+          description: When it runs next; past while a due run waits for the orchestrator to be free.
+        lastRunAt:
+          type: string
+          format: date-time
+    ProjectRoutineList:
+      type: object
+      required: [routines]
+      properties:
+        routines:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectRoutine"
+    PauseProjectRoutineInput:
+      type: object
+      additionalProperties: false
+      required: [paused]
+      properties:
+        paused:
+          type: boolean
+    SetOrchestratorModeInput:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode:
+          $ref: "#/components/schemas/OrchestratorMode"
     SetOrchestratorIdentityInput:
       type: object
       additionalProperties: false
@@ -14515,6 +14650,21 @@ components:
             owner's own, listed and worked in only by them. Absent otherwise.
         identity:
           $ref: "#/components/schemas/OrchestratorIdentityView"
+        orchestratorMode:
+          allOf:
+            - $ref: "#/components/schemas/OrchestratorMode"
+          description: >-
+            The mode the project's orchestrator runs: the one its creator
+            chose, else v2 for a private orchestrator and v1 for any other
+            project. Absent for a standalone agent and from older servers.
+        createdByUserId:
+          type: string
+          format: uuid
+          description: >-
+            Who made the project: the person who may switch its
+            orchestratorMode. Absent when that is not known, for someone the
+            project is shared with from outside its organization, and from
+            older servers.
         canEditSandbox:
           type: boolean
           description: >-

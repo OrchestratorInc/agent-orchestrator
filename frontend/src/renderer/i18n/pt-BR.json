@@ -7835,6 +7835,7 @@
 	"projectBots.chat.switching": "Mudando o orquestrador para o Chat…",
 	"projectBots.chat.waiting": "Aguardando o orquestrador terminar antes de mudá-lo para o Chat…",
 	"projectBots.chat.failed": "Não foi possível mudar o orquestrador para o Chat.",
+	"projectBots.chat.ownerStarts": "O orquestrador não está em execução. Ele inicia quando o dono do projeto o abre.",
 	"projectBots.chat.retry": "Tentar novamente",
 	"projectBots.nameCard.save": "Salvar",
 	"projectBots.objective.title": "Objetivo",
@@ -7900,5 +7901,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Este repo está em outra conta do GitHub, diferente de {{account}}. Todos os repos de um orquestrador vêm de uma conta.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Mostra cada projeto como um orquestrador. Volte ao V1 quando quiser; nada se perde.",
-	"settings.orchestratorModeSaveFailed": "Não foi possível mudar o modo do Orchestrator. Tente novamente."
+	"settings.orchestratorModeSaveFailed": "Não foi possível mudar o modo do Orchestrator. Tente novamente.",
+	"settings.orchestratorModeCloudFailed": "Mudou aqui, mas alguns dos seus projetos do Cloud não mudaram. Tente novamente."
 }
