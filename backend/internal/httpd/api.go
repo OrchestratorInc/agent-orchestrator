@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
@@ -279,6 +280,13 @@ func NewAPI(cfg config.Config, deps APIDeps) *API {
 // newAPIWithLogger carries the daemon logger to controllers that emit service
 // errors, so their logs use the same configured handler as the rest of HTTP.
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
+	api := newAPIControllers(cfg, deps, log)
+	// The event stream pushes chat rows built by the conversation page's own read.
+	api.events.ChatPages = api.conversations
+	return api
+}
+
+func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 	return &API{
 		cfg:  cfg,
 		deps: deps,
@@ -360,7 +368,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
 		github:        &controllers.GitHubController{Svc: deps.GitHub, Repos: deps.GitHubRepos},
-		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges},
+		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges, CredentialRevoked: accessDeviceRevoked(deps.AccessDevices)},
 	}
 }
 
@@ -736,6 +744,20 @@ func deviceCommandRoute(req *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// accessDeviceRevoked reports whether a request's paired-device credential has
+// been revoked since it was accepted, or nil without a device registry. Unpairing
+// keeps the device's open connections (one carries the unpair response), and a
+// relayed connection is not closed by the LAN listener, so a long-lived stream
+// asks this before it reads a transcript.
+func accessDeviceRevoked(devices *mobilebridge.AccessDevices) func(requestscope.Credential) bool {
+	if devices == nil {
+		return nil
+	}
+	return func(credential requestscope.Credential) bool {
+		return credential.Kind == requestscope.CredentialDevice && !devices.Has(credential.DeviceID)
+	}
 }
 
 // accessDeviceName looks a paired device's name up by ID, or nil without a

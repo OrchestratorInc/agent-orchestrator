@@ -72,6 +72,8 @@ describe("refreshLocalConversationTail", () => {
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
 		expect(cached()!.pages[0].items.find((item) => item.id === "a2")).toBe(merged);
 
+		// A daemon without the output route reads the whole output from a one-row page.
+		getMock.mockResolvedValueOnce({ error: { code: "ROUTE_NOT_FOUND", error: "not_found", message: "GET has no handler" } });
 		getMock.mockResolvedValueOnce(wire({ activities: [{ ...done, detail: { command: "make test", output: "the whole output" } }] }));
 		await expect(fetchActivityOutput("s1", undefined, 5, "a2")).resolves.toBe("the whole output");
 		expect(getMock.mock.lastCall![1].params.query).toEqual({ beforeSequence: 6, afterSequence: 4, limit: 1 });
