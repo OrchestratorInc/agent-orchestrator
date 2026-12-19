@@ -10,6 +10,7 @@
 // ponytail: parses the daemon's prompt text, as the desktop does; structured rows on the message would end the guess on both clients.
 
 import type { ConversationItem } from "./types";
+import { markdownLinkLabels } from "../../../shared/chat/markdown-preview";
 import { readCloudFeedbackText, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../shared/chat/pull-request-automation";
 
 export type { FailedCheck, PullRequestRef, ReviewComment };
@@ -135,7 +136,7 @@ export function latestWorkerUpdateKeys(items: readonly ConversationItem[]): Read
 }
 
 const plain = (text: string) =>
-	text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/`([^`]*)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1");
+	markdownLinkLabels(text).replace(/`([^`]*)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1");
 
 export function splitArtifacts(body: string): { text: string; artifacts: string[] } {
 	const artifacts: string[] = [];
