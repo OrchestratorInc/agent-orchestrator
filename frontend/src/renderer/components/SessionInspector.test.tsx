@@ -7253,6 +7253,83 @@ describe("SessionInspector Cloud reviews", () => {
       ),
     );
   });
+
+  it.each([
+    { choice: "explicit Cursor", saved: undefined, target: "Cursor", harness: "cursor", missing: true, override: "cursor" },
+    { choice: "Default after install", saved: "cursor", target: "Claude Code", harness: "claude-code", missing: true, override: "" },
+    { choice: "Default when already pinned to Claude Code", saved: "claude-code", target: "Claude Code", harness: "claude-code", missing: false, override: "" },
+    { choice: "Default before inspection returns for the worker's own agent", saved: "claude-code", target: "Claude Code", harness: "claude-code", missing: false, override: "", inspecting: true },
+  ] as const)("saves the Cloud reviewer choice: $choice", async ({ saved, target, harness, missing, override, ...scenario }) => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: [
+        {
+          url: "https://github.com/acme/repo/pull/7",
+          number: 7,
+          state: "open",
+          updatedAt: "2026-06-15T00:00:00Z",
+        },
+      ],
+    });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1",
+      reviewerHarness: saved ?? "claude-code",
+      availableReviewerHarnesses: ["claude-code", "cursor"],
+      reviews: [],
+      runs: [],
+    });
+    cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({
+      harnesses: [
+        { harness: "claude-code", status: missing && harness === "claude-code" ? "missing" : "ready" },
+        { harness: "codex", status: "ready" },
+        { harness: "cursor", status: harness === "cursor" ? "missing" : "ready" },
+      ],
+    });
+    if ("inspecting" in scenario) {
+      cloudCpMock.inspectSessionReviewerHarnesses.mockImplementationOnce(() => new Promise(() => {}));
+    }
+    cloudCpMock.installSessionReviewerHarness.mockResolvedValue({
+      harness,
+      status: "ready",
+    });
+    cloudCpMock.updateSessionPreferences.mockResolvedValue({
+      session: { harness: "claude-code", reviewerHarness: override || undefined },
+    });
+
+    renderWithQuery(
+      <SessionInspector session={session([], { cloud: { orgId: "org-1" }, reviewerHarness: saved })} />,
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await openReviewerMenu("Agent");
+    const option = await screen.findByRole("menuitemradio", { name: new RegExp(`^${target}`) });
+    expect(option).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
+    if (missing && harness === "cursor") expect(option).toHaveTextContent("Needs install");
+    await userEvent.click(option);
+
+    // The pill's accessible name carries the agent, not only the label.
+    expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName(
+      `Select reviewer agent: ${target}`,
+    );
+    if (missing) {
+      const install = await screen.findByRole("button", { name: "Install" });
+      expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
+      await userEvent.click(install);
+      expect(cloudCpMock.installSessionReviewerHarness).toHaveBeenCalledWith("org-1", "sess-1", harness);
+    } else {
+      expect(cloudCpMock.installSessionReviewerHarness).not.toHaveBeenCalled();
+    }
+    await waitFor(() =>
+      expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith(
+        "org-1",
+        "sess-1",
+        {
+          reviewerHarness: override,
+        },
+      ),
+    );
+  });
   it("picks a cloud reviewer's model and effort, as a local reviewer's", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
