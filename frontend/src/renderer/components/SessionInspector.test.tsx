@@ -6477,6 +6477,84 @@ describe("SessionInspector summary reviews", () => {
     expect(await screen.findByText("Custom backend reason")).toBeInTheDocument();
   });
 
+  it("refetches reviews once when PR headSha or remoteHead changes without idle polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const evaluatedAt = new Date(Date.now() - 10_000).toISOString();
+    let currentHeadSha = "sha-1";
+    let reviewFetchCount = 0;
+    const prUrl = "https://example.com/pr/3";
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return {
+          data: {
+            prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha: currentHeadSha })],
+            linkedPrs: [],
+          },
+        };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        reviewFetchCount += 1;
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [
+              {
+                ...reviewState(3, currentHeadSha === "sha-1" ? "up_to_date" : "needs_review", currentHeadSha),
+                prUrl,
+              },
+            ],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision:
+              currentHeadSha === "sha-1"
+                ? { code: "already_approved", reason: "Current commit is already approved", isError: false, evaluatedAt }
+                : { code: "eligible_pending_sweep", reason: "Waiting for next auto-review check", isError: false, evaluatedAt },
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const baseSession: WorkspaceSession = {
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-1" },
+    };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={baseSession} />);
+    try {
+      await user.click(screen.getByRole("tab", { name: "Reviews" }));
+      expect(await screen.findByText("Current commit is already approved")).toBeInTheDocument();
+      await waitFor(() => expect(queryClient.getQueryData(sessionScmSummaryQueryKey("sess-1"))).toBeDefined());
+      expect(reviewFetchCount).toBe(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(reviewFetchCount).toBe(1);
+
+      currentHeadSha = "sha-2";
+      await queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey("sess-1") });
+      await waitFor(() => expect(reviewFetchCount).toBe(2));
+      expect(await screen.findByText("Waiting for next auto-review check")).toBeInTheDocument();
+
+      currentHeadSha = "sha-3";
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            <SessionInspector
+              session={{
+                ...baseSession,
+                branchState: { branch: "feat/ns", commits: 2, unpushed: 0, behind: 0, remoteHead: "sha-3" },
+              }}
+            />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(reviewFetchCount).toBe(3));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {
     mockCommonGets([], "reviewer-pane", [
       reviewState(3, "needs_review", "sha-1"),

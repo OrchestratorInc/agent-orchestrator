@@ -2783,15 +2783,11 @@ function LocalReviewsSection({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const reviewsKey = sessionReviewsQueryKey(session.id, hostId);
+	const reviewsEnabled = hasPr || session.autoReviewEnabled === true;
 	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string } | null>(null);
-	const reviewsQuery = useQuery({
-		...sessionReviewsQueryOptions(session, hasPr || session.autoReviewEnabled === true, undefined, hostId),
-		refetchInterval: (query) => {
-			const reviews = query.state.data?.reviews ?? [];
-			if (reviews.some((review) => review.status === "running")) return 2500;
-			return session.autoReviewEnabled === true ? 10_000 : false;
-		},
-	});
+	const reviewsQuery = useQuery(
+		sessionReviewsQueryOptions(session, reviewsEnabled, undefined, hostId),
+	);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
 	const projectConfigQuery = useQuery({
@@ -2944,6 +2940,42 @@ function LocalReviewsSection({
 	const reviewStates = reviewsQuery.data?.reviews ?? [];
 	const autoReviewEnabled = session.autoReviewEnabled === true;
 	const scmSummary = useSessionScmSummary(session.id, true, session.cloud?.orgId, session.cloud ? session.autoInjectCI === true : false, hostId);
+	const sessionReviewKey = [
+		session.branchState?.remoteHead ?? "",
+		...sortedPRs(session).map((pr) => `${pr.url}:${pr.state}`),
+		autoReviewEnabled ? (session.activity?.state ?? "") : "",
+	].join("\n");
+	const scmPrHeads = scmSummary.data
+		? scmSummary.data.prs
+				.filter((pr) => pr.headSha)
+				.map((pr) => `${pr.url}@${pr.headSha}`)
+				.sort()
+				.join("\n")
+		: undefined;
+	const reviewRefreshBaseline = useRef({
+		ownerKey: reviewerOwnerKey,
+		enabled: reviewsEnabled,
+		sessionKey: sessionReviewKey,
+		scmPrHeads,
+	});
+	const refetchReviews = reviewsQuery.refetch;
+	useEffect(() => {
+		const prev = reviewRefreshBaseline.current;
+		const nextScmPrHeads = prev.ownerKey === reviewerOwnerKey ? (scmPrHeads ?? prev.scmPrHeads) : scmPrHeads;
+		reviewRefreshBaseline.current = {
+			ownerKey: reviewerOwnerKey,
+			enabled: reviewsEnabled,
+			sessionKey: sessionReviewKey,
+			scmPrHeads: nextScmPrHeads,
+		};
+		if (prev.ownerKey !== reviewerOwnerKey || !prev.enabled || !reviewsEnabled) return;
+		const sessionChanged = prev.sessionKey !== sessionReviewKey;
+		const scmHeadsChanged =
+			scmPrHeads !== undefined &&
+			prev.scmPrHeads !== undefined &&
+			prev.scmPrHeads !== scmPrHeads;
+		if (sessionChanged || scmHeadsChanged) void refetchReviews();
+	}, [refetchReviews, reviewerOwnerKey, reviewsEnabled, scmPrHeads, sessionReviewKey]);
 	const prSummaries = sessionPRDisplaySummaries(session, scmSummary.data?.prs);
 	const openProviderPRs = prSummaries.filter((pr) => pr.state === "open" || pr.state === "draft");
 	// Review now, from the controls or a PR's reviewer list: a commit already
