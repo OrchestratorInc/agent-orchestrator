@@ -221,6 +221,32 @@ func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
 	}
 }
 
+func TestAuggieBrowserLoginPublishesPrintedSignInURL(t *testing.T) {
+	valid := "https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789&prompt=login"
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{valid, true},
+		{"https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk", false},
+		{"https://auth.augmentcode.com/other?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"http://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"https://auth.augmentcode.com.evil.test/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+	} {
+		if got := safeLoginURL("auggie", tc.url); got != tc.ok {
+			t.Errorf("safeLoginURL(auggie, %s) = %v, want %v", tc.url, got, tc.ok)
+		}
+	}
+
+	svc := New(nil, nil)
+	op := &loginOperation{snapshot: LoginSnapshot{AgentID: "auggie", Method: "browser", Status: "running"}}
+	output := &loginOutput{service: svc, operation: op}
+	_, _ = output.Write([]byte("Open this link in your browser to sign in:\n" + valid + "\nhttps://evil.example/authorize?state=1\n"))
+	if op.snapshot.LoginURL != valid {
+		t.Fatalf("LoginURL = %q, want %q", op.snapshot.LoginURL, valid)
+	}
+}
+
 func TestNativePromptReadsOnlyTheLatestMenuWithItsDigits(t *testing.T) {
 	// An earlier menu in scrollback, then the current one with a cursor line.
 	output := "1) Anthropic\n2) OpenAI\nSaved.\nSelect a provider\n\u276f 1) OpenRouter\n  2) Anthropic\n"

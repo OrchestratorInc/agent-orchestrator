@@ -36,7 +36,7 @@ var plans = []Plan{
 	piLoginPlan(),
 	tauLoginPlan(),
 	plan("amp", ActionLogin, "Log in to Amp", []string{"amp", "login"}, "Native browser flow", "https://ampcode.com/manual"),
-	plan("auggie", ActionLogin, "Log in to Auggie", []string{"auggie", "auth", "login", "--headless"}, "Native browser flow", "https://docs.augmentcode.com/cli/overview"),
+	auggieLoginPlan(),
 	terminalInputPlan("droid", ActionLogin, "Log in to Droid", []string{"droid"}, "/login\r", "Select Open login after Droid finishes starting", "https://docs.factory.ai/droid-cli/cli-reference"),
 	plan("crush", ActionLogin, "Log in to Crush", []string{"crush", "login"}, "Native Charm Hyper login flow; GitHub Copilot remains available as a platform option", "https://github.com/charmbracelet/crush"),
 	plan("cline", ActionLogin, "Log in to Cline", []string{"cline", "auth"}, "Native authentication flow", "https://github.com/cline/cline"),
@@ -102,6 +102,16 @@ func kimchiLoginPlan() Plan {
 // (SendMessage) presses it. Kimi's first-run "Trust this folder?" dialog would
 // swallow that input in AO's private auth workspace, so the workspace trust
 // record is seeded first.
+func auggieLoginPlan() Plan {
+	p := plan("auggie", ActionLogin, "Log in to Auggie", []string{"auggie", "auth", "login", "--headless"}, "Native browser flow", "https://docs.augmentcode.com/cli/overview")
+	p.loginURLRules = []loginURLRule{{
+		host:          "auth.augmentcode.com",
+		pathPrefix:    "/authorize",
+		requiredQuery: []string{"response_type", "code_challenge", "client_id", "state"},
+	}}
+	return p
+}
+
 func kimiLoginPlan() Plan {
 	p := plan("kimi", ActionLogin, "Log in to Kimi", []string{"kimi"}, "Kimi opens its login picker automatically", "https://moonshotai.github.io/kimi-code/en/")
 	p.initialInput = "/login"
