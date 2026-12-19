@@ -1,3 +1,6 @@
 # Desktop version floor: force-update lever that can block every user's app.
 # Changes require approval from the repo owner or the desktop maintainer.
 /desktop-version-floor.json @AgentWrapper @Pulkit7070 @illegalcall
+
+# Grok Bot skills: merging published changes here updates every installed Orchestrator Bot.
+/integrations/grok-bot/ @AgentWrapper @Pulkit7070 @illegalcall
