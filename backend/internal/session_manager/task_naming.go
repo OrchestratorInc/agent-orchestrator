@@ -3,6 +3,8 @@ package sessionmanager
 import (
 	"context"
 	"encoding/json"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +24,10 @@ type generatedTaskName struct {
 	Title string `json:"title"`
 	Slug  string `json:"slug"`
 }
+
+// Git for Windows rejects these device names as path components in loose refs.
+// Task slugs are already lowercase ASCII, with no dots or dollar signs.
+var windowsReservedTaskSlug = regexp.MustCompile(`^(aux|con|nul|prn|com[1-9]|lpt\d)$`)
 
 // taskNamingApplies reports whether a start gets a generated branch name.
 func taskNamingApplies(cfg ports.SpawnConfig) bool {
@@ -209,6 +215,9 @@ func (m *Manager) renameTaskBranch(namer ports.WorkspaceTaskNamer, rec domain.Se
 	info := ports.WorkspaceProjectInfo{Root: ws}
 	if project != nil {
 		info = *project
+	}
+	if runtime.GOOS == "windows" && windowsReservedTaskSlug.MatchString(slug) {
+		slug += "-task"
 	}
 	held, err := namer.RenameTaskBranch(ctx, info, aoBranch(generatedBranchNamespace(m.dataDir), slug, "root"))
 	if err == nil && held.Root.Branch != ws.Branch {
