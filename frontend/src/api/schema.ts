@@ -10627,6 +10627,7 @@ export interface components {
         ConversationActivityResponse: {
             /** @enum {string} */
             activityKind: "command" | "file_change" | "plan" | "reasoning" | "approval" | "usage" | "error" | "system" | "mcp_tool" | "auto_review" | "user_input" | "ao_action";
+            commandCopies?: string[];
             createdAt: string;
             detail?: {
                 [key: string]: unknown;
@@ -33071,6 +33072,8 @@ export interface operations {
                 afterSequence?: null | number;
                 /** @description Keep at most this many bytes of each command output: its head and tail. A cut output carries outputBytes, the full size. Omit for whole outputs. */
                 outputLimit?: null | number;
+                /** @description Leave out the activity fields that repeat detail.command exactly. Each row names what it left out in commandCopies; the client puts detail.command back there. */
+                omitCommandCopies?: null | boolean;
                 /** @description With afterSequence: the client already holds every row after afterSequence up to this sequence, settled. When settledDigest matches the daemon's copies of those rows, they are left out and the response echoes settledThrough. */
                 settledThrough?: null | number;
                 /** @description Fingerprint of the client's rows after afterSequence up to settledThrough, written count-hash: how many there are, and the 64-bit FNV-1a hash, as 16 lowercase hex digits, of id:sequence:revision; for each, in sequence order. */

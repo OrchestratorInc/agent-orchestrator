@@ -578,7 +578,7 @@ export interface ConversationQueryResult {
 	loadOlder: () => void;
 }
 
-type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number; settledThrough?: number; settledDigest?: string };
+type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number; omitCommandCopies?: boolean; settledThrough?: number; settledDigest?: string };
 
 async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery, signal?: AbortSignal): Promise<WireSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
@@ -590,8 +590,8 @@ async function fetchConversationWire(sessionId: string, hostId: string | undefin
 }
 
 function conversationPageQuery(hostId: string | undefined, beforeSequence?: number): ConversationPageQuery {
-	if (!hostId) return { beforeSequence, limit: beforeSequence ? LOCAL_OLDER_PAGE_SIZE : LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT };
-	return { beforeSequence, limit: beforeSequence ? REMOTE_OLDER_PAGE_SIZE : REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT };
+	if (!hostId) return { beforeSequence, limit: beforeSequence ? LOCAL_OLDER_PAGE_SIZE : LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, omitCommandCopies: true };
+	return { beforeSequence, limit: beforeSequence ? REMOTE_OLDER_PAGE_SIZE : REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, omitCommandCopies: true };
 }
 
 async function fetchConversationPage(sessionId: string, hostId?: string, beforeSequence?: number): Promise<ConversationSnapshot> {
@@ -599,7 +599,7 @@ async function fetchConversationPage(sessionId: string, hostId?: string, beforeS
 }
 
 export async function fetchRecentConversation(sessionId: string, hostId?: string): Promise<ConversationSnapshot> {
-	return toSnapshot(await fetchConversationWire(sessionId, hostId, { limit: 200, outputLimit: 64 }));
+	return toSnapshot(await fetchConversationWire(sessionId, hostId, { limit: 200, outputLimit: 64, omitCommandCopies: true }));
 }
 
 /** The whole output of one activity, for a page that carries only its head and tail. */
@@ -912,7 +912,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
 			const settled = settledConversationRows(prior, floor);
-			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
+			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, omitCommandCopies: true }, settled));
 			if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
@@ -1007,7 +1007,7 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 	await Promise.all(unsettled.map(async (item) => {
 		try {
 			const wire = await fetchConversationWire(sessionId, hostId, {
-				beforeSequence: item.sequence + 1, afterSequence: item.sequence > 1 ? item.sequence - 1 : undefined, limit: 1, outputLimit: OUTPUT_LIMIT,
+				beforeSequence: item.sequence + 1, afterSequence: item.sequence > 1 ? item.sequence - 1 : undefined, limit: 1, outputLimit: OUTPUT_LIMIT, omitCommandCopies: true,
 			});
 			const row = toSnapshot(wire).items.find((candidate) => candidate.id === item.id);
 			if (row?.kind === "activity" && (row.status !== item.status || row.revision !== item.revision)) fresh.set(item.id, row);
@@ -1124,7 +1124,7 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	try {
 		// The live page's size: the rows above its floor fit in it, and a tail that
 		// does not reach the floor is refused below.
-		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
+		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, omitCommandCopies: true }, settled));
 	} catch {
 		return false;
 	}
@@ -1257,7 +1257,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				let latest: ConversationSnapshot | undefined;
 				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
 				if (tailCovered && before) {
-					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT });
+					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT, omitCommandCopies: true });
 					const tail = toSnapshot(wire);
 					if (wire.afterSequence === floor) {
 						const merged = mergeRemoteConversationTail(before, tail, floor);
@@ -3414,7 +3414,19 @@ function toMessage(wire: WireMessage): ConversationMessage {
 	};
 }
 
-function toActivity(wire: WireActivity): ConversationActivity {
+/** Puts detail.command back into the fields the daemon left out for repeating it. */
+function withCommandCopies(wire: WireActivity): WireActivity {
+	const copies = wire.commandCopies;
+	if (!copies?.length) return wire;
+	const detail = { ...wire.detail } as Record<string, unknown>;
+	const command = detail.command as string;
+	if (copies.includes("rawCommand")) detail.rawCommand = command;
+	if (copies.includes("input.command")) detail.input = { command, ...(detail.input as object) };
+	return { ...wire, summary: copies.includes("summary") ? command : wire.summary, detail };
+}
+
+function toActivity(row: WireActivity): ConversationActivity {
+	const wire = withCommandCopies(row);
 	const detail = (wire.detail ?? {}) as Record<string, unknown>;
 	return {
 		kind: "activity",

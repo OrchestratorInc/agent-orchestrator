@@ -4710,8 +4710,11 @@ type ConversationActivityResponse struct {
 	//                pull_request.claimed, pull_request.created). There is no
 	//                event key: an event value is a timeline boundary, and
 	//                these actions stay in the ordinary activity batch.
-	Detail    map[string]any `json:"detail,omitempty"`
-	RequestID string         `json:"requestId,omitempty"`
+	Detail map[string]any `json:"detail,omitempty"`
+	// CommandCopies names the fields omitCommandCopies left out because they repeat
+	// detail.command: summary (sent empty), rawCommand and input.command.
+	CommandCopies []string `json:"commandCopies,omitempty"`
+	RequestID     string   `json:"requestId,omitempty"`
 	// ProviderItemID is the stable parent key used by nested ACP transcripts.
 	ProviderItemID string `json:"providerItemId,omitempty"`
 	CreatedAt      string `json:"createdAt"`
