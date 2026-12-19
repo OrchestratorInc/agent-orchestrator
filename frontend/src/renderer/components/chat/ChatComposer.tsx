@@ -3022,6 +3022,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const handleEnterKey = useCallback(
 		(event: globalThis.KeyboardEvent): boolean => {
+			if (event.repeat) return true;
 			const liveSnapshot = editor.current?.getSnapshot();
 			if (liveSnapshot) textRef.current = liveSnapshot.text;
 			const liveTrigger = liveSnapshot?.trigger;
@@ -3044,7 +3045,6 @@ export const ChatComposer = memo(function ChatComposer({
 				// right after a send, which would steer the message just queued.
 				if (
 					(event.metaKey || event.ctrlKey) &&
-					!event.repeat &&
 					Date.now() - lastSubmitAt.current >= STEER_NEXT_AFTER_SEND_MS
 				) {
 					setSteerNextRequest((request) => request + 1);
