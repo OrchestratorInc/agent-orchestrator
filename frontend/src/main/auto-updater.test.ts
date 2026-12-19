@@ -4115,7 +4115,7 @@ describe("quitAndInstallUpdate", () => {
       await module.setUpdateSettings(stateDir, { enabled: false, channel: "latest", nightlyAck: false, feature: null });
       autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
       await expect(module.quitAndInstallUpdate("2.1.0-nightly.1")).resolves.toMatchObject({ state: "confirmation-required", version: "2.0.0" });
-      await expect(module.quitAndInstallUpdate("2.1.0-nightly.1")).rejects.toThrow(/Check for updates/);
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow(/Check for updates/);
 
       // A transient failure when confirming 2.0.0 keeps 2.0.0 retryable.
       vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -4156,6 +4156,44 @@ describe("quitAndInstallUpdate", () => {
       autoUpdater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_INTERNET_DISCONNECTED"));
       await expect(module.quitAndInstallUpdate()).rejects.toThrow(/couldn't be reached|Couldn't install/i);
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    } finally { restore(); }
+  });
+
+  it("disables autoDownload synchronously when update-available offers a version older than a remembered macOS build", async () => {
+    const restore = stubProcess("darwin", "/usr/bin/node");
+    try {
+      writeFileSync(nodePath.join(stateDir, "staged-update.json"), JSON.stringify({ version: "2.2.0", stagedAt: Date.now(), channel: "latest" }));
+      const { module, autoUpdater, updaterEvents } = await importAutoUpdater(
+        { enabled: false, channel: "latest", nightlyAck: false, feature: null },
+        { nativeReadyManually: true },
+      );
+      await module.startAutoUpdates(stateDir);
+
+      const downloads: string[] = [];
+      const observed: Array<{ offered: string; before: boolean; after: boolean }> = [];
+      for (const offered of ["2.1.0", "2.2.0"]) {
+        autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+          const before = autoUpdater.autoDownload;
+          updaterEvents.get("update-available")?.({ version: offered });
+          const after = autoUpdater.autoDownload;
+          observed.push({ offered, before, after });
+          if (autoUpdater.autoDownload) {
+            downloads.push(offered);
+            return { isUpdateAvailable: true, updateInfo: { version: offered }, downloadPromise: Promise.resolve([offered]) };
+          }
+          return { isUpdateAvailable: true, updateInfo: { version: offered } };
+        });
+        await module.checkForUpdatesNow(stateDir);
+      }
+
+      expect(observed).toEqual([
+        { offered: "2.1.0", before: true, after: false },
+        { offered: "2.2.0", before: true, after: true },
+      ]);
+      expect(downloads).toEqual(["2.2.0"]);
+      expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+      expect(module.getUpdateStatus().state).toBe("downloaded");
+      expect(module.getUpdateStatus().staged?.version).toBe("2.2.0");
     } finally { restore(); }
   });
 
