@@ -1155,6 +1155,10 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	if agentID == "docker-agent" {
 		return "config=" + dockerAgentDiscoveryFingerprint(env)
 	}
+	if agentID == "muse" {
+		// `muse acp` lists the signed-in account's models.
+		return "auth=" + museAuthFingerprint(env)
+	}
 	if agentID == "deepseek-harness" {
 		// Not routed through configDiscoveryFingerprint: the profile is what the
 		// ACP session reads, not a catalog AO parses itself, so the harness has
