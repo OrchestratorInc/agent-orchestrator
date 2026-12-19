@@ -1,5 +1,5 @@
 import { Check, ExternalLink, FolderOpen, GitFork, LoaderCircle, TriangleAlert } from "@/components/app-icons";
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
@@ -25,8 +25,6 @@ import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Pressable } from "../ui/pressable";
-import { OnboardingDialog } from "../projectbots/OnboardingDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
@@ -34,7 +32,6 @@ import { type BotView, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
 import { type CloudRepoSources, cloudRepoAccount, useCloudRepoSources } from "./CloudRepoSources";
 import { GitHubIcon } from "../GitHubIcon";
-import { projectTileColor } from "../ProjectIcon";
 import { SearchablePicker } from "../SearchablePicker";
 import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 
@@ -190,60 +187,6 @@ const choiceClass = (active: boolean) =>
 		active && "bg-accent/50",
 	);
 
-/** A repo on the onboarding's page: its letter tile, name and path, Last used, and a check once picked. */
-function PageChoiceBody({ choice }: { choice: Choice }) {
-	return (
-		<>
-			<span aria-hidden="true" className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold text-foreground", projectTileColor(choice.title ?? choice.id))}>
-				{choice.pending ? <LoaderCircle className="size-icon-sm animate-spin motion-reduce:animate-none" /> : (choice.label.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase() ?? "?")}
-			</span>
-			<span className="flex min-w-0 flex-1 flex-col">
-				<span className="truncate text-control font-medium text-foreground">{choice.label}</span>
-				{choice.hint ?? choice.title ? (
-					<span className={cn("truncate text-xs text-muted-foreground", choice.hint ? choice.pending && "chat-working-shimmer" : "font-mono")} role={choice.pending ? "status" : undefined}>
-						{choice.hint ?? (choice.title ?? "").replace(/^\/(?:Users|home)\/[^/]+/, "~")}
-					</span>
-				) : null}
-			</span>
-			{choice.badge && !choice.warning ? <span className="shrink-0 text-xs text-muted-foreground">{choice.badge}</span> : null}
-			{choice.warning || choice.pending ? null : (
-				<span
-					aria-hidden="true"
-					className={cn(
-						"flex size-5 shrink-0 items-center justify-center rounded-md",
-						choice.checked ? "bg-(--setup-pick) text-(color:--account-badge-foreground)" : "ring-1 ring-inset ring-foreground/20",
-					)}
-				>
-					{choice.checked ? <Check className="size-icon-xs" strokeWidth={3} /> : null}
-				</span>
-			)}
-		</>
-	);
-}
-
-type SetupAction = { id: string; icon: ReactNode; label: string; disabled: boolean; onClick: () => void };
-
-/** A way to add a repo as a tile, while the onboarding has nothing to pick yet: its icon over its words. */
-function SetupActionTile({ action }: { action: SetupAction }) {
-	return (
-		<Pressable
-			disabled={action.disabled}
-			onClick={action.onClick}
-			className="flex flex-col items-center gap-2 rounded-lg px-4 pt-5.5 pb-4.5 text-body font-medium text-foreground ring-1 ring-inset ring-border hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50"
-		>
-			<span aria-hidden="true" className="text-muted-foreground [&_svg]:size-icon-lg">{action.icon}</span>
-			{action.label}
-		</Pressable>
-	);
-}
-
-const pageChoiceClass = (active: boolean) =>
-	cn(
-		"flex min-h-14 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-xl px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
-		"aria-pressed:bg-interactive-hover",
-		active && "bg-accent/50",
-	);
-
 /**
  * One open question as a card of lettered choices, with its actions in a footer
  * row. Answer by click, by the letter key, or with the arrows and Enter. A
@@ -251,11 +194,8 @@ const pageChoiceClass = (active: boolean) =>
  * it. A choice that toggles (a repo) fills its letter in the bot's colour.
  * `picker` sits above the choices: a dropdown that adds to them.
  */
-function QuestionCard({ question, hint, color, choices, busy, error, picker, footerStart, footerEnd, page, below }: {
+function QuestionCard({ question, hint, color, choices, busy, error, picker, footerStart, footerEnd }: {
 	question: string;
-	/** On the onboarding's own page: the question over the card, big rows, and `below` under it. */
-	page?: boolean;
-	below?: ReactNode;
 	hint?: string;
 	picker?: ReactNode;
 	/** The bot's look, which fills a picked choice's letter. */
@@ -316,26 +256,20 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 		}
 	};
 
-	const card = (
+	return (
 		<div
 			ref={cardRef}
 			tabIndex={-1}
 			role="group"
 			aria-label={question}
 			onKeyDown={onKeyDown}
-			className={page ? "w-full overflow-hidden rounded-2xl border border-border bg-input/50 outline-none" : cn(CARD_CLASS, "pt-3 outline-none")}
-			// The picked rows' tint and check, in the bot's colour.
-			style={page ? ({ "--setup-pick": botColorVar(color) } as CSSProperties) : undefined}
+			className={cn(CARD_CLASS, "pt-3 outline-none")}
 			data-setup-question=""
 		>
-			{page ? null : (
-				<>
-					<p className={cn("px-3 pt-0.5 text-sm font-medium text-foreground", hint ? "pb-0.5" : "pb-2")}>{question}</p>
-					{hint ? <p className="px-3 pb-2 text-xs text-muted-foreground">{hint}</p> : null}
-				</>
-			)}
-			{picker && !page ? <div className="px-2.5 pb-1.5">{picker}</div> : null}
-			<ul className={cn("flex flex-col", page && "gap-0.5 p-1.5")}>
+			<p className={cn("px-3 pt-0.5 text-sm font-medium text-foreground", hint ? "pb-0.5" : "pb-2")}>{question}</p>
+			{hint ? <p className="px-3 pb-2 text-xs text-muted-foreground">{hint}</p> : null}
+			{picker ? <div className="px-2.5 pb-1.5">{picker}</div> : null}
+			<ul className="flex flex-col">
 				{choices.map((choice, index) => {
 					const letter = LETTERS[index] ?? "";
 					if (choice.field && fieldOpen === choice.id) {
@@ -382,12 +316,12 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 								disabled={busy || choice.pending}
 								title={choice.title}
 								aria-pressed={choice.checked}
-								className={page ? pageChoiceClass(active === index) : choiceClass(active === index)}
+								className={choiceClass(active === index)}
 								onMouseEnter={() => setActive(index)}
 								onMouseLeave={() => setActive(-1)}
 								onClick={() => choose(index)}
 							>
-								{page ? <PageChoiceBody choice={choice} /> : <ChoiceBody letter={letter} choice={choice} color={color} />}
+								<ChoiceBody letter={letter} choice={choice} color={color} />
 							</Button>
 							{choice.warning ? (
 								<Tooltip>
@@ -411,33 +345,13 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 				})}
 			</ul>
 			{error ? <p role="alert" className="px-3 pt-1 text-sm text-error">{error}</p> : null}
-			{page ? (
-				footerStart ? (
-					<div className="grid auto-cols-fr grid-flow-col gap-2 border-t border-border p-2.5" data-setup-footer="">
-						{footerStart}
-					</div>
-				) : null
-			) : footerStart || footerEnd ? (
+			{footerStart || footerEnd ? (
 				<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5" data-setup-footer="">
 					{footerStart}
 					<span className="flex-1" />
 					{footerEnd}
 				</div>
 			) : null}
-		</div>
-	);
-	if (!page) return card;
-	// Nothing to pick yet (GitHub not connected): the page shows only its ways forward, with no empty card.
-	const empty = choices.length === 0 && !picker && !error;
-	return (
-		<div className="flex w-full flex-col gap-2.5">
-			<div className="mb-1.5 flex flex-col items-center gap-1 text-center">
-				<h2 className="text-heading font-semibold text-foreground">{question}</h2>
-				{hint ? <p className="text-sm text-muted-foreground">{hint}</p> : null}
-			</div>
-			{picker}
-			{empty ? null : card}
-			{below}
 		</div>
 	);
 }
@@ -473,19 +387,12 @@ function setupGap(bubble: boolean) {
 	return bubble ? "gap-1" : "gap-3.5";
 }
 
-/** Where the setup is asked: at the top of the chat, or on the onboarding's own page. */
-export type BotSetupLayout = "chat" | "page";
-
 /** The setup's greeting, answers and the rest, one under the other. */
 export function BotSetupStack({ children, ...rest }: { children: ReactNode; "data-bot-setup"?: string }) {
 	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} {...rest}>{children}</div>;
 }
 
-/**
- * The bot's greeting, opening its setup and, once setup is done, its chat: the
- * time, then its face and hello. `plain` is the hello alone, for a chat whose
- * setup was asked on the onboarding's page, so no question follows it.
- */
+/** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello (`plain`: the hello alone, once the onboarding asked its repos). */
 export function BotSetupGreeting({ bot, plain }: { bot: BotView; plain?: boolean }) {
 	const { t, i18n } = useTranslation();
 	return (
@@ -517,12 +424,6 @@ export function BotSetup(props: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
-	/** "page" asks it on the New orchestrator onboarding's own page instead of in the chat. */
-	layout?: BotSetupLayout;
-	/** The page's back arrow, to the onboarding's placement step. */
-	onBack?: () => void;
-	/** The page's ✕, giving up the orchestrator the onboarding made. */
-	onClose?: () => void;
 }) {
 	const ops = useBotOps();
 	return ops.repoKind === "github" ? <CloudBotSetup {...props} /> : <BotSetupBody {...props} />;
@@ -532,7 +433,7 @@ export function BotSetup(props: {
  * A cloud orchestrator's setup: the same question, its repos the GitHub
  * repositories its organization grants, or folders that join as one.
  */
-function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void; layout?: BotSetupLayout; onBack?: () => void; onClose?: () => void }) {
+function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void }) {
 	const ops = useBotOps();
 	// The question's own picker takes each repo a folder becomes.
 	const addRepoRef = useRef<(url: string) => void>(() => undefined);
@@ -547,13 +448,10 @@ function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: 
 	return <BotSetupBody {...props} sources={sources} addRepoRef={addRepoRef} />;
 }
 
-function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "chat", onBack, onClose }: {
+function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
-	layout?: BotSetupLayout;
-	onBack?: () => void;
-	onClose?: () => void;
 	/** A cloud orchestrator's repo sources; absent for a local one. */
 	sources?: CloudRepoSources;
 	addRepoRef?: { current: (url: string) => void };
@@ -714,8 +612,6 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "ch
 	let picker: ReactNode;
 	let footerStart: ReactNode;
 	let footerEnd: ReactNode;
-	let below: ReactNode;
-	const page = layout === "page";
 	// Until GitHub is connected there is nothing to pick from: the question shows only its ways forward.
 	const nothingToPick = Boolean(sources) && !sources?.connected && picked.length === 0 && !sources?.progress;
 	// A real choice next to Continue, so a filled secondary button rather than a muted one that reads as disabled.
@@ -782,111 +678,16 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "ch
 				)}
 			</>
 		);
-		// A folder still uploading is not picked yet, so Continue waits for it.
-		const continueButton = nothingToPick ? null : (
-			<Button variant="primary" size={page ? "lg" : "sm"} className={page ? "flex-1" : undefined} disabled={busy || Boolean(sources?.busy) || picked.length === 0 || pickedBlocked} onClick={() => void continueRepos(picked)}>
-				{t("bots.setup.continue")}
-			</Button>
-		);
-		if (page) {
-			const actions: SetupAction[] = sources
-				? [
-						{ id: "folder", icon: <FolderOpen aria-hidden="true" />, label: t("bots.repos.openFolder"), disabled: busy || sources.busy, onClick: sources.openFolder },
-						{
-							id: "github",
-							icon: <GitHubIcon className="size-icon-sm" />,
-							label: sources.connected ? t("projectBots.cloudRepos.giveAccessMore") : t("projectBots.cloudRepos.connectGitHub"),
-							disabled: busy || sources.connecting,
-							onClick: sources.connect,
-						},
-					]
-				: [
-						{ id: "folder", icon: <FolderOpen aria-hidden="true" />, label: host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder"), disabled: busy, onClick: () => adding.openFolder() },
-						// A clone lands on this machine, so a self-hosted orchestrator has none.
-						...(host ? [] : [{ id: "clone", icon: <GitFork aria-hidden="true" />, label: t("bots.repos.clone"), disabled: busy, onClick: () => cloning.start() }]),
-					];
-			// The card's footer holds its ways to add a repo; with nothing to pick yet they are tiles instead.
-			footerStart = nothingToPick
-				? undefined
-				: actions.map((action) => (
-						<Button key={action.id} variant="secondary" disabled={action.disabled} onClick={action.onClick}>
-							{action.icon}
-							{action.label}
-						</Button>
-					));
-			below = (
-				<>
-					{nothingToPick ? (
-						<div className="grid auto-cols-fr grid-flow-col gap-2.5" data-setup-footer="">
-							{actions.map((action) => <SetupActionTile key={action.id} action={action} />)}
-						</div>
-					) : null}
-					<div className="mt-1.5 flex gap-2.5">
-						<Button variant="outline" size="lg" className="flex-1" disabled={busy} onClick={() => void reposLater()}>
-							{t("bots.setup.later")}
-						</Button>
-						{continueButton}
-					</div>
-				</>
-			);
-		} else {
-			footerEnd = (
-				<>
-					{later(() => void reposLater())}
-					{continueButton}
-				</>
-			);
-		}
-	}
-
-	const body = cloning.flow ? (
-		<div className="flex flex-col gap-3.5">{cloning.body}</div>
-	) : step === "repos" && toSetUp ? (
-		<BotRepoSetupQueue
-			items={toSetUp}
-			look={bot.color}
-			onReady={(setUp) => {
-				const kept = keepSetUp(setUp);
-				setToSetUp(undefined);
-				void setRepos(picked, keptSetUp(picked, kept));
-			}}
-			onPickOther={(path, setUp) => {
-				keepSetUp(setUp);
-				setToSetUp(undefined);
-				setPicked((current) => current.filter((item) => item !== path));
-			}}
-		/>
-	) : sources?.asking ? (
-		// A folder's card takes the question's place and its width; Back or a finished upload brings the question back.
-		<div className="w-full max-w-[35rem]">{sources.element}</div>
-	) : step ? (
-		<QuestionCard
-			question={t(SETUP_QUESTION_KEYS[step])}
-			hint={nothingToPick ? undefined : t("bots.setup.pickMore")}
-			color={bot.color}
-			choices={choices}
-			picker={picker}
-			busy={busy}
-			error={error}
-			footerStart={footerStart}
-			footerEnd={footerEnd}
-			page={page}
-			below={below}
-		/>
-	) : null;
-	const sourcesCard = sources && !sources.asking && sources.element ? <div className="mt-2 w-full max-w-[35rem]">{sources.element}</div> : null;
-
-	if (layout === "page") {
-		// The onboarding's pop-up, over the orchestrator's page: the same question, with no greeting and no record of the answer.
-		return (
-			<OnboardingDialog step="repos" cloud={Boolean(sources)} onBack={onBack} onClose={onClose ?? (() => void reposLater())}>
-				<div className="flex w-full animate-in fade-in-0 duration-moderate flex-col gap-3.5 motion-reduce:animate-none" data-bot-setup="" data-setup-layout="page">
-					{body}
-					{sourcesCard}
-					{cloning.status}
-					{sources ? null : adding.elements}
-				</div>
-			</OnboardingDialog>
+		footerEnd = (
+			<>
+				{later(() => void reposLater())}
+				{nothingToPick ? null : (
+					// A folder still uploading is not picked yet, so Continue waits for it.
+					<Button variant="primary" size="sm" disabled={busy || Boolean(sources?.busy) || picked.length === 0 || pickedBlocked} onClick={() => void continueRepos(picked)}>
+						{t("bots.setup.continue")}
+					</Button>
+				)}
+			</>
 		);
 	}
 
@@ -895,8 +696,40 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef, layout = "ch
 			<BotSetupGreeting bot={bot} />
 			<BotSetupRecords bot={bot} record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
 			<div className="contents">
-			{body}
-			{sourcesCard}
+			{cloning.flow ? (
+				<div className="flex flex-col gap-3.5">{cloning.body}</div>
+			) : step === "repos" && toSetUp ? (
+				<BotRepoSetupQueue
+					items={toSetUp}
+					look={bot.color}
+					onReady={(setUp) => {
+						const kept = keepSetUp(setUp);
+						setToSetUp(undefined);
+						void setRepos(picked, keptSetUp(picked, kept));
+					}}
+					onPickOther={(path, setUp) => {
+						keepSetUp(setUp);
+						setToSetUp(undefined);
+						setPicked((current) => current.filter((item) => item !== path));
+					}}
+				/>
+			) : sources?.asking ? (
+				// A folder's card takes the question's place and its width; Back or a finished upload brings the question back.
+				<div className="w-full max-w-[35rem]">{sources.element}</div>
+			) : step ? (
+				<QuestionCard
+					question={t(SETUP_QUESTION_KEYS[step])}
+					hint={nothingToPick ? undefined : t("bots.setup.pickMore")}
+					color={bot.color}
+					choices={choices}
+					picker={picker}
+					busy={busy}
+					error={error}
+					footerStart={footerStart}
+					footerEnd={footerEnd}
+				/>
+			) : null}
+			{sources && !sources.asking && sources.element ? <div className="mt-2 w-full max-w-[35rem]">{sources.element}</div> : null}
 			</div>
 			{cloning.status}
 			{sources ? null : adding.elements}

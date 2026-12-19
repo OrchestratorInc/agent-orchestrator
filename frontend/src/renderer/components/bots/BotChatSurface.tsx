@@ -41,11 +41,8 @@ export function BotNotice({ children, alert, action }: { children: ReactNode; al
  * messages the user did not write are hidden by origin. The bot's changes go
  * through its BotOpsProvider. Until it has a home session, `noHome` shows.
  */
-export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, onPanelOpenChange, onSetupBack, onSetupClose }: {
+export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, onPanelOpenChange }: {
 	bot: BotView;
-	/** Back under the onboarding's repos page, to the placement step before it. */
-	onSetupBack?: () => void;
-	onSetupClose?: () => void;
 	hostId?: string;
 	/** Beside the name in the header, such as a remote host's label. */
 	headerBadge?: ReactNode;
@@ -109,13 +106,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 						}
 					/>
 					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
-						{setupActive && setupRecord?.page ? (
-							// Made through the New orchestrator onboarding: its repos are asked here,
-							// in the onboarding's pop-up over its page, before the chat (which needs no home yet).
-							<div className="h-full" data-setup-page="">
-								<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} layout="page" onBack={onSetupBack} onClose={onSetupClose} />
-							</div>
-						) : !homeSessionId ? (
+						{!homeSessionId ? (
 							noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 						) : (setupActive && !setupRecord) || setupUnknown ? (
 							<BotNotice>{t(bot.orchestrator ? "orchestratorView.loading" : "bots.loading")}</BotNotice>
@@ -133,7 +124,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 								timelineStart={setupActive && setupRecord ? (
 									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
 								) : setupRecord?.done && setupRecord.page ? (
-									// Asked on the onboarding's page: the chat opens on a plain hello, no record of the answer.
+									// Asked in the onboarding's pop-up: the chat opens on a plain hello, no record of the answer.
 									<BotSetupStack>
 										<BotSetupGreeting bot={bot} plain />
 										<BotSetupReady bot={bot} />

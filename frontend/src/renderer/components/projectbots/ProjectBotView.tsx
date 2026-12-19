@@ -2,12 +2,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { type OrchestratorTarget, useDiscardNewOrchestrator, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
-import { forgetBotSetup } from "../../lib/bot-setup";
-import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice } from "../bots/BotChatSurface";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
@@ -99,11 +97,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
 	}, [homeId, homeStillLive, refetchEnsure]);
 	const gone = !loading && !workspace;
-	// Back from the onboarding's repos page deletes the orchestrator and goes back
-	// a step itself, so its going is not a reason to leave for home.
-	const leaving = useRef(false);
 	useEffect(() => {
-		if (gone && !leaving.current) void navigate({ to: "/" });
+		if (gone) void navigate({ to: "/" });
 	}, [gone, navigate]);
 
 	if (!workspace) return loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
@@ -133,13 +128,12 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				noHome={noHome}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
-				leaving={leaving}
 			/>
 		</>
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, panelOpen, onPanelOpenChange, leaving }: {
+function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
 	bot: OrchestratorIdentityView;
 	target: OrchestratorTarget;
@@ -148,34 +142,11 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	noHome: React.ReactNode;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
-	/** Set while Back or ✕ deletes it, so the page does not leave for home on its own. */
-	leaving: { current: boolean };
 }) {
 	const { t } = useTranslation();
 	const ops = useProjectBotOps(workspace, target, homeId || undefined, hostLabel);
 	const repos = useProjectRepos(workspace.id, target).data ?? [];
 	const view = projectBotView(workspace, bot, repos, homeId || undefined);
-	const navigate = useNavigate();
-	const discard = useDiscardNewOrchestrator(workspace.id, target);
-	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
-	// Back or ✕ on the onboarding's repos step gives up the just-made orchestrator,
-	// so it leaves no stray one behind. Back reopens the placement step with this
-	// name and look; it is deleted first, so the name is free again there.
-	const leaveSetup = async (back: boolean) => {
-		if (leaving.current) return;
-		leaving.current = true;
-		try {
-			await discard();
-		} catch (error) {
-			leaving.current = false;
-			showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name: bot.name }), apiErrorMessage(error, t("shell.couldNotRemoveProject")), { tone: "error", dismissible: true });
-			return;
-		}
-		forgetBotSetup(view.id);
-		await navigate({ to: "/", replace: true });
-		if (back) openNewOrchestrator({ step: "where", name: bot.name, look: bot.color });
-	};
 	return (
 		<BotOpsProvider ops={ops}>
 			<BotChatSurface
@@ -191,8 +162,6 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 				noHome={noHome}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
-				onSetupBack={() => void leaveSetup(true)}
-				onSetupClose={() => void leaveSetup(false)}
 			/>
 		</BotOpsProvider>
 	);

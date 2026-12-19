@@ -65,10 +65,10 @@ const bot: Bot = {
 const usedRepo = (path: string, name: string, addedAt: string) => ({ id: path, name, path, addedAt, setup: {} });
 
 let latest: BotSetupRecord = {};
-function Harness({ initial = {}, withBot = bot, layout }: { initial?: BotSetupRecord; withBot?: Bot; layout?: "page" }) {
+function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; withBot?: Bot }) {
 	const [record, setRecord] = useState<BotSetupRecord>(initial);
 	latest = record;
-	return <TooltipProvider><StandaloneBotOpsProvider bot={withBot}><BotSetup bot={withBot} record={record} onRecord={setRecord} layout={layout} /></StandaloneBotOpsProvider></TooltipProvider>;
+	return <TooltipProvider><StandaloneBotOpsProvider bot={withBot}><BotSetup bot={withBot} record={record} onRecord={setRecord} /></StandaloneBotOpsProvider></TooltipProvider>;
 }
 
 /** The bot's operations as a self-hosted orchestrator's on Box B. */
@@ -117,15 +117,6 @@ describe("BotSetup", () => {
 		expect(screen.getByText("Hi, I'm Bot 2. One quick question and I'll get to work.")).toBeInTheDocument();
 		expect(reposCard()).toBeInTheDocument();
 		expect(screen.queryByText(/What role should I take on\?/)).not.toBeInTheDocument();
-	});
-
-	it("asks the same repos question in the onboarding's pop-up, as its last step, with no greeting", () => {
-		render(<Harness initial={{ page: true }} layout="page" />);
-		const dialog = screen.getByRole("dialog", { name: "New orchestrator" });
-		expect(within(dialog).getByText("New orchestrator · Repos")).toBeInTheDocument();
-		expect(within(dialog).getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
-		expect(reposCard()).toBeInTheDocument();
-		expect(screen.queryByText(/Hi, I'm Bot 2/)).not.toBeInTheDocument();
 	});
 
 	it("letters the repos, last used first, with the actions and Continue below them", () => {
