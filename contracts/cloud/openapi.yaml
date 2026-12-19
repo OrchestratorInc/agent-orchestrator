@@ -9520,10 +9520,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NotificationPage"
+        "404":
+          description: >-
+            This control plane does not offer mentions (offering.features
+            lacks `mentions`), so it answers as for a route it does not have:
+            404 without an error envelope. Nothing is read or stored.
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: what an older control plane answers when it
+            does not offer mentions (offering.features lacks `mentions`).
+            Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -9555,10 +9561,16 @@ paths:
             text/event-stream:
               schema:
                 type: string
+        "404":
+          description: >-
+            This control plane does not offer mentions (offering.features
+            lacks `mentions`), so it answers as for a route it does not have:
+            404 without an error envelope. Nothing is read or stored.
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: what an older control plane answers when it
+            does not offer mentions (offering.features lacks `mentions`).
+            Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -9591,10 +9603,16 @@ paths:
         "422":
           description: "`validation_error`: the body names no target, or more than one (ids, all, or orgId with sessionId)."
           $ref: "#/components/responses/ValidationError"
+        "404":
+          description: >-
+            This control plane does not offer mentions (offering.features
+            lacks `mentions`), so it answers as for a route it does not have:
+            404 without an error envelope. Nothing is read or stored.
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: what an older control plane answers when it
+            does not offer mentions (offering.features lacks `mentions`).
+            Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -9613,10 +9631,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NotificationPreferences"
+        "404":
+          description: >-
+            This control plane does not offer mentions (offering.features
+            lacks `mentions`), so it answers as for a route it does not have:
+            404 without an error envelope. Nothing is read or stored.
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: what an older control plane answers when it
+            does not offer mentions (offering.features lacks `mentions`).
+            Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -9640,10 +9664,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NotificationPreferences"
+        "404":
+          description: >-
+            This control plane does not offer mentions (offering.features
+            lacks `mentions`), so it answers as for a route it does not have:
+            404 without an error envelope. Nothing is read or stored.
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: what an older control plane answers when it
+            does not offer mentions (offering.features lacks `mentions`).
+            Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -9700,10 +9730,16 @@ paths:
         "400":
           description: "`invalid_request`: status, unread or limit is not one of the allowed values. `invalid_cursor`: the cursor is not one this list gave."
           $ref: "#/components/responses/Error"
+        "404":
+          description: >-
+            This control plane does not offer mentions (offering.features
+            lacks `mentions`), so it answers as for a route it does not have:
+            404 without an error envelope. Nothing is read or stored.
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: what an older control plane answers when it
+            does not offer mentions (offering.features lacks `mentions`).
+            Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -9729,10 +9765,16 @@ paths:
                   count:
                     type: integer
                     minimum: 0
+        "404":
+          description: >-
+            This control plane does not offer mentions (offering.features
+            lacks `mentions`), so it answers as for a route it does not have:
+            404 without an error envelope. Nothing is read or stored.
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: what an older control plane answers when it
+            does not offer mentions (offering.features lacks `mentions`).
+            Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11999,10 +12041,13 @@ components:
             only with custom-model-endpoints; without custom-model-sessions a
             client sends no modelConnectionId and counts no harness as ready
             through a connection.
-            Without mentions, those operations answer 501 not_implemented and
-            a message's or steer's mentions are ignored (it goes to the agent
-            as plain text and notifies nobody); a client shows none of the
-            feature. byo_compute when the organization may run sessions on
+            Without mentions, the personal inbox and Threads operations under
+            /me answer 404 without an error envelope, as for a route the
+            control plane does not have (an older control plane answers 501
+            not_implemented), the other mentions operations answer 501
+            not_implemented, and a message's or steer's mentions are ignored
+            (it goes to the agent as plain text and notifies nobody); a
+            client shows none of the feature. byo_compute when the organization may run sessions on
             its own compute accounts (the Compute operations, a session's
             computeConnectionId and a project's defaultComputeConnectionId):
             the deployment has bring-your-own compute on, the organization
