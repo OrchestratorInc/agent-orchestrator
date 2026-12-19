@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -511,6 +512,7 @@ type Manager struct {
 	dataDir                     string
 	runFilePath                 string
 	clock                       func() time.Time
+	launchedAt                  atomic.Int64 // when this run began (NoteInterruptedWork), Unix ns
 	reconcileWorkers            int
 	defaultBranchRefreshTimeout time.Duration
 	defaultBranchFetchMu        sync.Mutex
@@ -4249,12 +4251,17 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 
 // ExitAgent stops only the current agent controller. The AO session, worktree,
 // terminal identity, and provider-native conversation remain available for an
-// exact ResumeAgentWithMode call.
+// exact ResumeAgentWithMode call. It is a stop on purpose, so the restart
+// sweep does not start the agent again.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	return m.exitAgent(ctx, id, true)
+	return m.exitAgent(ctx, id, true, true)
 }
 
-func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool) (domain.SessionRecord, error) {
+// exitAgent is ExitAgent. stopTurn false refuses an agent mid-turn (a move to
+// another computer waits for it to finish); cancelRestart false keeps the
+// restart markers a quit recorded before stopping, so a crash mid-stop still
+// resumes.
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, cancelRestart bool) (domain.SessionRecord, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
@@ -4311,6 +4318,12 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn b
 	}
 	if exited.Activity.State != domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrSwitchSourceStopUnconfirmed)
+	}
+	if !cancelRestart {
+		return exited, nil
+	}
+	if err := m.cancelRestart(id); err != nil {
+		return exited, errors.Errorf("exit agent %s: cancel restart: %w", id, err)
 	}
 	return exited, nil
 }
