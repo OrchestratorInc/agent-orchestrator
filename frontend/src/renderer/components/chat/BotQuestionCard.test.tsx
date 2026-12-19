@@ -197,6 +197,17 @@ describe("BotQuestionCard", () => {
 		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("foo");
 	});
 
+	it("marks a single choice's pick with a tick, not its tint alone, asked and answered", () => {
+		const second = { ...repo, description: "And then?" };
+		render(<BotQuestionCard activity={asked({ question_0: repo, question_1: second })} onResolve={vi.fn()} />);
+		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("radio", { name: /alpha/ }).querySelector("[data-picked-tick]")).not.toBeNull();
+		expect(screen.getByRole("radio", { name: /ao-landing/ }).querySelector("[data-picked-tick]")).toBeNull();
+		render(<AnsweredQuestions activity={asked({ question_0: repo })} content={{ question_0: "alpha" }} ending="Cancelled" />);
+		expect(document.querySelectorAll("[data-history-answer] [data-picked-tick]")).toHaveLength(1);
+	});
+
 	it("forgets the question's draft once it is answered", async () => {
 		const onResolve = vi.fn().mockResolvedValue(undefined);
 		render(<BotQuestionCard activity={asked({ question_0: repo })} onResolve={onResolve} />);

@@ -313,6 +313,7 @@ function OptionRow({ checked, disabled, label, description, quiet, role, onPick 
 			{/* Multiple choice shows a box on every row; one choice reads by its tint alone. */}
 			{role === "checkbox" ? <PickBox checked={Boolean(checked)} /> : null}
 			<OptionText label={label} description={description} tone={quiet ? "quiet" : "normal"} />
+			{role === "radio" && checked ? <PickedTick /> : null}
 		</Pressable>
 	);
 }
@@ -335,6 +336,11 @@ function PagerDots({ total, at }: { total: number; at: number }) {
 }
 
 /** The box in front of an option of a question that takes several picks: the shared checkbox's look, drawn (a button cannot hold a button). */
+/** A single choice's pick, marked by more than its tint. */
+function PickedTick() {
+	return <Check aria-hidden="true" className="size-icon-sm shrink-0 text-foreground" data-picked-tick="" />;
+}
+
 function PickBox({ checked }: { checked: boolean }) {
 	return (
 		<span
@@ -446,6 +452,7 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 		<div className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-history-answer={picked ? "" : undefined} data-checked={picked ? "" : undefined}>
 			{ticked ? <PickBox checked={picked} /> : null}
 			<span className={cn("min-w-0 flex-1 break-words text-sm", picked ? "text-foreground" : "text-passive")}>{label}</span>
+			{picked && !ticked ? <PickedTick /> : null}
 			{picked ? <span className="sr-only">{t("bots.question.picked")}</span> : null}
 		</div>
 	);
