@@ -147,13 +147,12 @@ function CloudGate({ text, children }: { text: string; children: ReactNode }) {
 const SHOWN_CHIPS = 4;
 
 /** The preview on the repos step: the orchestrator, its name and the repos it will coordinate. */
-function ReposPreview({ name, look, picked, note }: { name: string; look: string; picked: readonly string[]; note: string }) {
+function ReposPreview({ name, look, picked }: { name: string; look: string; picked: readonly string[] }) {
 	const { t } = useTranslation();
 	return (
 		<>
 			<PreviewMascot look={look} />
-			<h3 className="mt-5 text-heading-sm font-semibold text-foreground">{name.trim() || "…"}</h3>
-			<p className="mt-1 mb-3.5 text-control text-muted-foreground">{note}</p>
+			<h3 className="mt-5 mb-3.5 text-heading-sm font-semibold text-foreground">{name.trim() || "…"}</h3>
 			<div className="flex flex-wrap justify-center gap-1.5">
 				{picked.slice(0, SHOWN_CHIPS).map((repo) => <span key={repo} className="rounded-sm bg-interactive-hover px-2 py-0.5 font-mono text-xs text-foreground">{repo}</span>)}
 				{picked.length > SHOWN_CHIPS ? <span className="px-2 py-0.5 text-xs text-muted-foreground">{t("projectBots.create.moreRepos", { n: picked.length - SHOWN_CHIPS })}</span> : null}
@@ -579,12 +578,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const pickedNames = cloud
 		? draft.cloudPicked.map((repoUrl) => (sources.granted.find((repo) => repo.url === repoUrl)?.fullName ?? gitHubFullNameFromRemote(repoUrl) ?? repoUrl).split("/").pop() ?? repoUrl)
 		: pickedLocalRows.map((row) => row.name);
-	const note = pickedNames.length ? t("projectBots.create.willCoordinate") : t("projectBots.create.noReposYet");
 	const shownError = stepError ?? error ?? urlError;
 	return (
 		<OnboardingDialog
 			step="repos"
-			preview={<ReposPreview name={name} look={look} picked={pickedNames} note={note} />}
+			preview={<ReposPreview name={name} look={look} picked={pickedNames} />}
 			heading={t("bots.setup.reposQuestion")}
 			subheading={t("bots.setup.pickMore")}
 			onClose={onClose}

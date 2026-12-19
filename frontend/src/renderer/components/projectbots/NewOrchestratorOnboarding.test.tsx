@@ -100,9 +100,8 @@ describe("NewOrchestratorOnboarding", () => {
 		]);
 		expect(within(objectives).getByRole("radio", { name: /PR Reviewer/ })).toHaveAttribute("aria-checked", "true");
 		await userEvent.click(within(objectives).getByRole("radio", { name: /QA Engineer/ }));
-		// The pick previews on the left: its title and the objective it saves.
+		// The pick previews on the left by name.
 		expect(screen.getByRole("heading", { name: "QA Engineer" })).toBeInTheDocument();
-		expect(screen.getByText(new RegExp(QA_TEXT))).toBeInTheDocument();
 		await next();
 
 		expect(screen.getByRole("heading", { name: "Meet your orchestrator" })).toBeInTheDocument();
@@ -115,7 +114,7 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).not.toHaveBeenCalled();
 		expect(screen.getByRole("checkbox", { name: "web-app" })).toBeChecked();
 		// The preview names the repos it will coordinate.
-		expect(screen.getByText("Will coordinate")).toBeInTheDocument();
+		expect(within(document.querySelector<HTMLElement>("[data-onboarding-preview]")!).getByText("web-app")).toBeInTheDocument();
 		await next();
 		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "green", objective: expect.stringContaining(QA_TEXT) });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web"]);
@@ -131,7 +130,7 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 		await userEvent.type(screen.getByRole("textbox", { name: "Write your own objective" }), "Ship the docs site");
 		// The preview shows what it will work toward as it is written.
-		expect(screen.getByText("Ship the docs site", { selector: "[data-onboarding-preview] p" })).toBeInTheDocument();
+		expect(screen.getByText("Ship the docs site", { selector: "[data-onboarding-preview] h3" })).toBeInTheDocument();
 		await next();
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Orchestrator 3");
 		await next();

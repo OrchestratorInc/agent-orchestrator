@@ -7571,8 +7571,6 @@
 	"projectBots.objectives.tooLong": "Bu hedef çok uzun. Devam etmek için kısaltın.",
 	"projectBots.create.cloneFromUrl": "URL'den klonla",
 	"projectBots.create.changeFolder": "Klasörü değiştir",
-	"projectBots.create.willCoordinate": "Koordine edecek",
-	"projectBots.create.noReposYet": "Henüz depo seçilmedi",
 	"projectBots.create.moreRepos": "+{{n}} daha",
 	"projectBots.create.filterRepos": "Depoları filtrele",
 	"projectBots.create.noReposMatch": "“{{query}}” ile eşleşen depo yok.",

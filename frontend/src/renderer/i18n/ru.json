@@ -8085,8 +8085,6 @@
 	"projectBots.objectives.tooLong": "Цель слишком длинная. Сократите её, чтобы продолжить.",
 	"projectBots.create.cloneFromUrl": "Клонировать по URL",
 	"projectBots.create.changeFolder": "Изменить папку",
-	"projectBots.create.willCoordinate": "Будет координировать",
-	"projectBots.create.noReposYet": "Репозитории пока не выбраны",
 	"projectBots.create.moreRepos": "+{{n}} ещё",
 	"projectBots.create.filterRepos": "Фильтр репозиториев",
 	"projectBots.create.noReposMatch": "Нет репозиториев, подходящих под «{{query}}».",

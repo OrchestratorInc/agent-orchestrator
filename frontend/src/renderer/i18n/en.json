@@ -7571,8 +7571,6 @@
 	"projectBots.objectives.tooLong": "This objective is too long. Shorten it to continue.",
 	"projectBots.create.cloneFromUrl": "Clone from URL",
 	"projectBots.create.changeFolder": "Change folder",
-	"projectBots.create.willCoordinate": "Will coordinate",
-	"projectBots.create.noReposYet": "No repos picked yet",
 	"projectBots.create.moreRepos": "+{{n}} more",
 	"projectBots.create.filterRepos": "Filter repos",
 	"projectBots.create.noReposMatch": "No repos match “{{query}}”.",

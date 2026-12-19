@@ -1,10 +1,10 @@
-import { XIcon } from "@/components/app-icons";
 import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { botColorVar } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 import { BotMascot } from "../bots/BotMascot";
 import { Button } from "../ui/button";
+import { CloseButton } from "../ui/close-button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "../ui/dialog";
 
 export type OnboardingStep = "objective" | "character" | "repos";
@@ -32,6 +32,8 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 				showCloseButton={false}
 				aria-describedby={undefined}
 				onInteractOutside={(event) => event.preventDefault()}
+				// Opening doesn't land on the corner ✕: Tab reaches the step's choices first.
+				onOpenAutoFocus={(event) => event.preventDefault()}
 				className="max-h-full w-225 max-w-full overflow-y-auto"
 				data-onboarding-dialog={step}
 			>
@@ -40,14 +42,15 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 					<div className="flex w-82.5 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-7 py-8 text-center" data-onboarding-preview="">
 						{preview}
 					</div>
-					<div className="relative flex min-w-0 flex-1 flex-col px-7 pt-12 pb-6">
-						<DialogClose asChild>
-							<Button variant="quiet" size="icon" aria-label={t("common.close")} disabled={closeDisabled} className="absolute top-4 right-4">
-								<XIcon aria-hidden="true" className="size-icon-md" />
-							</Button>
-						</DialogClose>
-						<div key={step} className="flex flex-1 animate-in fade-in-0 duration-moderate flex-col motion-reduce:animate-none" data-new-orchestrator-step={step}>
-							<h2 className="text-heading font-semibold text-foreground">{heading}</h2>
+					<div className="flex min-w-0 flex-1 flex-col pt-1 pr-1 pb-6 pl-7">
+						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}
+						<div className="flex items-center gap-3">
+							<h2 className="min-w-0 flex-1 text-heading font-semibold text-foreground">{heading}</h2>
+							<DialogClose asChild>
+								<CloseButton aria-label={t("common.close")} disabled={closeDisabled} />
+							</DialogClose>
+						</div>
+						<div key={step} className="flex flex-1 animate-in fade-in-0 duration-moderate flex-col pr-6 motion-reduce:animate-none" data-new-orchestrator-step={step}>
 							{subheading ? <p className="mt-1.5 text-sm text-muted-foreground">{subheading}</p> : null}
 							<div className="mt-5 flex flex-col">{children}</div>
 							<div className="mt-auto flex items-center gap-2 pt-6">{footer}</div>

@@ -7591,8 +7591,6 @@
 	"projectBots.objectives.tooLong": "Dieses Ziel ist zu lang. Kürze es, um fortzufahren.",
 	"projectBots.create.cloneFromUrl": "Von URL klonen",
 	"projectBots.create.changeFolder": "Ordner ändern",
-	"projectBots.create.willCoordinate": "Koordiniert",
-	"projectBots.create.noReposYet": "Noch keine Repos ausgewählt",
 	"projectBots.create.moreRepos": "+{{n}} weitere",
 	"projectBots.create.filterRepos": "Repos filtern",
 	"projectBots.create.noReposMatch": "Keine Repos passen zu „{{query}}“.",
