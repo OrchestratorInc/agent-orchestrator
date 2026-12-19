@@ -957,7 +957,7 @@ describe("Sidebar", () => {
 		expect(artifacts.textContent).toBe("Artifacts");
 	});
 
-	it("opens Usage from the footer, not the top nav, and marks it active on its route", async () => {
+	it("opens quick usage from the footer, not the top nav, and marks it active on its route", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
@@ -968,7 +968,53 @@ describe("Sidebar", () => {
 		expect(screen.getAllByRole("button", { name: "Usage" }).every((el) => footer.contains(el))).toBe(true);
 
 		await user.click(usage);
+		expect(await screen.findByRole("dialog", { name: "Quick usage" })).toBeInTheDocument();
+		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/usage" });
+
+		await user.click(screen.getByRole("button", { name: "Open Usage" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/usage" });
+	});
+
+	it("shows a failed refresh beside retained windows in quick usage", async () => {
+		const fallback = getMock.getMockImplementation();
+		getMock.mockImplementation((path: string) =>
+			path === "/api/v1/agents/accounts"
+				? Promise.resolve({
+					data: {
+						accounts: [{
+							id: "device-codex",
+							provider: "codex",
+							harness: "codex",
+							device: true,
+							kind: "subscription",
+							default: true,
+							signedIn: true,
+							loggedIn: true,
+							email: "user@example.com",
+							plan: "plus",
+							problem: "codex could not fetch its usage limits",
+							problemKind: "unavailable",
+							limits: {
+								fetchedAt: "2026-12-18T18:00:00Z",
+								windows: [{ id: "weekly", label: "Weekly", usedPercent: 26, durationMinutes: 10080, resetsAt: "2026-12-24T22:00:00Z" }],
+							},
+						}],
+					},
+					error: undefined,
+				})
+				: fallback?.(path),
+		);
+		const user = userEvent.setup();
+		renderSidebar();
+
+		const footer = document.querySelector('[data-sidebar="footer"]')!;
+		const usage = within(footer as HTMLElement).getAllByRole("button", { name: "Usage" }).find((el) => el.tabIndex === 0)!;
+		await user.click(usage);
+
+		expect(await screen.findByRole("dialog", { name: "Quick usage" })).toBeInTheDocument();
+		expect(await screen.findByText(/Couldn't check limits right now/)).toBeInTheDocument();
+		expect(screen.getByText("Weekly")).toBeInTheDocument();
+		expect(screen.getByText("26%")).toBeInTheDocument();
 	});
 
 	it("marks the footer Usage button as the current page on /usage", () => {

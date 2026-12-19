@@ -5699,6 +5699,8 @@
 	"usage.limits.emptyBody": "Melde dich unter Einstellungen → Agenten bei Codex oder Claude Code an, um die Abo-Limits zu sehen.",
 	"usage.limits.openSettings": "Agent-Einstellungen öffnen",
 	"usage.limits.refreshFailed": "Limits konnten nicht aktualisiert werden",
+	"usage.quick.title": "Nutzung auf einen Blick",
+	"usage.quick.open": "Nutzung öffnen",
 	"usage.cloudLimits.title": "AO Cloud-Konten",
 	"usage.cloudLimits.stale": "Möglicherweise veraltet",
 	"usage.cloudLimits.noReading": "Noch kein Messwert. Er erscheint nach der nächsten Cloud-Sitzung dieses Kontos.",

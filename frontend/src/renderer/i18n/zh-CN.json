@@ -5681,6 +5681,8 @@
 	"usage.limits.emptyBody": "在 设置 → 智能体 中登录 Codex 或 Claude Code，即可查看订阅限额。",
 	"usage.limits.openSettings": "打开智能体设置",
 	"usage.limits.refreshFailed": "无法刷新限额",
+	"usage.quick.title": "快速用量",
+	"usage.quick.open": "打开用量",
 	"usage.cloudLimits.title": "AO Cloud 账户",
 	"usage.cloudLimits.stale": "可能已过时",
 	"usage.cloudLimits.noReading": "暂无读数。将在此账户的下一次 Cloud 会话后显示。",

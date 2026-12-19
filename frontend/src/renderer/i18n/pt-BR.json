@@ -5859,6 +5859,8 @@
 	"usage.limits.emptyBody": "Entre no Codex ou no Claude Code em Configurações → Agentes para ver os limites da assinatura.",
 	"usage.limits.openSettings": "Abrir configurações de agentes",
 	"usage.limits.refreshFailed": "Não foi possível atualizar os limites",
+	"usage.quick.title": "Uso rápido",
+	"usage.quick.open": "Abrir Uso",
 	"usage.cloudLimits.title": "Contas do AO Cloud",
 	"usage.cloudLimits.stale": "Pode estar desatualizado",
 	"usage.cloudLimits.noReading": "Ainda sem leitura. Ela aparece após a próxima sessão na nuvem desta conta.",
