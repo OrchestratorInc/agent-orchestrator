@@ -229,6 +229,9 @@ describe("clone repository input", () => {
 		["git@github.com:acme/web-app.git", "web-app"],
 		["file:///tmp/web-app", "web-app"],
 		["file:///tmp/my%20repo.git", "my repo"],
+		["file:///tmp/firmware#2.git", "firmware#2"],
+		["file:///tmp/firmware%232.git", "firmware#2"],
+		["https://git.example.com/firmware.git#readme", "firmware"],
 		["https://github.com/acme/nested%2Frepo.git", "repo"],
 		["file:///tmp/literal%252Frepo.git", "literal%2Frepo"],
 	])("derives the checkout name from %s", (remoteUrl, expected) => {
