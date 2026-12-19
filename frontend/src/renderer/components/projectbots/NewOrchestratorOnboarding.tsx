@@ -71,7 +71,7 @@ function CharacterPreview({ name, look }: { name: string; look: string }) {
 }
 
 const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ring-inset";
-const rowState = (checked: boolean) => (checked ? "bg-interactive-hover ring-1 ring-border-strong" : "hover:bg-interactive-hover");
+const rowState = (checked: boolean) => (checked ? "bg-interactive-hover" : "hover:bg-interactive-hover");
 
 function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
 	const { t } = useTranslation();
