@@ -9694,7 +9694,7 @@ func (m *Manager) validateAgentBinary(argv []string) error {
 	if len(argv) == 0 {
 		return errors.Errorf("agent: empty launch argv: %w", ports.ErrAgentBinaryNotFound)
 	}
-	bin, ok := launchBinary(argv)
+	bin, ok := agentlaunch.LaunchBinary(argv)
 	if !ok {
 		return errors.Errorf("agent: launch argv missing binary: %w", ports.ErrAgentBinaryNotFound)
 	}
@@ -9702,23 +9702,6 @@ func (m *Manager) validateAgentBinary(argv []string) error {
 		return errors.Errorf("agent binary %q: %w", bin, ports.ErrAgentBinaryNotFound)
 	}
 	return nil
-}
-
-func launchBinary(argv []string) (string, bool) {
-	argv = agentlaunch.UnwrapProviderEnv(argv)
-	if len(argv) == 0 {
-		return "", false
-	}
-	if filepath.Base(argv[0]) != "env" {
-		return argv[0], true
-	}
-	for _, arg := range argv[1:] {
-		if strings.Contains(arg, "=") {
-			continue
-		}
-		return arg, true
-	}
-	return "", false
 }
 
 // PinnedHookDir resolves the directory that should be prepended for AO hook callbacks.

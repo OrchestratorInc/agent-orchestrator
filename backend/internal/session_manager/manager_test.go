@@ -14454,10 +14454,21 @@ func (f *fakeStore) SetSessionImportWorkspace(_ context.Context, id domain.Sessi
 	return true, nil
 }
 
-func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
-	argv := []string{"sh", "-c", "exec \"$@\"", agentlaunch.ProviderEnvMarker, "env", "A=b", "/opt/agents/memcode", "--resume", "id"}
-	if got, ok := launchBinary(argv); !ok || got != "/opt/agents/memcode" {
-		t.Fatalf("launchBinary = %q, %v; want the wrapped agent", got, ok)
+func TestValidateAgentBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
+	argv := []string{"sh", "-c", "exec \"$@\"", agentlaunch.ProviderEnvMarker, "env", "A=b"}
+	if runtime.GOOS == "windows" {
+		argv = append(argv, "env", "C=d")
+	}
+	const agent = "/opt/agents/memcode"
+	argv = append(argv, agent, "--resume", "id")
+	m := &Manager{lookPath: func(binary string) (string, error) {
+		if binary != agent {
+			t.Fatalf("lookup = %q, want %q", binary, agent)
+		}
+		return binary, nil
+	}}
+	if err := m.validateAgentBinary(argv); err != nil {
+		t.Fatal(err)
 	}
 }
 

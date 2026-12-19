@@ -158,7 +158,7 @@ func pinnedDirForExecutable(exe string) string {
 // concrete Node runtime directory so shebangs like #!/usr/bin/env node work for
 // children of GUI-launched processes whose PATH may omit shell-manager setup.
 func AugmentRuntimePATHForLaunchBinary(ctx context.Context, env map[string]string, argv []string, lookPath func(string) (string, error), pinnedDir string) {
-	bin, ok := launchBinary(argv)
+	bin, ok := LaunchBinary(argv)
 	if !ok || !filepath.IsAbs(bin) {
 		return
 	}
@@ -264,21 +264,17 @@ func splitEnvPrefix(argv []string) (prefix, command []string) {
 	return argv[:i], argv[i:]
 }
 
-func launchBinary(argv []string) (string, bool) {
-	argv = UnwrapProviderEnv(argv)
-	if len(argv) == 0 {
+// LaunchBinary resolves the executable argument inside the launch wrappers for this platform.
+func LaunchBinary(argv []string) (string, bool) {
+	split := SplitEnvAssignments
+	if runtime.GOOS == "windows" {
+		split = SplitNestedEnvAssignments
+	}
+	_, command, ok := split(UnwrapProviderEnv(argv))
+	if !ok {
 		return "", false
 	}
-	if filepath.Base(argv[0]) != "env" {
-		return argv[0], true
-	}
-	for _, arg := range argv[1:] {
-		if strings.Contains(arg, "=") {
-			continue
-		}
-		return arg, true
-	}
-	return "", false
+	return command[0], true
 }
 
 func isNodeLaunchBinary(path string) bool {

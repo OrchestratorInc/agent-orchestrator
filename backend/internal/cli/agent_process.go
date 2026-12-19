@@ -8,11 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 )
 
 const supervisedExitReportTimeout = 5 * time.Second
@@ -81,7 +84,12 @@ func newAgentProcessSuperviseCommand(ctx *commandContext) *cobra.Command {
 }
 
 func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, reviewID, launchID string, argv []string) {
-	child := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec,forbidigo // interactive CLI child must inherit the caller's console.
+	child, err := supervisedProcessCommand(ctx, argv)
+	if err != nil {
+		_, _ = fmt.Fprintf(c.deps.Err, "ao: start managed agent: %v\n", err)
+		c.reportSupervisedExit(sessionID, reviewID, launchID, true)
+		return
+	}
 	child.Stdin = c.deps.In
 	child.Stdout = c.deps.Out
 	child.Stderr = c.deps.Err
@@ -101,6 +109,35 @@ func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, re
 	signal.Stop(interrupts)
 
 	c.reportSupervisedExit(sessionID, reviewID, launchID, failed)
+}
+
+// supervisedProcessCommand builds the child command for a supervised launch.
+// On Windows, adapters still prefix argv with `env NAME=VALUE ...`, which is a
+// Unix convention: there is no `env` executable. Applying the assignments to
+// the child environment lets the real command start instead of failing with
+// `exec: "env": executable file not found`. Other platforms keep the prefix
+// because their `env` applies it.
+//
+// Unlike `env`, an assigned PATH does not affect which binary starts:
+// exec.CommandContext resolves argv[0] against the supervisor's PATH, and the
+// assignment only reaches the child's environment. No adapter assigns PATH.
+func supervisedProcessCommand(ctx context.Context, argv []string) (*exec.Cmd, error) {
+	if len(argv) == 0 {
+		return nil, fmt.Errorf("agent command is required")
+	}
+	var assignments []string
+	if runtime.GOOS == "windows" {
+		var ok bool
+		assignments, argv, ok = agentlaunch.SplitNestedEnvAssignments(argv)
+		if !ok {
+			return nil, fmt.Errorf("agent command is required after env assignments")
+		}
+	}
+	child := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec,forbidigo // interactive CLI child must inherit the caller's console.
+	if len(assignments) > 0 {
+		child.Env = append(os.Environ(), assignments...)
+	}
+	return child, nil
 }
 
 func crashed(err error) bool {
