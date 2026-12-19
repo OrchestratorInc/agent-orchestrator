@@ -595,6 +595,37 @@ describe("shared Stay Awake controls", () => {
 		}
 	});
 
+	it("keeps confirming a start after the control that started it unmounts", async () => {
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => {
+			const result = await post(path, options);
+			if (path !== "/api/v1/awake/sessions") return result;
+			state.active = false;
+			state.reason = "starting";
+			return { data: snapshot() };
+		});
+		const view = render(<QueryClientProvider client={client}><AwakeControl /></QueryClientProvider>);
+		await waitFor(() => expect(coffee()).toBeEnabled());
+		const reads = () => test.get.mock.calls.filter(([path]) => path === "/api/v1/awake").length;
+		vi.useFakeTimers();
+		try {
+			fireEvent.click(coffee());
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			expect(state.sessions).toHaveLength(1);
+			// Picking the footer menu row closes the menu, so no mounted query
+			// observer is left to lend the confirmation read its queryFn.
+			view.unmount();
+			const before = reads();
+			state.active = true;
+			await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+			expect(reads()).toBeGreaterThan(before);
+			expect(client.getQueryState(awakeQueryKey)?.error ?? null).toBeNull();
+		} finally {
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
 	it("releases legacy desktop lid ownership when the lid option is turned off", async () => {
 		state.sessions = [awakeSession({ id: "legacy", lidClosed: true })];
 		mobile.keepAwake.enabled = true;
