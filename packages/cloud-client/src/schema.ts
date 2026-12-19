@@ -55,6 +55,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The caller's profile: the name and picture other people see next to what they do in Cloud, the email they sign in with (read-only), and what a picture upload may be. displayName is the name the caller chose, or the sign-in provider's (providerDisplayName) until they choose one. avatarUrl is the picture the caller uploaded, the sign-in provider's while they have uploaded none, or null once they removed their picture or when there is none. */
+        get: operations["getProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Changes the caller's display name. null goes back to the sign-in provider's name, and keeps following it. A name is trimmed and must be 1 to 120 characters with no control characters. A service key cannot change a profile (403). */
+        patch: operations["updateProfile"];
+        trace?: never;
+    };
+    "/api/cloud/v1/me/profile/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Uploads or replaces the caller's profile picture: a PNG, JPEG or WebP image of at most avatarUpload.maxBytes bytes and avatarUpload.maxDimension pixels on each side, sent as the body with its Content-Type. The image's own bytes decide its type, not the header. Only the image data is stored: every metadata block (EXIF, XMP, IPTC, comments, text and vendor chunks) and anything after the image's end is removed, keeping only a JPEG's orientation, its color profile and its color transform. avatarUrl is on the control plane's configured avatar origin, never a host the request names. The previous picture is deleted. Unavailable when the deployment stores no pictures or has no avatar origin configured (avatarUpload.enabled false). */
+        put: operations["putProfileAvatar"];
+        post?: never;
+        /** @description Removes the caller's profile picture: an uploaded picture is deleted, and the sign-in provider's is no longer shown, so avatarUrl is null until the caller uploads one again. Removing when there is none changes nothing. */
+        delete: operations["deleteProfileAvatar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/avatars/{userId}/{avatarId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description An uploaded profile picture, by the address a profile's avatarUrl gives. It needs no sign-in so an image element can show it; the address names the picture's content, so it is not guessable and never changes, and it is not found once the picture is replaced or removed, or its account deleted. Only the viewer's own cache may keep it, and a cached copy is stale after an hour. */
+        get: operations["getProfileAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What deleting the caller's account would do, changing nothing: the organizations deleted with it (those only the caller belongs to, their subscription canceled), the ones the caller leaves (the organization keeps its projects and sessions, and the caller's seat is released), how many of the caller's sessions lose their content, and what blocks the deletion. A service key cannot read it (403). */
+        get: operations["getAccountDeletion"];
+        put?: never;
+        /** @description Deletes the caller's account for good, once confirmation is the account's email (getAccountDeletion's confirmation, compared without case). When an organization it deletes has a paid subscription and the deployment has no billing to cancel it, nothing is deleted (account_deletion_incomplete). Otherwise, at once and together: every session the caller started (a child session an orchestrator started counts as the orchestrator's creator's) is ended and its artifacts and attachments deleted; the organizations only the caller belongs to are disabled, their subscriptions marked canceled; the caller leaves every other organization and team, where the automations that run as the caller are disabled and the caller's issue intake, custom models and their keys, and repository capabilities are deleted or revoked; the caller's personal skills, agent and provider connections, service keys, push devices, remote hosts, artifact shares and pending invitations are deleted or revoked; and the account is anonymized, so no token of it is accepted again. The rest finishes in the background and is retried until done: canceling those subscriptions at Stripe, the content of those sessions (as at the end of a data retention period), the stored pictures and skills (every object under the account's own prefix), the caller's GitHub authorization (revoked at GitHub, then the connection deleted), and the account at the sign-in provider. Every deletion is written to the audit log of each organization it touches. A caller that already deleted their account is signed out (401), so a retry after a lost answer does not delete twice. A service key cannot delete an account (403). Rate limited per account (429 rate_limited, Retry-After). */
+        post: operations["deleteAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/skills": {
         parameters: {
             query?: never;
@@ -5656,6 +5727,11 @@ export interface components {
             email: string;
             displayName: string;
             authProvider: components["schemas"]["AuthProvider"];
+            /**
+             * Format: uri
+             * @description The caller's profile picture (Profile.avatarUrl); absent when there is none, and from a control plane without profiles.
+             */
+            avatarUrl?: string;
         };
         OrganizationMembership: {
             /** Format: uuid */
@@ -5691,6 +5767,84 @@ export interface components {
             options: number[];
             /** @description When the caller last chose the period, going back to the default included; null while they have never chosen one. */
             updatedAt: string | null;
+        };
+        /** @description The caller's profile. */
+        Profile: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: email
+             * @description The email the caller signs in with. Read-only; it changes at the sign-in provider.
+             */
+            email: string;
+            /** @description The name shown for the caller. */
+            displayName: string;
+            /** @description The sign-in provider's name for the caller, which displayName follows until they choose one. */
+            providerDisplayName: string;
+            /** @description True once the caller chose their own display name. */
+            displayNameCustom: boolean;
+            /** @description The picture shown for the caller, an absolute URL: their uploaded picture (getProfileAvatar), or the sign-in provider's; null when they removed their picture or have none. */
+            avatarUrl: string | null;
+            /**
+             * @description Where avatarUrl comes from; none when it is null.
+             * @enum {string}
+             */
+            avatarSource: "uploaded" | "provider" | "none";
+            avatarUpload: components["schemas"]["ProfileAvatarUpload"];
+        };
+        /** @description What putProfileAvatar takes. */
+        ProfileAvatarUpload: {
+            /** @description False when the deployment stores no pictures or has no avatar origin configured (putProfileAvatar answers 501). */
+            enabled: boolean;
+            maxBytes: number;
+            /** @description The largest width and height, in pixels. */
+            maxDimension: number;
+            contentTypes: ("image/png" | "image/jpeg" | "image/webp")[];
+        };
+        UpdateProfileInput: {
+            /** @description The new display name, or null for the sign-in provider's. */
+            displayName: string | null;
+        };
+        AccountDeletionOrganization: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+            /** @enum {string} */
+            kind: "personal" | "team" | "enterprise";
+            role: components["schemas"]["OrganizationRole"];
+            /** @description Only in organizationsDeleted; true when the deletion cancels the organization's paid subscription (at Stripe, once the deletion is done). */
+            subscriptionCanceled?: boolean;
+            /** @description Only in blockers; how many other people belong to the organization. */
+            otherMembers?: number;
+        };
+        /** @description What deleting the caller's account would do. */
+        AccountDeletionPreview: {
+            /** @description What deleteAccount's confirmation must be, the account's email. */
+            confirmation: string;
+            /** @description Organizations only the caller belongs to, deleted with the account. */
+            organizationsDeleted: components["schemas"]["AccountDeletionOrganization"][];
+            /** @description Organizations the caller leaves; each keeps its projects and sessions. */
+            organizationsLeft: components["schemas"]["AccountDeletionOrganization"][];
+            /** @description Organizations the caller is the only owner of while other people belong to them; while any is listed, deleteAccount answers 409. */
+            blockers: components["schemas"]["AccountDeletionOrganization"][];
+            /** @description The caller's sessions whose content is deleted. */
+            sessions: number;
+            /** @description The caller's personal skills, deleted. */
+            personalSkills: number;
+        };
+        DeleteAccountInput: {
+            /** @description The account's email, as getAccountDeletion's confirmation gives it. */
+            confirmation: string;
+        };
+        /** @description A deleted account. */
+        AccountDeletion: {
+            /**
+             * @description deleted when everything is gone; finishing while the session content, stored files or sign-in provider account are still being deleted in the background. Either way the account is gone and signs in no more.
+             * @enum {string}
+             */
+            status: "deleted" | "finishing";
+            /** Format: date-time */
+            deletedAt: string;
         };
         PutDataRetentionInput: {
             /** @description The new period in days, one of options, or null to follow the deployment's default again (400 invalid_retention otherwise). */
@@ -11386,6 +11540,318 @@ export interface operations {
             };
             /** @description unauthorized. The caller is not signed in. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProfileInput"];
+            };
+        };
+        responses: {
+            /** @description The caller's profile as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description validation_error. displayName is empty, too long or holds control characters. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putProfileAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/png": string;
+                "image/jpeg": string;
+                "image/webp": string;
+            };
+        };
+        responses: {
+            /** @description The caller's profile with the new picture. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description avatar_too_large. The body is over avatarUpload.maxBytes (details.maxBytes). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unsupported_avatar_type. The body is not a PNG, JPEG or WebP image (details.contentTypes). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description invalid_avatar. The image does not decode, or is larger than avatarUpload.maxDimension pixels on a side (details.maxDimension). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description avatar_upload_unavailable. The deployment stores no profile pictures. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProfileAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's profile without a picture. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProfileAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+                avatarId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture. */
+            200: {
+                headers: {
+                    /** @description private, max-age=3600 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description not_found. No such picture. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAccountDeletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deletion's effect. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDeletionPreview"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccountInput"];
+            };
+        };
+        responses: {
+            /** @description The account is deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDeletion"];
+                };
+            };
+            /** @description confirmation_mismatch. confirmation is not the account's email. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in, or their account is deleted (account_deleted). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description account_deletion_blocked. The caller is the only owner of an organization other people belong to; details.organizations names them. Make someone else an owner, or remove the other members, first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description rate_limited. Too many deletion attempts; try again after Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description account_deletion_incomplete. An organization it would delete has a paid subscription and billing is off here, or the deletion could not be saved; nothing was deleted, and the request can be sent again. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

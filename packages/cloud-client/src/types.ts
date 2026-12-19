@@ -322,6 +322,13 @@ export type CloudHarnessInstallInput = Schemas["CloudHarnessInstallInput"];
 export type DataRetention = Schemas["DataRetention"];
 export type DataRetentionChange = Schemas["DataRetentionChange"];
 export type PutDataRetentionInput = Schemas["PutDataRetentionInput"];
+export type Profile = Schemas["Profile"];
+export type ProfileAvatarUpload = Schemas["ProfileAvatarUpload"];
+export type UpdateProfileInput = Schemas["UpdateProfileInput"];
+export type AccountDeletionOrganization = Schemas["AccountDeletionOrganization"];
+export type AccountDeletionPreview = Schemas["AccountDeletionPreview"];
+export type DeleteAccountInput = Schemas["DeleteAccountInput"];
+export type AccountDeletion = Schemas["AccountDeletion"];
 export type PutDefaultInterfaceInput = Schemas["PutDefaultInterfaceInput"];
 export type WorkerWorkspaceListPayload =
   Schemas["WorkerWorkspaceListPayload"];

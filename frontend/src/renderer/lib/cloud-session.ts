@@ -13,6 +13,8 @@ export interface UseCloudSessionResult {
   status: CloudSessionStatus;
   signIn: (returnTo?: string) => void;
   signOut: () => Promise<void>;
+  /** Signs out only `account`; false when another account is signed in instead. */
+  signOutAccount: (account: string) => Promise<boolean>;
 }
 
 // The WorkOS AuthKit client id is public configuration (it appears in every
@@ -163,9 +165,15 @@ export function useCloudSession(): UseCloudSessionResult {
   };
 
   const signOut = async () => {
-    await aoBridge.cloud.signOut();
+    if ((await aoBridge.cloud.signOut()) === false) return;
     publishChange(null);
   };
 
-  return { configured, session, status, signIn, signOut };
+  const signOutAccount = async (account: string) => {
+    if ((await aoBridge.cloud.signOut(account)) === false) return false;
+    publishChange(null);
+    return true;
+  };
+
+  return { configured, session, status, signIn, signOut, signOutAccount };
 }

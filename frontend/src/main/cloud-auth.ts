@@ -1,4 +1,5 @@
 import { createWorkOS, type User } from "@workos-inc/node";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { app, dialog, ipcMain, safeStorage, shell } from "electron";
 import { createHash } from "node:crypto";
 import {
@@ -7,6 +8,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -112,6 +114,8 @@ const workos = CLIENT_ID ? createWorkOS({ clientId: CLIENT_ID }) : null;
 // Set by installCloudIPC so the loopback callback server can push the new
 // session to the renderer exactly like the deep-link path does.
 let notifyRenderersFn: ((session: CloudAccount | null) => void) | null = null;
+// Set by installCloudIPC: what an explicit sign-out runs before it completes.
+let onSignedOutFn: () => Promise<void> = async () => undefined;
 // At most one loopback callback server is armed at a time.
 let loopbackServer: Server | null = null;
 
@@ -372,6 +376,21 @@ function noteFileRead(dataDir: string, store: AuthStore): void {
  */
 export function isSavedSignInHidden(dataDir: string): boolean {
   return unreadFiles.has(dataDir);
+}
+
+/**
+ * Whether a saved sign-in may still be there unread: it is hidden and its file
+ * exists (checked without decrypting it). A sign-in only ever held in memory,
+ * once removed, leaves no file, so a storage outage alone does not count.
+ */
+export async function savedSignInMayExist(dataDir: string): Promise<boolean> {
+  if (!isSavedSignInHidden(dataDir)) return false;
+  try {
+    await stat(storePath(dataDir));
+    return true;
+  } catch (error) {
+    return errorCode(error) !== "ENOENT";
+  }
 }
 
 /**
@@ -945,9 +964,56 @@ function startLoopbackCallbackServer(dataDir: string): void {
   timer.unref?.();
 }
 
-export async function signOutCloud(dataDir: string): Promise<void> {
-  invalidateAuthOperations(dataDir);
-  await withAuthMutation(dataDir, () => removeAuthStore(dataDir));
+/**
+ * Removes the sign-in. With `account`, only that account's: one signed in
+ * since is kept, checked where the store is removed, and this answers false.
+ * A saved sign-in that cannot be read or is hidden by a storage outage is
+ * kept too, and this throws so the caller can try again.
+ */
+export async function signOutCloud(dataDir: string, account?: string): Promise<boolean> {
+  if (account === undefined) {
+    invalidateAuthOperations(dataDir);
+    await withAuthMutation(dataDir, () => removeAuthStore(dataDir));
+    return true;
+  }
+  return withAuthMutation(dataDir, async () => {
+    const store = await readAuthStore(dataDir);
+    if (store.session === null) {
+      if (await savedSignInMayExist(dataDir)) {
+        throw new Error("The saved Orchestrator Cloud sign-in can't be checked right now, so it was kept. Try again in a moment.");
+      }
+      // The account is already signed out; a sign-in started since stays pending.
+      return true;
+    }
+    if (store.session.user.id !== account) return false;
+    invalidateAuthOperations(dataDir);
+    await removeAuthStore(dataDir);
+    return true;
+  });
+}
+
+/**
+ * The control plane answered that the account `token` belongs to is deleted,
+ * as when it was deleted on another device: this app signs out of it, as
+ * Sign out would. A sign-in made since, with another token, is kept.
+ */
+export async function signOutDeletedCloudAccount(dataDir: string, token: string): Promise<boolean> {
+  const store = await readAuthStore(dataDir).catch(() => null);
+  const session = store?.session;
+  if (!session || session.accessToken !== token) return false;
+  const signedOut = await withAuthMutation(dataDir, async () => {
+    const current = await readAuthStore(dataDir);
+    if (current.session?.accessToken !== token) return false;
+    invalidateAuthOperations(dataDir);
+    await removeAuthStore(dataDir);
+    return true;
+  }).catch(() => false);
+  if (!signedOut) return false;
+  await onSignedOutFn().catch(() => undefined);
+  const after = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
+  if (after === null || after.session !== null || await savedSignInMayExist(dataDir)) return false;
+  notifyRenderersFn?.(null);
+  return true;
 }
 
 export function signInFailureReason(error: unknown): CloudSignInFailureReason {
@@ -1122,6 +1188,7 @@ export function installCloudIPC(
   onSignedOut: () => Promise<void> = async () => undefined,
 ): void {
   notifyRenderersFn = notifyRenderers;
+  onSignedOutFn = onSignedOut;
   ipcMain.handle("cloud:getSession", () => getCloudSessionCached(getDataDir()));
   ipcMain.handle("cloud:signIn", async () => {
     if (!workos) {
@@ -1142,21 +1209,32 @@ export function installCloudIPC(
       await showCloudSignInFailure(error);
     }
   });
-  ipcMain.handle("cloud:signOut", async () => {
+  ipcMain.handle("cloud:signOut", async (_event, expected: unknown) => {
     const dataDir = getDataDir();
+    // Only `expected`'s sign-in, when the renderer names the account.
+    const account = typeof expected === "string" && expected !== "" ? expected : undefined;
     // A local (opaque-token) session is revoked server-side first, best-effort;
     // WorkOS sessions skip this. Store removal is uniform via signOutCloud.
     try {
       const store = await readAuthStore(dataDir);
-      if (isLocalSession(store.session)) {
+      if (isLocalSession(store.session) && (account === undefined || store.session.user.id === account)) {
         await revokeLocalSession(store.session);
       }
     } catch {
       // Sign-out must never fail on a revoke round-trip; clear the store anyway.
     }
-    await signOutCloud(dataDir);
+    if (!(await signOutCloud(dataDir, account))) return false;
     await onSignedOut().catch(() => undefined);
+    // An account signed in during the cleanup stays signed in, in every renderer
+    // too. A store that cannot be read or is hidden may hold one, so the caller
+    // is told to try again instead of being told it is signed out.
+    const store = await withAuthMutation(dataDir, () => readAuthStore(dataDir)).catch(() => null);
+    if (store?.session) return false;
+    if (store === null || await savedSignInMayExist(dataDir)) {
+      throw new AoError("CLOUD_SIGN_OUT_UNVERIFIED", "The saved Orchestrator Cloud sign-in can't be checked right now. Try again in a moment.");
+    }
     notifyRenderers(null);
+    return true;
   });
   ipcMain.handle("cloud:providerAuthAvailable", (_event, provider: unknown) =>
     typeof provider === "string" && providerAuthAvailable(provider),

@@ -2229,6 +2229,56 @@ export interface CloudCpDataRetentionChange extends CloudCpDataRetention {
 	/** The user's sessions older than the requested period whose content is not deleted yet. */
 	sessionsToDelete: number;
 }
+
+/** GET /me/profile: the signed-in person's name and picture, as Cloud shows them. */
+export interface CloudCpProfile {
+	id: string;
+	email: string;
+	/** The name Cloud shows: the person's own, or the sign-in provider's. */
+	displayName: string;
+	providerDisplayName: string;
+	/** True while the person chose a name of their own. */
+	displayNameCustom: boolean;
+	avatarUrl: string | null;
+	avatarSource: "uploaded" | "provider" | "none";
+	avatarUpload: {
+		/** False when the control plane stores no pictures. */
+		enabled: boolean;
+		maxBytes: number;
+		/** The most pixels on each side. */
+		maxDimension: number;
+		contentTypes: string[];
+	};
+}
+
+/** An organization deleting the account deletes, leaves or is blocked by. */
+export interface CloudCpAccountDeletionOrganization {
+	id: string;
+	displayName: string;
+	kind: string;
+	role: string;
+	/** The organization is deleted with the account and its subscription is canceled. */
+	subscriptionCanceled?: boolean;
+	/** The others in an organization the account is the only owner of. */
+	otherMembers?: number;
+}
+
+/** GET /me/deletion: what deleting the account deletes, and what blocks it. */
+export interface CloudCpAccountDeletionPreview {
+	/** What the person types to confirm: their email. */
+	confirmation: string;
+	organizationsDeleted: CloudCpAccountDeletionOrganization[];
+	organizationsLeft: CloudCpAccountDeletionOrganization[];
+	blockers: CloudCpAccountDeletionOrganization[];
+	sessions: number;
+	personalSkills: number;
+}
+
+/** POST /me/deletion's answer: deleted, or deleted with cleanup still running. */
+export interface CloudCpAccountDeletion {
+	status: "deleted" | "finishing";
+	deletedAt: string;
+}
 export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 	/** Restrict the listing to one project. */
 	projectId?: string;
