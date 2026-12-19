@@ -4484,6 +4484,7 @@
 	"chat.edit.label": "Edit message",
 	"chat.edit.stopCurrentTurn": "Stop the current turn before branching",
 	"chat.edit.branchNote": "Starts a new conversation branch. Files stay as they are.",
+	"chat.edit.stopBranchNote": "Stops the current turn and starts a new conversation branch. Files stay as they are.",
 	"chat.edit.preservedContent": "Preserved message content",
 	"chat.edit.image": "Image",
 	"chat.image.gallery": "Images",

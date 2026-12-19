@@ -1539,21 +1539,23 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// session the value is threaded through the later promoteTaskPreparation
 	// seed instead of written here, since that call replaces the whole row.
 	artifactDir := m.reserveArtifactDir(id)
-	if cfg.Fork != nil {
-		// A fork missing some of its original's files would start out of step
-		// with the conversation it copies, so a failed copy fails the spawn.
-		if err := m.copyForkFiles(ctx, cfg.Fork, id, artifactDir); err != nil {
-			m.cleanupArtifactDir(id)
-			if prep != nil {
-				cleanupCtx, cancel := spawnRollbackContext(ctx)
-				m.discardClaimedTaskPreparation(cleanupCtx, prep)
-				m.cleanupAttachments(cleanupCtx, id)
-				cancel()
-			} else {
-				m.rollbackSpawnSeedRow(ctx, id)
-			}
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnArtifactDir, err)
+	tookDraftFiles, copyErr := m.takeDraftFiles(ctx, id, cfg.Prompt)
+	copyStage := ErrSpawnAttachments
+	if copyErr == nil && cfg.Fork != nil {
+		copyErr, copyStage = m.copyForkFiles(ctx, cfg.Fork, id, artifactDir), ErrSpawnArtifactDir
+	}
+	if copyErr != nil {
+		// A task missing files its brief names, or a fork missing some of its
+		// original's, would start out of step, so a failed copy fails the spawn.
+		m.cleanupArtifactDir(id)
+		if prep != nil {
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			m.discardClaimedTaskPreparation(cleanupCtx, prep)
+			cancel()
+		} else {
+			m.rollbackSpawnSeedRow(ctx, id)
 		}
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, copyStage, copyErr)
 	}
 	if prep == nil {
 		rec.Metadata.ArtifactDir = artifactDir
@@ -1782,6 +1784,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
 			}
+		}
+	}
+
+	if tookDraftFiles {
+		if err := m.restoreAttachments(ctx, id, ws); err != nil {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
 		}
 	}
 

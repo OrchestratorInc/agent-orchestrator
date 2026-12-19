@@ -8172,6 +8172,45 @@ describe("ChatWorkspace message actions", () => {
 		expect(composer).toHaveTextContent("unsent composer draft");
 	});
 
+	it("edits the running turn's message, but not over messages queued behind it", async () => {
+		const user = userEvent.setup();
+		const onEditMessage = vi.fn(async () => undefined);
+		const idle = idleSnapshot();
+		const latest = idle.items.find((item) => item.kind === "message" && item.role === "user" && item.origin === "human" && item.editAvailable)!;
+		const running: ConversationSnapshot = {
+			...idle,
+			controller: { state: "busy" },
+			turns: idle.turns.map((turn) => turn.id === latest.turnId ? { ...turn, state: "running", completedAt: undefined } : turn),
+		};
+		const view = render(<ChatWorkspace snapshot={running} onEditMessage={onEditMessage} />);
+		expect(screen.queryByRole("button", { name: "Edit user message" })).not.toBeInTheDocument();
+
+		// The turns before it are editable too: an edit of any of them replaces what follows.
+		const followUp = {
+			...running,
+			items: [...running.items, { ...latest, id: "message-follow-up", turnId: "turn-follow-up", sequence: Math.max(...running.items.map((item) => item.sequence)) + 1 }],
+			turns: [...idle.turns, { id: "turn-follow-up", state: "running", requestedAt: new Date().toISOString() }],
+		} as ConversationSnapshot;
+		view.rerender(<ChatWorkspace snapshot={{ ...followUp, capabilities: [...(running.capabilities ?? []), "prompt_replay", "embedded_context"] }} onEditMessage={onEditMessage} canEditRunningTurn />);
+		expect(screen.getAllByRole("button", { name: "Edit user message" })).toHaveLength(3);
+
+		view.rerender(<ChatWorkspace snapshot={running} onEditMessage={onEditMessage} canEditRunningTurn />);
+		await user.click(screen.getByRole("button", { name: "Edit user message" }));
+		await user.type(screen.getByRole("textbox", { name: "Edit message" }), " Include staged files.");
+		expect(screen.getByRole("textbox", { name: "Edit message" })).toHaveAccessibleDescription(/Stops the current turn/);
+
+		const queued: ConversationSnapshot = {
+			...running,
+			turns: [...running.turns, { id: "turn-queued", state: "queued", requestedAt: new Date().toISOString() }],
+		};
+		view.rerender(<ChatWorkspace snapshot={queued} onEditMessage={onEditMessage} canEditRunningTurn />);
+		expect(screen.getByRole("button", { name: "Send edited message" })).toBeDisabled();
+
+		view.rerender(<ChatWorkspace snapshot={running} onEditMessage={onEditMessage} canEditRunningTurn />);
+		await user.click(screen.getByRole("button", { name: "Send edited message" }));
+		await waitFor(() => expect(onEditMessage).toHaveBeenCalledWith(latest.turnId, expect.stringContaining("Include staged files."), expect.any(String)));
+	});
+
 	it("disables an open edit of an earlier turn as soon as new work is fenced off", async () => {
 		const user = userEvent.setup();
 		const props = { snapshot: idleSnapshot(), onEditMessage: vi.fn(async () => undefined) };

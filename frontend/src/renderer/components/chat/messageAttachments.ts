@@ -1,4 +1,5 @@
 import { fileMediaKind } from "../../lib/file-media";
+import type { ConversationContentSummary } from "../../types/conversation";
 
 // These are AO-owned prompt suffixes, not general markdown. Chat and spawn used
 // slightly different wording, and older conversations used "Attached images";
@@ -29,6 +30,16 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
 		body = body.slice(0, match.index);
 	}
 	return { body, attachments };
+}
+
+/**
+ * A composer image is recorded as a staged path and, usually, a native block.
+ * Listing both would show it twice, so as many blocks are hidden as there are
+ * staged images; any more are pictures no path names and stay visible.
+ */
+export function contentBesideStagedImages(text: string, content: ConversationContentSummary[]): ConversationContentSummary[] {
+	let staged = stagedAttachmentParts(text).attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
+	return content.filter((item) => item.type !== "image" || staged-- <= 0);
 }
 
 /**
@@ -157,7 +168,7 @@ export function attachmentURL(apiBaseUrl: string, sessionId: string, path: strin
 // chip serializes to exactly this, so the agent can tell which image a sentence
 // is about.
 // The lookbehind keeps a longer path such as `/wt/.ao/attachments/...` whole.
-const INLINE_IMAGE_PATH = /(?<!\/)\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp)(?![A-Za-z0-9_-])/gi;
+const INLINE_IMAGE_PATH = /(?<!\/)\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp)(?!\.?[A-Za-z0-9_-])/gi;
 
 /** Whether a staged path is one the inline-image renderers can read back out of prose. */
 export function isInlineImagePath(path: string): boolean {

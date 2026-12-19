@@ -4590,6 +4590,7 @@
 	"chat.edit.label": "Editar mensaje",
 	"chat.edit.stopCurrentTurn": "Detén el turno actual antes de crear una rama",
 	"chat.edit.branchNote": "Inicia una nueva rama de conversación. Los archivos permanecen como están.",
+	"chat.edit.stopBranchNote": "Detiene el turno actual e inicia una nueva rama de conversación. Los archivos permanecen como están.",
 	"chat.edit.preservedContent": "Contenido conservado del mensaje",
 	"chat.edit.image": "Imagen",
 	"chat.image.gallery": "Imágenes",

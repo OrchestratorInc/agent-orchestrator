@@ -79,6 +79,9 @@ func (m *Manager) StageDraftAttachments(
 // without a lease, or already released), is ignored by release: the caller
 // can only give up files it still owns.
 func (m *Manager) UpdateAttachmentLeases(ctx context.Context, id domain.SessionID, release, renew []string) ([]string, error) {
+	if id == attachmentstore.DraftFilesID {
+		return m.updateDraftFiles(ctx, release, renew)
+	}
 	if _, ok, err := m.store.GetSession(ctx, id); err != nil {
 		return nil, errors.Errorf("get %s: %w", id, err)
 	} else if !ok {

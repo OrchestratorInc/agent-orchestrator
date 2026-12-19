@@ -277,6 +277,8 @@ func (m *Manager) cleanupTaskPreparation(ctx context.Context, prep *taskPreparat
 		if _, err := m.store.DeleteTaskPreparation(ctx, prep.record.ID); err != nil {
 			return err
 		}
+		// A start that failed may already have copied its brief's files here.
+		m.cleanupAttachments(ctx, prep.record.ID)
 	}
 	return nil
 }
@@ -356,8 +358,11 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 	} else if err := m.deletePreparedBranches(ctx, ws, nil); err != nil {
 		return err
 	}
-	_, err = m.store.DeleteTaskPreparation(ctx, rec.ID)
-	return err
+	if _, err := m.store.DeleteTaskPreparation(ctx, rec.ID); err != nil {
+		return err
+	}
+	m.cleanupAttachments(ctx, rec.ID)
+	return nil
 }
 
 func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, project domain.ProjectRecord, rows []domain.SessionWorktreeRecord) error {

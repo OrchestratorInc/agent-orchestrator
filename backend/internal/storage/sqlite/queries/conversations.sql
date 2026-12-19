@@ -431,6 +431,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence, depth) AS (
     SELECT message.conversation_id,
            message.turn_id,
            message.sequence,
+           message.text,
            message.delivery_content_json,
            active_binding_floor.fork_after_sequence AS replay_floor_sequence,
            active_opaque_scope_floor.fork_after_sequence AS opaque_scope_floor_sequence,
@@ -507,6 +508,7 @@ SELECT selected_message.conversation_id,
              AND (prior_path.max_sequence IS NULL OR prior_activity.sequence <= prior_path.max_sequence)
            LIMIT 1
        ) AS has_prior_context,
+       selected_message.text AS original_text,
        selected_message.delivery_content_json AS original_delivery_content_json,
        selected_message.retry_active_branch
 FROM selected_message

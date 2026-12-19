@@ -8,7 +8,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { ConversationContentItems } from "./ConversationContentItems";
 import {
-	IMAGE_ATTACHMENT_PATH,
+	contentBesideStagedImages,
+	removeInlineImagePath,
 	stagedAttachmentParts,
 	withAttachmentReferences,
 } from "./messageAttachments";
@@ -37,6 +38,8 @@ export interface HumanMessageEditorProps {
 	onAbandonRecovery?: () => void;
 	sendBlocked?: boolean;
 	busy: boolean;
+	/** The message's own turn is still running: sending the edit stops it. */
+	stopsTurn?: boolean;
 	error?: string;
 	onDraftChange?: (text: string) => void;
 	onCancel: () => void;
@@ -59,6 +62,7 @@ export function HumanMessageEditor({
 	onAbandonRecovery,
 	sendBlocked = false,
 	busy,
+	stopsTurn = false,
 	error,
 	onDraftChange,
 	onCancel,
@@ -86,6 +90,7 @@ export function HumanMessageEditor({
 		attachments.join("\n") === original.attachments.join("\n");
 	const sendDisabled =
 		pending || sendBlocked || busy || unchanged || composed.trim().length === 0 || (locked && !recoveryLabel);
+	const branchNote = t(stopsTurn ? "chat.edit.stopBranchNote" : "chat.edit.branchNote");
 	const busyMessage = busy ? t("chat.edit.stopCurrentTurn") : undefined;
 	// Delivery starts by recording the edit for recovery, which hands this editor
 	// Retry or Clear while the send is still in flight. Send keeps the label it was
@@ -97,10 +102,8 @@ export function HumanMessageEditor({
 	// The bubble's fold is keyed by the text it shows; reading the same key opens the
 	// editor folded or open as the bubble was.
 	const [foldKey] = useState(() => originalText ?? text);
-	const hasImages = attachments.some((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	// A native image block is the same picture as its staged image; listing both
-	// would show it twice.
-	const otherContent = hasImages ? content.filter((item) => item.type !== "image") : content;
+	// Without the original there is only a saved edit, whose content was matched when it began.
+	const otherContent = originalText === undefined ? content : contentBesideStagedImages(originalText, content);
 
 	useEffect(() => {
 		// React can preserve this editor while its Chat surface is hidden. If another
@@ -130,8 +133,10 @@ export function HumanMessageEditor({
 
 	function removeAttachment(path: string) {
 		const next = attachments.filter((candidate) => candidate !== path);
+		const nextDraft = removeInlineImagePath(draft, path);
+		setDraft(nextDraft);
 		setAttachments(next);
-		publish(draft, next);
+		publish(nextDraft, next);
 		textarea.current?.focus();
 	}
 
@@ -156,7 +161,7 @@ export function HumanMessageEditor({
 		<>
 			{/* Above the box and outside its fold, where the bubble draws them. */}
 			{leading || attachments.length > 0 || cloudAttachments || otherContent.length > 0 ? (
-				<AttachmentStrip>
+				<AttachmentStrip className="-m-1.5 p-1.5">
 					{leading}
 					<StagedAttachmentItems
 						paths={attachments}
@@ -217,7 +222,7 @@ export function HumanMessageEditor({
 				) : (
 					<>
 						<span id={branchNoteId} className="sr-only">
-							{t("chat.edit.branchNote")}
+							{branchNote}
 						</span>
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -225,7 +230,7 @@ export function HumanMessageEditor({
 									<Info className="size-icon-sm" />
 								</span>
 							</TooltipTrigger>
-							<TooltipContent side="bottom">{t("chat.edit.branchNote")}</TooltipContent>
+							<TooltipContent side="bottom">{branchNote}</TooltipContent>
 						</Tooltip>
 					</>
 				)}

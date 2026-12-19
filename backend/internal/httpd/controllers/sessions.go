@@ -761,6 +761,17 @@ func (c *SessionsController) previewArtifactFile(w http.ResponseWriter, r *http.
 	c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 }
 
+// serveDraftFile serves a file attached to a task that has not been sent.
+func (c *SessionsController) serveDraftFile(w http.ResponseWriter, r *http.Request, name, assetPath string) {
+	file, info, err := c.Attachments.Open(r.Context(), attachmentstore.DraftFilesID, name)
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_FILE_NOT_FOUND", "Preview file not found", nil)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	serveOpenedPreviewFile(w, r, file, info, assetPath)
+}
+
 func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/preview/files/*")
@@ -771,6 +782,10 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 	if !fromArtifacts {
 		if assetPath, _, pathErr := wildcardPath(r); pathErr == nil {
 			if name, ok := attachmentstore.NameFromWorkspacePath(assetPath); ok {
+				if sessionID(r) == attachmentstore.DraftFilesID && c.Attachments != nil {
+					c.serveDraftFile(w, r, name, assetPath)
+					return
+				}
 				if svc, ok := c.Svc.(attachmentSessionService); ok {
 					rec, err := svc.GetAttachmentRecord(r.Context(), sessionID(r))
 					if err != nil {

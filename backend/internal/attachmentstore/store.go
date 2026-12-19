@@ -291,20 +291,7 @@ func (s *Store) openUploadsRoot(ctx context.Context) (*os.Root, error) {
 // written more than UploadTTL ago. Best effort: a failure leaves the file for
 // the next sweep. A cancelled request stops it between entries.
 func sweepUploads(ctx context.Context, root *os.Root, now time.Time) {
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return
-		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) < UploadTTL {
-			continue
-		}
-		_ = root.Remove(entry.Name())
-	}
+	sweepOlderThan(ctx, root, now.Add(-UploadTTL))
 }
 
 // ImportWorkspace migrates legacy worktree-only attachments into canonical

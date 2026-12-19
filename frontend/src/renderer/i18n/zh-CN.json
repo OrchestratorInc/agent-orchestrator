@@ -4449,6 +4449,7 @@
 	"chat.edit.label": "编辑消息",
 	"chat.edit.stopCurrentTurn": "请先停止当前回合再创建分支",
 	"chat.edit.branchNote": "将开始新的对话分支。文件保持不变。",
+	"chat.edit.stopBranchNote": "将停止当前回合并开始新的对话分支。文件保持不变。",
 	"chat.edit.preservedContent": "已保留的消息内容",
 	"chat.edit.image": "图像",
 	"chat.image.gallery": "图片",

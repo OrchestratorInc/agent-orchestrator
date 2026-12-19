@@ -1,9 +1,16 @@
 package chat
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -250,7 +257,7 @@ func (s *Service) EditMessage(
 			return reject(EditMessageResult{}, errors.Errorf("%w: decode stored prompt content: %w", ErrEditTurnInvalid, err))
 		}
 	}
-	msg.Content = withoutInternalReplayContent(content)
+	msg.Content = s.withoutRemovedImages(ctx, id, withoutInternalReplayContent(content), anchor.OriginalText, msg.Text)
 	if anchor.RetryActiveBranch {
 		if msg.ClientMessageID != "" {
 			if err := s.store.BeginEditProviderWork(ctx, source.conversation.ID, msg.ClientMessageID, source.generation); err != nil {
@@ -288,7 +295,7 @@ func (s *Service) EditMessage(
 	if needsReplay && !canReplay {
 		return reject(EditMessageResult{}, ErrForkUnsupported)
 	}
-	if err := source.BeginIdleBranchHandoff(ctx); err != nil {
+	if err := source.beginEditBranchHandoff(ctx); err != nil {
 		return reject(EditMessageResult{}, err)
 	}
 	abortSource := true
@@ -652,6 +659,112 @@ func withoutInternalReplayContent(content []ports.ChatContent) []ports.ChatConte
 		filtered = append(filtered, item)
 	}
 	return filtered
+}
+
+var stagedImageReference = regexp.MustCompile(
+	`(?mi)^- (\.ao/attachments/(?:attachment|image)-[a-z0-9][a-z0-9._-]*\.(?:png|jpe?g|gif|webp|bmp))$`)
+
+// AttachmentFiles reads the files attached to a session's messages;
+// *attachmentstore.Store satisfies it.
+type AttachmentFiles interface {
+	Open(ctx context.Context, id domain.SessionID, name string) (*os.File, fs.FileInfo, error)
+}
+
+// withoutRemovedImages drops the image blocks whose staged path the edit took out
+// of the prompt. Blocks carry no path, and a message edited in the queue can hold
+// a block with none, so each is matched to its file by its bytes. Only blocks and
+// files left over when a removed file cannot be read are paired in the order they
+// are recorded in. With fewer blocks than files that pairing is unknown, so those
+// blocks go: the agent can still open the images the edit keeps from their paths.
+func (s *Service) withoutRemovedImages(ctx context.Context, id domain.SessionID, content []ports.ChatContent, original, edited string) []ports.ChatContent {
+	references := stagedImageReference.FindAllStringSubmatch(original, -1)
+	removed := make(map[string]bool, len(references))
+	for _, match := range references {
+		if !namesAttachment(edited, match[1]) {
+			removed[match[1]] = true
+		}
+	}
+	if len(removed) == 0 || !slices.ContainsFunc(content, isImageContent) {
+		return content
+	}
+	matched, drop := make(map[int]bool), make(map[int]bool)
+	var unread []string
+	removedUnread := false
+	for _, match := range references {
+		path := match[1]
+		data, err := s.readAttachment(ctx, id, path)
+		if err != nil {
+			unread = append(unread, path)
+			removedUnread = removedUnread || removed[path]
+			continue
+		}
+		for index, item := range content {
+			if !isImageContent(item) || matched[index] {
+				continue
+			}
+			if block, err := base64.StdEncoding.DecodeString(strings.TrimSpace(item.Data)); err == nil && bytes.Equal(block, data) {
+				matched[index], drop[index] = true, removed[path]
+				break
+			}
+		}
+	}
+	if removedUnread {
+		var left []int
+		for index, item := range content {
+			if isImageContent(item) && !matched[index] {
+				left = append(left, index)
+			}
+		}
+		for order, index := range left {
+			drop[index] = len(left) < len(unread) || order < len(unread) && removed[unread[order]]
+		}
+	}
+	filtered := make([]ports.ChatContent, 0, len(content))
+	for index, item := range content {
+		if !drop[index] {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}
+
+// namesAttachment reports whether text names path itself, not a longer path that
+// contains it, by the editors' rule (INLINE_IMAGE_PATH in messageAttachments.ts).
+func namesAttachment(text, path string) bool {
+	for {
+		before, after, found := strings.Cut(text, path)
+		if !found {
+			return false
+		}
+		if !strings.HasSuffix(before, "/") && !attachmentNameContinues.MatchString(after) {
+			return true
+		}
+		text = after
+	}
+}
+
+var attachmentNameContinues = regexp.MustCompile(`^\.?[A-Za-z0-9_-]`)
+
+func isImageContent(item ports.ChatContent) bool { return item.Type == "image" }
+
+// maxNativeImageBytes is the largest image a message can carry as data.
+const maxNativeImageBytes = 10 << 20
+
+// readAttachment returns a stored file's bytes, or none for one too large to have
+// been sent as an image block.
+func (s *Service) readAttachment(ctx context.Context, id domain.SessionID, path string) ([]byte, error) {
+	if s.attachments == nil {
+		return nil, fs.ErrNotExist
+	}
+	file, info, err := s.attachments.Open(ctx, id, path[strings.LastIndexByte(path, '/')+1:])
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	if info.Size() > maxNativeImageBytes {
+		return nil, nil
+	}
+	return io.ReadAll(file)
 }
 
 // sendEditedMessage always attaches the attempted replacement to its branch. A

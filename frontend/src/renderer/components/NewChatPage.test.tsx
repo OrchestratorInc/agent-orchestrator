@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { takeComposerHandoff, watchComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
@@ -197,12 +197,51 @@ describe("NewChatPage", () => {
 		expect(screen.getByText(/isn't available to your Codex account on Orchestrator Cloud/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
-	it("passes the prepared session id as assetSessionId instead of the synthetic draft id", () => {
-		const page = renderPage();
-		expect(h.workspace?.assetSessionId).toBe("");
-		h.preparedSessionId = "proj-1-42";
-		page.refresh();
-		expect(h.workspace?.assetSessionId).toBe("proj-1-42");
+	describe("files attached to the brief", () => {
+		const path = ".ao/attachments/attachment-0123456789abcdef0123456789abcdef.png";
+		const file = { id: "file-1", path, name: "shot.png", mimeType: "image/png", bytes: 3 };
+		const listed = `Match this\n\nAttached files (read these files in the workspace):\n- ${path}`;
+
+		it("are stored for the draft itself, with no worktree prepared, and stay when the project changes", () => {
+			const client = new QueryClient();
+			const page = (projectId: string) => <QueryClientProvider client={client}><NewChatPage projectId={projectId} /></QueryClientProvider>;
+			const view = render(page("proj-1"));
+			expect(h.workspace?.onStageAttachments).toBeDefined();
+			expect(h.workspace?.onUpdateAttachmentLeases).toBeDefined();
+			expect(h.workspace?.assetSessionId).toBe("draft-files");
+			writeChatAttachments(draftScope, [file]);
+
+			view.rerender(page("proj-2"));
+			expect(readChatSessionDraft(draftScope).composer.attachments).toEqual([file]);
+		});
+
+		it("go to a Cloud task as bytes, which cannot read this computer's paths", async () => {
+			h.isCloudProject = true;
+			h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["attachments"], maxAttachmentBytes: 25 * 1024 * 1024 };
+			h.launch.mockResolvedValue("cloud-sess-1");
+			const read = vi.fn(async () => ({ ok: true, blob: async () => new Blob(["png"], { type: "image/png" }) }));
+			vi.stubGlobal("fetch", read);
+			try {
+				renderPage();
+				await act(async () => { await h.workspace?.onSend?.(listed, undefined, "cid-1"); });
+			} finally {
+				vi.unstubAllGlobals();
+			}
+			expect(read).toHaveBeenCalledWith(expect.stringContaining(`/sessions/draft-files/preview/files/${path}?raw=true`));
+			expect(h.launch).toHaveBeenCalledWith("Match this", expect.objectContaining({
+				attachments: [expect.objectContaining({ mimeType: "image/png", data: btoa("png") })],
+			}));
+		});
+
+		it("go with a fallback start", async () => {
+			h.fallbackAction = "tui";
+			h.launchFallback.mockResolvedValue("fallback-session");
+			writeChatComposerText(draftScope, "Match this");
+			writeChatAttachments(draftScope, [file]);
+			renderPage();
+			await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create as Terminal UI" })));
+			expect(h.launchFallback).toHaveBeenCalledWith(listed, expect.any(String), []);
+		});
 	});
 
 	it("shows a confirmed branch choice as status before the next send", () => {

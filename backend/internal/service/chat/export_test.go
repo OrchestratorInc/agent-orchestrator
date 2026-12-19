@@ -21,6 +21,14 @@ func SetRenderMeasureTimeout(timeout time.Duration) (restore func()) {
 	return func() { renderMeasureTimeout = previous }
 }
 
+// SetEditStopLimit shortens how long an edit waits for the turn it stops, for
+// tests, and returns a restore function.
+func SetEditStopLimit(limit time.Duration) (restore func()) {
+	previous := editStopLimit
+	editStopLimit = limit
+	return func() { editStopLimit = previous }
+}
+
 // WaitRenderMeasures waits for the background measures PublishRender started.
 func (s *Service) WaitRenderMeasures() { s.renderMeasures.Wait() }
 

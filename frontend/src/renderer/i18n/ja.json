@@ -4467,6 +4467,7 @@
 	"chat.edit.label": "メッセージを編集",
 	"chat.edit.stopCurrentTurn": "分岐する前に現在のターンを停止してください",
 	"chat.edit.branchNote": "新しい会話ブランチを開始します。ファイルはそのまま残ります。",
+	"chat.edit.stopBranchNote": "現在のターンを停止し、新しい会話ブランチを開始します。ファイルはそのまま残ります。",
 	"chat.edit.preservedContent": "保持されたメッセージ内容",
 	"chat.edit.image": "画像",
 	"chat.image.gallery": "画像",

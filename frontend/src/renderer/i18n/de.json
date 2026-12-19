@@ -4467,6 +4467,7 @@
 	"chat.edit.label": "Nachricht bearbeiten",
 	"chat.edit.stopCurrentTurn": "Stoppen Sie den aktuellen Durchlauf, bevor Sie verzweigen",
 	"chat.edit.branchNote": "Startet einen neuen Gesprächszweig. Die Dateien bleiben unverändert.",
+	"chat.edit.stopBranchNote": "Stoppt den aktuellen Durchlauf und startet einen neuen Gesprächszweig. Die Dateien bleiben unverändert.",
 	"chat.edit.preservedContent": "Beibehaltener Nachrichteninhalt",
 	"chat.edit.image": "Bild",
 	"chat.image.gallery": "Bilder",
