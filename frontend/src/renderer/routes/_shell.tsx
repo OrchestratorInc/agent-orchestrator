@@ -166,16 +166,27 @@ function preloadSessionView(): void {
 	void loadSessionView().catch(() => undefined);
 }
 
+let shellLoaderRan = false;
+
 export const Route = createFileRoute("/_shell")({
 	// Prefetch the workspace list for the whole shell (parent loaders run before
 	// children); pairs with the router's defaultPreload: "intent" so a hovered
 	// nav target is warm before the click.
 	loader: async ({ context }) => {
+		const firstShellLoad = !shellLoaderRan;
+		shellLoaderRan = true;
 		await refreshDaemonStatus().catch(() => undefined);
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
 		// A first run mounts straight onto the onboarding, which waits for the
 		// project list itself: don't hold its first frame on the fetch.
 		if (useUiStore.getState().firstRunLaunch) return;
+		// A cold launch with a saved sidebar shows it at once instead of holding
+		// the startup screen on this fetch; the shell's startup fetch confirms
+		// the live list and swaps it in.
+		if (firstShellLoad && readStartupSidebarSnapshot() !== undefined) {
+			void context.queryClient.fetchQuery({ ...workspaceQueryOptions, staleTime: SHELL_LOADER_STALE_MS }).catch(() => undefined);
+			return;
+		}
 		// Fresh on navigation, but deduped: a hover preload followed by its click,
 		// or a quick run of navigations, shares one /projects + /sessions fetch
 		// instead of one each. Mutations and CDC events invalidate regardless.
