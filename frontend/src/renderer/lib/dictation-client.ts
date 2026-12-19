@@ -138,6 +138,15 @@ export const dictationClient = {
 				fail("Could not send microphone audio.");
 			}
 		};
+		// An automatic stop (the recording limit, leaving the app) has no caller to
+		// observe its rejection: the run is already cleaned up by then, which fail()
+		// treats as finished. Deliver the terminal event here so the composer leaves
+		// "Transcribing" and keeps the words it has.
+		const stopAutomatically = () => {
+			void session.stop().catch((error: unknown) => {
+				emit({ type: "error", message: error instanceof Error ? error.message : "The microphone did not finish. Try recording again." });
+			});
+		};
 		const session = {
 			async stop() {
 				if (stopping || finished) return;
@@ -232,12 +241,10 @@ export const dictationClient = {
 				await session.stop();
 				return;
 			}
-			recordTimer = window.setTimeout(() => {
-				void session.stop().catch((error) => fail(error.message));
-			}, 299_000);
+			recordTimer = window.setTimeout(stopAutomatically, 299_000);
 			// Leaving the app finishes dictation, as it does for the native helper (see main.ts). Armed only now,
 			// so the system's first-use microphone prompt, which takes focus, cannot end it.
-			onBlur = () => void session.stop().catch((error) => fail(error.message));
+			onBlur = stopAutomatically;
 			window.addEventListener("blur", onBlur);
 			emit({ type: "listening" });
 		};

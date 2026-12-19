@@ -198,6 +198,19 @@ describe("dictation sounds", () => {
 	});
 });
 
+it("leaves the first Escape to a dialog opened above the composer", () => {
+	const { target } = record();
+	const dialog = document.createElement("div");
+	dialog.setAttribute("role", "dialog");
+	dialog.setAttribute("data-state", "open");
+	document.body.append(dialog);
+	act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+	expect(target.onEnd).not.toHaveBeenCalled();
+	dialog.remove();
+	act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+	expect(target.onEnd).toHaveBeenCalledWith(false);
+});
+
 it("Escape discards dictation and cancels a queued send", async () => {
 	const { result, target } = record();
 	emit({ type: "text", text: "Discard this" });

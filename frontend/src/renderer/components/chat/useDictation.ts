@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dictationClient } from "../../lib/dictation-client";
 import { playDictationSound } from "../../lib/dictation-sound";
+import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import type { DictationEvent } from "../../../shared/dictation";
 
 import type { DictationPhase } from "../../../shared/dictation-controller";
@@ -238,6 +239,9 @@ export function useDictation(target: DictationTarget) {
 				return;
 			}
 			if (event.key !== "Escape") return;
+			// A dialog above the composer (a file preview, say) gets the first Escape:
+			// dismissing it must not finish the recording underneath.
+			if (isDialogOrMenuOpen()) return;
 			// Escape belongs to dictation while it runs, not to menus or the page behind.
 			event.preventDefault();
 			event.stopPropagation();
