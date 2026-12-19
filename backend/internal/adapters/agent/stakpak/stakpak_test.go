@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -779,4 +780,17 @@ func TestRestoreProbeLeavesTheKeptLaunchEnvironment(t *testing.T) {
 	if kept := p.keptEnv("ao-1"); kept["STAKPAK_API_KEY"] != "rotated-key" {
 		t.Fatalf("kept environment after a restore = %v; want the resumed process's", kept)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(path, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := writeLaunchRecord(path, "stack-test", launchRecord{})
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("path cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/stakpak")
 }

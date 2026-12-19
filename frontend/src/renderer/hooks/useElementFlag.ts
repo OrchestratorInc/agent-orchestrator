@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 
 // Publishes UI state as an attribute that CSS can select, in place of a
 // container-level `:has()` such as `body:has(.x) .y`. Chromium re-checks a
@@ -14,7 +14,7 @@ const documentFlagCounts = new Map<string, number>();
  * two callers (say, two live browser panels) do not clear each other's flag.
  */
 export function useDocumentFlag(name: string, active: boolean) {
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (!active || typeof document === "undefined") return;
 		const root = document.documentElement;
 		documentFlagCounts.set(name, (documentFlagCounts.get(name) ?? 0) + 1);

@@ -2,13 +2,13 @@ package attachmentstore
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mediadetect"
@@ -26,18 +26,18 @@ func mediaName(mediaID string) string { return "media-" + mediaID }
 // identifier and <ext> is a canonical photo or video extension.
 func ValidateMediaID(mediaID string) error {
 	if mediaID == "" || len(mediaID) > 200 {
-		return fmt.Errorf("invalid media id %q", mediaID)
+		return errors.Errorf("invalid media id %q", mediaID)
 	}
 	dot := strings.IndexByte(mediaID, '.')
 	if dot <= 0 || dot == len(mediaID)-1 {
-		return fmt.Errorf("invalid media id %q", mediaID)
+		return errors.Errorf("invalid media id %q", mediaID)
 	}
 	stem, ext := mediaID[:dot], mediaID[dot:]
 	if !validNamePart(stem, false) {
-		return fmt.Errorf("invalid media id %q", mediaID)
+		return errors.Errorf("invalid media id %q", mediaID)
 	}
 	if _, ok := mediadetect.FormatForExt(ext); !ok || ext != strings.ToLower(ext) {
-		return fmt.Errorf("invalid media id %q", mediaID)
+		return errors.Errorf("invalid media id %q", mediaID)
 	}
 	return nil
 }

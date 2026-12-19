@@ -94,7 +94,7 @@ function CloudPdfAttachment({ source, attachment }: { source: CloudAttachmentSou
 			<Pressable
 				onClick={() => setOpen(true)}
 				title={attachment.fileName}
-				className={cn(ATTACHMENT_TILE_CLASS, "focus-visible:ring-2 focus-visible:ring-ring")}
+				className={cn(ATTACHMENT_TILE_CLASS, "cursor-zoom-in focus-visible:ring-2 focus-visible:ring-ring")}
 			>
 				<AttachmentFileCard name={attachment.fileName} bytes={attachment.size} />
 				<span inert className="pointer-events-none absolute inset-0 flex flex-col overflow-hidden">

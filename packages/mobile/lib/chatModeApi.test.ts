@@ -129,6 +129,22 @@ describe("mobile Chat API boundaries", () => {
 		expect(result.archive).toEqual({ total: 5, byProject: { "p-1": 4, "": 1 } });
 	});
 
+	it("carries a worker's order and read state from the daemon to the board", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [{
+				id: "w-1", projectId: "p-1", mode: "chat",
+				lastInteractionAt: "2026-12-15T10:00:00Z", lastUserMessageAt: "2026-12-15T09:59:00Z",
+				replyAt: "2026-12-15T10:02:00Z", readAt: "2026-12-15T10:01:00Z", unread: true,
+			}] }))
+			.mockResolvedValueOnce(response({ sessions: [] }))
+			.mockResolvedValueOnce(response({ projects: [] }));
+		const [worker] = (await getSessions(cfg)).sessions;
+		expect(worker).toMatchObject({
+			lastInteractionAt: "2026-12-15T10:00:00Z", lastUserMessageAt: "2026-12-15T09:59:00Z",
+			replyAt: "2026-12-15T10:02:00Z", readAt: "2026-12-15T10:01:00Z", unread: true,
+		});
+	});
+
 	it("falls back to the full list on a daemon that predates paging, and remembers it", async () => {
 		const archived = { id: "w-0", projectId: "p-1", mode: "chat", isTerminated: true };
 		vi.mocked(fetch)
@@ -332,6 +348,23 @@ describe("mobile Chat API boundaries", () => {
 		expect(JSON.parse(String(init?.body))).toEqual({ projectId: "p-1", brief: "", agent: "codex", model: "gpt-5", mode: "chat" });
 		expect(init?.headers).toMatchObject({ Authorization: "Bearer secret12", "X-AO-Expected-Host-ID": "h_A" });
 		expect(session).toMatchObject({ id: "w-2", projectId: "p-1", mode: "chat", provisionState: "failed", provisionError: "workspace setup failed" });
+	});
+
+	// As desktop's New chat sends it: Fast mode only when on, never a false the
+	// daemon would have to read as "off" for an agent that has none.
+	it("starts a task in Fast mode only when asked to", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ session: { id: "w-1", mode: "chat" } }, 201))
+			.mockResolvedValueOnce(response({ session: { id: "w-2", mode: "chat" } }, 201))
+			.mockResolvedValueOnce(response({ ok: true, workerId: "w-3" }, 202))
+			.mockResolvedValueOnce(response({ session: { id: "w-3", projectId: "p-1", mode: "chat" } }));
+		await spawnSession(cfg, { harness: "codex", model: "gpt-5", fastMode: true });
+		await spawnSession(cfg, { harness: "codex", model: "gpt-5", fastMode: false });
+		await delegateTask(cfg, { projectId: "p-1", brief: "Go", agent: "codex", model: "gpt-5", mode: "chat", fastMode: true });
+		const bodies = vi.mocked(fetch).mock.calls.map(([, init]) => init?.body && JSON.parse(String(init.body)));
+		expect(bodies[0]).toMatchObject({ harness: "codex", model: "gpt-5", fastMode: true });
+		expect(bodies[1]).not.toHaveProperty("fastMode");
+		expect(bodies[2]).toEqual({ projectId: "p-1", brief: "Go", agent: "codex", model: "gpt-5", fastMode: true, mode: "chat" });
 	});
 
 	it("forwards picked files as delegated worker attachments", async () => {
@@ -811,6 +844,22 @@ describe("mobile Chat API boundaries", () => {
 
 		expect(received).toEqual([1]);
 		expect(cursor).toBe(1);
+	});
+
+	it("asks for a compressed event stream and leaves Accept-Encoding to the native stack", async () => {
+		vi.mocked(expoFetch).mockResolvedValue(new Response(
+			replayFrames(1),
+		) as unknown as Awaited<ReturnType<typeof expoFetch>>);
+
+		await chatApi.streamGlobalConversationEvents(cfg, 7, new AbortController().signal, () => {});
+
+		const [url, init] = vi.mocked(expoFetch).mock.lastCall!;
+		expect(url).toBe("http://ao.test:3011/api/v1/events?after=7");
+		expect(init?.headers).toEqual({
+			Authorization: "Bearer secret12",
+			Accept: "text/event-stream",
+			"X-AO-Event-Stream-Compression": "1",
+		});
 	});
 });
 

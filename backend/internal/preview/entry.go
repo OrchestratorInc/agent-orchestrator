@@ -2,8 +2,6 @@ package preview
 
 import (
 	"encoding/base32"
-	"errors"
-	"fmt"
 	"io/fs"
 	"net"
 	"net/url"
@@ -12,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -275,7 +275,7 @@ func sessionIDFromLabeledHost(rawHost, label string) (domain.SessionID, bool) {
 
 func previewHost(u url.URL, label string, id domain.SessionID) (string, error) {
 	if id == "" {
-		return "", fmt.Errorf("%w: empty session ID", ErrPreviewHostUnsupported)
+		return "", errors.Errorf("%w: empty session ID", ErrPreviewHostUnsupported)
 	}
 	encoded := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte(id)))
 	labels := []string{label}
@@ -288,7 +288,7 @@ func previewHost(u url.URL, label string, id domain.SessionID) (string, error) {
 	labels = append(labels, "localhost")
 	host := strings.Join(labels, ".")
 	if len(host) > 253 {
-		return "", fmt.Errorf("%w: encoded hostname is %d characters", ErrPreviewHostUnsupported, len(host))
+		return "", errors.Errorf("%w: encoded hostname is %d characters", ErrPreviewHostUnsupported, len(host))
 	}
 	if port := u.Port(); port != "" {
 		return host + ":" + port, nil

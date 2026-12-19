@@ -1,7 +1,8 @@
 import { UITextView as Text } from "@bsky.app/react-native-uitextview";
 import * as Clipboard from "expo-clipboard";
+import { Image } from "expo-image";
 import { createContext, Fragment, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Image, Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type TextStyle } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type TextStyle } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
@@ -10,7 +11,6 @@ import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
-import { imageSourceForPlatform } from "../imageSource";
 import { useAndroidResponseSelection } from "./useAndroidResponseSelection";
 import { FirstLineMarker } from "./FirstLineMarker";
 import { HighlightedCodeText } from "./HighlightedCodeText";
@@ -116,7 +116,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	const selectionColor = textSelectionColors(t).selectionColor;
 	// While a reply streams, an unfinished `**bold` reads as bold rather than as asterisks.
 	const shown = streaming ? repairStreamingInline(text) : text;
-	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage) }));
+	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage), cache: !streaming }));
 	const openFiles = Boolean(useFilesNavigation());
 	const selectCode = useResponseSelection(selectionSource, onAddSelection);
 	if (continuousSelection) {
@@ -355,7 +355,11 @@ const MarkdownImage = memo(function MarkdownImage({ alt, url, selectionColor, sh
 	const [failed, setFailed] = useState(false);
 	const source = resolve ? resolve(url) : { uri: url };
 	if (failed || !source) return <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageFallback}>Image unavailable: {alt || url}</Text>;
-	return <View style={styles.imageCard}><Image accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source.headers ? imageSourceForPlatform(source) : source} resizeMode="contain" onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
+	const trimmedUrl = url.trim();
+	const cachePolicy = /^data:/i.test(trimmedUrl) ? "memory"
+		: !/^https?:/i.test(trimmedUrl) && /[?&]v=/.test(source.uri) ? "memory-disk"
+		: "none";
+	return <View style={styles.imageCard}><Image accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy={cachePolicy} recyclingKey={source.uri} onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
 });
 
 // React Native has no grid layout, so a column's width is estimated from its
@@ -369,7 +373,7 @@ const TABLE_COLUMN_MIN = 72;
 const TABLE_COLUMN_MAX = 220;
 
 function tableColumnWidth(cells: string[]): number {
-	const chars = Math.max(0, ...cells.map((cell) => cell.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*`~]/g, "").length));
+	const chars = Math.max(0, ...cells.map((cell) => cell.replace(/\[([^[\]]+)\]\([^()]+\)/g, "$1").replace(/[*`~]/g, "").length));
 	return Math.min(TABLE_COLUMN_MAX, Math.max(TABLE_COLUMN_MIN, Math.ceil(chars * TABLE_CHAR_WIDTH) + space.sm * 2));
 }
 
@@ -491,7 +495,7 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 	// that could both take the same `*` backtrack exponentially on an unclosed `**`.
 	// Emphasis cannot open before or close after whitespace. Skip an unmatched
 	// delimiter run whole so a shorter delimiter cannot start inside it.
-	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?![*\s])(?<strongEm>[^*\n]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strongLead>[^*]+)\*(?![*\s])(?<strongTail>[^*]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strong>(?:[^*]|\*(?!\*))+)(?<!\s)\*\*|__(?![_\s])(?<underStrong>(?:[^_]|_(?!_))+)(?<!\s)__|~~(?![~\s])(?<strike>[^~]+)(?<!\s)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?![_\s])(?<underEm>[^_\n]+)(?<!\s)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])|(?<literalMarks>\*+|_+|~+)/g;
+	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^[\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?![*\s])(?<strongEm>[^*\n]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strongLead>[^*]+)\*(?![*\s])(?<strongTail>[^*]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strong>(?:[^*]|\*(?!\*))+)(?<!\s)\*\*|__(?![_\s])(?<underStrong>(?:[^_]|_(?!_))+)(?<!\s)__|~~(?![~\s])(?<strike>[^~]+)(?<!\s)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?![_\s])(?<underEm>[^_\n]+)(?<!\s)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])|(?<literalMarks>\*+|_+|~+)/g;
 	const nodes: ReactNode[] = [];
 	let at = 0;
 	let match: RegExpExecArray | null;

@@ -1,6 +1,5 @@
-import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -10,7 +9,9 @@ import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
+import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
+import { DictationSection } from "./DictationSection";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
@@ -63,6 +64,8 @@ type CatalogContext = {
 	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
+	/** Developer mode with the Dictation toggle on — gates the Dictation settings page. */
+	dictation?: boolean;
 	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
 	/**
@@ -72,6 +75,8 @@ type CatalogContext = {
 	byoCompute?: boolean;
 	/** The org is on self-serve billing: gates the Upgrade (plans and usage) page. */
 	selfServeBilling: boolean;
+	/** Not signed in to AO Cloud: Upgrade shows the plans to sign in for. */
+	signedOut?: boolean;
 	/**
 	 * Teams: "manage" in a workspace with sharing on, "member" when it is off
 	 * but the person is in teams of other workspaces (to see or leave them),
@@ -139,9 +144,8 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "notifications",
 		icon: Bell,
 		label: (t) => t("settings.notifications"),
-		// Mention alerts: signed in, against a control plane that has mentions
-		// (one from before them has no preferences).
-		visible: ({ cloudEnabled, notifications }) => cloudEnabled && notifications === true,
+		// Always listed: this computer's notifications live here. The mention
+		// switches join them once a control plane with mentions answered.
 		render: (_t, titleHidden) => <NotificationsSection titleHidden={titleHidden} />,
 	},
 	{
@@ -155,7 +159,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "billing",
 		icon: CreditCard,
 		label: (t) => t("settings.billing.navLabel"),
-		visible: ({ cloudEnabled, selfServeBilling }) => cloudEnabled && selfServeBilling,
+		visible: ({ cloudEnabled, selfServeBilling, signedOut }) => cloudEnabled && (selfServeBilling || signedOut === true),
 		render: (_t, titleHidden, { singlePage }) => <BillingSection titleHidden={titleHidden || Boolean(singlePage)} />,
 	},
 	{
@@ -168,7 +172,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />
-				<BrowserApprovalsSection />
+				<OtherComputersSection kind="browser" />
 			</>
 		),
 	},
@@ -214,6 +218,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<UseTailscaleSection />
 			</>
 		),
+	},
+	{
+		id: "dictation",
+		icon: Mic,
+		label: (t) => t("settings.dictation"),
+		visible: ({ dictation }) => Boolean(dictation),
+		render: (_t, titleHidden) => <DictationSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "shortcuts",
