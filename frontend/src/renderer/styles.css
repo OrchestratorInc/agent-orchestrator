@@ -4734,6 +4734,15 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
+/* A bot's setup greeting and its lines after it, a run of bubbles before its replies. */
+[data-bot-setup-stack] > .chat-reply-bubble + .chat-reply-bubble {
+	border-top-left-radius: 4px;
+}
+
+[data-bot-setup-stack] > .chat-reply-bubble:has(+ .chat-reply-bubble) {
+	border-bottom-left-radius: 4px;
+}
+
 /* The user's: a message with no time stamp between it and the one above. */
 [data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;

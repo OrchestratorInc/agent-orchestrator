@@ -382,14 +382,14 @@ function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode
 	);
 }
 
-/** In a bubbles chat the setup is one run of the bot's messages, so its pieces sit 4px apart, as its replies do. */
+/** In a bubbles chat the setup is one run of the bot's messages, so its pieces sit 2px apart, as its replies' bubbles do. */
 function setupGap(bubble: boolean) {
-	return bubble ? "gap-1" : "gap-3.5";
+	return bubble ? "gap-0.5" : "gap-3.5";
 }
 
-/** The setup's greeting, answers and the rest, one under the other. */
+/** The setup's greeting, answers and the rest, one under the other; bubbles next to each other join as one group (styles.css). */
 export function BotSetupStack({ children, ...rest }: { children: ReactNode; "data-bot-setup"?: string }) {
-	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} {...rest}>{children}</div>;
+	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} data-bot-setup-stack="" {...rest}>{children}</div>;
 }
 
 /** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello (`plain`: the hello alone, once the onboarding asked its repos). */
