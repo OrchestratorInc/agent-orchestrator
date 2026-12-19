@@ -10,6 +10,8 @@ import type { CloudBillingSummary } from "./types";
 
 /** How long a plan read stays current before a screen that shows it reads it again. */
 const FRESH_MS = 30_000;
+/** While a screen offers the free hour, or a session waits on it, it reads the plan this often. */
+export const FREE_HOUR_REFRESH_MS = 60_000;
 
 type Entry = {
 	orgId: string;

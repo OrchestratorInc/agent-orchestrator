@@ -2115,8 +2115,7 @@ type UpdateUsageBindingParams struct {
 	ID            int64
 }
 
-// Every binding row update emits a session_updated change event, and
-// reconciliation re-asserts the same state on every pass, so a write that would
+// Reconciliation re-asserts the same state on every pass, so a write that would
 // change neither the state nor the error code is skipped.
 func (q *Queries) UpdateUsageBinding(ctx context.Context, arg UpdateUsageBindingParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateUsageBinding,

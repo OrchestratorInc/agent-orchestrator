@@ -2,7 +2,6 @@ package opencode
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -101,7 +101,7 @@ func ResolveBinaryForMajor(ctx context.Context, major int) (string, error) {
 		return "", err
 	}
 	if len(candidates) == 0 {
-		return "", fmt.Errorf("opencode: %w", ports.ErrAgentBinaryNotFound)
+		return "", errors.Errorf("opencode: %w", ports.ErrAgentBinaryNotFound)
 	}
 	var firstErr error
 	var mismatchErr error
@@ -137,19 +137,19 @@ func probeBinaryMajor(ctx context.Context, binary string, major int) (string, er
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		return "", fmt.Errorf("opencode: version probe for %q: %w", binary, ctx.Err())
+		return "", errors.Errorf("opencode: version probe for %q: %w", binary, ctx.Err())
 	}
 	if err != nil {
-		return "", fmt.Errorf("opencode: version probe for %q failed: %w", binary, err)
+		return "", errors.Errorf("opencode: version probe for %q failed: %w", binary, err)
 	}
 	version := strings.TrimSpace(string(out))
 	match := versionPattern.FindStringSubmatch(version)
 	if match == nil {
-		return "", fmt.Errorf("opencode: cannot determine version of %q", binary)
+		return "", errors.Errorf("opencode: cannot determine version of %q", binary)
 	}
 	found, err := strconv.Atoi(match[1])
 	if err != nil {
-		return "", fmt.Errorf("opencode: cannot determine version of %q", binary)
+		return "", errors.Errorf("opencode: cannot determine version of %q", binary)
 	}
 	if found != major {
 		return "", &IncompatibleVersionError{

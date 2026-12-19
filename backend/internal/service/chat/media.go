@@ -6,6 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/gif"  // registers GIF for image.DecodeConfig
+	_ "image/jpeg" // registers JPEG for image.DecodeConfig
+	_ "image/png"  // registers PNG for image.DecodeConfig
 	"io"
 	"io/fs"
 	"net/url"
@@ -161,7 +165,11 @@ func (s *Service) PublishMedia(ctx context.Context, id domain.SessionID, in Medi
 	}
 
 	mediaPath := "/api/v1/sessions/" + url.PathEscape(string(id)) + "/media/" + url.PathEscape(mediaID)
-	activityID, turn, err := controller.recordMedia(ctx, mediaID, format, title, caption, filename, size, mediaPath)
+	var dims mediaDimensions
+	if format.Kind == mediadetect.KindImage {
+		dims = s.storedImageDimensions(ctx, id, mediaID)
+	}
+	activityID, turn, err := controller.recordMedia(ctx, mediaID, format, title, caption, filename, size, dims, mediaPath)
 	if err != nil {
 		if removeErr := s.media.RemoveMedia(context.WithoutCancel(ctx), id, mediaID); removeErr != nil {
 			s.log.Warn("media cleanup failed", "session", id, "media", mediaID, "error", removeErr)
@@ -309,6 +317,7 @@ func (c *Controller) recordMedia(
 	format mediadetect.Format,
 	title, caption, filename string,
 	size int64,
+	dims mediaDimensions,
 	mediaPath string,
 ) (string, string, error) {
 	c.sendMu.Lock()
@@ -332,6 +341,10 @@ func (c *Controller) recordMedia(
 	if filename != "" {
 		media["filename"] = filename
 	}
+	if dims.Width > 0 && dims.Height > 0 {
+		media["width"] = dims.Width
+		media["height"] = dims.Height
+	}
 	detail, err := json.Marshal(map[string]any{"event": "media", "media": media})
 	if err != nil {
 		return "", "", errors.Errorf("encode media detail: %w", err)
@@ -347,6 +360,32 @@ func (c *Controller) recordMedia(
 		return "", "", errors.Errorf("record media on turn %s: %w", providerTurnID, err)
 	}
 	return activityID, providerTurnID, nil
+}
+
+// mediaDimensions is a posted photo's size in pixels; zero when unknown.
+type mediaDimensions struct {
+	Width, Height int
+}
+
+// maxMediaHeaderBytes bounds how much of a stored photo is read to find its
+// size. A JPEG's size follows its metadata segments, which stay well under this.
+const maxMediaHeaderBytes = 4 << 20
+
+// storedImageDimensions reads a stored photo's pixel size from its header so
+// the thread can hold the photo's box while the file loads. Formats the
+// standard library does not decode (WebP, AVIF, BMP, ICO, SVG) and unreadable
+// headers report zero, and the thread falls back to a fixed placeholder.
+func (s *Service) storedImageDimensions(ctx context.Context, id domain.SessionID, mediaID string) mediaDimensions {
+	file, _, err := s.media.OpenMedia(ctx, id, mediaID)
+	if err != nil {
+		return mediaDimensions{}
+	}
+	defer func() { _ = file.Close() }()
+	config, _, err := image.DecodeConfig(io.LimitReader(file, maxMediaHeaderBytes))
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		return mediaDimensions{}
+	}
+	return mediaDimensions{Width: config.Width, Height: config.Height}
 }
 
 func trimRunes(s string, maxRunes int) string {

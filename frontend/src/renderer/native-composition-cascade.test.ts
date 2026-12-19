@@ -76,6 +76,16 @@ describe("native-composition transparency cascade", () => {
 		).toBe(true);
 	});
 
+	it("paints the chrome around the docked and popped-out page", () => {
+		// With every fill above cleared, unpainted pixels of the transparent shell
+		// keep their old content (ghost tabs and chat text after a layout change).
+		const fill = rules().find(
+			(rule) => rule.selector.endsWith(".app-shell-root::before") && /box-shadow:[^;]*var\(--color-bg-sidebar\)/.test(rule.body),
+		);
+		expect(fill?.selector).toContain(DOCKED_LIVE);
+		expect(fill?.selector).toContain(POPOUT_OPEN);
+	});
+
 	it("clears the browser panel's own viewport", () => {
 		expect(clearsBackgroundFor((selector) => selector.includes(".browser-panel__viewport"))).toBe(true);
 	});

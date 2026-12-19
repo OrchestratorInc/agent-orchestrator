@@ -1,3 +1,4 @@
+import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ import { apiClient, apiErrorCode } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import {
+	buildArtifactCommands,
 	buildChatSearchCommands,
 	buildCommands,
 	buildContentSearchCommands,
@@ -49,6 +51,11 @@ import {
 	commandPaletteFileSearchQueryOptions,
 } from "../lib/command-palette-file-search";
 import { iconForCommand } from "../lib/command-palette-icons";
+import { pickerArtifacts, rankArtifacts, searchArtifacts, type PickerArtifact } from "../lib/artifact-picker";
+import { readOpenedArtifacts } from "../lib/opened-artifacts";
+import { useAllArtifacts } from "../hooks/useAllArtifacts";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
+import { artifactFileIcon } from "./artifact-file-icon";
 import { startProblemReport } from "../lib/report-problem";
 import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, type PalettePreferences } from "../lib/palette-registry";
 import { previewDocumentThemeStyle } from "../lib/theme";
@@ -63,6 +70,7 @@ import { RoundedInterfaceIcon } from "./SessionInterfaceSwitch";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
 import { useCopyToClipboard, useSessionMenuEntries } from "./SessionContextMenuItems";
@@ -98,6 +106,7 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
@@ -260,6 +269,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	returnFocusRef: { current: Element | null };
 }) {
 	const { i18n, t } = useTranslation();
+	const orchestrators = useOrchestratorMode() === "v2";
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const cloud = useCloudCp();
@@ -274,6 +284,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const restartingProjectIds = useUiStore((s) => s.restartingProjectIds);
 	const developerMode = useUiStore((s) => s.developerMode);
 	const diagnostics = useUiStore((s) => s.developerMode && s.diagnostics);
+	const notificationsEnabled = useNotificationPreferencesStore((s) => s.enabled);
 	const splitPanes = useSplitPanesEnabled();
 	// The palette stays mounted to preserve its close animation and global
 	// shortcut. While closed, commands are invisible, so retain the cached
@@ -339,7 +350,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const headingAvatars = useProjectAvatars(avatarProjects);
 	const actionsHeading = currentProject ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
-			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
+			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
 				<ProjectIcon avatarUrl={headingAvatars.get(projectAvatarKey(currentProject))} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
 			</span>
 			<span className="truncate">{currentProject.name}</span>
@@ -348,7 +359,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// The session's own sidebar mark: spinner, alert, PR state or read dot.
 	const sessionHeading = currentSession ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
-			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
+			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
 				<SessionStatusDot indicator={getSessionRowIndicator(currentSession)} session={currentSession} />
 			</span>
 			<span className="truncate">{currentSession.title}</span>
@@ -551,8 +562,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const locale = useLocaleStore((s) => s.locale);
 	const terminalClickMode = useUiStore((s) => s.terminalClickMode);
 	const chatSendKeyMode = useUiStore((s) => s.chatSendKeyMode);
+	const chatFollowUpMode = useUiStore((s) => s.chatFollowUpMode);
 	const windowTranslucency = useUiStore((s) => s.windowTranslucency);
-	const newDesktopUi = useUiStore((s) => s.newDesktopUi);
+	const pointerCursor = useUiStore((s) => s.pointerCursor);
 	const projectAvatars = useUiStore((s) => s.projectAvatars);
 	const renderMath = useUiStore((s) => s.renderMath);
 	const navigationGestures = useUiStore((s) => s.navigationGestures);
@@ -578,7 +590,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			id: "session-switch-interface",
 			group: "current",
 			title: menu.switchTarget === "chat" ? t("agentSwitch.switchToChat") : t("agentSwitch.switchToTerminal"),
-			icon: <RoundedInterfaceIcon className="size-icon-base" target={menu.switchTarget} />,
+			icon: <RoundedInterfaceIcon className="size-icon-md" target={menu.switchTarget} />,
 			keywords: ["tui", "terminal", "chat", "interface", "ui", "mode"],
 			disabled: action.disabled,
 			...(action.reason ? { disabledReason: action.reason } : {}),
@@ -592,9 +604,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		locale,
 		terminalClickMode,
 		chatSendKeyMode,
+		chatFollowUpMode,
 		toggles: {
 			transparency: windowTranslucency,
-			"interface-v2": newDesktopUi,
+			"pointer-cursor": pointerCursor,
 			"project-avatars": projectAvatars,
 			"render-math": renderMath,
 			"open-orchestrator-on-project-click": openOrchestratorOnProjectClick,
@@ -604,7 +617,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			"developer-mode": developerMode,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, chatFollowUpMode, windowTranslucency, pointerCursor, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [
@@ -616,6 +629,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
 				cloudReady,
+				orchestrators,
 			}, t),
 			...buildShortcutCommands(t, {
 				splitPanes,
@@ -625,7 +639,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					? { session: currentSession && !currentSession.cloud && !currentSession.hostId && !params.hostId ? "local" as const : "elsewhere" as const }
 					: {}),
 			}),
-			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), prefs }),
+			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), notificationsEnabled, prefs }),
 			// The bell's panel and the footer's Connect mobile, which have no route.
 			{ id: "global-notifications", group: "global" as const, title: t("notify.title"), icon: <Bell aria-hidden="true" />, keywords: ["alerts", "inbox", "bell"], action: { kind: "run" as const, run: () => runAppMenuAction("toggle-notifications") } },
 			...(isMac && stayAwake.supported
@@ -639,7 +653,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					]
 				: []),
 		],
-		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, developerMode, diagnostics, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -782,8 +796,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			];
 			return buildChatSearchCommands(hits, t, (hit) => {
 				const workspace = findChatWorkspace(hit.sessionId);
+				const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
 				return {
-					title: workspace?.sessions.find((session) => session.id === hit.sessionId)?.title,
+					title: session?.title,
+					session,
 					// The project is named only when it is not the one on screen.
 					place: workspace && workspace.id !== currentProjectId ? workspace.name : undefined,
 				};
@@ -798,11 +814,30 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// shown but disabled: they may not match what is typed now, so neither a
 	// click, the arrow keys nor Enter can pick one until this query's rows land.
 	const sessionRowsStale = !sessionSearchRows.current;
+	// Artifacts whose name (or project) matches, best first; none until something is
+	// typed. Read only while the palette is open on its root list; closed, the
+	// palette neither reads them nor re-renders on their updates.
+	const artifactsShown = isOpen && view.mode === "root";
+	const { groups: artifactGroups, hostLabels: artifactHostLabels, remote: remoteWorkspaceQuery } = useAllArtifacts({ enabled: artifactsShown });
+	// The opens are read again each time the palette opens.
+	const openedArtifacts = useMemo(() => (artifactsShown ? readOpenedArtifacts() : NO_OPENED_ARTIFACTS), [artifactsShown]);
+	const searchingArtifacts = artifactsShown && query.trim() !== "";
+	const rankedArtifacts = useMemo(
+		() => (searchingArtifacts ? rankArtifacts(pickerArtifacts(artifactGroups, openedArtifacts, { includeBundles: true })) : NO_ARTIFACTS),
+		[searchingArtifacts, artifactGroups, openedArtifacts],
+	);
+	const artifactItems = useMemo(() => {
+		if (!searchingArtifacts) return [];
+		return buildArtifactCommands(searchArtifacts(rankedArtifacts, query), artifactHostLabels).map((item) => {
+			const Icon = item.action?.kind === "open-artifact" ? artifactFileIcon(item.action.row) : undefined;
+			return Icon ? { ...item, icon: <Icon aria-hidden="true" /> } : item;
+		});
+	}, [searchingArtifacts, query, rankedArtifacts, artifactHostLabels]);
 	const sessionSearchItems = useMemo(() => {
 		if (!sessionSearchSettled) return [];
-		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t);
+		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data]);
 		return sessionRowsStale ? items.map((item) => ({ ...item, disabled: true })) : items;
-	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t]);
+	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data]);
 
 	const groups = useMemo(() => {
 		if (view.mode === "session-actions") {
@@ -824,7 +859,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			: rootItems;
 		// A message the session-text group already lists is not repeated as a chat row.
 		const settledChatItems = withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems);
-		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...settledChatItems], query, t);
+		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...settledChatItems], query, t)
+			// Orchestrator V2 shows projects as orchestrators.
+			.map((group) => (orchestrators && group.id === "projects" ? { ...group, label: t("shell.orchestrators") } : group));
 		// Recents are a jumping-off point, so they sit last, capped, and skip
 		// sessions Needs attention already lists. Once a query is typed, transcript
 		// matches follow the commands and sessions, ahead of files and chats.
@@ -845,7 +882,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		if (recents) return [...commandGroups, searchGroup];
 		const at = commandGroups.findIndex((group) => isSearchGroup(group.id as CommandItemModel["group"]));
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
-	}, [view.mode, rootItems, rootContextItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, t, i18n.resolvedLanguage]);
+	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
 
 	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	// Rows a search found for an earlier query stay visible while the next one
@@ -917,9 +954,14 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [createProjectFlowMounted, createProjectFlowPendingOpen]);
 	const openNewProject = useCallback(() => {
 		closePalette();
+		// In V2 the sidebar's New orchestrator dialog answers the same request as ⌘N.
+		if (orchestrators) {
+			useUiStore.getState().requestCreateProject();
+			return;
+		}
 		setCreateProjectFlowStatus("opening");
 		setCreateProjectFlowPendingOpen(true);
-	}, [closePalette]);
+	}, [closePalette, orchestrators]);
 	const handleCreateProjectFlowActiveChange = useCallback((active: boolean) => {
 		setCreateProjectFlowStatus((current) => {
 			if (active) return "open";
@@ -1164,6 +1206,11 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						closePalette();
 						break;
 					}
+				case "open-artifact":
+					void navigate({ to: "/artifacts" });
+					useArtifactsViewStore.getState().requestOpenArtifact({ row: action.row, projectName: action.projectName });
+					closePalette();
+					break;
 				case "open-pr":
 					await aoBridge.app.openExternal(action.url);
 					if (!isCurrentRun()) break;
@@ -1428,7 +1475,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			size="icon-xs"
 			variant="quiet"
 		>
-			<ArrowLeft className="size-icon-base" aria-hidden="true" />
+			<ArrowLeft className="size-icon-md" aria-hidden="true" />
 		</Button>
 	);
 
@@ -1488,7 +1535,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 							}}
 							leading={backButton}
 							trailing={searching
-								? <Loader2 className="size-icon-md shrink-0 animate-spin text-muted-foreground" role="status" aria-label={t("command.searching")} />
+								? <Loader2 className="size-icon-sm shrink-0 animate-spin text-muted-foreground" role="status" aria-label={t("command.searching")} />
 								: null}
 							placeholder={
 								view.mode === "session-actions" || view.mode === "project-actions" || view.mode === "menu-submenu" || view.mode === "choices" || view.mode === "go-to"
@@ -1549,7 +1596,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 								role="alert"
 								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control leading-5 wrap-break-word text-destructive"
 							>
-								<CircleAlert className="mt-0.75 size-icon-md shrink-0" aria-hidden="true" />
+								<CircleAlert className="mt-0.75 size-icon-sm shrink-0" aria-hidden="true" />
 								<span className="min-w-0">{notices.join(" ")}</span>
 							</div>
 						)}
@@ -1566,7 +1613,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 										: view.mode === "root" ? (
 											<>
 												<span className="block text-foreground">{t("command.noResults")}</span>
-												<span className="mt-1 block text-caption">{t("command.noResultsHint")}</span>
+												<span className="mt-1 block text-caption">{orchestrators ? t("command.noResultsHintOrchestrators") : t("command.noResultsHint")}</span>
 											</>
 										) : t("command.noResults")}
 							</CommandEmpty>
@@ -1732,7 +1779,7 @@ function PaletteRow({
 			onSelect={onSelect}
 			className={item.snippet ? "items-start" : undefined}
 		>
-			<span className={cn("flex size-icon-base shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
+			<span className={cn("flex size-icon-md shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
 				{item.status ? (
 					<span className={cn("size-2 rounded-full", item.status.className, item.status.breathe && "animate-status-pulse")} />
 				) : item.icon ? (
@@ -1756,7 +1803,7 @@ function PaletteRow({
 					{/* The other machine's name, drawn as the sidebar draws it beside a
 					    remote project: it may shorten, but a long title never hides it. */}
 					{item.machine ? (
-						<Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink-0 justify-start self-center px-1.5 text-2xs" data-slot="command-item-machine">
+						<Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink-0 justify-start self-center px-1.5 text-caption" data-slot="command-item-machine">
 							<span className="truncate">{item.machine}</span>
 						</Badge>
 					) : null}
@@ -1764,20 +1811,29 @@ function PaletteRow({
 						pathSubtitle ? (
 							// Right-to-left layout puts the ellipsis at the start of a long
 							// path; <bdi> keeps the path itself reading left to right.
-							<span dir="rtl" className="min-w-0 truncate text-left text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">
+							<span dir="rtl" className="min-w-0 truncate text-left text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">
 								<bdi>{item.subtitle}</bdi>
 							</span>
 						) : (
-							<span className="min-w-0 truncate text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.subtitle}</span>
+							<span className="min-w-0 truncate text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.subtitle}</span>
 						)
 					) : null}
 				</span>
 				{item.snippet ? <HighlightedSnippet snippet={item.snippet} /> : null}
 			</span>
+			{item.lastInteractionAt ? (
+				<time
+					className="shrink-0 whitespace-nowrap text-caption tabular-nums text-passive"
+					dateTime={item.lastInteractionAt}
+					title={t("shell.lastMessageAt", { time: formatTimeCompact(item.lastInteractionAt) })}
+				>
+					{formatTimeTerse(item.lastInteractionAt)}
+				</time>
+			) : null}
 			{pending ? (
-				<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
+				<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 			) : item.disabled && item.disabledReason ? (
-				<span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.disabledReason}</span>
+				<span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.disabledReason}</span>
 			) : item.toggled !== undefined ? (
 				// Shows the state only; the row itself is what flips it.
 				<span className="flex shrink-0 items-center">
@@ -1785,15 +1841,15 @@ function PaletteRow({
 					<Switch checked={item.toggled} tabIndex={-1} aria-hidden="true" className="pointer-events-none" />
 				</span>
 			) : item.checked ? (
-				<Check className="size-icon-md" aria-label={t("command.on")} />
+				<Check className="size-icon-sm" aria-label={t("command.on")} />
 			) : keys ? (
 				<CommandShortcut keys={keys} />
 			) : item.state && !opensPicker ? (
-				<span className="shrink-0 text-caption tabular-nums text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.state}</span>
+				<span className="shrink-0 text-caption tabular-nums text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.state}</span>
 			) : opensPicker ? (
-				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">
+				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">
 					{item.state}
-					<ChevronRight className="size-icon-md" aria-hidden="true" />
+					<ChevronRight className="size-icon-sm" aria-hidden="true" />
 				</span>
 			) : null}
 		</CommandItem>
@@ -1857,10 +1913,13 @@ function HighlightedSnippet({ snippet }: { snippet: NonNullable<CommandItemModel
 	}
 	if (cursor < snippet.text.length) parts.push({ text: snippet.text.slice(cursor), hit: false });
 	return (
-		<span className={cn("truncate text-caption leading-body text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75", snippet.code && "font-mono")}>
+		<span className={cn("truncate text-caption leading-body text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground", snippet.code && "font-mono")}>
 			{parts.map((part, index) => part.hit
 				? <span key={index} className="font-medium text-foreground">{part.text}</span>
 				: <span key={index}>{part.text}</span>)}
 		</span>
 	);
 }
+
+const NO_ARTIFACTS: readonly PickerArtifact[] = [];
+const NO_OPENED_ARTIFACTS: ReadonlyMap<string, number> = new Map();

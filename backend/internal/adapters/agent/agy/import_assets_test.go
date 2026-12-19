@@ -194,7 +194,7 @@ func TestImportRecoversWhenOnlyOneOptionalAssetExists(t *testing.T) {
 			if err := os.RemoveAll(r.ConfigDir); err != nil {
 				t.Fatal(err)
 			}
-			p.importVersion = func(context.Context) (string, error) { return "1.5.14", nil }
+			p.importVersion = func(context.Context) (string, error) { return "1.6.0", nil }
 			if again, err := p.PrepareImportedSession(context.Background(), r); err != nil || again != ref {
 				t.Fatalf("partial-asset receipt recovery = %+v, %v", again, err)
 			}
@@ -213,7 +213,7 @@ func TestPreparedImportRecoveryDoesNotCheckInstalledVersion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p.importVersion = func(context.Context) (string, error) { return "1.5.14", tc.err }
+			p.importVersion = func(context.Context) (string, error) { return "1.6.0", tc.err }
 			if err := os.RemoveAll(r.ConfigDir); err != nil {
 				t.Fatal(err)
 			}

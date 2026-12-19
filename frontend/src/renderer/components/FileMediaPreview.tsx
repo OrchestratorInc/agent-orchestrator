@@ -7,8 +7,10 @@ import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { mediaCrossOrigin, type FileMediaKind } from "../lib/file-media";
 import { mediaPlaybackKey, rememberMediaSource } from "../lib/media-playback";
+import { cn } from "../lib/utils";
 import { ArtifactVideoPlayer } from "./artifact-comments/ArtifactCommentsMedia";
 import { LocalArtifactMediaComments, LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { MediaContextMenu } from "./MediaContextMenu";
 import { PdfPreview } from "./PdfPreview";
 import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -75,24 +77,32 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={src} onError={onError} path={path} src={src} />;
 	if (commentQueue && takesComments && (kind === "image" || kind === "video")) {
 		return (
-			<div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden p-3">
-				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onError={onError} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
+			// A video's player keeps its own inset, so the line above its controls runs edge to edge.
+			<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", kind !== "video" && "p-3")}>
+				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onError={onError} onStale={refreshLink} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
 			</div>
 		);
 	}
 	return (
-		<div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden p-3">
+		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", !(kind === "video" && source.kind === "artifact") && "p-3")}>
 			{kind === "image" && imageZoom.controller ? (
-				<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
+				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={refreshLink} src={src}>
+					<div className="size-full min-h-0 min-w-0">
+						<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
+					</div>
+				</MediaContextMenu>
 			) : kind === "image" ? (
-				<img crossOrigin={crossOrigin} alt={path} aria-label={path} className="size-full min-h-0 min-w-0 object-contain" key={src} onError={onError} src={src} />
+				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={refreshLink} src={src}>
+					<img crossOrigin={crossOrigin} alt={path} aria-label={path} className="size-full min-h-0 min-w-0 object-contain" key={src} onError={onError} src={src} />
+				</MediaContextMenu>
 			) : kind === "video" && source.kind === "artifact" ? (
 				// The artifact viewer's player is the comment workspace's, so opening comments keeps it.
 				<div className="size-full min-h-0 min-w-0">
-					<ArtifactVideoPlayer active={active} crossOrigin={crossOrigin} key={src} onError={onError} positionKey={positionKey} src={src} title={path} />
+					<ArtifactVideoPlayer active={active} crossOrigin={crossOrigin} key={src} onError={onError} onStale={refreshLink} positionKey={positionKey} src={src} title={path} />
 				</div>
 			) : kind === "video" ? (
-				<VideoPlayer active={active} crossOrigin={crossOrigin} label={path} onError={onError} src={src} />
+				// A workspace or snapshot file comes from this machine or the daemon: load it whole, so it plays and seeks without waiting.
+				<VideoPlayer active={active} crossOrigin={crossOrigin} label={path} onError={onError} preload="auto" src={src} />
 			) : (
 				<audio crossOrigin={crossOrigin} aria-label={path} className="w-full max-w-lg" controls key={src} onError={onError} preload="metadata" src={src} />
 			)}

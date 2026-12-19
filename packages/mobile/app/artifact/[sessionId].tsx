@@ -1,7 +1,8 @@
+import { Image as ExpoImage } from "expo-image";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, ActivityIndicator, FlatList, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, FlatList, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { ArtifactTextTooLargeError } from "../../lib/api";
@@ -38,6 +39,7 @@ import { MermaidDiagram } from "../../lib/MermaidDiagram";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
+import { ToastHost } from "../../lib/Toast";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 import { toolbarIcon } from "../../lib/toolbarIcon";
 import { font, fontScaleCap, iconSize, radius, space, type } from "../../lib/tokens";
@@ -83,6 +85,7 @@ export default function ArtifactViewerScreen() {
 
 function ArtifactViewerContent() {
 	const glassInset = useGlassBarInset();
+	const insets = useSafeAreaInsets();
 	// `ask` opens a comment on the whole file, from the gallery's Ask the agent.
 	const { sessionId: rawId, path: rawPath, hostId: routeHostId, ask: askParam } = useLocalSearchParams<{ sessionId: string; path?: string; hostId?: string; ask?: string }>();
 	const sessionId = String(rawId ?? "");
@@ -126,9 +129,12 @@ function ArtifactViewerContent() {
 	const pageIndex = artifact && pages ? pages.indexOf(artifact) : -1;
 	const pageCount = pages?.length ?? 0;
 	const leave = useCallback(() => backOr(router), [router]);
-	const { openMenu, menu } = useArtifactActions(sessionId, backend, leave);
+	const { openMenu, menu, toast } = useArtifactActions(sessionId, backend, leave);
 	const openHistory = useCallback((target: SessionArtifact) => {
 		router.push({ pathname: "/sheets/artifact-history", params: { sessionId, path: target.path, name: target.name, hostId: routeHostId } });
+	}, [routeHostId, router, sessionId]);
+	const openPublish = useCallback((target: SessionArtifact) => {
+		router.push({ pathname: "/artifact-share/[sessionId]", params: { sessionId, path: target.path, hostId: routeHostId } });
 	}, [routeHostId, router, sessionId]);
 
 	// The open comment: on selected text (`quote`), or on the whole file. `key`
@@ -236,7 +242,7 @@ function ArtifactViewerContent() {
 	const headerItems = useMemo(() => artifact ? (
 		<Stack.Toolbar placement="right">
 			{canShowArtifactHistory(artifact) ? <Stack.Toolbar.Button icon={toolbarIcon("history")} accessibilityLabel="Version history" onPress={() => openHistory(artifact)} /> : null}
-			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Artifact actions" onPress={() => openMenu(artifact, { inViewer: true, onAsk: () => askAbout(), onHistory: () => openHistory(artifact) })} />
+			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Artifact actions" onPress={() => openMenu(artifact, { inViewer: true, onPublish: () => openPublish(artifact), onAsk: () => askAbout(), onHistory: () => openHistory(artifact) })} />
 		</Stack.Toolbar>
 	) : null, [artifact, askAbout, openHistory, openMenu]);
 	const openReview = useCallback(() => {
@@ -297,6 +303,7 @@ function ArtifactViewerContent() {
 				<ReviewButton count={review.comments.length} bottomOffset={filmstrip ? STRIP_HEIGHT + space.sm : 0} onPress={openReview} />
 			)}
 			{menu}
+			<ToastHost toast={toast} bottomOffset={filmstrip ? insets.bottom + STRIP_HEIGHT + space.sm : undefined} />
 		</View>
 	);
 }
@@ -405,7 +412,7 @@ function ArtifactFilmstrip({ backend, sessionId, artifacts, index, versionOf, on
 	const list = useRef<FlatList<SessionArtifact>>(null);
 	// Tiles that are on screen may load their preview; the others let theirs go.
 	const [visiblePaths, setVisiblePaths] = useState<ReadonlySet<string>>(() => new Set());
-	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<SessionArtifact>[] }) => {
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: SessionArtifact | null }> }) => {
 		setVisiblePaths(new Set(viewableItems.flatMap((token) => token.item ? [token.item.path] : [])));
 	}).current;
 	const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50, minimumViewTime: 120 }).current;
@@ -513,7 +520,7 @@ function StripPreview({ backend, sessionId, artifact, failed, visible, versionOf
 	const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;
 	const verified = useVerifiedOnMount(backend);
 	const previewing = verified && !wanted && hasContentThumbnail(artifact) && !failed;
-	if (picture) return <Image accessibilityIgnoresInvertColors source={imageSourceForPlatform(picture)} resizeMode="cover" onError={() => onFailed(artifact.path, artifact.updatedAt)} style={StyleSheet.absoluteFill} />;
+	if (picture) return <ExpoImage accessibilityIgnoresInvertColors source={picture} contentFit="cover" cachePolicy="memory-disk" recyclingKey={picture.uri} onError={() => onFailed(artifact.path, artifact.updatedAt)} style={StyleSheet.absoluteFill} />;
 	if (previewing) return <ArtifactThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} versionOf={versionOf} onFailed={() => onFailed(artifact.path, artifact.updatedAt)} />;
 	return <Feather name={visual.icon} size={18} color={visual.color} />;
 }

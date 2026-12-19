@@ -2,6 +2,8 @@ import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts,
 import { resolveArtifactReference } from "./artifactPageInliner";
 import { parseVersion, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
+import type { PRCheck, PRCheckStatus, PRMergeQueueFacts } from "../../shared/pr/pr-readiness";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, normalizeServerHost, type ServerConfig } from "./config";
 import type { DesktopTelemetryIdentity } from "./telemetry/telemetry";
 import { cachedInstallId, getInstallId } from "./installId";
@@ -108,6 +110,13 @@ export type DashboardSession = {
 	 * read it through `eventAtOf`, which falls back.
 	 */
 	lastEventAt?: string;
+	/** When a person or the project's orchestrator last messaged the worker: the board's order, as on desktop. */
+	lastInteractionAt?: string | null;
+	lastUserMessageAt?: string | null;
+	/** When the agent last finished a turn; read state from the daemon, absent on older ones. */
+	replyAt?: string | null;
+	readAt?: string | null;
+	unread?: boolean;
 	pr?: DashboardPR | null;
 	prs?: DashboardPR[];
 	metadata?: Record<string, string>;
@@ -306,6 +315,11 @@ type WireSession = {
 	createdAt?: string;
 	updatedAt?: string;
 	lastEventAt?: string;
+	lastInteractionAt?: string | null;
+	lastUserMessageAt?: string | null;
+	replyAt?: string | null;
+	readAt?: string | null;
+	unread?: boolean;
 	previewUrl?: string;
 	isPinned?: boolean;
 	pinnedAt?: string | null;
@@ -398,6 +412,11 @@ function mapSession(s: WireSession): DashboardSession {
 		createdAt: s.createdAt ?? "",
 		lastActivityAt: activityLastAt(s.activity) ?? s.updatedAt ?? s.createdAt ?? "",
 		lastEventAt: s.lastEventAt || undefined,
+		lastInteractionAt: s.lastInteractionAt || null,
+		lastUserMessageAt: s.lastUserMessageAt || null,
+		replyAt: s.replyAt || null,
+		readAt: s.readAt || null,
+		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
 		pr: prs[0] ?? null,
 		prs,
 		previewUrl: s.previewUrl ?? null,
@@ -446,6 +465,7 @@ export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
 // outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
 // as a failure.
 export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
+export const SESSION_SWITCH_TIMEOUT_MS = 45_000;
 // A spawn, an orchestrator start, a restore and a resume run the project's
 // Setup inside the request, and the daemon bounds them by Setup's own step
 // limits (30 minutes each by default) on top of a 2-minute base. Hanging up
@@ -841,7 +861,16 @@ export type SessionDeviceLease = {
 	sessionId: string;
 	provider: string;
 	reason: string;
-	device: { id: string; name: string; platform: "ios" | "android"; version?: string; booted: boolean };
+	device: {
+		id: string;
+		name: string;
+		platform: "ios" | "android";
+		version?: string;
+		booted: boolean;
+		/** A real phone connected to the desktop, not a simulator or emulator: never started or shut down from AO. */
+		physical?: boolean;
+		problem?: "unauthorized" | "offline" | "disconnected" | "no_permission";
+	};
 	/** The device was shut down after going unused; the lease still holds it, and opening it starts it again. */
 	suspended?: boolean;
 	/** AO is booting the device now. */
@@ -888,7 +917,7 @@ export type DeviceStatus = {
 	enabled: boolean;
 	state: "off" | "installing" | "ready" | "error";
 	error?: string;
-	platforms: { platform: "ios" | "android"; available: boolean; reason?: string }[];
+	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean }[];
 	devices: DeviceSummary[];
 	leases: { sessionId: string; device: { id: string } }[];
 };
@@ -1119,6 +1148,66 @@ export async function deleteArtifact(cfg: ServerConfig, sessionId: string, path:
 	return mapSession(data?.session ?? data);
 }
 
+/**
+ * A machine's artifact prepared for publishing (daemon: artifact-snapshots).
+ * The daemon copied and hashed it, and for an HTML page the files it uses;
+ * it uploads the parts the phone presigns. It never publishes: the phone
+ * starts, presigns and finalizes the link with the person's Cloud sign-in.
+ */
+export type ArtifactSnapshot = {
+	id: string;
+	path: string;
+	name: string;
+	size: number;
+	sha256: string;
+	fingerprint: string;
+	/** For an HTML page: the files it uses, by the path its link serves them at. */
+	files: Array<{ path: string; artifactPath: string; size: number; sha256: string }>;
+	skipped: Array<{ reference: string; reason: string }>;
+	sentBytes: number;
+	totalBytes: number;
+	uploads: Array<{ file: string; partSize: number; parts: Array<{ partNumber: number; state: "pending" | "sending" | "done" | "failed"; etag?: string; error?: string }> }>;
+};
+
+/**
+ * Copying and hashing a large file can take a while, but only a machine that
+ * still answers is waited for: an unreachable one fails in seconds, as a
+ * Setup's long request does.
+ */
+const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+const SNAPSHOT_LANE: RequestLaneOptions = { whileHostAnswers: true, priority: "long" };
+
+function artifactSnapshotsPath(sessionId: string, id?: string): string {
+	const base = `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-snapshots`;
+	return id ? `${base}/${encodeURIComponent(id)}` : base;
+}
+
+export async function prepareArtifactSnapshot(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId), { ...init, method: "POST", body: JSON.stringify({ path }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function getArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId, id), init);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+/** One file's part hashes, for the part size its upload was started with; `file` is "" for the published file. */
+export async function artifactSnapshotPartHashes(cfg: ServerConfig, sessionId: string, id: string, file: string, partSize: number, init?: Pick<RequestInit, "signal">): Promise<Array<{ partNumber: number; sha256: string }>> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/part-hashes`, { ...init, method: "POST", body: JSON.stringify({ file, partSize }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).parts ?? [];
+}
+
+/** Hands the daemon presigned part URLs to send one file's parts to; it answers at once. */
+export async function uploadArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, file: string, parts: Array<{ partNumber: number; method: string; url: string; headers: Record<string, string>; size: number }>, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/uploads`, { ...init, method: "POST", body: JSON.stringify({ file, parts }) });
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function discardArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string): Promise<void> {
+	await req(cfg, artifactSnapshotsPath(sessionId, id), { method: "DELETE" });
+}
+
 function artifactVersionsPath(sessionId: string): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-versions`;
 }
@@ -1189,6 +1278,7 @@ export type AgentCatalog = {
 };
 
 export type AgentModelInfo = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	isDefault?: boolean;
@@ -1196,6 +1286,8 @@ export type AgentModelInfo = {
 	/** The effort levels this model takes, lowest first; absent for one that takes none. */
 	efforts?: string[];
 	defaultEffort?: string;
+	/** The model can run on the provider's faster tier, so a new task may start in Fast mode. */
+	supportsFast?: boolean;
 };
 export type AgentModelCatalog = {
 	agentId: string;
@@ -1306,6 +1398,17 @@ export async function getAgentModels(cfg: ServerConfig, agent: string, projectId
 }
 
 /**
+ * The permission modes each agent's chat runs in, as the machine checked them
+ * (desktop's useChatPermissionModes): what a switch to that agent can start
+ * in. An agent whose check has not finished is left out.
+ */
+export async function getChatPermissionModes(cfg: ServerConfig, agents: readonly string[]): Promise<Map<string, ApprovalMode[]>> {
+	const res = await req(cfg, `${API}/agents/chat/permission-modes?agents=${encodeURIComponent(agents.join(","))}`);
+	const body = await res.json() as { agents?: { agent: string; modes: ApprovalMode[] }[] };
+	return new Map((body.agents ?? []).map((entry) => [entry.agent, entry.modes]));
+}
+
+/**
  * The skills an agent offers in a project before any session of it runs, read
  * by the machine from the agent's own skill folders: the new task page's "/"
  * list. Without a project only the user's own skills come back. A machine on a
@@ -1409,8 +1512,7 @@ export type NotificationType =
 	| "pr_merged"
 	| "pr_closed_unmerged"
 	| "review_completed"
-	| "review_changes_requested"
-	| "browser_approval";
+	| "review_changes_requested";
 
 export type NotificationRecord = {
 	id: string;
@@ -1471,6 +1573,8 @@ export async function markAllNotificationsRead(cfg: ServerConfig, ids?: string[]
 // 8s poll. Shape mirrors SessionPRSummary in
 // backend/internal/httpd/controllers/dto.go.
 
+export type { PRCheck, PRCheckStatus };
+export type PRMergeQueueEntry = PRMergeQueueFacts;
 export type PRFailingCheck = { name: string; status?: string; conclusion?: string; url?: string };
 export type PRConflictFile = { path: string; url?: string };
 export type PRReviewCommentLink = {
@@ -1523,7 +1627,12 @@ export type SessionPRSummary = {
 	additions: number;
 	deletions: number;
 	changedFiles: number;
-	ci: { state: "unknown" | "pending" | "passing" | "failing"; failingChecks: PRFailingCheck[] };
+	ci: {
+		state: "unknown" | "pending" | "passing" | "failing";
+		failingChecks: PRFailingCheck[];
+		/** Every check on the head commit, once details load; absent from Cloud, which lists only failures. */
+		checks?: PRCheck[];
+	};
 	review: {
 		decision: "none" | "approved" | "changes_requested" | "review_required";
 		hasUnresolvedHumanComments: boolean;
@@ -1546,14 +1655,55 @@ export type SessionPRSummary = {
 		conflictFiles?: PRConflictFile[];
 	};
 	updatedAt?: string;
+	/** Its place in the base branch's merge queue, while it waits there. */
+	mergeQueue?: PRMergeQueueEntry | null;
+	/** The base branch merges through a queue: merging adds the PR to it. */
+	mergeQueueRequired?: boolean;
+	/** The PR's body as the forge has it, markdown; cut short when descriptionTruncated. */
+	description?: string;
+	descriptionTruncated?: boolean;
+	createdAt?: string;
+	commitCount?: number;
 };
 
-/** Squash-merges a session PR the way desktop does, fenced to the head commit on screen. */
-export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">): Promise<void> {
-	if (!pr.headSha) throw new Error(`PR #${pr.number} has no head commit yet; refresh and try again.`);
-	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
+export type PRMergeMethod = "squash" | "merge" | "rebase";
+
+/**
+ * Merges a session PR the way desktop does, fenced to the head commit on
+ * screen: squash unless told otherwise. A PR whose repository needs a merge
+ * queue joins it instead, and `queued` says so. allowNoChecks lets the daemon
+ * merge a PR nothing checks, which the page only offers once it has settled.
+ */
+export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">, options: { method?: PRMergeMethod } = {}): Promise<{ queued: boolean }> {
+	if (!pr.headSha) throw new AoError("PR_HEAD_UNKNOWN", `PR #${pr.number} has no head commit yet; refresh and try again.`);
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
 		method: "POST",
-		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha }),
+		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha, method: options.method ?? "squash", allowNoChecks: true }),
+	});
+	const data = await res.json().catch(() => undefined);
+	return { queued: Boolean(data?.queue) };
+}
+
+export type PRStateAction = "close" | "reopen" | "ready" | "draft";
+
+/** Closes, reopens, marks ready or converts to draft, as desktop's state menu does. */
+/** The state the change left the PR in, as the daemon says: reopening a closed draft leaves a draft. */
+export async function changePRState(cfg: ServerConfig, pr: { number: number; url: string }, action: PRStateAction): Promise<PRChangedState | undefined> {
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/state`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url, action }),
+	});
+	const state: unknown = (await res.json().catch(() => undefined))?.state;
+	return state === "open" || state === "draft" || state === "closed" ? state : undefined;
+}
+
+export type PRChangedState = "open" | "draft" | "closed";
+
+/** Takes the PR out of its base branch's merge queue. */
+export async function dequeuePR(cfg: ServerConfig, pr: { number: number; url: string }): Promise<void> {
+	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/dequeue`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url }),
 	});
 }
 
@@ -1755,6 +1905,16 @@ export async function unpinSession(cfg: ServerConfig, id: string): Promise<void>
 	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/pin`, { method: "DELETE" });
 }
 
+/** Reads a session up to the reply the app showed; a newer reply stays unread. */
+export async function markSessionRead(cfg: ServerConfig, id: string, upTo: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ upTo }) });
+}
+
+/** Marks a session's last reply unread again. */
+export async function markSessionUnread(cfg: ServerConfig, id: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ unread: true }) });
+}
+
 /** Automatically launch a review whenever this session's PR head changes. */
 export async function setSessionAutoReview(cfg: ServerConfig, id: string, enabled: boolean): Promise<DashboardSession> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/auto-review`, {
@@ -1858,7 +2018,7 @@ export async function sendMessage(cfg: ServerConfig, id: string, message: string
 
 export async function spawnSession(
 	cfg: ServerConfig,
-	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
+	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; effort?: string; fastMode?: boolean; approvalMode?: ApprovalMode; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
 	const res = await setupReq(cfg, `${API}/sessions`, {
 		method: "POST",
@@ -1872,6 +2032,9 @@ export async function spawnSession(
 			harness: opts.harness || undefined,
 			model: opts.model || undefined,
 			effort: opts.effort || undefined,
+			// Sent only when on, as desktop sends it: the daemon refuses Fast mode
+			// for a model without a faster tier, and off is the default anyway.
+			fastMode: opts.fastMode || undefined,
 			accountId: opts.accountId || undefined,
 			// Omitted keeps the project's policy (Auto when it names none).
 			approvalMode: opts.approvalMode || undefined,
@@ -1908,7 +2071,7 @@ export async function getSession(cfg: ServerConfig, id: string): Promise<Dashboa
 
 export async function delegateTask(
 	cfg: ServerConfig,
-	opts: { projectId: string; brief: string; agent?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
+	opts: { projectId: string; brief: string; agent?: string; model?: string; effort?: string; fastMode?: boolean; approvalMode?: ApprovalMode; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
 	const res = await setupReq(cfg, `${API}/orchestrators/delegate`, {
 		method: "POST",
@@ -1919,6 +2082,8 @@ export async function delegateTask(
 			agent: opts.agent || undefined,
 			model: opts.model || undefined,
 			effort: opts.effort || undefined,
+			// Only when on, as spawnSession sends it.
+			fastMode: opts.fastMode || undefined,
 			accountId: opts.accountId || undefined,
 			approvalMode: opts.approvalMode || undefined,
 			mode: opts.mode,

@@ -1,16 +1,18 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "./ChatComposer";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { QueuedMessageDock } from "./QueuedMessageDock";
 import { chatFixture } from "../../lib/chat-fixture";
+import { useUiStore } from "../../stores/ui-store";
 import { typeInLexicalEditor } from "../../test/lexical";
 import { renderChat as render } from "../../test/render-chat";
 
 const png = (name = "shot.png") =>
 	new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
+beforeEach(() => useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" }));
 afterEach(() => vi.unstubAllGlobals());
 
 // Steering sends guidance INTO the running turn instead of queueing behind it. The
@@ -58,15 +60,35 @@ describe("ChatComposer steering", () => {
 		expect(onSteer).not.toHaveBeenCalled();
 	});
 
-	it("keeps Cmd/Ctrl+Enter steering available without advertising it", async () => {
+	it("surfaces the steer shortcut in the placeholder and steers on Cmd/Ctrl+Enter", async () => {
 		const onSteer = vi.fn().mockResolvedValue(undefined);
 		composer({ onSteer });
+		const field = screen.getByRole("combobox");
+		expect(field).toHaveAccessibleDescription(/to steer$/);
 
-		await typeInLexicalEditor(screen.getByRole("combobox"), "steer this draft");
+		await typeInLexicalEditor(field, "steer this draft");
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 
 		expect(onSteer).toHaveBeenCalledWith("steer this draft");
-		expect(screen.queryByText(/steer/i)).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Steer" })).not.toBeInTheDocument();
+	});
+
+	it("surfaces queue-on-modifier in the placeholder and steers by default when configured", async () => {
+		useUiStore.getState().setChatFollowUpMode("steer");
+		const onSteer = vi.fn().mockResolvedValue(undefined);
+		const onSend = vi.fn();
+		composer({ onSteer, onSend });
+		const field = screen.getByRole("combobox");
+		expect(field).toHaveAccessibleDescription(/Steer the agent, or .* to queue/);
+
+		await typeInLexicalEditor(field, "steer by default");
+		await userEvent.keyboard("{Enter}");
+		expect(onSteer).toHaveBeenCalledWith("steer by default");
+		expect(onSend).not.toHaveBeenCalled();
+
+		await typeInLexicalEditor(field, "queue explicitly");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		expect(onSend).toHaveBeenCalledWith("queue explicitly");
 	});
 
 	it("steers the next queued message on Cmd/Ctrl+Enter in the empty composer, not on plain Enter", async () => {
@@ -994,7 +1016,7 @@ describe("ChatWorkspace steering", () => {
 				}}
 			/>,
 		);
-		const carried = screen.getByText(/Rename the pairing helper/);
+		const carried = screen.getByText("Automation update");
 		const answer = screen.getByText("Writing the explainer first.");
 		expect(carried.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
@@ -1257,7 +1279,7 @@ describe("ChatWorkspace steering", () => {
 			fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
 		});
 		const echo = await screen.findByText("Then update the docs", { selector: ":not([contenteditable] *)" });
-		expect(screen.getByText(/Rename the pairing helper/).compareDocumentPosition(echo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Automation update").compareDocumentPosition(echo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it("keeps each steer's carried rows before the next row when many steers carry turns", () => {

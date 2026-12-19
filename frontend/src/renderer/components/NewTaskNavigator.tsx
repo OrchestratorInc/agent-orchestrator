@@ -5,8 +5,9 @@ import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudSession } from "../lib/cloud-session";
-import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { CODER_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
+import { refreshAfterCreate } from "../lib/created-session";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
@@ -88,6 +89,7 @@ export function NewTaskNavigator() {
 			setDialog((current) => current.open ? current : { open: true, projectId, hostId });
 			return;
 		}
+		useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
 		void navigate({
 			to: "/new",
 			search: {
@@ -102,7 +104,7 @@ export function NewTaskNavigator() {
 
 	const handleCreated = async (sessionId: string) => {
 		if (!dialog.projectId) return;
-		await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(dialog.hostId) });
+		await refreshAfterCreate(queryClient, sessionId, dialog.hostId);
 		void navigate(sessionNavigateTarget(dialog.projectId, sessionId, dialog.hostId));
 	};
 

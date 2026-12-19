@@ -25,7 +25,7 @@ vi.mock("react-native", () => ({
 vi.mock("./BoardTabBar", () => ({ BoardTabBar: (props: object) => createElement("BoardTabBar", props) }));
 const reselect = vi.hoisted(() => vi.fn());
 vi.mock("./boardTabReselect", () => ({ reselectBoardTab: reselect }));
-vi.mock("expo-router/unstable-native-tabs", () => {
+vi.mock("expo-router/native-tabs", () => {
 	const host = (name: string) => ({ children, ...props }: { children?: ReactNode }) => createElement(name, props, children);
 	const NativeTabs = Object.assign(({ children, ...props }: { children?: ReactNode }) => {
 		fixtures.tabRenders++;
@@ -36,7 +36,10 @@ vi.mock("expo-router/unstable-native-tabs", () => {
 	return { NativeTabs };
 });
 vi.mock("expo-router", () => ({ useRouter: () => fixtures.router, usePathname: () => fixtures.pathname }));
-vi.mock("./store", () => ({ useApp: () => ({ allSessions: fixtures.sessions }) }));
+vi.mock("./store", () => ({
+	useApp: () => ({ allSessions: fixtures.sessions }),
+	useAppSelector: (selector: (s: { allSessions: typeof fixtures.sessions }) => unknown) => selector({ allSessions: fixtures.sessions }),
+}));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme }));
 
 import BoardTabsLayout from "../app/(tabs)/_layout";

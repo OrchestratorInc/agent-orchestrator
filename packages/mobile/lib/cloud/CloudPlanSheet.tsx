@@ -8,7 +8,7 @@ import { space, type } from "../tokens";
 import { SheetScreen } from "../ui";
 import { useCloud } from "./CloudProvider";
 import { planResetCopy } from "./errors";
-import { cloudPlanView, freePlanSummary, PLAN_DESKTOP_NOTE, planRefusalTitle } from "./plan";
+import { cloudPlanView, FREE_HOUR_SHEET_BODY, FREE_HOUR_USED_CODE, freePlanSummary, PLAN_DESKTOP_NOTE, planRefusalTitle } from "./plan";
 import type { PlanSheetParams } from "./planRefusal";
 import { useCloudPlan } from "./planStore";
 
@@ -16,6 +16,7 @@ import { useCloudPlan } from "./planStore";
  * Why the organization's plan refused a request, in Cloud's own words and
  * with when it lifts, over the plan's usage: the same rows the conversation's
  * usage sheet draws. Opened by any refusal, and from New task without one.
+ * The free first hour shows as its minutes, and as used once it runs out.
  * It sells nothing: plans are chosen on the desktop, and it says only that,
  * with no link. No other explainers: the reason and the numbers carry it.
  */
@@ -25,7 +26,9 @@ export function CloudPlanSheet({ code, message, resetsAt }: PlanSheetParams) {
 	const plan = useCloudPlan(client, org?.id);
 	const view = plan?.summary ? cloudPlanView(plan.summary) : undefined;
 	// The usage rows say when each window resets; without them the reason does.
-	const reason = code ? [message, view?.kind === "paid" ? undefined : planResetCopy(resetsAt)].filter(Boolean).join(" ") : undefined;
+	// A used free hour's title already says so: the line under it says only what happens to the work.
+	const reason = code === FREE_HOUR_USED_CODE ? FREE_HOUR_SHEET_BODY
+		: code ? [message, view?.kind === "paid" ? undefined : planResetCopy(resetsAt)].filter(Boolean).join(" ") : undefined;
 	return (
 		<SheetScreen title={planRefusalTitle(code)} subtitle={code ? undefined : org?.displayName}>
 			{reason ? <Text style={styles.reason}>{reason}</Text> : null}
@@ -35,7 +38,16 @@ export function CloudPlanSheet({ code, message, resetsAt }: PlanSheetParams) {
 			{plan?.status === "failed" ? <Text style={styles.note}>Couldn't load your plan's usage.</Text> : null}
 			{view?.kind === "free" ? (
 				<View style={styles.rows}>
-					<UsageRow label="Free plan" value={freePlanSummary(org?.offering)} />
+					<UsageRow label="Free plan" value={view.freeHourUsed ? "Free hour used" : freePlanSummary(org?.offering)} />
+				</View>
+			) : null}
+			{view?.kind === "freeHour" ? (
+				<View style={styles.rows}>
+					<UsageRow
+						label={view.meter.label}
+						value={view.meter.value}
+						meter={{ percent: Math.round(view.meter.fraction * 100), fill: Math.max(2, view.meter.fraction * 100), severity: view.meter.severity }}
+					/>
 				</View>
 			) : null}
 			{view?.kind === "paid" ? (
@@ -54,7 +66,7 @@ export function CloudPlanSheet({ code, message, resetsAt }: PlanSheetParams) {
 					{view.total ? <UsageRow label="Total sessions" value={view.total.value} /> : null}
 				</View>
 			) : null}
-			{view?.kind === "free" || view?.kind === "paid" ? <Text style={styles.note} testID="cloud-plan-desktop-note">{PLAN_DESKTOP_NOTE}</Text> : null}
+			{view?.kind === "free" || view?.kind === "freeHour" || view?.kind === "paid" ? <Text style={styles.note} testID="cloud-plan-desktop-note">{PLAN_DESKTOP_NOTE}</Text> : null}
 		</SheetScreen>
 	);
 }

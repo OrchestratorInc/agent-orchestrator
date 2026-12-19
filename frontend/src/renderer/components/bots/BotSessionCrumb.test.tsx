@@ -36,4 +36,17 @@ describe("BotSessionCrumb", () => {
 		rerender(<BotSessionCrumb botId="b1" />);
 		expect(container).toBeEmptyDOMElement();
 	});
+
+	it("shows the outside bot that owns the session, even with Bots off", () => {
+		state.enabled = false;
+		render(<BotSessionCrumb botId="b1" ownerName="Grok Bot" />);
+		expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Grok Bot");
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("keeps the link to the bot that started the session when an outside bot owns it", () => {
+		render(<BotSessionCrumb botId="b1" ownerName="Grok Bot" />);
+		expect(screen.getByRole("button", { name: "Open Bot 1" })).toBeInTheDocument();
+		expect(screen.getByText("Grok Bot")).toBeInTheDocument();
+	});
 });
