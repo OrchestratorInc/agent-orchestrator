@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -152,6 +153,69 @@ func TestACPExistingToolUpdateAndNestedToolDoNotSplitUnnamedMessage(t *testing.T
 	}
 	if len(completed) != 1 || completed[0].Text != "Part 1 Part 2." {
 		t.Fatalf("expected 1 unsplit message 'Part 1 Part 2.', got %+v", completed)
+	}
+}
+
+// The frame order agy 1.5.27 sends when a background command finishes inside
+// the prompt: its reply, usage, the known tool's completion, then a new reply.
+func TestACPAgyUsageUpdateEndsUnnamedReply(t *testing.T) {
+	for _, tc := range []struct {
+		harness domain.AgentHarness
+		want    []string
+	}{
+		{domain.HarnessAgy, []string{"Started.", "\n\nFinished."}},
+		{domain.HarnessQwen, []string{"Started.\n\nFinished."}},
+	} {
+		t.Run(string(tc.harness), func(t *testing.T) {
+			agent := &fakeAgent{}
+			agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+				send := func(update acpsdk.SessionUpdate) {
+					_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: update})
+				}
+				send(acpsdk.UpdateAgentThoughtText("Start it in the background."))
+				send(usageUpdate())
+				send(acpsdk.StartToolCall("call-bg", "sleep 25 && echo done",
+					acpsdk.WithStartKind(acpsdk.ToolKindExecute),
+					acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress)))
+				send(acpsdk.UpdateAgentMessageText("Started."))
+				send(usageUpdate())
+				send(acpsdk.UpdateToolCall("call-bg", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted)))
+				send(acpsdk.UpdateAgentMessageText("\n\nFinished."))
+				send(usageUpdate())
+				return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+			}
+
+			driver := New(Config{
+				Harness:      tc.harness,
+				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+				Probe:        func(context.Context) error { return nil },
+				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+
+			opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer opened.Close()
+
+			turn := startTurn(t, opened, "run it in the background")
+			seen := collectUntil(t, opened.Events(), func(e ports.ChatEvent) bool {
+				return e.Kind == ports.ChatEventTurnCompleted && e.ProviderTurnID == turn
+			})
+
+			var got []string
+			ids := map[string]bool{}
+			for _, e := range seen {
+				if e.Kind == ports.ChatEventMessageCompleted {
+					got = append(got, e.Text)
+					ids[e.ProviderItemID] = true
+				}
+			}
+			if !slices.Equal(got, tc.want) || len(ids) != len(tc.want) {
+				t.Fatalf("completed messages = %q in %d items, want %q", got, len(ids), tc.want)
+			}
+		})
 	}
 }
 

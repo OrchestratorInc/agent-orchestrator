@@ -229,3 +229,43 @@ func TestReplayWhitespaceMatchingStaysHermesOnly(t *testing.T) {
 		})
 	}
 }
+
+// Antigravity's usage update ends each reply live, so AO records a background
+// follow-up apart, while session/load replays the turn's reply as one message.
+func TestAgyReplayOfLiveSplitReplyIsAlreadyProjected(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessAgy, domain.HarnessQwen} {
+		t.Run(string(harness), func(t *testing.T) {
+			turns := []domain.ConversationTurn{{ID: "ao-turn", HandledBySessionID: testCheckpointSession,
+				ProviderTurnID: "native-turn-1", State: domain.TurnStateCompleted}}
+			messages := []domain.ConversationMessage{
+				{TurnID: "ao-turn", Sequence: 1, Role: domain.MessageRoleUser, Text: "Run it in the background"},
+				{TurnID: "ao-turn", Sequence: 2, Role: domain.MessageRoleAssistant,
+					ProviderItemID: "assistant-live", Text: "Started."},
+				{TurnID: "ao-turn", Sequence: 3, Role: domain.MessageRoleAssistant,
+					ProviderItemID: "assistant-live-1", Text: "\n\nFinished."},
+			}
+			events := []ports.ChatEvent{
+				{Kind: ports.ChatEventUserMessageCompleted, ProviderEventID: "history-user",
+					ProviderTurnID: "native-turn-1", Text: "Run it in the background"},
+				{Kind: ports.ChatEventMessageCompleted, ProviderEventID: "history-answer",
+					ProviderTurnID: "native-turn-1", ProviderItemID: "assistant-replay", Text: "Started.\n\nFinished."},
+				{Kind: ports.ChatEventTurnCompleted, ProviderEventID: "history-complete",
+					ProviderTurnID: "native-turn-1", TurnState: domain.TurnStateCompleted},
+			}
+			agy := harness == domain.HarnessAgy
+
+			reimported := slices.ContainsFunc(reconcileNativeHistoryForHarness(harness, events, turns, messages, nil),
+				func(event ports.ChatEvent) bool { return event.Kind == ports.ChatEventMessageCompleted })
+			if reimported == agy {
+				t.Fatalf("merged reply re-imported = %v, want %v", reimported, !agy)
+			}
+
+			checkpoint := nativeHistoryCheckpoint{harness: harness}
+			checkpoint.captureAOHighWater(testCheckpointSession, turns, messages, nil)
+			mismatched := slices.Contains(checkpoint.mismatches(events, turns, messages, nil), ports.ChatHistoryMismatchAOHighWater)
+			if mismatched == agy {
+				t.Fatalf("high-water mismatch = %v, want %v", mismatched, !agy)
+			}
+		})
+	}
+}
