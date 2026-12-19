@@ -1825,7 +1825,10 @@ function PaletteRow({
 				<time
 					className="shrink-0 whitespace-nowrap text-caption tabular-nums text-passive"
 					dateTime={item.lastInteractionAt}
-					title={t("shell.lastMessageAt", { time: formatTimeCompact(item.lastInteractionAt) })}
+					title={t(
+						item.lastInteractionSource === "updated" ? "shell.updatedAt" : "shell.lastMessageAt",
+						{ time: formatTimeCompact(item.lastInteractionAt) },
+					)}
 				>
 					{formatTimeTerse(item.lastInteractionAt)}
 				</time>

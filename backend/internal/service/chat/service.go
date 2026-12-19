@@ -77,6 +77,7 @@ type Service struct {
 	notify                 func(context.Context, ports.NotificationIntent) error
 	resolveNotification    func(context.Context, ports.NotificationResolution) error
 	repliesNotify          func(context.Context) bool
+	orchestratorReply      func(context.Context, domain.SessionRecord) (string, bool, bool)
 	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	telemetry              chatTelemetry
@@ -411,6 +412,9 @@ type Options struct {
 	// RepliesNotify reports whether a finished reply may notify: the app's
 	// Notifications revamp preview is on. Nil, or false, sends none.
 	RepliesNotify func(context.Context) bool
+	// OrchestratorReply gives a V2 orchestrator's name and whether its questions
+	// are muted; ok is false for any other session.
+	OrchestratorReply func(ctx context.Context, rec domain.SessionRecord) (name string, muted, ok bool)
 	// TurnsDispatched is told the client message ids of the messages a session
 	// just handed to its agent, for delivery latency telemetry. It must not
 	// block. Nil skips it.
@@ -461,6 +465,7 @@ func New(opts Options) *Service {
 		notify:                 opts.Notify,
 		resolveNotification:    opts.ResolveNotification,
 		repliesNotify:          opts.RepliesNotify,
+		orchestratorReply:      opts.OrchestratorReply,
 		turnsDispatched:        opts.TurnsDispatched,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,

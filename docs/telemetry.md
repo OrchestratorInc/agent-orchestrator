@@ -1620,6 +1620,16 @@ Properties on `ao.usage.ui_performance`:
   from the browser's Event Timing API, which reports only interactions of
   40 ms or more, so `interaction_p98_ms` is 0 when none reached 40 ms: a
   fallback, not a measured duration.
+- Slow clicks and keys, each counted once, from the event that first took it
+  over 200 ms: `slow_interaction_keyboard_count` and
+  `slow_interaction_pointer_count` (key presses, and clicks and taps), and
+  where their time went, in total: `slow_interaction_delay_ms` (waiting for
+  the app before any handler ran), `slow_interaction_processing_ms` (the
+  handlers) and `slow_interaction_presentation_ms` (from the handlers to the
+  next frame on screen). `slow_interaction_top_surface` is the UI surface with
+  the most slow interactions, a value from the closed list in "UI usage" (such
+  as `composer` or `sidebar`), named from the element the input landed on; it
+  is left out when none had one. No element, id, text or selector is sent.
 - Frozen frames: `long_frame_count` (frames that took over 50 ms and that
   someone could notice: an input arrived during the frame, or it drew to the
   screen while the user was active, within five minutes of their last input),

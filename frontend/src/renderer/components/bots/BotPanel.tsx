@@ -105,12 +105,13 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 						<WorkspaceEntryIcon kind="dir" name={repo.name} />
 						<span className="min-w-0 flex-1 truncate text-sm text-foreground" title={repo.path}>{repo.name}</span>
 						<Button
+							type="button"
 							variant="destructive-ghost"
 							size="icon-xs"
 							className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
 							aria-label={t("bots.repos.remove", { name: repo.name })}
-							title={t("bots.repos.remove", { name: repo.name })}
-							disabled={ops.savingRepos}
+							title={repo.fixed ? t("bots.repos.fixed", { name: repo.name }) : t("bots.repos.remove", { name: repo.name })}
+							disabled={ops.savingRepos || repo.fixed}
 							onClick={() => {
 								setRemoveError(undefined);
 								void ops.saveRepos(bot.repos.filter((item) => item.id !== repo.id).map((item) => item.path)).catch(setRemoveError);
