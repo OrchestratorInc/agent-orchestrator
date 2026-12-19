@@ -508,7 +508,8 @@ func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
 		"## Deciding What to Do After a Wake",
 		"## Following Up With the User",
 		"Always end with `ao wake done`.",
-		"When unsure, choose digest over tell.",
+		"You are proactive: move the work toward your objective without waiting to be asked.",
+		"When unsure, choose digest over tell while the digest is on. While it is off, tell if the update matters to the user",
 		"The commands and which one to use are in the using-ao skill's commands/follow-up.md.",
 		"Never end a turn promising to check on something later unless something will bring it back to you: a worker's report, a follow-up you set, or a monitor or background task you started that is still running.",
 	} {

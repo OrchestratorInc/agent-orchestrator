@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -1125,6 +1126,20 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
+	if req.Method == codexproto.MethodItemCommandExecutionRequestApproval && c.noFileEdits {
+		// An orchestrator runs only ao and read-only commands, or writes into its
+		// artifacts or a temp folder; anything else is declined, not put to the user.
+		// A request whose command cannot be read is declined like a refused one.
+		var p approvalPayload
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Command == "" {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		if allowed, _ := orchestratorshell.Allowed(p.Command, c.writableDir); !allowed {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		return map[string]any{"decision": "accept"}, nil
+	}
 	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
 		// An orchestrator writes only its artifacts: any other patch is declined,
 		// and an artifact patch follows the user's mode.
@@ -1238,7 +1253,7 @@ func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
 		return false
 	}
 	for _, path := range paths {
-		if !sessionartifacts.Contains(c.writableDir, path) {
+		if !sessionartifacts.Contains(c.writableDir, path) || orchestratorshell.GitConfigPath(path) {
 			return false
 		}
 	}
