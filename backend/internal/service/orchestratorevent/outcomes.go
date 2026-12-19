@@ -443,7 +443,7 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, res 
 		}
 		// Its stand-in row is written even with the digest off, so a restart cannot lose it, nor the routine
 		// results shown under the tell, kept apart from the message so the digest shows only the headline.
-		digestID, err := o.createDigestItem(ctx, heldDigestPrefix+newDigestKey(), wake.ProjectID, wake.Key, message, strings.Join(wake.RoutineResults, "\n\n"))
+		digestID, err := o.createDigestItem(ctx, heldStandInID(wake), wake.ProjectID, wake.Key, message, strings.Join(wake.RoutineResults, "\n\n"))
 		if err != nil {
 			return err
 		}
@@ -530,6 +530,24 @@ func (o *Outcomes) queue(ctx context.Context, projectID domain.ProjectID, wakeKe
 
 // heldDigestPrefix marks the row standing in for a tell held through the quiet window.
 const heldDigestPrefix = "dgh_"
+
+// heldNeedsUser and heldRoutine follow heldDigestPrefix when the held tell notifies as one, so a restart keeps that.
+// Neither can start a digest key, which is hex.
+const (
+	heldNeedsUser = "u_"
+	heldRoutine   = "r_"
+)
+
+func heldStandInID(wake openWake) string {
+	switch {
+	case wake.NeedsUser:
+		return heldDigestPrefix + heldNeedsUser + newDigestKey()
+	case wake.TriggerKind == domain.WakeTriggerRoutine:
+		return heldDigestPrefix + heldRoutine + newDigestKey()
+	default:
+		return heldDigestPrefix + newDigestKey()
+	}
+}
 
 func isHeldStandIn(item domain.OrchestratorDigestItem) bool {
 	return strings.HasPrefix(item.ID, heldDigestPrefix)
@@ -670,6 +688,10 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		wake := openWake{Key: item.WakeKey, ProjectID: item.ProjectID, SessionID: orchestrator.ID}
 		if item.Detail != "" {
 			wake.RoutineResults = []string{item.Detail}
+		}
+		wake.NeedsUser = strings.HasPrefix(item.ID, heldDigestPrefix+heldNeedsUser)
+		if strings.HasPrefix(item.ID, heldDigestPrefix+heldRoutine) {
+			wake.TriggerKind = domain.WakeTriggerRoutine
 		}
 		if err := o.sendTell(ctx, wake, item.Text); err != nil {
 			errs = append(errs, err)
@@ -987,8 +1009,8 @@ const DigestMarker = "[digest]"
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
 	line, digest := digestLine(reply)
-	if digest && domain.AsksUser(line) {
-		// A question always reaches the user, whatever it is marked as.
+	if digest && domain.MentionsQuestion(line) {
+		// A question always reaches the chat, wherever it stands and whatever it is marked as.
 		reply, digest = line, false
 	}
 	if digest {

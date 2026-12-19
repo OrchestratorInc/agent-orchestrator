@@ -496,6 +496,49 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.getByRole("button", { name: "Add repo" })).toBeInTheDocument();
 	});
 
+	it("in Orchestrator V2 keeps the orchestrator's own repository and removes only added ones", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		const projectGet = getMock.getMockImplementation()!;
+		const repo = { relativePath: ".", repo: "", gitStatus: "ready" };
+		getMock.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/projects/{id}/repos"
+			? { data: { repos: [{ ...repo, name: "shop", sourcePath: "/repo/shop", origin: "project" }, { ...repo, name: "api", sourcePath: "/repo/api", origin: "added" }] }, error: undefined }
+			: projectGet(path, init));
+
+		renderSettings("shop", [{ id: "shop", name: "shop-web", path: "/repo/shop", sessions: [] } as unknown as WorkspaceSummary], "general", true);
+
+		expect(await screen.findByRole("button", { name: "Remove shop" })).toBeDisabled();
+		const remove = screen.getByRole("button", { name: "Remove api" });
+		expect(remove).toBeEnabled();
+		await userEvent.click(remove);
+		expect(putMock).not.toHaveBeenCalled();
+	});
+
+	it("in Orchestrator V2 offers a retry when the repositories cannot be read", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		const projectGet = getMock.getMockImplementation()!;
+		let fail = true;
+		getMock.mockImplementation(async (path: string, init?: unknown) => {
+			if (path !== "/api/v1/projects/{id}/repos") return projectGet(path, init);
+			return fail
+				? { data: undefined, error: { message: "unreadable" } }
+				: { data: { repos: [{ name: "shop", relativePath: ".", repo: "", gitStatus: "ready", sourcePath: "/repo/shop", origin: "project" }] }, error: undefined };
+		});
+
+		renderSettings("shop", [{ id: "shop", name: "shop-web", path: "/repo/shop", sessions: [] } as unknown as WorkspaceSummary], "general", true);
+
+		const retry = await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 });
+		expect(screen.queryByRole("button", { name: "Add repo" })).not.toBeInTheDocument();
+		fail = false;
+		await userEvent.click(retry);
+		expect(await screen.findByRole("button", { name: "Add repo" })).toBeInTheDocument();
+	});
+
 	it("in Orchestrator V2 saves pull request settings from their own page", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",

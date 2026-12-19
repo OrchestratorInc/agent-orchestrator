@@ -6729,6 +6729,8 @@
 	"bots.question.skipped": "Пропущено",
 	"bots.question.sendFailed": "Не удалось отправить ответ.",
 	"bots.question.unanswered": "На этот вопрос не ответили.",
+	"bots.repos.loadFailed": "Не удалось загрузить репозитории.",
+	"bots.repos.fixed": "{{name}} находится в собственной папке оркестратора, поэтому его нельзя удалить.",
 	"bots.repos.add": "Добавить репозиторий",
 	"bots.repos.openFolder": "Открыть локальную папку",
 	"bots.repos.openHostFolder": "Открыть папку на {{host}}",

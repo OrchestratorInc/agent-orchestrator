@@ -6619,6 +6619,8 @@
 	"bots.question.skipped": "Ignorada",
 	"bots.question.sendFailed": "Não foi possível enviar a resposta.",
 	"bots.question.unanswered": "Esta pergunta não foi respondida.",
+	"bots.repos.loadFailed": "Não foi possível carregar os repositórios.",
+	"bots.repos.fixed": "{{name}} faz parte da pasta do orquestrador e não pode ser removido.",
 	"bots.repos.add": "Adicionar repositório",
 	"bots.repos.openFolder": "Abrir uma pasta local",
 	"bots.repos.openHostFolder": "Abrir uma pasta em {{host}}",

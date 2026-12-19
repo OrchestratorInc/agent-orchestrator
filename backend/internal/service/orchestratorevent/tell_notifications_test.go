@@ -3,6 +3,7 @@ package orchestratorevent
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -89,5 +90,45 @@ func TestFailedNotificationIsRetried(t *testing.T) {
 	r.tick(r.h)
 	if len(r.alerts) != 1 || r.alerts[0].Body != "Which region should the worker use?" || len(r.o.open) != 0 {
 		t.Fatalf("notes %+v open %+v, want it sent on retry", r.alerts, r.o.open)
+	}
+}
+
+func TestDigestMarkedQuestionMidReplyShowsWithoutNotifying(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.endWith("[digest] Use Postgres? I recommend it.")
+	if len(r.notes) != 1 || r.notes[0].Text != "Use Postgres? I recommend it." || len(r.alerts) != 0 {
+		t.Fatalf("chat %+v notes %+v, want it in the chat only", r.notes, r.alerts)
+	}
+}
+
+func TestHeldTellStillNotifiesAfterARestart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wake openWake
+		want int
+	}{
+		"facts about a stuck worker": {openWake{NeedsUser: true}, 1},
+		"a routine's result":         {openWake{TriggerKind: domain.WakeTriggerRoutine}, 1},
+		"an ordinary statement":      {openWake{}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.setDigest(false)
+			r.wants.Routines = true
+			r.userWrites()
+			w := tc.wake
+			w.Key, w.ProjectID, w.SessionID, w.StartedAt = "held", "proj", r.orchestratorID(), r.now
+			if res, err := r.o.endWake(r.ctx, w, "Checkout is blocked.", "final reply"); err != nil || !res.Held {
+				t.Fatalf("result %+v err %v, want it held", res, err)
+			}
+			r.o.mu.Lock()
+			r.o.held = nil
+			r.o.mu.Unlock()
+			r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+			r.tick(r.h)
+			if len(r.notes) != 1 || len(r.alerts) != tc.want {
+				t.Fatalf("chat %+v notes %+v, want %d notifications", r.notes, r.alerts, tc.want)
+			}
+		})
 	}
 }

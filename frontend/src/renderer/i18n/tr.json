@@ -7083,6 +7083,8 @@
 	"bots.question.skipped": "Atlandı",
 	"bots.question.sendFailed": "Yanıt gönderilemedi.",
 	"bots.question.unanswered": "Bu soru yanıtlanmadı.",
+	"bots.repos.loadFailed": "Depolar yüklenemedi.",
+	"bots.repos.fixed": "{{name}} orkestratörün kendi klasörünün parçası olduğu için kaldırılamaz.",
 	"bots.repos.add": "Depo ekle",
 	"bots.repos.openFolder": "Yerel klasör aç",
 	"bots.repos.openHostFolder": "{{host}} üzerinde bir klasör aç",

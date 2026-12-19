@@ -6401,6 +6401,8 @@
 	"bots.question.skipped": "Skipped",
 	"bots.question.sendFailed": "The answer could not be sent.",
 	"bots.question.unanswered": "This question was not answered.",
+	"bots.repos.loadFailed": "Couldn't load the repositories.",
+	"bots.repos.fixed": "{{name}} is part of the orchestrator's own folder, so it can't be removed.",
 	"bots.repos.add": "Add repo",
 	"bots.repos.openFolder": "Open a local folder",
 	"bots.repos.openHostFolder": "Open a folder on {{host}}",

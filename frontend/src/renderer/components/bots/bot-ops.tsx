@@ -19,7 +19,7 @@ import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary }
  */
 
 /** One of the bot's repos. */
-export type BotViewRepo = { id: string; name: string; path: string; defaultBranch?: string; addedAt?: string };
+export type BotViewRepo = { id: string; name: string; path: string; defaultBranch?: string; addedAt?: string; /** Part of the project's own folder, so it cannot be removed. */ fixed?: boolean };
 
 /** The bot as the screens draw it. */
 export type BotView = {
@@ -162,12 +162,13 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
 		homeSessionId,
 		objective: bot.objective ?? "",
 		orchestrator: true,
-		repos: repos.map((repo) => ({
-			id: repo.name,
-			name: repo.name,
-			path: repo.sourcePath || repo.relativePath,
-		})),
+		repos: repos.map(projectRepoView),
 	};
+}
+
+/** A project's repo as the bot screens list it. */
+export function projectRepoView(repo: ProjectRepo): BotViewRepo {
+	return { id: repo.name, name: repo.name, path: repo.sourcePath || repo.relativePath, fixed: repo.origin !== "added" };
 }
 
 /**

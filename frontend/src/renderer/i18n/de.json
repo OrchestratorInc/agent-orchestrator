@@ -6418,6 +6418,8 @@
 	"bots.question.skipped": "Übersprungen",
 	"bots.question.sendFailed": "Die Antwort konnte nicht gesendet werden.",
 	"bots.question.unanswered": "Diese Frage wurde nicht beantwortet.",
+	"bots.repos.loadFailed": "Die Repositorys konnten nicht geladen werden.",
+	"bots.repos.fixed": "{{name}} gehört zum eigenen Ordner des Orchestrators und kann nicht entfernt werden.",
 	"bots.repos.add": "Repo hinzufügen",
 	"bots.repos.openFolder": "Lokalen Ordner öffnen",
 	"bots.repos.openHostFolder": "Ordner auf {{host}} öffnen",

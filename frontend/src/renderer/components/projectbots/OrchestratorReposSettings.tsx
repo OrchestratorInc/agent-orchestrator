@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useProjectRepos, type OrchestratorTarget } from "../../hooks/useProjectBot";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { BotReposSection } from "../bots/BotPanel";
-import { BotOpsProvider, useProjectBotOps, type BotView } from "../bots/bot-ops";
+import { BotOpsProvider, projectRepoView, useProjectBotOps, type BotView } from "../bots/bot-ops";
+import { Button } from "../ui/button";
 
 /**
  * Orchestrator V2 settings: the orchestrator's repositories, listed, added and
@@ -17,19 +18,31 @@ export function OrchestratorReposSettings({ workspace, name, color, target = {} 
 }) {
 	const { t } = useTranslation();
 	const ops = useProjectBotOps(workspace, target, undefined, undefined, { routines: false });
-	const repos = useProjectRepos(workspace.id, target).data ?? [];
+	const repos = useProjectRepos(workspace.id, target);
 	const view: BotView = {
 		id: target.hostId ? `${target.hostId}:${workspace.id}` : workspace.id,
 		name,
 		color: color ?? "",
 		orchestrator: true,
-		repos: repos.map((repo) => ({ id: repo.name, name: repo.name, path: repo.sourcePath || repo.relativePath })),
+		repos: (repos.data ?? []).map(projectRepoView),
 	};
 	return (
 		<ProjectSettingsSection title={t("settings.project.repositories")}>
-			<BotOpsProvider ops={ops}>
-				<BotReposSection bot={view} hideTitle grouped />
-			</BotOpsProvider>
+			{repos.data ? (
+				// Enter in a repository field must not submit the settings form around it.
+				<div onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
+					<BotOpsProvider ops={ops}>
+						<BotReposSection bot={view} hideTitle grouped />
+					</BotOpsProvider>
+				</div>
+			) : repos.isError ? (
+				<div role="alert" className="flex items-center gap-2 px-(--settings-row-inset) text-control text-error">
+					<span className="min-w-0">{t("bots.repos.loadFailed")}</span>
+					<Button type="button" variant="ghost" size="xs" loading={repos.isFetching} onClick={() => void repos.refetch()}>{t("notify.retry")}</Button>
+				</div>
+			) : (
+				<p role="status" className="px-(--settings-row-inset) text-control text-settings-muted">{t("firstRun.reposLoading")}</p>
+			)}
 		</ProjectSettingsSection>
 	);
 }

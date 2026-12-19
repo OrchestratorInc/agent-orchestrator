@@ -13,7 +13,10 @@ func TestNotificationLineIsTheQuestionAsPlainText(t *testing.T) {
 		"I looked at both.\n\n- SQLite\n- Postgres\n\n**Use Postgres?**": "Use Postgres?",
 		"Preview: [green theme](ao://sessions/x). Build the `picker`?":   "Preview: green theme. Build the picker?",
 		"1. Ship it?": "Ship it?",
-		"":            "",
+		"Checked the backups.\n\nShould I delete the production database\nor keep it?": "Should I delete the production database or keep it?",
+		"- Keep it\n- Should I delete it\n  or archive it?":                            "Should I delete it or archive it?",
+		"Options:\n- SQLite\n- Postgres\nWhich one?":                                   "Which one?",
+		"": "",
 	} {
 		if got := NotificationLine(reply); got != want {
 			t.Errorf("NotificationLine(%q) = %q, want %q", reply, got, want)
@@ -30,9 +33,21 @@ func TestNotificationLineIsTheQuestionAsPlainText(t *testing.T) {
 func TestAsksUser(t *testing.T) {
 	for reply, want := range map[string]bool{
 		"OK?": true, "**OK?**": true, "Done.": false, "Is it? Yes.": false, "いいですか？": true, "": false,
+		"[Ship now?](ao://sessions/x)": true, "Ship now? Done.": false, "See [the log](https://x.test/?a=1).": false,
 	} {
 		if got := AsksUser(reply); got != want {
 			t.Errorf("AsksUser(%q) = %v", reply, got)
+		}
+	}
+}
+
+func TestMentionsQuestion(t *testing.T) {
+	for reply, want := range map[string]bool{
+		"Use Postgres? I recommend it.": true, "OK?": true, "**OK?** Yes.": true, "いいですか？はい": true,
+		"See https://x.test/?a=1 for it.": false, "[log](https://x.test/?a)": false, "Done.": false,
+	} {
+		if got := MentionsQuestion(reply); got != want {
+			t.Errorf("MentionsQuestion(%q) = %v", reply, got)
 		}
 	}
 }

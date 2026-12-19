@@ -6418,6 +6418,8 @@
 	"bots.question.skipped": "スキップ",
 	"bots.question.sendFailed": "回答を送信できませんでした。",
 	"bots.question.unanswered": "この質問には回答がありませんでした。",
+	"bots.repos.loadFailed": "リポジトリを読み込めませんでした。",
+	"bots.repos.fixed": "{{name}} はオーケストレーター自身のフォルダーの一部なので、削除できません。",
 	"bots.repos.add": "リポジトリを追加",
 	"bots.repos.openFolder": "ローカルフォルダを開く",
 	"bots.repos.openHostFolder": "{{host}} のフォルダを開く",

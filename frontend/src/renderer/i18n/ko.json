@@ -6418,6 +6418,8 @@
 	"bots.question.skipped": "건너뜀",
 	"bots.question.sendFailed": "답변을 보내지 못했습니다.",
 	"bots.question.unanswered": "이 질문에는 답변하지 않았습니다.",
+	"bots.repos.loadFailed": "저장소를 불러오지 못했습니다.",
+	"bots.repos.fixed": "{{name}}은(는) 오케스트레이터 폴더에 포함되어 있어 제거할 수 없습니다.",
 	"bots.repos.add": "저장소 추가",
 	"bots.repos.openFolder": "로컬 폴더 열기",
 	"bots.repos.openHostFolder": "{{host}}의 폴더 열기",

@@ -6400,6 +6400,8 @@
 	"bots.question.skipped": "已跳过",
 	"bots.question.sendFailed": "无法发送回答。",
 	"bots.question.unanswered": "此问题未得到回答。",
+	"bots.repos.loadFailed": "无法加载仓库。",
+	"bots.repos.fixed": "{{name}} 属于编排器自己的文件夹，因此无法移除。",
 	"bots.repos.add": "添加仓库",
 	"bots.repos.openFolder": "打开本地文件夹",
 	"bots.repos.openHostFolder": "打开 {{host}} 上的文件夹",
