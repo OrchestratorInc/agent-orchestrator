@@ -92,7 +92,7 @@ function ScratchRow({ checked }: { checked: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<RadioGroupPrimitive.Item value="own" className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective="own">
-			<span aria-hidden="true" className="flex h-8 w-9.5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+			<span aria-hidden="true" className="flex h-8 w-9.5 shrink-0 items-center justify-center text-muted-foreground">
 				<PencilLine className="size-icon-sm" />
 			</span>
 			<span className="min-w-0 flex-1 truncate text-control font-medium text-foreground">{t("projectBots.objectives.scratch")}</span>
