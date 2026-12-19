@@ -4,14 +4,15 @@
  * counts: from the list's first number, so "1. 1. 1." reads 1, 2, 3 and a list
  * that starts at "6." stays one item numbered 6.
  */
-export type MarkdownListItem = { text: string; checked?: boolean; depth: number; number?: number };
+type ListMarker = { depth: number; number?: number };
+export type MarkdownListItem = ListMarker & { text: string; checked?: boolean };
 
 export type MarkdownBlock =
 	| { kind: "paragraph"; text: string }
 	| { kind: "heading"; text: string; level: number }
 	| { kind: "quote"; text: string }
 	| { kind: "list"; ordered: boolean; items: MarkdownListItem[] }
-	| { kind: "code"; language?: string; text: string }
+	| { kind: "code"; language?: string; text: string; listMarker?: ListMarker }
 	| { kind: "table"; headers: string[]; align: TableAlign[]; rows: string[][] }
 	| { kind: "image"; alt: string; url: string }
 	| { kind: "rule" };
@@ -89,6 +90,19 @@ function parseBlocksUncached(input: string, relativeImages: boolean): MarkdownBl
 		listResumes = false;
 		listProse = null;
 	};
+	const readFence = (start: number, fence: RegExpExecArray, indent: number, listMarker?: ListMarker) => {
+		const language = fence[3].trim().split(/\s+/)[0] || undefined;
+		const code: string[] = [];
+		let end = start + 1;
+		while (end < lines.length && !closesFence(lines[end], fence[2], list ? Infinity : 3)) {
+			code.push(dedent(raw[end].replace(GUARDED_LINE, ""), indent));
+			end++;
+		}
+		blocks.push({ kind: "code", language, text: code.join("\n"), ...(listMarker && { listMarker }) });
+		listResumes = Boolean(list);
+		listProse = null;
+		return end;
+	};
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		const indent = leadingSpaces(line);
@@ -96,18 +110,9 @@ function parseBlocksUncached(input: string, relativeImages: boolean): MarkdownBl
 		const fence = FENCE.exec(line);
 		if (fence && (fence[1].length <= 3 || list)) {
 			flushParagraph();
-			const marker = fence[2];
-			const language = fence[3].trim().split(/\s+/)[0] || undefined;
 			// A fence opened inside a list item keeps the list's numbering going.
-			const inList = Boolean(list) && (fence[1].length > 0 || !list!.blank);
-			if (!inList) closeList();
-			// Under a list item the closer's indent is the item's; at top level, at most three spaces.
-			const closes = (candidate: string) => closesFence(candidate, marker, inList ? Infinity : 3);
-			const code: string[] = [];
-			for (i += 1; i < lines.length && !closes(lines[i]); i++) code.push(dedent(raw[i].replace(GUARDED_LINE, ""), fence[1].length));
-			blocks.push({ kind: "code", language, text: code.join("\n") });
-			if (inList) listResumes = true;
-			listProse = null;
+			if (list?.blank && !fence[1].length) closeList();
+			i = readFence(i, fence, fence[1].length);
 			continue;
 		}
 
@@ -139,25 +144,30 @@ function parseBlocksUncached(input: string, relativeImages: boolean): MarkdownBl
 			flushParagraph();
 			if (!list) {
 				list = { block: { kind: "list", ordered, items: [] }, indents: [indent], numbers: [undefined], blank: false };
-				blocks.push(list.block);
 			} else if (listResumes) {
 				// The list continues after a fence indented under one of its items.
 				list.block = { kind: "list", ordered: list.block.ordered, items: [] };
-				blocks.push(list.block);
 			}
 			listResumes = false;
 			listProse = null;
+			list.blank = false;
 			const depth = nestingDepth(list, indent);
-			let number: number | undefined;
+			const listMarker: ListMarker = { depth };
 			if (ordered) {
 				const previous = list.numbers[depth];
-				number = previous === undefined ? Number(item[2]) : previous + 1;
-				list.numbers[depth] = number;
+				listMarker.number = previous === undefined ? Number(item[2]) : previous + 1;
+				list.numbers[depth] = listMarker.number;
 			}
-			const added: MarkdownListItem = { ...taskItem(item[4]), depth, ...(number !== undefined ? { number } : {}) };
+			const opener = itemFence(item[4]);
+			if (opener) {
+				const prefix = line.slice(0, line.length - item[4].length);
+				i = readFence(i, opener, prefix.replace(/\t/g, "    ").length, listMarker);
+				continue;
+			}
+			const added = { ...taskItem(item[4]), ...listMarker };
+			if (!list.block.items.length) blocks.push(list.block);
 			list.block.items.push(added);
 			runs.set(added, { lines: [added.text], gaps: [false] });
-			list.blank = false;
 			continue;
 		}
 
@@ -168,7 +178,7 @@ function parseBlocksUncached(input: string, relativeImages: boolean): MarkdownBl
 			const opensBlock = HEADING.test(line) || QUOTE.test(line) || RULE.test(line) || /^\s*!\[/.test(line)
 				|| (line.includes("|") && i + 1 < lines.length && tableDivider(lines[i + 1], tableCells(line).length) !== null);
 			const belongs = indent >= 2 || (!list.blank && !opensBlock);
-			if (last && listResumes && belongs) {
+			if (listResumes && belongs) {
 				if (listProse && !list.blank) runs.get(listProse)!.lines.push(line);
 				else {
 					listProse = { kind: "paragraph", text: "" };
@@ -236,6 +246,11 @@ function parseBlocksUncached(input: string, relativeImages: boolean): MarkdownBl
 	return blocks;
 }
 
+function itemFence(content: string): RegExpExecArray | null {
+	const fence = FENCE.exec(content);
+	return fence?.[2][0] === "`" && fence[3].includes("`") ? null : fence;
+}
+
 /**
  * Whether `line` closes a fence opened with `opener`: a bare run of the same
  * character, at least as long, indented no more than `maxIndent` spaces.
@@ -273,10 +288,11 @@ export function repairStreamingInline(text: string): string {
 			if (closesFence(line, open, Infinity)) { open = null; afterFence = at; }
 			continue;
 		}
-		const fence = FENCE.exec(line);
+		const item = LIST_ITEM.exec(line);
+		const fence = item ? itemFence(item[4]) : FENCE.exec(line);
 		if (fence) open = fence[2];
 		else if (HEADING.test(line)) { lastItem = lineStart; afterHeading = at; }
-		else if (LIST_ITEM.test(line) && !RULE.test(line)) { lastItem = lineStart; afterHeading = null; }
+		else if (item && !RULE.test(line)) { lastItem = lineStart; afterHeading = null; }
 		else if (afterHeading !== null && line.trim()) { lastItem = afterHeading; afterHeading = null; }
 	}
 	if (open !== null) return text;
@@ -349,9 +365,11 @@ function nestingDepth(list: { indents: number[]; numbers: Array<number | undefin
  * as paragraphs do, and its lists keep one line per item.
  */
 function quoteText(value: string, relativeImages: boolean): string {
+	const renderItem = (item: MarkdownListItem) => `${"  ".repeat(item.depth)}${item.checked !== undefined ? (item.checked ? "☑ " : "☐ ") : item.number !== undefined ? `${item.number}. ` : "• "}${item.text}`;
 	return parseBlocksUncached(value, relativeImages).map((block) => {
 		switch (block.kind) {
-			case "list": return block.items.map((item) => `${"  ".repeat(item.depth)}${item.checked !== undefined ? (item.checked ? "☑ " : "☐ ") : item.number !== undefined ? `${item.number}. ` : "• "}${item.text}`).join("\n");
+			case "list": return block.items.map(renderItem).join("\n");
+			case "code": return block.listMarker ? renderItem({ ...block.listMarker, text: block.text }) : block.text;
 			case "table": return [block.headers, ...block.rows].map((row) => row.join(" · ")).join("\n");
 			case "image": return block.alt || block.url;
 			case "rule": return "";
