@@ -479,7 +479,8 @@ func checkGHAPI(args []arg) string {
 			continue
 		}
 		if !hasValue {
-			if i++; i >= len(args) {
+			i++
+			if i >= len(args) {
 				return name + " needs a value"
 			}
 			value = args[i].text
