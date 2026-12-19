@@ -503,7 +503,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
 			    a bot's card holds none, so its name sits right above its rows. */}
-			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} /> : null}
+			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
 
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
@@ -1376,6 +1376,18 @@ export function SessionQuickDetailsFloatingPanel({
 	}, [animate, isOpen, settledClosed, transition]);
 
 	const hidden = !isOpen && settledClosed;
+	useLayoutEffect(() => {
+		const slot = cardRef.current?.querySelector<HTMLElement>("[data-quick-details-connectors-slot]");
+		if (!slot) return;
+		if (!isOpen && !settledClosed && animate) {
+			const h = slot.getBoundingClientRect().height;
+			if (h > 0) slot.style.minHeight = `${h}px`;
+			return () => {
+				slot.style.minHeight = "";
+			};
+		}
+		slot.style.minHeight = "";
+	}, [animate, isOpen, settledClosed]);
 	useLayoutEffect(() => {
 		onVisibleChange?.(!hidden);
 	}, [hidden, onVisibleChange]);
