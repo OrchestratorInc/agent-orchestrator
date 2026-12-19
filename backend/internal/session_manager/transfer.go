@@ -52,6 +52,8 @@ var (
 // transferStaleAfter is when an unfinished transfer's files are swept.
 const transferStaleAfter = 7 * 24 * time.Hour
 
+const transferCleanupBudget = 2 * time.Minute
+
 var (
 	transferIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$`)
 	commitSHAPattern  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -645,6 +647,14 @@ func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRe
 	}
 	ws := workspaceInfo(rec)
 	if _, err := os.Stat(ws.Path); err == nil {
+		if rec.IsTerminated {
+			if err := m.runPreRemove(rec, ws.Path); err != nil {
+				return err
+			}
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), transferCleanupBudget)
+			defer cancel()
+		}
 		if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
 			return err
 		}
@@ -1077,7 +1087,7 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	} else if !ok {
 		return domain.SessionMovedTo{}, ErrTransferNotPending
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferCleanupBudget)
 	defer cancel()
 	if dest.Resumed && rec.Harness == domain.HarnessClaudeCode {
 		if err := removeMovedConversation(dir); err != nil {
