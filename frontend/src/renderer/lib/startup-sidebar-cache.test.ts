@@ -4,7 +4,7 @@ import {
 	readStartupSidebarSnapshot,
 	scheduleStartupSidebarSnapshot,
 	STARTUP_SIDEBAR_MAX_AGE_MS,
-	STARTUP_SIDEBAR_MAX_BYTES,
+	STARTUP_SIDEBAR_MAX_CHARS,
 	writeStartupSidebarSnapshot,
 } from "./startup-sidebar-cache";
 
@@ -63,10 +63,19 @@ describe("startup sidebar snapshot", () => {
 		expect(localStorage.getItem("ao.startupSidebar")).toBeNull();
 	});
 
+	it("keeps only local projects, not Cloud ones", () => {
+		const cloud = { ...workspace(), id: "c1", kind: "cloud" } as WorkspaceSummary;
+		writeStartupSidebarSnapshot([workspace(), cloud], 0);
+		expect(readStartupSidebarSnapshot(1)?.map((saved) => saved.id)).toEqual(["p1"]);
+		// A list of only Cloud projects keeps no snapshot.
+		writeStartupSidebarSnapshot([cloud], 0);
+		expect(localStorage.getItem("ao.startupSidebar")).toBeNull();
+	});
+
 	it("does not keep a list too large to read on the first frame", () => {
 		const huge = workspace(Array.from({ length: 2_000 }, () => ({ title: "x".repeat(500) })));
 		writeStartupSidebarSnapshot([huge], 0);
-		expect(STARTUP_SIDEBAR_MAX_BYTES).toBeLessThan(2_000 * 500);
+		expect(STARTUP_SIDEBAR_MAX_CHARS).toBeLessThan(2_000 * 500);
 		expect(localStorage.getItem("ao.startupSidebar")).toBeNull();
 	});
 
@@ -81,5 +90,8 @@ describe("startup sidebar snapshot", () => {
 		vi.advanceTimersByTime(5_000);
 		expect(setItem).toHaveBeenCalledTimes(1);
 		expect(readStartupSidebarSnapshot()?.[0]?.sessions[0]?.title).toBe("latest");
+		// Closing the window saves the latest list again, with a fresh time.
+		window.dispatchEvent(new Event("pagehide"));
+		expect(setItem).toHaveBeenCalledTimes(2);
 	});
 });

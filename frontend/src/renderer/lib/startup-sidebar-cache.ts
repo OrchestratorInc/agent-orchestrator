@@ -1,4 +1,5 @@
-import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
+import { createContext } from "react";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 
 /**
  * The local session list the sidebar showed last, so a cold launch can paint
@@ -12,11 +13,15 @@ import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
  */
 
 const STORAGE_KEY = "ao.startupSidebar";
-const SNAPSHOT_VERSION = 1;
+// 2: Cloud projects are no longer kept (version 1 could hold them).
+const SNAPSHOT_VERSION = 2;
 /** A snapshot older than this is not shown: the list may have changed a lot. */
 export const STARTUP_SIDEBAR_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
-/** Larger snapshots are not written, so a huge list never costs a slow first frame. */
-export const STARTUP_SIDEBAR_MAX_BYTES = 750_000;
+/**
+ * Longer snapshots (in string length, which reading and parsing them scale
+ * with) are not written or read, so a huge list never costs a slow first frame.
+ */
+export const STARTUP_SIDEBAR_MAX_CHARS = 750_000;
 /** How long after a change the snapshot is written; later changes in that window join it. */
 const WRITE_DELAY_MS = 5_000;
 
@@ -53,10 +58,22 @@ function slimSession(session: WorkspaceSession): WorkspaceSession {
 	return slim as WorkspaceSession;
 }
 
-/** The snapshot form of a live list: every workspace, sessions without the dropped fields. */
-export function slimStartupSidebarWorkspaces(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
-	return workspaces.map((workspace) => ({ ...workspace, sessions: workspace.sessions.map(slimSession) }));
+/** Cloud projects come from the control plane, not this computer: they are not kept. */
+function isLocalWorkspace(workspace: WorkspaceSummary): boolean {
+	return workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== CLOUD_STANDALONE_WORKSPACE_ID;
 }
+
+/** The snapshot form of a live list: its local workspaces, sessions without the dropped fields. */
+export function slimStartupSidebarWorkspaces(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
+	return workspaces.filter(isLocalWorkspace).map((workspace) => ({ ...workspace, sessions: workspace.sessions.map(slimSession) }));
+}
+
+/**
+ * True while the shell paints the saved list before the daemon answers. Parts
+ * of the sidebar that act on requests (Add Project, New orchestrator) wait for
+ * it to clear, so a request made during startup is handled as before.
+ */
+export const CachedStartupContext = createContext(false);
 
 /**
  * The saved list, or undefined when there is none, it is from another version,
@@ -71,7 +88,7 @@ export function readStartupSidebarSnapshot(now = Date.now()): WorkspaceSummary[]
 	} catch {
 		return undefined;
 	}
-	if (!raw || raw.length > STARTUP_SIDEBAR_MAX_BYTES) return undefined;
+	if (!raw || raw.length > STARTUP_SIDEBAR_MAX_CHARS) return undefined;
 	try {
 		const parsed = JSON.parse(raw) as Partial<StoredSnapshot>;
 		if (parsed.v !== SNAPSHOT_VERSION || typeof parsed.savedAt !== "number" || !Array.isArray(parsed.workspaces)) return undefined;
@@ -89,13 +106,14 @@ export function writeStartupSidebarSnapshot(workspaces: readonly WorkspaceSummar
 	const store = storage();
 	if (!store) return;
 	try {
-		if (workspaces.length === 0) {
+		const local = slimStartupSidebarWorkspaces(workspaces);
+		if (local.length === 0) {
 			store.removeItem(STORAGE_KEY);
 			return;
 		}
-		const snapshot: StoredSnapshot = { v: SNAPSHOT_VERSION, savedAt: now, workspaces: slimStartupSidebarWorkspaces(workspaces) };
+		const snapshot: StoredSnapshot = { v: SNAPSHOT_VERSION, savedAt: now, workspaces: local };
 		const raw = JSON.stringify(snapshot);
-		if (raw.length > STARTUP_SIDEBAR_MAX_BYTES) {
+		if (raw.length > STARTUP_SIDEBAR_MAX_CHARS) {
 			store.removeItem(STORAGE_KEY);
 			return;
 		}
@@ -106,6 +124,7 @@ export function writeStartupSidebarSnapshot(workspaces: readonly WorkspaceSummar
 }
 
 let pending: readonly WorkspaceSummary[] | undefined;
+let latest: readonly WorkspaceSummary[] | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let flushOnHide = false;
 
@@ -117,15 +136,22 @@ function flush(): void {
 	if (next) writeStartupSidebarSnapshot(next);
 }
 
+/** On close, save the latest list with a fresh time, even when nothing is pending. */
+function flushOnClose(): void {
+	pending = latest;
+	flush();
+}
+
 /**
  * Saves the live list a few seconds after it changes, off the busy path
  * (idle time where available), and once more as the window closes.
  */
 export function scheduleStartupSidebarSnapshot(workspaces: readonly WorkspaceSummary[]): void {
 	pending = workspaces;
+	latest = workspaces;
 	if (!flushOnHide && typeof window !== "undefined") {
 		flushOnHide = true;
-		window.addEventListener("pagehide", flush);
+		window.addEventListener("pagehide", flushOnClose);
 	}
 	if (timer !== undefined) return;
 	timer = setTimeout(() => {

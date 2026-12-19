@@ -65,6 +65,7 @@ import {
 	type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
+import { CachedStartupContext } from "../lib/startup-sidebar-cache";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
@@ -5422,7 +5423,26 @@ function SidebarSearchButton({ onOpen }: { onOpen: () => void }) {
 	);
 }
 
-function CreateProjectButton({
+/**
+ * The sidebar's "+". While the shell paints the saved list before the daemon
+ * answers, it draws the same button without the Add Project or New
+ * orchestrator owners, so a ⌘N, drop or clone request made then is handled as
+ * it was before the saved list: by the owner that mounts with the live shell.
+ */
+function CreateProjectButton(props: Parameters<typeof LiveCreateProjectButton>[0]) {
+	const { t } = useTranslation();
+	const label = useOrchestratorMode() === "v2" ? t("projectBots.create.title") : t("shell.newProject");
+	if (!useContext(CachedStartupContext)) return <LiveCreateProjectButton {...props} />;
+	return (
+		<span className="inline-flex">
+			<Button size="icon-xs" variant="quiet" aria-label={label} className={ROW_ACTION_BUTTON_CLASS} type="button">
+				<Plus aria-hidden="true" />
+			</Button>
+		</span>
+	);
+}
+
+function LiveCreateProjectButton({
 	existingProjectPaths,
 	remoteHosts,
 	onCreateRemoteProject,

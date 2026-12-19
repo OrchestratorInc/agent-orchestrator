@@ -131,7 +131,7 @@ import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
 import { markLaunchCachedVisible, markLaunchUsable } from "../lib/launch-telemetry";
-import { readStartupSidebarSnapshot, scheduleStartupSidebarSnapshot } from "../lib/startup-sidebar-cache";
+import { CachedStartupContext, readStartupSidebarSnapshot, scheduleStartupSidebarSnapshot } from "../lib/startup-sidebar-cache";
 import { useSessionOpenTiming } from "../lib/performance-telemetry";
 import { uiUsage } from "../lib/ui-usage-telemetry";
 
@@ -817,13 +817,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const shellShownOnceRef = useRef(false);
 	if (!isStartupLoading) shellShownOnceRef.current = true;
 	const cachedStartup = isStartupLoading && !firstRunLaunch && !shellShownOnceRef.current && startupSidebarSnapshot !== undefined;
+	// A collapsed sidebar hides the saved list, so that launch reports no time for it.
+	const cachedSidebarOpen = useUiStore((state) => state.isSidebarOpen);
 	useEffect(() => {
-		if (!cachedStartup) return;
+		if (!cachedStartup || !cachedSidebarOpen) return;
 		let frame = requestAnimationFrame(() => {
 			frame = requestAnimationFrame(markLaunchCachedVisible);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [cachedStartup]);
+	}, [cachedStartup, cachedSidebarOpen]);
 	// Save the live list for the next launch, once the confirmed startup fetch has landed.
 	useEffect(() => {
 		if (isStartupLoading || workspaceStartupState !== "ready" || !workspaceQuery.isSuccess) return;
@@ -1884,27 +1886,30 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					sidebarDragStripRef={sidebarDragStripRef}
 					onOpenChange={handleSidebarOpenChange}
 					sidebar={
-						<LeftSidebar
-							underTopbar={isMac || isWindows || isLinux}
-							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
-							onCloneProject={cloneProject}
-							onCreateProject={createProject}
-							onInitializeProject={initializeProjectRepository}
-							onRemoveProject={removeProject}
-							resizeAuxiliaryTargetRef={sidebarDragStripRef}
-							workspaceError={!cachedStartup && workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
-							workspaces={cachedStartup ? startupSidebarSnapshot ?? workspaces : workspaces}
-							remoteHosts={remoteHosts}
-							onCreateRemoteProject={createRemoteProject}
-							onInitializeRemoteProject={initializeRemoteProject}
-							onOpenRemoteProject={openRemoteProjectFromSidebar}
-							onOpenRemoteOrchestrator={openRemoteOrchestratorFromSidebar}
-							onConfigureRemoteProject={configureRemoteProjectFromSidebar}
-							onRemoveRemoteProject={removeRemoteProjectFromSidebar}
-							onRetryRemoteHosts={retryRemoteHosts}
-							remoteWorkspaces={remoteWorkspaces}
-							remoteFailedHostIds={remoteFailedHostIds}
-						/>
+						// Add Project and New orchestrator wait for the live shell (see CachedStartupContext).
+						<CachedStartupContext.Provider value={cachedStartup}>
+							<LeftSidebar
+								underTopbar={isMac || isWindows || isLinux}
+								topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
+								onCloneProject={cloneProject}
+								onCreateProject={createProject}
+								onInitializeProject={initializeProjectRepository}
+								onRemoveProject={removeProject}
+								resizeAuxiliaryTargetRef={sidebarDragStripRef}
+								workspaceError={!cachedStartup && workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
+								workspaces={cachedStartup ? startupSidebarSnapshot ?? workspaces : workspaces}
+								remoteHosts={remoteHosts}
+								onCreateRemoteProject={createRemoteProject}
+								onInitializeRemoteProject={initializeRemoteProject}
+								onOpenRemoteProject={openRemoteProjectFromSidebar}
+								onOpenRemoteOrchestrator={openRemoteOrchestratorFromSidebar}
+								onConfigureRemoteProject={configureRemoteProjectFromSidebar}
+								onRemoveRemoteProject={removeRemoteProjectFromSidebar}
+								onRetryRemoteHosts={retryRemoteHosts}
+								remoteWorkspaces={remoteWorkspaces}
+								remoteFailedHostIds={remoteFailedHostIds}
+							/>
+						</CachedStartupContext.Provider>
 					}
 					center={cachedStartup ? (
 						<div className="relative min-h-0 flex-1 overflow-x-hidden">
