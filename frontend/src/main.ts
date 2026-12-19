@@ -1741,6 +1741,9 @@ async function createWindowInternal(): Promise<void> {
 		maximized: restoredWindowState?.maximized,
 		fullscreen: restoredWindowState?.fullscreen,
 	});
+	shellWebContents.once("dom-ready", () => launchTiming.mark("rendererDomReady"));
+	shellWebContents.once("did-finish-load", () => launchTiming.mark("rendererLoaded"));
+	launchTiming.mark("rendererLoadStarted");
 	void shellWebContents.loadURL(rendererUrl());
 
 	if (isDev && process.env.AO_OPEN_DEVTOOLS === "1") {
@@ -2671,6 +2674,7 @@ async function refreshDaemonStatus(): Promise<DaemonStatus> {
 
 // keepAlive carries a failed launch's captured keep-alive choice into its retry.
 async function startDaemon(options: { forceReplaceAdopted?: boolean; autoRestartIntent?: DaemonAutoRestartIntent; trigger?: DaemonStartTrigger; keepAlive?: boolean } = {}): Promise<DaemonStatus> {
+	launchTiming.mark("daemonStartCalled");
 	if (!options.autoRestartIntent && daemonStartAutoRestartIntent) {
 		daemonStartEpoch += 1;
 		daemonStartPromise = null;
@@ -2962,6 +2966,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 
 	// Every path from here spawns a daemon, which needs the login-shell env.
 	await shellEnvReady;
+	launchTiming.mark("daemonShellEnvAwaited");
 	if (startCancelled()) {
 		return daemonStatus;
 	}
@@ -6214,6 +6219,8 @@ app.on("window-all-closed", () => {
 		app.quit();
 	}
 });
+
+launchTiming.mark("moduleLoaded");
 
 // Spawn the daemon while Electron is still starting. On a cold macOS launch the
 // spawn used to wait for app ready (~1.1 s median) and the setup after it
