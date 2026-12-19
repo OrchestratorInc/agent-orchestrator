@@ -47,7 +47,8 @@ export function CloudProjectSettingsAdapter({ projectId, cloudOrgId, section = "
 		? query.error instanceof Error ? query.error.message : t("settings.project.loadFailed") : undefined;
 	useEffect(() => {
 		if (loadError) onSaveState?.({ phase: "failed", error: loadError, retry: ready ? () => { void query.refetch({ cancelRefetch: false }); } : undefined });
-	}, [loadError, onSaveState, ready, query.refetch]);
+		else if (section === "sandbox") onSaveState?.({ phase: "idle" });
+	}, [loadError, onSaveState, ready, query.refetch, section]);
 	if (loadError) return <p className="px-(--settings-row-inset) text-sm text-error" role="alert">{loadError}</p>;
 	if (!query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
 	return <CloudSettingsAdapter key={`${cloudOrgId}/${projectId}`} project={query.data} section={section} onSaveState={onSaveState} />;
