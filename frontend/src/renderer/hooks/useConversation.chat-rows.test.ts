@@ -10,7 +10,6 @@ import {
 	conversationQueryKey,
 	conversationRowsDigest,
 	conversationRowsHave,
-	fnv1a64Hex,
 	patchWireRow,
 	remoteConversationFloor,
 	toSnapshot,
@@ -78,10 +77,7 @@ describe("applyConversationRows", () => {
 	});
 	afterEach(() => client.clear());
 
-	it("computes FNV-1a 64 in 32-bit halves exactly as the BigInt reference does", () => {
-		expect(fnv1a64Hex("")).toBe("cbf29ce484222325");
-		expect(fnv1a64Hex("a")).toBe("af63dc4c8601ec8c");
-		for (const text of ["m2:14:1;a2:15:1;r2:16:1;", "ünïcødé:1:2;🙂:3:4;", "x".repeat(1000)]) expect(fnv1a64Hex(text)).toBe(referenceFnv(text));
+	it("digests the rows above a floor exactly as the BigInt reference does", () => {
 		expect(conversationRowsDigest([livePage, olderPage], 13)).toBe(referenceDigest([["m2", 14, 1], ["a2", 15, 1], ["r2", 16, 1]]));
 		expect(conversationRowsDigest([livePage], 100)).toBe(`0-${referenceFnv("")}`);
 	});

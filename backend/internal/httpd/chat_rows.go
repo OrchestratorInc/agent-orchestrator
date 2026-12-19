@@ -28,7 +28,10 @@ import (
 // reads that tail with the page's own code, compares every row with what it
 // sent, and writes one chat_rows frame holding only the rows, turns and page
 // fields that differ. Comparing serialized rows, not revisions, means a write
-// that forgets to raise a revision is still pushed.
+// that forgets to raise a revision is still pushed while the stream stays open.
+// Across a reopen it is not: chatHave's digest covers id, sequence and revision
+// only, so a resumed sync relies on every content write raising the revision,
+// as each one in queries/conversations.sql does.
 //
 // A change a row diff cannot express safely (another conversation or branch, a
 // compaction, an undo, a turn below the floor changing state) sends the whole
@@ -181,7 +184,13 @@ type chatRowsPusher struct {
 	// covered is the newest event seq a pending frame stands for: the notices
 	// the stream left out because frames replace them.
 	covered int64
+	// revoked reports whether the stream's credential was revoked since it
+	// opened; nil never. Checked before each read, so no transcript leaves after.
+	revoked func() bool
 }
+
+// errChatRowsCredentialRevoked ends a stream whose credential was revoked.
+var errChatRowsCredentialRevoked = errors.New("chat rows: the stream's credential was revoked")
 
 // chatRowsChat is what the stream last sent for one chat.
 type chatRowsChat struct {
@@ -276,6 +285,9 @@ func (p *chatRowsPusher) pending() bool { return len(p.dirty) > 0 }
 // newest seq the frames stand for, so the cursor never runs ahead of a change
 // the client has not seen, and never stays behind the notices left out.
 func (p *chatRowsPusher) flush(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, sentSeq *int64) error {
+	if p.revoked != nil && p.revoked() {
+		return errChatRowsCredentialRevoked
+	}
 	var frames [][]byte
 	for _, id := range p.order {
 		if !p.dirty[id] {
