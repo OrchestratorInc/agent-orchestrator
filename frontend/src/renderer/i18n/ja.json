@@ -3019,7 +3019,6 @@
 	"shell.harnessUpdate.waiting": "待機中",
 	"shell.harnessUpdate.updated": "{{agent}} を更新しました",
 	"shell.harnessUpdate.failed": "{{agent}} の更新に失敗",
-	"shell.harnessUpdate.details": "詳細",
 	"shell.harnessUpdate.open": "エージェント設定で {{agent}} を開く",
 	"shell.harnessUpdate.openFailed": "{{agent}} の更新に失敗しました。診断を開く",
 	"shell.retryUpdate": "アップデートを再試行",

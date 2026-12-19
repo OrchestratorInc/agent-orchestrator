@@ -3019,7 +3019,6 @@
 	"shell.harnessUpdate.waiting": "대기 중",
 	"shell.harnessUpdate.updated": "{{agent}} 업데이트됨",
 	"shell.harnessUpdate.failed": "{{agent}} 업데이트 실패",
-	"shell.harnessUpdate.details": "세부 정보",
 	"shell.harnessUpdate.open": "에이전트 설정에서 {{agent}} 열기",
 	"shell.harnessUpdate.openFailed": "{{agent}} 업데이트에 실패했습니다. 진단 열기",
 	"shell.retryUpdate": "업데이트 다시 시도",

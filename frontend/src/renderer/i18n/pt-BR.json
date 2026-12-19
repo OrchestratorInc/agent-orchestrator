@@ -3080,7 +3080,6 @@
 	"shell.harnessUpdate.waiting": "Aguardando",
 	"shell.harnessUpdate.updated": "{{agent}} atualizado",
 	"shell.harnessUpdate.failed": "Falha ao atualizar {{agent}}",
-	"shell.harnessUpdate.details": "Detalhes",
 	"shell.harnessUpdate.open": "Abrir {{agent}} nas configurações de Agentes",
 	"shell.harnessUpdate.openFailed": "Falha ao atualizar {{agent}}. Abrir o diagnóstico",
 	"shell.retryUpdate": "Tentar atualizar de novo",

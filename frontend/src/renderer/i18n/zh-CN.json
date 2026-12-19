@@ -3007,7 +3007,6 @@
 	"shell.harnessUpdate.waiting": "等待中",
 	"shell.harnessUpdate.updated": "{{agent}} 已更新",
 	"shell.harnessUpdate.failed": "{{agent}} 更新失败",
-	"shell.harnessUpdate.details": "详情",
 	"shell.harnessUpdate.open": "在智能体设置中打开 {{agent}}",
 	"shell.harnessUpdate.openFailed": "{{agent}} 更新失败。打开诊断",
 	"shell.retryUpdate": "重试更新",

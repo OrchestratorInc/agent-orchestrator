@@ -3019,7 +3019,6 @@
 	"shell.harnessUpdate.waiting": "Wartet",
 	"shell.harnessUpdate.updated": "{{agent}} aktualisiert",
 	"shell.harnessUpdate.failed": "Update von {{agent}} fehlgeschlagen",
-	"shell.harnessUpdate.details": "Details",
 	"shell.harnessUpdate.open": "{{agent}} in den Agenten-Einstellungen öffnen",
 	"shell.harnessUpdate.openFailed": "Update von {{agent}} fehlgeschlagen. Diagnose öffnen",
 	"shell.retryUpdate": "Update erneut versuchen",

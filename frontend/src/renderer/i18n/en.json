@@ -3559,7 +3559,6 @@
 	"shell.harnessUpdate.waiting": "Waiting",
 	"shell.harnessUpdate.updated": "{{agent}} updated",
 	"shell.harnessUpdate.failed": "{{agent}} update failed",
-	"shell.harnessUpdate.details": "Details",
 	"shell.harnessUpdate.open": "Open {{agent}} in Agents settings",
 	"shell.harnessUpdate.openFailed": "{{agent}} update failed. Open its diagnostics",
 	"shell.retryUpdate": "Retry update",

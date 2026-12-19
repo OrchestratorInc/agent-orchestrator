@@ -3520,7 +3520,6 @@
 	"shell.harnessUpdate.waiting": "Bekliyor",
 	"shell.harnessUpdate.updated": "{{agent}} güncellendi",
 	"shell.harnessUpdate.failed": "{{agent}} güncellemesi başarısız oldu",
-	"shell.harnessUpdate.details": "Ayrıntılar",
 	"shell.harnessUpdate.open": "Ajanlar ayarlarında aç: {{agent}}",
 	"shell.harnessUpdate.openFailed": "{{agent}} güncellemesi başarısız oldu. Tanılamaları aç",
 	"shell.retryUpdate": "Güncellemeyi yeniden dene",

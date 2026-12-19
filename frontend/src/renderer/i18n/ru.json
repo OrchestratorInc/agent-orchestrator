@@ -3569,7 +3569,6 @@
 	"shell.harnessUpdate.waiting": "Ожидание",
 	"shell.harnessUpdate.updated": "{{agent}} обновлён",
 	"shell.harnessUpdate.failed": "Сбой обновления {{agent}}",
-	"shell.harnessUpdate.details": "Подробнее",
 	"shell.harnessUpdate.open": "Открыть {{agent}} в настройках агентов",
 	"shell.harnessUpdate.openFailed": "Сбой обновления {{agent}}. Открыть диагностику",
 	"shell.retryUpdate": "Повторить обновление",

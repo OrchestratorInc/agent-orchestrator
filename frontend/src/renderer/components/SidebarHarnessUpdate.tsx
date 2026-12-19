@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { CircleCheck, RotateCcw } from "@/components/app-icons";
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
@@ -113,118 +112,82 @@ function StripProgress({ percent, waiting, className }: { percent?: number; wait
 	return <ProgressRing className={cn(className, !waiting && "animate-spin motion-reduce:animate-none")} percent={waiting ? 0 : 25} />;
 }
 
-function StripAvatars({ agents }: { agents: AgentId[] }) {
+function StripMark({ strip }: { strip: NonNullable<HarnessUpdateStrip> }) {
+	const agentId = strip.kind === "active" ? strip.current.target : strip.outcome.agentId;
 	return (
-		<span className="relative z-[1] flex shrink-0 items-center -space-x-1.5">
-			{agents.slice(0, 3).map((agentId) => (
-				<AgentAvatar
-					className="relative size-icon-md [filter:drop-shadow(0_0_1px_var(--color-sidebar))_drop-shadow(0_0_1px_var(--color-sidebar))_drop-shadow(0_0_2px_var(--color-sidebar))]"
-					decorative
-					key={agentId}
-					provider={agentId}
+		<span className="relative z-[1] grid size-5 place-items-center">
+			{strip.kind === "active" ? <StripProgress className="absolute inset-0 size-5" percent={strip.percent} waiting={strip.waiting} /> : null}
+			<AgentAvatar className="size-icon-xs" decorative provider={agentId} />
+			{strip.kind === "active" ? null : (
+				<span
+					aria-hidden="true"
+					className={cn(
+						"absolute -top-0.5 -right-1 size-1.5 rounded-full ring-2 ring-sidebar",
+						strip.kind === "failed" ? "bg-destructive" : "bg-success",
+					)}
 				/>
-			))}
+			)}
 		</span>
 	);
 }
 
-export function SidebarHarnessUpdateRow({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
+function SidebarHarnessUpdateButton({ enabled, tabIndex, placement }: { enabled: boolean; tabIndex: number; placement: "footer" | "rail" }) {
 	const strip = useHarnessUpdateStrip(enabled);
 	const open = useOpenStripAgent();
 	if (!strip) return null;
-	return <SidebarHarnessUpdateRowView strip={strip} tabIndex={tabIndex} onOpen={() => open(strip)} />;
+	return <SidebarHarnessUpdateButtonView onOpen={() => open(strip)} placement={placement} strip={strip} tabIndex={tabIndex} />;
 }
 
-function SidebarHarnessUpdateRowView({ strip, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; tabIndex: number; onOpen: () => void }) {
-	const { t } = useTranslation();
+function SidebarHarnessUpdateButtonView({ strip, tabIndex, placement, onOpen }: {
+	strip: NonNullable<HarnessUpdateStrip>;
+	tabIndex: number;
+	placement: "footer" | "rail";
+	onOpen: () => void;
+}) {
 	const { title, note, label } = useStripText(strip);
-	const agents = strip.kind === "active" ? strip.agents : [strip.outcome.agentId];
-	const end = strip.kind === "active"
-		? (
-			<span
-				aria-label={title}
-				aria-valuemax={100}
-				aria-valuemin={0}
-				aria-valuenow={strip.percent}
-				className="grid size-5 place-items-center text-foreground"
-				role="progressbar"
-			>
-				<StripProgress className="size-5" percent={strip.percent} waiting={strip.waiting} />
-			</span>
-		)
-		: strip.kind === "failed"
-			? (
-				<Button asChild className="pointer-events-none" size="xs" variant="secondary">
-					<span aria-hidden="true">
-						<RotateCcw aria-hidden="true" className="text-destructive" />
-						{t("shell.harnessUpdate.details")}
-					</span>
-				</Button>
-			)
-			: <CircleCheck aria-hidden="true" className="size-icon-md text-success" />;
-	return (
-		<Pressable
-			aria-label={label}
-			className="flex min-h-9 w-full items-center gap-2 rounded-lg bg-[var(--color-bg-secondary)] py-1 pr-1 pl-2.5 text-left hover:bg-[var(--color-bg-tertiary)] focus-visible:bg-[var(--color-bg-tertiary)]"
-			data-testid={`sidebar-harness-update-${strip.kind}`}
-			onClick={onOpen}
-			tabIndex={tabIndex}
-			title={title}
-			type="button"
-		>
-			<StripAvatars agents={agents} />
-			<span className="relative z-[1] flex min-w-0 flex-1 items-baseline gap-1.5">
-				<span aria-live="polite" className="min-w-0 truncate text-control font-medium tracking-tight text-foreground">{title}</span>
-				{note ? <span className="shrink-0 text-xs tabular-nums text-passive">{note}</span> : null}
-			</span>
-			<span className="relative z-[1] grid min-w-control-md shrink-0 place-items-center">
-				{end}
-			</span>
-		</Pressable>
-	);
-}
-
-export function SidebarHarnessUpdateRail({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
-	const strip = useHarnessUpdateStrip(enabled);
-	const open = useOpenStripAgent();
-	if (!strip) return null;
-	return <SidebarHarnessUpdateRailView strip={strip} tabIndex={tabIndex} onOpen={() => open(strip)} />;
-}
-
-function SidebarHarnessUpdateRailView({ strip, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; tabIndex: number; onOpen: () => void }) {
-	const { title, note, label } = useStripText(strip);
-	const agentId = strip.kind === "active" ? strip.current.target : strip.outcome.agentId;
+	const testId = placement === "rail" ? `sidebar-harness-update-rail-${strip.kind}` : `sidebar-harness-update-${strip.kind}`;
 	return (
 		<>
 			<span aria-live="polite" className="sr-only">{title}</span>
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<Pressable
-						aria-label={label}
-						className={cn(FOOTER_RAIL_BUTTON_CLASS, "text-foreground")}
-						data-testid={`sidebar-harness-update-rail-${strip.kind}`}
-						onClick={onOpen}
-						tabIndex={tabIndex}
-						type="button"
-					>
-						<NavRowHighlight />
-						<span className="relative z-[1] grid size-5 place-items-center">
-							{strip.kind === "active" ? <StripProgress className="absolute inset-0 size-5" percent={strip.percent} waiting={strip.waiting} /> : null}
-							<AgentAvatar className="size-icon-xs" decorative provider={agentId} />
-							{strip.kind === "active" ? null : (
-								<span
-									aria-hidden="true"
-									className={cn(
-										"absolute -top-0.5 -right-1 size-1.5 rounded-full ring-2 ring-sidebar",
-										strip.kind === "failed" ? "bg-destructive" : "bg-success",
-									)}
-								/>
-							)}
-						</span>
-					</Pressable>
+					{placement === "rail" ? (
+						<Pressable
+							aria-label={label}
+							className={cn(FOOTER_RAIL_BUTTON_CLASS, "text-foreground")}
+							data-testid={testId}
+							onClick={onOpen}
+							tabIndex={tabIndex}
+							type="button"
+						>
+							<NavRowHighlight />
+							<StripMark strip={strip} />
+						</Pressable>
+					) : (
+						<Button
+							aria-label={label}
+							className="size-7.5 text-sidebar-foreground"
+							data-testid={testId}
+							onClick={onOpen}
+							size="none"
+							tabIndex={tabIndex}
+							type="button"
+							variant="quiet"
+						>
+							<StripMark strip={strip} />
+						</Button>
+					)}
 				</TooltipTrigger>
-				<TooltipContent side="right">{note ? `${title} · ${note}` : title}</TooltipContent>
+				<TooltipContent side={placement === "rail" ? "right" : "top"}>{note ? `${title} · ${note}` : title}</TooltipContent>
 			</Tooltip>
 		</>
 	);
+}
+
+export function SidebarHarnessUpdateFooter({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
+	return <SidebarHarnessUpdateButton enabled={enabled} placement="footer" tabIndex={tabIndex} />;
+}
+
+export function SidebarHarnessUpdateRail({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
+	return <SidebarHarnessUpdateButton enabled={enabled} placement="rail" tabIndex={tabIndex} />;
 }
