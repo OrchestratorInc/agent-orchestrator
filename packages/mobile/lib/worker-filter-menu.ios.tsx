@@ -59,7 +59,7 @@ function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId
 				<Button label="Search" systemImage="magnifyingglass" onPress={onSearch} />
 				<Section title="View">
 					{WORKER_LAYOUTS.map((choice) => (
-						<Choice key={choice.layout} label={choice.label} selected={choice.layout === layout} onChoose={() => startTransition(() => onSelectLayout(choice.layout))} />
+						<Choice key={choice.layout} label={choice.label} selected={choice.layout === layout} rechoose onChoose={() => startTransition(() => onSelectLayout(choice.layout))} />
 					))}
 				</Section>
 				{/* The projects themselves, under a title saying what they filter. */}

@@ -116,6 +116,8 @@ it("chooses the board's layout, with the current one checked", async () => {
 	expect(choice("List").props.isOn).toBe(false);
 	await act(async () => { choice("List").props.onIsOnChange(true); });
 	expect(props.onSelectLayout).toHaveBeenCalledWith("list");
+	await act(async () => { choice("Lanes").props.onIsOnChange(false); });
+	expect(props.onSelectLayout).toHaveBeenLastCalledWith("lanes");
 });
 
 it("leads with Search, and holds Search and the view alone with one project", async () => {
