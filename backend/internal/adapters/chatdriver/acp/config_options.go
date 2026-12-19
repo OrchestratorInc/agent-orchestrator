@@ -229,6 +229,27 @@ func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConf
 	return false
 }
 
+// applyCurrentMode moves the mode option to a mode the agent switched to
+// itself, as when it leaves Plan, if the agent has session modes and offers it.
+// It reports whether the mode changed.
+func (c *conversation) applyCurrentMode(mode string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.legacyMode {
+		return false
+	}
+	for i := range c.configOptions {
+		option := &c.configOptions[i]
+		if option.ID == "mode" && option.Type == ports.ChatConfigOptionSelect && choiceOffered(option.Choices, mode) {
+			changed := option.Current.Select != mode
+			option.Current = ports.ChatConfigOptionValue{Select: mode}
+			delete(c.restoredFrom, "mode")
+			return changed
+		}
+	}
+	return false
+}
+
 // configOptionOffers reports whether the live provider-owned catalog offers a
 // select value. known=false means the provider did not advertise that option,
 // so callers must preserve the existing compatibility path instead of guessing.

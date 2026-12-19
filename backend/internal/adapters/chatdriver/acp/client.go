@@ -1487,6 +1487,11 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		if changed && !c.historyReplayActive() {
 			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
 		}
+	case update.CurrentModeUpdate != nil:
+		// A replayed mode is history; the session/load response states the current one.
+		if !replaying && c.applyCurrentMode(string(update.CurrentModeUpdate.CurrentModeId)) {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
 		// provider may discover project commands after session setup or remove one
