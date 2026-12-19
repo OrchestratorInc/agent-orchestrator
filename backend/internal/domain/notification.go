@@ -25,6 +25,10 @@ const (
 	NotificationReviewChangesRequested NotificationType = "review_changes_requested"
 	// NotificationOrchestratorMessage is a V2 orchestrator's message to the user: a tell or a digest.
 	NotificationOrchestratorMessage NotificationType = "orchestrator_message"
+	// NotificationTurnFinished means a session finished answering a message the
+	// user sent it. Turns started by AO (PR or review feedback), by another
+	// session, or by an automation do not raise it.
+	NotificationTurnFinished NotificationType = "turn_finished"
 )
 
 // notificationTypes is every type the daemon stores and sends. A type added
@@ -32,6 +36,7 @@ const (
 var notificationTypes = []NotificationType{
 	NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
 	NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorMessage,
+	NotificationTurnFinished,
 }
 
 // Valid reports whether t is one of the v1 notification kinds.
@@ -49,7 +54,8 @@ func (t NotificationType) NeedsResolution() bool {
 
 // NotificationStatus is the seen state for a stored notification. The stored
 // values remain "unread"/"read" for wire and schema compatibility; "unread"
-// means the user has not opened the notification panel since it arrived.
+// means the user has not seen it yet. Opening the notification panel, viewing
+// the session it belongs to, or AO resolving it all read it.
 type NotificationStatus string
 
 const (

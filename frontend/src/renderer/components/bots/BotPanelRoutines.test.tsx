@@ -19,9 +19,10 @@ function ops(routines?: ProjectRoutine[], setPaused?: (id: string, paused: boole
 	};
 }
 
+// lastResult "missed" is a run an older version recorded past its catch-up window; the API now always reports catchUp "next".
 const dance: ProjectRoutine = {
 	id: "rt_dance", name: "Dance reminder", schedule: "30 18 * * *", scheduleText: "Every day at 6:30 pm",
-	instruction: "Tell me it's time to dance", runAs: "orchestrator", onlyIfChanged: false, catchUp: "2h",
+	instruction: "Tell me it's time to dance", runAs: "orchestrator", onlyIfChanged: false, catchUp: "next",
 	nextRunAt: "2026-12-15T13:00:00Z", lastResult: "missed", missedCount: 1, paused: false,
 };
 

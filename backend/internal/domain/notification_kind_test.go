@@ -15,6 +15,7 @@ func TestNotificationKind(t *testing.T) {
 		NotificationPRClosedUnmerged:       "pr_closed",
 		NotificationReviewCompleted:        "review_completed",
 		NotificationReviewChangesRequested: "review_changes",
+		NotificationTurnFinished:           "turn_finished",
 		// No kind of its own in the apps, so "Everything else" mutes it.
 		NotificationOrchestratorMessage: "other",
 		"added_later":                   "other",

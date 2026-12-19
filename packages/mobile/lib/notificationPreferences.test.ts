@@ -107,7 +107,7 @@ describe("notification kinds", () => {
 
 	it("offers on the phone only the kinds a machine sends", () => {
 		expect(MACHINE_NOTIFICATION_KINDS.map((kind) => kind.id)).toEqual([
-			"needs_input", "review_completed", "review_changes", "ready_to_merge", "pr_merged", "pr_closed", "other",
+			"needs_input", "turn_finished", "review_completed", "review_changes", "ready_to_merge", "pr_merged", "pr_closed", "other",
 		]);
 	});
 });

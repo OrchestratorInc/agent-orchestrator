@@ -228,11 +228,21 @@ func claudeTranscriptNotice(text string) bool {
 		strings.HasPrefix(text, "[Request interrupted by user") && strings.HasSuffix(text, "]")
 }
 
+func claudeAgentNotice(text string, meta map[string]any) bool {
+	return claudeRemoteControlNotice(text) || claudeMCPServerStatusNotice(meta)
+}
+
 // claudeRemoteControlNotice reports the notice claude-agent-acp sends each time
 // it starts Remote Control for a resumed query, as a blockquoted reply chunk.
 func claudeRemoteControlNotice(text string) bool {
 	return strings.HasPrefix(text, "\n\n> **Remote Control connected:** ") ||
 		strings.HasPrefix(text, "\n\n> **Could not start Remote Control:** ")
+}
+
+func claudeMCPServerStatusNotice(meta map[string]any) bool {
+	claude, _ := meta["claudeCode"].(map[string]any)
+	kind, _ := claude["kind"].(string)
+	return kind == "mcpServerStatus"
 }
 
 // Native logs are append-only graphs, not a list of alternating text messages.

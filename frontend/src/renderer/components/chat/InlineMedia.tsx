@@ -208,7 +208,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 		</ContextMenu>
 	);
 
-	const photoBox = photoBoxStyle(media);
+	const photoBox = loaded ? undefined : photoBoxStyle(media);
 
 	return (
 		<figure className="my-1 min-w-0 max-w-full" data-inline-media={media.kind} aria-busy={media.kind === "image" && !loaded ? true : undefined}>

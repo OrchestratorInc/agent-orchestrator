@@ -16,6 +16,7 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundar
 /** Each kind's glyph, from the ones every settings row can already draw. */
 const KIND_ICONS: Record<MachineNotificationKindId, SettingsIconName> = {
 	needs_input: "chat",
+	turn_finished: "checkmark",
 	review_completed: "review",
 	review_changes: "edit",
 	ready_to_merge: "status",
