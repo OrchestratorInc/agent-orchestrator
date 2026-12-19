@@ -153,14 +153,18 @@ type ActionService struct {
 	adminMerge    ports.SCMAdminMergeChecker
 	bgMu          sync.Mutex
 	bgClosed      bool
+	bgCancel      context.CancelFunc
+	bgCtx         context.Context
 	bgWG          sync.WaitGroup
 }
 
 const lifecycleNotifyTimeout = 60 * time.Second
 
+// Close stops new post-merge lifecycle notifications and waits for in-flight ones.
 func (s *ActionService) Close(ctx context.Context) error {
 	s.bgMu.Lock()
 	s.bgClosed = true
+	cancel := s.bgCancel
 	s.bgMu.Unlock()
 
 	done := make(chan struct{})
@@ -170,8 +174,14 @@ func (s *ActionService) Close(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
+		if cancel != nil {
+			cancel()
+		}
 		return nil
 	case <-ctx.Done():
+		if cancel != nil {
+			cancel()
+		}
 		return ctx.Err()
 	}
 }
@@ -503,6 +513,10 @@ func (s *ActionService) recordMerge(ctx context.Context, tracked domain.PullRequ
 		s.bgMu.Unlock()
 		return
 	}
+	if s.bgCtx == nil {
+		s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
+	}
+	bgCtx := s.bgCtx
 	s.bgWG.Add(1)
 	s.bgMu.Unlock()
 	go func() {
@@ -512,7 +526,7 @@ func (s *ActionService) recordMerge(ctx context.Context, tracked domain.PullRequ
 				s.logger.Error("pr merge lifecycle notification panicked", "session", tracked.SessionID, "pr", tracked.URL, "panic", r)
 			}
 		}()
-		notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lifecycleNotifyTimeout)
+		notifyCtx, cancel := context.WithTimeout(bgCtx, lifecycleNotifyTimeout)
 		defer cancel()
 		if err := s.lifecycle.ApplySCMObservation(notifyCtx, tracked.SessionID, fresh); err != nil {
 			s.logger.Error("pr merge succeeded but lifecycle notification failed", "session", tracked.SessionID, "pr", tracked.URL, "err", err)
@@ -542,7 +556,7 @@ func (s *ActionService) fetchPreMerge(ctx context.Context, ref ports.SCMPRRef, i
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		if err := s.guardStackedMerge(fetchCtx, ref); err != nil {
+		if err := s.guardStackedMerge(ctx, ref); err != nil {
 			stackErr = err
 			recordErr(err)
 		}
