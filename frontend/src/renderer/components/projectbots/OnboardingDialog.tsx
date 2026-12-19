@@ -14,18 +14,20 @@ export type OnboardingStep = "objective" | "character" | "repos";
  * ✕, the step's question as its heading, the step and its footer. A click
  * outside does not close it, so a half-made one is not lost to a stray click.
  */
-export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, children }: {
+export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, children }: {
 	step: OnboardingStep;
 	preview: ReactNode;
 	heading: string;
 	subheading?: string;
 	footer: ReactNode;
 	onClose: () => void;
+	/** While it is being made: ✕ and Escape wait, so closing never leaves one made behind it. */
+	closeDisabled?: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	return (
-		<Dialog open onOpenChange={(open) => !open && onClose()}>
+		<Dialog open onOpenChange={(open) => !open && !closeDisabled && onClose()}>
 			<DialogContent
 				showCloseButton={false}
 				aria-describedby={undefined}
@@ -40,7 +42,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 					</div>
 					<div className="relative flex min-w-0 flex-1 flex-col px-7 pt-12 pb-6">
 						<DialogClose asChild>
-							<Button variant="quiet" size="icon" aria-label={t("common.close")} className="absolute top-4 right-4">
+							<Button variant="quiet" size="icon" aria-label={t("common.close")} disabled={closeDisabled} className="absolute top-4 right-4">
 								<XIcon aria-hidden="true" className="size-icon-md" />
 							</Button>
 						</DialogClose>

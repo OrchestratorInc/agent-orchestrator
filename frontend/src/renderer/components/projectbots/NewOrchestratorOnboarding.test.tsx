@@ -9,6 +9,7 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade } = vi.
 	state: {
 		cloud: true,
 		features: [] as string[],
+		offeringLoading: false,
 		session: "authenticated" as string,
 		signIn: vi.fn(),
 		granted: [] as { url: string; fullName: string; owner: string; isPrivate: boolean }[],
@@ -35,7 +36,7 @@ vi.mock("../../hooks/useProjectBot", () => ({
 	useAddNewOrchestratorRepos: () => addRepos,
 }));
 vi.mock("../../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ ready: true, org: { id: "org-1", displayName: "Acme" }, features: state.features }),
+	useCloudOffering: () => ({ ready: true, isLoading: state.offeringLoading, org: { id: "org-1", displayName: "Acme" }, features: state.features }),
 }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
@@ -45,6 +46,8 @@ vi.mock("../../hooks/usePreparedClone", () => ({
 		checkDestination: async () => ({ path: "", exists: false, canUseExisting: false }),
 		prepare,
 		cleanup: async () => undefined,
+		matches: () => false,
+		current: () => null,
 	}),
 }));
 vi.mock("../bots/CloudRepoSources", () => ({
@@ -76,6 +79,7 @@ describe("NewOrchestratorOnboarding", () => {
 		resetBotSetupCache();
 		state.cloud = true;
 		state.features = [];
+		state.offeringLoading = false;
 		state.session = "authenticated";
 		state.granted = [];
 		state.connected = true;
@@ -216,6 +220,16 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Upgrade plan" }));
 		expect(upgrade).toHaveBeenCalledWith("plan_refusal");
 		expect(createCloud).not.toHaveBeenCalled();
+	});
+
+	it("waits for the Cloud plan to load before offering an upgrade", async () => {
+		state.offeringLoading = true;
+		renderOnboarding();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		expect(screen.queryByRole("button", { name: "Upgrade plan" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
 	});
 
 	it("makes it in Cloud with the repos picked from GitHub", async () => {

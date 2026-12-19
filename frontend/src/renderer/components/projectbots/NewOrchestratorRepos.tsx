@@ -166,12 +166,14 @@ const LONG_LIST = 6;
  * in, the repositories its GitHub App grants and a folder to upload. Links
  * clone, in their rows, when Continue is pressed; then `onCreate` makes it.
  */
-export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, error, onBack, onClose, onCreate }: {
+export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, onBack, onClose, onCreate }: {
 	draft: RepoDraft;
 	onDraft: (draft: RepoDraft) => void;
 	name: string;
 	look: string;
 	creating: boolean;
+	/** Where an earlier Continue already made it, before its repos failed to join: it stays there, as named. */
+	made?: { cloud: boolean };
 	error?: string;
 	onBack: () => void;
 	onClose: () => void;
@@ -280,7 +282,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, err
 	};
 
 	const busy = working || creating;
-	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : !offering.ready ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
+	// Signed in, the organization and its offering load after: until they do, a plan with orchestrators is not known to be missing.
+	const offeringLoading = !offering.ready || (!offering.isError && (offering.isLoading || !cloudOrgId));
+	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringLoading ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
 	const canMake = cloudState === "local" || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
 	const pickedBlocked = cloud ? draft.cloudPicked.some((repoUrl) => otherAccount(repoUrl)) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
@@ -292,19 +296,27 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, err
 		const label = (progress: CloneProgress | null) => (progress?.phase ? t(clonePhaseKeys[progress.phase]) : t("bots.setup.clone.cloning", { name: row.name }));
 		setRowStatus((now) => ({ ...now, [row.key]: label(null) }));
 		try {
-			const controller = new AbortController();
-			const check = await clone.checkDestination({ remoteUrl: link, destinationParent: parent }, controller.signal);
-			let path = check.path;
-			if (check.exists && !check.canUseExisting) throw new Error(t("createProject.cloneDestinationConflict", { path: check.path }));
-			if (!check.exists) {
-				const prepared = await clone.prepare(link, parent, (progress) => setRowStatus((now) => ({ ...now, [row.key]: label(progress) })));
-				// Keep the checkout and drop Orchestrator's claim to clean it up: it now belongs to the orchestrator.
+			// An earlier Continue cloned it but could not keep the checkout: keep that one now instead of cloning again.
+			const owned = clone.matches({ remoteUrl: link, destinationParent: parent }) ? clone.current() : null;
+			let path: string;
+			if (owned) {
+				path = owned.path;
 				await clone.cleanup();
-				path = prepared.path;
-				try {
-					window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, parent);
-				} catch {
-					// Only the next default folder is lost.
+			} else {
+				const controller = new AbortController();
+				const check = await clone.checkDestination({ remoteUrl: link, destinationParent: parent }, controller.signal);
+				path = check.path;
+				if (check.exists && !check.canUseExisting) throw new Error(t("createProject.cloneDestinationConflict", { path: check.path }));
+				if (!check.exists) {
+					const prepared = await clone.prepare(link, parent, (progress) => setRowStatus((now) => ({ ...now, [row.key]: label(progress) })));
+					path = prepared.path;
+					// Keep the checkout and drop Orchestrator's claim to clean it up: it now belongs to the orchestrator.
+					await clone.cleanup();
+					try {
+						window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, parent);
+					} catch {
+						// Only the next default folder is lost.
+					}
 				}
 			}
 			const now = latest.current;
@@ -328,7 +340,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, err
 		try {
 			for (const row of pickedLocalRows) {
 				const path = await cloneRow(row);
-				if (path) picked.push({ path, name: row.name });
+				// A clone can land in a folder that is already ticked: it joins once.
+				if (path && !picked.some((repo) => repo.path === path)) picked.push({ path, name: row.name });
 			}
 			// A folder joins only once it's a Git repo on a remote: those that aren't are set up first.
 			const checks = await Promise.all(picked.map(async (repo) => ({ path: repo.path, check: await checkRepo(repo.path) })));
@@ -350,8 +363,6 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, err
 		<CloudGate text={t("createProject.cloudSignInPrompt")}>
 			<Button
 				variant="primary"
-				loading={signInStarted}
-				loadingLabel={t("cloudSuggest.signingInShort")}
 				disabled={session.status === "loading"}
 				onClick={() => {
 					noteSignInSource("onboarding");
@@ -536,9 +547,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, err
 			heading={t("bots.setup.reposQuestion")}
 			subheading={t("bots.setup.pickMore")}
 			onClose={onClose}
+			closeDisabled={busy}
 			footer={toSetUp ? null : (
 				<>
-					<OnboardingBack onClick={onBack} disabled={busy} />
+					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
 					<Button variant="secondary" size="lg" disabled={busy || !canMake} onClick={() => void onCreate(cloud, [])}>
 						{t("bots.setup.later")}
 					</Button>
@@ -550,7 +562,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, err
 				</>
 			)}
 		>
-			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} disabled={busy} onCloud={(value) => update({ cloud: value })} /> : null}
+			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} disabled={busy || Boolean(made)} onCloud={(value) => update({ cloud: value })} /> : null}
 			{toSetUp ? (
 				<div className="mt-3">
 					<BotRepoSetupQueue

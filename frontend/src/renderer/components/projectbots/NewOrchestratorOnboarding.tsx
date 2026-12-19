@@ -165,7 +165,7 @@ export function NewOrchestratorOnboarding() {
 	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
 
 	// An orchestrator made by an earlier Continue whose repos then failed to join: Continue only adds them again.
-	const made = useRef<{ id: string; cloud: boolean }>(undefined);
+	const [made, setMade] = useState<{ id: string; cloud: boolean }>();
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string>();
 	useEffect(() => setError(undefined), [step]);
@@ -174,10 +174,11 @@ export function NewOrchestratorOnboarding() {
 		setError(undefined);
 		setCreating(true);
 		try {
-			let projectId = made.current?.cloud === cloud ? made.current.id : undefined;
+			// Placement and Back are locked once it is made, so a retry always finds it here.
+			let projectId = made?.id;
 			if (!projectId) {
 				projectId = await (cloud ? createCloud : createLocal).mutateAsync({ name: shownName.trim(), color: look, objective: objectiveText });
-				made.current = { id: projectId, cloud };
+				setMade({ id: projectId, cloud });
 			}
 			await addRepos(projectId, cloud, picked.map((repo) => repo.path));
 			writeBotSetup(projectId, {
@@ -192,7 +193,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, look, navigate, objectiveText, shownName, t]);
+	}, [addRepos, close, createCloud, createLocal, look, made, navigate, objectiveText, shownName, t]);
 
 	if (step === "repos") {
 		return (
@@ -202,6 +203,7 @@ export function NewOrchestratorOnboarding() {
 				name={shownName}
 				look={look}
 				creating={creating}
+				made={made}
 				error={error}
 				onBack={() => setStep("character")}
 				onClose={close}
