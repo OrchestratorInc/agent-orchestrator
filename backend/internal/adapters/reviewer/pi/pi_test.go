@@ -223,3 +223,508 @@ func TestErrorOriginStack(t *testing.T) {
 	err := testReviewer("").ReviewPreflight(context.Background(), "/ws")
 	errorstest.RequireOriginStack(t, err, "adapters/reviewer/pi")
 }
+
+func TestReviewCommandSeedsHostPiConfigWithoutMutatingIt(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	files := map[string]string{
+		"auth.json":     `{"anthropic":{"type":"api_key","key":"sk-test"}}`,
+		"models.json":   `{"providers":{"easycliproxy":{}}}`,
+		"settings.json": `{"defaultProvider":"easycliproxy","defaultModel":"gpt-6.2-sol","theme":"x"}`,
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentDir := filepath.Join(spec.Env["HOME"], ".pi", "agent")
+	if spec.Env["PI_CODING_AGENT_DIR"] != agentDir {
+		t.Fatalf("child PI_CODING_AGENT_DIR = %q, want seeded %q", spec.Env["PI_CODING_AGENT_DIR"], agentDir)
+	}
+	for _, name := range []string{"auth.json", "models.json"} {
+		got, err := os.ReadFile(filepath.Join(agentDir, name))
+		if err != nil || string(got) != files[name] {
+			t.Fatalf("%s not seeded: %q err=%v", name, got, err)
+		}
+		if fi, _ := os.Lstat(filepath.Join(agentDir, name)); fi.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("%s must be a copy, not a symlink", name)
+		}
+	}
+	var settings map[string]any
+	raw, err := os.ReadFile(filepath.Join(agentDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings["defaultProvider"] != "easycliproxy" || settings["defaultModel"] != "gpt-6.2-sol" {
+		t.Fatalf("defaults not seeded: %v", settings)
+	}
+	if _, leaked := settings["theme"]; leaked {
+		t.Fatalf("unrelated host settings leaked: %v", settings)
+	}
+	// Mutating the reviewer copy must not touch the host original.
+	if err := os.WriteFile(filepath.Join(agentDir, "auth.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(host, "auth.json")); string(got) != files["auth.json"] {
+		t.Fatalf("host auth.json mutated: %s", got)
+	}
+}
+
+func TestReviewCommandWithoutHostPiConfigStillLaunches(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(t.TempDir(), "missing"))
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewCommandExpandsTildeHostPiDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PI_CODING_AGENT_DIR", "~/custom-pi")
+	if err := os.MkdirAll(filepath.Join(home, "custom-pi"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "custom-pi", "auth.json"), []byte(`{"a":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); err != nil {
+		t.Fatalf("tilde host dir not seeded: %v", err)
+	}
+}
+
+func TestReviewCommandDropsDefaultsRemovedFromHostSettings(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	settings := filepath.Join(host, "settings.json")
+	if err := os.WriteFile(settings, []byte(`{"defaultProvider":"p","defaultModel":"m"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(`{"defaultProvider":"p"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "defaultModel") || !strings.Contains(string(raw), "defaultProvider") {
+		t.Fatalf("stale default not removed: %s", raw)
+	}
+}
+
+func TestReviewCommandRemovesCopiesWhenHostFilesDisappear(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	auth := filepath.Join(host, "auth.json")
+	if err := os.WriteFile(auth, []byte(`{"a":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(auth); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("stale auth.json copy remains: %v", err)
+	}
+}
+
+func piHost(t *testing.T, files map[string]string) string {
+	t.Helper()
+	host := t.TempDir()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return host
+}
+
+func TestReviewCommandSeedsFromProjectPiDir(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", piHost(t, map[string]string{"auth.json": `{"daemon":{}}`}))
+	project := piHost(t, map[string]string{"auth.json": `{"project":{}}`})
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	inv.ProjectEnv = map[string]string{"PI_CODING_AGENT_DIR": project}
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json"))
+	if string(got) != `{"project":{}}` {
+		t.Fatalf("seeded from wrong profile: %s", got)
+	}
+}
+
+func TestReviewCommandRejectsLinkedPiDirs(t *testing.T) {
+	hostProfile := piHost(t, map[string]string{"auth.json": `{"a":{}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", hostProfile)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	env, err := reviewgateway.PrepareEnvironment(inv.DataDir, reviewgateway.Manifest{
+		ReviewerID: inv.ReviewerID, WorkerSessionID: inv.WorkerSessionID, WorkspacePath: inv.WorkspacePath,
+		TaskPromptRoot: inv.TaskPromptRoot, Tasks: []reviewgateway.Task{{RunID: "run-1", PRURL: inv.PRURL, TargetSHA: inv.TargetSHA, TaskPromptFile: inv.TaskPromptFile}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(env.ConfigRoot, ".pi")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("linked .pi accepted")
+	}
+}
+
+func TestReviewCommandKeepsReviewerLocalLogin(t *testing.T) {
+	host := piHost(t, nil)
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")
+	if err := os.WriteFile(local, []byte(`{"local":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(local); string(got) != `{"local":{}}` {
+		t.Fatalf("reviewer-local login removed: %s", got)
+	}
+}
+
+func TestReviewCommandClearsSeededDefaultsWhenHostSettingsUnusable(t *testing.T) {
+	for name, after := range map[string]string{"missing": "", "malformed": "{nope", "wrong-types": `{"defaultModel":["x"],"defaultProvider":{"a":1}}`} {
+		t.Run(name, func(t *testing.T) {
+			host := piHost(t, map[string]string{"settings.json": `{"defaultProvider":"p","defaultModel":"m"}`})
+			t.Setenv("PI_CODING_AGENT_DIR", host)
+			inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+			spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "settings.json")
+			if err := os.WriteFile(settings, []byte(`{"defaultProvider":"p","defaultModel":"m","keep":1}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if after == "" {
+				_ = os.Remove(filepath.Join(host, "settings.json"))
+			} else if err := os.WriteFile(filepath.Join(host, "settings.json"), []byte(after), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(settings)
+			if strings.Contains(string(raw), "default") || !strings.Contains(string(raw), "keep") {
+				t.Fatalf("settings = %s", raw)
+			}
+		})
+	}
+}
+
+func TestReviewCommandToleratesNullReviewerSettings(t *testing.T) {
+	host := piHost(t, map[string]string{"settings.json": `{"defaultProvider":"p"}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "settings.json"), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewCommandKeepsReplacedLocalLoginWhenHostFileDisappears(t *testing.T) {
+	host := piHost(t, map[string]string{
+		"auth.json":     `{"host":{}}`,
+		"settings.json": `{"defaultModel":"hostm"}`,
+	})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := spec.Env["PI_CODING_AGENT_DIR"]
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"local":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultModel":"localm"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(host, "auth.json"))
+	_ = os.Remove(filepath.Join(host, "settings.json"))
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "auth.json")); string(got) != `{"local":{}}` {
+		t.Fatalf("local login removed: %s", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "settings.json")); !strings.Contains(string(got), "localm") {
+		t.Fatalf("local default removed: %s", got)
+	}
+}
+
+func TestReviewCommandRecoversProvenanceAfterPartialSeedFailure(t *testing.T) {
+	host := piHost(t, map[string]string{"auth.json": `{"host":{}}`})
+	if err := os.Mkdir(filepath.Join(host, "models.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected seeding to fail on unreadable models.json")
+	}
+	_ = os.Remove(filepath.Join(host, "models.json"))
+	_ = os.Remove(filepath.Join(host, "auth.json"))
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("inherited copy survived host deletion: %v", err)
+	}
+}
+
+func TestReviewCommandRestoreKeepsReviewerLocalProviderWhenHostFileExists(t *testing.T) {
+	host := piHost(t, map[string]string{"auth.json": `{"a":{"key":"host"}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")
+	if err := os.WriteFile(dst, []byte(`{"a":{"key":"host"},"b":{"key":"local"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := testReviewer("").ReviewRestoreCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]map[string]string
+	raw, _ := os.ReadFile(dst)
+	if err := json.Unmarshal(raw, &got); err != nil || got["a"]["key"] != "host" || got["b"]["key"] != "local" {
+		t.Fatalf("auth.json = %s", raw)
+	}
+	// Host drops A: the unchanged inherited A goes, local B stays.
+	if err := os.WriteFile(filepath.Join(host, "auth.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := testReviewer("").ReviewRestoreCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(dst)
+	if strings.Contains(string(raw), `"a"`) || !strings.Contains(string(raw), `"b"`) {
+		t.Fatalf("auth.json after host drop = %s", raw)
+	}
+}
+
+func TestReviewCommandKeepsProvenanceWhenInheritedModelsUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	host := piHost(t, map[string]string{"models.json": `{"providers":{}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "models.json")
+	_ = os.Remove(filepath.Join(host, "models.json"))
+	if err := os.Chmod(dst, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected unreadable inherited copy to surface an error")
+	}
+	if err := os.Chmod(dst, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("stale inherited models.json survived: %v", err)
+	}
+}
+
+func TestReviewCommandDoesNotReplaceUnreadableReviewerSettings(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	host := piHost(t, map[string]string{"settings.json": `{"defaultModel":"m"}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "settings.json")
+	if err := os.WriteFile(dst, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dst, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(host, "settings.json"), []byte(`{"defaultModel":"n"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected unreadable reviewer settings to surface an error")
+	}
+	if err := os.Chmod(dst, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != `{"theme":"dark"}` {
+		t.Fatalf("reviewer settings replaced: %s", got)
+	}
+}
+
+func TestReviewCommandKeepsMarkerWhenItCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	host := piHost(t, map[string]string{"auth.json": `{"a":{}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(spec.Env["PI_CODING_AGENT_DIR"]), seedMarkerFilename)
+	_ = os.Remove(filepath.Join(host, "auth.json"))
+	if err := os.Chmod(marker, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected unreadable marker to surface an error")
+	}
+	if err := os.Chmod(marker, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("inherited auth survived after marker recovered: %v", err)
+	}
+}
+
+func TestReviewCommandChangesNothingWhenMarkerCannotBeWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	host := piHost(t, map[string]string{
+		"auth.json": `{"a":{}}`, "models.json": `{}`, "settings.json": `{"defaultModel":"m"}`,
+	})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	env, err := reviewgateway.PrepareEnvironment(inv.DataDir, reviewgateway.Manifest{
+		ReviewerID: inv.ReviewerID, WorkerSessionID: inv.WorkerSessionID, WorkspacePath: inv.WorkspacePath,
+		TaskPromptRoot: inv.TaskPromptRoot, Tasks: []reviewgateway.Task{{RunID: "run-1", PRURL: inv.PRURL, TargetSHA: inv.TargetSHA, TaskPromptFile: inv.TaskPromptFile}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(env.ConfigRoot, ".pi", "agent")
+	if err := os.MkdirAll(agent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	piDir := filepath.Join(env.ConfigRoot, ".pi")
+	if err := os.Chmod(piDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(piDir, 0o700) })
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatal("expected failure when the provenance marker cannot be written")
+	}
+	for _, name := range []string{"auth.json", "models.json", "settings.json"} {
+		if _, err := os.Stat(filepath.Join(agent, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s was written without provenance: %v", name, err)
+		}
+	}
+}
+
+func TestReviewCommandKeepsRefreshedOAuthAndDropsItOnHostLogout(t *testing.T) {
+	host := piHost(t, map[string]string{"auth.json": `{"p":{"type":"oauth","access":"a1","refresh":"r1"}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")
+	refreshed := `{"p":{"type":"oauth","access":"a2","refresh":"r2"}}`
+	if err := os.WriteFile(dst, []byte(refreshed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != refreshed {
+		t.Fatalf("refreshed credential replaced by stale host copy: %s", got)
+	}
+	if err := os.WriteFile(filepath.Join(host, "auth.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("refreshed inherited login survived host logout: %v", err)
+	}
+}
+
+func TestReviewCommandCleansInheritedCredentialWithEscapedCharacters(t *testing.T) {
+	host := piHost(t, map[string]string{"auth.json": `{"p":{"type":"api_key","key":"a&b<c>"}}`})
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(host, "auth.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("inherited credential with escaped characters survived host logout: %v", err)
+	}
+}

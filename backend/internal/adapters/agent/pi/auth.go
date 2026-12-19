@@ -57,15 +57,45 @@ func piStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, error
 	return status, ok, err
 }
 
+// ConfigDir returns the host Pi agent directory: PI_CODING_AGENT_DIR when set,
+// otherwise ~/.pi/agent.
+func ConfigDir() (string, bool) { return piConfigDir() }
+
+// ConfigDirFor is ConfigDir with an explicit PI_CODING_AGENT_DIR value, such as
+// a project's configured environment; empty falls back to the daemon's.
+func ConfigDirFor(override string) (string, bool) {
+	if strings.TrimSpace(override) == "" {
+		return piConfigDir()
+	}
+	return resolveConfigDir(override)
+}
+
 func piConfigDir() (string, bool) {
-	if configDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); configDir != "" {
-		return configDir, true
+	if dir, ok := resolveConfigDir(os.Getenv("PI_CODING_AGENT_DIR")); ok {
+		return dir, true
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return "", false
 	}
 	return filepath.Join(home, ".pi", "agent"), true
+}
+
+// resolveConfigDir expands a leading ~; ok is false for an empty value or an
+// unresolvable home.
+func resolveConfigDir(configDir string) (string, bool) {
+	configDir = strings.TrimSpace(configDir)
+	if configDir == "" {
+		return "", false
+	}
+	if configDir == "~" || strings.HasPrefix(configDir, "~/") || strings.HasPrefix(configDir, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return "", false
+		}
+		configDir = filepath.Join(home, configDir[1:])
+	}
+	return configDir, true
 }
 
 type piAuthEntry struct {
