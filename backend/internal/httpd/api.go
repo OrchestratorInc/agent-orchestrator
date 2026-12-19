@@ -37,6 +37,8 @@ import (
 type APIDeps struct {
 	// OrchestratorMode is the app's orchestrator mode; in V2 worker sessions cannot run orchestrator-only commands. Nil means V1.
 	OrchestratorMode func(context.Context) domain.OrchestratorMode
+	// LoadOrchestratorMode is OrchestratorMode with its read error, for checks that must fail closed. Nil falls back to OrchestratorMode.
+	LoadOrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
 	// SessionForks serves the experimental fork routes. Nil refuses them.
 	SessionForks controllers.SessionForkService
 	UsageFlush   func(context.Context)
