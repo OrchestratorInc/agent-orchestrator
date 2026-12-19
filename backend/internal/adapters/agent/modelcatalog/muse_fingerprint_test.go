@@ -28,7 +28,7 @@ func museFingerprint(t *testing.T, env map[string]string) string {
 func TestCatalogFingerprintTracksTheMuseLogin(t *testing.T) {
 	config := t.TempDir()
 	authPath := filepath.Join(config, "muse", "auth.json")
-	env := map[string]string{"XDG_CONFIG_HOME": config, "META_API_KEY": ""}
+	env := map[string]string{"XDG_CONFIG_HOME": config, "MUSE_AUTH_PATH": "", "META_API_KEY": ""}
 
 	signedOut := museFingerprint(t, env)
 
@@ -50,16 +50,25 @@ func TestCatalogFingerprintTracksTheMuseLogin(t *testing.T) {
 		t.Fatal("switching from OAuth to an API key did not change the catalog fingerprint")
 	}
 
-	env["META_API_KEY"] = "env-key"
-	if museFingerprint(t, env) == apiKey {
+	env["META_API_KEY"] = "env-key-1"
+	envKey1 := museFingerprint(t, env)
+	if envKey1 == apiKey {
 		t.Fatal("setting META_API_KEY did not change the catalog fingerprint")
+	}
+	env["META_API_KEY"] = "env-key-2"
+	envKey2 := museFingerprint(t, env)
+	if envKey2 == envKey1 {
+		t.Fatal("switching META_API_KEY to another key did not change the catalog fingerprint")
+	}
+	if strings.Contains(envKey2, "env-key-2") {
+		t.Fatalf("fingerprint %q exposes the API key", envKey2)
 	}
 }
 
 func TestCatalogFingerprintIgnoresMuseTokenRefresh(t *testing.T) {
 	config := t.TempDir()
 	authPath := filepath.Join(config, "muse", "auth.json")
-	env := map[string]string{"XDG_CONFIG_HOME": config, "META_API_KEY": ""}
+	env := map[string]string{"XDG_CONFIG_HOME": config, "MUSE_AUTH_PATH": "", "META_API_KEY": ""}
 
 	writeMuseAuth(t, authPath, `{"providers":{"meta":{"mechanism":"oauth","user_email":"a@example.com","access_token":"t1","refresh_token":"r1","expires_at":1}}}`)
 	before := museFingerprint(t, env)
