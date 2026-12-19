@@ -4,8 +4,9 @@ After first-run setup (Your tools, then Sign in), a new desktop install lands
 on a short chat on Home, drawn with the app's own chat. Before anything is
 sent it is the New chat surface: the opening question as its heading and the
 normal chat box prefilled with "How can Orchestrator help me?"
-(`introChat.prefill`). There are no answer chips, no Skip link and no buttons
-of its own. The first message starts the onboarding agent and the page becomes
+(`introChat.prefill`). There are no answer chips and no Skip link; one "Add a
+project" pill above the heading opens Add Project (counted as `entry: chat`)
+until the first message is sent. The first message starts the onboarding agent and the page becomes
 that session's real chat; the agent outlines the sidebar's add project (+)
 button with `ao app highlight` when it suggests starting.
 

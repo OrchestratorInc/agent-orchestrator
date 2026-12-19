@@ -30,8 +30,9 @@ vi.mock("../../lib/spawn-orchestrator", () => ({
 // The app's own chat surfaces: stubs that draw what the onboarding chat hands them.
 type Item = { role: string; text: string };
 vi.mock("../chat/ChatWorkspace", () => ({
-	ChatWorkspace: (props: { welcomeHeading?: string; welcomePrompts?: boolean; snapshot: { items: Item[] }; composerNotice?: ReactNode; composerTray?: ReactNode; onSend: (text: string, attachments?: unknown, id?: string) => Promise<unknown> }) => (
+	ChatWorkspace: (props: { welcomeHeading?: string; welcomePrompts?: boolean; welcomeLead?: ReactNode; snapshot: { items: Item[] }; composerNotice?: ReactNode; composerTray?: ReactNode; onSend: (text: string, attachments?: unknown, id?: string) => Promise<unknown> }) => (
 		<div data-testid="new-chat">
+			{props.welcomeLead}
 			<h1>{props.welcomeHeading}</h1>
 			{props.welcomePrompts === false ? null : <p>sample prompts</p>}
 			{props.snapshot.items.map((item, index) => <p key={index} data-role={item.role}>{item.text}</p>)}
