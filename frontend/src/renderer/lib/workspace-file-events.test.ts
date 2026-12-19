@@ -372,6 +372,106 @@ describe("subscribeWorkspaceFileChanges", () => {
 		unsubscribe();
 	});
 
+	it("keeps an inventory already at the version the stream reconciled as it opens", () => {
+		vi.useFakeTimers();
+		const queryClient = fakeQueryClient();
+		vi.mocked(queryClient.getQueryData).mockReturnValue({ workspaceVersion: "v1" });
+		const unsubscribe = subscribeWorkspaceFileChanges("sess-open", queryClient);
+		const source = EventSourceStub.instances[0];
+
+		source.onopen?.();
+		source.dispatch("ready", JSON.stringify({ workspaceVersion: "v1" }));
+		vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
+		// Contents can change without changing the version, so they are read again.
+		expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(7);
+		expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-workspace-diffs", "sess-open"] });
+		expect(queryClient.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["session-workspace-files", "sess-open"] });
+		expect(queryClient.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["workspace-file-paths", "sess-open"] });
+
+		// Reopening on another version, or on a daemon that names none, reads it all.
+		for (const ready of [JSON.stringify({ workspaceVersion: "v2" }), "{}"]) {
+			vi.mocked(queryClient.invalidateQueries).mockClear();
+			source.onopen?.();
+			source.dispatch("ready", ready);
+			vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
+			expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(11);
+			expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspace-file-paths", "sess-open"] });
+		}
+		unsubscribe();
+	});
+
+	it("re-reads a list read before the stream opened, even with the manifest on the reconciled version", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const pathsKey = ["workspace-file-paths", "sess-back"];
+		const treeKey = ["session-workspace-tree", "sess-back", ""];
+		// The mention list from a visit 20 s ago: inside its 30 s staleTime, so mounting keeps it.
+		queryClient.setQueryData(pathsKey, { paths: ["a.ts"], truncated: false });
+		vi.setSystemTime(1_020_000);
+		// A search answered in the same millisecond the stream starts may have come first.
+		const searchKey = ["session-workspace-search", "sess-back", "b"];
+		queryClient.setQueryData(searchKey, { results: [] });
+		const unsubscribe = subscribeWorkspaceFileChanges("sess-back", queryClient);
+		const source = EventSourceStub.instances[0];
+		// Mounting read the manifest, which now lists b.ts, and the tree.
+		vi.advanceTimersByTime(50);
+		queryClient.setQueryData(["session-workspace-files", "sess-back"], { workspaceVersion: "v2" });
+		queryClient.setQueryData(treeKey, { entries: [] });
+
+		source.onopen?.();
+		source.dispatch("ready", JSON.stringify({ workspaceVersion: "v2" }));
+		vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: pathsKey, exact: true });
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: searchKey, exact: true });
+		expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: treeKey }));
+		expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["session-workspace-tree", "sess-back"] }));
+		expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["session-workspace-files", "sess-back"] }));
+		unsubscribe();
+	});
+
+	it("re-reads the tree when the stream reconnects on the same version", () => {
+		vi.useFakeTimers();
+		vi.spyOn(Math, "random").mockReturnValue(0.5);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const treeKey = ["session-workspace-tree", "sess-drop", ""];
+		const unsubscribe = subscribeWorkspaceFileChanges("sess-drop", queryClient);
+		vi.advanceTimersByTime(50);
+		queryClient.setQueryData(["session-workspace-files", "sess-drop"], { workspaceVersion: "v1" });
+		queryClient.setQueryData(treeKey, { entries: [] });
+		const first = EventSourceStub.instances[0];
+		first.onopen?.();
+		first.dispatch("ready", JSON.stringify({ workspaceVersion: "v1" }));
+		vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
+		expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: treeKey }));
+
+		// While the stream is down an empty directory appears. The manifest lists
+		// files only, so its version stays v1, but the tree lists the directory.
+		first.readyState = 2;
+		first.onerror?.();
+		vi.advanceTimersByTime(computeSseRetryDelayMs(1, () => 0.5));
+		const second = EventSourceStub.instances[1];
+		second.onopen?.();
+		second.dispatch("ready", JSON.stringify({ workspaceVersion: "v1" }));
+		vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: treeKey, exact: true });
+		expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["session-workspace-files", "sess-drop"] }));
+
+		// The browser also retries a source by itself (readyState CONNECTING), with
+		// no start we can see, so that reopen reads the whole inventory again.
+		queryClient.setQueryData(treeKey, { entries: [] });
+		invalidate.mockClear();
+		second.readyState = 0;
+		second.onerror?.();
+		second.onopen?.();
+		second.dispatch("ready", JSON.stringify({ workspaceVersion: "v1" }));
+		vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["session-workspace-tree", "sess-drop"] });
+		unsubscribe();
+	});
+
 	it("does not postpone invalidation while workspace events continue", () => {
 		vi.useFakeTimers();
 		const queryClient = fakeQueryClient();

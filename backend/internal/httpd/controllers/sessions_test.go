@@ -5081,6 +5081,7 @@ func TestSessionsAPI_StreamWorkspaceChanges(t *testing.T) {
 	session := svc.sessions["ao-1"]
 	session.Metadata.WorkspacePath = workspace
 	svc.sessions["ao-1"] = session
+	svc.workspaceFiles = sessionsvc.WorkspaceFiles{SessionID: "ao-1", WorkspaceVersion: "version-1"}
 	srv := newSessionTestServer(t, svc)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -5104,13 +5105,22 @@ func TestSessionsAPI_StreamWorkspaceChanges(t *testing.T) {
 	if svc.workspaceReconciles != 1 {
 		t.Fatalf("workspace reconciles before ready = %d, want 1", svc.workspaceReconciles)
 	}
+	// ready names the version it reconciled, so a client already holding it
+	// keeps its file inventory instead of reading it again.
+	scanner := bufio.NewScanner(resp.Body)
+	var ready []string
+	for len(ready) < 2 && scanner.Scan() {
+		ready = append(ready, scanner.Text())
+	}
+	if want := []string{"event: ready", `data: {"workspaceVersion":"version-1"}`}; !slices.Equal(ready, want) {
+		t.Fatalf("ready frame = %q, want %q", ready, want)
+	}
 
 	if err := os.WriteFile(filepath.Join(workspace, "README.md"), []byte("changed\n"), 0o644); err != nil {
 		t.Fatalf("write workspace file: %v", err)
 	}
 	event := make(chan string, 1)
 	go func() {
-		scanner := bufio.NewScanner(resp.Body)
 		for scanner.Scan() {
 			if scanner.Text() == "event: workspace_changed" {
 				event <- scanner.Text()
