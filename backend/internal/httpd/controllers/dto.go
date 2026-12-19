@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
@@ -57,11 +58,12 @@ type ConversationFindResponse chatsvc.FindResult
 // not mutate or derive authoritative session status.
 type CreateReportRequest struct {
 	SessionID  string                `json:"sessionId"`
-	State      string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,waiting"`
-	Note       string                `json:"note,omitempty" maxLength:"1000"`
+	State      string                `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,waiting,blocked"`
+	Note       string                `json:"note,omitempty" maxLength:"4000" description:"At most 1000 characters, or 4000 for a routine worker's done report."`
 	Message    string                `json:"message,omitempty" maxLength:"1000"`
 	Outputs    []ReportOutputRequest `json:"outputs,omitempty"`
-	FollowUpID string                `json:"followUpId,omitempty" description:"Id of an open watch that asked this worker to confirm a condition; the report confirms it."`
+	FollowUpID string                `json:"followUpId,omitempty" description:"Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition."`
+	WaitingFor string                `json:"waitingFor,omitempty" description:"With state waiting in Orchestrator V2: how long the wait is expected to last, as a Go duration from 1m to 24h. Orchestrator flags the worker when it is still quiet after that."`
 }
 
 // ReportOutputRequest is one ordered structured output reference.
@@ -115,7 +117,7 @@ type ListReportsQuery struct {
 type CreateFollowUpRequest struct {
 	DelaySeconds   int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
 	WorkerID       string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
-	State          string `json:"state,omitempty" enum:"checkpoint,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for."`
+	State          string `json:"state,omitempty" enum:"checkpoint,blocked,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for."`
 	Instruction    string `json:"instruction" maxLength:"1000" description:"What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm."`
 	TimeoutSeconds int64  `json:"timeoutSeconds,omitempty" minimum:"1" description:"Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours."`
 	User           bool   `json:"user,omitempty" description:"A follow-up with the user rather than a worker."`
@@ -156,7 +158,7 @@ type WakeDoneRequest struct {
 type WakeDoneResponse struct {
 	WakeKey        string `json:"wakeKey"`
 	Outcome        string `json:"outcome" enum:"silent,digest,tell,act"`
-	DowngradedBy   string `json:"downgradedBy,omitempty" enum:"none,ping_cap,quiet_window,paused"`
+	DowngradedBy   string `json:"downgradedBy,omitempty" enum:"none,quiet_window,paused"`
 	NotificationID string `json:"notificationId,omitempty"`
 	DigestItemID   string `json:"digestItemId,omitempty"`
 	Held           bool   `json:"held,omitempty" description:"The tell waits until the user stops writing."`
@@ -726,6 +728,12 @@ type SessionView struct {
 	LastUserMessageAt *time.Time `json:"lastUserMessageAt,omitempty"`
 	// LastInteractionAt includes human direction and same-project orchestrator messages.
 	LastInteractionAt *time.Time `json:"lastInteractionAt,omitempty"`
+	// ReplyAt is when the agent last finished a turn; absent before its first.
+	ReplyAt *time.Time `json:"replyAt,omitempty"`
+	// ReadAt is the reply position a client last reported as read.
+	ReadAt *time.Time `json:"readAt,omitempty"`
+	// Unread is set while a reply has not been read on any client.
+	Unread bool `json:"unread"`
 	// LatestMessage is one plain line of the session's newest transcript text:
 	// the agent's latest reply, or the person's latest prompt before a reply.
 	// Lists and single reads carry it; other session responses may omit it.
@@ -1325,6 +1333,17 @@ type RenameSessionRequest struct {
 type SetSessionReviewerRequest struct {
 	Harness     domain.ReviewerHarness `json:"harness,omitempty" enum:"claude-code,codex,copilot,cursor,kilocode,opencode,opencode-v2,kiro,pi,agy,devin,droid,kimi,kimchi,muse,amp,aider,grok,crush,auggie,cline,autohand"`
 	AgentConfig domain.AgentConfig     `json:"agentConfig,omitempty"`
+}
+
+// MarkSessionReadRequest either reads a session up to the reply the client
+// showed, or marks its last reply unread again. Exactly one is set.
+type MarkSessionReadRequest struct {
+	UpTo   *time.Time `json:"upTo,omitempty"`
+	Unread bool       `json:"unread,omitempty"`
+}
+
+func (m MarkSessionReadRequest) valid() bool {
+	return (m.UpTo != nil) != m.Unread
 }
 
 // SetSessionAutoReviewRequest configures daemon-side review automation.
@@ -3191,10 +3210,10 @@ type NotificationResponse struct {
 	SessionID string    `json:"sessionId"`
 	ProjectID string    `json:"projectId"`
 	PRURL     string    `json:"prUrl"`
-	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,orchestrator_message"`
+	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,orchestrator_message,turn_finished"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
-	Status    string    `json:"status" enum:"unread,read" description:"Seen state. unread means the user has not opened the notification panel since it arrived."`
+	Status    string    `json:"status" enum:"unread,read" description:"Seen state. unread means the user has not seen it yet: opening the notification panel, viewing its session, or AO resolving it reads it."`
 	CreatedAt time.Time `json:"createdAt"`
 	// ResolvedAt is set by AO when the underlying issue goes away (the session
 	// received its input, the PR stopped waiting on a merge). Absent means the
@@ -3384,6 +3403,7 @@ type SessionConnectorResponse struct {
 	Enabled   bool   `json:"enabled"`
 	Calls     int    `json:"calls" description:"Tool calls of this session to a server URL connector since the daemon started. Calls to a command connector do not pass through the daemon and are not counted."`
 	LastTool  string `json:"lastTool,omitempty"`
+	Origin    string `json:"origin,omitempty" description:"Scheme and host of a server URL connector."`
 }
 
 // ListSessionConnectorsResponse is the body of GET /api/v1/sessions/{sessionId}/connectors.
@@ -3889,6 +3909,12 @@ type MobileStatusResponse struct {
 	// machine no account holds, so it never moves one to another account or
 	// lists one again that its account removed.
 	AccountLinked bool `json:"accountLinked"`
+	// AccountOwner is the AO account ID that holds the account token, when
+	// the device that linked the machine said which account it was. A
+	// signed-in desktop compares it with its own account: one that lists
+	// this machine while another account holds the token lists a credential
+	// the machine no longer accepts, so its devices see the machine offline.
+	AccountOwner string `json:"accountOwner,omitempty"`
 	// AccountLinkRefused means AO Cloud refused the machine's last address
 	// publish under its current account token: no account lists the link, or
 	// AO Cloud does not accept its credential. Either way the account's
@@ -4371,6 +4397,8 @@ type ConversationConfigChoiceResponse struct {
 	Description    string                `json:"description,omitempty"`
 	Group          string                `json:"group,omitempty"`
 	GroupName      string                `json:"groupName,omitempty"`
+	// UnavailableReason says why the agent refused this choice; empty when it can be picked.
+	UnavailableReason string `json:"unavailableReason,omitempty"`
 }
 
 // SetConversationConfigOptionRequest selects one provider-advertised value.
@@ -4857,6 +4885,7 @@ type ConversationMCPServerPayload struct {
 	// which is actionable in a way a message is not.
 	Error         string `json:"error,omitempty"`
 	FailureReason string `json:"failureReason,omitempty"`
+	Origin        string `json:"origin,omitempty" description:"Scheme and host of a remote server."`
 }
 
 // ReloadConversationMCPServersResponse reports the tool servers after a reload.
@@ -5148,6 +5177,8 @@ type SettingsResponse struct {
 	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
 	// BotsExperience shows the bot UI in the app.
 	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
+	// NotificationsRevamp mirrors the app's Notifications revamp preview.
+	NotificationsRevamp bool `json:"notificationsRevamp" description:"Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user."`
 	// OrchestratorMode is which interface the app shows over the same projects.
 	OrchestratorMode domain.OrchestratorMode `json:"orchestratorMode" enum:"v1,v2" description:"Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2."`
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
@@ -5176,11 +5207,15 @@ type UpdateSessionInterfaceRequest struct {
 	DefaultSessionMode string `json:"defaultSessionMode" enum:"chat,tui"`
 }
 
-// UpdateHarnessDefaultRequest replaces one harness's picker preference.
+// UpdateHarnessDefaultRequest changes one harness's preferences. A field left
+// out keeps its saved value; at least one is required.
 type UpdateHarnessDefaultRequest struct {
 	// DisabledModels lists the model ids (each up to 256 characters) clients
 	// should leave out of their pickers. An empty list offers every catalog model.
-	DisabledModels *[]string `json:"disabledModels" required:"true" maxItems:"20000"`
+	DisabledModels *[]string `json:"disabledModels,omitempty" maxItems:"20000"`
+	// Permissions is the mode new sessions start in when neither the session nor
+	// its project sets one; empty clears it. Claude Code only.
+	Permissions *domain.PermissionMode `json:"permissions,omitempty" enum:",default,accept-edits,auto,bypass-permissions"`
 }
 
 // UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.
@@ -5223,6 +5258,11 @@ type UpdateOrchestratorModeRequest struct {
 	Mode domain.OrchestratorMode `json:"mode" enum:"v1,v2"`
 }
 
+// UpdateNotificationsRevampRequest switches the Notifications revamp setting.
+type UpdateNotificationsRevampRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
 // UpdateBotsExperienceRequest switches the Bots Experience setting.
 type UpdateBotsExperienceRequest struct {
 	Enabled *bool `json:"enabled"`
@@ -5254,6 +5294,11 @@ type LocalSkillsResponse struct {
 	Device     string                 `json:"device" description:"This computer's id for the skills it uploads."`
 	Skills     []LocalSkillResponse   `json:"skills"`
 	Unreadable []UnreadableLocalSkill `json:"unreadable" description:"Skill folders that exist but could not be read; keep their Cloud copies."`
+}
+
+// PackSkillRequest names a skill folder or .zip the person picked to add to Cloud.
+type PackSkillRequest struct {
+	Path string `json:"path" description:"Absolute path of the skill folder or .zip file."`
 }
 
 // UpdateSkillSharingRequest switches skill sharing.
@@ -5539,6 +5584,8 @@ type AgentAccountResponse struct {
 	SameLoginAs string                         `json:"sameLoginAs,omitempty"`
 	OrgID       string                         `json:"orgId,omitempty"`
 	OrgName     string                         `json:"orgName,omitempty"`
+	// Refreshing marks an old reading that a new one is about to replace: ask again soon.
+	Refreshing bool `json:"refreshing,omitempty"`
 }
 
 // AgentAccountsResponse is the body of GET /agents/accounts.
@@ -5677,6 +5724,15 @@ type SessionImportRequest struct {
 // SessionImportResponse retains an outcome for every selected history.
 type SessionImportResponse struct {
 	Results []sessionimport.Result `json:"results"`
+}
+
+// DictationStatusResponse reports local model readiness.
+type DictationStatusResponse = dictation.Status
+
+// DictationRequest changes a catalog model or cancels its installation.
+type DictationRequest struct {
+	Action string `json:"action" enum:"install,select,delete,cancel"`
+	Model  string `json:"model,omitempty"`
 }
 
 // SessionForkOptionsResponse is the body of GET /sessions/{sessionId}/fork-options.

@@ -96,7 +96,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -110,6 +110,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	cloudOrgId?: string;
 	/** Self-hosted daemon whose model catalog the role pickers read. */
 	modelHostId?: string;
+	/** The mode a role starts in while the project sets none. */
+	defaultPermissions?: (agent: string) => string | undefined;
 	reviewerWarning?: (agent: string) => string | null;
 	autoReviewDescription?: string;
 	/** The issue intake row's description, for an intake with rules of its own. */
@@ -323,7 +325,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 							{capabilities.runtimeDefaults && agent === "cursor" && <SettingsOptionMenu aria-label={t(`settings.models.${role}Mode`)} value={draft[fields.mode]} triggerClassName="w-fit" options={[{ value: "", label: t("settings.cloudProject.agentMode") }, { value: "plan", label: t("settings.cloudProject.plan") }, { value: "ask", label: t("settings.cloudProject.ask") }]} onChange={(value) => updateConfig(fields.mode, value)} />}
 						</div></div></ProjectSettingsRow>)}
 						{/* Local reviewers run with a fixed approval mode chosen by each reviewer adapter, so a reviewer value would never apply. */}
-						{(role !== "reviewer" || capabilities.runtimeDefaults) && settingRow(`${role}-permissions`, [fields.permissions], <ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} runtimeDefaults={capabilities.runtimeDefaults} onChange={updatePermissions} /></div></ProjectSettingsRow>)}
+						{(role !== "reviewer" || capabilities.runtimeDefaults) && settingRow(`${role}-permissions`, [fields.permissions], <ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions] || (defaultPermissions?.(agent) ?? "")} runtimeDefaults={capabilities.runtimeDefaults} onChange={updatePermissions} /></div></ProjectSettingsRow>)}
 					</ProjectSettingsSection>;
 				})}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}
@@ -331,7 +333,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			</>}
 		</fieldset>
 		{error && !onSaveState && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p>}
-		{!onSaveState && <div className="flex justify-end"><Button type="submit" disabled={!dirty || mutation.isPending}>{mutation.isPending ? t("settings.project.saving") : t("files.saveFile")}</Button></div>}
+		{!onSaveState && <div className="flex justify-end"><Button type="submit" loading={mutation.isPending} loadingLabel={t("settings.project.saving")} disabled={!dirty}>{t("files.saveFile")}</Button></div>}
 	</ProjectSettingsFormView>;
 }
 

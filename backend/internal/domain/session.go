@@ -189,9 +189,12 @@ type FileIdentity struct {
 
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
+// Bundle is whether the path was a bundle directory, for telemetry; it is not
+// stored.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Path   string
+	File   FileIdentity
+	Bundle bool
 }
 
 // SameFile reports whether f and other name the same file, and both are

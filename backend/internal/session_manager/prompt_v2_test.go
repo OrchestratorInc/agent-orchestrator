@@ -78,10 +78,30 @@ func TestV2WorkersStopTheirOwnMonitorsAndWakeTextStaysPrivate(t *testing.T) {
 	if v1 := orchestratorSystemPrompt(project); !strings.Contains(v1, "ask it with `ao send` to stop its monitors") {
 		t.Error("the V1 orchestrator's stop-monitors rule changed")
 	}
-	if w := workerSystemPrompt(project, true, "", true); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
+	if w := workerSystemPrompt(project, true, "", true, true); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
 		t.Error("a V2 worker should stop its monitors on its own, not wait to be asked")
 	}
-	if w := workerSystemPrompt(project, true, "", false); !strings.Contains(w, "when the orchestrator asks") {
+	if w := workerSystemPrompt(project, true, "", false, false); !strings.Contains(w, "when the orchestrator asks") {
 		t.Error("the V1 worker's rule changed")
+	}
+}
+
+func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
+	for _, chat := range []bool{true, false} {
+		v2 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", V2: true, Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		for _, want := range []string{"ao report --done --note", "ao report --blocked --note", "ao report --waiting --note", "--for <duration>", "--follow-up <id>", "Only the orchestrator starts other workers"} {
+			if !strings.Contains(v2, want) {
+				t.Errorf("chat=%v: V2 worker prompt lacks %q", chat, want)
+			}
+		}
+		for _, stale := range []string{"--checkpoint", "--needs-input", "--stuck", "start a session with"} {
+			if strings.Contains(v2, stale) {
+				t.Errorf("chat=%v: V2 worker prompt still says %q", chat, stale)
+			}
+		}
+		v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		if !strings.Contains(v1, "ao report --checkpoint") || strings.Contains(v1, "ao report --blocked") {
+			t.Errorf("chat=%v: V1 worker prompt changed", chat)
+		}
 	}
 }

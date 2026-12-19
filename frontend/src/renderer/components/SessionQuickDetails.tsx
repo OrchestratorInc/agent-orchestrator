@@ -47,6 +47,7 @@ import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
+import { artifactDragProps, pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import {
 	sessionDeliverables,
@@ -61,6 +62,7 @@ import {
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
+import { ChangeCountDescription } from "./ChangedFilesList";
 import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
 import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -125,7 +127,7 @@ export type SessionQuickDetailsProps = {
 	/** Opens one of the bot's sessions from its row. */
 	onOpenSession?: (sessionId: string) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
-	botRoutines?: readonly { id: string; name: string; scheduleText: string }[];
+	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
 };
 
 /**
@@ -305,13 +307,27 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					))}
 				</div>
 				{artifactCount > BOARD_ARTIFACT_LIMIT ? (
-					<div className="-mt-1 flex flex-wrap items-center gap-x-3 pb-1">
-						<QuickOverflowToggle
-							expanded={artifactsExpanded}
-							moreLabel={t("shell.moreArtifacts", { count: artifactCount - BOARD_ARTIFACT_LIMIT })}
-							onToggle={() => setArtifactsExpanded((current) => !current)}
-							testId="quick-details-artifact-overflow-toggle"
-						/>
+					<div className={cn("flex flex-wrap items-center gap-x-3", !botSessions && "-mt-1 pb-1")}>
+						{botSessions ? (
+							// On a bot's page, the same Show more row its sessions and routines have.
+							<Pressable
+								aria-expanded={artifactsExpanded}
+								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								data-testid="quick-details-artifact-overflow-toggle"
+								onClick={() => setArtifactsExpanded((current) => !current)}
+								type="button"
+							>
+								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", artifactsExpanded && "rotate-180")} />
+								<span className="truncate">{artifactsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
+							</Pressable>
+						) : (
+							<QuickOverflowToggle
+								expanded={artifactsExpanded}
+								moreLabel={t("shell.moreArtifacts", { count: artifactCount - BOARD_ARTIFACT_LIMIT })}
+								onToggle={() => setArtifactsExpanded((current) => !current)}
+								testId="quick-details-artifact-overflow-toggle"
+							/>
+						)}
 						{artifactsExpanded && artifactCount > BOARD_ARTIFACT_EXPANDED_LIMIT ? (
 							<Pressable
 								className="text-center rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
@@ -327,13 +343,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		</>
 	) : null;
 
-	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
-	// has no PR view there, on its provider.
+	// A session's PR, local or Cloud, opens in its PR view.
 	// ⌘-click (Ctrl-click off macOS) opens it on its provider instead, as a link would.
 	const openPR = (url: string, event?: { metaKey: boolean; ctrlKey: boolean }, browserUrl = url) => {
 		if (!url) return;
 		const inBrowser = Boolean(event && (isMacPlatform() ? event.metaKey : event.ctrlKey));
-		if (!session.cloud && !inBrowser) {
+		if (!inBrowser) {
 			openPRInSession(uiSessionId, url);
 			return;
 		}
@@ -341,12 +356,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	};
 
 	// A PR row's right-click menu, words only, built from what the row already
-	// read so it opens on its final rows. Open goes where a click does; a Cloud
-	// session's click already opens the provider, so its menu leaves Open out.
+	// read so it opens on its final rows. Open goes where a click does.
 	const prLinkEntries = (url: string, summary: SessionPRSummary | undefined): MenuEntry[] => {
 		const browserUrl = summary?.htmlUrl || url;
 		const entries: MenuEntry[] = [];
-		if (!session.cloud) entries.push({ kind: "item", id: "pr-open", label: t("command.open"), onSelect: () => openPR(url), accelerator: "o" });
+		entries.push({ kind: "item", id: "pr-open", label: t("command.open"), onSelect: () => openPR(url), accelerator: "o" });
 		entries.push({
 			kind: "item",
 			id: "pr-open-provider",
@@ -452,8 +466,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					</span>
 					{diff.additions > 0 || diff.deletions > 0 ? (
 						<span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums" data-testid="quick-details-diff-stats">
-							{diff.additions > 0 ? <span className="text-success">+{numberFormat.format(diff.additions)}</span> : null}
-							{diff.deletions > 0 ? <span className="text-error">-{numberFormat.format(diff.deletions)}</span> : null}
+							{diff.additions > 0 ? <span aria-hidden="true" className="text-success">+{numberFormat.format(diff.additions)}</span> : null}
+							{diff.deletions > 0 ? <span aria-hidden="true" className="text-error">-{numberFormat.format(diff.deletions)}</span> : null}
+							<ChangeCountDescription additions={diff.additions} deletions={diff.deletions} />
 						</span>
 					) : (
 						<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
@@ -486,7 +501,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
-			{connectorsRef ? <div ref={connectorsRef} className="contents" /> : null}
+			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
+			    a bot's card holds none, so its name sits right above its rows. */}
+			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} /> : null}
 
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
@@ -525,6 +542,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								title: fullTitle ? `${fullTitle} ${number}` : undefined,
 								onClick: (event) => openPR(pr.url, event, summary?.htmlUrl || pr.url),
 								testId: "quick-details-pr-row",
+								drag: pr.url ? pullRequestDragProps(pr.url) : undefined,
 							};
 							const links = prLinkEntries(pr.url, summary);
 							const copies = prCopyEntries(pr.url, summary);
@@ -630,7 +648,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 								key={routine.id}
 								label={routine.name}
-								meta={routine.scheduleText}
+								meta={routine.paused ? t("projectBots.routines.paused") : routine.scheduleText}
+								muted={routine.paused}
 								onClick={() => jumpTo("summary")}
 								testId="quick-details-bot-routine"
 							/>
@@ -756,6 +775,7 @@ function QuickArtifactPreviewTile({
 			onClick={onOpen}
 			title={artifact.path}
 			type="button"
+			{...artifactDragProps(row)}
 		>
 			<span className="relative block aspect-[16/10] w-full overflow-hidden rounded-md bg-background ring-1 ring-border group-hover:ring-foreground/25" data-quick-details-preview="">
 				{/* A local page shows its cached snapshot, like the gallery's cards: a live
@@ -996,7 +1016,7 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 }) {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const [confirm, setConfirm] = useState<"admin" | "close" | null>(null);
+	const [confirm, setConfirm] = useState<{ kind: "admin"; expectedHeadSha: string } | { kind: "close" } | null>(null);
 	const closeConfirm = () => setConfirm(null);
 	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm);
 	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
@@ -1016,11 +1036,11 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	// mounted still counts.
 	if (mergeable) {
 		if (canMerge) {
-			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method: prMergeMethod(pr) }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
+			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method: prMergeMethod(pr), expectedHeadSha: pr.headSha }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
 		} else if (canBypass) {
 			// Only for an account GitHub lets bypass the rules, and with no
 			// letter: bypassing them is never one key away.
-			actions.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: t(blockedSentence[blockReason ?? "provider"]), disabled: busy, onSelect: () => { merge.reset(); setConfirm("admin"); } });
+			actions.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: t(blockedSentence[blockReason ?? "provider"]), disabled: busy, onSelect: () => { merge.reset(); setConfirm({ kind: "admin", expectedHeadSha: pr.headSha }); } });
 		} else {
 			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: true, title: t(blockedSentence[blockReason ?? "provider"]) });
 		}
@@ -1032,7 +1052,7 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	if (pr.state === "open" || pr.state === "draft") {
 		entries.push(
 			{ kind: "separator", id: "pr-close-sep" },
-			{ kind: "item", id: "pr-close", label: t("pr.actions.close"), destructive: true, disabled: busy, onSelect: () => { change.reset(); setConfirm("close"); } },
+			{ kind: "item", id: "pr-close", label: t("pr.actions.close"), destructive: true, disabled: busy, onSelect: () => { change.reset(); setConfirm({ kind: "close" }); } },
 		);
 	}
 	return (
@@ -1043,11 +1063,13 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 				confirmLabel={t("pr.merge.adminConfirm")}
 				description={t("pr.merge.adminConfirmDescription", { number: pr.number })}
 				destructive
-				error={confirm === "admin" && merge.error instanceof Error ? merge.error.message : null}
+				error={confirm?.kind === "admin" && merge.error instanceof Error ? merge.error.message : null}
 				initialFocus="cancel"
-				onConfirm={() => merge.mutate({ method: prMergeMethod(pr), admin: true })}
+				onConfirm={() => {
+					if (confirm?.kind === "admin") merge.mutate({ method: prMergeMethod(pr), expectedHeadSha: confirm.expectedHeadSha, admin: true });
+				}}
 				onOpenChange={(next) => { if (!next) { setConfirm(null); merge.reset(); } }}
-				open={confirm === "admin"}
+				open={confirm?.kind === "admin"}
 				title={t("pr.merge.adminConfirmTitle", { number: pr.number })}
 			/>
 			<ConfirmDialog
@@ -1055,10 +1077,10 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 				confirmLabel={t("pr.actions.close")}
 				description={t("pr.state.confirmCloseDescription", { number: pr.number })}
 				destructive
-				error={confirm === "close" && change.error instanceof Error ? change.error.message : null}
+				error={confirm?.kind === "close" && change.error instanceof Error ? change.error.message : null}
 				onConfirm={() => change.mutate("close")}
 				onOpenChange={(next) => { if (!next) { setConfirm(null); change.reset(); } }}
-				open={confirm === "close"}
+				open={confirm?.kind === "close"}
 				title={t("pr.state.confirmCloseTitle", { number: pr.number })}
 			/>
 		</>
@@ -1086,6 +1108,8 @@ type QuickRowProps = {
 	/** Rows of a right-click menu on the row; none, no menu. */
 	menuEntries?: MenuEntry[];
 	menuLoading?: boolean;
+	/** What the row carries when dragged onto a chat (a pull request); none, it does not drag. */
+	drag?: ReturnType<typeof pullRequestDragProps>;
 };
 
 function QuickRow({
@@ -1105,6 +1129,7 @@ function QuickRow({
 	metaEnd,
 	menuEntries,
 	menuLoading = false,
+	drag,
 }: QuickRowProps) {
 	const marquee = useTitleMarquee();
 	const [pendingMenu, setPendingMenu] = useState<{ target: HTMLElement; clientX: number; clientY: number } | null>(null);
@@ -1138,6 +1163,7 @@ function QuickRow({
 			onClick={onClick}
 			title={title}
 			type="button"
+			{...drag}
 		>
 			{stacked ? (
 				<span className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5">

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Gauge, Loader2, Play } from "@/components/app-icons";
+import { Gauge, Play } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import type { ConversationUsageLimit } from "../../types/conversation";
 import { Button } from "../ui/button";
@@ -81,10 +81,11 @@ export function UsageLimitNotice({
 			) : null}
 			{showResume ? (
 				<Button
+					loading={pending} loadingLabel={t("settings.harness.working")}
 					type="button" size="sm" variant="primary" onClick={onResume}
-					disabled={pending || disabled}
+					disabled={disabled}
 				>
-					{pending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-icon-sm" />}
+					<Play aria-hidden="true" className="size-icon-sm" />
 					{t("chat.usageLimit.resume")}
 				</Button>
 			) : null}

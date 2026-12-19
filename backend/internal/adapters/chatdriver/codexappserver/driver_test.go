@@ -133,7 +133,7 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 		t:        t,
 		toClient: serverWrites,
 		responses: map[string]string{
-			"initialize":     `{"userAgent":"ao/test","codexHome":"/tmp/.codex"}`,
+			"initialize":     `{"userAgent":"ao/0.164.0","codexHome":"/tmp/.codex"}`,
 			"model/list":     `{"data":[{"id":"gpt-test","displayName":"GPT Test","isDefault":true}]}`,
 			"thread/start":   `{"thread":{"id":"thread-1"},"model":"gpt-test","cwd":"/tmp/ws"}`,
 			"turn/start":     `{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`,
@@ -521,6 +521,42 @@ func TestSendTurnRejectsEmptyText(t *testing.T) {
 
 	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "  "}); err == nil {
 		t.Fatal("expected empty text to be rejected")
+	}
+}
+
+func TestSendTurnForwardsImageContent(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	if !conv.Capabilities().Has(ports.ChatCapabilityImages) {
+		t.Fatal("codex conversation should advertise ChatCapabilityImages")
+	}
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "fix issue pr",
+		Content: []ports.ChatContent{
+			{Type: "image", Data: "aGk=", MIMEType: "image/png"},
+		},
+	}); err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params struct {
+		Input []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+			URL  string `json:"url"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(sent.Params, &params); err != nil {
+		t.Fatalf("turn/start params: %v", err)
+	}
+	if len(params.Input) != 2 || params.Input[0].Type != "text" || params.Input[0].Text != "fix issue pr" ||
+		params.Input[1].Type != "image" || params.Input[1].URL != "data:image/png;base64,aGk=" {
+		t.Fatalf("input = %+v", params.Input)
 	}
 }
 
@@ -984,6 +1020,74 @@ func TestProbeAcceptsNewerCodexVersion(t *testing.T) {
 	}
 }
 
+// A reopened chat is not probed first, and a chat joining a shared app-server is
+// refused a second initialize.
+func TestAsyncCompactionIsOnOnlyWhereCodexSurvivesAFailedSummary(t *testing.T) {
+	for version, want := range map[string]bool{"0.163.0": false, "0.164.0": true} {
+		t.Run(version, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.respondTo("initialize", `{"userAgent":"agent-orchestrator/`+version+` (Mac OS 27.0.1; arm64)"}`)
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), `"features.async_compaction":true`); got != want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if fresh, err := d.initializeIfNeeded(context.Background(), joined); err != nil || fresh {
+				t.Fatalf("fresh = %v, err = %v", fresh, err)
+			}
+			if joined.asyncCompaction != want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, want)
+			}
+		})
+	}
+}
+
+func TestAsyncCompactionIsLeftToTheUsersCodexConfigWhenItSetsIt(t *testing.T) {
+	const userSetsIt = `{"config":{"features":{"async_compaction":false}},"origins":{"features.async_compaction":{"name":{"type":"user"},"version":"1"}}}`
+	for name, test := range map[string]struct {
+		config, readError string
+		want              bool
+	}{
+		"set in the user's config": {config: userSetsIt, want: false},
+		"not set":                  {config: `{"config":{},"origins":{}}`, want: true},
+		"config unreadable":        {readError: "config/read failed", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			if test.readError != "" {
+				srv.replyError("config/read", -32603, test.readError)
+			} else {
+				srv.respondTo("config/read", test.config)
+			}
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), "async_compaction"); got != test.want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, test.want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if _, err := d.initializeIfNeeded(context.Background(), joined); err != nil {
+				t.Fatal(err)
+			}
+			if joined.asyncCompaction != test.want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, test.want)
+			}
+		})
+	}
+}
+
 func TestInstalledCodexVersionAugmentsNodePATHForNPMLauncher(t *testing.T) {
 	launcher, _ := npmCodexLauncherWithNodeOutsidePATH(t)
 
@@ -1211,7 +1315,7 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 		{false, ports.PermissionMode("nonsense"), "never", "danger-full-access", "user"},
 		{true, ports.PermissionModeAuto, "never", "read-only", "user"},
 	} {
-		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly)
+		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly, false)
 		if policy != tc.policy || sandbox != tc.sandbox || reviewer != tc.reviewer {
 			t.Errorf("approval settings(%q, readOnly=%t) = %q/%q/%q, want %q/%q/%q", tc.mode, tc.readOnly, policy, sandbox, reviewer, tc.policy, tc.sandbox, tc.reviewer)
 		}
@@ -1220,7 +1324,7 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 
 func TestReadOnlyTurnCannotOverrideSandbox(t *testing.T) {
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false, false)
 	if params["approvalPolicy"] != "never" || params["approvalsReviewer"] != "user" ||
 		!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
 		t.Fatalf("read-only turn settings = %#v", params)
@@ -1255,6 +1359,104 @@ func TestBackgroundReadOnlySandboxPersistsAcrossTurnOverrides(t *testing.T) {
 	}
 	if turnParams["approvalPolicy"] != "never" || turnParams["approvalsReviewer"] != "user" || !reflect.DeepEqual(turnParams["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": false}) {
 		t.Fatalf("background turn settings = %#v", turnParams)
+	}
+}
+
+// A V2 orchestrator writes only its artifacts folder: whatever the user's mode,
+// its thread and every turn stay in the read-only sandbox (network on for ao and
+// gh) and ask, so each artifact patch comes back to AO for a path check.
+func TestNoFileEditsKeepsTheReadOnlySandbox(t *testing.T) {
+	for _, tc := range []struct {
+		mode   ports.PermissionMode
+		policy string
+	}{
+		{ports.PermissionModeBypassPermissions, "on-request"},
+		{ports.PermissionModeAcceptEdits, "on-request"},
+		{ports.PermissionModeAuto, "on-request"},
+		{ports.PermissionModeAsk, "on-request"},
+	} {
+		policy, sandbox, _ := launchApprovalSettings(tc.mode, false, true)
+		if policy != tc.policy || sandbox != "read-only" {
+			t.Errorf("launch settings(%q, noFileEdits) = %q/%q, want %q/read-only", tc.mode, policy, sandbox, tc.policy)
+		}
+		params := map[string]any{}
+		applyTurnSettings(params, ports.ChatTurnSettings{Approval: tc.mode}, false, true, false)
+		if params["approvalPolicy"] != tc.policy ||
+			!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+			t.Errorf("turn settings(%q, noFileEdits) = %#v", tc.mode, params)
+		}
+	}
+	params := map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Model: "gpt"}, false, true, false)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+		t.Fatalf("a turn without an approval choice must still restate the sandbox: %#v", params)
+	}
+	if conv := (&conversation{noFileEdits: true, launchMode: ports.PermissionModeAcceptEdits}); !conv.SandboxAllowsNetwork("") {
+		t.Fatal("the no-edit sandbox keeps network for ao and gh")
+	}
+}
+
+func TestNoFileEditsThreadStartsReadOnly(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeBypassPermissions, NoFileEdits: true, Ephemeral: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+	var startParams map[string]any
+	if err := json.Unmarshal(start.Params, &startParams); err != nil {
+		t.Fatal(err)
+	}
+	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "on-request" || startParams["approvalsReviewer"] != "user" {
+		t.Fatalf("no-edit thread settings = %#v", startParams)
+	}
+}
+
+func TestNoFileEditsDeclinesFileChanges(t *testing.T) {
+	artifacts := t.TempDir()
+	c := &conn{fileChanges: map[string][]string{}}
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"edit-1","status":"inProgress","changes":[{"path":"/work/repo/main.go","diff":"","kind":{"type":"update"}}]}}`))
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"move-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "a.md")+`","diff":"","kind":{"type":"update","move_path":"/work/repo/a.md"}}]}}`))
+	for name, params := range map[string]string{
+		"no conn data":   `{"threadId":"thread-1","turnId":"turn-1","itemId":"unknown"}`,
+		"workspace edit": `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1"}`,
+		"move out":       `{"threadId":"thread-1","turnId":"turn-1","itemId":"move-1"}`,
+		"grant root":     `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1","grantRoot":"/"}`,
+	} {
+		conv := &conversation{noFileEdits: true, writableDir: artifacts, conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		result, err := conv.handleServerRequest(context.Background(), serverRequest{
+			Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`), Params: json.RawMessage(params),
+		})
+		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "decline"}) || len(conv.pending) != 0 {
+			t.Fatalf("%s: file change = %#v, %v, pending = %#v", name, result, err, conv.pending)
+		}
+	}
+}
+
+// A patch that writes only inside the artifacts folder follows the user's mode.
+func TestNoFileEditsAcceptsArtifactPatches(t *testing.T) {
+	artifacts := t.TempDir()
+	c := &conn{fileChanges: map[string][]string{}}
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "plan.md")+`","diff":"","kind":{"type":"add"}}]}}`))
+	conv := &conversation{noFileEdits: true, writableDir: artifacts, conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+	result, err := conv.handleServerRequest(context.Background(), serverRequest{
+		Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`),
+		Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1"}`),
+	})
+	if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "accept"}) {
+		t.Fatalf("artifact patch = %#v, %v", result, err)
+	}
+	// A later patch update that reaches outside the folder is declined.
+	c.recordFileChange(codexproto.MethodItemFileChangePatchUpdated, json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1","changes":[{"path":"/work/repo/x.go","diff":"","kind":{"type":"add"}}]}`))
+	if conv.patchOnlyInside(json.RawMessage(`{"itemId":"doc-1"}`)) {
+		t.Fatal("a patch update outside the artifacts folder must not be accepted")
+	}
+	c.recordFileChange(codexproto.MethodItemCompleted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"completed","changes":[]}}`))
+	if paths := c.fileChangePaths("doc-1"); len(paths) != 0 {
+		t.Fatalf("a completed item is forgotten, got %v", paths)
 	}
 }
 

@@ -14,7 +14,7 @@ const DefaultPollInterval = 100 * time.Millisecond
 
 // wakeFallbackInterval is how often a poller with a Wake channel polls without
 // a signal, for change_log rows written outside the store's write lock.
-const wakeFallbackInterval = time.Second
+const wakeFallbackInterval = 10 * time.Second
 
 // Up to burstPolls polls may run burstGap apart; one is regained per Interval.
 // A plain short gap would wake every change subscriber on each streamed delta.

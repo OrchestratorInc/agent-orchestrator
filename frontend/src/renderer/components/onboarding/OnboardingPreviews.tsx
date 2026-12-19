@@ -6,7 +6,7 @@ import {
 	type KanbanColumn,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, ArrowUp, Bell, CalendarClock, ChevronRight, Coffee, Copy, EllipsisVertical, File, FlaskConical, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Plus, Route, ScanSearch, Search, Settings, ShieldCheck, Smartphone, Undo2, WandSparkles } from "@/components/app-icons";
+import { Archive, ArrowUp, Bell, CalendarClock, ChevronRight, Coffee, Copy, EllipsisVertical, File, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Plus, Search, Settings, ShieldCheck, Smartphone, Undo2 } from "@/components/app-icons";
 import { AnimatePresence, animate as animateElement, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
@@ -1308,12 +1308,6 @@ export function PreviewNewChat({
 }) {
 	const { t } = useTranslation();
 	const selected = agents.find((agent) => agent.id === selectedId) ?? agents[0];
-	const chips: Array<[ReactNode, string]> = [
-		[<ScanSearch key="review" className="size-icon-sm shrink-0" aria-hidden="true" />, t("chat.welcome.chip.review")],
-		[<FlaskConical key="tests" className="size-icon-sm shrink-0" aria-hidden="true" />, t("chat.welcome.chip.tests")],
-		[<Route key="trace" className="size-icon-sm shrink-0" aria-hidden="true" />, t("chat.welcome.chip.trace")],
-		[<WandSparkles key="simplify" className="size-icon-sm shrink-0" aria-hidden="true" />, t("chat.welcome.chip.simplify")],
-	];
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<SessionTopbar />
@@ -1328,18 +1322,6 @@ export function PreviewNewChat({
 						<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 							<div className="mx-auto flex w-full max-w-3xl flex-col gap-2 data-[empty]:max-w-2xl" data-empty="true">
 								<h1 className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">{t("chat.welcome.heading")}</h1>
-								<div className="-mb-2 overflow-hidden">
-									<ul className="flex flex-wrap justify-center gap-2 pb-4">
-										{chips.map(([icon, label]) => (
-											<li key={label}>
-												<button type="button" tabIndex={-1} className="welcome-prompt-suggestion inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-control text-muted-foreground">
-													{icon}
-													<span className="whitespace-nowrap">{label}</span>
-												</button>
-											</li>
-										))}
-									</ul>
-								</div>
 								<div className="relative z-10" data-composer-tray="">
 									<div className="relative mx-auto flex w-full max-w-3xl flex-col">
 										<div className="cursor-chat-composer relative flex flex-col gap-1.5 px-3 pt-3 pb-3">
