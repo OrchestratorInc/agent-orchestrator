@@ -9,7 +9,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { BubbleCopyMenu } from "./BubbleCopyMenu";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
-import { keepQuestionDraft, questionDraft } from "./questionDrafts";
+import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
@@ -70,19 +70,26 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 	const questions = useMemo(() => cardQuestions(activity, harness) ?? [], [activity, harness]);
 	const requestId = activity.requestId;
 	// Answers given so far, here or in the dock, come back with the card.
-	const [saved] = useState(() => questionDraft(requestId));
+	const [saved] = useState(() => questionDraft(activity.id));
 	const [values, setValues] = useState<Record<string, unknown>>(() => saved?.values ?? {});
 	const [step, setStep] = useState(() => Math.min(saved?.step ?? 0, Math.max(questions.length - 1, 0)));
-	const [writing, setWriting] = useState(() => Boolean(saved?.written));
-	const [draft, setDraft] = useState(() => saved?.written ?? "");
+	const [draft, setDraft] = useState(() => {
+		const other = questions[step]?.other;
+		if (saved?.written && saved.written.field === other) return saved.written.text;
+		const written = other ? values[other] : undefined;
+		return typeof written === "string" ? written : undefined;
+	});
+	const writing = draft !== undefined;
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
-	useEffect(() => keepQuestionDraft(requestId, { values, step, written: writing ? draft : undefined }), [requestId, values, step, writing, draft]);
+	const otherField = questions[step]?.other;
+	useEffect(
+		() => keepQuestionDraft(activity.id, { values, step, written: otherField && draft !== undefined ? { field: otherField, text: draft } : undefined }),
+		[activity.id, values, step, otherField, draft],
+	);
 	const disabled = sending || !requestId || !onResolve;
 	const question = questions[step];
 	if (!question) return null;
-	// A message sent after it ends answering here: the card stays as left, read-only.
-	if (superseded) return <AnsweredQuestions activity={activity} harness={harness} content={values} ending="" open />;
 
 	async function send(action: InputAction, content?: Record<string, unknown>) {
 		if (!requestId || !onResolve) return;
@@ -91,18 +98,39 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 		try {
 			// Stays sending once sent: the answered card takes this one's place.
 			await onResolve(requestId, action, content);
+			forgetQuestionDraft(activity.id);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : t("bots.question.sendFailed"));
 			setSending(false);
 		}
 	}
 
+	// A message sent after it ends answering here, but the bot still waits until it is cancelled, so Skip stays.
+	if (superseded) {
+		return (
+			<div className="flex min-w-0 flex-col gap-1">
+				<AnsweredQuestions
+					activity={activity}
+					harness={harness}
+					content={values}
+					ending=""
+					open
+					action={(
+						<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={disabled} loading={sending} onClick={() => void send("cancel")}>
+							{t("bots.question.skip")}
+						</Button>
+					)}
+				/>
+				{error ? <p role="alert" className="px-1.5 text-xs text-destructive">{error}</p> : null}
+			</div>
+		);
+	}
+
 	// A question opens with its written answer back in the box, so it still reads as answered.
 	function goTo(next: number, answers: Record<string, unknown>) {
 		const other = questions[next]?.other;
 		const written = other ? answers[other] : undefined;
-		setWriting(typeof written === "string");
-		setDraft(typeof written === "string" ? written : "");
+		setDraft(typeof written === "string" ? written : undefined);
 		setStep(next);
 	}
 
@@ -117,7 +145,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 		void (answered ? send("accept", next) : send("decline"));
 	}
 
-	// One question's answer replaces whatever it had: a pick clears a typed answer, and the other way round.
+	// A single choice has one answer: a pick clears a typed answer, and the other way round.
 	function withAnswer(field: string | undefined, value: unknown) {
 		const next = { ...values };
 		delete next[question!.name];
@@ -139,16 +167,22 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 			return;
 		}
 		const picked = Array.isArray(values[question!.name]) ? (values[question!.name] as string[]) : [];
-		const next = withAnswer(question!.name, picked.includes(value) ? picked.filter((item) => item !== value) : [...picked, value]);
-		setValues(next);
-		setWriting(false);
-		setDraft("");
+		setValues({ ...values, [question!.name]: picked.includes(value) ? picked.filter((item) => item !== value) : [...picked, value] });
+	}
+
+	// Multiple choice keeps its picks and the written answer together.
+	function withWritten() {
+		const next = { ...values };
+		const text = draft?.trim();
+		if (text) next[question!.other!] = text;
+		else delete next[question!.other!];
+		return next;
 	}
 
 	function sendWritten(event: FormEvent) {
 		event.preventDefault();
-		if (disabled || !draft.trim()) return;
-		answer(withAnswer(question!.other, draft.trim()));
+		if (disabled || !draft?.trim()) return;
+		answer(question!.multi ? withWritten() : withAnswer(question!.other, draft.trim()));
 	}
 
 	const picked = (value: string) => question.multi
@@ -182,17 +216,17 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 								disabled={disabled}
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
-									if (event.key === "Escape") setWriting(false);
+									if (event.key === "Escape") setDraft(undefined);
 								}}
 								placeholder={t("bots.question.somethingElse")}
 								value={draft}
 							/>
-							<Button type="submit" variant="primary" size="icon-xs" className="rounded-sm" aria-label={t("bots.question.send")} disabled={disabled || !draft.trim()}>
+							<Button type="submit" variant="primary" size="icon-xs" className="rounded-sm" aria-label={t("bots.question.send")} disabled={disabled || !draft?.trim()}>
 								<ArrowUp aria-hidden="true" className="size-icon-xs" />
 							</Button>
 						</form>
 					) : (
-						<OptionRow disabled={disabled} label={t("bots.question.somethingElse")} quiet onPick={() => setWriting(true)} />
+						<OptionRow disabled={disabled} label={t("bots.question.somethingElse")} quiet onPick={() => setDraft("")} />
 					)
 				) : null}
 				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
@@ -212,7 +246,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 								</Button>
 							)}
 							{question.multi ? (
-								<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || (blank(values[question.name]) && (!question.other || blank(values[question.other])))} loading={sending} onClick={() => answer(values)}>
+								<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || (blank(values[question.name]) && !draft?.trim())} loading={sending} onClick={() => answer(question.other ? withWritten() : values)}>
 									{t("bots.question.continue")}
 								</Button>
 							) : null}
@@ -387,7 +421,7 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 }
 
 /** A bot chat's question history: one card that steps through the form's questions. */
-export function AnsweredQuestions({ activity, harness, content, ending, open = false }: {
+export function AnsweredQuestions({ activity, harness, content, ending, open = false, action }: {
 	activity: ConversationActivity;
 	harness?: string;
 	/** What was sent; absent when the form ended without an answer. */
@@ -395,6 +429,8 @@ export function AnsweredQuestions({ activity, harness, content, ending, open = f
 	ending: string;
 	/** An unanswered question, not a finished one: an option with no pick is still listed, greyed out, rather than "Skipped". */
 	open?: boolean;
+	/** A button on the card's bottom row, left of Back and Next. */
+	action?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const [at, setAt] = useState(0);
@@ -415,16 +451,21 @@ export function AnsweredQuestions({ activity, harness, content, ending, open = f
 				multi={question.multi}
 				// One card is one message: Copy takes every question in it.
 				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), open ? undefined : t("bots.question.skipped"))).join("\n\n") : undefined}
-				footer={stepping ? (
+				footer={stepping || action ? (
 					<div className="flex items-center justify-between gap-3 pt-2">
-						<span className="pl-1.5"><PagerDots total={shown.length} at={at} /></span>
+						<span className="pl-1.5">{stepping ? <PagerDots total={shown.length} at={at} /> : null}</span>
 						<div className="flex items-center gap-1.5">
-							<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={at === 0} onClick={() => setAt(at - 1)}>
-								{t("bots.question.back")}
-							</Button>
-							<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
-								{t("bots.question.next")}
-							</Button>
+							{action}
+							{stepping ? (
+								<>
+									<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={at === 0} onClick={() => setAt(at - 1)}>
+										{t("bots.question.back")}
+									</Button>
+									<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
+										{t("bots.question.next")}
+									</Button>
+								</>
+							) : null}
 						</div>
 					</div>
 				) : undefined}

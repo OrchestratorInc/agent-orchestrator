@@ -136,8 +136,7 @@ export function BotSetupRecords({ bot, record, onChange, disabled }: {
 	const answered = setupSteps(record).filter((step) => record[step]);
 	if (answered.length === 0) return null;
 	return (
-		// In a bubbles chat the answers sit under the bubbles, past the face beside them.
-		<ol aria-label={t("bots.setup.answers")} className={cn("flex flex-col", setupGap(bubble), bubble && "pl-7")}>
+		<ol aria-label={t("bots.setup.answers")} className={cn("flex flex-col", setupGap(bubble))}>
 			{answered.map((step) => (
 				<SetupRecord key={step} bot={bot} record={record} step={step} disabled={disabled} onChange={onChange ? () => onChange(step) : undefined} />
 			))}
@@ -372,13 +371,8 @@ function createdLabel(iso: string, language: string): string {
 /** One thing the bot says in its setup: a bubble like its replies in a bubbles chat, otherwise its face and the words. */
 function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode; "data-setup-ready"?: string }) {
 	if (useContext(BubbleReplies)) {
-		// Each setup line is a response of its own, so each has the face, as the bot's replies do.
-		return (
-			<div className="flex items-start gap-2" {...rest}>
-				<span className="flex w-5 shrink-0 justify-center self-end"><BotMascot color={bot.color} size="sm" /></span>
-				<p className={REPLY_BUBBLE_CLASS}>{children}</p>
-			</div>
-		);
+		// The face shows only beside the thinking bubble, so a setup line is the bubble alone.
+		return <p className={REPLY_BUBBLE_CLASS} {...rest}>{children}</p>;
 	}
 	return (
 		<p className="flex items-center gap-2.5 text-sm text-foreground" {...rest}>
@@ -463,7 +457,6 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	addRepoRef?: { current: (url: string) => void };
 }) {
 	const { t } = useTranslation();
-	const bubble = useContext(BubbleReplies);
 	const ops = useBotOps();
 	const { data: workspaces = [] } = useWorkspaceQuery();
 	const [error, setError] = useState<string>();
@@ -702,8 +695,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 		<BotSetupStack data-bot-setup="">
 			<BotSetupGreeting bot={bot} />
 			<BotSetupRecords bot={bot} record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
-			{/* In a bubbles chat the question sits under the bubbles, past the face beside them. */}
-			<div className={bubble ? "pl-7" : "contents"}>
+			<div className="contents">
 			{cloning.flow ? (
 				<div className="flex flex-col gap-3.5">{cloning.body}</div>
 			) : step === "repos" && toSetUp ? (

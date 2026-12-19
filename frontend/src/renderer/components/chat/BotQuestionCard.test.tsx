@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { AnsweredQuestions, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
+import { keepQuestionDraft, questionDraft } from "./questionDrafts";
 
 /** The card's time and Copy carry tooltips, which the app provides once for every chat. */
 function render(ui: ReactElement) {
@@ -111,19 +112,32 @@ describe("BotQuestionCard", () => {
 		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("both");
 	});
 
-	it("drops a typed answer once options are picked instead", () => {
+	it.each(["Continue", "Send answer"])("sends a multi-choice question's picks and written answer together from %s", (button) => {
 		const onResolve = vi.fn();
 		const multi = { type: "array", description: "Which repos?", items: { anyOf: repo.oneOf } };
 		const other = { type: "string", title: "Other", _meta: custom("question_0") };
-		render(<BotQuestionCard activity={asked({ question_0: multi, question_0_custom: other, question_1: { ...repo, description: "And then?" } })} onResolve={onResolve} />);
+		render(<BotQuestionCard activity={asked({ question_0: multi, question_0_custom: other })} onResolve={onResolve} />);
+		fireEvent.click(screen.getByRole("checkbox", { name: /alpha/ }));
 		fireEvent.click(screen.getByText("Something else"));
 		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "both" } });
-		fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
-		fireEvent.click(screen.getByRole("button", { name: "Back" }));
-		fireEvent.click(screen.getByRole("checkbox", { name: /alpha/ }));
-		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		fireEvent.click(screen.getByRole("radio", { name: /ao-landing/ }));
-		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: ["alpha"], question_1: "landing" });
+		fireEvent.click(screen.getByRole("button", { name: button }));
+		expect(onResolve).toHaveBeenCalledWith("req-1", "accept", { question_0: ["alpha"], question_0_custom: "both" });
+	});
+
+	it("keeps a written answer on its own question when the dock moved on", () => {
+		const second = { ...repo, description: "And then?" };
+		const activity = asked({ question_0: repo, question_0_custom: { type: "string", title: "Other", _meta: custom("question_0") }, question_1: second, question_1_custom: { type: "string", title: "Other", _meta: custom("question_1") } });
+		keepQuestionDraft("q", { values: { question_0: "alpha" }, step: 1, written: { field: "question_0_custom", text: "half typed" } });
+		render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		expect(screen.queryByRole("textbox", { name: "Something else" })).toBeNull();
+	});
+
+	it("forgets the question's draft once it is answered", async () => {
+		const onResolve = vi.fn().mockResolvedValue(undefined);
+		render(<BotQuestionCard activity={asked({ question_0: repo })} onResolve={onResolve} />);
+		await act(async () => fireEvent.click(screen.getByRole("radio", { name: /alpha/ })));
+		expect(questionDraft("q")).toBeUndefined();
 	});
 
 	it("takes several picks before Continue on a multi-choice question", () => {
@@ -189,13 +203,22 @@ describe("BotQuestionCard once a message was sent after it", () => {
 		expect(screen.getByText("alpha")).toBeInTheDocument();
 		expect(screen.getByText("ao-landing")).toBeInTheDocument();
 		expect(screen.queryByText("Skipped")).toBeNull();
-		expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
 		fireEvent.click(screen.getByText("alpha"));
 		expect(onResolve).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Next" }));
 		expect(screen.getByText("And then?")).toBeInTheDocument();
+	});
+
+	it("still lets the person skip a question the bot waits on, as when its cancel failed", async () => {
+		const onResolve = vi.fn().mockRejectedValueOnce(new Error("Daemon unreachable")).mockResolvedValue(undefined);
+		render(<BotQuestionCard activity={asked({ question_0: repo })} onResolve={onResolve} superseded />);
+		await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
+		expect(onResolve).toHaveBeenLastCalledWith("req-1", "cancel", undefined);
+		expect(screen.getByRole("alert")).toHaveTextContent("Daemon unreachable");
+		await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
+		expect(onResolve).toHaveBeenCalledTimes(2);
 	});
 });
 

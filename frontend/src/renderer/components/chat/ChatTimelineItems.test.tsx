@@ -106,6 +106,12 @@ describe("SteerMessage in a bubbles chat", () => {
 		expect(screen.queryByText("Read")).toBeNull();
 	});
 
+	it("offers Copy on right-click, as the other bubbles do", async () => {
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+		fireEvent.contextMenu(screen.getByText("go left"));
+		expect(await screen.findByRole("menuitem", { name: "Copy" })).toBeInTheDocument();
+	});
+
 	it("keeps Steered in any other chat", () => {
 		render(<SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} />);
 		expect(screen.getByText("Steered")).toBeInTheDocument();

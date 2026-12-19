@@ -5213,6 +5213,7 @@ export function SteerMessage({
 							</div>
 						</div>
 					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && remainingContent.length === 0) ? (
+						<BubbleMenu text={bubbleChat ? body : undefined}>
 						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
@@ -5220,6 +5221,7 @@ export function SteerMessage({
 								</div>
 							) : null}
 						</div>
+						</BubbleMenu>
 					) : null}
 				</>
 			)}
