@@ -4608,8 +4608,13 @@ const refreshLentLinks = async (): Promise<void> => {
 	});
 };
 onDaemonReady = () => {
-	void refreshLentLinks();
-	void remotesIpc.syncComputerUseTarget();
+	// An early-started daemon can be ready before Electron is. These read the
+	// signed-in account, whose store needs safeStorage, which on Linux only
+	// works after app ready; before it the account reads as signed out.
+	void app.whenReady().then(() => {
+		void refreshLentLinks();
+		void remotesIpc.syncComputerUseTarget();
+	});
 };
 if (daemonStatus.state === "ready") onDaemonReady();
 
