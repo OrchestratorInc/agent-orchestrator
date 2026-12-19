@@ -42,15 +42,15 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 					<div className="flex w-82.5 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-7 py-8 text-center" data-onboarding-preview="">
 						{preview}
 					</div>
-					<div className="flex min-w-0 flex-1 flex-col pt-1 pr-1 pl-7">
+					<div className="flex min-w-0 flex-1 flex-col pt-1 pl-7">
 						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}
-						<div className="flex items-center gap-3">
+						<div className="flex items-center gap-3 pr-1">
 							<h2 className="min-w-0 flex-1 text-heading font-semibold text-foreground">{heading}</h2>
 							<DialogClose asChild>
 								<CloseButton aria-label={t("common.close")} disabled={closeDisabled} />
 							</DialogClose>
 						</div>
-						<div key={step} className="flex flex-1 animate-in fade-in-0 duration-moderate flex-col pr-6 motion-reduce:animate-none" data-new-orchestrator-step={step}>
+						<div key={step} className="flex flex-1 animate-in fade-in-0 duration-moderate flex-col motion-reduce:animate-none" data-new-orchestrator-step={step}>
 							{subheading ? <p className="mt-1.5 text-sm text-muted-foreground">{subheading}</p> : null}
 							<div className="mt-5 flex flex-col">{children}</div>
 							<div className="mt-auto flex items-center gap-2 pt-6">{footer}</div>
