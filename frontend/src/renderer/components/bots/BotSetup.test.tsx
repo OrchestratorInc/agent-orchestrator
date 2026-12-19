@@ -1,14 +1,15 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 import type { BotSetupRecord } from "../../lib/bot-setup";
 
-const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
+const { replaceRepos, openClone, checkRepo, clone, state } = vi.hoisted(() => ({
 	replaceRepos: vi.fn(),
 	openClone: vi.fn(),
 	checkRepo: vi.fn(),
+	clone: { fake: undefined as object | undefined },
 	state: { bots: [] as unknown[], workspaces: [] as unknown[], hostWorkspaces: [] as unknown[] },
 }));
 
@@ -23,6 +24,10 @@ vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
 	checkRepo,
 }));
+vi.mock("../../hooks/usePreparedClone", async (importOriginal) => {
+	const { usePreparedClone } = await importOriginal<typeof import("../../hooks/usePreparedClone")>();
+	return { usePreparedClone: (hostId?: string) => ({ ...usePreparedClone(hostId), ...clone.fake }) };
+});
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: state.workspaces }),
 	useRemoteHostWorkspacesQuery: () => ({ data: state.hostWorkspaces }),
@@ -92,6 +97,7 @@ describe("BotSetup", () => {
 		replaceRepos.mockReset().mockResolvedValue({});
 		checkRepo.mockReset().mockImplementation(async (path: string) => ({ path, name: path.split("/").pop(), ready: true }));
 		openClone.mockReset();
+		clone.fake = undefined;
 		state.bots = [{ ...bot, id: "b0", repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }];
 		state.workspaces = [{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] }];
 		state.hostWorkspaces = [{ id: "p9", name: "box-api", path: "/srv/box-api", kind: "local", sessions: [], hostId: "box-b" }];
@@ -228,6 +234,38 @@ describe("BotSetup", () => {
 		// Back leaves the clone and the repos question returns.
 		await userEvent.click(within(linkCard()).getByRole("button", { name: "Back" }));
 		expect(reposCard()).toBeInTheDocument();
+	});
+
+	const cloneWedFlow = async () => {
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Clone a repo" }));
+		await userEvent.type(screen.getByRole("textbox"), "https://github.com/acme/wed-flow.git{Enter}");
+		await userEvent.click(screen.getByRole("button", { name: /~\/ao\/projects/ }));
+	};
+
+	it("picks nothing when a clone is cancelled while its folder is handed over", async () => {
+		let handOver = () => {};
+		const cleanup = vi.fn(() => new Promise<void>((resolve) => { handOver = resolve; }));
+		clone.fake = { checkDestination: async () => ({ exists: false }), prepare: async () => ({ path: "/srv/wed-flow" }), cleanup };
+		render(<HostHarness />);
+		await cloneWedFlow();
+		await waitFor(() => expect(cleanup).toHaveBeenCalled());
+		await userEvent.click(screen.getByRole("button", { name: "Cancel clone" }));
+		await act(async () => handOver());
+		expect(await screen.findByRole("group", { name: "Where should I clone it?" })).toBeInTheDocument();
+	});
+
+	it("finishes a clone whose hand-over failed instead of cloning again", async () => {
+		let prepared: object | null = null;
+		const prepare = vi.fn(async () => (prepared = { path: "/srv/wed-flow" }));
+		const cleanup = vi.fn().mockRejectedValueOnce(new Error("host dropped")).mockResolvedValue(undefined);
+		clone.fake = { checkDestination: async () => ({ exists: false }), prepare, cleanup, matches: () => prepared !== null, current: () => prepared };
+		render(<HostHarness />);
+		await cloneWedFlow();
+		await screen.findByRole("alert");
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await userEvent.click(screen.getByRole("button", { name: /~\/ao\/projects/ }));
+		await waitFor(() => expect(within(reposCard()).getByRole("button", { name: /wed-flow/ })).toBeInTheDocument());
+		expect(prepare).toHaveBeenCalledTimes(1);
 	});
 
 	it("finishes with Add later, saving nothing", async () => {

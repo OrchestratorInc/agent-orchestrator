@@ -2784,7 +2784,9 @@ function OrchestratorsSection({
 				return project ? [project] : [];
 			});
 		if (sort === "manual") return applyOrder(added, (project) => sessionUiKey(project.id, project.hostId), orchestratorOrder, "end");
-		if (sort === "name") return [...added].sort((a, b) => a.name.localeCompare(b.name));
+		// By the name its row shows: in V2 that is the orchestrator's own.
+		const shownName = (project: WorkspaceSummary) => (v2 ? project.identity?.name : undefined) ?? project.name;
+		if (sort === "name") return [...added].sort((a, b) => shownName(a).localeCompare(shownName(b)));
 		// Newest message first; one that was never started keeps its place at the end.
 		const lastMessage = (project: WorkspaceSummary) => {
 			const orchestrator = newestActiveOrchestrator(project.sessions);
@@ -3445,7 +3447,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 					sideOffset={12}
 					{...preview.contentProps}
 				>
-					<OrchestratorPreviewCard activity={activity} avatarUrl={avatarUrl} orchestrator={orchestrator} project={project} />
+					<OrchestratorPreviewCard activity={activity} avatarUrl={avatarUrl} hostLabel={hostLabel} orchestrator={orchestrator} project={project} />
 				</HoverCardContent>
 			) : null}
 		</HoverCard>
@@ -3466,11 +3468,14 @@ function OrchestratorPreviewCard({
 	avatarUrl,
 	orchestrator,
 	activity,
+	hostLabel,
 }: {
 	project: WorkspaceSummary;
 	avatarUrl?: string;
 	orchestrator?: WorkspaceSession;
 	activity: string;
+	/** The connected machine it runs on, when not this computer. */
+	hostLabel?: string;
 }) {
 	const { t } = useTranslation();
 	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
@@ -3486,9 +3491,9 @@ function OrchestratorPreviewCard({
 				<span className="truncate text-sm text-foreground">{orchestrator?.title || t("shell.orchestrator")}</span>
 				<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
 					<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
-					<span className="inline-flex shrink-0 items-center gap-1" data-orchestrator-preview-where={cloud ? "cloud" : "local"}>
+					<span className="inline-flex shrink-0 items-center gap-1" data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
 						{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs" />}
-						{cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}
+						{cloud ? t("shell.cloudProjectBadge") : hostLabel ?? t("shell.orchestratorPreview.thisComputer")}
 					</span>
 					{orchestrator ? (
 						<span className="inline-flex min-w-0 items-center gap-1" data-orchestrator-preview-agent={orchestrator.provider}>
