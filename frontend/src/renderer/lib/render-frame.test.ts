@@ -436,7 +436,7 @@ describe("render page bootstrap", () => {
 		expect(focusin.stopImmediatePropagation).toHaveBeenCalled();
 		// Blurred once the press has had its default, which a blur inside it would cancel.
 		expect(link.blur).not.toHaveBeenCalled();
-		page.timeouts.splice(0).forEach((timeout) => timeout());
+		page.frames.splice(0).forEach((frame) => frame());
 		expect(link.blur).toHaveBeenCalled();
 	});
 

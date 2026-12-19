@@ -16,10 +16,11 @@ function createCommentMode(notify, zoomOf) {
     // pointer is outlined and a click on it is reported (ao/commentPick)
     // instead of acting on the page; released selected text is reported the
     // same way, tinted while the host's pending quote is its text. Unsent
-    // comments' text is tinted with a numbered pin beside it; a pin click is reported (ao/commentMark). The
-    // host can ask to bring one comment's text into view; its place is then
-    // reported (ao/commentRect) until the host lets it go. Escape is reported
-    // (ao/commentEscape) while the host has comments on, as the page has focus.
+    // comments' text is tinted with a numbered pin beside it; a pin click is
+    // reported (ao/commentMark). The host can ask to bring one comment's text
+    // into view; its place is then reported (ao/commentRect) until the host
+    // lets it go. Escape is reported (ao/commentEscape) while the host has
+    // comments on, as the page has focus.
     var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
     var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
     var pendingRange = null, pendingText = null, hostPending = null, selectionScheduled = false;
@@ -109,14 +110,23 @@ function createCommentMode(notify, zoomOf) {
       eachPageText(el, function (node) { text += node.data; });
       return text;
     }
-    // The selected page text by findQuote's rule, up to `limit` visible characters; blocks are kept apart by a space.
+    // The selected page text by findQuote's rule, up to `limit` visible characters (and where it was cut); blocks are kept apart by a space.
     function rangeText(range, limit) {
-      var text = "", block = null, visible = 0, blocks = new Map();
+      var text = "", block = null, visible = 0, cut = null, blocks = new Map();
       eachPageText(range.commonAncestorContainer, function (node) {
         if (visible >= limit || !range.intersectsNode(node)) return;
         var start = node === range.startContainer ? range.startOffset : 0;
         var end = node === range.endContainer ? range.endOffset : node.data.length;
         var part = node.data.slice(start, end);
+        for (var i = 0, seen = 0; i < part.length; i++) {
+          if (/\S/.test(part[i]) && visible + ++seen === limit) {
+            if (i + 1 < part.length) {
+              part = part.slice(0, i + 1);
+              cut = { node: node, offset: start + i + 1 };
+            }
+            break;
+          }
+        }
         if (!/\S/.test(part)) {
           text += part;
           return;
@@ -129,7 +139,7 @@ function createCommentMode(notify, zoomOf) {
         text += part;
         visible += part.replace(/\s+/g, "").length;
       });
-      return text;
+      return { text: text, cut: cut };
     }
     function blockOf(el) {
       var view = document.defaultView || window;
@@ -180,12 +190,15 @@ function createCommentMode(notify, zoomOf) {
       if (!picking) return;
       var range = pageSelection();
       if (!range) return;
-      var text = rangeText(range, 5000).replace(/\s+/g, " ").trim().slice(0, 5000);
+      var quoted = rangeText(range, 5000);
+      var text = quoted.text.replace(/\s+/g, " ").trim().slice(0, 5000);
       if (!text) {
         clearSelection();
         return;
       }
       pendingRange = range.cloneRange();
+      // The tint, and the box it reports, cover only the quoted text.
+      if (quoted.cut) pendingRange.setEnd(quoted.cut.node, quoted.cut.offset);
       pendingText = text;
       picked = pendingRange;
       clearSelection();
@@ -288,6 +301,7 @@ function createCommentMode(notify, zoomOf) {
       picking = commentOn && c.picking === true;
       // A selection made before comment mode is not one to comment on.
       if (picking && !wasPicking) clearSelection();
+      if (!picking && markLayer) markLayer.style.pointerEvents = "";
       if (!commentOn) picked = null;
       var nextPending = commentOn && typeof c.pending === "string" ? c.pending : null;
       if (!commentOn || (pendingText !== null && hostPending === pendingText && nextPending !== pendingText)) clearPending();
@@ -334,6 +348,7 @@ function createCommentMode(notify, zoomOf) {
         if (!picking || !e.isTrusted) return;
         // A drag may end on a pin.
         if ((type === "pointerup" || type === "mouseup") && primary(e)) scheduleSelectionPick();
+        if ((type === "pointerup" || type === "mouseup") && markLayer) markLayer.style.pointerEvents = "";
         if (commentUi(e.target)) return;
         if (type === "selectstart") {
           e.stopPropagation();
@@ -341,6 +356,8 @@ function createCommentMode(notify, zoomOf) {
           return;
         }
         if (selects(type, e)) {
+          // A drag passes under the pins, which sit after <body> and would carry the selection to the page's end.
+          if (markLayer) markLayer.style.pointerEvents = "none";
           e.stopPropagation();
           e.stopImmediatePropagation();
         } else {
@@ -358,9 +375,9 @@ function createCommentMode(notify, zoomOf) {
         var el = e.target;
         // After the press's default, or Chromium drops the selection it starts.
         if (type === "focusin" && el && el !== document.body && el.blur && !(el.closest && el.closest(CONTROLS))) {
-          window.setTimeout(function () {
-            if (document.activeElement === el) el.blur();
-          }, 0);
+          window.requestAnimationFrame(function () {
+            if (picking && document.activeElement === el) el.blur();
+          });
         }
       }, true);
     });
