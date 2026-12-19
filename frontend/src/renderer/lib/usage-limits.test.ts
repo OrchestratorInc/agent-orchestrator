@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentAccount } from "../hooks/useAgentAccounts";
-import { formatCountdown, formatResetTime, groupAccounts, limitWindowPace, usedPercent } from "./usage-limits";
+import { formatCountdown, formatResetTime, groupAccounts, headroomPercent, limitWindowPace, providerPool, usedPercent } from "./usage-limits";
 
 function account(overrides: Partial<AgentAccount>): AgentAccount {
 	return { id: "a", provider: "codex", kind: "subscription", default: false, device: false, signedIn: true, loggedIn: true, ...overrides };
@@ -107,5 +107,31 @@ describe("formatResetTime", () => {
 		expect(formatResetTime("2026-11-30T11:00:00Z", now, "en-US")).toBeNull();
 		expect(formatResetTime(undefined, now, "en-US")).toBeNull();
 		expect(formatResetTime("not a time", now, "en-US")).toBeNull();
+	});
+});
+
+describe("headroom", () => {
+	it("is the share left, clamped", () => {
+		expect(headroomPercent(30)).toBe(70);
+		expect(headroomPercent(130)).toBe(0);
+	});
+});
+
+describe("providerPool", () => {
+	const account = (id: string, windows: NonNullable<AgentAccount["limits"]>["windows"]): AgentAccount => ({
+		id, provider: "codex", device: false, kind: "subscription", default: false, signedIn: true, loggedIn: true,
+		limits: { fetchedAt: "2026-11-30T12:00:00Z", windows },
+	});
+
+	it("pools each window name separately, every account worth 100", () => {
+		expect(providerPool([
+			account("a", [{ id: "5h", label: "5-hour", usedPercent: 30 }, { id: "w", label: "Weekly", usedPercent: 20 }]),
+			account("b", [{ id: "5h", label: "5-hour", usedPercent: 100 }]),
+			account("c", []),
+		])).toEqual([{ label: "5-hour", left: 70, total: 200 }, { label: "Weekly", left: 80, total: 100 }]);
+	});
+
+	it("is empty when no account reports a window", () => {
+		expect(providerPool([account("a", [])])).toEqual([]);
 	});
 });
