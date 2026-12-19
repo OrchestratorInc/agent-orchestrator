@@ -51,7 +51,7 @@ func museStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, err
 		return ports.AgentAuthStatusUnknown, false, nil
 	}
 	status, identity, ok, err := museAuthJSON(path)
-	if status == ports.AgentAuthStatusAuthorized {
+	if status.HasCredential() {
 		ports.RecordAuthEvidence(ctx, identity.Merge(authprobe.FileSource(path)))
 	}
 	return status, ok, err
@@ -110,13 +110,18 @@ func museAuthJSON(path string) (ports.AgentAuthStatus, domain.AgentAccountIdenti
 	meta := auth.Providers.Meta
 	switch strings.ToLower(strings.TrimSpace(meta.Mechanism)) {
 	case "oauth":
+		identity := domain.AgentAccountIdentity{Email: meta.UserEmail, Name: meta.UserFullName, Method: domain.AgentAccountMethodAccount}
+		if strings.TrimSpace(meta.AccessToken) != "" {
+			return ports.AgentAuthStatusAuthorized, identity, true, nil
+		}
 		// Muse 1.5+ keeps the OAuth token in the OS keychain and leaves only
-		// "storage":"keychain" plus the account in auth.json, so a keychain
-		// login with a recorded account counts as signed in.
+		// "storage":"keychain" plus the account in auth.json. That record is
+		// local evidence of a login, not a verified credential, so it reports
+		// configured.
 		keychainLogin := strings.EqualFold(strings.TrimSpace(meta.Storage), "keychain") &&
 			(strings.TrimSpace(meta.UserEmail) != "" || strings.TrimSpace(meta.UserFullName) != "")
-		if strings.TrimSpace(meta.AccessToken) != "" || keychainLogin {
-			return ports.AgentAuthStatusAuthorized, domain.AgentAccountIdentity{Email: meta.UserEmail, Name: meta.UserFullName, Method: domain.AgentAccountMethodAccount}, true, nil
+		if keychainLogin {
+			return ports.AgentAuthStatusConfigured, identity, true, nil
 		}
 		return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, false, nil
 	case "api_key", "api-key", "apikey":
