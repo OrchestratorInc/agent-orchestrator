@@ -52,7 +52,7 @@ var (
 	ErrTerminated                    = errors.New("session: terminated")
 	ErrAgentExited                   = errors.New("session: agent exited")
 	// ErrSessionMoved refuses to run a session that moved to AO Cloud.
-	ErrSessionMoved        = errors.New("session: moved to AO Cloud")
+	ErrSessionMoved        = domain.ErrSessionMoved
 	ErrAgentNotExited      = errors.New("session: agent has not exited")
 	ErrAgentExitInProgress = errors.New("session: agent exit is already in progress")
 	ErrIncompleteHandle    = errors.New("session: incomplete teardown handle")
@@ -6734,6 +6734,9 @@ func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 		// creation, and the git-exclude step.
 		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{*attachment})
 		if err != nil {
+			if movedErr := m.refuseMovedToCloud(ctx, id); movedErr != nil {
+				return movedErr
+			}
 			return errors.Errorf("send %s: attachment: %w", id, err)
 		}
 		message = appendAttachmentReferences(message, refs)
@@ -7045,6 +7048,17 @@ func (m *Manager) StopTUITurn(ctx context.Context, id domain.SessionID) error {
 	return nil
 }
 
+// refuseMovedToCloud names the AO Cloud session a refused message's session
+// continues as, when it moved there, so the sender learns where it went
+// rather than only that it is archived here.
+func (m *Manager) refuseMovedToCloud(ctx context.Context, id domain.SessionID) error {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err == nil && found && rec.MovedTo != nil {
+		return errors.Errorf("send %s: %w", id, &domain.SessionMovedError{Move: *rec.MovedTo})
+	}
+	return nil
+}
+
 // send carries an optional idempotency key used by durable transition-message
 // retries. Ordinary callers leave it empty; the outbox preserves the key across
 // restart, rollback, and even a second overlapping handoff.
@@ -7153,6 +7167,9 @@ func (m *Manager) sendWithConfirmationStop(
 	case sessionguard.SuppressedNotFound:
 		return errors.Errorf("send %s: %w", id, ErrNotFound)
 	case sessionguard.SuppressedTerminated:
+		if err := m.refuseMovedToCloud(ctx, id); err != nil {
+			return err
+		}
 		return errors.Errorf("send %s: %w", id, ErrTerminated)
 	case sessionguard.SuppressedExited:
 		return errors.Errorf("send %s: %w", id, ErrAgentExited)

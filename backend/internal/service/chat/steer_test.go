@@ -1236,3 +1236,37 @@ func TestFreshSessionQueuedMessageCannotBeSteeredIntoTheOldContext(t *testing.T)
 		t.Fatalf("old context received reset message: %+v", calls)
 	}
 }
+
+// Steering a worker that moved to Orchestrator Cloud is refused by name of the
+// Cloud session it continues as, before the provider is asked.
+func TestSteerRefusesASessionThatMovedToCloud(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	rec, found, err := h.st.GetSession(ctx, testSession)
+	if err != nil || !found {
+		t.Fatalf("read session: found=%v err=%v", found, err)
+	}
+	rec.IsTerminated = true
+	if err := h.st.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	move := domain.SessionMove{MoveID: "m-1", OrgID: "org-1", SessionID: "cloud-9"}
+	if _, err := h.st.SetSessionMoveStarted(ctx, testSession, move.MoveID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if marked, err := h.st.MarkSessionMoved(ctx, testSession, move, time.Now()); err != nil || !marked {
+		t.Fatalf("mark moved: marked=%v err=%v", marked, err)
+	}
+	msg := ports.ChatUserMessage{Text: "rerun the tests", ClientMessageID: "moved-1", Origin: domain.MessageOriginHuman}
+	_, steerErr := h.svc.Steer(ctx, testSession, msg)
+	_, eitherErr := h.svc.SteerOrSend(ctx, testSession, msg, false)
+	for name, err := range map[string]error{"steer": steerErr, "steer or send": eitherErr} {
+		var moved *domain.SessionMovedError
+		if !errors.As(err, &moved) || moved.Move.SessionID != "cloud-9" || moved.Move.OrgID != "org-1" {
+			t.Fatalf("%s: err = %v, want a SessionMovedError naming cloud-9", name, err)
+		}
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("provider received %d steers, want none", len(calls))
+	}
+}

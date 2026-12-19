@@ -5,6 +5,7 @@ import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
+import { useCloudRelay } from "../../hooks/useCloudRelay";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
 import { apiClient } from "../../lib/api-client";
@@ -187,6 +188,8 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		retry: false,
 		staleTime: 0,
 	});
+	// Messages to workers that moved to Orchestrator Cloud drain on the same poll.
+	useCloudRelay(Math.max(requests.dataUpdatedAt, requests.errorUpdatedAt));
 
 	const movingSessionIds = useMemo(() => {
 		const ids = new Set<string>();
