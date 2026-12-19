@@ -2654,6 +2654,8 @@
 	"settings.notifications.kind.needsInput.description": "エージェントがあなたの入力または承認を待っています。",
 	"settings.notifications.kind.agentCompleted": "エージェントが完了",
 	"settings.notifications.kind.agentCompleted.description": "クラウドのエージェントが作業を完了しました。",
+	"settings.notifications.kind.turnFinished": "返信",
+	"settings.notifications.kind.turnFinished.description": "セッションがあなたのメッセージへの返信を終えました。",
 	"settings.notifications.kind.agentFailed": "エージェントがエラーで停止",
 	"settings.notifications.kind.agentFailed.description": "クラウドのエージェントがエラーで停止しました。",
 	"settings.notifications.kind.prOpened": "プルリクエストが作成された",

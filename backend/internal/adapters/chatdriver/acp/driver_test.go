@@ -6825,7 +6825,9 @@ func TestACPAgentNoticeIsKeptOutOfTheReply(t *testing.T) {
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		AgentNotice:  func(text string) bool { return strings.Contains(text, "Notice") },
+		AgentNotice: func(text string, meta map[string]any) bool {
+			return strings.Contains(text, "Notice") || meta["notice"] == true
+		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	driver.useTestProcess(fakeSpawn(agent))
 	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
@@ -6837,9 +6839,13 @@ func TestACPAgentNoticeIsKeptOutOfTheReply(t *testing.T) {
 
 	agent.mu.Lock()
 	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
-		for _, text := range []string{"\n\n> **Notice:** connected\n\n", "Done."} {
+		for _, chunk := range []acpsdk.SessionUpdateAgentMessageChunk{
+			{Content: acpsdk.TextBlock("\n\n> **Notice:** connected\n\n")},
+			{Content: acpsdk.TextBlock("\n\n> **MCP server \"vercel\" failed to start:**\n\n"), Meta: map[string]any{"notice": true}},
+			{Content: acpsdk.TextBlock("Done.")},
+		} {
 			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
-				AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock(text)},
+				AgentMessageChunk: &chunk,
 			}})
 		}
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil

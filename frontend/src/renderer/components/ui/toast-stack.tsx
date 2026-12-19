@@ -60,8 +60,9 @@ const DECK_WIDTH_PX = 360;
  * - Clicking it fans every card out away from the bell, newest nearest it;
  *   leaving it folds them back. A list taller than the room it has (below the
  *   page's top bar and the agent update notice) scrolls, starting at the newest.
- * - Closed, the deck is one thing: a swipe to the right (two fingers or a
- *   drag) clears every card. Open, a swipe or × clears just that card.
+ * - Closed, the deck is one thing: a swipe toward the window edge it sits by
+ *   (left beside the sidebar's bell, right otherwise; two fingers or a drag)
+ *   clears every card. Open, a swipe or × clears just that card.
  * Anything being read (pointed at or open) does not time out.
  */
 export function ToastStack({ items, label, expandLabel, anchor, onPausedChange, onDismissAll }: {
@@ -92,9 +93,6 @@ export function ToastStack({ items, label, expandLabel, anchor, onPausedChange, 
 	const onPausedChangeRef = useRef(onPausedChange);
 	onPausedChangeRef.current = onPausedChange;
 	useEffect(() => onPausedChangeRef.current?.(paused), [paused]);
-	// Closed, the deck swipes away as one; open, each card swipes on its own.
-	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false });
-
 	const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
 	const area = anchor
 		? { left: 0, top: 0, right: viewport.width, bottom: viewport.height, radius: "0px", topInset: 0 }
@@ -144,6 +142,10 @@ export function ToastStack({ items, label, expandLabel, anchor, onPausedChange, 
 			space = anchor.top - BELL_OFFSET_PX - topClear;
 		}
 	}
+	// Cards leave toward the window edge the deck sits by.
+	const swipeDirection = typeof position?.left === "number" && position.left + deckWidth / 2 < viewport.width / 2 ? "left" : "right";
+	// Closed, the deck swipes away as one; open, each card swipes on its own.
+	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false, direction: swipeDirection });
 	const room = Math.max(frontHeight, space);
 	const scrolls = open && fullHeight > room;
 	const deckHeight = scrolls ? room : fullHeight;
@@ -209,7 +211,7 @@ export function ToastStack({ items, label, expandLabel, anchor, onPausedChange, 
 						// Closed, every card behind takes the front card's height, so the edges peek out evenly.
 						const height = behind ? frontHeight : heights[item.id];
 						return (
-							<ToastSlot key={item.id} item={item} front={index === 0} behind={behind} hidden={hidden} height={height} swipe={open || ordered.length === 1} down={down}
+							<ToastSlot key={item.id} item={item} front={index === 0} behind={behind} hidden={hidden} height={height} swipe={open || ordered.length === 1} swipeDirection={swipeDirection} down={down}
 								style={{ zIndex: ordered.length - index, transform: `translate3d(0, ${y}px, 0) scale(${scale})` }}
 								onHeight={(height) => setHeights((current) => (current[item.id] === height ? current : { ...current, [item.id]: height }))} />
 						);
@@ -220,8 +222,9 @@ export function ToastStack({ items, label, expandLabel, anchor, onPausedChange, 
 	);
 }
 
-function ToastSlot({ item, front, behind, hidden, height, swipe, down, style, onHeight }: {
+function ToastSlot({ item, front, behind, hidden, height, swipe, swipeDirection, down, style, onHeight }: {
 	item: ToastItem;
+	swipeDirection: "left" | "right";
 	/** The deck grows down, so a card behind shrinks toward its bottom edge, which peeks out below. */
 	down: boolean;
 	front: boolean;
@@ -257,17 +260,24 @@ function ToastSlot({ item, front, behind, hidden, height, swipe, down, style, on
 		<div ref={slotRef} data-behind={behind || undefined} data-hidden={hidden || undefined}
 			className={cn("toast-slot absolute inset-x-0 top-0", down ? "origin-bottom" : "origin-top", behind && "pointer-events-none")}
 			style={style} aria-hidden={behind || undefined} inert={behind || undefined}>
-			<ToastCard key={item.version ?? item.id} item={item} muted={behind} front={front} height={height} swipe={swipe} />
+			<ToastCard key={item.version ?? item.id} item={item} muted={behind} front={front} height={height} swipe={swipe} swipeDirection={swipeDirection} />
 		</div>
 	);
 }
 
-function ToastCard({ item, muted, front, height, swipe }: { item: ToastItem; muted: boolean; front: boolean; height: number | undefined; swipe: boolean }) {
+function ToastCard({ item, muted, front, height, swipe, swipeDirection }: {
+	item: ToastItem;
+	muted: boolean;
+	front: boolean;
+	height: number | undefined;
+	swipe: boolean;
+	swipeDirection: "left" | "right";
+}) {
 	const { t } = useTranslation();
 	const ref = useRef<HTMLElement>(null);
 	// Opaque all the way out, like the agent update notice: the card floats over
 	// the chat, and the frame's clip is what hides it.
-	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false });
+	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false, direction: swipeDirection });
 	const error = item.tone === "error";
 	const action = item.action;
 	// Compact, the action is the × itself: pressing it acknowledges the notice.

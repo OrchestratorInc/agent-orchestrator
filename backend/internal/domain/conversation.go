@@ -789,6 +789,24 @@ func WithoutRelayHeader(text string) string {
 	return text[len(RelayHeader.FindString(text)):]
 }
 
+// TurnStart is who started a turn, from the message that led it, and the last
+// thing the agent said in it.
+type TurnStart struct {
+	TurnID          string
+	Origin          MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  bool
+	// FirstUserMessage marks the conversation's first user message: a spawned
+	// session's opening task.
+	FirstUserMessage bool
+	Reply            string
+}
+
+// UserSent reports whether the user's own message started the turn.
+func (t TurnStart) UserSent() bool {
+	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
+}
+
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
 func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUser bool) bool {
 	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")

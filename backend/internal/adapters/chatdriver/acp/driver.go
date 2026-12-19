@@ -245,7 +245,7 @@ type Config struct {
 	HistoryNotice func(string) bool
 	// AgentNotice reports a reply chunk that is the adapter's own notice rather
 	// than the agent's words. A recognized chunk is dropped.
-	AgentNotice func(string) bool
+	AgentNotice func(text string, meta map[string]any) bool
 	// HistoryUserChunkIsMessage makes each id-less replayed user chunk its own
 	// prompt, for an agent that replays a user message as one chunk (pi-acp).
 	HistoryUserChunkIsMessage bool

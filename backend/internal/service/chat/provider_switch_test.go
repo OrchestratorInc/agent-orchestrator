@@ -3117,7 +3117,7 @@ func TestFreshSessionRetryAfterMessagePersistenceFailsDoesNotResetAgain(t *testi
 		return wrapped
 	})
 	completeTurn(t, h, "old context", "provider-turn-1")
-	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool { return len(snapshot.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 	wrapped.failed = false
 	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, ResetContext: true, IdempotencyKey: "fresh:failed"}
 	message := ports.ChatUserMessage{Text: "fresh after failure", ClientMessageID: "failed", Origin: domain.MessageOriginHuman}

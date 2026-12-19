@@ -200,6 +200,7 @@ type AppSetting struct {
 	ClaudeInChrome       string
 	ArchiveOnMerge       bool
 	OrchestratorMode     string
+	NotificationsRevamp  bool
 }
 
 type Automation struct {

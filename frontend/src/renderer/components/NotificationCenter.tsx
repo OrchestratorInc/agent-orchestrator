@@ -66,6 +66,7 @@ import {
 	remoteNotificationSource,
 	type NotificationPreferences,
 	type NotificationSource,
+	withRevampKinds,
 } from "../lib/notification-preferences";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -126,8 +127,23 @@ function isCloudNotificationToastKey(key: string | undefined): key is string {
 	return isNotificationToastKey(key) && key.slice(notificationToastKey("").length).startsWith(CLOUD_NOTIFICATION_PREFIX);
 }
 
-/** This device's notification settings (Settings > Notifications), not the Cloud mention switches. */
+/**
+ * This device's notification settings (Settings > Notifications), not the Cloud
+ * mention switches, with the revamp's own kinds muted while it is off.
+ */
 function useDeliveryPreferences(): NotificationPreferences {
+	const own = useOwnPreferences();
+	const revamp = useNotificationsRevampEnabled();
+	return useMemo(() => withRevampKinds(own, revamp), [own, revamp]);
+}
+
+/**
+ * The person's own settings, for the bell's count. The revamp's kinds are not
+ * muted here: the daemon keeps none of them while the revamp is off, and
+ * muting them would leave the count's fast path, which also counts a host
+ * whose inbox failed to load, so the badge would differ from main.
+ */
+function useOwnPreferences(): NotificationPreferences {
 	const enabled = useNotificationPreferencesStore((state) => state.enabled);
 	const filters = useNotificationPreferencesStore((state) => state.filters);
 	return useMemo(() => ({ enabled, filters }), [enabled, filters]);
@@ -343,6 +359,7 @@ export function NotificationRuntime() {
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
 	const cloudScope = cloudAll.data ? `${cloudUserId}:${cloudOrg?.id ?? ""}` : undefined;
 	const preferences = useDeliveryPreferences();
+	const countPreferences = useOwnPreferences();
 	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
 	// Read by the long-lived streams and effects below, which need the current
 	// value. Nothing alerts until the saved preferences have loaded, so a muted
@@ -356,7 +373,7 @@ export function NotificationRuntime() {
 	// The same count as the bell's: nothing until the saved preferences load, so
 	// a count they would hide never reaches the launcher badge.
 	const unreadCount = preferencesLoaded ? bellUnreadCount(
-		preferences,
+		countPreferences,
 		unreadQuery.data,
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: cloudItems },
@@ -463,7 +480,7 @@ export function NotificationRuntime() {
 					shownRemoteNotifications.current.delete(shownRemoteNotifications.current.keys().next().value!);
 				}
 				const { hostId, sessionId } = routeRef.current;
-				const watched = notification.type === "needs_input" && hostId === host.hostId &&
+				const watched = (notification.type === "needs_input" || notification.type === "turn_finished") && hostId === host.hostId &&
 					sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
 					useUiStore.getState().visibleTerminalKindBySession[sessionUiKey(sessionId, hostId)] === "worker";
 				void aoBridge.notifications.show({
@@ -617,6 +634,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// Its response also carries the server's total unread count for the badge.
 	const cloudAll = useCloudNotifications("all", { live: false });
 	const preferences = useDeliveryPreferences();
+	const countPreferences = useOwnPreferences();
 	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
 	// Until the saved preferences load, nothing is shown, so nothing a saved
 	// mute hides can be acknowledged (marked read) by opening the panel.
@@ -688,7 +706,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	].sort((a, b) => b.notification.createdAt.localeCompare(a.notification.createdAt)), [notifications, remoteItems]);
 	// No count until the saved preferences load, as the runtime's badge.
 	const unreadCount = preferencesLoaded ? bellUnreadCount(
-		preferences,
+		countPreferences,
 		unreadQuery.data,
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: allCloudItems },
@@ -2216,6 +2234,7 @@ function notificationIcon(type: string) {
 		case "agent_failed":
 			return CircleAlert;
 		case "agent_completed":
+		case "turn_finished":
 			return CheckCheck;
 		case "pr_opened":
 			return GitPullRequest;
@@ -2247,6 +2266,7 @@ function notificationIconClass(type: string): string {
 		case "agent_failed":
 			return "text-error";
 		case "agent_completed":
+		case "turn_finished":
 		case "pr_opened":
 		case "ready_to_merge":
 		case "review_completed":
