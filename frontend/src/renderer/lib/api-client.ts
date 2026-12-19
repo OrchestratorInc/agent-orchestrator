@@ -37,18 +37,33 @@ export function getApiBaseUrl(): string {
 // the daemon reports that it serves [::1] at its port too (ipv6Loopback in its
 // status); otherwise streams stay on 127.0.0.1.
 const eventStreamHostname = "ao-events.localhost";
+// Chat photos and videos get a third host for the same reason. A <video> loads
+// at low priority, so while a turn streams the API's own requests take every
+// free connection first and a posted video waited, black, for its metadata; a
+// paused video that has not read its whole file also keeps its connection.
+const mediaHostname = "ao-media.localhost";
 let daemonServesIPv6Loopback = false;
 
-/** The base URL a daemon EventSource connects to; see eventStreamHostname. */
-export function eventStreamBaseUrl(baseUrl: string, ipv6Loopback = daemonServesIPv6Loopback): string {
+/** Moves the loopback daemon address to `hostname` on the same port while the daemon serves [::1]. */
+function loopbackAliasBaseUrl(baseUrl: string, hostname: string, ipv6Loopback: boolean): string {
 	try {
 		const url = new URL(baseUrl);
 		if (!ipv6Loopback || url.hostname !== "127.0.0.1") return baseUrl.replace(/\/+$/, "");
-		url.hostname = eventStreamHostname;
+		url.hostname = hostname;
 		return url.href.replace(/\/+$/, "");
 	} catch {
 		return baseUrl.replace(/\/+$/, "");
 	}
+}
+
+/** The base URL a daemon EventSource connects to; see eventStreamHostname. */
+export function eventStreamBaseUrl(baseUrl: string, ipv6Loopback = daemonServesIPv6Loopback): string {
+	return loopbackAliasBaseUrl(baseUrl, eventStreamHostname, ipv6Loopback);
+}
+
+/** The base URL chat photos and videos load from; see mediaHostname. */
+export function mediaBaseUrl(baseUrl: string, ipv6Loopback = daemonServesIPv6Loopback): string {
+	return loopbackAliasBaseUrl(baseUrl, mediaHostname, ipv6Loopback);
 }
 
 export function hasTrustedApiBaseUrl(): boolean {

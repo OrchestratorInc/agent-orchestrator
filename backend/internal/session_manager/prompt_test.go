@@ -507,7 +507,7 @@ func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
 		"These do not wake you.",
 		"## Deciding What to Do After a Wake",
 		"## Following Up With the User",
-		"What you write after your last command is your reply, and Orchestrator shows it to the user in the chat.",
+		"What you write after your last command is your reply, and Orchestrator shows it to the user in your chat.",
 		"always end with the question.",
 		"Otherwise end with no text after your last command.",
 		"Reply only about something the user asked to hear about, something that needs their decision or approval, or a must-act step that failed and you cannot fix yourself.",

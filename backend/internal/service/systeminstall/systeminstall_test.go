@@ -870,26 +870,38 @@ func TestWingetPackageNotFoundExplainsRecovery(t *testing.T) {
 }
 
 func TestAgentVendorScriptInstallPreservesPlanEnvironment(t *testing.T) {
-	s := newTestService("windows", "pwsh.exe")
-	captured := make(chan ports.InstallScriptCommand, 1)
-	s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
-		captured <- command
-		return ports.InstallScriptResult{}, nil
-	})
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: `C:\Users\test\.local\bin\goose.exe`}, nil
-	})
+	for _, tc := range []struct {
+		goos         string
+		shell        string
+		resolvedPath string
+	}{
+		{"darwin", "bash", "/Users/test/.local/bin/goose"},
+		{"linux", "bash", "/home/test/.local/bin/goose"},
+		{"windows", "pwsh.exe", `C:\Users\test\.local\bin\goose.exe`},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			s := newTestService(tc.goos, tc.shell)
+			captured := make(chan ports.InstallScriptCommand, 1)
+			s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
+				captured <- command
+				return ports.InstallScriptResult{}, nil
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: tc.resolvedPath}, nil
+			})
 
-	if _, err := s.StartAgent(context.Background(), TargetGoose, "official-installer"); err != nil {
-		t.Fatalf("StartAgent: %v", err)
-	}
-	waitForStatus(t, s, TargetGoose, StatusSucceeded)
-	command := <-captured
-	if !slices.Contains(command.Env, "CONFIGURE=false") {
-		t.Fatalf("installer env = %v, want CONFIGURE=false", command.Env)
-	}
-	if !slices.Contains(command.Env, "NONINTERACTIVE=1") {
-		t.Fatalf("installer env = %v, want AO noninteractive environment", command.Env)
+			if _, err := s.StartAgent(context.Background(), TargetGoose, "official-installer"); err != nil {
+				t.Fatalf("StartAgent: %v", err)
+			}
+			waitForStatus(t, s, TargetGoose, StatusSucceeded)
+			command := <-captured
+			if !slices.Contains(command.Env, "CONFIGURE=false") {
+				t.Fatalf("%s installer env = %v, want CONFIGURE=false", tc.goos, command.Env)
+			}
+			if !slices.Contains(command.Env, "NONINTERACTIVE=1") {
+				t.Fatalf("%s installer env = %v, want AO noninteractive environment", tc.goos, command.Env)
+			}
+		})
 	}
 }
 

@@ -277,14 +277,6 @@ type HeldSubmit = {
 	unsentId?: string;
 };
 
-/**
- * How long after a send Cmd/Ctrl+Enter in the empty box is ignored instead of
- * steering the next queued message. A send clears the box at once and lands in
- * milliseconds, so a double-tapped Cmd/Ctrl+Enter would otherwise steer the
- * message it just queued.
- */
-const STEER_NEXT_AFTER_SEND_MS = 1000;
-
 /** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
 export const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
 
@@ -884,8 +876,6 @@ export const ChatComposer = memo(function ChatComposer({
 	// from a repeat Enter on the message being sent.
 	const editorClears = useRef(0);
 	const editorClearsAtSubmit = useRef(0);
-	// When the last submit started or settled, for the empty-Enter steer guard.
-	const lastSubmitAt = useRef(0);
 	// Disabling the active editor can move focus to the document body. Remember
 	// keyboard-origin submissions so focus can return once the editor is enabled.
 	const restoreFocusAfterSubmission = useRef(false);
@@ -1521,7 +1511,7 @@ export const ChatComposer = memo(function ChatComposer({
 	};
 	const canSteerNext =
 		Boolean(canSteer && onSteer) &&
-		!controlsDisabled &&
+		!disabled &&
 		!hasDraft &&
 		!savingQueuedEdit &&
 		Boolean(queuedDock);
@@ -2432,7 +2422,6 @@ export const ChatComposer = memo(function ChatComposer({
 		heldDuringSubmit.current = null;
 		submitAccepted.current = false;
 		editorClearsAtSubmit.current = editorClears.current;
-		lastSubmitAt.current = Date.now();
 		// Sending waits for dictation to finish, so the message carries the final words.
 		const dictationCompletion = dictation.finish("send");
 		if (!dictationCompletion) countSend();
@@ -2453,7 +2442,6 @@ export const ChatComposer = memo(function ChatComposer({
 		const release = () => {
 			if (submitInFlight.current !== pending) return;
 			submitInFlight.current = null;
-			lastSubmitAt.current = Date.now();
 			const held = heldDuringSubmit.current;
 			heldDuringSubmit.current = null;
 			// A message entered during a send that did not go through stays in the box:
@@ -3038,15 +3026,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 
 			if (enterSends && canSteerNext && !textRef.current.trim() && !fileAttachments.hasPendingReads()) {
-				// Cmd/Ctrl+Enter steers, as it does for a typed draft: here the next queued
-				// message. A plain Enter in the empty box does nothing, so a double tap
-				// after a send never steers. Neither does a held key, or a Cmd/Ctrl+Enter
-				// right after a send, which would steer the message just queued.
-				if (
-					(event.metaKey || event.ctrlKey) &&
-					!event.repeat &&
-					Date.now() - lastSubmitAt.current >= STEER_NEXT_AFTER_SEND_MS
-				) {
+				if ((event.metaKey || event.ctrlKey) && !event.repeat) {
 					setSteerNextRequest((request) => request + 1);
 				}
 				return true;
