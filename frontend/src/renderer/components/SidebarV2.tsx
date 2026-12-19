@@ -3327,9 +3327,9 @@ function OrchestratorPreviewCard({
 				<span className="truncate text-sm text-foreground">{orchestrator?.title || t("shell.orchestrator")}</span>
 				<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
 					<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
-					<span className="inline-flex shrink-0 items-center gap-1" data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
-						{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs" />}
-						{cloud ? t("shell.cloudProjectBadge") : hostLabel ?? t("shell.orchestratorPreview.thisComputer")}
+					<span className={cn("inline-flex items-center gap-1", hostLabel && !cloud ? "min-w-0" : "shrink-0")} data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
+						{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs shrink-0" />}
+						{cloud ? t("shell.cloudProjectBadge") : hostLabel ? <span className="truncate">{hostLabel}</span> : t("shell.orchestratorPreview.thisComputer")}
 					</span>
 					{orchestrator ? (
 						<span className="inline-flex min-w-0 items-center gap-1" data-orchestrator-preview-agent={orchestrator.provider}>

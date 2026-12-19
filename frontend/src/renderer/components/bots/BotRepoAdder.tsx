@@ -29,7 +29,7 @@ function isAbort(error: unknown) {
  */
 export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = false }: {
 	/** Adds the repo at this absolute path; a rejection is shown to the user. */
-	onAdd: (path: string) => Promise<unknown> | unknown;
+	onAdd: (path: string, signal?: AbortSignal) => Promise<unknown> | unknown;
 	existingPaths?: readonly string[];
 	/** Adding to a project's orchestrator rather than a standalone bot. */
 	orchestrator?: boolean;
@@ -45,6 +45,9 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	const cancelClone = () => {
 		cloning.current?.abort();
 		clone.cancel();
+		// At once: the request under way may take a while to settle, or never do.
+		setActivity(null);
+		setProgress(null);
 	};
 	const [cloneOpen, setCloneOpen] = useState(false);
 	const [details, setDetails] = useState<CloneRepositoryDetails>(() => defaultCloneDetails(host?.id));
@@ -53,8 +56,8 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	const [error, setError] = useState<string | null>(null);
 	const [folderError, setFolderError] = useState<string | null>(null);
 
-	const add = async (path: string) => {
-		await onAdd(path);
+	const add = async (path: string, signal?: AbortSignal) => {
+		await (signal ? onAdd(path, signal) : onAdd(path));
 	};
 
 	const addFolder = async (path: string) => {
@@ -79,8 +82,6 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	const closeClone = () => {
 		cancelClone();
 		setCloneOpen(false);
-		setActivity(null);
-		setProgress(null);
 		setError(null);
 	};
 
@@ -96,14 +97,18 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 			// Keep the checkout and drop AO's claim to clean it up: it now belongs to the bot.
 			await clone.cleanup();
 			if (controller.signal.aborted) return;
-			await add(prepared.path);
+			await add(prepared.path, controller.signal);
+			if (controller.signal.aborted) return;
 			setCloneOpen(false);
 			setDetails(defaultCloneDetails(host?.id));
 		} catch (err) {
 			if (!isAbort(err) && !controller.signal.aborted) setError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
 		} finally {
-			setActivity(null);
-			setProgress(null);
+			// A cancelled run settling late leaves a newer one's progress alone.
+			if (cloning.current === controller) {
+				setActivity(null);
+				setProgress(null);
+			}
 		}
 	};
 
@@ -167,7 +172,7 @@ export function BotRepoAdder({
 	orchestrator,
 }: {
 	/** Adds the repo at this absolute path; a rejection is shown to the user. */
-	onAdd: (path: string) => Promise<unknown> | unknown;
+	onAdd: (path: string, signal?: AbortSignal) => Promise<unknown> | unknown;
 	disabled?: boolean;
 	existingPaths?: readonly string[];
 	/** Replaces the default "Add repo" button. */

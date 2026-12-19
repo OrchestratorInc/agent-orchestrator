@@ -887,8 +887,10 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 			onCloned(prepared.path);
 			setFlow(undefined);
 		} catch (err) {
+			// Cancel has already gone back to the folder question, and may be on to another clone by now.
+			if (controller.signal.aborted) return;
 			// A cancelled clone goes back to the folder question; a failed one to the link, with why.
-			setFlow(isAbort(err) || controller.signal.aborted ? { stage: "folder", url, name } : { stage: "link", url, error: apiErrorMessage(err, t("bots.repos.cloneFailed")) });
+			setFlow(isAbort(err) ? { stage: "folder", url, name } : { stage: "link", url, error: apiErrorMessage(err, t("bots.repos.cloneFailed")) });
 		}
 	};
 
@@ -946,7 +948,7 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 		// What is happening, in a few words: no percent and no timer.
 		const label = phase ? t(clonePhaseKeys[phase]) : t("bots.setup.clone.cloning", { name: flow.name });
 		const cancel = (
-			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => { running.current?.abort(); clone.cancel(); }}>
+			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => { running.current?.abort(); clone.cancel(); setFlow({ stage: "folder", url: flow.url, name: flow.name }); }}>
 				{t("bots.setup.clone.cancel")}
 			</Button>
 		);

@@ -250,8 +250,10 @@ describe("BotSetup", () => {
 		await cloneWedFlow();
 		await waitFor(() => expect(cleanup).toHaveBeenCalled());
 		await userEvent.click(screen.getByRole("button", { name: "Cancel clone" }));
+		// Back at the folder question at once, and still there after the hand-over settles.
+		expect(screen.getByRole("group", { name: "Where should I clone it?" })).toBeInTheDocument();
 		await act(async () => handOver());
-		expect(await screen.findByRole("group", { name: "Where should I clone it?" })).toBeInTheDocument();
+		expect(screen.getByRole("group", { name: "Where should I clone it?" })).toBeInTheDocument();
 	});
 
 	it("finishes a clone whose hand-over failed instead of cloning again", async () => {
