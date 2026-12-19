@@ -93,13 +93,18 @@ func localAuthStatus(ctx context.Context, binary string) (ports.AgentAuthStatus,
 	if binary != "" && agyLoginStatusOK(ctx, binary) {
 		return ports.AgentAuthStatusAuthorized, nil
 	}
+	keyringCtx, cancel := context.WithTimeout(ctx, keychainProbeTimeout)
+	defer cancel()
 	for _, account := range keychainAccounts {
-		found, err := keychainItemExists(ctx, keychainService, account)
+		found, err := keychainItemExists(keyringCtx, keychainService, account)
 		if err != nil && ctx.Err() != nil {
 			return ports.AgentAuthStatusUnknown, ctx.Err()
 		}
 		if err == nil && found {
 			return ports.AgentAuthStatusAuthorized, nil
+		}
+		if keyringCtx.Err() != nil {
+			break
 		}
 	}
 	return ports.AgentAuthStatusUnknown, nil

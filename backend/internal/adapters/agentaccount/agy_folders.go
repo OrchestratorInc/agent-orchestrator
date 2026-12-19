@@ -214,7 +214,7 @@ func (a *Agy) prepare(home string) error {
 		return errors.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
 	}
 	errs := []error{
-		unlinkSharedMarker(home, a.DeviceHome),
+		unlinkSharedMarker(home),
 		shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
 			return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
 		}),
@@ -328,7 +328,7 @@ func readAgyUnifiedSignIn(data []byte) domain.AgentAccountIdentityCheck {
 	return domain.AgentAccountIdentityCheck{SignedIn: signedIn, LoggedIn: signedIn, Email: email}
 }
 
-func unlinkSharedMarker(home, deviceHome string) error {
+func unlinkSharedMarker(home string) error {
 	link := filepath.Join(home, agyUnifiedSessionMarker)
 	info, err := os.Lstat(link)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -340,47 +340,8 @@ func unlinkSharedMarker(home, deviceHome string) error {
 	if info.Mode()&os.ModeSymlink == 0 {
 		return nil
 	}
-	dest, err := os.Readlink(link)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !filepath.IsAbs(dest) {
-		dest = home + string(filepath.Separator) + dest
-	}
-	deviceMarker := filepath.Join(deviceHome, agyUnifiedSessionMarker)
-	if !sameMarkerTarget(dest, deviceMarker) {
-		return nil
-	}
 	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
-}
-
-func sameMarkerTarget(dest, deviceMarker string) bool {
-	if destInfo, err := os.Stat(dest); err == nil {
-		if deviceInfo, err := os.Stat(deviceMarker); err == nil {
-			return os.SameFile(destInfo, deviceInfo)
-		}
-	}
-	destParent, destBase := filepath.Split(dest)
-	deviceParent, deviceBase := filepath.Split(deviceMarker)
-	if destBase != deviceBase {
-		return false
-	}
-	if destParent == "" {
-		destParent = "."
-	}
-	if deviceParent == "" {
-		deviceParent = "."
-	}
-	if destDirInfo, err := os.Stat(destParent); err == nil {
-		if deviceDirInfo, err := os.Stat(deviceParent); err == nil {
-			return os.SameFile(destDirInfo, deviceDirInfo)
-		}
-	}
-	return filepath.Clean(dest) == filepath.Clean(deviceMarker)
 }

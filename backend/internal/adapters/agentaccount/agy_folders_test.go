@@ -64,9 +64,9 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 		t.Fatalf("onboarding not carried: %q %v", data, err)
 	}
 
-	// An inherited symlink to the computer's unified-session marker is removed
-	// (including through a symlinked device-folder alias), while an unrelated
-	// link and a real account-owned marker are kept.
+	// Any leftover symlink at the unified-session marker (including one
+	// pointing to an earlier GEMINI_HOME) is removed without touching its
+	// target, while a real account-owned marker is kept.
 	markerLink := filepath.Join(home, "antigravity-unified-session")
 	if err := os.Symlink(filepath.Join(device, "antigravity-unified-session"), markerLink); err != nil {
 		t.Fatal(err)
@@ -78,38 +78,17 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(device, "antigravity-unified-session")); err != nil {
 		t.Fatalf("Prepare removed device marker: %v", err)
 	}
-	deviceAlias := filepath.Join(t.TempDir(), "device-alias")
-	if err := os.Symlink(device, deviceAlias); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(device, "antigravity-unified-session"), markerLink); err != nil {
-		t.Fatal(err)
-	}
-	if err := (&Agy{DeviceHome: deviceAlias}).Prepare(home); err != nil {
-		t.Fatal(err)
-	}
-	absent(t, markerLink)
-	if err := os.Remove(filepath.Join(device, "antigravity-unified-session")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(device, "antigravity-unified-session"), markerLink); err != nil {
-		t.Fatal(err)
-	}
-	if err := (&Agy{DeviceHome: deviceAlias}).Prepare(home); err != nil {
-		t.Fatal(err)
-	}
-	absent(t, markerLink)
-	unrelatedTarget := filepath.Join(t.TempDir(), "other-marker")
-	write(t, unrelatedTarget, "other")
-	if err := os.Symlink(unrelatedTarget, markerLink); err != nil {
+	oldMarker := filepath.Join(t.TempDir(), "antigravity-unified-session")
+	write(t, oldMarker, "old")
+	if err := os.Symlink(oldMarker, markerLink); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Prepare(home); err != nil {
 		t.Fatal(err)
 	}
-	linksTo(t, markerLink, unrelatedTarget)
-	if err := os.Remove(markerLink); err != nil {
-		t.Fatal(err)
+	absent(t, markerLink)
+	if _, err := os.Stat(oldMarker); err != nil {
+		t.Fatalf("Prepare removed old device marker target: %v", err)
 	}
 	write(t, markerLink, "acct")
 	if err := a.Prepare(home); err != nil {
