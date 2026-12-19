@@ -1,177 +1,357 @@
-import { Box, DropdownMenu, Host, Icon } from "@expo/ui/jetpack-compose";
-import { fillMaxSize } from "@expo/ui/jetpack-compose/modifiers";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { AccessibilityInfo, BackHandler, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
+import { withAlpha } from "../../../shared/theme/color";
 import { AppSymbol } from "../AppSymbol";
-import { KEEP_KEYBOARD, MenuRow, useCloseMenuOnBack, useMenuTriggers } from "../composeMenu.android";
+import { usePressFeedback } from "../pressFeedback";
+import type { AppSymbolName } from "../symbols";
 import { useTheme, useThemeState } from "../ThemeProvider";
-import { materialDrawable } from "../toolbarIcon.android";
-import { iconSize, radius, space, stateOpacity, touchTarget } from "../tokens";
+import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { useReducedMotion } from "../useReducedMotion";
 import { useStableFunctionProps } from "../useStableFunctionProps";
-import { chatMenuSymbols } from "./chatMenuIcons.types";
+import { WindowOverlay } from "../WindowOverlay";
+import { attachCardFrame, cardCorner, cardRowHeight, CARD_PADDING, type CardPlatform } from "./attachCardLayout";
+import { CARD_CLOSE_MS, CARD_FROM_SCALE, CARD_OPEN_MS, CARD_ROWS_BACK_MS, CARD_SPRING, EMPHASIZED_ACCELERATE, EMPHASIZED_DECELERATE, REDUCED_FADE_MS, STANDARD } from "./attachMotion";
+import { handPanelOrigin, isAskingForPanel, isAttachPanelDrawn, subscribeAttachPanel, type MenuReturn, type WindowRect } from "./attachPanelStore";
 import type { ChatAttachmentMenuProps } from "./ChatAttachmentMenu.types";
 import { COMPOSER_DISC } from "./composerStyles";
+import { PHOTO_PANEL_AVAILABLE } from "./photoLibrary";
 
-/** The space between the composer and a menu opened from it, in dp. */
-export const COMPOSER_MENU_GAP = space.sm;
+type Choice = "camera" | "photo" | "file";
 
-// The anchor's one menu, by its trigger.
-const ANCHOR_MENU = "attach";
+/** The card's rows, top to bottom, as Codex and ChatGPT order theirs. */
+const ROWS: readonly { id: Choice; label: string; symbol: AppSymbolName }[] = [
+	{ id: "camera", label: "Camera", symbol: "camera" },
+	{ id: "photo", label: "Photos", symbol: "photo" },
+	{ id: "file", label: "Files", symbol: "attach" },
+];
 
-type MenuAnchor = {
-	/**
-	 * Opens the menu with these rows, or closes it while it is open (see
-	 * useMenuTriggers). `touchedAt` is when the press's touch landed, if it had one.
-	 */
-	toggle(items: ReactNode, touchedAt?: number): void;
-	close(): void;
-	choose(pick: () => void): void;
-};
-const AnchorContext = createContext<MenuAnchor | null>(null);
+type Pickers = Pick<ChatAttachmentMenuProps, "onTakePhoto" | "onChoosePhoto" | "onChooseFile">;
+
+const cardRows = (canAttachFile: boolean) => ROWS.filter((row) => row.id !== "file" || canAttachFile);
+const cardPlatform = (): CardPlatform => (Platform.OS === "ios" ? "ios" : "android");
+
+/** Where the card is opened from, and whether a panel is going back into it. */
+type CardOpening = { trigger: WindowRect; returning: boolean };
+
+/** A view's box in the window, or null when it is not laid out. */
+function measureInWindow(ref: RefObject<ViewInstance | null>): Promise<WindowRect | null> {
+	return new Promise((resolve) => {
+		const node = ref.current;
+		if (!node) {
+			resolve(null);
+			return;
+		}
+		node.measureInWindow((x, y, width, height) => resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
+	});
+}
 
 /**
- * Where a menu opened from inside the composer is anchored on Android: the
- * composer's whole panel, reaching COMPOSER_MENU_GAP above its top edge.
+ * The composer's way to attach a new photo, a saved one or a file: a plus
+ * that opens a card of the three, the way Codex and ChatGPT do. The card grows
+ * out of the plus, over the composer, and Camera grows on into the app's
+ * camera (see ./CameraPanel), and Photos on iOS into its recent photos (see
+ * ./PhotoPanel); Files, and Photos on Android, close it and open the system
+ * pickers. Drawn the same on both platforms, it answers touches the way each
+ * one's own menus do: a highlight on iOS, a ripple on Android.
  *
- * Compose places a menu below its anchor when there is room and otherwise just
- * above it. Anchored to the plus, which sits inside the panel, the menu opened
- * over the composer's top edge with the keyboard down, and over its field with
- * the keyboard up. The panel always ends at the keyboard or the screen's foot,
- * so there is no room below it and the menu opens above, clear of the composer
- * by the gap and aligned with its leading edge. Being inside the panel, the
- * anchor follows it as the keyboard opens and closes and as the field grows.
+ * A panel's Back returns here: the panel shrinks into the card, drawn where
+ * it now belongs, and the card opens there with its rows fading in.
  *
- * Wrap the panel's contents in it; the anchor draws nothing and takes no touches.
+ * The card is in the window's overlay, not a page or a modal of its own, so
+ * the keyboard stays up while it is open (see ../WindowOverlay).
  */
-export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
+export function ChatAttachmentMenu({ disabled, canAttachFile, onTakePhoto, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
 	const t = useTheme();
-	const { scheme } = useThemeState();
-	const [items, setItems] = useState<ReactNode | null>(null);
-	// Compose keeps the popup until its exit has run, so the rows stay with it
-	// rather than emptying while it fades.
-	const shown = useRef<ReactNode>(null);
-	if (items) shown.current = items;
-	const isOpen = useRef(false);
-	const close = useCallback(() => {
-		isOpen.current = false;
-		setItems(null);
+	const target = useRef<ViewInstance>(null);
+	const disc = useRef<ViewInstance>(null);
+	const [openFrom, setOpenFrom] = useState<CardOpening | null>(null);
+	const screen = useWindowDimensions();
+	const insets = useSafeAreaInsets();
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => { mounted.current = false; };
 	}, []);
-	const triggers = useMenuTriggers();
-	const dismiss = useMemo(() => triggers.onDismiss(ANCHOR_MENU, close), [triggers, close]);
-	const anchor = useMemo<MenuAnchor>(() => ({
-		toggle: (next, touchedAt) => triggers.onTrigger(ANCHOR_MENU, isOpen.current, () => {
-			isOpen.current = true;
-			setItems(next);
-		}, close, touchedAt)(),
-		close,
-		// A row picked once the menu has closed, while it fades out, opens nothing.
-		choose: (pick) => {
-			if (!isOpen.current) return;
-			close();
-			pick();
-		},
-	}), [close, triggers]);
-	useCloseMenuOnBack(items !== null, close);
-	return (
-		<AnchorContext.Provider value={anchor}>
-			<View pointerEvents="none" style={styles.anchor} testID="composer-menu-anchor">
-				<Host colorScheme={scheme} style={styles.anchorHost}>
-					<DropdownMenu expanded={items !== null} properties={KEEP_KEYBOARD} onDismissRequest={dismiss} color={t.bgElevated} modifiers={[fillMaxSize()]}>
-						<DropdownMenu.Trigger>
-							<Box modifiers={[fillMaxSize()]} />
-						</DropdownMenu.Trigger>
-						<DropdownMenu.Items>{shown.current}</DropdownMenu.Items>
-					</DropdownMenu>
-				</Host>
-			</View>
-			{children}
-		</AnchorContext.Provider>
-	);
-}
-
-/**
- * The composer's way to attach a photo or a file on Android: Compose's
- * dropdown, opened over the composer (see ComposerMenuAnchor). Like the
- * model's and the approval mode's menus, the popup does not take focus, so the
- * prompt keeps it and the keyboard stays up while the menu is open.
- */
-export function ChatAttachmentMenu(props: ChatAttachmentMenuProps) {
-	const anchor = useContext(AnchorContext);
-	// Outside a composer the plus anchors its own menu, still clear of it.
-	if (!anchor) return <View><ComposerMenuAnchor><AttachButton {...props} /></ComposerMenuAnchor></View>;
-	return <AttachButton {...props} />;
-}
-
-function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
-	const t = useTheme();
-	const anchor = useContext(AnchorContext);
-	// The rows outlive the render that opened them, and the composer's
-	// attachment key can change while they are up: they call the latest pickers.
-	const pickers = useStableFunctionProps({ onChoosePhoto, onChooseFile });
-	// Attachments turning off (a reviewer that stopped), files coming or going
-	// with the agent's capabilities, or the plus going away closes the menu it
-	// opened: its rows no longer match what may be attached. A layout effect, so
-	// the menu is shut in the same commit, before a row tapped just then is heard.
+	// The card outlives the render that opened it, and the composer's
+	// attachment key can change while it is up: it calls the latest pickers.
+	const pickers = useStableFunctionProps({ onTakePhoto, onChoosePhoto, onChooseFile });
+	// Attachments turning off (a reviewer that stopped), or files coming or
+	// going with the agent's capabilities, closes the card: its rows no longer
+	// match what may be attached. A layout effect, so it is shut in the same
+	// commit, before a row tapped just then is heard.
 	useLayoutEffect(() => {
-		if (disabled || !anchor) return undefined;
-		return () => anchor.close();
-	}, [disabled, canAttachFile, anchor]);
-	// When this press's touch landed: a tap elsewhere that closed the menu just
-	// before is not this one (see useMenuTriggers). TalkBack presses with none.
-	// Taken as the finger lands rather than on press-in, which fires again when
-	// a finger slides off the plus and back on.
-	const touchedAt = useRef<number | undefined>(undefined);
-	// A touch that ends without a press (the finger slid away) leaves no time
-	// for a later TalkBack press. A tick later, since the touch's end and its
-	// press arrive in either order.
-	const touchEnded = () => {
-		const at = touchedAt.current;
-		setTimeout(() => { if (touchedAt.current === at) touchedAt.current = undefined; }, 0);
+		setOpenFrom(null);
+	}, [disabled, canAttachFile]);
+	const measureButton = useCallback(() => measureInWindow(disc), []);
+	const open = () => {
+		void measureInWindow(target).then((rect) => {
+			if (rect) setOpenFrom({ trigger: rect, returning: false });
+		});
 	};
-	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled } } as const;
+	// A panel going back asks where the card would be now: the plus has moved
+	// if the keyboard went down for the panel.
+	const { backToMenu } = useStableFunctionProps({
+		backToMenu: async (): Promise<MenuReturn | null> => {
+			if (disabled || !mounted.current) return null;
+			const rect = await measureInWindow(target);
+			if (!rect || !mounted.current) return null;
+			const frame = attachCardFrame({ trigger: rect, rows: cardRows(canAttachFile).length, screen, topInset: insets.top, platform: cardPlatform() });
+			return {
+				card: { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+				corner: cardCorner(cardPlatform()),
+				color: t.bgElevated,
+				open: () => {
+					if (mounted.current) setOpenFrom({ trigger: rect, returning: true });
+				},
+			};
+		},
+	});
+
+	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled, expanded: openFrom !== null } } as const;
 	// A plus, not a paperclip: the composer is one row of three controls, and the
 	// clip read as an attachment badge on the field rather than a way in.
 	// The plus in a filled circle, the height of the model's capsule beside it,
 	// inside a full touch target.
-	const glyph = <View style={[styles.disc, { backgroundColor: t.bgElevated }]}><AppSymbol name="add" size={iconSize.lg} color={t.textSecondary} /></View>;
-
-	if (disabled || !anchor) return <View accessible {...button} style={[styles.trigger, styles.disabled]}>{glyph}</View>;
-
-	// No haptic: choosing opens the system picker, a move to another screen.
-	const mark = (name: "photo" | "file") => <Icon source={materialDrawable(chatMenuSymbols[name].android)} size={iconSize.xl} tint={t.textSecondary} />;
-	const rows = (
-		<>
-			<MenuRow label="Choose Photo" leading={mark("photo")} onClick={() => anchor.choose(pickers.onChoosePhoto)} />
-			{canAttachFile ? <MenuRow label="Choose File" leading={mark("file")} onClick={() => anchor.choose(pickers.onChooseFile)} /> : null}
-		</>
+	const glyph = (
+		<View ref={disc} collapsable={false} style={[styles.disc, { backgroundColor: t.bgElevated }]} testID="chat-attachment-disc">
+			<AppSymbol name="add" size={iconSize.lg} color={t.textSecondary} />
+		</View>
 	);
 
-	// No ripple: the menu opening is the answer to the tap, and a ripple
-	// spreading out of the disc under it read as a stray click effect. A second
-	// tap closes the menu again.
+	if (disabled) return <View accessible {...button} style={[styles.trigger, styles.disabled]}>{glyph}</View>;
+
+	// No ripple and no haptic: the card growing out of the plus is the answer
+	// to the tap, and a ripple spreading under it read as a stray click.
+	return (
+		<>
+			<Pressable ref={target} {...button} onPress={open} style={styles.trigger} testID="chat-attachment-menu">
+				{glyph}
+			</Pressable>
+			{openFrom ? (
+				<WindowOverlay>
+					<AttachCard
+						trigger={openFrom.trigger}
+						returning={openFrom.returning}
+						canAttachFile={canAttachFile}
+						pickers={pickers}
+						measureButton={measureButton}
+						backToMenu={backToMenu}
+						onClosed={() => setOpenFrom(null)}
+					/>
+				</WindowOverlay>
+			) : null}
+		</>
+	);
+}
+
+/**
+ * The open card, with the page under it still in view. A tap outside it, the
+ * Android back button or the screen reader's escape closes it.
+ */
+function AttachCard({ trigger, returning, canAttachFile, pickers, measureButton, backToMenu, onClosed }: {
+	trigger: WindowRect;
+	/** Opened by a panel going back into it: already grown, its rows fading in. */
+	returning: boolean;
+	canAttachFile: boolean;
+	pickers: Pickers;
+	measureButton(): Promise<WindowRect | null>;
+	backToMenu(): Promise<MenuReturn | null>;
+	onClosed(): void;
+}) {
+	const t = useTheme();
+	const { scheme } = useThemeState();
+	const platform = cardPlatform();
+	const screen = useWindowDimensions();
+	const insets = useSafeAreaInsets();
+	const reduceMotion = useReducedMotion();
+	const rows = cardRows(canAttachFile);
+	const frame = attachCardFrame({ trigger, rows: rows.length, screen, topInset: insets.top, platform });
+	const corner = cardCorner(platform);
+	const fromScale = reduceMotion ? 1 : CARD_FROM_SCALE[platform];
+
+	const shown = useSharedValue(returning ? 1 : 0);
+	const rowsShown = useSharedValue(returning ? 0 : 1);
+	const leaving = useRef(false);
+	const [handing, setHanding] = useState(false);
+	const panelOpen = useSyncExternalStore(subscribeAttachPanel, isAttachPanelDrawn);
+	const asking = useSyncExternalStore(subscribeAttachPanel, isAskingForPanel);
+	const firstRow = useRef<ViewInstance>(null);
+
+	useEffect(() => {
+		// The panel went back into the card's box and colour: only the rows are new.
+		if (returning) rowsShown.value = withTiming(1, { duration: CARD_ROWS_BACK_MS, easing: STANDARD });
+		else shown.value = reduceMotion
+			? withTiming(1, { duration: REDUCED_FADE_MS })
+			: platform === "ios"
+				? withSpring(1, CARD_SPRING)
+				: withTiming(1, { duration: CARD_OPEN_MS, easing: EMPHASIZED_DECELERATE });
+		// Screen readers start on the first choice, as in a system menu.
+		const focus = setTimeout(() => {
+			if (firstRow.current) AccessibilityInfo.sendAccessibilityEvent(firstRow.current, "focus");
+		}, 0);
+		return () => clearTimeout(focus);
+		// Runs once: the card opens once, and closing is its own animation.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	const close = useCallback(() => {
+		if (leaving.current) return;
+		leaving.current = true;
+		shown.value = withTiming(0, { duration: reduceMotion ? REDUCED_FADE_MS : CARD_CLOSE_MS, easing: EMPHASIZED_ACCELERATE }, () => scheduleOnRN(onClosed));
+	}, [onClosed, reduceMotion, shown]);
+
+	useEffect(() => {
+		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+			close();
+			return true;
+		});
+		return () => subscription.remove();
+	}, [close]);
+
+	// After Camera or Photos: the card waits, dimmed, while the permission
+	// prompt is up. The panel takes its place once it is on screen (it starts
+	// drawn as the card, see ./useAttachPanel); a panel that never opens (access
+	// refused, a full composer) lets it close as usual.
+	useEffect(() => {
+		if (!handing) return;
+		if (panelOpen) {
+			leaving.current = true;
+			onClosed();
+			return;
+		}
+		if (!asking) close();
+	}, [handing, panelOpen, asking, close, onClosed]);
+
+	const choose = (choice: Choice) => {
+		if (leaving.current || handing) return;
+		// Camera, and Photos where the app draws its own (iOS), grow on out of the card.
+		if (choice === "camera" || (choice === "photo" && PHOTO_PANEL_AVAILABLE)) {
+			handPanelOrigin({
+				card: { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+				cardCorner: corner,
+				cardColor: t.bgElevated,
+				measureButton,
+				buttonColor: t.bgElevated,
+				backToMenu,
+			});
+			if (choice === "camera") pickers.onTakePhoto();
+			else pickers.onChoosePhoto();
+			if (isAskingForPanel()) {
+				setHanding(true);
+				return;
+			}
+			// The composer turned the photo down before asking (it is full).
+			handPanelOrigin(null);
+			close();
+			return;
+		}
+		close();
+		if (choice === "photo") pickers.onChoosePhoto();
+		else pickers.onChooseFile();
+	};
+
+	const cardStyle = useAnimatedStyle(() => {
+		const k = shown.value;
+		return {
+			opacity: Math.min(1, k * 2.5),
+			transform: [{ scale: fromScale + (1 - fromScale) * k }],
+		};
+	});
+
+	const rowsStyle = useAnimatedStyle(() => ({ opacity: rowsShown.value }));
+
+	const dark = scheme === "dark";
+	return (
+		<View style={StyleSheet.absoluteFill}>
+			<Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} testID="attach-card-outside" />
+			<Animated.View
+				style={[
+					styles.card,
+					platform === "ios" ? (dark ? styles.shadowDark : styles.shadowLight) : styles.elevation,
+					dark && { borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle },
+					{
+						left: frame.x,
+						top: frame.y,
+						width: frame.width,
+						height: frame.height,
+						borderRadius: corner,
+						backgroundColor: t.bgElevated,
+						transformOrigin: [frame.originX, frame.originY, 0],
+					},
+					handing && styles.handing,
+					cardStyle,
+				]}
+				onAccessibilityEscape={close}
+				testID="attach-card"
+			>
+				<Animated.View style={rowsStyle}>
+					{rows.map((row, index) => (
+						<AttachRow key={row.id} ref={index === 0 ? firstRow : undefined} label={row.label} symbol={row.symbol} platform={platform} corner={corner} onPress={() => choose(row.id)} />
+					))}
+				</Animated.View>
+			</Animated.View>
+		</View>
+	);
+}
+
+function AttachRow({ ref, label, symbol, platform, corner, onPress }: {
+	ref?: RefObject<ViewInstance | null>;
+	label: string;
+	symbol: AppSymbolName;
+	platform: CardPlatform;
+	corner: number;
+	onPress(): void;
+}) {
+	const t = useTheme();
+	const feedback = usePressFeedback("row");
+	const discSize = platform === "ios" ? DISC_IOS : DISC_ANDROID;
 	return (
 		<Pressable
-			{...button}
-			onTouchStart={() => { touchedAt.current = Date.now(); }}
-			onTouchEnd={touchEnded}
-			onTouchCancel={touchEnded}
-			onPress={() => {
-				const at = touchedAt.current;
-				touchedAt.current = undefined;
-				anchor.toggle(rows, at);
-			}}
-			style={styles.trigger}
-			testID="chat-attachment-menu"
+			ref={ref}
+			accessibilityRole="button"
+			accessibilityLabel={label}
+			onPress={onPress}
+			android_ripple={feedback.android_ripple}
+			// The highlight runs concentric with the card: its corner less the inset.
+			style={({ pressed }) => [styles.row, { height: cardRowHeight(platform), borderRadius: corner - CARD_PADDING }, pressed && feedback.pressed]}
+			testID={`attach-card-${label.toLowerCase()}`}
 		>
-			{glyph}
+			<View style={[styles.rowDisc, { width: discSize, height: discSize, backgroundColor: withAlpha(t.textPrimary, DISC_TINT) }]}>
+				<AppSymbol name={symbol} size={platform === "ios" ? iconSize.lg : iconSize.xl} color={t.textPrimary} />
+			</View>
+			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, { color: t.textPrimary }]}>{label}</Text>
 		</Pressable>
 	);
 }
 
+/** The circle behind each row's glyph: iOS's 34pt, Material's 40dp. */
+const DISC_IOS = 34;
+const DISC_ANDROID = 40;
+/** The circle's fill, a tint of the ink so it shows on either theme. */
+const DISC_TINT = 0.08;
+
 const styles = StyleSheet.create({
-	anchor: { position: "absolute", top: -COMPOSER_MENU_GAP, left: 0, right: 0, bottom: 0 },
-	anchorHost: { flex: 1 },
 	trigger: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	disc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	disabled: { opacity: stateOpacity.disabled },
+	card: { position: "absolute", paddingVertical: CARD_PADDING, borderCurve: "continuous" },
+	shadowLight: { shadowColor: "#000", shadowOpacity: 0.16, shadowRadius: 24, shadowOffset: { width: 0, height: 10 } },
+	shadowDark: { shadowColor: "#000", shadowOpacity: 0.5, shadowRadius: 24, shadowOffset: { width: 0, height: 10 } },
+	// Material 3's menu sits at level 2; a touch higher here, over a busy chat.
+	elevation: { elevation: 8 },
+	handing: { opacity: stateOpacity.pressed },
+	row: {
+		marginHorizontal: CARD_PADDING,
+		flexDirection: "row",
+		alignItems: "center",
+		gap: space.md,
+		paddingHorizontal: space.sm,
+		overflow: "hidden",
+		borderCurve: "continuous",
+	},
+	rowDisc: { borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
+	label: { ...type.body, flex: 1 },
 });

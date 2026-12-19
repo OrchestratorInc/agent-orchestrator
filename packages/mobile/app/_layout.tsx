@@ -38,6 +38,7 @@ import { loadThemeSettings, readThemeSettingsSync, type ThemeSettings } from "..
 import { hydrateBoardSectionsSync, loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
 import { WindowOverlayHost } from "../lib/WindowOverlay";
+import { AttachPanelHost } from "../lib/chat/AttachPanelHost";
 
 // Sheet routes, and how tall each is allowed to be.
 //
@@ -412,6 +413,8 @@ function Shell() {
 					}}
 				/>
 			</Stack>
+			{/* Take Photo's camera, over whichever page or sheet asked for it. */}
+			<AttachPanelHost />
 			</NavigationThemeProvider>
 			</WindowOverlayHost>
 		</View>
