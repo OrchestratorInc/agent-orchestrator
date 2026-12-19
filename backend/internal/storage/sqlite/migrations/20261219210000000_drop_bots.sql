@@ -4,11 +4,33 @@
 -- used.
 -- +goose StatementBegin
 DELETE FROM change_log WHERE event_type IN ('bot_created', 'bot_updated', 'bot_deleted');
+-- Archive every bot session as a standalone worker so none clutter the active
+-- sidebar, no conversation is lost, and boot restore does not resurrect them.
+DELETE FROM session_worktrees
+WHERE state IN ('', 'removed')
+  AND session_id IN (
+      SELECT id FROM sessions
+      WHERE kind = 'bot' OR bot_id IS NOT NULL OR bot_repo_id IS NOT NULL
+         OR id IN (SELECT session_id FROM session_bot_repos)
+  );
+UPDATE notifications
+SET status = 'read'
+WHERE status = 'unread'
+  AND session_id IN (
+      SELECT id FROM sessions
+      WHERE kind = 'bot' OR bot_id IS NOT NULL OR bot_repo_id IS NOT NULL
+         OR id IN (SELECT session_id FROM session_bot_repos)
+  );
+UPDATE sessions
+SET kind = CASE WHEN kind = 'bot' THEN 'worker' ELSE kind END,
+    is_terminated = 1,
+    activity_state = 'exited',
+    is_pinned = 0,
+    pinned_at = NULL
+WHERE kind = 'bot' OR bot_id IS NOT NULL OR bot_repo_id IS NOT NULL
+   OR id IN (SELECT session_id FROM session_bot_repos);
 DROP INDEX IF EXISTS idx_session_bot_repos_repo;
 DROP TABLE IF EXISTS session_bot_repos;
--- Any bot session stays, as an ordinary standalone worker in the Scratchpad,
--- so no conversation is lost and no running agent is orphaned.
-UPDATE sessions SET kind = 'worker' WHERE kind = 'bot';
 DROP TRIGGER IF EXISTS bot_repos_cdc_delete;
 DROP TRIGGER IF EXISTS bot_repos_cdc_update;
 DROP TRIGGER IF EXISTS bot_repos_cdc_insert;
