@@ -70,14 +70,14 @@ function CharacterPreview({ name, look }: { name: string; look: string }) {
 	);
 }
 
-const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ring-inset";
+const ROW_CLASS = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ring-inset";
 const rowState = (checked: boolean) => (checked ? "bg-interactive-hover" : "hover:bg-interactive-hover");
 
 function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<RadioGroupPrimitive.Item value={objective.id} className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective={objective.id}>
-			<BotMascot color={botLookToken(objective.color, objective.character)} className="h-8 w-9.5 shrink-0" />
+			<BotMascot color={botLookToken(objective.color, objective.character)} className="h-6 w-7 shrink-0" />
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="truncate text-control font-medium text-foreground">{t(objective.title)}</span>
 				<span className="truncate text-label text-muted-foreground">{t(objective.subtitle)}</span>
@@ -91,7 +91,7 @@ function ScratchRow({ checked }: { checked: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<RadioGroupPrimitive.Item value="own" className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective="own">
-			<span aria-hidden="true" className="flex h-8 w-9.5 shrink-0 items-center justify-center text-muted-foreground">
+			<span aria-hidden="true" className="flex h-6 w-7 shrink-0 items-center justify-center text-muted-foreground">
 				<PencilLine className="size-icon-sm" />
 			</span>
 			<span className="min-w-0 flex-1 truncate text-control font-medium text-foreground">{t("projectBots.objectives.scratch")}</span>
@@ -283,7 +283,7 @@ export function NewOrchestratorOnboarding() {
 				value={objectiveId}
 				onValueChange={(next) => pickObjective(next as OrchestratorObjectiveId)}
 				aria-label={t("projectBots.objective.title")}
-				className="flex flex-col gap-1"
+				className="flex flex-col gap-0.5"
 			>
 				<ScratchRow checked={objectiveId === "own"} />
 				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} />)}
