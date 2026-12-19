@@ -2246,8 +2246,23 @@ func TestSessionsAPI_SpawnPassesEffortToService(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("POST session = %d, want 201; body=%s", status, body)
 	}
-	if svc.lastSpawn.EffortOverride {
-		t.Fatal("service EffortOverride = true, want false when effortOverride is explicitly false")
+	if svc.lastSpawn.EffortOverride || !svc.lastSpawn.EffortInherited {
+		t.Fatalf("service EffortOverride=%v EffortInherited=%v, want false/true", svc.lastSpawn.EffortOverride, svc.lastSpawn.EffortInherited)
+	}
+
+	// Review spawn forwards review, defaultModel, and agentMode; approvalMode is rejected.
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions",
+		`{"kind":"worker","harness":"amp","prompt":"review","displayName":"rev","review":true,"defaultModel":true,"agentMode":"ultra"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("POST review session = %d, want 201; body=%s", status, body)
+	}
+	if !svc.lastSpawn.Review || !svc.lastSpawn.AgentConfig.DefaultModel || svc.lastSpawn.AgentConfig.Mode != "ultra" {
+		t.Fatalf("lastSpawn = %+v, want Review=true DefaultModel=true Mode=ultra", svc.lastSpawn)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions",
+		`{"kind":"worker","harness":"codex","prompt":"review","displayName":"rev2","review":true,"approvalMode":"bypass-permissions"}`)
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "REVIEW_PERMISSION_FORBIDDEN") {
+		t.Fatalf("POST review with approvalMode = %d %s, want 400 REVIEW_PERMISSION_FORBIDDEN", status, body)
 	}
 }
 
