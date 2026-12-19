@@ -180,7 +180,6 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 }) {
 	const src = useChatImageSrc(url);
 	const sentinel = useRef<HTMLSpanElement>(null);
-	const triggerRef = useRef<HTMLButtonElement>(null);
 	const galleryId = useId();
 	const [near, setNear] = useState(false);
 	// The failed URL rather than a flag: a replacement source gets its own attempt.
@@ -236,7 +235,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 		kind === "video" && src && !failed
 			? { kind: "video", src, name, details: type, onError }
 			: null,
-		triggerRef,
+		sentinel,
 	);
 	const preview = !near || failed || !src
 		? null
@@ -254,7 +253,6 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 			{src && (preview || kind === "text") ? (
 				<>
 					<Pressable
-						ref={triggerRef}
 						onClick={() => {
 							if (kind === "video" && openInGallery) openInGallery();
 							else setOpen(true);

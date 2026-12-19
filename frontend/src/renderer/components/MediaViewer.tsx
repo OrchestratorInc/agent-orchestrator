@@ -186,7 +186,7 @@ export function MediaViewer({
 	useEffect(() => {
 		if (index === null || count < 2) return;
 		const onKey = (event: KeyboardEvent) => {
-			if (isEditableTarget(event.target)) return;
+			if (event.defaultPrevented || isEditableTarget(event.target)) return;
 			if (event.key === "ArrowRight" || event.key === "ArrowDown") {
 				event.preventDefault();
 				step(1);
@@ -368,12 +368,12 @@ export function MediaViewer({
 interface GalleryEntry {
 	id: string;
 	order: number;
-	element: HTMLElement | null;
+	elementRef?: RefObject<HTMLElement | null>;
 	item: MediaViewerItem;
 }
 
 interface MediaGalleryContextValue {
-	register: (id: string, item: MediaViewerItem, element: HTMLElement | null) => void;
+	register: (id: string, item: MediaViewerItem, elementRef?: RefObject<HTMLElement | null>) => void;
 	unregister: (id: string) => void;
 	open: (id: string) => void;
 }
@@ -381,11 +381,15 @@ interface MediaGalleryContextValue {
 const MediaGalleryContext = createContext<MediaGalleryContextValue | null>(null);
 
 function compareEntries(a: GalleryEntry, b: GalleryEntry): number {
-	if (a.element && b.element && a.element !== b.element && typeof a.element.compareDocumentPosition === "function") {
-		const pos = a.element.compareDocumentPosition(b.element);
+	const aEl = a.elementRef?.current ?? null;
+	const bEl = b.elementRef?.current ?? null;
+	if (aEl && bEl && aEl !== bEl && typeof aEl.compareDocumentPosition === "function") {
+		const pos = aEl.compareDocumentPosition(bEl);
 		if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
 		if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
 	}
+	if (aEl && !bEl) return -1;
+	if (!aEl && bEl) return 1;
 	return a.order - b.order;
 }
 
@@ -402,12 +406,12 @@ export function MediaGalleryProvider({ children }: { children: ReactNode }) {
 		setSnapshot(sorted);
 	}, []);
 
-	const register = useCallback((id: string, item: MediaViewerItem, element: HTMLElement | null) => {
+	const register = useCallback((id: string, item: MediaViewerItem, elementRef?: RefObject<HTMLElement | null>) => {
 		const existing = entriesRef.current.get(id);
 		entriesRef.current.set(id, {
 			id,
 			order: existing?.order ?? nextOrderRef.current++,
-			element,
+			elementRef,
 			item,
 		});
 		if (openIdRef.current !== null) syncSnapshot();
@@ -467,14 +471,18 @@ export function useMediaGalleryItem(id: string, item: MediaViewerItem | null, el
 	const openOriginalUrl = item?.openOriginalUrl;
 
 	useLayoutEffect(() => {
-		if (!gallery || !enabled || !itemRef.current) return;
-		gallery.register(id, itemRef.current, elementRef?.current ?? null);
+		if (!gallery || !enabled) return;
 		return () => gallery.unregister(id);
+	}, [gallery, id, enabled]);
+
+	useLayoutEffect(() => {
+		if (!gallery || !enabled || !itemRef.current) return;
+		gallery.register(id, itemRef.current, elementRef);
 	}, [gallery, id, enabled, kind, src, name, details, artifactBusy, openOriginalUrl, elementRef]);
 
 	const openInGallery = useCallback(() => {
 		if (!gallery || !itemRef.current) return;
-		gallery.register(id, itemRef.current, elementRef?.current ?? null);
+		gallery.register(id, itemRef.current, elementRef);
 		gallery.open(id);
 	}, [gallery, id, elementRef]);
 
