@@ -29,6 +29,7 @@ func TestCopyWorktreeInclude(t *testing.T) {
 	writeTestFile(t, filepath.Join(project, "untracked.txt"), "u")
 	writeTestFile(t, filepath.Join(project, "README.md"), "project edit\n")
 	if runtime.GOOS != "windows" {
+		writeTestFile(t, filepath.Join(project, ":(outline).local"), "draft")
 		if err := os.Symlink(filepath.Join(project, ".env"), filepath.Join(project, "link.local")); err != nil {
 			t.Fatal(err)
 		}
@@ -46,6 +47,9 @@ func TestCopyWorktreeInclude(t *testing.T) {
 		"a.local":                           "keep",
 		filepath.Join("secrets", "key.txt"): "key",
 		"README.md":                         "hello\n",
+	}
+	if runtime.GOOS != "windows" {
+		want[":(outline).local"] = "draft"
 	}
 	for rel, content := range want {
 		data, err := os.ReadFile(filepath.Join(workspace, rel))
