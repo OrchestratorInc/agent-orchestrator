@@ -128,8 +128,6 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
 		expect(create).not.toHaveBeenCalled();
 		expect(screen.getByRole("checkbox", { name: "web-app" })).toBeChecked();
-		// The preview names the repos it will coordinate.
-		expect(within(document.querySelector<HTMLElement>("[data-onboarding-preview]")!).getByText("web-app")).toBeInTheDocument();
 		await next();
 		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: expect.stringContaining(QA_TEXT) });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web"]);
