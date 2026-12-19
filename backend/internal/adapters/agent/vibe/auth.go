@@ -4,11 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
@@ -30,6 +33,16 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 const (
 	// This names the default env var Vibe reads; it is not a credential value.
 	vibeDefaultAPIKeyEnvVar = "MISTRAL_API_KEY" //nolint:gosec // env var name, not a credential value
+
+	vibeKeyringService     = "ai.mistral.vibe"
+	vibeOIDCKeyringService = "ai.mistral.vibe.oidc"
+	vibeOIDCKeyringEntry   = "cli-oidc:v1:tokens"
+	vibeKeyringTimeout     = 3 * time.Second
+)
+
+var (
+	vibeGOOS         = runtime.GOOS
+	vibeKeyringFound = secretServiceItemExists
 )
 
 func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, error) {
@@ -82,7 +95,90 @@ func vibeLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	if fileErr != nil || fileOK {
 		return fileStatus, fileOK, fileErr
 	}
+	if method, ok := vibeKeyringCredentialMethod(ctx, envVars, envFile); ok {
+		ports.RecordAuthEvidence(ctx, domain.AgentAccountIdentity{SourceKind: domain.AgentCredentialSourceKeychain, Method: method})
+		return ports.AgentAuthStatusAuthorized, true, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return ports.AgentAuthStatusUnknown, false, err
+	}
 	return ports.AgentAuthStatusUnknown, false, nil
+}
+
+// Probes the Secret Service by attributes only: never reads a secret or unlocks.
+func vibeKeyringCredentialMethod(ctx context.Context, envVars []string, envFile string) (domain.AgentAccountMethod, bool) {
+	if vibeGOOS != "linux" {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, vibeKeyringTimeout)
+	defer cancel()
+	for _, envVar := range envVars {
+		if ctx.Err() != nil {
+			return "", false
+		}
+		if vibeKeyringFound(ctx, vibeKeyringService, envVar) {
+			return domain.AgentAccountMethodAPIKey, true
+		}
+	}
+	switch strings.ToLower(vibeTokenStore(envFile)) {
+	case "", "keyring":
+		if ctx.Err() == nil && vibeKeyringFound(ctx, vibeOIDCKeyringService, vibeOIDCKeyringEntry) {
+			return domain.AgentAccountMethodAccount, true
+		}
+	}
+	return "", false
+}
+
+func vibeTokenStore(envFile string) string {
+	if value := strings.TrimSpace(os.Getenv("VIBE_TOKEN_STORE")); value != "" {
+		return value
+	}
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		return ""
+	}
+	store := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
+		if ok && key == "VIBE_TOKEN_STORE" {
+			store = dotenvValue(value)
+		}
+	}
+	return store
+}
+
+func dotenvValue(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && (raw[0] == '"' || raw[0] == '\'') {
+		if end := strings.IndexByte(raw[1:], raw[0]); end >= 0 {
+			return strings.TrimSpace(raw[1 : 1+end])
+		}
+	}
+	if i := strings.Index(raw, " #"); i >= 0 {
+		raw = raw[:i]
+	}
+	if i := strings.Index(raw, "\t#"); i >= 0 {
+		raw = raw[:i]
+	}
+	return strings.TrimSpace(raw)
+}
+
+func secretServiceItemExists(ctx context.Context, service, username string) bool {
+	cmd := aoprocess.CommandContext(ctx, "busctl", "--user", "call", "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service", "SearchItems", "a{ss}", "2", "service", service, "username", username) //nolint:gosec // fixed argv; values are package constants or config env var names.
+	out, err := cmd.Output()
+	return err == nil && searchItemsReplyHasItems(string(out))
+}
+
+func searchItemsReplyHasItems(out string) bool {
+	fields := strings.Fields(out)
+	if len(fields) < 3 || fields[0] != "aoao" {
+		return false
+	}
+	if fields[1] != "0" {
+		return true
+	}
+	return fields[2] != "0"
 }
 
 func vibeAPIKeyEnvVars(configPath string) ([]string, error) {
