@@ -1516,7 +1516,14 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	if autohandCLIInstalled {
 		_, _ = io.WriteString(out, "\nAutohand CLI install will be verified. Computer control needs a separate repair: autohand computer install\n")
 	}
-	if runErr != nil && !installConfirmed && !autohandCLIInstalled {
+	// Homebrew exits 1 when only its post-install relinking of a bundled
+	// dylib fails, after the formula is built and linked.
+	homebrewBuilt := runErr != nil && plan.Method == "homebrew" &&
+		strings.Contains(out.String(), "The formula built, but you may encounter issues using it")
+	if homebrewBuilt {
+		_, _ = io.WriteString(out, "\nHomebrew built the formula but could not finish relinking it; the installed CLI will be verified.\n")
+	}
+	if runErr != nil && !installConfirmed && !autohandCLIInstalled && !homebrewBuilt {
 		message := failureSummary(runErr, out)
 		if plan.Target == TargetAutohand && plan.Method == "official-installer" &&
 			strings.Contains(out.String(), "Downloaded Autohand CLI failed to start") &&
