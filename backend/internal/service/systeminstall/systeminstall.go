@@ -1449,6 +1449,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
+	cleanupFailed := false
 	if plan.managed {
 		runErr = s.runManagedInstall(ctx, plan, baseline, env, progress)
 	} else if plan.Script != nil {
@@ -1490,6 +1491,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			cancelCleanup()
 			if err != nil {
 				_, _ = fmt.Fprintf(out, "\n%s failed (%v).\n", strings.Join(argv, " "), err)
+				cleanupFailed = true
 				if runErr == nil && ctx.Err() == nil {
 					runErr = errors.Errorf("%s: %w", strings.Join(argv, " "), err)
 				}
@@ -1518,7 +1520,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	// Homebrew exits 1 when only its post-install relinking of a bundled
 	// dylib fails, after the formula is built and linked.
-	homebrewBuilt := runErr != nil && plan.Method == "homebrew" &&
+	homebrewBuilt := runErr != nil && !cleanupFailed && plan.Method == "homebrew" &&
 		strings.Contains(out.String(), "The formula built, but you may encounter issues using it")
 	if homebrewBuilt {
 		_, _ = io.WriteString(out, "\nHomebrew built the formula but could not finish relinking it; the installed CLI will be verified.\n")
