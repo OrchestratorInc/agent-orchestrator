@@ -312,8 +312,9 @@ export function formatBrowserAnnotationMessage(
 	const screenshotPaths = options?.screenshotPaths ?? [];
 	if (screenshotPaths.length > 0)
 		lines.push("", "Reference screenshots:", ...screenshotPaths.map((path) => `- ${path}`));
-	lines.push("", "</browser_annotations>");
-	return limitMessage(lines.join("\n"), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+	const closingTag = "</browser_annotations>";
+	lines.push("", closingTag);
+	return truncateAnnotationText(lines.join("\n"), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH, `\n[truncated]\n${closingTag}`);
 }
 
 /**
@@ -483,18 +484,14 @@ function elementText(element: Element, maxLength: number): string {
 }
 
 function compactText(value: string, maxLength: number): string {
-	const compact = value.replace(/\s+/g, " ").trim();
-	if (compact.length <= maxLength) return compact;
-	const suffix = " [truncated]";
-	return `${compact.slice(0, Math.max(0, maxLength - suffix.length)).trimEnd()}${suffix}`;
+	return truncateAnnotationText(value.replace(/\s+/g, " ").trim(), maxLength, " [truncated]");
 }
 
-function limitMessage(message: string, maxLength: number): string {
-	if (message.length <= maxLength) return message;
-	const closingTag = "\n</browser_annotations>";
-	const suffix = `\n[truncated]${message.endsWith(closingTag) ? closingTag : ""}`;
-	const body = message.endsWith(closingTag) ? message.slice(0, -closingTag.length) : message;
-	return `${body.slice(0, Math.max(0, maxLength - suffix.length)).trimEnd()}${suffix}`;
+export function truncateAnnotationText(value: string, maxLength: number, suffix: string): string {
+	if (value.length <= maxLength) return value;
+	let end = Math.max(0, maxLength - suffix.length);
+	if ((value.codePointAt(end - 1) ?? 0) > 0xffff) end--;
+	return `${value.slice(0, end).trimEnd()}${suffix}`;
 }
 
 function cssEscape(value: string): string {
