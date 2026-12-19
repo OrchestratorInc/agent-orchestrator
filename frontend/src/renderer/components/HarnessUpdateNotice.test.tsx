@@ -264,7 +264,7 @@ describe("startup harness update notice", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 			jobs = [{ target: "claude-code", status: "installing", method: "official-installer", startedAt: "2026-12-19T10:00:00Z", updatedAt: "2026-12-19T10:00:00Z" }];
 			await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
-			expect(await within(notice).findByRole("button", { name: "Updating…" })).toBeTruthy();
+			expect(await within(notice).findByRole("button", { name: "Updating", busy: true })).toBeTruthy();
 		} finally {
 			vi.useRealTimers();
 		}
