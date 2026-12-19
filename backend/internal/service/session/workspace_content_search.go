@@ -124,7 +124,10 @@ func grepWorkspaceRoots(ctx context.Context, roots []workspaceGrepRoot, terms []
 // files, ranking among the first three matching lines in each file.
 // all=true requires every term on the line.
 func grepWorkspace(ctx context.Context, root workspaceGrepRoot, terms []string, all bool) ([]WorkspaceContentHit, error) {
-	args := []string{"grep", "--null", "--line-number", "--ignore-case", "--fixed-strings", "-I", "--no-color", "--max-count=3"}
+	args := []string{
+		"-c", "submodule.recurse=false", "-c", "grep.column=false",
+		"grep", "--null", "--line-number", "--ignore-case", "--fixed-strings", "-I", "--no-color", "--max-count=3",
+	}
 	if root.noIndex {
 		args = append(args, "--no-index", "--exclude-standard")
 	} else {
