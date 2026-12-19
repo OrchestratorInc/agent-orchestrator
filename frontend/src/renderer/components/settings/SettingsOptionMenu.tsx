@@ -124,12 +124,21 @@ export function SettingsOptionMenu<T extends string>({
 				className={cn(SETTINGS_MENU_SURFACE, "overflow-hidden!", menuClassName)}
 			>
 				{searchable && (
-					<div className="shrink-0 p-1" onKeyDown={(event) => event.stopPropagation()}>
+					<div className="shrink-0 p-1">
 						<input
 							type="search"
 							aria-label={t("settings.options.searchAria", { label: ariaLabel.toLocaleLowerCase() })}
 							value={search}
 							onChange={(event) => setSearch(event.target.value)}
+							onKeyDown={(event) => {
+								event.stopPropagation();
+								if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+								if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+								const items = scrollRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([data-disabled])');
+								if (!items?.length) return;
+								event.preventDefault();
+								items[event.key === "ArrowDown" ? 0 : items.length - 1].focus();
+							}}
 							placeholder={searchPlaceholder ?? t("settings.options.searchPlaceholder")}
 							className="menu-search-input"
 						/>
