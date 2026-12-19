@@ -547,6 +547,22 @@ it("does not open or close italics beside a space", () => {
 	act(() => renderer.unmount());
 });
 
+it.each([
+	["**hello **world", "**hello **world"],
+	["~~ a ~~ and ~~struck~~", "~~ a ~~ and struck"],
+	["_ a _", "_ a _"],
+	["*** a ***", "*** a ***"],
+	["**hello **world**", "**hello world"],
+	["~~hello ~~world~~", "~~hello world"],
+	["__hello __world__", "__hello world"],
+	["_hello _world_", "_hello world"],
+])("preserves literal delimiter runs and still reads valid emphasis in %s", (source, expected) => {
+	let renderer!: ReactTestRenderer;
+	act(() => { renderer = create(<ChatMarkdown text={source} />); });
+	expect(textOf(renderer.root.find((node) => node.props.selectable === true))).toBe(expected);
+	act(() => renderer.unmount());
+});
+
 describe("one line height per native paragraph", () => {
 	type Node = { type: unknown; props: { style?: unknown }; children: Array<string | Node> };
 	const lineHeightOf = (style: unknown): number | undefined => Object.assign({}, ...[style].flat(Infinity).filter(Boolean)).lineHeight;

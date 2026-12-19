@@ -178,6 +178,11 @@ describe("repairStreamingInline", () => {
 		expect(repairStreamingInline("Some **bold ")).toBe("Some **bold** ");
 	});
 
+	it("does not add a closer to a literal emphasis run", () => {
+		expect(repairStreamingInline("Literal ** a")).toBe("Literal ** a");
+		expect(repairStreamingInline("Literal ~~ a")).toBe("Literal ~~ a");
+	});
+
 	it("leaves finished text, escaped markers, and an open code fence alone", () => {
 		expect(repairStreamingInline("**done**")).toBe("**done**");
 		expect(repairStreamingInline("2 \\** 3")).toBe("2 \\** 3");
@@ -215,6 +220,7 @@ describe("repairStreamingInline", () => {
 
 	it("closes an open code span first, then the spans around it, the latest opened first", () => {
 		expect(repairStreamingInline("**Use `npm")).toBe("**Use `npm`**");
+		expect(repairStreamingInline("**`npm` now")).toBe("**`npm` now**");
 		expect(repairStreamingInline("**a ~~b")).toBe("**a ~~b~~**");
 		expect(repairStreamingInline("~~a **b")).toBe("~~a **b**~~");
 	});
