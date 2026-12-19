@@ -31,6 +31,21 @@ describe("launch timings", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("reports the cached sidebar frame only when it came before the usable one", async () => {
+		const launch = await loadLaunchTelemetry();
+		setVisibility("visible");
+		launch.markLaunchCachedVisible();
+		launch.markLaunchUsable();
+		const properties = await launch.launchProperties(start, "1.2.3");
+		expect(properties?.to_cached_visible_ms).toBeGreaterThanOrEqual(1_200);
+		expect(properties?.to_cached_visible_ms).toBeLessThanOrEqual(properties?.to_usable_ms as number);
+
+		const late = await loadLaunchTelemetry();
+		late.markLaunchUsable();
+		late.markLaunchCachedVisible();
+		expect(await late.launchProperties(start, "1.2.3")).not.toHaveProperty("to_cached_visible_ms");
+	});
+
 	it("times a launch whose page started hidden before the window was shown", async () => {
 		const launch = await loadLaunchTelemetry();
 		setVisibility("visible");

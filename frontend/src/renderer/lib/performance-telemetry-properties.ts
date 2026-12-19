@@ -124,6 +124,7 @@ export function sanitizePerformanceProperties(event: string, properties?: Proper
 		if (candidates.launch_kind !== undefined) {
 			candidates.to_visible_ms = wholeNumber(properties?.to_visible_ms, MAX_LAUNCH_MS);
 			candidates.to_usable_ms = wholeNumber(properties?.to_usable_ms, MAX_LAUNCH_MS);
+			candidates.to_cached_visible_ms = wholeNumber(properties?.to_cached_visible_ms, MAX_LAUNCH_MS);
 			for (const key of LAUNCH_STEP_PROPERTIES) candidates[key] = wholeNumber(properties?.[key], MAX_LAUNCH_MS);
 			candidates.server_reused = typeof properties?.server_reused === "boolean" ? properties.server_reused : undefined;
 		}

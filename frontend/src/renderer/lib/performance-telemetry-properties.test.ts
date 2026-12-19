@@ -26,6 +26,11 @@ describe("sanitizePerformanceProperties", () => {
 		expect(sanitizePerformanceProperties("ao.launches.timed", { launch_kind: "cold", server_reused: "yes" })).toEqual({ launch_kind: "cold" });
 	});
 
+	it("keeps when the sidebar saved last launch was shown", () => {
+		expect(sanitizePerformanceProperties("ao.launches.timed", { launch_kind: "cold", to_cached_visible_ms: 640.4, to_usable_ms: 3_100 }))
+			.toEqual({ launch_kind: "cold", to_cached_visible_ms: 640, to_usable_ms: 3_100 });
+	});
+
 	it("sends no timings without a launch kind", () => {
 		expect(sanitizePerformanceProperties("ao.launches.timed", { launch_kind: "reload", to_usable_ms: 900 })).toEqual({});
 		expect(sanitizePerformanceProperties("ao.launches.timed")).toEqual({});

@@ -130,7 +130,8 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
-import { markLaunchUsable } from "../lib/launch-telemetry";
+import { markLaunchCachedVisible, markLaunchUsable } from "../lib/launch-telemetry";
+import { readStartupSidebarSnapshot, scheduleStartupSidebarSnapshot } from "../lib/startup-sidebar-cache";
 import { useSessionOpenTiming } from "../lib/performance-telemetry";
 import { uiUsage } from "../lib/ui-usage-telemetry";
 
@@ -797,6 +798,26 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// workspace is on screen. A daemon failure is not a launch, and main logs the
 	// first report only, so nothing is reported while one is showing.
 	const workspaceShown = !isStartupLoading && !daemonStatus.code && workspaceQuery.data !== undefined;
+	// A cold launch paints the sidebar saved last launch while the daemon starts,
+	// with the startup screen in the center and the shell inert, then swaps in the
+	// live list in place. Only before the shell first shows: a daemon restart
+	// later keeps the full startup screen.
+	const [startupSidebarSnapshot] = useState(readStartupSidebarSnapshot);
+	const shellShownOnceRef = useRef(false);
+	if (!isStartupLoading) shellShownOnceRef.current = true;
+	const cachedStartup = isStartupLoading && !firstRunLaunch && !shellShownOnceRef.current && startupSidebarSnapshot !== undefined;
+	useEffect(() => {
+		if (!cachedStartup) return;
+		let frame = requestAnimationFrame(() => {
+			frame = requestAnimationFrame(markLaunchCachedVisible);
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [cachedStartup]);
+	// Save the live list for the next launch, once the confirmed startup fetch has landed.
+	useEffect(() => {
+		if (isStartupLoading || workspaceStartupState !== "ready" || !workspaceQuery.isSuccess) return;
+		scheduleStartupSidebarSnapshot(workspaces);
+	}, [isStartupLoading, workspaceStartupState, workspaceQuery.isSuccess, workspaces]);
 	useEffect(() => {
 		if (!workspaceShown) return;
 		let frame = requestAnimationFrame(() => {
@@ -1751,7 +1772,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// until the shell is ready, and it sits in the same place in both trees so
 	// the daemon coming up does not remount it. If it closes before then, the
 	// startup screen takes over.
-	if (isStartupLoading && !firstRunLaunch) {
+	if (isStartupLoading && !firstRunLaunch && !cachedStartup) {
 		return (
 			<>
 				<div className="flex h-full min-h-0 flex-col"><PageTopbar /><DaemonStartupLoader /></div>
@@ -1812,6 +1833,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					onOpenChange={setIsKeyboardShortcutsOpen}
 					onCustomize={customizeKeyboardShortcuts}
 				/>
+				</>) : null}
+				{/* The cached startup and the ready shell share this subtree, so the
+				    sidebar is not remounted when the live list arrives. */}
+				{shellReady || cachedStartup ? (
 				<TerminalCacheProvider
 					daemonReady={daemonStatus.state === "ready"}
 					theme={resolvedTheme}
@@ -1832,7 +1857,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					isLinux && "platform-linux",
 					isFullScreen && "native-fullscreen",
 				)}
-				inert={onboardingCoversShell}
+				inert={onboardingCoversShell || cachedStartup}
 			>
 				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
             menu); paints the chrome the frameless window drops. Renders null on
@@ -1841,7 +1866,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
 			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
 				<ShellSidebarFrame
-					isStartupLoading={isStartupLoading}
+					isStartupLoading={isStartupLoading && !cachedStartup}
 					isFullScreen={isFullScreen}
 					trafficLightBand={trafficLightBand}
 					trafficLightDragActive={trafficLightDragActive}
@@ -1856,8 +1881,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							onInitializeProject={initializeProjectRepository}
 							onRemoveProject={removeProject}
 							resizeAuxiliaryTargetRef={sidebarDragStripRef}
-							workspaceError={workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
-							workspaces={workspaces}
+							workspaceError={!cachedStartup && workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
+							workspaces={cachedStartup ? startupSidebarSnapshot ?? workspaces : workspaces}
 							remoteHosts={remoteHosts}
 							onCreateRemoteProject={createRemoteProject}
 							onInitializeRemoteProject={initializeRemoteProject}
@@ -1870,7 +1895,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							remoteFailedHostIds={remoteFailedHostIds}
 						/>
 					}
-					center={
+					center={cachedStartup ? (
+						<div className="relative min-h-0 flex-1 overflow-x-hidden">
+							<DaemonStartupLoader placement="panel" />
+						</div>
+					) : (
 						<div className="relative min-h-0 flex-1 overflow-x-hidden" ref={centerPaneRef}>
 							{/* Board/session routes render inside the same inset box the welcome board and settings paint for themselves, so every screen sits within the app's outer boundary. */}
 							<ShellCenter
@@ -1891,7 +1920,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 								forward: () => router.history.forward(),
 							}} />
 						</div>
-					}
+					)}
 					afterContent={
 						<>
 							<DaemonFailureBanner status={daemonStatus} />
@@ -1906,6 +1935,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 						/>
 					}
 				/>
+				{shellReady ? (<>
 				<OrchestratorReplacementDialog
 					pending={Boolean(replacementErrorProjectId && restartingProjectIds.has(replacementErrorProjectId))}
 					pendingCount={replacementErrorCount}
@@ -1922,9 +1952,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					workspaces={workspaces}
 				/>
 					<CommandPalette />
+				</>) : null}
 				</div>
 				</TerminalCacheProvider>
-				</>) : quitConfirmDialog}
+				) : null}
+				{shellReady ? null : quitConfirmDialog}
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>

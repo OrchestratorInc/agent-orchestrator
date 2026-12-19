@@ -11,6 +11,8 @@ import type { LaunchSteps, LaunchTimingStart } from "../../shared/performance-te
  * "launch timing" log line ends at (the shell's reportSessionsShown). A cold
  * launch also carries main's steps on the way there, so a slow launch shows
  * whether the window, the daemon or the first workspace load took the time.
+ * to_cached_visible_ms ends at the frame that first shows the sidebar from the
+ * list saved last launch, while the daemon starts; launches without one omit it.
  */
 
 const LAUNCH_VERSION_KEY = "ao.telemetry.launchVersion";
@@ -29,6 +31,7 @@ const usable = new Promise<number>((resolve) => {
 // hidden later does.
 let hiddenDuringLaunch = false;
 let usableMarked = false;
+let cachedVisibleAtMs: number | undefined;
 if (typeof document !== "undefined") {
 	const onVisibility = () => {
 		if (usableMarked) return;
@@ -43,6 +46,12 @@ export function markLaunchUsable(): void {
 	usableMarked = true;
 	usableAtMs = performance.timeOrigin + performance.now();
 	resolveUsable?.(usableAtMs);
+}
+
+/** Called on the frame that first shows the sidebar saved last launch, before the daemon answers. */
+export function markLaunchCachedVisible(): void {
+	if (usableMarked || cachedVisibleAtMs !== undefined) return;
+	cachedVisibleAtMs = performance.timeOrigin + performance.now();
 }
 
 function readLaunchKind(start: LaunchTimingStart, appVersion: string): "first" | "cold" | "warm" | "update" {
@@ -107,6 +116,7 @@ export async function launchProperties(
 		return {
 			launch_kind: launchKind,
 			...(visibleAt === undefined ? {} : { to_visible_ms: visibleAt - start.startedAtMs }),
+			...(cachedVisibleAtMs === undefined ? {} : { to_cached_visible_ms: cachedVisibleAtMs - start.startedAtMs }),
 			...(usableAt === undefined ? {} : { to_usable_ms: usableAt - start.startedAtMs }),
 			...steps,
 		};

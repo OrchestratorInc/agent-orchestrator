@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { AOMascot } from "./AOMascot";
+import { cn } from "../lib/utils";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { InstallDependencyDialog } from "./InstallDependencyDialog";
 import { aoBridge } from "../lib/bridge";
@@ -30,7 +31,12 @@ function useOnboardingPending(): boolean {
 	return pending;
 }
 
-export function DaemonStartupLoader() {
+/**
+ * The startup screen. By default it covers the whole window. `placement="panel"`
+ * fills only its parent: the shell's center while a cold launch shows the
+ * sidebar saved last launch, which must stay visible beside it.
+ */
+export function DaemonStartupLoader({ placement = "window" }: { placement?: "window" | "panel" } = {}) {
 	const { t } = useTranslation();
 	const {
 		query: requirementsQuery,
@@ -49,14 +55,17 @@ export function DaemonStartupLoader() {
 		.filter(Boolean)
 		.join(",");
 	useOnboardingStep("dependencies", requirementsBlocked && onboardingPending, { autoComplete: false, viewed: { missing } });
-	useAncestorFlag(screenRef, ".app-shell-root", "data-startup-screen", true);
+	useAncestorFlag(screenRef, ".app-shell-root", "data-startup-screen", placement === "window");
 
 	return (
 		<div
 			aria-busy="true"
 			aria-label={t("startup.aria", { brand: "Orchestrator" })}
 			ref={screenRef}
-			className="ao-startup-screen flex h-full w-full items-center justify-center bg-sidebar text-foreground"
+			className={cn(
+				"flex h-full w-full items-center justify-center text-foreground",
+				placement === "window" && "ao-startup-screen bg-sidebar",
+			)}
 			data-testid="daemon-startup-loader"
 			role="status"
 		>
