@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download, FilePlus, Maximize2 } from "@/components/app-icons";
-import { apiClient, getApiBaseUrl, mediaBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { localMediaSrc, requestVideoPoster, subscribeVideoPosters, videoPoster } from "../../lib/chat-media-warm";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { mediaFileName } from "../../lib/render-frame";
@@ -115,9 +116,17 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	const { t } = useTranslation();
 	const remote = useChatRemoteSession();
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
-	// Local media loads from its own loopback host so it never queues behind API requests.
-	const baseUrl = remote ? remote.baseUrl : localBaseUrl ? mediaBaseUrl(localBaseUrl) : localBaseUrl;
-	const src = baseUrl ? `${baseUrl.replace(/\/+$/, "")}${media.path}` : null;
+	// Local media loads from its own loopback host so it never queues behind API
+	// requests, at the URL the chat's read already warmed (chat-media-warm).
+	const src = remote
+		? remote.baseUrl ? `${remote.baseUrl.replace(/\/+$/, "")}${media.path}` : null
+		: localMediaSrc(media.path, localBaseUrl);
+	// A local video's first frame, drawn as soon as its chat was read.
+	const posterSrc = !remote && media.kind === "video" ? src : null;
+	const poster = useSyncExternalStore(subscribeVideoPosters, () => videoPoster(posterSrc), () => videoPoster(posterSrc));
+	useEffect(() => {
+		if (posterSrc) requestVideoPoster(posterSrc);
+	}, [posterSrc]);
 	const fileName = mediaFileName(media);
 	const details = media.bytes > 0 ? formatAttachmentSize(media.bytes) : undefined;
 
@@ -289,6 +298,8 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 						crossOrigin={mediaCrossOrigin(src)}
 						label={media.title}
 						onError={() => setFailedSrc(src)}
+						placeholder
+						poster={poster}
 						preload={videoPreload}
 						src={src}
 						videoStyle={videoBox?.video}

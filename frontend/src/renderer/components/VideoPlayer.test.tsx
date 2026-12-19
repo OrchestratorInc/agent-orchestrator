@@ -465,6 +465,34 @@ describe("VideoPlayer", () => {
 		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
 	});
 
+	it("covers the frame with its poster until playback starts, and shimmers until a frame or poster is in", () => {
+		const { rerender } = render(<VideoPlayer autoPlay={false} label="clips/demo.mp4" placeholder src="http://127.0.0.1:3001/demo.mp4" />);
+		const video = screen.getByLabelText("clips/demo.mp4") as HTMLVideoElement;
+		// No poster yet: the loading shimmer, not a black frame.
+		expect(document.querySelector("[data-media-loading]")).toBeInTheDocument();
+		rerender(<VideoPlayer autoPlay={false} label="clips/demo.mp4" placeholder poster="blob:first-frame" src="http://127.0.0.1:3001/demo.mp4" />);
+		expect(document.querySelector("[data-video-poster]")).toHaveAttribute("src", "blob:first-frame");
+		expect(document.querySelector("[data-media-loading]")).not.toBeInTheDocument();
+		// Pressing play keeps it up until frames are moving.
+		fireEvent.play(video);
+		expect(document.querySelector("[data-video-poster]")).toBeInTheDocument();
+		fireEvent.playing(video);
+		expect(document.querySelector("[data-video-poster]")).not.toBeInTheDocument();
+	});
+
+	it("drops the poster when the person seeks", () => {
+		const video = renderPlayer({ autoPlay: false, poster: "blob:first-frame" });
+		loadMetadata(video, 30);
+		fireEvent.change(screen.getByRole("slider", { name: "Seek" }), { target: { value: "12" } });
+		expect(document.querySelector("[data-video-poster]")).not.toBeInTheDocument();
+	});
+
+	it("shows its first frame once loaded when there is no poster", () => {
+		const video = renderPlayer({ autoPlay: false, placeholder: true });
+		fireEvent.loadedData(video);
+		expect(document.querySelector("[data-media-loading]")).not.toBeInTheDocument();
+	});
+
 	it("shows no paused mark on a video about to autoplay", () => {
 		renderPlayer();
 		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();

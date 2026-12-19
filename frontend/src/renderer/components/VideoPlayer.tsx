@@ -6,6 +6,7 @@ import { cn } from "../lib/utils";
 import { bufferedRanges, FRAME_STEP_SECONDS, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 import { Button } from "./ui/button";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "./ui/option-menu";
+import { Skeleton } from "./ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import { VideoSeekBar } from "./VideoSeekBar";
 
@@ -80,7 +81,7 @@ export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLab
 }
 
 /** Plays a video with the app's own controls instead of Chromium's. */
-export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, videoStyle, controlsClassName, preload = "metadata" }: {
+export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, videoStyle, controlsClassName, poster, placeholder = false, preload = "metadata" }: {
 	/**
 	 * False while the player is mounted in a hidden pane, such as an inactive file
 	 * tab. It then does not autoplay, and pauses if it was playing.
@@ -97,6 +98,15 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	videoClassName?: string;
 	/** Inline style for the video element, such as an aspect ratio that holds its frame before the file loads. */
 	videoStyle?: CSSProperties;
+	/**
+	 * The video's first frame as an image, drawn over the frame until playback
+	 * starts or the person seeks. A <video> that has just mounted, or that a
+	 * hidden view kept, is black until Chromium decodes a frame for it; an image
+	 * paints at once.
+	 */
+	poster?: string;
+	/** Shows the loading shimmer over the frame until its first frame or poster is in. */
+	placeholder?: boolean;
 	/** Extra classes for the seek bar and buttons under the video, such as an inset when the video runs edge to edge. */
 	controlsClassName?: string;
 	/**
@@ -112,6 +122,9 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	const seekTrackRef = useRef<HTMLDivElement>(null);
 	const [playing, setPlaying] = useState(false);
 	const [started, setStarted] = useState(false);
+	// The first frame has loaded, and the poster has given way to the video.
+	const [frameReady, setFrameReady] = useState(false);
+	const [posterDone, setPosterDone] = useState(false);
 	const [waiting, setWaiting] = useState(false);
 	const [time, setTime] = useState(0);
 	const [duration, setDuration] = useState(0);
@@ -132,6 +145,8 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		setShownSrc(src);
 		setPlaying(false);
 		setStarted(false);
+		setFrameReady(false);
+		setPosterDone(false);
 		setWaiting(false);
 		setTime(0);
 		setDuration(0);
@@ -245,6 +260,8 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		const video = videoRef.current;
 		if (!video || !Number.isFinite(video.duration)) return;
 		const next = Math.min(Math.max(to, 0), video.duration);
+		// The person moved the playhead: show that frame, not the first.
+		setPosterDone(true);
 		seekVideo(video, next);
 		setTime(next);
 		seekTrackRef.current?.style.setProperty("--slider-value", trackPercent(next, video.duration));
@@ -331,6 +348,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 						setAutoplay(false);
 					}}
 					onError={onError}
+					onLoadedData={() => setFrameReady(true)}
 					onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
 					onPause={(event) => {
 						// The element a new file version replaced can still report its pause.
@@ -349,7 +367,11 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 						setStarted(true);
 						setAutoplay(true);
 					}}
-					onPlaying={() => setWaiting(false)}
+					onPlaying={() => {
+						setWaiting(false);
+						// Only once frames are moving: until then the poster covers a black frame.
+						setPosterDone(true);
+					}}
 					onProgress={(event) => syncBuffered(event.currentTarget)}
 					onSeeked={() => setWaiting(false)}
 					onTimeUpdate={(event) => {
@@ -370,6 +392,11 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					style={videoStyle}
 					tabIndex={0}
 				/>
+				{poster && !posterDone ? (
+					<img alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 size-full object-contain" data-video-poster="" decoding="sync" draggable={false} src={poster} />
+				) : placeholder && !frameReady ? (
+					<Skeleton aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-none motion-reduce:animate-none" data-media-loading="" />
+				) : null}
 				{/* A video about to autoplay shows no mark before it starts. */}
 				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting && waitShown} />
 			</div>
