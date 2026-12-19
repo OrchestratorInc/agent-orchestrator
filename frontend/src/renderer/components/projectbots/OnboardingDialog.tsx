@@ -101,11 +101,11 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 	);
 }
 
-/** The footer's Back: a quiet surface on the left, before the step's own actions on the right. */
+/** The footer's Back: a quiet surface on the right, just before the step's own actions. */
 export function OnboardingBack({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
 	const { t } = useTranslation();
 	return (
-		<Button variant="secondary" className="mr-auto" disabled={disabled} onClick={onClick}>
+		<Button variant="secondary" className="ml-auto" disabled={disabled} onClick={onClick}>
 			{t("createProject.back")}
 		</Button>
 	);
