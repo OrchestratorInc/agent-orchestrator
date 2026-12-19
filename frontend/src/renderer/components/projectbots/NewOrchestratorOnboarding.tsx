@@ -96,7 +96,7 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 }
 
 // A clear border above and below: the fills sit 2px apart while the rows still touch, so hover never drops between them.
-const ROW_CLASS = "flex w-full items-center gap-2.5 rounded-lg border-y border-transparent bg-clip-padding px-2.5 py-1.5 text-left ring-inset";
+const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg border-y border-transparent bg-clip-padding px-3 py-2 text-left ring-inset";
 const rowState = (checked: boolean) => (checked ? "bg-interactive-hover" : "hover:bg-interactive-hover");
 
 function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
@@ -139,7 +139,7 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 					value={character}
 					aria-label={t(BOT_CHARACTER_LABEL_KEYS[character].name)}
 					// A clear border keeps the fills apart while the cells touch, so hover never drops between them.
-					className="flex h-10 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
+					className="flex h-12 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
 				>
 					<BotMascot color={botLookToken(color, character)} className="h-6 w-7" />
 				</RadioGroupPrimitive.Item>
@@ -270,7 +270,7 @@ export function NewOrchestratorOnboarding() {
 					</>
 				}
 			>
-				<Label htmlFor="new-orchestrator-objective" className="mb-2">{t("projectBots.objective.title")}</Label>
+				<Label htmlFor="new-orchestrator-objective" className="mb-2.5">{t("projectBots.objective.title")}</Label>
 				<Textarea
 					id="new-orchestrator-objective"
 					value={edited}
@@ -282,9 +282,9 @@ export function NewOrchestratorOnboarding() {
 					className="min-h-0 resize-none placeholder:text-passive"
 				/>
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
-				<p className="mt-4 mb-2 text-sm font-medium text-foreground">{t("bots.character")}</p>
+				<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
 				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
-				<BotColorPicker value={color} onChange={setColor} onPreview={setHoverColor} className="mt-4 justify-center" />
+				<BotColorPicker value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center" />
 			</OnboardingDialog>
 		);
 	}

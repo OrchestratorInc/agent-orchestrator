@@ -25,7 +25,7 @@ export function BotColorPicker({ value, onChange, onPreview, disabled, label, cl
 			aria-label={label ?? t("bots.color")}
 			orientation="horizontal"
 			onPointerLeave={onPreview ? () => onPreview(undefined) : undefined}
-			className={cn("flex flex-wrap items-center gap-1", className)}
+			className={cn("flex flex-wrap items-center gap-2", className)}
 		>
 			{BOT_COLORS.map((color) => (
 				<RadioGroupPrimitive.Item
