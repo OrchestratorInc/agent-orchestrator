@@ -23,7 +23,7 @@ describe("conversationMenuGroups", () => {
 	});
 
 	it("offers Terminal, Preview, Computer use, Artifacts, Pin, PR Review, Compact and Archive in four groups", () => {
-		expect(layout({ ...base, artifactCount: 2, hasPullRequest: true })).toEqual([
+		expect(layout({ ...base, hasComputerUse: true, artifactCount: 2, hasPullRequest: true })).toEqual([
 			["Open", ["Shell", "Preview", "Computer use", "Artifacts"]],
 			["Worker", ["Pin", "PR Review"]],
 			["Context", ["Compact"]],
@@ -38,15 +38,16 @@ describe("conversationMenuGroups", () => {
 		expect(items.filter((item) => item.glyph).map((item) => [item.label, item.glyph])).toEqual([["PR Review", "pullRequest"]]);
 	});
 
-	// On an empty session both led to an empty page.
-	it("offers Artifacts and PR Review only once there is something to open", () => {
+	// On an empty session each led to an empty page.
+	it("offers Computer use, Artifacts and PR Review only once there is something to open", () => {
 		expect(layout(base)).toEqual([
-			["Open", ["Shell", "Preview", "Computer use"]],
+			["Open", ["Shell", "Preview"]],
 			["Worker", ["Pin"]],
 			["Context", ["Compact"]],
 			["Session", ["Archive"]],
 		]);
 		expect(layout({ ...base, artifactCount: 0 })[0][1]).not.toContain("Artifacts");
+		expect(layout({ ...base, hasComputerUse: false })[0][1]).not.toContain("Computer use");
 	});
 
 	// Only where the agent can carry the conversation on in Terminal UI, and
@@ -60,10 +61,10 @@ describe("conversationMenuGroups", () => {
 
 	it("drops what the session cannot do, and never shows an empty group", () => {
 		expect(layout({ ...base, canPin: false, canCompact: false, canDelete: false })).toEqual([
-			["Open", ["Shell", "Preview", "Computer use"]],
+			["Open", ["Shell", "Preview"]],
 		]);
 		expect(layout({ ...base, canPin: false, canCompact: false, canDelete: false, hasPullRequest: true })).toEqual([
-			["Open", ["Shell", "Preview", "Computer use"]],
+			["Open", ["Shell", "Preview"]],
 			["Worker", ["PR Review"]],
 		]);
 	});
@@ -86,8 +87,8 @@ describe("conversationMenuGroups", () => {
 	});
 
 	it("counts the artifacts under their label", () => {
-		expect(conversationMenuGroups({ ...base, artifactCount: 3 })[0].items[3]).toMatchObject({ action: "artifacts", subtitle: "3 files" });
-		expect(conversationMenuGroups({ ...base, artifactCount: 1 })[0].items[3].subtitle).toBe("1 file");
+		expect(conversationMenuGroups({ ...base, artifactCount: 3 })[0].items[2]).toMatchObject({ action: "artifacts", subtitle: "3 files" });
+		expect(conversationMenuGroups({ ...base, artifactCount: 1 })[0].items[2].subtitle).toBe("1 file");
 	});
 
 	it("draws Archive in red with its hint", () => {

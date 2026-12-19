@@ -96,6 +96,8 @@ vi.mock("../api", () => ({
 	sendMessage: vi.fn(async () => {}),
 }));
 vi.mock("../config", () => ({ isConfigured: (config: { host: string }) => config.host.length > 0 }));
+// The agent has used the computer, so its menu lists Computer use.
+vi.mock("../useComputerUseActivity", () => ({ useComputerUseActivity: () => ({ hasSteps: true, active: false }) }));
 vi.mock("../theme", () => ({ terminalTheme: () => ({}) }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 // The real one waits a frame; the screen only needs both steps to have run.

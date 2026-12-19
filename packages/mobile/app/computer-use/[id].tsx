@@ -41,6 +41,9 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 	const focused = useIsFocused();
 	const [entries, setEntries] = useState<ComputerUseEntry[]>();
 	const [error, setError] = useState<string>();
+	// Bumped by each successful read, so a screenshot that failed while the
+	// connection was down loads again once it is back.
+	const [reads, setReads] = useState(0);
 	const [opened, setOpened] = useState<Step>();
 	useEffect(() => {
 		if (!foreground || !focused) return;
@@ -51,6 +54,7 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 				if (controller.signal.aborted) return;
 				setEntries(next);
 				setError(undefined);
+				setReads((count) => count + 1);
 			} catch (cause) {
 				if (controller.signal.aborted) return;
 				if (cause instanceof ApiError && cause.status === 404) {
@@ -85,7 +89,7 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 			ListHeaderComponent={<>
 				{error ? <Text style={styles.error}>{error}</Text> : null}
 				{latest?.screenshot ? <Pressable accessibilityRole="button" accessibilityLabel={`Open latest screenshot, ${latest.label}`} onPress={() => setOpened(latest)}>
-					<Screenshot config={config} id={id} name={latest.screenshot} large />
+					<Screenshot config={config} id={id} name={latest.screenshot} retryKey={reads} />
 					<View style={styles.caption}><Text numberOfLines={1} style={[styles.meta, styles.fill]}>{latest.label}</Text><Text style={styles.meta}>{stepTime(latest.at)}</Text></View>
 				</Pressable> : null}
 				<Text accessibilityRole="header" style={styles.title}>Timeline</Text>
@@ -97,8 +101,9 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 				onPress={() => setOpened(item)}
 				style={({ pressed }) => [styles.row, pressed && { backgroundColor: t.bgElevatedHover }]}
 			>
-				{item.screenshot ? <Screenshot config={config} id={id} name={item.screenshot} /> :
-					<View style={styles.thumb}><Feather name="mouse-pointer" size={iconSize.md} color={t.textSecondary} /></View>}
+				{/* An icon, not the image: each screenshot is full size, too heavy
+				    for a row over the relay or cellular. Tapping opens it. */}
+				<View style={styles.thumb}><Feather name={item.screenshot ? "image" : "mouse-pointer"} size={iconSize.md} color={t.textSecondary} /></View>
 				<View style={styles.fill}>
 					<Text style={styles.label}>{item.label}</Text>
 					{item.ranOn ? <Text style={styles.meta}>{item.ranOn}</Text> : null}
@@ -118,14 +123,16 @@ function stepTime(at: string) {
 		: date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function Screenshot({ config, id, name, large }: { config: ServerConfig; id: string; name: string; large?: boolean }) {
+function Screenshot({ config, id, name, retryKey }: { config: ServerConfig; id: string; name: string; retryKey: number }) {
 	const styles = useThemedStyles(makeStyles);
 	const t = useTheme();
 	const source = useMemo(() => computerUseScreenshot(config, id, name), [config, id, name]);
+	// A failure holds for this read only: the next read mounts the image again.
+	const attempt = `${source.uri}\n${retryKey}`;
 	const [failed, setFailed] = useState<string>();
-	return <View style={large ? styles.hero : styles.thumb}>
-		{failed === source.uri ? <Feather name="image" color={t.textTertiary} size={iconSize.lg} /> :
-			<Image source={imageSourceForPlatform(source)} resizeMode={large ? "contain" : "cover"} style={StyleSheet.absoluteFill} onError={() => setFailed(source.uri)} />}
+	return <View style={styles.hero}>
+		{failed === attempt ? <Feather name="image" color={t.textTertiary} size={iconSize.lg} /> :
+			<Image source={imageSourceForPlatform(source)} resizeMode="contain" style={StyleSheet.absoluteFill} onError={() => setFailed(attempt)} />}
 	</View>;
 }
 

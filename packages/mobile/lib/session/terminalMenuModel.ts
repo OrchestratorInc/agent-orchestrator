@@ -16,6 +16,8 @@ export type TerminalMenuState = {
 	previewReady?: boolean;
 	/** The simulator or emulator this session holds, when it holds one. */
 	deviceName?: string;
+	/** The session has made a computer-use call, so its steps can be opened. */
+	hasComputerUse?: boolean;
 	/** Files in the session's artifact directory. */
 	artifactCount: number;
 	/** The terminal is live, so its view can zoom. */
@@ -51,7 +53,7 @@ export function terminalMenuSections(state: TerminalMenuState): TerminalMenuSect
 		? [
 			switchToChatItem(state),
 			{ action: "preview", label: "Preview", subtitle: state.previewReady ? "Ready to open" : undefined, icon: state.previewReady ? "globe.americas.fill" : "globe" },
-			{ action: "computer_use", label: "Computer use", icon: "desktopcomputer" },
+			...(state.hasComputerUse ? [{ action: "computer_use" as const, label: "Computer use", icon: "desktopcomputer" as const }] : []),
 			...(state.deviceName ? [{ action: "device" as const, label: "Device", subtitle: state.deviceName, icon: "iphone" as const }] : []),
 			{ action: "files", label: "Files", icon: "doc.text.magnifyingglass" },
 			...(state.artifactCount ? [{ action: "artifacts" as const, label: `Artifacts (${state.artifactCount})`, icon: "doc.text" as const }] : []),

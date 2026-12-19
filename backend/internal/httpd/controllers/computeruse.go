@@ -302,12 +302,21 @@ func remoteDeviceCaller(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// inspectorScope limits a read that crossed the LAN listener to one session's
+// folder: a paired device inspects a session, never the shared folder.
+func inspectorScope(r *http.Request) context.Context {
+	if requestscope.IsLAN(r.Context()) {
+		return computeruse.WithSessionOnly(r.Context())
+	}
+	return r.Context()
+}
+
 func (c *ComputerUseController) timeline(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/sessions/{sessionId}/timeline")
 		return
 	}
-	entries, err := c.Svc.Timeline(r.Context(), chi.URLParam(r, "sessionId"))
+	entries, err := c.Svc.Timeline(inspectorScope(r), chi.URLParam(r, "sessionId"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -338,7 +347,7 @@ func (c *ComputerUseController) screenshot(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	name := chi.URLParam(r, "name")
-	path, err := c.Svc.ScreenshotPath(r.Context(), chi.URLParam(r, "sessionId"), name)
+	path, err := c.Svc.ScreenshotPath(inspectorScope(r), chi.URLParam(r, "sessionId"), name)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

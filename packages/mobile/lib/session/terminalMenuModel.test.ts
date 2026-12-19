@@ -17,7 +17,7 @@ const first = (state: Partial<TerminalMenuState>) => terminalMenuSections({ ...b
 describe("terminalMenuSections", () => {
 	it("leads with Chat and what the session opens, then the view, then Archive", () => {
 		expect(terminalMenuSections(base).map((section) => section.kind)).toEqual(["session", "view", "close"]);
-		expect(layout({ ...base, artifactCount: 2 })).toEqual([
+		expect(layout({ ...base, hasComputerUse: true, artifactCount: 2 })).toEqual([
 			["Switch to Chat", "Preview", "Computer use", "Files", "Artifacts (2)"],
 			["Smaller", "Larger", "Fit width"],
 			["Archive session"],
@@ -30,7 +30,7 @@ describe("terminalMenuSections", () => {
 	});
 
 	it("drops the view and Archive from a dead session, and never leaves an empty section", () => {
-		expect(layout({ ...base, canZoom: false, close: undefined })).toEqual([["Switch to Chat", "Preview", "Computer use", "Files"]]);
+		expect(layout({ ...base, canZoom: false, close: undefined })).toEqual([["Switch to Chat", "Preview", "Files"]]);
 		expect(terminalMenuSections({ ...base, agentSession: false, canZoom: false, close: undefined })).toEqual([]);
 	});
 

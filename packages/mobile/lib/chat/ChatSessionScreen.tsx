@@ -865,7 +865,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
 	const runningTurn = terminated ? undefined : conversation.snapshot?.turns.find((turn) => turn.state === "running");
-	const hasComputerUse = useComputerUseActivity(config, session.id, chatFocused && foreground, runningTurn);
+	const computerUse = useComputerUseActivity("projectName" in session ? undefined : config, session.id, chatFocused && foreground, runningTurn);
 	const openComputerUse = useCallback(() => router.push({ pathname: "/computer-use/[id]", params: { id: session.id, hostId: currentHostId } }), [currentHostId, router, session.id]);
 	const previewReady = useSessionPreview(config, session.id);
 	// Only a local worker can hold a simulator or emulator.
@@ -977,6 +977,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		deviceName: menuDeviceName,
+		hasComputerUse: computerUse.hasSteps,
 		artifactCount: menuArtifactCount,
 		hasPullRequest: menuHasPullRequest,
 		// Orchestrators are not pinned or archived from here; the board owns their lifecycle.
@@ -991,7 +992,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		turnInFlight: turnActive,
 		contextPercent: menuContextPercent,
 		account: menuAccountName ? { name: menuAccountName, moving: accountMoving, canMove: menuAccountCanMove } : undefined,
-	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
+	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, computerUse.hasSteps, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
 	// The actions sheet follows what it shows while it is up (see `ConversationActionsEntry`).
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
@@ -1420,7 +1421,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					machine={machine}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
-					onOpenComputerUse={hasComputerUse ? openComputerUse : undefined}
+					onOpenComputerUse={computerUse.active ? openComputerUse : undefined}
 					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}
 					onOpenUsage={openUsage}
 					request={request}

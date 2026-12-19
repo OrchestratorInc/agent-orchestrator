@@ -9,11 +9,14 @@ vi.mock("./api", () => ({ getComputerUseTimeline: vi.fn(), ApiError: class exten
 const config = { host: "lab", hostId: "one", httpPort: "3011", muxPort: "3011", password: "test" };
 const read = vi.mocked(getComputerUseTimeline);
 let renderer: ReactTestRenderer;
-const turn = { id: "turn-1", state: "running" as const, requestedAt: "2026-12-17T12:00:00Z", startedAt: "2026-12-17T12:01:00Z" };
+const turn = { id: "turn-1", state: "running" as const, requestedAt: "2026-12-17T12:00:00Z", startedAt: "2026-12-17T12:01:00.500Z" };
+const earlier = { id: "earlier", tool: "click", at: "2026-12-17T11:00:00Z", ok: true, screenshots: [] };
 const step = { id: "step", tool: "click", at: "2026-12-17T12:01:10Z", ok: true, screenshots: [] };
-function Chip({ visible = true, running = true, server = config, current = turn }) {
-	return useComputerUseActivity(server, "worker", visible, running ? current : undefined) ? "Computer use" : null;
+function Probe({ visible = true, running = true, server = config, current = turn }: { visible?: boolean; running?: boolean; server?: typeof config; current?: typeof turn | Omit<typeof turn, "startedAt"> }) {
+	const { hasSteps, active } = useComputerUseActivity(server, "worker", visible, running ? current : undefined);
+	return `${hasSteps ? "menu" : "-"} ${active ? "pill" : "-"}`;
 }
+const shown = () => renderer.toJSON();
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -26,39 +29,65 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-it("watches an active turn until the first call and never carries the chip to a different computer", async () => {
-	await act(async () => { renderer = create(<Chip />); });
-	expect(renderer.toJSON()).toBeNull();
-	read.mockResolvedValueOnce([step]);
-	await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
-	expect(renderer.toJSON()).toBe("Computer use");
-	await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
-	expect(read).toHaveBeenCalledTimes(2);
-	await act(async () => renderer.update(<Chip server={{ ...config, hostId: "two" }} />));
-	expect(renderer.toJSON()).toBeNull();
-});
-
-it("skips hidden and idle chats", async () => {
-	await act(async () => { renderer = create(<Chip visible={false} />); });
-	expect(read).not.toHaveBeenCalled();
-	await act(async () => renderer.update(<Chip running={false} />));
-	await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
-	expect(read).not.toHaveBeenCalled();
-});
-
-it("hides the pill when the turn ends and ignores prior calls even if the next turn was queued earlier", async () => {
-	read.mockResolvedValue([step]);
-	await act(async () => { renderer = create(<Chip />); });
-	expect(renderer.toJSON()).toBe("Computer use");
-	await act(async () => renderer.update(<Chip running={false} />));
-	expect(renderer.toJSON()).toBeNull();
-	await act(async () => renderer.update(<Chip current={{ ...turn, id: "turn-2", startedAt: "2026-12-17T12:02:00Z" }} />));
-	expect(renderer.toJSON()).toBeNull();
-});
-
-it.each([401, 404, 429])("stops after a refusal or missing route (%i)", async (status) => {
-	read.mockRejectedValueOnce(new ApiError(status, "Unavailable"));
-	await act(async () => { renderer = create(<Chip />); });
-	await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+it("reads a session without steps once and lists it when a turn ends", async () => {
+	await act(async () => { renderer = create(<Probe />); });
+	expect(shown()).toBe("- -");
+	await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
 	expect(read).toHaveBeenCalledTimes(1);
+	read.mockResolvedValue([step]);
+	await act(async () => renderer.update(<Probe running={false} />));
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(shown()).toBe("menu -");
+});
+
+it("polls a session with steps until the running turn makes one, and never carries it to another computer", async () => {
+	read.mockResolvedValue([earlier]);
+	await act(async () => { renderer = create(<Probe />); });
+	expect(shown()).toBe("menu -");
+	read.mockResolvedValue([earlier, step]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
+	expect(shown()).toBe("menu pill");
+	await act(async () => { await vi.advanceTimersByTimeAsync(32_000); });
+	expect(read).toHaveBeenCalledTimes(2);
+	read.mockResolvedValue([]);
+	await act(async () => renderer.update(<Probe server={{ ...config, hostId: "two" }} />));
+	expect(shown()).toBe("- -");
+});
+
+it("skips hidden chats", async () => {
+	await act(async () => { renderer = create(<Probe visible={false} />); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+	expect(read).not.toHaveBeenCalled();
+});
+
+it("hides the pill when the turn ends and holds the next turn to its real start", async () => {
+	read.mockResolvedValue([step]);
+	await act(async () => { renderer = create(<Probe />); });
+	expect(shown()).toBe("menu pill");
+	await act(async () => renderer.update(<Probe running={false} />));
+	expect(shown()).toBe("menu -");
+	// Queued before the step, and not started yet: its request time is no boundary.
+	const { startedAt: _startedAt, ...queued } = turn;
+	await act(async () => renderer.update(<Probe current={{ ...queued, id: "turn-2", requestedAt: "2026-12-17T12:01:05Z" }} />));
+	expect(shown()).toBe("menu -");
+	// Started in the same second as an earlier step, but after it.
+	await act(async () => renderer.update(<Probe current={{ ...turn, id: "turn-2", startedAt: "2026-12-17T12:01:10.400Z" }} />));
+	expect(shown()).toBe("menu -");
+});
+
+it.each([401, 404])("stops after a refusal or missing route (%i)", async (status) => {
+	read.mockResolvedValueOnce([earlier]).mockRejectedValue(new ApiError(status, "Unavailable"));
+	await act(async () => { renderer = create(<Probe />); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+	expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("waits out a lockout once, then reads again", async () => {
+	read.mockRejectedValueOnce(new ApiError(429, "Locked out")).mockResolvedValue([earlier, step]);
+	await act(async () => { renderer = create(<Probe />); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(59_000); });
+	expect(read).toHaveBeenCalledTimes(1);
+	await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(shown()).toBe("menu pill");
 });
