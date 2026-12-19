@@ -2137,6 +2137,7 @@ function lookupWindowsExecutable(candidate: string): string | null {
 // Resolve the login-shell env once and cache it. On Windows the selected
 // terminal shell is used for the probe too, so shell profiles and PATH exports
 // stay consistent between standalone terminals and daemon startup.
+let shellEnvProbed = false;
 function ensureShellEnv(): Promise<void> {
 	if (!shellEnvPromise) {
 		if (process.platform === "win32") {
@@ -2157,10 +2158,14 @@ function ensureShellEnv(): Promise<void> {
 			});
 			return shellEnvPromise;
 		}
+		const firstProbe = !shellEnvProbed;
+		shellEnvProbed = true;
 		shellEnvPromise = resolveShellEnv(process.env, runLoginShell, configuredLoginShell).then((resolved) => {
 			cachedShellEnv = resolved;
-			// The daemon spawn waits on this probe; ao.launches.timed reports when it settled.
-			launchTiming.mark("shellEnvReady");
+			// The daemon spawn waits on this probe; ao.launches.timed reports when it
+			// settled. A failed first probe is retried before the spawn, so the retry
+			// records the time instead.
+			if (resolved || !firstProbe) launchTiming.mark("shellEnvReady");
 			if (!resolved) {
 				console.error("AO: could not read the login-shell environment; falling back to a static PATH floor.");
 			}

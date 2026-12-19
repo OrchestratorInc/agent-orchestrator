@@ -30,6 +30,11 @@ const (
 // files on every event would be waste.
 const installContextTTL = 5 * time.Minute
 
+// missingAppStateTTL re-checks sooner while app-state.json is absent. The
+// desktop app can start the daemon before it writes the marker on a first
+// launch, and those first events should not stay "unknown" for five minutes.
+const missingAppStateTTL = 10 * time.Second
+
 // InstallSources is the closed vocabulary for install_source. The desktop app
 // records it once in app-state.json (frontend/src/shared/install-environment.ts keeps
 // the same list): npm-bootstrap is `ao start` fetching the app, the installer
@@ -196,6 +201,7 @@ type installContext struct {
 
 	mu             sync.Mutex
 	loadedAt       time.Time
+	appStateRead   bool
 	installSource  string
 	installedAt    string
 	releaseChannel string
@@ -213,7 +219,11 @@ func (c *installContext) stamp(props map[string]any) {
 		return
 	}
 	c.mu.Lock()
-	if c.loadedAt.IsZero() || c.now().Sub(c.loadedAt) >= installContextTTL {
+	ttl := installContextTTL
+	if !c.appStateRead {
+		ttl = missingAppStateTTL
+	}
+	if c.loadedAt.IsZero() || c.now().Sub(c.loadedAt) >= ttl {
 		c.load()
 		c.loadedAt = c.now()
 	}
@@ -228,7 +238,10 @@ func (c *installContext) stamp(props map[string]any) {
 
 func (c *installContext) load() {
 	c.installSource, c.installedAt, c.releaseChannel = "unknown", "", "unknown"
+	c.appStateRead = false
 	if c.stateDir == "" {
+		// Nothing to wait for: keep the normal TTL.
+		c.appStateRead = true
 		return
 	}
 	var state struct {
@@ -236,6 +249,7 @@ func (c *installContext) load() {
 		InstallSource string `json:"installSource"`
 	}
 	if readJSON(filepath.Join(c.stateDir, appStateFileName), &state) {
+		c.appStateRead = true
 		c.installSource = NormalizeInstallSource(state.InstallSource)
 		c.installedAt = installDay(state.InstalledAt)
 	}

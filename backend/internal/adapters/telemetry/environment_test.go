@@ -124,16 +124,31 @@ func TestInstallContextReadsDesktopMarkersAndRefreshes(t *testing.T) {
 		"acq_channel_self_reported": "x",
 	})
 	writeJSONFile(t, filepath.Join(dir, updateSettingsFileName), map[string]any{"channel": "nightly", "feature": nil})
-	// Cached until the TTL passes.
+	// Cached until the TTL passes; a missing app-state.json uses the short one,
+	// since the app may write it just after starting the daemon.
 	props = map[string]any{}
 	ctx.stamp(props)
 	if props["install_source"] != "unknown" {
 		t.Fatalf("re-read before TTL: %#v", props)
 	}
-	now = now.Add(installContextTTL)
+	now = now.Add(missingAppStateTTL)
 	props = map[string]any{}
 	ctx.stamp(props)
 	if props["install_source"] != "npm-bootstrap" || props["installed_at"] != "2026-10-20" || props["release_channel"] != "nightly" {
+		t.Fatalf("after the missing-marker TTL: %#v", props)
+	}
+	// Once read, the marker is cached for the full TTL.
+	writeJSONFile(t, filepath.Join(dir, appStateFileName), map[string]any{"installSource": "dmg"})
+	now = now.Add(missingAppStateTTL)
+	props = map[string]any{}
+	ctx.stamp(props)
+	if props["install_source"] != "npm-bootstrap" {
+		t.Fatalf("re-read a present marker before the full TTL: %#v", props)
+	}
+	now = now.Add(installContextTTL)
+	props = map[string]any{}
+	ctx.stamp(props)
+	if props["install_source"] != "dmg" {
 		t.Fatalf("after TTL: %#v", props)
 	}
 	if _, ok := props["acq_channel_self_reported"]; ok {
