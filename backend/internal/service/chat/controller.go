@@ -342,6 +342,9 @@ type Controller struct {
 	// well as on disk so a dispatch does not need a read, and updated together with
 	// the row so the two cannot drift.
 	settings domain.ConversationSettings
+	// settingsRevision orders approval choices against turns already in flight,
+	// whose snapshots carry the revision they were dispatched with.
+	settingsRevision uint64
 	// cancelQueuedAt is set when the user interrupts, and is the cutoff for the
 	// queue that interrupt cancels. Zero means nothing is being cancelled.
 	cancelQueuedAt time.Time
@@ -2178,20 +2181,35 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
+	previous := c.settings
+	approvalChanged := settings.ApprovalMode != "" && settings.ApprovalMode != previous.ApprovalMode
 	c.settings = settings
+	if approvalChanged {
+		c.settingsRevision++
+	}
+	revision := c.settingsRevision
 	c.mu.Unlock()
+	if approvalChanged {
+		if setter, ok := c.conv.(ports.ChatPermissionModeSetter); ok {
+			if err := setter.SetPermissionMode(ctx, ports.NormalizePermissionMode(settings.ApprovalMode), revision); err != nil {
+				c.log.Warn("apply live permission mode", "error", err)
+			}
+		}
+	}
 	return nil
 }
 
 // turnSettings converts the stored choices into what a driver takes per turn.
 func (c *Controller) turnSettings() ports.ChatTurnSettings {
-	current := c.Settings()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return ports.ChatTurnSettings{
-		Model:    current.Model,
-		Effort:   current.ReasoningEffort,
-		Approval: current.ApprovalMode,
-		Fast:     current.FastMode,
-		Plan:     current.PlanMode,
+		Model:            c.settings.Model,
+		Effort:           c.settings.ReasoningEffort,
+		Approval:         c.settings.ApprovalMode,
+		ApprovalRevision: c.settingsRevision,
+		Fast:             c.settings.FastMode,
+		Plan:             c.settings.PlanMode,
 	}
 }
 

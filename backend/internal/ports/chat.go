@@ -605,6 +605,10 @@ type ChatTurnSettings struct {
 	// Approval is AO's permission mode for this turn. The driver maps it onto
 	// whatever approval policy and sandbox its provider understands.
 	Approval PermissionMode
+	// ApprovalRevision orders Approval against approval changes accepted
+	// while the turn is in flight. A conversation that applies approval live
+	// must not let an older snapshot overwrite a newer choice.
+	ApprovalRevision uint64
 	// Fast asks for the provider's faster tier, on models that offer one.
 	Fast bool
 	// Plan asks the provider to plan the work rather than carry it out.
@@ -709,6 +713,17 @@ type ChatConfigOption struct {
 type ChatConfigOptionController interface {
 	ListConfigOptions(ctx context.Context) ([]ChatConfigOption, error)
 	SetConfigOption(ctx context.Context, id string, value ChatConfigOptionValue) ([]ChatConfigOption, error)
+}
+
+// ChatPermissionModeSetter is optionally implemented by a conversation whose
+// AO-side approval policy can move between turns. The provider's own mode is
+// changed by the setting that carried the choice; this keeps the policy that
+// decides how AO answers permission requests in step with it meanwhile.
+type ChatPermissionModeSetter interface {
+	// SetPermissionMode moves the live policy to mode, the accepted choice at
+	// revision, and brings the provider's own mode in step. Revisions order
+	// overlapping writes: a lower one is stale and ignored.
+	SetPermissionMode(ctx context.Context, mode PermissionMode, revision uint64) error
 }
 
 // ChatUsage is token accounting for a conversation.

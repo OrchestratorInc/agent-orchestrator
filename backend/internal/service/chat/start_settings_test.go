@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,6 +83,62 @@ func TestStartSavesANewConversationsFastModeAndAutoCompaction(t *testing.T) {
 	}
 	if stored.Settings.AutoCompactWindow != "1m" {
 		t.Fatalf("settings after resume = %+v, want the window kept", stored.Settings)
+	}
+}
+
+// permissionModeConversation records the approval modes the service pushes to
+// a running provider.
+type permissionModeConversation struct {
+	*fakeConversation
+	mu        sync.Mutex
+	modes     []ports.PermissionMode
+	revisions []uint64
+}
+
+func (c *permissionModeConversation) SetPermissionMode(_ context.Context, mode ports.PermissionMode, revision uint64) error {
+	c.mu.Lock()
+	c.modes = append(c.modes, mode)
+	c.revisions = append(c.revisions, revision)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *permissionModeConversation) permissionModes() ([]ports.PermissionMode, []uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]ports.PermissionMode(nil), c.modes...), append([]uint64(nil), c.revisions...)
+}
+
+// A picker change must reach the live conversation before the next turn, or a
+// running turn keeps answering permission requests under the launch mode.
+func TestApprovalChangeReachesTheLiveConversation(t *testing.T) {
+	ctx := context.Background()
+	conv := &permissionModeConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, conv)
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeAuto,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	modes, revisions := conv.permissionModes()
+	if len(modes) != 1 || modes[0] != ports.PermissionModeAuto || len(revisions) != 1 || revisions[0] == 0 {
+		t.Fatalf("live permission modes = %v at %v, want [auto] at one revision", modes, revisions)
+	}
+	// The next dispatch carries that revision, so a turn already in flight
+	// cannot write its older approval over the pick.
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hello"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if sent := conv.sentMessages(); len(sent) != 1 || sent[0].Settings.ApprovalRevision != revisions[0] {
+		t.Fatalf("dispatched approval revision = %+v, want %d", sent, revisions[0])
+	}
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeAuto, Model: "another-model",
+	}); err != nil {
+		t.Fatalf("SetTurnSettings model: %v", err)
+	}
+	if modes, _ := conv.permissionModes(); len(modes) != 1 {
+		t.Fatalf("live permission modes after an unchanged approval = %v, want one", modes)
 	}
 }
 

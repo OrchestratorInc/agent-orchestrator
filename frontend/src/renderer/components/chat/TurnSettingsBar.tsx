@@ -57,6 +57,7 @@ import {
 	optionCurrentLabel,
 	optionIsEnabled,
 	partitionConfigOptions,
+	portableApprovalMode,
 	toggleValue,
 	isDontAskChoice,
 } from "../../../../../packages/shared/chat/config-options";
@@ -417,7 +418,10 @@ export function TurnSettingsBar({
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
 		?? settings.approvalMode ?? "default";
-	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
+	// Codex's default is full access; another agent reads the preview in its own
+	// vocabulary, exactly as the daemon translates it on the switch.
+	const pendingChatMode = pending && pending.harness !== harness ? portableApprovalMode(harness, chatMode) : chatMode;
+	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? pendingChatMode;
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
 		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const

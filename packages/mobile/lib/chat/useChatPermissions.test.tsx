@@ -110,6 +110,18 @@ describe("chat permissions", () => {
 		expect(pendingSwitchChoices({ ...pick, approvalMode: "default" }, "auto").mode).toBe("default");
 	});
 
+	// Codex's default is full access, so the preview of another agent must not
+	// show it as that agent's ask-before-everything baseline.
+	it("previews Codex's full access as bypass for another agent", () => {
+		const pick = { harness: "claude-code", label: "Claude Code", onPick: () => {} };
+		expect(pendingSwitchChoices(pick, "default", "codex").mode).toBe("bypass-permissions");
+		expect(pendingSwitchChoices({ ...pick, harness: "codex" }, "default", "codex").mode).toBe("default");
+		// agy does not offer bypass, but the previewed mode still needs its row.
+		const agy = pendingSwitchChoices({ ...pick, harness: "agy", label: "Agy" }, "default", "codex");
+		expect(agy.mode).toBe("bypass-permissions");
+		expect(agy.choices.find((choice) => choice.value === "bypass-permissions")?.selected).toBe(true);
+	});
+
 	it("offers the mode the chat had before this agent came in, while the agent keeps the one it started in", () => {
 		const marker = (detail: Record<string, unknown>) => ({ kind: "activity" as const, id: "switch", sequence: 1, revision: 1, activityKind: "system" as const, status: "completed" as const, summary: "", createdAt: "", detail: { event: "provider_switch", ...detail } });
 		const items = [marker({ targetHarness: "pi", permissionMode: "bypass-permissions", chatPermissionMode: "default" })];
