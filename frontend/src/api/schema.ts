@@ -6828,23 +6828,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{sessionId}/wake/done": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** End the orchestrator's current wake with one outcome: silent, digest, tell or act (V2) */
-        post: operations["wakeDone"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{sessionId}/workspace/branches": {
         parameters: {
             query?: never;
@@ -7442,6 +7425,23 @@ export interface paths {
         patch: operations["updateHarnessDefault"];
         trace?: never;
     };
+    "/api/v1/settings/notifications-revamp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Mirror the app's Notifications revamp switch */
+        patch: operations["updateNotificationsRevamp"];
+        trace?: never;
+    };
     "/api/v1/settings/orchestrator-mode": {
         parameters: {
             query?: never;
@@ -7457,6 +7457,23 @@ export interface paths {
         head?: never;
         /** Switch the app between Orchestrator V1 (projects) and V2 (bots) */
         patch: operations["updateOrchestratorMode"];
+        trace?: never;
+    };
+    "/api/v1/settings/orchestrator-notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose which V2 orchestrator messages notify the user */
+        patch: operations["updateOrchestratorNotifications"];
         trace?: never;
     };
     "/api/v1/settings/session-interface": {
@@ -8250,6 +8267,7 @@ export interface components {
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
             /** @enum {string} */
             provider: "claude" | "codex" | "agy";
+            refreshing?: boolean;
             sameLoginAs?: string;
             signedIn: boolean;
         };
@@ -12122,7 +12140,7 @@ export interface components {
             target: components["schemas"]["NotificationTarget"];
             title: string;
             /** @enum {string} */
-            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "orchestrator_message";
+            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "orchestrator_message" | "turn_finished";
         };
         NotificationTarget: {
             /** @enum {string} */
@@ -12172,12 +12190,22 @@ export interface components {
             orchestratorId?: string;
             setUp: boolean;
         };
+        OrchestratorNotificationSettings: {
+            /** @description Notify when an orchestrator asks something or waits for the user. On by default. */
+            needsYou: boolean;
+            /** @description Notify when an orchestrator passes on a routine's result. Off by default. */
+            routines: boolean;
+        };
         OrchestratorResponse: {
             id: string;
             projectId: string;
             projectName?: string;
         };
         OrchestratorRoutine: {
+            /**
+             * @deprecated
+             * @description Deprecated and ignored. A routine whose scheduled time was missed always runs once when Orchestrator is back.
+             */
             catchUp?: string;
             /** Format: date-time */
             createdAt?: string;
@@ -12997,10 +13025,17 @@ export interface components {
             sessionId: string;
         };
         RoutineResponse: {
+            /**
+             * @deprecated
+             * @description Deprecated and ignored; always next. A routine whose scheduled time was missed always runs once when Orchestrator is back.
+             */
             catchUp: string;
             id: string;
             instruction: string;
-            /** @enum {string} */
+            /**
+             * @description What the last due run did. missed is only on runs recorded by older versions, which skipped a run past its catch-up window.
+             * @enum {string}
+             */
             lastResult?: "woke" | "skipped_unchanged" | "held_paused" | "failed" | "missed";
             /** Format: date-time */
             lastRunAt?: null | string;
@@ -13895,11 +13930,15 @@ export interface components {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
             localEnabled: boolean;
+            /** @description Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user. */
+            notificationsRevamp: boolean;
             /**
              * @description Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2.
              * @enum {string}
              */
             orchestratorMode: "v1" | "v2";
+            /** @description Which of a V2 orchestrator's messages notify the user. Every message reaches the chat either way. */
+            orchestratorNotifications: components["schemas"]["OrchestratorNotificationSettings"];
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             /** @description Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume. */
@@ -14586,9 +14625,16 @@ export interface components {
             /** @description Opaque memory root identifier from workspace/resolve. */
             rootId?: string;
         };
+        UpdateNotificationsRevampRequest: {
+            enabled: null | boolean;
+        };
         UpdateOrchestratorModeRequest: {
             /** @enum {string} */
             mode: "v1" | "v2";
+        };
+        UpdateOrchestratorNotificationsRequest: {
+            needsYou?: null | boolean;
+            routines?: null | boolean;
         };
         UpdateProjectRepoInput: {
             setup: components["schemas"]["WorkspaceRepoSetup"];
@@ -14791,32 +14837,6 @@ export interface components {
             account?: components["schemas"]["AgentAccountResponse"];
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch" | "not_subscription";
-        };
-        WakeDoneRequest: {
-            /** @description Required for digest and tell; for act, one line saying what you did. */
-            message?: string;
-            /**
-             * @description silent: nothing for the user; digest: a line for the next While you were away message; tell: message the user now; act: you already did the work.
-             * @enum {string}
-             */
-            outcome: "silent" | "digest" | "tell" | "act";
-            /** @description A few words on why this outcome. */
-            reason: string;
-            /** @description The wake to end; defaults to the oldest wake without an outcome. */
-            wakeKey?: string;
-        };
-        WakeDoneResponse: {
-            digestItemId?: string;
-            /** @enum {string} */
-            downgradedBy?: "none" | "quiet_window" | "paused";
-            /** @description The tell waits until the user stops writing. */
-            held?: boolean;
-            notificationId?: string;
-            /** @enum {string} */
-            outcome: "silent" | "digest" | "tell" | "act";
-            /** @description The message reaches no one: it went to the user's digest, which is off. */
-            undelivered?: boolean;
-            wakeKey: string;
         };
         WebhookResponse: {
             /** @description Whether a key is saved. */
@@ -19472,6 +19492,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -19525,6 +19554,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19591,6 +19629,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -19641,6 +19688,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19704,6 +19760,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19843,6 +19908,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41650,69 +41724,6 @@ export interface operations {
             };
         };
     };
-    wakeDone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WakeDoneRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WakeDoneResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     listSessionWorkspaceBranches: {
         parameters: {
             query?: never;
@@ -43857,6 +43868,57 @@ export interface operations {
             };
         };
     };
+    updateNotificationsRevamp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNotificationsRevampRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     updateOrchestratorMode: {
         parameters: {
             query?: never;
@@ -43867,6 +43929,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateOrchestratorModeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateOrchestratorNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrchestratorNotificationsRequest"];
             };
         };
         responses: {

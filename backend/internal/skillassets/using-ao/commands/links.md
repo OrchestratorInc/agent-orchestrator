@@ -3,6 +3,8 @@
 Put these links in Orchestrator Chat (or the Orchestrator terminal) to say "open this"
 instead of describing where to click. A click opens the place inside the running
 desktop app, in place. Session and artifact links are in [session.md](session.md).
+An Orchestrator V2 orchestrator does not link the Automations page or project
+pages; its recurring work is routines, shown in its own panel.
 
 ```text
 ao://settings                                   Settings

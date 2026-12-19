@@ -1,5 +1,6 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
@@ -99,6 +100,7 @@ vi.mock("./BotSetup", () => ({
 	BotSetupGreeting: () => <p data-testid="greeting" />,
 	BotSetupRecords: () => <ol data-testid="records" />,
 	BotSetupReady: () => <p data-testid="ready" />,
+	BotSetupStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => <span>look</span> }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => <span>tray</span> }));
@@ -463,6 +465,8 @@ describe("BotChatView", () => {
 		});
 
 		it("starts each bot's page afresh, so going back to a bot neither reopens its panel nor repeats an artifact open", () => {
+			// A session to list, so the overview card shows.
+			state.sessions = [worker("w1")];
 			state.bots = { b2: { ...bot, id: "b2", name: "Docs bot", homeSessionId: "home-2" } };
 			state.homes = { "home-2": { id: "home-2" } };
 			const onPanelOpenChange = vi.fn();

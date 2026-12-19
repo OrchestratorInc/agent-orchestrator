@@ -22,13 +22,16 @@ import {
 } from "@/components/app-icons";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useNotificationPreferences as useMentionPreferences } from "../../hooks/useNotificationPreferences";
+import { useOrchestratorNotifications } from "../../hooks/useOrchestratorNotifications";
 import type { MessageKey } from "../../i18n/messages";
 import {
 	NOTIFICATION_KINDS,
+	REVAMP_NOTIFICATION_KINDS,
 	remoteNotificationSource,
 	type NotificationKindId,
 	type NotificationSource,
 } from "../../lib/notification-preferences";
+import { useNotificationsRevampEnabled } from "../../lib/notifications-revamp";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
@@ -48,6 +51,11 @@ const KIND_COPY: Record<NotificationKindId, { icon: AppIcon; label: MessageKey; 
 		icon: CheckCheck,
 		label: "settings.notifications.kind.agentCompleted",
 		description: "settings.notifications.kind.agentCompleted.description",
+	},
+	turn_finished: {
+		icon: CheckCheck,
+		label: "settings.notifications.kind.turnFinished",
+		description: "settings.notifications.kind.turnFinished.description",
 	},
 	agent_failed: {
 		icon: CircleAlert,
@@ -198,6 +206,30 @@ export function NotificationsSettingsSection({ onManage, focusManage }: { onMana
 	);
 }
 
+/** Orchestrator V2's own switches, which the daemon keeps. */
+function OrchestratorNotificationsSection() {
+	const { t } = useTranslation();
+	const { notifications, update, saving, failed } = useOrchestratorNotifications();
+	if (!notifications) return null;
+	const rows = [
+		{ id: "needsYou", icon: MessageSquareDot, label: t("settings.notifications.orchestrator.needsYou"), description: t("settings.notifications.orchestrator.needsYouDescription") },
+		{ id: "routines", icon: CalendarClock, label: t("settings.notifications.orchestrator.routines"), description: t("settings.notifications.orchestrator.routinesDescription") },
+	] as const;
+	return (
+		<SettingsSection
+			title={t("settings.notifications.orchestrator")}
+			description={failed ? <span role="alert" className="text-error">{t("settings.notifications.saveFailed")}</span> : t("settings.notifications.orchestratorDescription")}
+			grouped
+		>
+			{rows.map((row) => (
+				<SettingsRow key={row.id} icon={row.icon} label={row.label} description={row.description} data-orchestrator-notification={row.id}>
+					<Switch aria-label={row.label} checked={notifications[row.id]} disabled={saving} onCheckedChange={(on) => update({ [row.id]: on })} />
+				</SettingsRow>
+			))}
+		</SettingsSection>
+	);
+}
+
 /**
  * Manage notifications: which kinds and which machines notify. Opens in place
  * of Settings › Notifications, as a team opens in place of Teams, with the way
@@ -213,6 +245,9 @@ export function ManageNotificationsPage({ onBack, onMentions }: { onBack: () => 
 	const saveError = useNotificationPreferencesStore((state) => state.saveError);
 	const setKindMuted = useNotificationPreferencesStore((state) => state.setKindMuted);
 	const setSourceMuted = useNotificationPreferencesStore((state) => state.setSourceMuted);
+	// Kinds only the Notifications revamp sends get no switch without it.
+	const revamp = useNotificationsRevampEnabled();
+	const kinds = NOTIFICATION_KINDS.filter(({ id }) => revamp || !REVAMP_NOTIFICATION_KINDS.includes(id));
 	const { cloudEnabled } = useCloudGate();
 	// Mentions and comment replies keep their own switches in AO Cloud, on the
 	// Notifications page under this one; this page points back there instead
@@ -249,8 +284,9 @@ export function ManageNotificationsPage({ onBack, onMentions }: { onBack: () => 
 				<h2 className="truncate text-settings-heading font-semibold text-settings-title">{t("settings.notifications.manage")}</h2>
 				{saveError ? <p role="alert" className="text-control text-error">{t("settings.notifications.saveFailed")}</p> : null}
 			</div>
+			<OrchestratorNotificationsSection />
 			<SettingsSection title={t("settings.notifications.types")} description={t("settings.notifications.typesDescription")} grouped>
-				{NOTIFICATION_KINDS.map(({ id }) => {
+				{kinds.map(({ id }) => {
 					const copy = KIND_COPY[id];
 					return (
 						<SettingsRow key={id} icon={copy.icon} label={t(copy.label)} description={t(copy.description)} data-notification-kind={id}>

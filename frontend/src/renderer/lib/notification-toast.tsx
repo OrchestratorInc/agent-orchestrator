@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { AgentProvider, WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { ringNotificationBell } from "./notification-bell-anchor";
 import { notificationsRevampEnabled } from "./notifications-revamp";
 
 /** What a toast needs from a bell notification, whichever inbox it came from. */
@@ -17,8 +18,12 @@ export type IncomingNotification = {
 	provider?: AgentProvider;
 };
 
-/** How long a notification stays up; pointing at the deck pauses it. */
-const NOTIFICATION_TOAST_MS = 8_000;
+/**
+ * A notification popup has no timer: it stays until the person removes it
+ * (×, a swipe, pressing it, or clearing or deleting it in the bell). Reading
+ * it some other way leaves it up; the bell's badge and the popup are separate.
+ */
+const NOTIFICATION_TOAST_MS = 0;
 
 /** The toast key of a notification, by the id its inbox gives it (remote and Cloud ids carry their prefix). */
 export function notificationToastKey(id: string): string {
@@ -30,11 +35,28 @@ export function isNotificationToastKey(key: string | undefined): key is string {
 }
 
 /**
+ * Takes notification popups out of the deck because the person removed the
+ * notifications themselves (Clear all, or deleting one): only the given keys,
+ * or every notification popup when `keys` is left out. The popups' `onDismiss`
+ * does not run; the notifications are already gone.
+ */
+export function dismissNotificationToasts(keys?: Iterable<string>) {
+	const wanted = keys ? new Set(keys) : undefined;
+	const { globalToasts, dismissGlobalToast } = useUiStore.getState();
+	for (const toast of globalToasts) {
+		if (!isNotificationToastKey(toast.dedupeKey)) continue;
+		if (wanted && !wanted.has(toast.dedupeKey)) continue;
+		dismissGlobalToast(toast.nonce);
+	}
+}
+
+/**
  * Shows a notification from the bell as a toast the moment it arrives: the
  * daemon's title and body, the session's agent with the sidebar's mark for
  * what happened; pressing the card opens it (without `open` the card only
- * announces). The bell keeps it; the toast only announces it. Closing the card
- * with × or a swipe runs `read`: the person saw it and let it go.
+ * announces). The bell keeps it; the toast only announces it. It stays up
+ * until the person removes it: closing the card with × or a swipe runs `read`,
+ * the person saw it and let it go.
  */
 export function showNotificationToast(
 	notification: IncomingNotification,
@@ -44,14 +66,18 @@ export function showNotificationToast(
 ) {
 	if (!notificationsRevampEnabled(useUiStore.getState())) return;
 	const title = notification.hostLabel ? `${notification.hostLabel}: ${notification.title}` : notification.title;
+	const dedupeKey = notificationToastKey(notification.id);
+	// A new popup rings the bell it comes out of; updating one already up does not.
+	const isNew = !useUiStore.getState().globalToasts.some((toast) => toast.dedupeKey === dedupeKey);
 	useUiStore.getState().showGlobalToast(title, notification.body || undefined, {
-		dedupeKey: notificationToastKey(notification.id),
+		dedupeKey,
 		durationMs,
 		tone: notificationTone(notification.type),
 		art: { kind: "tile", marker: notificationMarker(notification.type), provider: notification.provider },
 		onOpen: open,
 		onDismiss: read,
 	});
+	if (isNew) ringNotificationBell();
 }
 
 function notificationTone(type: string): "info" | "success" | "error" {
@@ -62,6 +88,7 @@ function notificationTone(type: string): "info" | "success" | "error" {
 		case "ready_to_merge":
 		case "review_completed":
 		case "agent_completed":
+		case "turn_finished":
 		case "pr_merged":
 			return "success";
 		default:
@@ -87,6 +114,7 @@ export function notificationMarker(type: string): ToastMarker {
 			return "closed";
 		case "review_completed":
 		case "agent_completed":
+		case "turn_finished":
 			return "done";
 		default:
 			return "info";
