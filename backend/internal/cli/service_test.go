@@ -18,7 +18,7 @@ import (
 )
 
 func TestBuildServiceSpec(t *testing.T) {
-	env := map[string]string{"PATH": "/usr/bin", "HOME": "/h", "SECRET": "x", "AO_TELEMETRY_REMOTE": "off"}
+	env := map[string]string{"PATH": "/usr/bin", "HOME": "/h", "SECRET": "x", "AO_TELEMETRY_REMOTE": "off", "AO_LOG_LEVEL": "debug"}
 	spec, err := buildServiceSpec("darwin", "/h", "/opt/ao", env, 4000, "")
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +34,9 @@ func TestBuildServiceSpec(t *testing.T) {
 	}
 	if spec.Env["PATH"] != "/usr/bin" || spec.Env["AO_TELEMETRY_REMOTE"] != "off" {
 		t.Fatalf("service env lost PATH or the analytics choice: %v", spec.Env)
+	}
+	if spec.Env["AO_LOG_LEVEL"] != "debug" {
+		t.Fatalf("service env lost the log level, so the daemon would log at INFO: %v", spec.Env)
 	}
 	if _, ok := spec.Env["SECRET"]; ok {
 		t.Fatalf("service env carried an unrelated variable: %v", spec.Env)

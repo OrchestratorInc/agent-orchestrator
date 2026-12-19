@@ -10,22 +10,26 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 )
 
-// The daemon keeps its debug detail by default; trace adds routine reads.
-func TestLogLevelFromEnvDefaultsToDebug(t *testing.T) {
-	cases := map[string]slog.Level{
-		"":       slog.LevelDebug,
-		"bogus":  slog.LevelDebug,
-		"trace":  httpd.LevelTrace,
-		"TRACE":  httpd.LevelTrace,
-		"debug":  slog.LevelDebug,
-		"DEBUG":  slog.LevelDebug,
-		" warn ": slog.LevelWarn,
-		"error":  slog.LevelError,
-		"info":   slog.LevelInfo,
-	}
-	for value, want := range cases {
-		if got := logLevelFromEnv(value); got != want {
-			t.Errorf("logLevelFromEnv(%q) = %v, want %v", value, got, want)
+func TestDaemonLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    slog.Level
+		wantErr bool
+	}{
+		{raw: "", want: slog.LevelInfo},
+		{raw: "  ", want: slog.LevelInfo},
+		{raw: "trace", want: httpd.LevelTrace},
+		{raw: "TRACE", want: httpd.LevelTrace},
+		{raw: "debug", want: slog.LevelDebug},
+		{raw: "DEBUG", want: slog.LevelDebug},
+		{raw: "info", want: slog.LevelInfo},
+		{raw: " warn ", want: slog.LevelWarn},
+		{raw: "ERROR", want: slog.LevelError},
+		{raw: "bogus", want: slog.LevelInfo, wantErr: true},
+	} {
+		got, err := daemonLogLevel(tc.raw)
+		if got != tc.want || (err != nil) != tc.wantErr {
+			t.Errorf("daemonLogLevel(%q) = %v, %v; want %v, error %v", tc.raw, got, err, tc.want, tc.wantErr)
 		}
 	}
 }

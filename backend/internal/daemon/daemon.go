@@ -2418,19 +2418,23 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // supervisors can capture it separately from any structured stdout protocol
 // added later, and, from when openFile is called, to $AO_DATA_DIR/daemon.log so
 // the log outlives the process that read it. Run opens the file only after it
-// holds the data-dir lock (see deferredLogFile).
+// holds the data-dir lock (see deferredLogFile). It logs at INFO unless
+// AO_LOG_LEVEL says otherwise (#9621).
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
-	// The level is debug, as it always was, so support keeps the detail of every
-	// readiness check and observer poll; AO_LOG_LEVEL (trace, debug, info, warn,
-	// error) overrides it. Routine reads from the desktop app's polls log at
-	// trace, below debug: they were most of the lines at rest, and each one is
-	// written here twice and copied again by the desktop app.
+	rawLevel := os.Getenv(daemonLogLevelEnv)
+	level, levelErr := daemonLogLevel(rawLevel)
 	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{
-		Level:       logLevelFromEnv(os.Getenv("AO_LOG_LEVEL")),
+		Level:       level,
 		ReplaceAttr: nameTraceLevel,
 	}))
 	return log, func(dataDir string) {
+		// Warn once the file is open so the bad value shows up in daemon.log too.
+		defer func() {
+			if levelErr != nil {
+				log.Warn("invalid "+daemonLogLevelEnv+"; logging at INFO", "value", rawLevel, "error", levelErr)
+			}
+		}()
 		rotating, err := openRotatingLogFile(filepath.Join(dataDir, daemonLogName), maxDaemonLogBytes)
 		if err != nil {
 			log.Warn("daemon log file unavailable; logging to stderr only", "error", err)
@@ -2440,8 +2444,8 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	}
 }
 
-// nameTraceLevel writes trace lines as level=TRACE, the name AO_LOG_LEVEL
-// takes, where slog would write DEBUG-4.
+const daemonLogLevelEnv = "AO_LOG_LEVEL"
+
 func nameTraceLevel(groups []string, attr slog.Attr) slog.Attr {
 	if len(groups) == 0 && attr.Key == slog.LevelKey {
 		if level, ok := attr.Value.Any().(slog.Level); ok && level == httpd.LevelTrace {
@@ -2451,17 +2455,19 @@ func nameTraceLevel(groups []string, attr slog.Attr) slog.Attr {
 	return attr
 }
 
-// logLevelFromEnv maps AO_LOG_LEVEL to a slog level; empty or unknown is debug.
-func logLevelFromEnv(value string) slog.Level {
-	value = strings.TrimSpace(value)
-	if strings.EqualFold(value, "trace") {
-		return httpd.LevelTrace
+func daemonLogLevel(raw string) (slog.Level, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return slog.LevelInfo, nil
+	}
+	if strings.EqualFold(raw, "trace") {
+		return httpd.LevelTrace, nil
 	}
 	var level slog.Level
-	if err := level.UnmarshalText([]byte(value)); err != nil || value == "" {
-		return slog.LevelDebug
+	if err := level.UnmarshalText([]byte(raw)); err != nil {
+		return slog.LevelInfo, err
 	}
-	return level
+	return level, nil
 }
 
 // dataDirTakeoverWait covers the capped shutdown stages plus one ordinary
