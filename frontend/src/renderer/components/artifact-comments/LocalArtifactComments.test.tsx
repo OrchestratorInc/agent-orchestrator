@@ -7,14 +7,14 @@ import { registerPdfDocumentText } from "../../lib/pdf-document-text";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { TableFileView } from "../TableFileView";
 import { TooltipProvider } from "../ui/tooltip";
-import { LocalArtifactCommentMarks, revealRange, useDismissShown } from "./LocalArtifactComments";
+import { LocalArtifactCommentMarks, revealRange, stackPins, useDismissShown } from "./LocalArtifactComments";
 
 const KEY = artifactCommentsKey("sess-pdf", "report.pdf");
 
 /** A view whose pages scroll inside it, as a PDF's do. */
-function PdfLikeView({ children }: { children?: ReactNode }) {
+function PdfLikeView({ canSend, children }: { canSend?: boolean; children?: ReactNode }) {
 	const ref = useRef<HTMLDivElement>(null);
-	const queue = useArtifactCommentQueue({ name: "report.pdf", path: "report.pdf", sessionId: "sess-pdf" });
+	const queue = useArtifactCommentQueue({ canSend, name: "report.pdf", path: "report.pdf", sessionId: "sess-pdf" });
 	return (
 		<TooltipProvider>
 			<div data-artifact-scroll="" data-testid="view" ref={ref}>
@@ -109,6 +109,50 @@ describe("LocalArtifactCommentMarks", () => {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
 		expect(outdatedIds()).toEqual([gone]);
 		expect(outdatedIds()).not.toContain(farPage);
+	});
+
+	it("reads a rewritten PDF again, dropping the old one's text and a read of it still running", async () => {
+		const owner = { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" };
+		const id = useArtifactCommentsStore.getState().addThread(KEY, owner, { place: { kind: "selection", quote: "Page twelve says this." }, body: "Check it" })!;
+		const view = render(<TextView pdfText="Page twelve says this." shown="Page one." />);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+		expect(outdatedIds()).toEqual([]);
+		view.rerender(<TextView pdfText="Page twelve is new." shown="Page one." />);
+		await waitFor(() => expect(outdatedIds()).toEqual([id]));
+		const pages = view.container.querySelector("[data-pdf-document]")!;
+		let finishOld = (_text: string) => {};
+		act(() => void registerPdfDocumentText(pages, () => new Promise((resolve) => { finishOld = resolve; })));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		act(() => void registerPdfDocumentText(pages, async () => "Page twelve says this."));
+		await waitFor(() => expect(outdatedIds()).toEqual([]));
+		await act(async () => { finishOld("Nothing"); await new Promise((resolve) => setTimeout(resolve, 100)); });
+		expect(outdatedIds()).toEqual([]);
+	});
+
+	it("stacks pins on one line, so each can be seen and opened", async () => {
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(40, 200, 120, 16));
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			return this.dataset.testid ? new DOMRect(0, 0, 400, 400) : new DOMRect(0, 0, 0, 0);
+		});
+		const owner = { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" };
+		for (const quote of ["Ship on", "Friday."]) useArtifactCommentsStore.getState().addThread(KEY, owner, { place: { kind: "selection", quote }, body: quote });
+		render(<PdfLikeView />);
+		await screen.findByRole("button", { name: /2/ });
+		expect([...document.querySelectorAll<HTMLElement>("[data-artifact-note-pin]")].map((pin) => [pin.textContent, pin.style.top])).toEqual([["1", "200px"], ["2", "226px"]]);
+	});
+
+	it("moves down only the pins that would cover the one above", () => {
+		const pins = [{ number: 3, top: 300 }, { number: 2, top: 100 }, { number: 1, top: 100 }, { number: 4, top: 130 }];
+		expect(stackPins(pins).map(({ number, top }) => [number, top])).toEqual([[1, 100], [2, 126], [4, 152], [3, 300]]);
+	});
+
+	it("offers no Add to chat on a thread whose session takes no messages", async () => {
+		const id = useArtifactCommentsStore.getState().addThread(KEY, { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" }, { place: { kind: "selection", quote: "Ship on Friday." }, body: "Which Friday?" })!;
+		render(<PdfLikeView canSend={false} />);
+		act(() => useArtifactCommentsStore.getState().setShown({ key: KEY, id }));
+		await userEvent.click(await screen.findByRole("button", { name: "Comment actions" }));
+		expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Add to chat" })).not.toBeInTheDocument();
 	});
 
 	it("warns that deleting a thread's first comment deletes its replies too", async () => {

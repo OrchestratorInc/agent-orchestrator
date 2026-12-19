@@ -186,6 +186,17 @@ function notesPlaceable(artifact: ArtifactRow): boolean {
 /** `live`: its session takes this person's messages; `takesNotes`: an unpublished file of theirs. */
 function ArtifactPreviewBody({ artifact, live, onSent, sessionArtifacts, takesNotes }: { artifact: ArtifactRow; live: boolean; onSent: () => void; sessionArtifacts?: readonly SessionFile[]; takesNotes: boolean }) {
 	const { t } = useTranslation();
+	// A send that ends after this preview closed, or moved to another file, opens nothing.
+	const open = useRef(false);
+	useEffect(() => {
+		open.current = true;
+		return () => {
+			open.current = false;
+		};
+	}, []);
+	const openSent = () => {
+		if (open.current) onSent();
+	};
 	const cloud = Boolean(artifact.cloud);
 	const access = useCloudArtifactAccess({ id: artifact.sessionId, cloud: artifact.cloud }, cloud);
 	const pinned = usePinnedArtifactUrl(cloud ? access.data : undefined, cloud ? artifact.path : undefined, artifact.updatedAt);
@@ -220,7 +231,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, sessionArtifacts, takesNo
 			void access.refetch();
 		};
 		if (artifact.kind === "html") return <CloudArtifactFrame cacheGroup={`cloud:${artifact.sessionId}:${artifact.path}`} cacheKey={`cloud:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={accessRefused} owner={{ sessionId: artifact.sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={pinned.url} />;
-		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={takesNotes ? false : artifact.archived || !live} onAccessRefused={accessRefused} onSent={onSent} path={artifact.path} published={Boolean(artifact.shareUrl)} rawUrl={pinned.url} readOnly sendMessage={async (message) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); }} sessionId={artifact.sessionId} />;
+		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={takesNotes ? false : artifact.archived || !live} onAccessRefused={accessRefused} onSent={openSent} path={artifact.path} published={Boolean(artifact.shareUrl)} rawUrl={pinned.url} readOnly sendMessage={async (message) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); }} sessionId={artifact.sessionId} />;
 	}
 	// Another host's page has no inline origin here: it is framed, sandboxed, from its proxy's artifact origin.
 	if (artifact.kind === "html" && artifact.hostId && artifact.hostId !== LOCAL_HOST && artifact.rawUrl) {
@@ -231,11 +242,11 @@ function ArtifactPreviewBody({ artifact, live, onSent, sessionArtifacts, takesNo
 		if (!takesNotes) return frame;
 		// Notes on its elements, picked in comment mode, as in its session's viewer.
 		return (
-			<ArtifactPageFeedback artifact={identity} canSend={live} hostId={artifact.hostId} menuActions={menuActions} name={artifact.name} onSent={onSent} path={artifact.path} sessionId={artifact.sessionId}>
+			<ArtifactPageFeedback artifact={identity} canSend={live} hostId={artifact.hostId} menuActions={menuActions} name={artifact.name} onSent={openSent} path={artifact.path} sessionId={artifact.sessionId}>
 				{frame}
 			</ArtifactPageFeedback>
 		);
 	}
 	if (!contentUrl) return <PanelMessage>{t("artifactLink.noPreview")}</PanelMessage>;
-	return <ArtifactFileView artifact={identity} artifactName={artifact.name} canSend={live} hostId={artifact.hostId} onSent={onSent} path={artifact.path} published={Boolean(artifact.shareUrl)} rawUrl={artifact.rawUrl} noFeedback={takesNotes ? false : artifact.archived || !live} readOnly sessionId={artifact.sessionId} />;
+	return <ArtifactFileView artifact={identity} artifactName={artifact.name} canSend={live} hostId={artifact.hostId} onSent={openSent} path={artifact.path} published={Boolean(artifact.shareUrl)} rawUrl={artifact.rawUrl} noFeedback={takesNotes ? false : artifact.archived || !live} readOnly sessionId={artifact.sessionId} />;
 }

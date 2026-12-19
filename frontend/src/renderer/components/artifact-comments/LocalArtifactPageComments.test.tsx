@@ -135,7 +135,7 @@ describe("LocalArtifactPageComments", () => {
 		const comment: PendingArtifactComment = { id: "c1", createdAt: "2026-11-29T00:00:00Z", place: { kind: "selection", quote: "What happened" }, feedback: "Rename to Impact." };
 		const thread = { id: "c1", place: comment.place, createdAt: comment.createdAt, comments: [{ id: "first", body: "Rename to Impact.", createdAt: comment.createdAt }] };
 		useArtifactCommentsStore.setState({ pending: { [key]: { sessionId: "sess-page", path: "page.html", name: "page.html", comments: [], threads: [thread] } } });
-		const queue = { ...queueWith([comment]), threads: [thread] } as unknown as ArtifactCommentQueue;
+		const queue = { ...queueWith([comment]), canSend: true, threads: [thread] } as unknown as ArtifactCommentQueue;
 		render(<Harness annotation={annotationModel()} queue={queue} />);
 		fromPage("ao/commentMark", { id: "c1" });
 		fromPage("ao/commentRect", { id: "c1", rect: { x: 10, y: 20, w: 200, h: 24 } });

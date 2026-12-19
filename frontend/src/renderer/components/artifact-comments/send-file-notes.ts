@@ -3,7 +3,7 @@ import { useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { DAEMON_SEND_MAX_BYTES, daemonSessionSender, type SessionMessageSender } from "./ArtifactChatDock";
 import { sendLongArtifactNotes } from "./send-long-notes";
 
-/** Held notes ride an earlier message and are skipped; a failed send puts its notes back and throws. `onSent` hears of each message's. */
+/** Skips notes an earlier message holds; a failed send puts its notes back and throws. */
 export async function sendFileNotes(key: string, owner: { sessionId: string; hostId?: string }, send: SessionMessageSender | undefined, fallbackError: string, ids: ReadonlySet<string>, onSent?: (ids: readonly string[]) => void): Promise<{ sent: number; left: number; held: number }> {
 	const { sessionId, hostId } = owner;
 	const { sending } = useArtifactCommentsStore.getState();

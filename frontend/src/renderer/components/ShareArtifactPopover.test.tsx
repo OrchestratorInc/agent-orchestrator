@@ -128,6 +128,31 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		}
 	});
 
+	it.each(["docs/plan.pdf", "docs/flow.mmd"])("keeps %s's threads on this computer: its page shows none", async (path) => {
+		const file = { ...localFile, path };
+		const key = artifactCommentsKey(file.sessionId, path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: file.sessionId, path, name: "plan" }, { place: { kind: "selection", quote: "Ship on Friday." }, body: "Which Friday?" });
+		mocks.carry.mockClear();
+		try {
+			const { inspectSpy, listSpy, publishSpy } = stub(inspection, links);
+			publishSpy.mockImplementation(async () => {
+				inspectSpy.mockResolvedValue({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" });
+				listSpy.mockResolvedValue({ ...links, used: 2, shares: [share] });
+				return { status: "published", replaced: false, share };
+			});
+			const popover = await openPopover(file);
+			const publish = await within(popover).findByRole("button", { name: "Publish" });
+			expect(within(popover).queryByTestId("share-keep-threads")).toBeNull();
+			await userEvent.click(publish);
+			expect(await within(popover).findByText("Published")).toBeTruthy();
+			expect(within(popover).queryByTestId("share-move-threads")).toBeNull();
+			expect(mocks.carry).not.toHaveBeenCalled();
+			expect(useArtifactCommentsStore.getState().pending[key]?.threads).toHaveLength(1);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
 	it("says which threads did not move, and which are only partly on the page", async () => {
 		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
 		useArtifactCommentsStore.getState().addThread(key, { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });

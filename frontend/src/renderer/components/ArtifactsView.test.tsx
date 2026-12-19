@@ -41,6 +41,7 @@ vi.mock("../hooks/useCloudOffering", async (importOriginal) => {
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
 const mocks = vi.hoisted(() => ({
+	slowSend: undefined as (() => void) | undefined,
 	workspaces: [] as WorkspaceSummary[],
 	remoteWorkspaces: [] as WorkspaceSummary[],
 	remoteHosts: [] as Array<{ hostId: string; label: string; url: string; status: "connected" | "offline" }>,
@@ -148,6 +149,7 @@ vi.mock("./ArtifactFileView", () => ({
 	ArtifactFileView: ({ artifact, canSend, cloud, noFeedback, onSent, path, published, rawUrl, readOnly }: { artifact?: { id?: string; version?: string }; canSend?: boolean; cloud?: boolean; noFeedback?: boolean; onSent?: () => void; path: string; published?: boolean; rawUrl?: string; readOnly?: boolean }) => (
 		<div data-testid="artifact-file-preview" data-can-send={canSend === false ? "false" : "true"} data-no-feedback={noFeedback ? "true" : "false"} data-artifact-id={artifact?.id} data-artifact-version={artifact?.version} data-cloud={cloud} data-path={path} data-published={published ? "true" : "false"} data-raw-url={rawUrl} data-read-only={readOnly}>
 			{onSent ? <button onClick={onSent} type="button">Sent from the file</button> : null}
+			{onSent ? <button onClick={() => { mocks.slowSend = onSent; }} type="button">Send slowly</button> : null}
 		</div>
 	),
 }));
@@ -1520,7 +1522,19 @@ describe("ArtifactsView", () => {
 		const preview = dialog.getByTestId("artifact-file-preview");
 		expect(preview).toHaveAttribute("data-no-feedback", "false");
 		expect(preview).toHaveAttribute("data-can-send", "true");
-		await user.click(within(preview).getByRole("button", { name: "Sent from the file" }));
+		// A send that ends once its preview is closed leaves the one open now alone.
+		await user.click(within(preview).getByRole("button", { name: "Send slowly" }));
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await user.click(within(artifactList()).getByRole("button", { name: /^pricing\.md/ }));
+		act(() => mocks.slowSend?.());
+		expect(screen.getByRole("dialog", { name: "pricing.md" })).toBeInTheDocument();
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await user.click(within(artifactList()).getByRole("button", { name: /^draft\.md/ }));
+
+		await user.click(screen.getByRole("button", { name: "Sent from the file" }));
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "ao", sessionId: "ao-dock" } });
 		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "ao-dock", path: "draft.md", source: "artifact" });
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

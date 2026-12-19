@@ -17,6 +17,18 @@ import { placeBeside, useArtifactOverlay } from "./artifact-overlay";
 const HIGHLIGHT_NAME = "artifact-comment-pending";
 /** How long a view stays still before text it does not show counts as gone from the file. */
 const OUTDATED_SETTLE_MS = 500;
+/** A pin's height and the gap under it. */
+const PIN_STEP_PX = 26;
+
+/** Pins from the top down, each that would cover the one above moved to just under it. */
+export function stackPins<Pin extends { number: number; top: number }>(pins: readonly Pin[]): Pin[] {
+	let next = Number.NEGATIVE_INFINITY;
+	return [...pins].sort((a, b) => a.top - b.top || a.number - b.number).map((pin) => {
+		const top = Math.max(pin.top, next);
+		next = top + PIN_STEP_PX;
+		return { ...pin, top };
+	});
+}
 
 type HighlightRegistry = { delete: (name: string) => void; set: (name: string, highlight: unknown) => void };
 
@@ -98,7 +110,7 @@ export function localThreadAsShared(thread: LocalArtifactThread, you: string): A
 /** A thread on an unpublished file, opened from its pin; Esc or a press elsewhere closes it. */
 export function ShownLocalNote({ className, comment, queue }: { className?: string; comment: PendingArtifactComment; queue: ArtifactCommentQueue }) {
 	const { t } = useTranslation();
-	const { key, owner } = queue;
+	const { canSend, key, owner } = queue;
 	const threadId = comment.id;
 	const local = queue.threads.find((thread) => thread.id === threadId);
 	const you = t("artifactComments.you");
@@ -114,9 +126,9 @@ export function ShownLocalNote({ className, comment, queue }: { className?: stri
 			removesThread: true,
 		} as unknown as ArtifactThreadActions;
 	}, [key, threadId]);
-	const chat = useMemo<ArtifactCommentChat>(() => ({
+	const chat = useMemo<ArtifactCommentChat | null>(() => (canSend ? {
 		addToChat: (id, commentId) => useArtifactCommentsStore.getState().addThreadToChat(key, id, commentId, heldArtifactNoteIds(owner.sessionId, owner.hostId)),
-	}), [key, owner]);
+	} : null), [canSend, key, owner]);
 	if (!thread) return null;
 	const quote = comment.place.kind === "selection" ? comment.place.quote : undefined;
 	return (
@@ -130,7 +142,7 @@ export function ShownLocalNote({ className, comment, queue }: { className?: stri
 	);
 }
 
-/** Whether a thread card's typed reply or edit holds an Esc at `target`, as on a published thread, instead of the card closing. */
+/** Whether a typed reply or edit in a thread card keeps an Esc at `target` from closing the card. */
 export function escapeHeldByThreadDraft(target: EventTarget | null): boolean {
 	return target instanceof HTMLTextAreaElement && Boolean(target.value.trim()) && Boolean(target.closest("[data-local-thread-card]"));
 }
@@ -273,8 +285,9 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		const { Highlight, registry } = highlights();
 		let frame = 0;
 		let settle = 0;
-		// A PDF's whole text without whitespace: null while it is read.
-		let pdfText: string | null | undefined;
+		// A PDF's whole text without whitespace, once read.
+		let pdfText: string | undefined;
+		let pdfRead: Promise<string> | undefined;
 		// Code rows live in a shadow tree the page's observers miss: watch it so a growing row moves its pins.
 		let watchedRows: ShadowRoot | null = null;
 		const watchRows = () => {
@@ -305,17 +318,18 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 				const pdf = container.querySelector("[data-pdf-document]");
 				if (pdf) {
 					// A PDF draws only the pages near view: the rest is read from the file.
-					if (pdfText === undefined) {
-						const read = pdfDocumentText(pdf);
-						if (read) {
-							pdfText = null;
-							read.then((text) => {
-								pdfText = text.replace(/\s+/g, "");
-								later();
-							}, () => undefined);
-						}
+					const read = pdfDocumentText(pdf);
+					// A rewritten PDF is read again, and the old one's text is dropped.
+					if (read !== pdfRead) {
+						pdfRead = read;
+						pdfText = undefined;
+						read?.then((text) => {
+							if (read !== pdfRead) return;
+							pdfText = text.replace(/\s+/g, "");
+							later();
+						}, () => undefined);
 					}
-					if (typeof pdfText === "string") {
+					if (pdfText !== undefined) {
 						const text = pdfText;
 						setOutdated(queueKey, missing.flatMap(({ comment }) => (comment.place.kind === "selection" && !text.includes(comment.place.quote.replace(/\s+/g, "")) ? [comment.id] : [])));
 					}
@@ -334,7 +348,7 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 				return row ? [{ id: comment.id, number, top: row.getBoundingClientRect().top - box.top + container.scrollTop }] : [];
 			});
 			const quotes = found.filter(({ range }) => !scrolledAway(container, range));
-			setPins([...quotes.map(({ id, number, range }) => ({ id, number, top: range.getBoundingClientRect().top - box.top + container.scrollTop })), ...lines]);
+			setPins(stackPins([...quotes.map(({ id, number, range }) => ({ id, number, top: range.getBoundingClientRect().top - box.top + container.scrollTop })), ...lines]));
 			setFound(new Map(found.map(({ id, range }) => [id, range])));
 		};
 		const later = () => {

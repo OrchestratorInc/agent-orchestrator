@@ -120,7 +120,8 @@ describe("useArtifactCommentQueue", () => {
 		const sendMessage = vi.fn();
 		const { result } = renderHook(() => useArtifactCommentQueue({ canSend: false, name: "plan.md", path: "plan.md", sendMessage, sessionId: "sess-q" }));
 		act(() => result.current.addAt({ kind: "file" }, "Shorter", "send"));
-		expect(result.current.comments).toHaveLength(1);
+		act(() => result.current.addAt({ kind: "file" }, "Clearer", "chat"));
+		expect(result.current.comments).toHaveLength(2);
 		expect(artifact()!.comments).toEqual([]);
 		expect(sendMessage).not.toHaveBeenCalled();
 	});

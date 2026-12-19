@@ -103,7 +103,8 @@ export function useArtifactCommentQueue({ artifact, canSend = true, hostId, name
 		const store = useArtifactCommentsStore.getState();
 		const id = store.addThread(key, owner, { place, body: feedback.trim(), ...(stamp ? { stamp } : {}) });
 		if (!id) return;
-		if (then === "chat") store.addThreadToChat(key, id);
+		// A session that takes no messages has a chat box that never sends: the thread stays on the file alone.
+		if (then === "chat" && canSend) store.addThreadToChat(key, id);
 		if (then !== "send" || !canSend) return;
 		const { showGlobalToast } = useUiStore.getState();
 		void send([id]).then(

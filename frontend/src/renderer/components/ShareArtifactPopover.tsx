@@ -36,6 +36,7 @@ import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artif
 import { cn } from "../lib/utils";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
+import { artifactCommentsKind } from "./artifact-comments/ArtifactComments";
 import { carryLocalThreads, useCarryingThreads } from "./artifact-comments/carry-local-threads";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { Switch } from "./ui/switch";
@@ -679,7 +680,9 @@ function SharePanel({
 	const [stagedAccess, setStagedAccess] = useState<CloudShareAccess>("restricted");
 	// The threads left on the file before it was published: kept on the new link, or left here. Off unless chosen.
 	const threadsKey = artifactCommentsKey(file.sessionId, file.path, file.hostId, file.artifactId);
-	const openThreads = useArtifactCommentsStore((state) => state.pending[threadsKey]?.threads?.filter((thread) => !thread.resolvedAt).length ?? 0);
+	// A published page that shows no comments (a PDF's) is offered none: they would be lost from sight.
+	const pageTakesThreads = artifactCommentsKind(file.path) !== null;
+	const openThreads = useArtifactCommentsStore((state) => (pageTakesThreads ? state.pending[threadsKey]?.threads?.filter((thread) => !thread.resolvedAt).length : undefined) ?? 0);
 	const [keepThreads, setKeepThreads] = useState(false);
 	const movingThreads = useCarryingThreads(threadsKey);
 	const { client: cloudClient } = useCloudCp();
@@ -955,7 +958,7 @@ function SharePanel({
 			void captureRendererEvent(...publishResultEvent(result, Boolean(share)));
 			settle(result, links, share);
 			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed");
-			if (result.status === "published" && !share && keepThreads) void keepCommentThreads(result.share.slug);
+			if (result.status === "published" && !share && keepThreads && pageTakesThreads) void keepCommentThreads(result.share.slug);
 		} catch (error) {
 			void captureRendererEvent("ao.artifacts.publish_failed", { is_republish: Boolean(share), reason: "other" });
 			setPhase({ kind: "error", message: errorMessage(error) });
@@ -1361,7 +1364,7 @@ function SharePanel({
 						/>
 						{phase.narrowed && access === "restricted" ? note(t("artifacts.share.access.narrowed")) : null}
 					</div>
-					{/* Open threads still on this computer: a cloud file published at once, Keep comment threads off, or some that did not make it. */}
+					{/* Open threads still on this computer, kept back or not moved. */}
 					{openThreads > 0 ? (
 						<div className="mt-3 flex items-center gap-3 text-sm text-foreground" data-testid="share-move-threads">
 							<span className="flex min-w-0 flex-1 flex-col">

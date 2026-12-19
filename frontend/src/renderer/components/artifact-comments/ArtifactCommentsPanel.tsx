@@ -305,8 +305,7 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 								<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</DropdownMenuTrigger>
-						{/* Above an unpublished file's thread card, which sits one layer over the overlay layer menus use. */}
-						<DropdownMenuContent align="end" className="z-[calc(var(--z-overlay)+2)]!">
+						<DropdownMenuContent align="end">
 							{canAddToChat ? (
 								<DropdownMenuItem onSelect={() => chat!.addToChat(comment.threadId, comment.id)}>
 									<Send aria-hidden="true" />
