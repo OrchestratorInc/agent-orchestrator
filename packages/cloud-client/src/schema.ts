@@ -9478,7 +9478,7 @@ export interface components {
             items: components["schemas"]["Session"][];
             page: components["schemas"]["PageInfo"];
         };
-        /** @description The data of a streamOrgSessionEvents `sessions` event. version changes whenever anything listSessions returns could change, for any caller in the organization. A session's updatedAt, and the order it gives, may lag by up to about a minute; every other field is exact. */
+        /** @description The data of a streamOrgSessionEvents `sessions` event. version changes whenever anything listSessions returns could change, for any caller in the organization. A session's updatedAt, and the order it gives, may lag by up to about a minute, and a change that comes only from time passing (such as an expiry) by up to 15 seconds; every other field follows writes at once. */
         OrgSessionsEvent: {
             /** @description Opaque; compare for equality only. */
             version: string;
@@ -14565,7 +14565,7 @@ export interface operations {
             /** @description A page of sessions in the tenant. */
             200: {
                 headers: {
-                    /** @description W/"<opaque>". Changes whenever anything in this response could change for this caller and query. A session's updatedAt, and the order it gives, may lag by up to about a minute; every other field is exact. Absent on a control plane without conditional reads. */
+                    /** @description W/"<opaque>". Changes whenever anything in this response could change for this caller and query. A session's updatedAt, and the order it gives, may lag by up to about a minute, and a change that comes only from time passing (such as an expiry) by up to 15 seconds; every other field follows writes at once. Absent on a control plane without conditional reads. */
                     ETag?: string;
                     /** @description private, no-cache */
                     "Cache-Control"?: string;
