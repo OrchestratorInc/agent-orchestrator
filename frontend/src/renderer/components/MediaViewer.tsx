@@ -8,7 +8,6 @@ import {
 	useRef,
 	useState,
 	type HTMLAttributeReferrerPolicy,
-	type ImgHTMLAttributes,
 	type ReactNode,
 	type RefObject,
 } from "react";
@@ -32,7 +31,7 @@ export interface MediaViewerItem {
 	details?: string;
 	key?: string;
 	/** Explicit CORS mode; omitted defaults to `mediaCrossOrigin(src)`. */
-	crossOrigin?: ImgHTMLAttributes<HTMLImageElement>["crossOrigin"];
+	crossOrigin?: "anonymous" | "use-credentials";
 	referrerPolicy?: HTMLAttributeReferrerPolicy;
 	openOriginalUrl?: string;
 	canSave?: boolean;
@@ -60,7 +59,7 @@ function ViewerAction({ label, children, ...props }: ButtonProps & { label: stri
 	);
 }
 
-function resolveCrossOrigin(item: MediaViewerItem): ImgHTMLAttributes<HTMLImageElement>["crossOrigin"] {
+function resolveCrossOrigin(item: MediaViewerItem): "anonymous" | "use-credentials" | undefined {
 	if ("crossOrigin" in item) return item.crossOrigin;
 	return item.src ? mediaCrossOrigin(item.src) : undefined;
 }
