@@ -1257,11 +1257,11 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		}
 		return "terminal_required", "", nil, nil
 	}
+	if nativeFollowUpPrompt.MatchString(strings.Join(lastTextLines(lines, 2), "\n")) {
+		return "terminal_required", "", nil, nil
+	}
 	screen := lines[max(0, len(lines)-nativeScreenLines):]
 	for i := len(screen) - 1; i >= 0; i-- {
-		if nativeFollowUpPrompt.MatchString(screen[i]) {
-			return "terminal_required", "", nil, nil
-		}
 		match := nativeSelectedLine.FindStringSubmatch(screen[i])
 		if match == nil || nativeNumberedLine.MatchString(screen[i]) {
 			continue // an entry of a numbered menu already answered
@@ -1286,29 +1286,36 @@ func nativeOptionLabel(line, raw string) string {
 	if !strings.HasPrefix(strings.TrimSpace(line), "→") {
 		return strings.ToLower(label)
 	}
-	for _, kind := range []string{" [subscription]", " [account]", " [API key]"} {
-		if trimmed, ok := stripPiSelectorSuffix(label, kind); ok {
-			label = strings.TrimSuffix(trimmed, " ✦")
-			break
-		}
+	if trimmed, ok := stripPiSelectorSuffix(label); ok {
+		label = strings.TrimSuffix(trimmed, " ✦")
 	}
 	return strings.ToLower(strings.TrimSpace(label))
 }
 
-func stripPiSelectorSuffix(label, kind string) (string, bool) {
-	for _, status := range []string{
+func stripPiSelectorSuffix(label string) (string, bool) {
+	kinds := []string{" [subscription]", " [account]", " [API key]"}
+	statuses := []string{
 		" • not configured",
 		" • stored key did not resolve",
 		" • subscription configured",
 		" • account configured",
 		" • API key configured",
-	} {
-		if trimmed, ok := strings.CutSuffix(label, kind+status); ok {
-			return trimmed, true
+	}
+	for _, kind := range kinds {
+		for _, status := range statuses {
+			if trimmed, ok := strings.CutSuffix(label, kind+status); ok {
+				return trimmed, true
+			}
 		}
 	}
-	if idx := strings.LastIndex(label, kind+" ✓ "); idx >= 0 {
-		return label[:idx], true
+	best := -1
+	for _, kind := range kinds {
+		if idx := strings.LastIndex(label, kind+" ✓ "); idx > best {
+			best = idx
+		}
+	}
+	if best >= 0 {
+		return label[:best], true
 	}
 	return label, false
 }
