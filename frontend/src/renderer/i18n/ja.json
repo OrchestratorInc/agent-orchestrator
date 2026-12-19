@@ -7589,7 +7589,6 @@
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud に接続できませんでした。もう一度お試しください。",
 	"projectBots.objectives.writeOwn": "独自の目標を書く",
 	"projectBots.objectives.scratch": "最初から作成",
-	"projectBots.objectives.scratchBlurb": "まっさらなキャンバスに大きな計画。何を追うかはあなた次第。",
 	"projectBots.objectives.tooLong": "この目標は長すぎます。続けるには短くしてください。",
 	"projectBots.create.cloneFromUrl": "URL からクローン",
 	"projectBots.create.changeFolder": "フォルダーを変更",

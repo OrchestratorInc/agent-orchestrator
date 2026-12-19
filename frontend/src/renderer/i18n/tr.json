@@ -7569,7 +7569,6 @@
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud'a ulaşılamadı. Tekrar deneyin.",
 	"projectBots.objectives.writeOwn": "Kendi hedefinizi yazın",
 	"projectBots.objectives.scratch": "Sıfırdan başlayın",
-	"projectBots.objectives.scratchBlurb": "Boş sayfa, büyük planlar. Neyin peşine düşeceğimizi sen söyle.",
 	"projectBots.objectives.tooLong": "Bu hedef çok uzun. Devam etmek için kısaltın.",
 	"projectBots.create.cloneFromUrl": "URL'den klonla",
 	"projectBots.create.changeFolder": "Klasörü değiştir",

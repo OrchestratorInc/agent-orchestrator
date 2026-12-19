@@ -7840,7 +7840,6 @@
 	"projectBots.create.cloudLoadFailed": "Impossible de joindre Orchestrator Cloud. Réessayez.",
 	"projectBots.objectives.writeOwn": "Écrire votre propre objectif",
 	"projectBots.objectives.scratch": "Partir de zéro",
-	"projectBots.objectives.scratchBlurb": "Page blanche, grands projets. À toi de dire ce qu'on poursuit.",
 	"projectBots.objectives.tooLong": "Cet objectif est trop long. Raccourcissez-le pour continuer.",
 	"projectBots.create.cloneFromUrl": "Cloner depuis une URL",
 	"projectBots.create.changeFolder": "Changer de dossier",

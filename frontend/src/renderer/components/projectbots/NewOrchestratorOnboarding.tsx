@@ -276,7 +276,7 @@ export function NewOrchestratorOnboarding() {
 			preview={
 				<ObjectivePreview
 					title={t(objective ? objective.title : "projectBots.objectives.scratch")}
-					description={t(objective ? objective.subtitle : "projectBots.objectives.scratchBlurb")}
+					description={t(objective ? objective.subtitle : "projectBots.objectives.writeOwn")}
 					look={look}
 				/>
 			}

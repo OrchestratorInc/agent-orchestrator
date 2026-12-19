@@ -7589,7 +7589,6 @@
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud ist nicht erreichbar. Versuche es erneut.",
 	"projectBots.objectives.writeOwn": "Eigenes Ziel schreiben",
 	"projectBots.objectives.scratch": "Ohne Vorlage beginnen",
-	"projectBots.objectives.scratchBlurb": "Leeres Blatt, große Pläne. Du sagst, was wir jagen.",
 	"projectBots.objectives.tooLong": "Dieses Ziel ist zu lang. Kürze es, um fortzufahren.",
 	"projectBots.create.cloneFromUrl": "Von URL klonen",
 	"projectBots.create.changeFolder": "Ordner ändern",
