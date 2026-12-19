@@ -14,6 +14,7 @@
   --font-mono: "SF Mono", ui-monospace, var(--font-geist-mono), SFMono-Regular, Menlo, monospace;
 
   --chrome: oklch(0.968 0.002 80);
+  --stroke-dashed: oklch(0 0 0 / 0.16);
   --background: oklch(1 0 0);
   --foreground: oklch(0.18 0.002 70);
   --body: oklch(0.34 0.003 70);
@@ -81,46 +82,48 @@
   --sidebar-width: 264px;
   --toc-width: 232px;
   --article-width: 720px;
-  --panel-inset: 8px;
-  --radius-panel: 12px;
+  --panel-inset: 0px;
+  --radius-panel: 0px;
 }
 
 .dark {
   color-scheme: dark;
 
-  --chrome: oklch(0.192 0.002 75);
-  --background: oklch(0.222 0.002 75);
-  --foreground: oklch(0.97 0.002 85);
-  --body: oklch(0.86 0.003 80);
-  --muted-foreground: oklch(0.73 0.003 80);
-  --passive: oklch(0.64 0.003 80);
-  --dimmed: oklch(0.64 0.003 80);
-  --card: oklch(0.252 0.002 75);
-  --card-foreground: oklch(0.97 0.002 85);
-  --inset: oklch(0.2 0.002 75);
-  --inset-hover: oklch(0.235 0.002 75);
-  --popover: oklch(0.29 0.002 75);
-  --popover-foreground: oklch(0.97 0.002 85);
-  --primary: oklch(0.97 0.002 85);
-  --primary-hover: oklch(0.9 0.002 85);
-  --primary-foreground: oklch(0.192 0.002 75);
-  --secondary: oklch(1 0 0 / 0.05);
-  --secondary-foreground: oklch(0.97 0.002 85);
-  --muted: oklch(0.252 0.002 75);
-  --accent: oklch(0.29 0.002 75);
-  --accent-foreground: oklch(0.97 0.002 85);
+  /* The landing site's near-black: cool, slightly blue neutrals. */
+  --chrome: #0a0c0e;
+  --background: #0f1113;
+  --foreground: #fafbfd;
+  --body: #d4d9e0;
+  --muted-foreground: #a2abb7;
+  --passive: #8a929d;
+  --dimmed: #8a929d;
+  --card: #15181b;
+  --card-foreground: #fafbfd;
+  --inset: #0c0e10;
+  --inset-hover: #13161a;
+  --popover: #1a1d21;
+  --popover-foreground: #fafbfd;
+  --primary: #fafbfd;
+  --primary-hover: #dde2e8;
+  --primary-foreground: #0a0c0e;
+  --secondary: rgb(255 255 255 / 0.05);
+  --secondary-foreground: #fafbfd;
+  --muted: #15181b;
+  --accent: #1c2024;
+  --accent-foreground: #fafbfd;
   --destructive: #fb4934;
-  --border: oklch(1 0 0 / 0.08);
-  --border-subtle: oklch(1 0 0 / 0.055);
-  --border-strong: oklch(1 0 0 / 0.11);
-  --input: oklch(1 0 0 / 0.14);
+  --border: rgb(255 255 255 / 0.1);
+  --border-subtle: rgb(255 255 255 / 0.065);
+  --border-strong: rgb(255 255 255 / 0.13);
+  --stroke-dashed: rgb(255 255 255 / 0.2);
+  --input: rgb(255 255 255 / 0.14);
   --ring: #66a4de;
   --header: var(--chrome);
-  --hover: oklch(1 0 0 / 0.05);
-  --selected: oklch(1 0 0 / 0.08);
-  --code-inline: oklch(1 0 0 / 0.07);
-  --shadow-popover: 0 16px 40px -12px rgb(0 0 0 / 0.7);
-  --shadow-dock: 0 16px 40px -16px rgb(0 0 0 / 0.8);
+  --hover: rgb(255 255 255 / 0.05);
+  --selected: rgb(255 255 255 / 0.08);
+  --code-inline: rgb(255 255 255 / 0.07);
+  --shadow-popover: 0 16px 40px -12px rgb(0 0 0 / 0.8);
+  --shadow-dock: 0 16px 40px -16px rgb(0 0 0 / 0.9);
 
   --link: #66a4de;
   --link-hover: #88b8e5;

@@ -56,8 +56,7 @@ body {
     bottom: var(--panel-inset);
     left: var(--sidebar-width);
     z-index: 40;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-panel);
+    border-inline-start: 1px solid var(--border);
     box-shadow: 0 0 0 100vmax var(--chrome);
     pointer-events: none;
   }
@@ -121,11 +120,20 @@ body {
   }
 }
 
+/* With the sidebar showing, a dashed rule closes the header, as on the
+   landing site; the page meets it flush. */
+@media (min-width: 64rem) {
+  .docs-header {
+    border-bottom: 1px dashed var(--stroke-dashed);
+  }
+}
+
 /* Below the panel breakpoint the page has no frame, so the header gains a
    hairline once the page scrolls. */
 @media (max-width: 63.99rem) {
   .docs-header[data-scrolled] {
-    border-bottom-color: var(--border-subtle);
+    border-bottom-style: dashed;
+    border-bottom-color: var(--stroke-dashed);
   }
 }
 
@@ -516,10 +524,12 @@ body {
   margin-inline: auto;
 }
 
-/* On a full-width page every section opens 80px down, whether a
-   SectionHeader or a plain heading starts it. */
+/* On a full-width page every section opens 80px down, across a dashed
+   rule, whether a SectionHeader or a plain heading starts it. */
 .docs-page[data-full] .docs-prose h2:not(.not-prose, .not-prose *) {
-  margin-top: 80px;
+  margin-top: 40px;
+  padding-top: 40px;
+  border-top: 1px dashed var(--stroke-dashed);
 }
 
 @media (min-width: 64rem) {
@@ -1316,7 +1326,9 @@ a.docs-card:hover {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px 24px;
-  margin-top: 80px;
+  margin-top: 40px;
+  padding-top: 40px;
+  border-top: 1px dashed var(--stroke-dashed);
   margin-bottom: 24px;
 }
 
@@ -1672,7 +1684,7 @@ a.docs-feature-card:hover .docs-art-card {
   max-width: var(--article-width);
 }
 
-.docs-page[data-full] .docs-prose > ol.docs-flow-steps {
+.docs-page[data-full] .docs-prose > :is(ol.docs-flow-steps, h2) {
   max-width: none;
 }
 

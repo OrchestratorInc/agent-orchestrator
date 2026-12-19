@@ -196,8 +196,58 @@ describe("expandComponents", () => {
     );
   });
 
-  it("keeps other Markdown and components unchanged", () => {
-    const input = '## Heading\n\n<Steps>\n  <Step>\n    Do it.\n  </Step>\n</Steps>\n\n- a\n\n- b';
-    expect(expandComponents(input)).toBe(input);
+  it("unwraps steps, accordions and callouts, dedenting their content", () => {
+    const input = [
+      "## Heading",
+      "",
+      "<Steps>",
+      "  <Step>",
+      "    Do it.",
+      "",
+      "    ```bash",
+      "    ao setup",
+      "    ```",
+      "  </Step>",
+      "</Steps>",
+      "",
+      "<Accordions>",
+      '  <Accordion title="The daemon is down">',
+      "    Run `ao start`.",
+      "  </Accordion>",
+      "</Accordions>",
+      "",
+      '<Callout type="warn">',
+      "  Back up first.",
+      "</Callout>",
+      "",
+      "- a",
+    ].join("\n");
+    expect(expandComponents(input)).toBe(
+      [
+        "## Heading",
+        "",
+        "Do it.",
+        "",
+        "```bash",
+        "ao setup",
+        "```",
+        "",
+        "### The daemon is down",
+        "",
+        "Run `ao start`.",
+        "",
+        "**Warning**",
+        "",
+        "Back up first.",
+        "",
+        "- a",
+      ].join("\n"),
+    );
+  });
+
+  it("points site links at Markdown copies and leaves file links alone", () => {
+    expect(expandComponents("See [forks](/guides/session-forks#at-a-turn) and ![b](/docs/images/b.png).")).toBe(
+      "See [forks](https://docs.orchestrator.inc/guides/session-forks.md#at-a-turn) and ![b](/docs/images/b.png).",
+    );
   });
 });

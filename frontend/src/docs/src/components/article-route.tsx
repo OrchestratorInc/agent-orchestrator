@@ -131,6 +131,8 @@ export function articleRoute(locale: SupportedLocale) {
                 "x-default": englishPath,
               }
             : undefined,
+        // Agents that fetch the page find its Markdown copy here.
+        types: { "text/markdown": markdownPath(page.slugs) },
       },
     };
   }

@@ -222,11 +222,15 @@ export function expandComponents(markdown: string): string {
   let inCards = false;
   let wrapperDepth = 0;
   let skipUntil: string | undefined;
+  let sectionLevel = 2;
+  const containers: (number | null)[] = [];
   for (let index = 0; index < lines.length; index++) {
     const indent = " ".repeat(wrapperDepth * 2);
     const raw = lines[index]!;
-    const line = raw.startsWith(indent) ? raw.slice(indent.length) : raw.trimStart();
+    const line = dedent(raw.startsWith(indent) ? raw.slice(indent.length) : raw.trimStart(), containers);
     const trimmed = line.trim();
+    if (!fence && CONTAINER_OPEN.test(trimmed)) containers.push(null);
+    else if (!fence && CONTAINER_CLOSE.test(trimmed)) containers.pop();
     if (skipUntil) {
       if (trimmed === skipUntil) skipUntil = undefined;
       continue;
@@ -264,7 +268,7 @@ export function expandComponents(markdown: string): string {
     const block = /^<Annotated\b/.test(trimmed) ? annotatedMarkdown : /^<Diagram\b/.test(trimmed) ? diagramMarkdown : undefined;
     if (block) {
       const converted = block(lines, index);
-      out.push(converted.markdown);
+      out.push(markdownLinks(converted.markdown));
       index = converted.end;
       continue;
     }
@@ -285,12 +289,77 @@ export function expandComponents(markdown: string): string {
       }
     }
 
+    const heading = /^(#{1,6})\s/.exec(trimmed);
+    if (heading) sectionLevel = heading[1]!.length;
+
+    if (/^<summary\b/.test(trimmed)) {
+      let tag = trimmed;
+      let end = index;
+      while (!tag.includes("</summary>") && end + 1 < lines.length) tag += ` ${lines[++end]!.trim()}`;
+      out.push(`**${inlineText(tag)}**`);
+      index = end;
+      continue;
+    }
+    const accordion = /^<Accordion\b[^>]*>$/.test(trimmed) ? attributes(trimmed).title : undefined;
+    if (accordion) {
+      out.push(`${"#".repeat(Math.min(sectionLevel + 1, 6))} ${decodeEntities(accordion)}`, "");
+      continue;
+    }
+    if (/^<Callout\b[^>]*>$/.test(trimmed)) {
+      const { title, type } = attributes(trimmed);
+      const label = title ? decodeEntities(title) : type === "warn" ? "Warning" : undefined;
+      if (label) out.push(`**${label}**`, "");
+      continue;
+    }
+    if (STRUCTURAL_TAG.test(trimmed)) continue;
+
     if (/^<InstallDownloads\s*\/>$/.test(trimmed)) out.push(installDownloadsMarkdown());
     else if (trimmed === "<Cards>") inCards = true;
     else if (trimmed === "</Cards>") inCards = false;
     // Blank lines between cards would split the list into separate paragraphs.
     else if (inCards && trimmed === "") continue;
-    else out.push(line);
+    else out.push(markdownLinks(line));
   }
   return out.join("\n");
+}
+
+/** Site-relative links to articles point at their Markdown copies; links to files stay as they are. */
+function markdownLinks(text: string): string {
+  return text.replace(/\]\((\/[^)\s]*)\)/g, (match, href: string) =>
+    /\.[a-z0-9]+$/i.test(href.split("#")[0]!) ? match : `](${docsHref(href)})`,
+  );
+}
+
+/** Components and HTML blocks whose content the serializer indents; it is dedented so it doesn't read as code. */
+const CONTAINER_OPEN = /^<(?:Accordions|Accordion|Steps|Step|Tabs|Tab|Callout|details|div)\b[^>]*[^/]>$|^<(?:Accordions|Steps|Step|Tabs|details)>$/;
+const CONTAINER_CLOSE = /^<\/(?:Accordions|Accordion|Steps|Step|Tabs|Tab|Callout|details|div)>$/;
+
+/** Strips each open container's content indent, outermost first, measured on its first content line. */
+function dedent(line: string, containers: (number | null)[]): string {
+  let result = line;
+  for (let depth = 0; depth < containers.length; depth++) {
+    const leading = /^[ \t]*/.exec(result)![0].length;
+    if (containers[depth] === null) {
+      if (!result.trim()) continue;
+      containers[depth] = leading;
+    }
+    result = result.slice(Math.min(leading, containers[depth]!));
+  }
+  return result;
+}
+
+/** Tags with no text of their own: the tag goes, its content stays. */
+const STRUCTURAL_TAG =
+  /^(?:<\/?(?:Accordions|Steps|Step|Tabs|Tab|details|div)\b[^>]*>|<\/(?:Accordion|Callout|span|summary)>|<span\b[^>]*\/>)$/;
+
+/** The text of an HTML fragment, with `<code>` as backticks. */
+function inlineText(html: string): string {
+  return decodeEntities(
+    html
+      .replace(/<code>\s*([^<]*?)\s*<\/code>/g, "`$1`")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/\s+([.,;:?!])/g, "$1")
+      .trim(),
+  );
 }
