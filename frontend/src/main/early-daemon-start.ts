@@ -8,8 +8,9 @@
  * A packaged macOS build outside /Applications is left alone: whenReady may move
  * it there (relaunching from the new path) or hand off to a newer installed copy
  * and quit, and a daemon spawned from the old bundle first would be the wrong
- * one. Windows keeps its order: its shell probe reads the terminal shell chosen
- * in UI settings, which load once the app is ready.
+ * one. Windows starts it alongside the window at app ready instead (about
+ * 0.3 s into a launch there); its login-shell probe already starts with the
+ * process, so starting before ready would win little.
  */
 export function startsDaemonBeforeAppReady(input: {
 	platform: NodeJS.Platform;

@@ -97,6 +97,7 @@ import {
 	coerceUiSettings,
 	DEFAULT_UI_SETTINGS,
 	readUiSettings,
+	readUiSettingsSync,
 	writeUiSettings,
 	type UiSettings,
 } from "./main/ui-settings";
@@ -2193,13 +2194,15 @@ function retryFailedEarlyShellEnvProbe(): Promise<void> {
 }
 
 // The daemon spawn waits on this probe (0.2-2s), so start it with the process
-// rather than after the window opens. Windows probes the shell chosen in UI
-// settings, which are not loaded yet, so it still starts with the daemon.
-let earlyShellEnvProbe: Promise<void> | null = null;
-if (process.platform !== "win32") {
-	earlyShellEnvProbe = ensureShellEnv();
-	earlyShellEnvProbe.catch(() => undefined);
+// rather than after the window opens. Windows probes the terminal shell chosen
+// in UI settings, so it reads that setting now, from the same file app ready
+// loads it from, instead of waiting for it.
+if (process.platform === "win32") {
+	const runFile = runFilePath();
+	if (runFile) terminalShellPreference = readUiSettingsSync(path.dirname(runFile)).terminalShell;
 }
+let earlyShellEnvProbe: Promise<void> | null = ensureShellEnv();
+earlyShellEnvProbe.catch(() => undefined);
 
 // One id per app launch, minted eagerly so every daemon spawn in this process
 // (including supervisor restarts) reports the same run. An explicit
@@ -5979,14 +5982,12 @@ app.whenReady().then(async () => {
 	exitFeedbackFacts.start();
 	// Boot the daemon alongside the window, not after it: the board cannot show
 	// until the daemon answers. createWindow links the browser runtime itself
-	// when the daemon is already ready by the time the window exists. Windows
-	// keeps the old order until this path has been tried there. Most macOS and
-	// Linux launches already started it before the app was ready (end of this
-	// file). Those skip this call: if that daemon already exited (a crash, or
-	// `ao stop` during startup), its exit handler owns the restart decision and
-	// a second start here would override it.
-	const daemonStartsWithWindow = process.platform !== "win32";
-	if (daemonStartsWithWindow && !daemonStartedEarly) startDaemonAtLaunch();
+	// when the daemon is already ready by the time the window exists. Most macOS
+	// and Linux launches already started it before the app was ready (end of
+	// this file). Those skip this call: if that daemon already exited (a crash,
+	// or `ao stop` during startup), its exit handler owns the restart decision
+	// and a second start here would override it.
+	if (!daemonStartedEarly) startDaemonAtLaunch();
 	await createWindow();
 	if (browserQuitRequested) return;
 	// Not awaited: launch must not wait on this network fetch (up to 10 s). It
@@ -6052,7 +6053,6 @@ app.whenReady().then(async () => {
 			})
 			.catch((err) => console.warn("stale AO copy cleanup failed:", err));
 	}
-	if (!daemonStartsWithWindow) startDaemonAtLaunch();
 	initAutoUpdates();
 
 	// Windows/Linux: on first launch, the deep-link URL may arrive as a
