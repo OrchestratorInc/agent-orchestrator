@@ -2,20 +2,209 @@ package acp
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func TestACPCompletionDrainsQueuedCrossSessionSend(t *testing.T) {
+	dir, workspace := t.TempDir(), t.TempDir()
+	st := sqlitetest.MustOpenAt(t, dir)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		const projectID = "queued-acp-project"
+		now := time.Now().UTC()
+		if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: projectID, Path: dir, RegisteredAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		session, err := st.CreateSession(ctx, domain.SessionRecord{
+			ProjectID: projectID, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+			Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts := make(chan acpsdk.PromptRequest, 4)
+		finishFirst := make(chan struct{})
+		agent := &fakeAgent{customPrompt: func(ctx context.Context, req acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+			prompts <- req
+			if req.MessageId != nil && *req.MessageId == "first" {
+				select {
+				case <-finishFirst:
+				case <-ctx.Done():
+					return acpsdk.PromptResponse{}, ctx.Err()
+				}
+			}
+			return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+		}}
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Capabilities: ports.ChatCapabilities{
+				ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+				ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true,
+			},
+			Probe:  func(context.Context) error { return nil },
+			Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		}, nil)
+		driver.useTestProcess(fakeSpawn(agent))
+		gated := &completionGateDriver{Driver: driver}
+		svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Drivers: completionGateRegistry{gated}, NewID: uuid.NewString})
+		ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+			SessionID: session.ID, ProjectID: projectID, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, WorkspacePath: workspace,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conv := gated.conv
+		t.Cleanup(func() {
+			go func() {
+				for range conv.conversation.Events() {
+				}
+			}()
+			close(conv.forwarded)
+			if err := ctrl.Close(context.Background()); err != nil {
+				t.Errorf("close controller: %v", err)
+			}
+		})
+		forward := func() ports.ChatEvent {
+			event := nextEvent(t, conv.conversation.Events())
+			conv.forwarded <- event
+			return event
+		}
+		if _, err := ctrl.Send(ctx, ports.ChatUserMessage{Text: "first", ClientMessageID: "first"}); err != nil {
+			t.Fatal(err)
+		}
+		state := forward()
+		for state.ControllerState != ports.ChatControllerBusy {
+			state = forward()
+		}
+		synctest.Wait()
+		if len(prompts) != 1 {
+			t.Fatalf("provider received %d initial requests, want 1", len(prompts))
+		}
+		<-prompts
+		queued, err := svc.Send(ctx, session.ID, ports.ChatUserMessage{
+			Text: "queued relay", ClientMessageID: "relay", Origin: domain.MessageOriginAutomation, SenderSessionID: "sender",
+		})
+		if err != nil || queued.State != domain.TurnStateQueued || queued.ProviderTurnID != "" {
+			t.Fatalf("relay did not queue: state=%q provider turn=%q err=%v", queued.State, queued.ProviderTurnID, err)
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		if _, err := db.Exec(`CREATE TABLE failed_turn_states (id TEXT NOT NULL);
+			CREATE TRIGGER record_failed_turn AFTER UPDATE OF state ON conversation_turns
+			WHEN NEW.state = 'failed' AND OLD.state <> NEW.state BEGIN
+				INSERT INTO failed_turn_states VALUES (NEW.id);
+			END;`); err != nil {
+			t.Fatal(err)
+		}
+
+		close(finishFirst)
+		if event := forward(); event.Kind != ports.ChatEventAccountChanged {
+			t.Fatalf("before completion: got %q, want account recovery", event.Kind)
+		}
+		synctest.Wait()
+		conv.handleNotification(acpsdk.ClientMethodSessionUpdate, json.RawMessage(`{"sessionId":"`+conv.ProviderConversationID()+`","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"background","taskType":"command"}}`))
+		if task, ok := conv.backgroundObserved.Get("background"); !ok || task.State != "running" {
+			t.Fatalf("background task was not recorded at the completion boundary: %+v", task)
+		}
+		conv.mu.Lock()
+		active := conv.activeTurn
+		conv.mu.Unlock()
+		if active != "" {
+			t.Errorf("completion blocked on publication while activeTurn = %q, want a sendable slot", active)
+		}
+		if event := forward(); event.Kind != ports.ChatEventTurnCompleted {
+			t.Fatalf("got %q, want completion", event.Kind)
+		}
+		synctest.Wait()
+		beforeReady, err := st.TurnByID(ctx, queued.ID)
+		if err != nil || beforeReady.State.Terminal() || beforeReady.ProviderTurnID == "" {
+			t.Fatalf("relay after completion drain: state=%q provider turn=%q error=%q read error=%v",
+				beforeReady.State, beforeReady.ProviderTurnID, beforeReady.ErrorMessage, err)
+		}
+		completed := forward()
+		for completed.Kind != ports.ChatEventTurnCompleted || completed.ProviderTurnID != beforeReady.ProviderTurnID {
+			completed = forward()
+		}
+		synctest.Wait()
+		settled, err := st.TurnByID(ctx, queued.ID)
+		if err != nil || settled.State != domain.TurnStateCompleted || settled.ProviderTurnID != beforeReady.ProviderTurnID {
+			t.Fatalf("original relay row was not completed: %+v, err=%v", settled, err)
+		}
+		if got := len(prompts); got != 1 {
+			t.Fatalf("provider received %d requests after the initial prompt, want 1", got)
+		}
+		request := <-prompts
+		if request.MessageId == nil || *request.MessageId != "relay" || len(request.Prompt) != 1 ||
+			request.Prompt[0].Text == nil || request.Prompt[0].Text.Text != "queued relay" {
+			t.Fatalf("provider received a different request: %+v", request)
+		}
+		var failedTransitions int
+		if err := db.QueryRow(`SELECT count(*) FROM failed_turn_states WHERE id = ?`, queued.ID).Scan(&failedTransitions); err != nil {
+			t.Fatal(err)
+		}
+		if failedTransitions != 0 {
+			t.Fatalf("relay entered failed state %d times", failedTransitions)
+		}
+	})
+}
+
+type completionGateDriver struct {
+	*Driver
+	conv *completionGateConversation
+}
+
+type completionGateRegistry struct{ driver *completionGateDriver }
+
+func (r completionGateRegistry) Driver(_ domain.AgentHarness) (ports.ChatDriver, error) {
+	return r.driver, nil
+}
+
+func (r completionGateRegistry) SupportsChat(_ domain.AgentHarness) bool { return true }
+
+func (d *completionGateDriver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	opened, err := d.Driver.Start(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	conv := opened.(*conversation)
+	conv.eventMu.Lock()
+	defer conv.eventMu.Unlock()
+	forwarded := make(chan ports.ChatEvent, cap(conv.events))
+	for len(conv.events) > 0 {
+		forwarded <- <-conv.events
+	}
+	conv.events = make(chan ports.ChatEvent)
+	d.conv = &completionGateConversation{conversation: conv, forwarded: forwarded}
+	return d.conv, nil
+}
+
+type completionGateConversation struct {
+	*conversation
+	forwarded chan ports.ChatEvent
+}
+
+func (c *completionGateConversation) Events() <-chan ports.ChatEvent { return c.forwarded }
 
 func TestControllerReadyReleasesActiveTurn(t *testing.T) {
 	conv := &conversation{
