@@ -26,8 +26,10 @@ export function TaskEffortPicker({
 	value,
 	defaultEffort,
 	availability,
+	unverified,
+	agentId,
 	footer,
-}: TaskComposerEffortControl & { defaultEffort?: string; availability: EffortAvailability; footer?: ReactNode }) {
+}: TaskComposerEffortControl & { defaultEffort?: string; availability: EffortAvailability; unverified?: boolean; agentId?: string; footer?: ReactNode }) {
 	return (
 		<EffortPicker
 			label={label}
@@ -36,6 +38,8 @@ export function TaskEffortPicker({
 			choices={options.map((option) => ({ value: option }))}
 			defaultEffort={defaultEffort}
 			availability={availability}
+			unverified={unverified}
+			agentId={agentId}
 			onChange={onChange}
 			triggerClassName="composer-chip composer-toolbar-option w-fit"
 			menuClassName={COMPOSER_MENU_WIDTH}
@@ -118,6 +122,9 @@ export function TaskModelPicker({
 			aria-label={t("newTask.model")}
 			value={value}
 			models={displayModels}
+			catalogLoaded={catalog !== undefined}
+			catalogSource={catalog?.source}
+			catalogCustomEndpoint={catalog?.customEndpoint}
 			allowCustom={allowNativeSelection ? catalog?.allowCustom : directEntry}
 			customModelEntry={allowNativeSelection ? catalog?.customModelEntry : directEntry ? "direct" : catalog?.customModelEntry === "configured" ? "configured" : "none"}
 			onCustom={acceptsCustom ? onModelChange : undefined}
@@ -165,7 +172,17 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const { agentId, catalog, value, mode, effort, onEffortChange, onValidityChange } = props;
 	const models = catalog?.models;
 	const selectedModel = value || models?.find((item) => item.isDefault)?.id || "";
-	const { selected, invalidEffort } = useModelTuning({ models, model: selectedModel, effort, onEffortChange, onEffortReset: props.onEffortReset });
+	const { selected, invalidEffort } = useModelTuning({
+		models,
+		model: selectedModel,
+		effort,
+		onEffortChange,
+		onEffortReset: props.onEffortReset,
+		catalogLoaded: catalog !== undefined,
+		catalogSource: catalog?.source,
+		catalogCustomEndpoint: catalog?.customEndpoint,
+		agentId,
+	});
 	const problemId = useId();
 	const problem = props.warning ?? (invalidEffort ? t("settings.models.unsupportedTuning", { role: "" }) : undefined);
 	// Only an agent with no models to pick, or a level its model no longer offers, cannot be saved;

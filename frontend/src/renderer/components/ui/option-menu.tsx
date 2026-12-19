@@ -174,6 +174,10 @@ export function OptionMenuLabel({
 // Item
 // ---------------------------------------------------------------------------
 
+export function useCloseOptionSubmenu() {
+	return useContext(CloseSubmenu);
+}
+
 export function OptionMenuItem({
 	className,
 	active,

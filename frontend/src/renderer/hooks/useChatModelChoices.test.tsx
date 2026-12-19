@@ -15,7 +15,7 @@ vi.mock("./useAgentModelsQuery", () => ({
 					{ id: "claude-opus-5-5", label: "Opus 5.5", requiresVersion: "2.1.280", unavailableReason: "Requires Claude Code 2.1.280 or newer." },
 				],
 			}
-			: { agentId, models: [{ id: "saved-model", label: "Saved Model", isDefault: true }] },
+			: { agentId, source: agentId === "codex" ? "configured" : "provider", models: [{ id: "saved-model", label: "Saved Model", isDefault: true }] },
 	}),
 }));
 
@@ -59,6 +59,13 @@ describe("useChatModelChoices", () => {
 		const { result } = renderHook(() => useChatModelChoices("codex", [], undefined, undefined, undefined, true), { wrapper });
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(result.current.models).toEqual([]);
+	});
+
+	it("loads catalog provenance for a listed live model without effort metadata", async () => {
+		const gateway: ChatModel[] = [{ id: "gateway-model", displayName: "Gateway model", default: true }];
+		const { result } = renderHook(() => useChatModelChoices("codex", gateway, undefined, "gateway-model", undefined, true), { wrapper });
+		await waitFor(() => expect(result.current.catalogSource).toBe("configured"));
+		expect(result.current.models).toEqual(gateway);
 	});
 
 	it("does not add the saved catalog beside a provider's own model option", async () => {
