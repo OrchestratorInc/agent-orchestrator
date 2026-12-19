@@ -63,6 +63,41 @@ jobs:
     with:
       native: ${{ needs.changes.outputs.full == 'true' }}
 
+  # Pilot: show a separate red check if Windows fails, without making the
+  # aggregate merge gate depend on it before we measure runtime/stability.
+  windows-smoke:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.lanes), 'windows-smoke')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Run real ConPTY and Git worktree lifecycle smoke
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ao-windows-smoke.jsonl'
+          go test -json -tags ao_windows_smoke -count=1 -timeout=3m ./internal/windowssmoke | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'Windows smoke test failed' }
+          $events = Get-Content -LiteralPath $log | ForEach-Object { $_ | ConvertFrom-Json }
+          foreach ($shell in @('powershell', 'cmd')) {
+            $test = "TestNativeWindowsWorktreeShellLifecycle/$shell"
+            if (-not ($events | Where-Object { $_.Test -eq $test -and $_.Action -eq 'pass' })) {
+              throw "Windows coverage missing: $test did not pass (skipped or not run)"
+            }
+          }
+          'Windows smoke: PowerShell and CMD both ran and passed.' >> $env:GITHUB_STEP_SUMMARY
+
   frontend:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
