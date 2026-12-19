@@ -37,6 +37,15 @@ export function daemonSentryDsn(override: string | undefined, version: string, i
 }
 
 export const SAFE_FUNCTION = /^[A-Za-z_$][A-Za-z0-9_$.:<>]*$/;
+export const SAFE_QUERY_KEY_HASH = /^[0-9a-f]{8}$/;
+
+// A key root can hold data, so only its FNV-1a hash leaves the renderer.
+export function queryKeyHash(root: string): string {
+	let hash = 0x811c9dc5;
+	for (const char of root) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193);
+	return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
 export const SAFE_APP_ASSET = /^assets\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}-[A-Za-z0-9_-]{8,16}\.(?:js|mjs)$/;
 
 // Stack text is writable by JavaScript. Only fixed names can cross the sender.

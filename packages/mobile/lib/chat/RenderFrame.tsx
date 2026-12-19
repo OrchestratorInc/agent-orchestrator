@@ -1,14 +1,14 @@
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, StyleSheet, Text, View, useWindowDimensions, type ViewInstance } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { WebView } from "react-native-webview";
 import { AppSymbol } from "../AppSymbol";
 import { authHeaders, httpBase } from "../config";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { iconSize, radius, space, touchTarget, type } from "../tokens";
@@ -70,7 +70,8 @@ export function useRenderTheme(): RenderTheme {
  * `cloud` says which of the two it is.
  */
 export function useRenderSource(path: string, attempt = 0): { uri?: string; headers?: Record<string, string>; available: boolean; cloud: boolean } {
-	const { config: verified, machine } = useApp();
+	const verified = useAppSelector((state) => state.config);
+	const machine = useAppSelector((state) => state.machine);
 	// A page on screen keeps what it loaded with through an app switch, so it
 	// does not reload; one mounted while the connection is away waits for it to
 	// be verified (see useLastVerifiedConfig).
@@ -199,12 +200,12 @@ export const RenderFrame = memo(function RenderFrame({ render }: { render: Rende
 	// The whole frame is the button: Android ripples across it, over the page;
 	// iOS highlights the chip that marks it.
 	const expandFeedback = usePressFeedback("row", { foreground: true });
-	const { currentHostId } = useApp();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
 	const [attempt, setAttempt] = useState(0);
 	// Held through an app switch: the frame stays as it is instead of folding to
 	// its title and loading its page again on return.
 	const { available, cloud } = useRenderSource(render.path, attempt);
-	const frame = useRef<View>(null);
+	const frame = useRef<ViewInstance>(null);
 	const { height: viewportHeight } = useWindowDimensions();
 	const [width, setWidth] = useState<number>();
 	const [contentHeight, setContentHeight] = useState<number>();

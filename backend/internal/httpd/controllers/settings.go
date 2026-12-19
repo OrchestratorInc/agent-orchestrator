@@ -17,7 +17,7 @@ import (
 type SettingsService interface {
 	Get(ctx context.Context) (settingssvc.Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (settingssvc.Snapshot, error)
-	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error)
+	UpdateHarnessDefault(ctx context.Context, agent domain.AgentHarness, disabledModels *[]string, permissions *domain.PermissionMode) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCanvas(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -42,6 +42,15 @@ type SettingsController struct {
 	ClaudeInChrome ClaudeInChromeStatusSource
 	// DataDir holds this computer's id for Cloud skills.
 	DataDir string
+	// Orchestrators marks each orchestrator's conversation when Orchestrator
+	// V2 is turned off; nil leaves the conversations unmarked.
+	Orchestrators OrchestratorModeMarker
+}
+
+// OrchestratorModeMarker marks, in each project's orchestrator conversation,
+// where it went back from Orchestrator V2 to V1.
+type OrchestratorModeMarker interface {
+	MarkOrchestratorsV1(ctx context.Context)
 }
 
 // Register mounts the settings routes.
@@ -53,6 +62,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	c.registerSharedSkills(r)
 	r.Patch("/settings/canvas", c.setCanvas)
 	r.Patch("/settings/bots-experience", c.setBotsExperience)
+	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
 	r.Get("/settings/claude-in-chrome", c.getClaudeInChrome)
@@ -202,6 +212,45 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// OrchestratorModeSettings switches the Orchestrator mode. It is separate
+// from SettingsService so services that predate V2 need not implement it.
+type OrchestratorModeSettings interface {
+	SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode) (settingssvc.Snapshot, error)
+}
+
+// setOrchestratorMode switches which interface the app shows. Nothing in the
+// daemon reads it; going back to V1 marks the orchestrators' conversations.
+func (c *SettingsController) setOrchestratorMode(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(OrchestratorModeSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/orchestrator-mode")
+		return
+	}
+	var req UpdateOrchestratorModeRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	snapshot, err := svc.SetOrchestratorMode(r.Context(), req.Mode)
+	if errors.Is(err, settingssvc.ErrInvalidOrchestratorMode) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"ORCHESTRATOR_MODE_INVALID", "mode must be v1 or v2", nil)
+		return
+	}
+	if errors.Is(err, settingssvc.ErrOrchestratorModeUnsupported) {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/orchestrator-mode")
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if c.Orchestrators != nil && req.Mode == domain.OrchestratorModeV1 {
+		// The mode is saved; the markers are written even if the client has gone.
+		c.Orchestrators.MarkOrchestratorsV1(context.WithoutCancel(r.Context()))
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
@@ -425,6 +474,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
 		BotsExperience:         snapshot.BotsExperience,
+		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
 		SessionRetentionDays:   snapshot.SessionRetentionDays,
 		CloudEnabled:           offering.CloudEnabled(),
 		AccountHandoff:         snapshot.AccountHandoff,
@@ -443,12 +493,12 @@ func (c *SettingsController) setHarnessDefault(w http.ResponseWriter, r *http.Re
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.DisabledModels == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "disabledModels is required; use an empty list to offer every model", nil)
+	if req.DisabledModels == nil && req.Permissions == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "disabledModels or permissions is required; use an empty disabledModels list to offer every model", nil)
 		return
 	}
 	agent := domain.AgentHarness(chi.URLParam(r, "agent"))
-	snapshot, err := c.Svc.SetHarnessDefault(r.Context(), agent, domain.HarnessDefault{DisabledModels: *req.DisabledModels})
+	snapshot, err := c.Svc.UpdateHarnessDefault(r.Context(), agent, req.DisabledModels, req.Permissions)
 	if errors.Is(err, settingssvc.ErrUnknownHarness) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "HARNESS_NOT_FOUND", err.Error(), nil)
 		return

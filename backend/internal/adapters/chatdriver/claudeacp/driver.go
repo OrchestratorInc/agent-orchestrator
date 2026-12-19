@@ -103,13 +103,14 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		OnAuthRejected:        claudeAuthRejected(onAuthRejected),
 		PromptResponseFailure: claudePromptResponseFailure,
 		CanHibernate:          claudeCanHibernate,
-		BackgroundTasks:       claudeBackgroundTasks,
+		WatchBackgroundTasks:  claudeBackgroundTasks,
 		AsyncTasks:            true,
 		StopBackgroundTask:    claudeStopBackgroundTask,
 		BackgroundTaskOutput:  claudeBackgroundTaskOutput,
 		MCPSignIn:             claudeMCPSignIn,
 		MCPToggle:             claudeMCPToggle,
 		HistoryNotice:         claudeTranscriptNotice,
+		AgentNotice:           claudeAgentNotice,
 		// claude-agent-acp keeps one TaskCreate/TaskUpdate list for the session
 		// and re-sends it at the start of every prompt while a task is unfinished.
 		PlansSpanTurns: true,
@@ -186,10 +187,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				selected = models[0].ID
 			}
 			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
-			share := runtimeLaunch.sharedEntry != "" && cfg.SessionID != "" && cfg.DataDir != "" && cfg.SkillSessionID == cfg.SessionID &&
-				!cfg.DisableTools && !cfg.ReadOnly &&
-				env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
-				env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
+			share := runtimeLaunch.sharedEntry != "" && sharesClaudeHost(cfg, env)
 			if share {
 				runtimeLaunch.args = []string{runtimeLaunch.sharedEntry}
 			}
@@ -212,6 +210,13 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		},
 		ReadOnly: claudeReadOnlySession,
 	}, log)}
+}
+
+func sharesClaudeHost(cfg acpdriver.LaunchConfig, env map[string]string) bool {
+	return cfg.SessionID != "" && cfg.DataDir != "" && cfg.SkillSessionID == cfg.SessionID &&
+		!cfg.DisableTools && !cfg.ReadOnly && !cfg.RequireHistory &&
+		env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
+		env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
 }
 
 // claudeReadOnlySession runs a review-owned Chat the way AO runs a reviewer
@@ -578,7 +583,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// running/idle report is the only sign that the agent is working.
 	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 	// Also per session, so a choice made after the adapter started still applies.
-	options := map[string]any{}
+	// Remote Control stays off in AO chats: the flag settings layer outranks the
+	// user's settings and /config, so claude-agent-acp never starts it on a wake.
+	options := map[string]any{"settings": map[string]any{"remoteControlAtStartup": false}}
 	if cfg.PromptSuggestions && !cfg.DisableTools {
 		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
 		// the adapter drops it unless it is forwarded raw.
@@ -594,6 +601,8 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	if cfg.DisableTools {
 		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
 		env["DISABLE_PROMPT_CACHING"] = "1"
+		// With a title set, Claude Code skips its own model call to name the session.
+		options["title"] = "Background task"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
@@ -605,6 +614,12 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	} else {
 		// Starting a subagent asks no more than Claude's own Agent tool does.
 		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
+		if cfg.NoFileEdits {
+			// The workspace stays read-only in every mode, bypass included, whatever
+			// the user's own allow rules say. Edits elsewhere ask, and AO allows only
+			// those inside the orchestrator's artifacts folder.
+			options["disallowedTools"] = claudecode.WorkspaceEditDenials(cfg.WorkspacePath)
+		}
 		if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
 			options["extraArgs"] = chrome
 		}

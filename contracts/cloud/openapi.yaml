@@ -52,6 +52,44 @@ paths:
                 $ref: "#/components/schemas/CurrentAccount"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/default-interface:
+    put:
+      operationId: putDefaultInterface
+      tags: [Account]
+      description: >-
+        Records the caller's current default worker session interface, the
+        desktop's "Default session interface" setting. A worker an
+        orchestrator of the caller's spawns (ao spawn) starts in it, so a
+        change applies to later spawns of orchestrators created before it. A
+        harness without a Chat controller starts in tui either way. The
+        desktop sends it when the setting changes and when it connects.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutDefaultInterfaceInput"
+      responses:
+        "200":
+          description: The recorded default.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutDefaultInterfaceInput"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: validation_error. interfaceMode is not tui or chat.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/data-retention:
     get:
       operationId: getDataRetention
@@ -617,6 +655,10 @@ paths:
     patch:
       operationId: renameAgentAccount
       tags: [Providers]
+      description: >-
+        Renames the account and, when color is given, sets its color ("" clears
+        it). 409 AGENT_ACCOUNT_COLOR_TAKEN when another account of the same
+        agent already uses the color.
       requestBody:
         required: true
         content:
@@ -704,6 +746,7 @@ paths:
   /api/cloud/v1/me/agent-accounts/limits:
     get:
       operationId: listAgentAccountLimits
+      x-ao-key-level: read
       tags: [Providers]
       description: >-
         The latest reading of each of the authenticated user's subscription
@@ -1004,7 +1047,9 @@ paths:
         cancel); finish it with completeArtifactShareFileUpload. 400
         invalid_request for a path that is absolute, has an empty, "." or
         ".." segment, a backslash or a control character, or is reserved
-        (raw, or under _ao/ or a first segment starting with ~); 429
+        (raw, or under _ao/ or a first segment starting with ~, but for a
+        CDN copy's ~lib/<host>/... path with its sourceUrl, on a control plane
+        that says pageLibraries); 429
         artifact_share_rate_limited past the hourly allowance. A control
         plane that predates included files answers 404. 415
         artifact_share_type_unsupported for a video the control plane does
@@ -1052,6 +1097,66 @@ paths:
                 $ref: "#/components/schemas/ArtifactShareFileUploaded"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/artifact-shares/uploads/files/attach:
+    post:
+      operationId: attachArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Attaches a batch of a page's finished files, by the fileTokens
+        completeArtifactShareFileUpload answered, to the page's upload, to be
+        published together when it is finalized with stagedFiles. A page may
+        use any number of files; one request attaches at most 1,000 (400
+        artifact_share_too_many_files). Attaching a path again replaces the
+        file attached there, so a batch may be sent again. 400
+        artifact_share_upload_invalid for an upload token that is not this
+        user's page upload or has expired, or a fileToken that is not one of
+        this upload's link. Present when ArtifactShareList.pageFileBatches is
+        true; a control plane that predates it answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArtifactShareAttachFilesInput"
+      responses:
+        "200":
+          description: The files attached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactShareAttachedFiles"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/artifact-shares/uploads/files/keep:
+    post:
+      operationId: keepArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Attaches to a republish, as attachArtifactShareFiles does, the files
+        the link already serves unchanged: at the same path, with the same
+        size and SHA-256. They are not uploaded again and do not count
+        against the hourly allowance. Answers the paths kept; the client
+        uploads and attaches the rest. Only an update of an active link
+        (createArtifactShareUpload with shareId) keeps anything. When another
+        publish replaces a kept file before this one is finalized,
+        finalizeArtifactShare answers 409 artifact_share_upload_gone and the
+        client publishes again without keeping. At most 1,000 files per
+        request. Present when ArtifactShareList.pageFileBatches is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArtifactShareKeepFilesInput"
+      responses:
+        "200":
+          description: The files kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactShareKeptFiles"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/artifact-shares/finalize:
     post:
       operationId: finalizeArtifactShare
@@ -1066,8 +1171,10 @@ paths:
         cancelled or expired (start again); 400 artifact_share_upload_invalid
         for a token that is not this user's or has expired, or a fileToken
         that is not one of this upload's link; 400
-        artifact_share_too_many_files for more than 200 files; 409
-        artifact_share_upload_gone when an included file's upload expired.
+        artifact_share_too_many_files for more than 1,000 files listed (attach
+        more with attachArtifactShareFiles and finalize with stagedFiles);
+        409 artifact_share_upload_gone when an included file's upload expired
+        or a kept file was replaced.
       requestBody:
         required: true
         content:
@@ -1490,6 +1597,7 @@ paths:
           enum: [claude-code, codex, cursor, opencode, agy]
     get:
       operationId: listUserAgentModels
+      x-ao-key-level: read
       tags: [Providers]
       description: >-
         The models and reasoning efforts a new Cloud task for this agent runs
@@ -2453,7 +2561,10 @@ paths:
       tags: [GitHub]
       responses:
         "201":
-          description: A short-lived GitHub App installation attempt.
+          description: >-
+            A short-lived GitHub App installation attempt, or, when one of the
+            caller's connections needs their GitHub authorization again, a
+            short-lived GitHub authorization attempt.
           content:
             application/json:
               schema:
@@ -2589,6 +2700,201 @@ paths:
                 properties:
                   project:
                     $ref: "#/components/schemas/Project"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/orchestrators:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: createOrchestrator
+      tags: [Projects]
+      description: >-
+        Create an Orchestrator V2 orchestrator: a project with no repository
+        yet (standalone, its repositoryUrl a placeholder), private to the
+        caller (privateOrchestrator) and with its look and name already set
+        (identity). Only its owner lists it, is a member of it and starts sessions
+        in it; anyone else reaches it only through a share. Repositories are
+        added afterwards with POST .../repos. No session starts here: the
+        orchestrator starts on POST .../orchestrator/ensure-chat. Offered when
+        offering.features lists orchestrators. A name another of the caller's
+        private orchestrators has, ignoring case, is refused with 409 and
+        error code orchestrator_name_taken; other people's private
+        orchestrators reserve nothing. name, color and objective set the
+        identity; config may not carry identity (nor source, layout, repos or
+        the legacy coder.extraRepos, in any case), so there is one source for
+        it and the project starts with no repository (422 validation_error
+        otherwise). Its creator is its owner, so config may set Setup,
+        Cleanup and rules without an organization admin.
+        orchestratorId keeps the permanent id of an orchestrator that already
+        has one, such as a local orchestrator moving to Cloud; without it the
+        orchestrator gets a new one.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrchestratorInput"
+      responses:
+        "201":
+          description: Orchestrator project created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/identity:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    patch:
+      operationId: setOrchestratorIdentity
+      tags: [Projects]
+      description: >-
+        Change how Orchestrator V2 shows the project's orchestrator: its name,
+        look, objective and whether its first-open setup is done. Omitted or
+        null fields are kept; an empty name goes back to the project's name.
+        The objective is added to the orchestrator's instructions, so only the
+        owner of a private orchestrator or an organization owner or admin may
+        change it (403 admin_required). A name another orchestrator the caller
+        can see has, ignoring case, is refused with 409 and error code
+        orchestrator_name_taken: among the organization's shared projects for
+        a shared one, among its owner's private ones for a private one. Fields this version does not know, stored
+        in config.identity by a newer client, are kept. A stored config that
+        cannot be read refuses the change with 409 project_config_unreadable
+        and is left as it is. An edit is a use in Orchestrator V2, so the
+        orchestrator gets its permanent orchestratorId if it has none. Not
+        offered for a standalone agent (404).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetOrchestratorIdentityInput"
+      responses:
+        "200":
+          description: The project with its orchestrator's identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectRepositories
+      x-ao-key-level: read
+      tags: [Projects]
+      description: >-
+        Every repository the project's sessions check out, its main one first,
+        as one list. Empty for a project with no repository.
+      responses:
+        "200":
+          description: The project's repositories.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRepositoryList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: addProjectRepository
+      tags: [Projects]
+      description: >-
+        Add one repository the organization's GitHub App grants. The first
+        repository a project without one gains becomes its main repository
+        (the project is laid out as a workspace from then on); later ones are
+        additional repositories. A repository may be granted through any of
+        the GitHub App's installations, not only the main one's. Repositories
+        decide what every session checks out, so only the owner of a private orchestrator or an
+        organization owner or admin may add one (403 admin_required). A
+        repository already in the project is refused with 409
+        repository_already_added; one past the limit with 422
+        validation_error; one the organization does not grant with 404.
+        Sessions already running keep their checkouts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddProjectRepositoryInput"
+      responses:
+        "200":
+          description: The project and its repositories after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRepositoryChange"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos/{name}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: name
+        in: path
+        required: true
+        description: The repository's folder name, as listed.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+    delete:
+      operationId: removeProjectRepository
+      tags: [Projects]
+      description: >-
+        Remove one repository. Removing the main repository makes the next one
+        main, on the branch its entry pinned; removing the last leaves a
+        private orchestrator with no repository, as a new orchestrator starts,
+        while a shared project keeps at least one (422
+        project_needs_repository). A repository a Setup or Cleanup step runs
+        in is not removed, nor the main one while it has main-repository steps
+        and others remain (422 validation_error naming the step): change Setup
+        first. Same permission as adding one. Sessions already running keep
+        their checkouts.
+      responses:
+        "200":
+          description: The project and its repositories after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRepositoryChange"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator/ensure-chat:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: ensureChatOrchestrator
+      tags: [Projects, Sessions]
+      description: >-
+        Bring the project's orchestrator to Chat, as Orchestrator V2 does when
+        it opens a project: start one in Chat when none runs, switch a
+        terminal one to Chat through its interface transition, or answer the
+        one already in Chat. Asking again while a switch runs joins it
+        (switching). harness and model choose the agent only when a new
+        orchestrator starts and the project names none (config.orchestrator).
+        An agent with no Chat interface answers failed with reasonCode
+        chat_unsupported. Not offered for a standalone agent (404).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnsureChatOrchestratorInput"
+      responses:
+        "200":
+          description: Where the orchestrator is.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnsureChatOrchestratorResult"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/scratch:
@@ -3147,12 +3453,12 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteSession
-      x-ao-key-level: manage
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - name: deleteArtifacts
           in: query
-          description: Also delete the session's artifact files. A restored session comes back without them.
+          description: Also delete the session's artifact files. A restored session comes back without them. A service key needs manage for this; operate ends the session only.
           schema:
             type: boolean
         - name: moveId
@@ -3182,6 +3488,7 @@ paths:
           $ref: "#/components/responses/Error"
     patch:
       operationId: updateSession
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Renames the session: the title every viewer sees. Anyone who may write
@@ -4369,11 +4676,12 @@ paths:
         has. A control plane that predates files answers 400 invalid_request
         to a request that lists them.
 
-        Only a person publishes: the route accepts only a signed-in account
-        session, the bearer token of every user route. Worker, sandbox and
-        host credentials get 401, so a cloud session's agent cannot publish
-        its own files. Only the person who created the session shares its
-        files, under their own link limit: another member of the organization,
+        The route accepts only a signed-in account session, the bearer token
+        of every user route; worker, sandbox and host credentials get 401. A
+        cloud session's agent publishes its own files with
+        shareWorkerArtifact, as the person who created the session. Only the
+        person who created the session shares its files, under their own link
+        limit: another member of the organization,
         who may read them, gets 403 artifact_share_not_owner, as does anyone
         for a session with no creator on record; a guest of a shared project
         gets 404.
@@ -4396,6 +4704,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ArtifactSharePublishResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/share/files:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: stageSessionArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Copies a batch of the files the HTML page at path uses, at most 1,000,
+        for the link the page will be shared to, as shareSessionArtifact
+        copies a files list, and stages them. The first batch answers a
+        stageToken naming that link (shareId, or the page's document);
+        every later batch and shareSessionArtifact send it. A file the link
+        already serves at the same path and version is kept, not copied.
+        Copies count against the caller's hourly allowance (429
+        artifact_share_rate_limited with Retry-After); kept files and files
+        left out do not. Errors are shareSessionArtifact's. Present when
+        ArtifactShareList.pageFileBatches is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionArtifactShareFilesInput"
+      responses:
+        "200":
+          description: The batch staged.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionArtifactShareFilesStaged"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests:
@@ -4438,6 +4779,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: triggerSessionReviews
+      x-ao-key-level: operate
       tags: [Reviews]
       responses:
         "200":
@@ -4460,6 +4802,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: cancelSessionReviews
+      x-ao-key-level: operate
       tags: [Reviews]
       responses:
         "200":
@@ -5769,7 +6112,7 @@ paths:
     put:
       operationId: sessionSetChatSettings
       tags: [Sessions]
-      description: Set the model, reasoning effort, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream.
+      description: Set the model, reasoning effort, Fast mode, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream.
       requestBody:
         required: true
         content:
@@ -6441,6 +6784,42 @@ paths:
       responses:
         "202":
           description: Approval decision accepted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/inputs/{requestId}/resolve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: resolveChatInput
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Answer a question the agent asked (chat.input_requested): Claude's
+        AskUserQuestion or another ACP elicitation, or Codex's
+        request_user_input. accept carries the answers as content, keyed by
+        the requested schema's properties; decline and cancel carry none.
+        Allowed for the same people who may stop its turn (see cancelTurn).
+        409 once it is answered differently or its turn has ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatInputResolveInput"
+      responses:
+        "202":
+          description: The answer was recorded; chat.input_resolved follows on the session's events.
           content:
             application/json:
               schema:
@@ -7883,7 +8262,8 @@ paths:
         - workerAuth: []
       description: |
         Records uploaded versions and deletions for the worker's own session
-        in one transaction and appends an artifact.changed event. Each
+        in one transaction and appends an artifact.changed event, marked
+        agent: true with the paths new to the session as added. Each
         version must exist with the given size and SHA-256
         (artifact_version_missing or artifact_version_mismatch otherwise).
         Requires `worker:connect`.
@@ -7919,8 +8299,9 @@ paths:
         registered. A path with no committed file registers nothing and is
         absent from the result, so the caller asks again once the worker's sync
         has committed it. Registering a file again changes nothing; a newly
-        registered file appends an artifact.changed event and moves its
-        updatedAt. Requires `worker:connect`.
+        registered file appends an artifact.changed event (agent: true, the
+        newly registered paths as added) and moves its updatedAt. Requires
+        `worker:connect`.
       requestBody:
         required: true
         content:
@@ -7973,6 +8354,107 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkerRenderResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/share:
+    post:
+      operationId: shareWorkerArtifact
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Publishes a committed file of the worker's own session as a private
+        share link of the person who created the session, which is what ao
+        artifact share calls. It is the link that person gets from
+        shareSessionArtifact: it counts against their link limit, and sharing
+        the file again updates the link they already have for it, from any
+        client. The link opens only for that person until they make it public
+        or share it, in the app; once they have, sharing the file again is
+        refused with 409 artifact_share_user_shared and the link keeps what it
+        serves. files lists an HTML page's
+        files, as shareSessionArtifact's files do, except that each file's
+        sha256 is its current committed version in the session: the caller
+        finds them in the page and the session's committed files. A listed
+        file the session does not hold is named in pageFiles.missing. Without
+        files, an active link keeps the files it has. 404 for a file not yet
+        synced; 403 artifact_share_not_owner for a session with no creator on
+        record. Registered only while share links are on. Requires
+        `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkerArtifactShareInput"
+      responses:
+        "200":
+          description: The link already served this file, or was updated with it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactSharePublishResult"
+        "201":
+          description: A new link serves the file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactSharePublishResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/shares:
+    get:
+      operationId: listWorkerArtifactShares
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Lists the active share links of the worker's own session's files, of
+        the person who created the session, with who each is shared with:
+        what ao artifact shares prints. Links of the person's other files are
+        never listed. Registered only while share links are on. Requires
+        `worker:connect`.
+      responses:
+        "200":
+          description: The session's links.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerArtifactShareList"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/artifacts/shares/{shareId}:
+    parameters:
+      - name: shareId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: unpublishWorkerArtifactShare
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Unpublishes a link of the worker's own session's files, as
+        deleteArtifactShare does for its owner: what ao artifact unshare
+        calls. 404 for a link that is not one of the session's files' active
+        links. Requires `worker:connect`.
+      responses:
+        "204":
+          description: The link was revoked.
         "401":
           $ref: "#/components/responses/WorkerUnauthorized"
         "403":
@@ -8191,6 +8673,20 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "500":
           $ref: "#/components/responses/Error"
+        "502":
+          description: >-
+            With host, the machine could not be reached (HOST_UNREACHABLE) or
+            refused the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: With host, HOST_OFFLINE. The machine is offline; nothing was started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /api/cloud/v1/worker/children/{sessionId}:
     parameters:
       - $ref: "#/components/parameters/SessionId"
@@ -8333,6 +8829,19 @@ paths:
       description: |
         Completes a claimed durable command. The worker token epoch, request
         status, request expiry, and positive claim attempt are checked.
+
+        A large result may be sent gzip-compressed with `Content-Encoding:
+        gzip`; the size limit applies to the decompressed body. A body that
+        is not valid gzip is answered 400, and any other encoding 415, after
+        which a worker sends the result uncompressed.
+      parameters:
+        - name: Content-Encoding
+          in: header
+          required: false
+          description: "`gzip` for a compressed body; absent or `identity` for a plain one."
+          schema:
+            type: string
+            enum: [gzip, identity]
       requestBody:
         required: true
         content:
@@ -8354,6 +8863,12 @@ paths:
           $ref: "#/components/responses/WorkerScopeRequired"
         "409":
           description: The command is no longer claimed or has expired.
+          $ref: "#/components/responses/Error"
+        "413":
+          description: The (decompressed) result is larger than the control plane accepts; the request is failed.
+          $ref: "#/components/responses/Error"
+        "415":
+          description: The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING).
           $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/transport/{requestId}/fail:
     parameters:
@@ -9291,6 +9806,37 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/hosts/{hostId}/cloud-sessions:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    put:
+      operationId: setRemoteHostCloudSessions
+      tags: [Remote Hosts]
+      description: |
+        Turns on or off whether the account's own Cloud sessions may start
+        work on this machine with `ao spawn --host`. Off until turned on. Only
+        the account that lists the machine changes it; service keys cannot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: ["on"]
+              properties:
+                "on":
+                  type: boolean
+      responses:
+        "204":
+          description: Saved.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: "`not_found`: the account does not list this machine."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/push-devices/{installId}:
     parameters:
       - $ref: "#/components/parameters/PushInstallId"
@@ -9989,6 +10535,9 @@ components:
         updatedAt:
           type: string
           format: date-time
+        cloudSessions:
+          type: boolean
+          description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -11464,7 +12013,11 @@ components:
             usage credits (the credit operations under Billing,
             BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
             operations answer 404 CREDITS_DISABLED and a client shows no
-            credits. session-fork when sessions can be forked
+            credits. pull-request-actions when the control plane reads a
+            session's pull request details and writes comments, thread
+            resolves, state changes and a chosen merge method as the person;
+            without it a client reads no details, offers none of those writes
+            and sends no merge method. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
             no Fork. Empty when none apply.
           items:
@@ -12444,11 +12997,13 @@ components:
           $ref: "#/components/schemas/ProjectTrackerIntake"
         source:
           type: string
-          description: '"standalone" for a project created without a repository; "scratch" for one whose repository AO created.'
+          description: '"standalone" for a project created without a repository; "scratch" for one whose repository AO created; "orchestrator" for one created with POST .../orchestrators.'
         layout:
           $ref: "#/components/schemas/ProjectLayout"
         defaultComputeConnectionId:
           $ref: "#/components/schemas/ProjectDefaultComputeConnectionId"
+        identity:
+          $ref: "#/components/schemas/OrchestratorIdentity"
     ProjectLayout:
       type: string
       enum: [workspace]
@@ -12468,9 +13023,13 @@ components:
         (repositoryUrl). Every session clones each into its own folder beside
         the main checkout, named after the repository, and checks it out on
         the session branch, on every sandbox provider. Each must be a
-        github.com repository granted to the organization's GitHub App through
-        the same installation as the main one; none may repeat the main
-        repository or share a folder name with another. Replaces the legacy
+        github.com repository granted to the organization's GitHub App, through
+        any of its installations (it need not be the main one's, and may belong
+        to another GitHub account or organization); none may repeat the main
+        repository or share a folder name with another. Git fetch and push,
+        pull request creation and claiming, and pull request status work for a
+        repository from another installation; gh in AO Cloud sessions reaches
+        only the main repository's installation for now. Replaces the legacy
         coder.extraRepos, which is still read when repos is absent. A
         repository whose name starts with a dot is refused. Only organization
         owners and admins may set it.
@@ -13680,6 +14239,12 @@ components:
       additionalProperties: false
       required: [displayName]
       properties:
+        orchestratorId:
+          description: >-
+            The permanent id of the orchestrator this project is, kept when an
+            orchestrator moves to Cloud (see OrchestratorId). Optional.
+          allOf:
+            - $ref: "#/components/schemas/OrchestratorId"
         displayName:
           type: string
           minLength: 1
@@ -13717,6 +14282,195 @@ components:
         present:
           type: boolean
           description: False for an additional repository that could not be cloned.
+    OrchestratorId:
+      type: string
+      format: uuid
+      description: >-
+        An orchestrator's permanent id: set the first time the project is used
+        in Orchestrator V2 (ensure-chat, an identity edit, or an orchestrator
+        made in V2) and never changed after. It is the same id a local
+        orchestrator has, kept when the orchestrator moves to Cloud. Unique in
+        the organization; another project's id is refused with 409
+        orchestrator_id_taken.
+    OrchestratorIdentityView:
+      type: object
+      additionalProperties: false
+      description: >-
+        Who the project's orchestrator is in Orchestrator V2. name is the
+        project's displayName until one is set (nameSet); color is a look
+        token, "colour" or "colour.character".
+      required: [name, color, setUp, nameSet]
+      properties:
+        orchestratorId:
+          $ref: "#/components/schemas/OrchestratorId"
+        name:
+          type: string
+        color:
+          type: string
+        objective:
+          type: string
+        setUp:
+          type: boolean
+          description: Whether its first-open setup (look and name) is done.
+        nameSet:
+          type: boolean
+    OrchestratorIdentity:
+      type: object
+      additionalProperties: true
+      description: >-
+        The stored part of OrchestratorIdentityView (config.identity). Written
+        with PATCH .../identity, and at creation from POST .../orchestrators'
+        name, color and objective; never through a project's config on create
+        or a settings PATCH. Fields a newer client stores are kept by older
+        servers' saves. Limits shared with local orchestrators: name up to 64
+        characters with no control characters or '@' and no leading or
+        trailing spaces; color "colour" or "colour.character", up to 32
+        characters; objective up to 16 KB.
+      properties:
+        name:
+          type: string
+          maxLength: 64
+          pattern: '^[^@\x00-\x1f\x7f]*$'
+        color:
+          type: string
+          maxLength: 32
+          pattern: '^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?$'
+        objective:
+          type: string
+          maxLength: 16384
+        setUp:
+          type: boolean
+    CreateOrchestratorInput:
+      type: object
+      additionalProperties: false
+      required: [name, color]
+      description: >-
+        name, color and objective are trimmed, then held to OrchestratorIdentity's
+        limits (name must not be empty); a value that breaks them is refused
+        with 422 validation_error.
+      properties:
+        name:
+          type: string
+        color:
+          type: string
+        objective:
+          type: string
+        orchestratorId:
+          $ref: "#/components/schemas/OrchestratorId"
+        config:
+          description: >-
+            Other project settings, as a repository project's create takes
+            them (agents, rules, Setup). The orchestrator's identity is name,
+            color and objective above only, and it starts with no repository:
+            a config carrying identity, source, layout, repos or the legacy
+            coder.extraRepos is refused with 422 validation_error. Add
+            repositories with POST .../repos.
+          allOf:
+            - $ref: "#/components/schemas/ProjectConfig"
+            - not:
+                anyOf:
+                  - required: [identity]
+                  - required: [source]
+                  - required: [layout]
+                  - required: [repos]
+                  - properties:
+                      coder:
+                        required: [extraRepos]
+                    required: [coder]
+    SetOrchestratorIdentityInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        Omitted or null fields keep their stored value. Name, color and
+        objective are trimmed, then held to OrchestratorIdentity's limits; a
+        value that breaks them is refused with 422 validation_error.
+      properties:
+        name:
+          type: [string, "null"]
+        color:
+          type: [string, "null"]
+        objective:
+          type: [string, "null"]
+        setUp:
+          type: [boolean, "null"]
+    ProjectRepositoryEntry:
+      type: object
+      additionalProperties: false
+      required: [name, url, main]
+      properties:
+        name:
+          type: string
+          description: The folder it is checked out in, unique in the project.
+        url:
+          type: string
+          format: uri
+        fullName:
+          type: string
+          description: GitHub owner/name.
+        githubRepositoryId:
+          type: string
+          pattern: "^[1-9][0-9]*$"
+        main:
+          type: boolean
+          description: The repository the project's GitHub access goes through.
+    ProjectRepositoryList:
+      type: object
+      additionalProperties: false
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectRepositoryEntry"
+    ProjectRepositoryChange:
+      type: object
+      additionalProperties: false
+      required: [project, repositories]
+      properties:
+        project:
+          $ref: "#/components/schemas/Project"
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectRepositoryEntry"
+    AddProjectRepositoryInput:
+      type: object
+      additionalProperties: false
+      required: [githubRepositoryId]
+      properties:
+        githubRepositoryId:
+          type: string
+          pattern: "^[1-9][0-9]*$"
+          description: A repository the organization's GitHub App grants (GET .../github/repositories).
+    EnsureChatOrchestratorInput:
+      type: object
+      additionalProperties: false
+      properties:
+        harness:
+          type: string
+        model:
+          type: string
+    EnsureChatOrchestratorResult:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [ready, switching, waiting, failed]
+          description: >-
+            ready: session is the orchestrator, in Chat. switching: its
+            interface transition (transitionId) is under way; ask again.
+            waiting: it is starting; ask again. failed: see reason.
+        session:
+          $ref: "#/components/schemas/Session"
+        transitionId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        reasonCode:
+          type: string
     ProjectResponse:
       type: object
       additionalProperties: false
@@ -13754,6 +14508,13 @@ components:
           description: >-
             True for a standalone agent's project: its owner's one worker
             session, with no orchestrator. Only its owner lists it.
+        privateOrchestrator:
+          type: boolean
+          description: >-
+            True for an orchestrator created with POST .../orchestrators: its
+            owner's own, listed and worked in only by them. Absent otherwise.
+        identity:
+          $ref: "#/components/schemas/OrchestratorIdentityView"
         canEditSandbox:
           type: boolean
           description: >-
@@ -13777,6 +14538,12 @@ components:
       additionalProperties: false
       required: [displayName, repositoryUrl, defaultBranch]
       properties:
+        orchestratorId:
+          description: >-
+            The permanent id of the orchestrator this project is, kept when an
+            orchestrator moves to Cloud (see OrchestratorId). Optional.
+          allOf:
+            - $ref: "#/components/schemas/OrchestratorId"
         displayName:
           type: string
           minLength: 1
@@ -14152,6 +14919,13 @@ components:
         updatedAt:
           type: string
           format: date-time
+        userAuthorizationRequired:
+          type: boolean
+          description: >-
+            Set when this user-scoped connection acts with the caller's GitHub
+            authorization and they no longer have one: its repositories return
+            once they authorize GitHub again, which startGitHubInstallation then
+            offers. Absent otherwise.
     GitHubInstallationStart:
       type: object
       additionalProperties: false
@@ -14160,6 +14934,10 @@ components:
         installationUrl:
           type: string
           format: uri
+          description: >-
+            The GitHub page to open: installing the GitHub App, or GitHub's
+            authorization page when one of the caller's connections has
+            userAuthorizationRequired set.
         expiresAt:
           type: string
           format: date-time
@@ -14280,6 +15058,12 @@ components:
       additionalProperties: false
       required: [githubRepositoryId]
       properties:
+        orchestratorId:
+          description: >-
+            The permanent id of the orchestrator this project is, kept when an
+            orchestrator moves to Cloud (see OrchestratorId). Optional.
+          allOf:
+            - $ref: "#/components/schemas/OrchestratorId"
         githubRepositoryId:
           type: string
           pattern: "^[1-9][0-9]*$"
@@ -15036,6 +15820,22 @@ components:
         sandboxProviderConnectionId:
           type: string
           format: uuid
+        host:
+          type: string
+          maxLength: 120
+          description: >-
+            Starts the worker on one of the session creator's linked machines
+            instead, by id or name (`ao spawn --host`), in that machine's
+            project for this project's repository. Refused with 403
+            HOST_REFUSED, naming the rule, unless the session was started by
+            its creator (not by an automation, a bot or a service key) in a
+            project shared with no one else, the machine's cloudSessions is on,
+            every service key that has messaged the session can itself start
+            sessions on the machine, and the machine has exactly one project
+            for the repository; 503
+            HOST_OFFLINE when the machine is offline. The created session is
+            the machine's: it carries id, displayName, status, kind, harness,
+            projectId and branch.
         branch:
           type: string
           minLength: 1
@@ -15067,7 +15867,8 @@ components:
             orchestrator's harness and the orchestrator runs on that
             harness's own login; the orchestrator's creator's custom default
             for the worker's harness (setCustomModelHarnessDefault); the
-            harness default.
+            harness default. With agentAccountId the chain skips the
+            orchestrator's connection and the custom default.
         modelConnectionId:
           type: string
           format: uuid
@@ -15086,6 +15887,49 @@ components:
           description: >-
             Reasoning effort the worker's opening prompt runs with. Optional;
             empty uses the model's default.
+        interfaceMode:
+          $ref: "#/components/schemas/SessionInterfaceMode"
+          description: >-
+            Interface the worker starts in (ao spawn --interface). Optional:
+            omitted, the worker follows its owner's current default session
+            interface. A harness not listed in chatHarnesses starts in tui
+            either way, without an error. A value other than tui or chat is
+            refused with 422 validation_error. No capability advertises this
+            field to a worker: a control plane that predates it rejects the
+            whole create with 400 invalid_request, so a client sends it only
+            when its caller asked for an interface, and reports that error
+            rather than retrying without the field.
+        agentAccountId:
+          type: string
+          format: uuid
+          description: >-
+            One of the orchestrator's creator's accounts that the worker's
+            harness runs on (ao spawn --account); omitted, the creator's
+            default account for the harness. Naming an account picks the
+            harness's own login: the worker inherits neither the
+            orchestrator's custom model connection nor the creator's custom
+            default for the harness (setCustomModelHarnessDefault). Sent
+            with modelConnectionId it is refused with 400 invalid_request,
+            as on a session create. An account that is not the creator's, is
+            another harness's or is not signed in is refused with 422
+            AGENT_ACCOUNT_UNUSABLE; a
+            value that is not a UUID, or a control plane without agent
+            accounts, is refused with 400 invalid_request. No capability
+            advertises this field to a worker (CurrentAccount.agentAccounts
+            is read under user auth): a control plane that predates it
+            rejects the whole create with 400 invalid_request, so a client
+            sends it only when its caller named an account.
+        review:
+          type: boolean
+          description: >-
+            true starts the worker to review a pull request rather than work
+            on it (ao spawn --review): automatic CI and review-comment fixing
+            and AO's automatic review start off, and the worker never takes a
+            pull request from a live session that owns it. Omitted or false
+            keeps the project's defaults. No capability advertises this field
+            to a worker: a control plane that predates it rejects the whole
+            create with 400 invalid_request, so a client sends it only when
+            true.
     ChatMessageInput:
       type: object
       additionalProperties: false
@@ -15108,6 +15952,15 @@ components:
         reasoningEffort:
           type: string
           enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+        fastMode:
+          type: boolean
+          description: >-
+            Run the turn on the model's faster tier (Claude Code's Fast mode).
+            Send it only for a model whose ChatModel.supportsFast is true; a
+            control plane that predates it refuses the field. Omitted or false,
+            the owner's turn runs at standard speed. Like the model, everyone
+            else's turn runs with the owner's choice (SessionChatSettings),
+            whatever they send.
         mode:
           $ref: "#/components/schemas/SessionMode"
         approvalMode:
@@ -15191,6 +16044,33 @@ components:
           type: string
           minLength: 1
           maxLength: 256
+    ChatInputResolveInput:
+      description: >-
+        The answer to a chat.input_requested event, whose payload carries
+        requestId, turnId, mode (form or url), message, and for a form the
+        requested JSON schema (schema), for a url the url to open. Only accept
+        carries content (a form's answers; URL consent sends none). Its
+        chat.input_resolved event carries requestId, turnId, action and the
+        accepted content.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action:
+              type: string
+              const: accept
+            content:
+              type: object
+              description: The answers by the schema's property names.
+              additionalProperties: true
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action:
+              type: string
+              enum: [decline, cancel]
     ChatModel:
       type: object
       additionalProperties: false
@@ -15233,6 +16113,12 @@ components:
             session keeps its own selection. The account's provider did not
             list it, so it is not kept as the account's.
           type: boolean
+        supportsFast:
+          description: >-
+            The model has a faster tier a turn can ask for with fastMode
+            (Claude Code's Fast mode). Absent when it has none, or from an
+            older worker.
+          type: boolean
     ChatSkill:
       type: object
       additionalProperties: false
@@ -15268,6 +16154,14 @@ components:
       required: [models]
       properties:
         models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatModel"
+        unavailableModels:
+          description: >-
+            Models this agent runs that the user's account lacks, each with a
+            description that says what it needs. Present only beside an
+            account's own list. Clients may show them, but cannot pick them.
           type: array
           items:
             $ref: "#/components/schemas/ChatModel"
@@ -16416,6 +17310,13 @@ components:
     SessionInterfaceMode:
       type: string
       enum: [tui, chat]
+    PutDefaultInterfaceInput:
+      type: object
+      required: [interfaceMode]
+      additionalProperties: false
+      properties:
+        interfaceMode:
+          $ref: "#/components/schemas/SessionInterfaceMode"
     SessionInterfaceTransitionPolicy:
       type: string
       enum: [drain, interrupt]
@@ -16635,6 +17536,22 @@ components:
           $ref: "#/components/schemas/SessionActivityState"
         status:
           $ref: "#/components/schemas/SessionStatus"
+        kanbanColumn:
+          type: string
+          enum: [building, validating, needs_review, ready, archive]
+          description: >-
+            Board lane the control plane derived for the session with the shared
+            Kanban reducer the local daemon runs, so a cloud session sits in the
+            lane a local one with the same facts would. Clients place the
+            session here instead of mapping `status`. Absent from older control
+            planes and from responses that do not read the session's pull
+            requests; a client then places the session by `status`.
+        displayStatus:
+          type: string
+          description: >-
+            Phrase shown on the session's card inside `kanbanColumn`, such as
+            "Fixing CI failures" or "Needs human review", ready to render as-is.
+            Sent together with `kanbanColumn`.
         capabilities:
           type: array
           items:
@@ -17166,11 +18083,16 @@ components:
         fileCount:
           type: integer
           minimum: 0
-          maximum: 200
           description: >-
             How many files the link serves beside its own, at their paths
             under contentUrl (see createArtifactShareFileUpload). Absent from
             a control plane that predates included files.
+        entryPath:
+          type: string
+          description: >-
+            Where the link serves its HTML page under its root, when not at
+            the root (see ArtifactShareFinalizeInput.entryPath). Absent, the
+            page is served at the root.
     ArtifactShareAccess:
       type: string
       enum: [restricted, anyone]
@@ -17347,6 +18269,26 @@ components:
             Absent or false, links are public only, and publishing restricted,
             inviting, or switching a link to restricted returns 409
             artifact_share_private_unavailable.
+        pageEntries:
+          type: boolean
+          description: >-
+            True when a publish may serve its HTML page at an entryPath under
+            the link's root. Absent or false, a publish with entryPath is
+            refused.
+        pageFileBatches:
+          type: boolean
+          description: >-
+            True when a link serves any number of files beside its page:
+            they are attached in batches (attachArtifactShareFiles,
+            keepArtifactShareFiles, stageSessionArtifactShareFiles) and
+            published with stagedFiles or stageToken. Absent or false, a
+            publish lists at most 200 files in one request.
+        pageLibraries:
+          type: boolean
+          description: >-
+            True when a page may include copies of the libraries it loads from
+            a CDN, uploaded with sourceUrl and served under ~lib/<host>/.
+            Absent or false, a file upload with sourceUrl is refused.
     ArtifactShareUploadInput:
       type: object
       additionalProperties: false
@@ -17486,6 +18428,74 @@ components:
           minItems: 1
           items:
             $ref: "#/components/schemas/ArtifactShareCompletedPart"
+    ArtifactShareAttachFilesInput:
+      type: object
+      additionalProperties: false
+      required: [uploadToken, files]
+      properties:
+        uploadToken:
+          type: string
+          description: The page's upload, from createArtifactShareUpload.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [fileToken]
+            properties:
+              fileToken:
+                type: string
+                description: From completeArtifactShareFileUpload; opaque.
+    ArtifactShareAttachedFiles:
+      type: object
+      additionalProperties: false
+      required: [attached]
+      properties:
+        attached:
+          type: integer
+          minimum: 0
+          description: How many files this request attached.
+    ArtifactShareKeepFilesInput:
+      type: object
+      additionalProperties: false
+      required: [uploadToken, files]
+      properties:
+        uploadToken:
+          type: string
+          description: The page's upload, from createArtifactShareUpload with shareId.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, size, sha256]
+            properties:
+              path:
+                type: string
+                minLength: 1
+                maxLength: 1024
+                description: Where the link serves the file, as ArtifactShareFileUploadInput.path.
+              size:
+                type: integer
+                format: int64
+                minimum: 0
+              sha256:
+                type: string
+                pattern: "^[0-9a-f]{64}$"
+    ArtifactShareKeptFiles:
+      type: object
+      additionalProperties: false
+      required: [kept]
+      properties:
+        kept:
+          type: array
+          items:
+            type: string
+          description: The paths kept and attached; the rest are uploaded.
     ArtifactShareFinalizeInput:
       type: object
       additionalProperties: false
@@ -17512,9 +18522,16 @@ components:
           description: >-
             Emails to share the link with as it is published, as
             addArtifactShareGrants does.
+        privateOnly:
+          type: boolean
+          description: >-
+            Publish only while the link stays private: when the link it would
+            update is public or shared with anyone, the route answers 409
+            artifact_share_user_shared and publishes nothing. It needs access
+            restricted and no emails (400 invalid_request otherwise).
         files:
           type: array
-          maxItems: 200
+          maxItems: 1000
           description: >-
             Every file the link serves beside its own from now on, each from
             completeArtifactShareFileUpload under this upload, at most one per
@@ -17531,6 +18548,28 @@ components:
               fileToken:
                 type: string
                 description: From completeArtifactShareFileUpload; opaque.
+        stagedFiles:
+          type: boolean
+          description: >-
+            In place of files: the link serves exactly the files attached to
+            this upload (attachArtifactShareFiles, keepArtifactShareFiles),
+            any number of them, none when none were. Sent with files, 400
+            invalid_request.
+        entryPath:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: >-
+            With files or stagedFiles, where the link serves its HTML page under its root,
+            when not at the root: a path as an included file's is, at most
+            1,024 bytes of UTF-8, naming an HTML page, at which no included
+            file is served. A page that uses files from beside its own folder
+            is served at its path under the folder they share, so its
+            relative references resolve to them; contentUrl stays the root,
+            which redirects there (under /~vt/<token>/ for a private link).
+            It is replaced with the link's files: files or stagedFiles without
+            it serve the page at the root again. Refused with 400
+            artifact_share_entry_invalid otherwise.
     ArtifactShareFileUploadInput:
       type: object
       additionalProperties: false
@@ -17545,8 +18584,19 @@ components:
           maxLength: 1024
           description: >-
             Where the link serves the file: slash-separated, relative to the
-            page, as a browser asks for it once it resolves the page's
-            relative URL (images/a.png, not ./images/a.png).
+            link's root, as a browser asks for it once it resolves the page's
+            relative URL (images/a.png, not ./images/a.png). The root is the
+            page's own folder unless the page is served at entryPath: a page
+            at entryPath site/index.html that loads img/a.png has it at
+            site/img/a.png. A copy of a library the page loads from a CDN
+            names sourceUrl and is served under ~lib/<host>/: at the URL's
+            path, with ~<hash><extension> added to the file name when the URL
+            has a query or its path lacks a fitting extension, or at
+            ~lib/<host>/~<hash><extension> when the path cannot be served as
+            it is. One loaded through an import map's prefix is served at the
+            path it was asked for under the prefix's folder, with sourceUrl
+            the URL that request redirected to, on the same host. No other
+            file may be under ~lib/.
         size:
           type: integer
           format: int64
@@ -17555,6 +18605,15 @@ components:
           type: string
           pattern: "^[0-9a-f]{64}$"
           description: The whole file's SHA-256, as for the page.
+        sourceUrl:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: >-
+            For a copy of a library the page loads from a CDN: the https URL
+            it was downloaded from, on the host its path names, on the default
+            port, without a user name, password or fragment. Taken only by a
+            control plane that says pageLibraries.
     ArtifactShareFileUploaded:
       type: object
       additionalProperties: false
@@ -17603,15 +18662,111 @@ components:
           description: >-
             Emails to share the link with as it is published, as
             addArtifactShareGrants does.
+        privateOnly:
+          type: boolean
+          description: >-
+            Publish only while the link stays private: when the link it would
+            update is public or shared with anyone, the route answers 409
+            artifact_share_user_shared and publishes nothing. It needs access
+            restricted and no emails (400 invalid_request otherwise).
         files:
           type: array
-          maxItems: 200
+          maxItems: 1000
           description: >-
             The files the HTML page at path uses, to serve beside it. An empty
             list leaves the link no files; absent, an active link keeps the
-            files it has.
+            files it has. A page with more files stages them with
+            stageSessionArtifactShareFiles and sends stageToken instead.
           items:
             $ref: "#/components/schemas/SessionArtifactShareFile"
+        stageToken:
+          type: string
+          description: >-
+            In place of files: the link serves exactly the files staged under
+            this token (stageSessionArtifactShareFiles), any number of them,
+            and is the link the token was staged for. Sent with files, 400
+            invalid_request; a token that is another caller's or page's, or
+            has expired, 400 artifact_share_upload_invalid.
+        entryPath:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: >-
+            With files or stageToken, where the link serves its HTML page under its root,
+            as ArtifactShareFinalizeInput.entryPath is, at most 1,024 bytes
+            of UTF-8; files or stageToken without it serve the page at the
+            root again. Refused with 400 artifact_share_entry_invalid otherwise.
+    SessionArtifactShareFilesInput:
+      type: object
+      additionalProperties: false
+      required: [path, sha256, files]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: The page's path in the session's artifact directory, as SessionArtifact.path.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The page's SessionArtifact.sha256, as shareSessionArtifact takes it.
+        shareId:
+          type: string
+          format: uuid
+          description: On the first batch, the active link the page will be shared to, as shareSessionArtifact takes it.
+        stageToken:
+          type: string
+          description: On every batch but the first, the stageToken the first answered.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            $ref: "#/components/schemas/SessionArtifactShareFile"
+    SessionArtifactShareFilesStaged:
+      type: object
+      additionalProperties: false
+      required: [stageToken, expiresAt, pageFiles]
+      properties:
+        stageToken:
+          type: string
+          description: Sent with every later batch and with shareSessionArtifact; opaque.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the staged files can no longer be shared.
+        pageFiles:
+          $ref: "#/components/schemas/SessionArtifactShareStagedPageFiles"
+    SessionArtifactShareStagedPageFiles:
+      type: object
+      additionalProperties: false
+      required: [included, refusedVideos, tooLargeVideos, missing]
+      description: >-
+        What staging this batch did with the files it listed. It covers this
+        batch only, not the files staged by earlier batches under the same
+        token, and publishes nothing: the link's files change only when
+        shareSessionArtifact sends the token. A caller adds the batches up.
+      properties:
+        included:
+          type: integer
+          minimum: 0
+          description: How many of this batch's files were staged.
+        refusedVideos:
+          type: array
+          items:
+            type: string
+          description: The paths of this batch's videos left out because the control plane does not serve them.
+        tooLargeVideos:
+          type: array
+          items:
+            type: string
+          description: The paths of this batch's videos left out for being over the control plane's size limit.
+        missing:
+          type: array
+          items:
+            type: string
+          description: >-
+            The paths of this batch's files left out because the session no
+            longer holds them, or holds another version than the sha256 listed.
     SessionArtifactShareFile:
       type: object
       additionalProperties: false
@@ -18185,6 +19340,51 @@ components:
             type: string
             minLength: 1
             maxLength: 1024
+    WorkerArtifactShareInput:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        files:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, artifactPath]
+            properties:
+              path:
+                type: string
+                minLength: 1
+                maxLength: 1024
+                description: Where the page's link serves the file, relative to the page.
+              artifactPath:
+                type: string
+                minLength: 1
+                description: The file's path in the session's artifacts.
+    WorkerArtifactShareList:
+      type: object
+      additionalProperties: false
+      required: [shares]
+      properties:
+        shares:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, share, grants]
+            properties:
+              path:
+                type: string
+                description: The session's file the link serves.
+              share:
+                $ref: "#/components/schemas/ArtifactShare"
+              grants:
+                $ref: "#/components/schemas/ArtifactShareGrantList"
     WorkerArtifactRegistrationResult:
       type: object
       additionalProperties: false
@@ -19655,6 +20855,12 @@ components:
         reasoningEffort:
           type: string
           enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+        fastMode:
+          type: boolean
+          description: >-
+            Turns run on the model's faster tier (Claude Code's Fast mode),
+            where the model offers one (ChatModel.supportsFast). Send it only
+            when true: a control plane that predates it refuses the field.
         mode:
           $ref: "#/components/schemas/SessionMode"
         approvalMode:
@@ -19805,6 +21011,20 @@ components:
             senderLabel:
               type: string
               description: With origin automation, who sent the message (Orchestrator, a worker, GitHub).
+            senderSessionId:
+              type: string
+              format: uuid
+              description: >-
+                With origin automation, the session of the agent that sent the
+                message: the orchestrator relaying to its worker, or the worker
+                reporting to its orchestrator. Absent for any other sender.
+            senderProjectId:
+              type: string
+              format: uuid
+              description: With senderSessionId, that session's project.
+            senderDisplayName:
+              type: string
+              description: With senderSessionId, that session's name when the message was sent.
             displayText:
               type: string
               description: >-
@@ -20403,6 +21623,20 @@ components:
             senderLabel:
               type: string
               description: With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub).
+            senderSessionId:
+              type: string
+              format: uuid
+              description: >-
+                With queuedTurnId and origin automation, the session of the
+                agent whose message it is (the orchestrator, or a reporting
+                worker), as on its chat.user_message.
+            senderProjectId:
+              type: string
+              format: uuid
+              description: With senderSessionId, that session's project.
+            senderDisplayName:
+              type: string
+              description: With senderSessionId, that session's name.
             automation:
               $ref: "#/components/schemas/ChatAutomation"
             authorUserId:
@@ -20952,6 +22186,87 @@ components:
         createdAt:
           type: string
           format: date-time
+    ChatInputRequestedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        The agent asked the person a question in its turn (see
+        resolveChatInput). The turn waits for the answer.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.input_requested
+        payload:
+          type: object
+          additionalProperties: false
+          required: [requestId, turnId, mode]
+          properties:
+            requestId:
+              type: string
+              format: uuid
+              description: The question's id, as resolveChatInput takes it.
+            turnId:
+              type: string
+              format: uuid
+            mode:
+              type: string
+              enum: [form, url]
+            message:
+              type: string
+            schema:
+              type: object
+              description: With mode form, the requested JSON schema.
+              additionalProperties: true
+            url:
+              type: string
+              description: With mode url, the https URL to open.
+        createdAt:
+          type: string
+          format: date-time
+    ChatInputResolvedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        A question was answered, declined or cancelled: by a person, or as
+        cancel by the worker once it stopped waiting.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.input_resolved
+        payload:
+          type: object
+          additionalProperties: false
+          required: [requestId, turnId, action]
+          properties:
+            requestId:
+              type: string
+              format: uuid
+              description: The question's id, as resolveChatInput takes it.
+            turnId:
+              type: string
+              format: uuid
+            action:
+              type: string
+              enum: [accept, decline, cancel]
+            content:
+              type: object
+              description: With accept on a form, the answers given.
+              additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
     ClientEvent:
       oneOf:
         - $ref: "#/components/schemas/UserMessageEvent"
@@ -20976,6 +22291,8 @@ components:
         - $ref: "#/components/schemas/AsideReplyEditedEvent"
         - $ref: "#/components/schemas/AsideReplyDeletedEvent"
         - $ref: "#/components/schemas/AsideDeletedEvent"
+        - $ref: "#/components/schemas/ChatInputRequestedEvent"
+        - $ref: "#/components/schemas/ChatInputResolvedEvent"
     ClientEventPage:
       type: object
       additionalProperties: false
@@ -21272,6 +22589,8 @@ components:
         name:
           type: string
           description: The name the user gave the account; empty when they gave none.
+        color:
+          $ref: "#/components/schemas/CloudAgentAccountColor"
         credentialType:
           type: string
           enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
@@ -21387,6 +22706,14 @@ components:
         name:
           type: string
           maxLength: 80
+        color:
+          $ref: "#/components/schemas/CloudAgentAccountColor"
+    CloudAgentAccountColor:
+      type: string
+      enum: ["", red, orange, amber, green, teal, blue, violet, pink]
+      description: >-
+        The account's color, unique among the agent's accounts; empty when it
+        has none. A control plane that predates account colors omits it.
     SessionAgentAccount:
       type: object
       additionalProperties: false

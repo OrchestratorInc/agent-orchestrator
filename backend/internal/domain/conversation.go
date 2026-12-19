@@ -2,6 +2,8 @@ package domain
 
 import (
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -247,6 +249,8 @@ type ConversationBranchStrategy string
 const (
 	// ConversationBranchStrategyNative preserves the provider's exact history.
 	ConversationBranchStrategyNative ConversationBranchStrategy = "native"
+	// ConversationBranchStrategyContextReset starts without inherited provider context.
+	ConversationBranchStrategyContextReset ConversationBranchStrategy = "context_reset"
 	// ConversationBranchStrategyApproximateContext starts a fresh provider
 	// session from bounded AO-owned context.
 	ConversationBranchStrategyApproximateContext ConversationBranchStrategy = "approximate_context"
@@ -512,6 +516,8 @@ type ConversationMCPServer struct {
 	// FailureReason is the provider's classification, e.g.
 	// "reauthenticationRequired", which is actionable in a way a message is not.
 	FailureReason string `json:"failureReason,omitempty"`
+	// Origin is a remote server's scheme and host, for showing its site icon.
+	Origin string `json:"origin,omitempty"`
 }
 
 // PlanStepStatus is where one plan step stands.
@@ -783,6 +789,41 @@ func WithoutRelayHeader(text string) string {
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
 func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUser bool) bool {
 	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")
+}
+
+// TypedFirst orders a claimed queue batch with the user's own messages first,
+// each group in enqueue order: the agent reads what the user wrote before what
+// arrived around it, and the first typed message leads the turn, so the
+// timeline draws the user's message with the rest under it.
+func TypedFirst(batch []QueuedTurn) {
+	slices.SortStableFunc(batch, func(a, b QueuedTurn) int {
+		typed := func(q QueuedTurn) bool { return UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser) }
+		switch {
+		case typed(a) == typed(b):
+			return 0
+		case typed(a):
+			return -1
+		}
+		return 1
+	})
+}
+
+// Client message id prefixes of the PR feedback lifecycle relays to an agent:
+// CI failures, merge conflicts and changes-requested reviews, review comments,
+// and AO reviewer "review done" notices.
+const (
+	SCMFeedbackClientIDPrefix    = "scm-feedback:"
+	ReviewFeedbackClientIDPrefix = "review-feedback:"
+	ReviewDoneClientIDPrefix     = "review-done:"
+)
+
+// PRFeedbackClientID reports whether a client message id is PR feedback AO
+// relayed, as opposed to a message a person or another agent sent.
+func PRFeedbackClientID(id string) bool {
+	return strings.HasPrefix(id, PRNudgeClientIDPrefix) ||
+		strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
+		strings.HasPrefix(id, ReviewFeedbackClientIDPrefix) ||
+		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
 }
 
 // ConversationMessage is one readable block of text.

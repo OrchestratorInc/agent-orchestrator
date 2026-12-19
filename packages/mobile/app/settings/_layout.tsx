@@ -6,7 +6,7 @@ import { useTheme } from "../../lib/ThemeProvider";
 // A link straight to a Settings page opens it over the Settings list, so its
 // back button returns to the list. Without this, the page would be the only
 // one in the stack and back would leave Settings.
-export const unstable_settings = { initialRouteName: "index" };
+export const unstable_settings = { anchor: "index" };
 
 // Settings is a page pushed over the board, like every other page, and its
 // own pages push and go back the same way, with the system's edge swipe.

@@ -489,12 +489,12 @@ func readSkill(path string) (skill, bool) {
 func readFrontmatter(path string) (name, description string, err error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", "", errors.New("SKILL.md cannot be read")
+		return "", "", fileError(filepath.Dir(path), err)
 	}
 	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, skillFileLimit))
 	if err != nil {
-		return "", "", errors.New("SKILL.md cannot be read")
+		return "", "", fileError(filepath.Dir(path), err)
 	}
 	return parseFrontmatter(data)
 }
@@ -558,7 +558,7 @@ func scanSkill(ctx context.Context, root string, limits Limits) (skillContents, 
 	_, _ = fmt.Fprintf(hash, "%s\n", root)
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fileError(root, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -579,7 +579,7 @@ func scanSkill(ctx context.Context, root string, limits Limits) (skillContents, 
 		}
 		info, err := os.Lstat(source)
 		if err != nil {
-			return err
+			return fileError(root, err)
 		}
 		if !info.Mode().IsRegular() {
 			return nil
@@ -590,8 +590,11 @@ func scanSkill(ctx context.Context, root string, limits Limits) (skillContents, 
 		}
 		contents.size += info.Size()
 		contents.files = append(contents.files, skillEntry{rel: rel, source: source, mode: info.Mode().Perm()})
-		if contents.size > limits.SkillBytes || len(contents.files) > limits.SkillFiles {
-			return errors.Errorf("the skill is over the limit of %d MB or %d files", limits.SkillBytes>>20, limits.SkillFiles)
+		if contents.size > limits.SkillBytes {
+			return errors.Errorf("%s takes the skill over the limit of %d MB", filepath.ToSlash(rel), limits.SkillBytes>>20)
+		}
+		if len(contents.files) > limits.SkillFiles {
+			return errors.Errorf("%s takes the skill over the limit of %d files", filepath.ToSlash(rel), limits.SkillFiles)
 		}
 		_, _ = fmt.Fprintf(hash, "%q %d %o %d\n", rel, info.Size(), info.Mode().Perm(), info.ModTime().UnixNano())
 		return nil
@@ -700,6 +703,19 @@ func writeAtomic(path string, data []byte) error {
 func isDir(root *os.Root, path string) bool {
 	info, err := root.Lstat(path)
 	return err == nil && info.IsDir()
+}
+
+// fileError names err's file relative to root, keeping the user's home out of a reason.
+func fileError(root string, err error) error {
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) {
+		return err
+	}
+	name := filepath.Base(pathErr.Path)
+	if rel, relErr := filepath.Rel(root, pathErr.Path); relErr == nil && rel != "." && filepath.IsLocal(rel) {
+		name = filepath.ToSlash(rel)
+	}
+	return errors.Errorf("%s: %w", name, pathErr.Err)
 }
 
 func within(root, path string) bool {

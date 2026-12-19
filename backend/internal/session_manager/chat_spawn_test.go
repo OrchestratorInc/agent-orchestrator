@@ -61,6 +61,10 @@ func (d fixedSessionModeDefaults) DefaultSessionMode(context.Context) domain.Ses
 	return domain.SessionMode(d)
 }
 
+func (fixedSessionModeDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	return ""
+}
+
 // The load-bearing property of the split: exactly one controller starts. A chat
 // spawn must not touch the terminal runtime, and a TUI spawn must not touch the
 // chat launcher. Anything else means two writers on one conversation.
@@ -1893,31 +1897,71 @@ func TestAgyChatSpawnPreservesRequestedModelWhenConversationSettingsAreEmpty(t *
 	}
 }
 
-// A controller that fails to start must leave nothing running and no live row.
+type deadlineConsumingSeedDeleteStore struct {
+	*fakeStore
+	err error
+}
+
+func (s *deadlineConsumingSeedDeleteStore) DeleteSession(ctx context.Context, _ domain.SessionID) (bool, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return false, errors.New("seed deletion has no deadline")
+	}
+	<-ctx.Done()
+	s.err = ctx.Err()
+	return false, s.err
+}
+
 func TestChatSpawnRollsBackWhenControllerFailsToStart(t *testing.T) {
-	mgr, store, runtime := newChatManager(t, &recordingLauncher{startErr: errors.New("app-server exited")})
+	previousBudget := spawnRollbackBudget
+	spawnRollbackBudget = 250 * time.Millisecond
+	t.Cleanup(func() { spawnRollbackBudget = previousBudget })
 
-	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID:     chatTestProject,
-		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessCodex,
-		RequestedMode: domain.SessionModeChat,
-	})
-	if err == nil {
-		t.Fatal("expected a failed controller start to fail the spawn")
-	}
-	if runtime.created != 0 {
-		t.Error("a failed chat spawn created a terminal runtime")
-	}
+	for _, tc := range []struct {
+		name      string
+		deleteErr error
+	}{
+		{name: "delete_succeeds"},
+		{name: "delete_fails", deleteErr: errors.New("seed deletion failed")},
+		{name: "delete_exhausts_deadline", deleteErr: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			startErr := errors.New("app-server exited")
+			launcher := &recordingLauncher{startErr: startErr}
+			mgr, store, runtime := newChatManager(t, launcher)
+			workspace := mgr.workspace.(*fakeWorkspace)
+			workspace.path = t.TempDir()
+			deadlineStore := &deadlineConsumingSeedDeleteStore{fakeStore: store}
+			deleteExhaustsDeadline := errors.Is(tc.deleteErr, context.DeadlineExceeded)
+			if deleteExhaustsDeadline {
+				mgr.store = deadlineStore
+			} else {
+				store.deleteErr = tc.deleteErr
+			}
 
-	sessions, listErr := store.ListAllSessions(context.Background())
-	if listErr != nil {
-		t.Fatalf("list sessions: %v", listErr)
-	}
-	for _, session := range sessions {
-		if !session.IsTerminated {
-			t.Errorf("session %s left live after a failed chat spawn", session.ID)
-		}
+			result, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessCodex,
+				Prompt:        "review the proposed change",
+				RequestedMode: domain.SessionModeChat,
+			})
+			if !errors.Is(err, ErrChatController) || !errors.Is(err, startErr) || result.ID != "" {
+				t.Fatalf("spawn returned session %q and error %v, want the controller startup error only", result.ID, err)
+			}
+			if len(launcher.started) != 1 || len(launcher.turns) != 0 || runtime.created != 0 || workspace.destroyed != 1 {
+				t.Fatalf("controller starts=%d, turns=%d, terminal runtimes=%d, workspaces destroyed=%d", len(launcher.started), len(launcher.turns), runtime.created, workspace.destroyed)
+			}
+			if deleteExhaustsDeadline && !errors.Is(deadlineStore.err, context.DeadlineExceeded) {
+				t.Fatalf("seed deletion error = %v, want deadline exceeded", deadlineStore.err)
+			}
+			session, retained := store.sessions["mer-1"]
+			if retained != (tc.deleteErr != nil) {
+				t.Fatalf("seed retained=%t after delete error %v", retained, tc.deleteErr)
+			}
+			if retained && (!session.IsTerminated || session.Activity.State != domain.ActivityExited) {
+				t.Fatalf("retained seed terminated=%t, activity=%s, want terminated and exited", session.IsTerminated, session.Activity.State)
+			}
+		})
 	}
 }
 

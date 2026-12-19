@@ -1,11 +1,12 @@
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { usePreventRemove } from "expo-router/build/react-navigation/core";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
 import { backOr } from "../../../../lib/backNavigation";
 import { saveEnvironmentMachine } from "../../../../lib/environmentActions";
 import { activeHost, findHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineEditorForm } from "../../../../lib/MachineEditorForm";
+import { leaveThroughHold } from "../../../../lib/navigationHold";
 import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
@@ -110,12 +111,18 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 		for (const screen of held) screen?.setOptions({ gestureEnabled: false });
 		return () => { for (const screen of held) screen?.setOptions({ gestureEnabled: true }); };
 	}, [holding, navigation]);
-	usePreventRemove(holding, ({ data }) => {
-		if (saved) { navigation.dispatch(data.action); return; }
+	// React Navigation holds a re-dispatched removal again, so let go first.
+	const [leaving, setLeaving] = useState(false);
+	const letGo = usePreventRemove(holding && !leaving, ({ data }) => {
+		const leave = () => {
+			setLeaving(true);
+			leaveThroughHold(letGo, () => navigation.dispatch(data.action));
+		};
+		if (saved) { leave(); return; }
 		if (saving) return;
 		Alert.alert("Discard changes?", "Your changes to this machine haven't been saved.", [
 			{ text: "Keep editing", style: "cancel" },
-			{ text: "Discard", style: "destructive", onPress: () => navigation.dispatch(data.action) },
+			{ text: "Discard", style: "destructive", onPress: leave },
 		]);
 	});
 	// Leave once the save has landed.

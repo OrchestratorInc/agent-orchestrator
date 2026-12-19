@@ -21,7 +21,7 @@ import { isSteer, type BatchedDelivery, type ConversationItem } from "../../type
 import type { WorkspaceSession } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
+import { BubbleLeadReply, formatMessageTimestamp, formatTime, humanVisibleText, LiveWorkingMarkOverride, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
@@ -60,6 +60,8 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	needs_input: { label: "needs you", attention: true },
 	stuck: { label: "stuck", attention: true },
 	done: { label: "done" },
+	waiting: { label: "waiting" },
+	silent: { label: "stopped without reporting" },
 };
 
 function decode(value: string): string {
@@ -855,9 +857,9 @@ export function TaskNamedLine({ title }: { title: string }) {
 	);
 }
 
-// What `ao spawn` prints: `spawned session <id> "<name>" (<status>)`.
+// What `ao spawn` prints: `spawned session <id> "<name>" (<status>)` locally, `spawned <id> (<status>)` in AO Cloud.
 // ponytail: reads command output; #6507's session.spawned rows replace this once merged.
-const SPAWNED = /\bspawned\s+session\s+([\w.-]+)/i;
+const SPAWNED = /\bspawned\s+(?:session\s+([\w.-]+)|([\w.-]+)\s+\()/i;
 
 export function spawnedSessionIds(items: readonly ConversationItem[]): string[] {
 	const ids: string[] = [];
@@ -865,7 +867,7 @@ export function spawnedSessionIds(items: readonly ConversationItem[]): string[] 
 		if (item.kind !== "activity" || item.activityKind !== "command" || item.status !== "completed") continue;
 		if (!/\bao'?\s+spawn\b/.test(item.detail?.command ?? item.summary)) continue;
 		const match = SPAWNED.exec(item.detail?.output ?? "");
-		if (match) ids.push(match[1]!);
+		if (match) ids.push((match[1] ?? match[2])!);
 	}
 	return ids;
 }
@@ -886,14 +888,23 @@ export function spawnedBy(item: ConversationItem): string | undefined {
 }
 
 /** A worker a recorded spawn started, with the name, harness and link the record carries. */
-export type SpawnedWorker = { sessionId: string; displayName?: string; harness?: string; href?: string };
+export type SpawnedWorker = { sessionId: string; displayName?: string; harness?: string; href?: string; createdAt?: string; routine?: boolean };
 
 /** The worker a recorded spawn started, as its record names it, for a row the session list can't fill. */
 export function spawnedWorker(item: ConversationItem): SpawnedWorker | undefined {
 	const sessionId = spawnedBy(item);
 	if (!sessionId || item.kind !== "activity") return undefined;
-	const { displayName, harness, href } = item.detail ?? {};
-	return { sessionId, displayName, harness, href: href && isSessionLink(href) ? href : undefined };
+	const { displayName, harness, href, routine } = item.detail ?? {};
+	return { sessionId, displayName, harness, href: href && isSessionLink(href) ? href : undefined, createdAt: item.createdAt, routine: routine === true || undefined };
+}
+
+/**
+ * A worker a routine runs in. It is hidden: the session list never has it and its
+ * link opens nothing, so a bot's chat shows no card for it; the bot says what it found.
+ * The daemon marks its spawn with `routine`; the worker's name plays no part.
+ */
+export function isRoutineWorker(spawn: SpawnedWorker): boolean {
+	return spawn.routine === true;
 }
 
 /** The worker a termination the daemon recorded ended. */
@@ -963,22 +974,6 @@ export function useEndedSpawns(items: readonly ConversationItem[] | undefined): 
 	}, [items, workspaces]);
 }
 
-export function useWorkingSpawns(items: readonly ConversationItem[] | undefined): ReadonlySet<string> {
-	const workspaces = useChatLinkWorkspaces();
-	const previous = useRef(NO_ENDED_SPAWNS);
-	return useMemo(() => {
-		const spawned = new Set(items?.flatMap((item) => spawnedBy(item) ?? []));
-		const working = new Set<string>();
-		if (spawned.size > 0) {
-			for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
-				if (spawned.has(session.id) && !cannotAnswer(session) && (session.activity?.state === "active" || session.activity?.state === "blocked")) working.add(session.id);
-			}
-		}
-		if (working.size === 0) return previous.current = NO_ENDED_SPAWNS;
-		return previous.current = sameSet(previous.current, working) ? previous.current : working;
-	}, [items, workspaces]);
-}
-
 /**
  * The workers a turn started, under its reply: one reply-arrow row per worker
  * until it answers (`waitingSpawns`); its reports then say where it is. A row opens
@@ -991,6 +986,61 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
 				<SpawnedAgentRow key={spawn.sessionId} spawn={spawn} />
 			))}
 		</ul>
+	);
+}
+
+/**
+ * The workers a turn started, in a bubbles chat (a bot's): one card each, under
+ * the turn's replies. A card shows the worker's agent, its title and what it is
+ * doing now, and opens its session; hovering it opens the card a session link shows.
+ */
+export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
+	const face = useContext(LiveWorkingMarkOverride);
+	const leadReply = useContext(BubbleLeadReply);
+	const cards = (
+		<div className="flex min-w-0 flex-1 flex-col items-start gap-1.5" data-testid="spawned-agents">
+			{spawns.map((spawn) => <SpawnedAgentCard key={spawn.sessionId} spawn={spawn} />)}
+		</div>
+	);
+	if (face === undefined) return cards;
+	return (
+		<div className="flex items-start gap-2">
+			<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
+			{cards}
+		</div>
+	);
+}
+
+const AGENT_CARD_CLASS = "chat-agent-card flex w-[min(78%,400px)] min-w-0 items-center gap-3 py-2 pl-2 pr-3 text-sm text-foreground no-underline";
+
+function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
+	const { sessionId } = spawn;
+	const session = useWorkerSession(sessionId);
+	// Before the session list has the worker, or once it is deleted, its spawn record names it.
+	const name = session?.title || spawn.displayName || sessionId;
+	const provider = session?.provider ?? spawn.harness;
+	const href = session ? sessionHref({ sessionId, projectId: session.workspaceId }) : spawn.href;
+	const body = (
+		<>
+			<span className="chat-agent-card-tile flex size-10 shrink-0 items-center justify-center rounded-lg">
+				{provider ? <AgentAvatar decorative provider={provider} className="size-icon-lg" /> : null}
+			</span>
+			<span className="grid min-w-0 flex-1">
+				<span className="truncate font-medium">{name}</span>
+				{session ? <span className="truncate text-xs text-muted-foreground">{waitingState(session).label}</span> : null}
+			</span>
+			{href ? <ChevronRight aria-hidden="true" className="size-icon-md shrink-0 text-passive" /> : null}
+		</>
+	);
+	if (!href) return <div className={AGENT_CARD_CLASS} data-testid="spawned-agent">{body}</div>;
+	return (
+		<SessionLabelLink
+			href={href}
+			preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? session.provisionError : undefined }}
+			className={AGENT_CARD_CLASS}
+		>
+			<span className="contents" data-testid="spawned-agent">{body}</span>
+		</SessionLabelLink>
 	);
 }
 
