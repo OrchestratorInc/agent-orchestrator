@@ -104,6 +104,9 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 			t.Fatalf("plan %q serialized trusted command data: %s", want.id, data)
 		}
 	}
+	if want := []string{"auggie", "auth", "logout"}; !reflect.DeepEqual(logoutCommand("auggie"), want) {
+		t.Fatalf("logoutCommand(auggie) = %#v, want %#v", logoutCommand("auggie"), want)
+	}
 }
 func TestUnknownPlanReturnsStableTargetError(t *testing.T) {
 	t.Parallel()
