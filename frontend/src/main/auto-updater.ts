@@ -1444,9 +1444,6 @@ function noteRequestedChannelChange(
     },
   };
   requestedChannelChange = marker;
-  if (pendingReplacementTarget && pendingReplacementTarget.channel !== effectiveChannel(marker.settings)) {
-    pendingReplacementTarget = undefined;
-  }
   return marker;
 }
 
@@ -2933,6 +2930,9 @@ async function persistUpdaterSettings(
   settings: UpdateSettings,
 ): Promise<void> {
   const next = await persistRendererUpdateSettings(stateDir, settings);
+  if (pendingReplacementTarget && pendingReplacementTarget.channel !== effectiveChannel(next)) {
+    pendingReplacementTarget = undefined;
+  }
   applyUpdaterPolicy(next);
   configureFeed(next);
   withdrawIncompatibleOffer();
@@ -3353,7 +3353,10 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     throw new Error("A valid confirmed update version is required.");
   }
   if (!app.isPackaged) return;
-  const confirmingReplacement = confirmedVersion !== undefined && confirmedVersion === pendingReplacementTarget?.version;
+  const confirmingReplacement =
+    confirmedVersion !== undefined &&
+    confirmedVersion === pendingReplacementTarget?.version &&
+    (!requestedChannelChange || effectiveChannel(requestedChannelChange.settings) === pendingReplacementTarget.channel);
   if (awaitingStagedReplacement && !confirmingReplacement) {
     throw new Error("Check for updates and download an update before restarting to install.");
   }
@@ -3402,6 +3405,9 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         }),
         new Promise<void>((resolve) => setTimeout(resolve, 750)),
       ]);
+    }
+    if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
+      throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
     }
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
     updateRestartRequested = true;
