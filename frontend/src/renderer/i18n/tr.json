@@ -7567,6 +7567,7 @@
 	"projectBots.create.title": "Yeni orkestratör",
 	"projectBots.create.cloudUpgrade": "Orchestrator Cloud planınız orkestratörleri içermiyor.",
 	"projectBots.objectives.writeOwn": "Kendi hedefinizi yazın",
+	"projectBots.objectives.tooLong": "Bu hedef çok uzun. Devam etmek için kısaltın.",
 	"projectBots.create.cloneFromUrl": "URL'den klonla",
 	"projectBots.create.changeFolder": "Klasörü değiştir",
 	"projectBots.create.willCoordinate": "Koordine edecek",

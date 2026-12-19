@@ -7587,6 +7587,7 @@
 	"projectBots.create.title": "新しいオーケストレーター",
 	"projectBots.create.cloudUpgrade": "ご利用の Orchestrator Cloud プランにはオーケストレーターが含まれていません。",
 	"projectBots.objectives.writeOwn": "独自の目標を書く",
+	"projectBots.objectives.tooLong": "この目標は長すぎます。続けるには短くしてください。",
 	"projectBots.create.cloneFromUrl": "URL からクローン",
 	"projectBots.create.changeFolder": "フォルダーを変更",
 	"projectBots.create.willCoordinate": "調整するリポジトリ",

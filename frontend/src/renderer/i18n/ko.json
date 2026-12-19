@@ -7587,6 +7587,7 @@
 	"projectBots.create.title": "새 오케스트레이터",
 	"projectBots.create.cloudUpgrade": "현재 Orchestrator Cloud 요금제에는 오케스트레이터가 포함되어 있지 않습니다.",
 	"projectBots.objectives.writeOwn": "직접 목표 작성",
+	"projectBots.objectives.tooLong": "목표가 너무 깁니다. 계속하려면 줄여 주세요.",
 	"projectBots.create.cloneFromUrl": "URL에서 복제",
 	"projectBots.create.changeFolder": "폴더 변경",
 	"projectBots.create.willCoordinate": "조율할 저장소",

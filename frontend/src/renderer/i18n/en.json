@@ -7567,6 +7567,7 @@
 	"projectBots.create.title": "New orchestrator",
 	"projectBots.create.cloudUpgrade": "Your Orchestrator Cloud plan doesn't include orchestrators.",
 	"projectBots.objectives.writeOwn": "Write your own objective",
+	"projectBots.objectives.tooLong": "This objective is too long. Shorten it to continue.",
 	"projectBots.create.cloneFromUrl": "Clone from URL",
 	"projectBots.create.changeFolder": "Change folder",
 	"projectBots.create.willCoordinate": "Will coordinate",

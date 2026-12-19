@@ -1,4 +1,5 @@
 import { Cloud, FolderOpen, GitFork, Laptop, LoaderCircle, Search, XIcon } from "@/components/app-icons";
+import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
@@ -104,26 +105,29 @@ function AddRow({ icon, label, disabled, onClick }: { icon: ReactNode; label: st
 function PlaceCards({ cloud, disabled, onCloud }: { cloud: boolean; disabled?: boolean; onCloud: (cloud: boolean) => void }) {
 	const { t } = useTranslation();
 	const card = (value: boolean, Icon: typeof Laptop, label: string) => (
-		<Pressable
-			role="radio"
-			aria-checked={cloud === value}
-			disabled={disabled}
-			onClick={() => onCloud(value)}
+		<RadioGroupPrimitive.Item
+			value={value ? "cloud" : "local"}
 			className={cn(
-				"flex h-12 items-center gap-2.5 rounded-lg px-4 text-left text-control font-medium ring-inset",
+				"flex h-12 items-center gap-2.5 rounded-lg px-4 text-left text-control font-medium outline-none ring-inset focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50",
 				cloud === value ? "bg-interactive-hover text-foreground ring-1 ring-border-strong" : "text-muted-foreground ring-1 ring-border hover:bg-interactive-hover",
 			)}
 		>
 			<Icon aria-hidden="true" className="size-icon-md" />
 			<span className="flex-1">{label}</span>
 			<RadioDot checked={cloud === value} />
-		</Pressable>
+		</RadioGroupPrimitive.Item>
 	);
 	return (
-		<div role="radiogroup" aria-label={t("projectBots.create.placementQuestion")} className="grid grid-cols-2 gap-2.5">
+		<RadioGroupPrimitive.Root
+			value={cloud ? "cloud" : "local"}
+			onValueChange={(next) => onCloud(next === "cloud")}
+			disabled={disabled}
+			aria-label={t("projectBots.create.placementQuestion")}
+			className="grid grid-cols-2 gap-2.5"
+		>
 			{card(false, Laptop, t("createProject.placementLocal"))}
 			{card(true, Cloud, t("createProject.placementCloud"))}
-		</div>
+		</RadioGroupPrimitive.Root>
 	);
 }
 
@@ -228,11 +232,18 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.key)).map((repo) => ({ key: repo.key, name: repo.name, path: repo.path, clone: repo.clone })),
 	];
 
+	// Only the latest check of a folder may mark it blocked or clear it: an older answer arriving late is dropped.
+	const checkSeq = useRef<Record<string, number>>({});
 	const checkFolder = (path: string) => {
+		const seq = (checkSeq.current[path] ?? 0) + 1;
+		checkSeq.current[path] = seq;
+		const latest = () => checkSeq.current[path] === seq;
 		void checkRepo(path).then(
-			() => setBlocked(({ [path]: _cleared, ...rest }) => rest),
+			() => {
+				if (latest()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
+			},
 			(err: unknown) => {
-				if (isRepoFolderRefusal(apiErrorCode(err))) setBlocked((now) => ({ ...now, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+				if (latest() && isRepoFolderRefusal(apiErrorCode(err))) setBlocked((now) => ({ ...now, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
 			},
 		);
 	};
@@ -412,7 +423,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							mono
 							warning={otherAccount(repoUrl)}
 							checked
-							onToggle={(on) => {
+							onToggle={busy ? undefined : (on) => {
 								if (!on) update({ cloudPicked: draft.cloudPicked.filter((item) => item !== repoUrl) });
 							}}
 						/>
@@ -430,7 +441,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				)}
 			</>
 		);
-		adds = adding && sources.connected ? (
+		// While Continue works on the picks they stay as they are: the add panels wait until it settles.
+		adds = adding && sources.connected && !busy ? (
 			<div className="flex items-center gap-1 px-1 py-1">
 				<SearchablePicker
 					ariaLabel={t("cloudRepos.selectAdditional")}
@@ -481,7 +493,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				{shown.length === 0 ? <p className="px-3 py-4 text-sm text-muted-foreground">{t("projectBots.create.noReposMatch", { query: query.trim() })}</p> : null}
 			</>
 		);
-		adds = adding ? (
+		adds = adding && !busy ? (
 			<div className="flex animate-in fade-in-0 duration-moderate flex-col gap-2 px-1.5 pt-1.5 pb-1 motion-reduce:animate-none" data-repo-add-panel="">
 				<div className="flex h-control-lg items-center gap-1 rounded-(--radius-control) bg-input/50 pr-1 pl-3 ring-1 ring-inset ring-border focus-within:ring-border-strong">
 					<GitFork aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />

@@ -221,6 +221,7 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined) {
 			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
 			return;
 		}
+		if (!paths.length) return;
 		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
 		const grants = (await granted.refetch()).data ?? [];

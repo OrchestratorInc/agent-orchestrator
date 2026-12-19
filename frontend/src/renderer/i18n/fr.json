@@ -7838,6 +7838,7 @@
 	"projectBots.create.title": "Nouvel orchestrateur",
 	"projectBots.create.cloudUpgrade": "Votre forfait Orchestrator Cloud n'inclut pas les orchestrateurs.",
 	"projectBots.objectives.writeOwn": "Écrire votre propre objectif",
+	"projectBots.objectives.tooLong": "Cet objectif est trop long. Raccourcissez-le pour continuer.",
 	"projectBots.create.cloneFromUrl": "Cloner depuis une URL",
 	"projectBots.create.changeFolder": "Changer de dossier",
 	"projectBots.create.willCoordinate": "Coordonnera",

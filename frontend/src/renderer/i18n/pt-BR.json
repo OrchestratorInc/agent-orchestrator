@@ -7838,6 +7838,7 @@
 	"projectBots.create.title": "Novo orquestrador",
 	"projectBots.create.cloudUpgrade": "Seu plano do Orchestrator Cloud não inclui orquestradores.",
 	"projectBots.objectives.writeOwn": "Escreva seu próprio objetivo",
+	"projectBots.objectives.tooLong": "Este objetivo é longo demais. Encurte-o para continuar.",
 	"projectBots.create.cloneFromUrl": "Clonar de URL",
 	"projectBots.create.changeFolder": "Alterar pasta",
 	"projectBots.create.willCoordinate": "Vai coordenar",

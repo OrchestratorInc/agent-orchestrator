@@ -17,7 +17,6 @@ import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Pressable } from "../ui/pressable";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
 import { OnboardingBack, OnboardingDialog, type OnboardingStep, PreviewMascot, RadioDot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
@@ -73,11 +72,11 @@ function CharacterPreview({ name, look }: { name: string; look: string }) {
 const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left ring-inset";
 const rowState = (checked: boolean) => (checked ? "bg-interactive-hover ring-1 ring-border-strong" : "hover:bg-interactive-hover");
 
-function ObjectiveRow({ objective, checked, onSelect }: { objective: OrchestratorObjective; checked: boolean; onSelect: () => void }) {
+function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
 	const { t } = useTranslation();
 	const Icon = objective.icon;
 	return (
-		<Pressable role="radio" aria-checked={checked} onClick={onSelect} className={cn(ROW_CLASS, rowState(checked))} data-objective={objective.id}>
+		<RadioGroupPrimitive.Item value={objective.id} className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective={objective.id}>
 			<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
 				<Icon className="size-icon-sm" />
 			</span>
@@ -86,7 +85,7 @@ function ObjectiveRow({ objective, checked, onSelect }: { objective: Orchestrato
 				<span className="text-label text-muted-foreground">{t(objective.subtitle)}</span>
 			</span>
 			<RadioDot checked={checked} />
-		</Pressable>
+		</RadioGroupPrimitive.Item>
 	);
 }
 
@@ -153,19 +152,22 @@ export function NewOrchestratorOnboarding() {
 	const [written, setWritten] = useState("");
 	const objective = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === objectiveId);
 	const objectiveText = objective ? t(objective.text) : written.trim();
+	// The daemon caps an objective in UTF-8 bytes, which maxLength (UTF-16 units) does not.
+	const objectiveTooLong = new TextEncoder().encode(objectiveText).length > ORCHESTRATOR_OBJECTIVE_MAX_LENGTH;
 
 	const taken = projects.flatMap((project) => [project.name, project.identity?.name ?? ""]).filter(Boolean);
 	// Until the name is edited it follows the objective: a ready one names it, from scratch it is "Orchestrator N".
 	const suggestedName = objective ? uniqueOrchestratorName(t(objective.title), taken) : nextOrchestratorName(taken, (n) => t("projectBots.create.defaultName", { n }));
 	const [name, setName] = useState<string>();
-	const shownName = name ?? suggestedName;
+	// An orchestrator made by an earlier Continue whose repos then failed to join: Continue only adds them again.
+	const [made, setMade] = useState<{ id: string; cloud: boolean; name: string }>();
+	// Once made it keeps the name it was made with: its own name now counts as taken for the suggestion.
+	const shownName = made?.name ?? name ?? suggestedName;
 	const [color, setColor] = useState<BotColor>(() => nextOrchestratorColor(projects.flatMap((project) => (project.identity ? [project.identity.color] : []))));
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
 	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
 
-	// An orchestrator made by an earlier Continue whose repos then failed to join: Continue only adds them again.
-	const [made, setMade] = useState<{ id: string; cloud: boolean }>();
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string>();
 	useEffect(() => setError(undefined), [step]);
@@ -178,7 +180,7 @@ export function NewOrchestratorOnboarding() {
 			let projectId = made?.id;
 			if (!projectId) {
 				projectId = await (cloud ? createCloud : createLocal).mutateAsync({ name: shownName.trim(), color: look, objective: objectiveText });
-				setMade({ id: projectId, cloud });
+				setMade({ id: projectId, cloud, name: shownName.trim() });
 			}
 			await addRepos(projectId, cloud, picked.map((repo) => repo.path));
 			writeBotSetup(projectId, {
@@ -263,17 +265,23 @@ export function NewOrchestratorOnboarding() {
 			heading={t("projectBots.objective.placeholder")}
 			onClose={close}
 			footer={
-				<Button variant="primary" size="lg" className="ml-auto min-w-28" disabled={!objectiveText} onClick={() => setStep("character")}>
+				<Button variant="primary" size="lg" className="ml-auto min-w-28" disabled={!objectiveText || objectiveTooLong} onClick={() => setStep("character")}>
 					{t("bots.setup.continue")}
 				</Button>
 			}
 		>
-			<div role="radiogroup" aria-label={t("projectBots.objective.title")} className="flex flex-col gap-1">
-				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} onSelect={() => setObjectiveId(item.id)} />)}
-			</div>
+			<RadioGroupPrimitive.Root
+				value={objectiveId === "own" ? "" : objectiveId}
+				onValueChange={(next) => setObjectiveId(next as OrchestratorObjectiveId)}
+				aria-label={t("projectBots.objective.title")}
+				className="flex flex-col gap-1"
+			>
+				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} />)}
+			</RadioGroupPrimitive.Root>
 			<div className="mt-1">
 				<OwnObjectiveRow value={written} checked={objectiveId === "own"} onSelect={() => setObjectiveId("own")} onChange={setWritten} />
 			</div>
+			{objectiveTooLong ? <p role="alert" className="mt-2 px-3 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 		</OnboardingDialog>
 	);
 }

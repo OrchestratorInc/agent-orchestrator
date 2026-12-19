@@ -7569,6 +7569,7 @@
 	"projectBots.create.title": "新建编排器",
 	"projectBots.create.cloudUpgrade": "你的 Orchestrator Cloud 套餐不包含编排器。",
 	"projectBots.objectives.writeOwn": "写下你自己的目标",
+	"projectBots.objectives.tooLong": "此目标过长。请缩短后继续。",
 	"projectBots.create.cloneFromUrl": "从 URL 克隆",
 	"projectBots.create.changeFolder": "更改文件夹",
 	"projectBots.create.willCoordinate": "将协调",
