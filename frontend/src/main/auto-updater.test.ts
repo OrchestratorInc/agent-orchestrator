@@ -3863,7 +3863,8 @@ describe("quitAndInstallUpdate", () => {
       await expect(module.quitAndInstallUpdate("2.1.0")).rejects.toThrow(/staged update files are missing/);
       await abandoned;
       await flushMicrotasks();
-      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
+      // Startup check + pre-restart freshness check + recovery check after staging loss.
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(3);
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
       expect(module.getUpdateStatus().staged).toBeUndefined();
 
@@ -3901,11 +3902,12 @@ describe("quitAndInstallUpdate", () => {
 
       periodicCheck();
       await flushMicrotasks();
-      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+      // Startup check + pre-restart freshness check; periodic check stays queued while helper waits.
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
       rmSync(shipIt, { recursive: true });
       periodicCheck();
       await abandoned;
-      await vi.waitFor(() => expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(3));
       expect(module.getUpdateStatus().staged).toBeUndefined();
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
 
@@ -3985,6 +3987,139 @@ describe("quitAndInstallUpdate", () => {
       expect(startMacUpdateProgress).not.toHaveBeenCalled();
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
       await module.quitAndInstallUpdate("2.2.0");
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+    } finally { restore(); }
+  });
+
+  it.each([
+    ["darwin", "nightly", "0.15.11-nightly.202612190800", "0.15.11-nightly.202612191000"],
+    ["darwin", "latest", "2.1.0", "2.2.0"],
+    ["win32", "nightly", "0.15.11-nightly.202612190800", "0.15.11-nightly.202612191000"],
+    ["linux", "latest", "2.1.0", "2.2.0"],
+  ] as const)("downloads and installs the latest %s build on direct restart (%s)", async (platform, channel, staged, latest) => {
+    const restore = stubProcess(platform, "/usr/bin/node");
+    const resourcesPath = mkdtempSync(nodePath.join(os.tmpdir(), "ao-restart-latest-"));
+    writeFileSync(nodePath.join(resourcesPath, "app-update.yml"), "provider: github\nowner: Untrivial-ai\nrepo: agent-orchestrator\n");
+    const origResources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+    Object.defineProperty(process, "resourcesPath", { configurable: true, value: resourcesPath });
+    const manifest = platform === "darwin" ? "nightly-mac.yml" : platform === "linux" ? "nightly-linux.yml" : "nightly.yml";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([
+      { tag_name: `v${latest}`, draft: false, prerelease: true, assets: [{ name: manifest }] },
+      { tag_name: `v${staged}`, draft: false, prerelease: true, assets: [{ name: manifest }] },
+    ]), { status: 200 })));
+    try {
+      const { module, autoUpdater, updaterEvents, nativeAutoUpdater } = await importAutoUpdater(
+        { enabled: false, channel, nightlyAck: channel === "nightly", feature: null },
+        { nativeReadyManually: platform === "darwin", version: channel === "nightly" ? "0.15.11-nightly.202612180800" : "1.0.0" },
+      );
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: staged });
+      if (platform === "darwin") nativeAutoUpdater.emit("update-downloaded");
+
+      autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: latest } });
+      autoUpdater.downloadUpdate.mockImplementation(async () => { updaterEvents.get("update-downloaded")?.({ version: latest }); return []; });
+
+      const install = module.quitAndInstallUpdate();
+      if (platform === "darwin") {
+        await vi.waitFor(() => expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1));
+        expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+        nativeAutoUpdater.emit("update-downloaded");
+      }
+      await install;
+      expect(module.getUpdateStatus().staged?.version).toBe(latest);
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      if (origResources) Object.defineProperty(process, "resourcesPath", origResources);
+      else delete (process as { resourcesPath?: string }).resourcesPath;
+      rmSync(resourcesPath, { recursive: true, force: true });
+      restore();
+    }
+  });
+
+  it.each(["darwin", "win32"] as const)("confirms a newer build at restart before downloading on %s and refuses offline revert", async (platform) => {
+    const restore = stubProcess(platform, "/usr/bin/node");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { module, autoUpdater, updaterEvents, nativeAutoUpdater } = await importAutoUpdater(
+        { enabled: false, channel: "latest", nightlyAck: false, feature: null },
+        { nativeReadyManually: platform === "darwin" },
+      );
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.1.0", releaseNotes: "Old A" });
+      if (platform === "darwin") nativeAutoUpdater.emit("update-downloaded");
+
+      autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.2.0", releaseNotes: "New B" } });
+      await expect(module.quitAndInstallUpdate("2.1.0")).resolves.toEqual({ state: "confirmation-required", version: "2.2.0", releaseNotes: "New B" });
+      expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+
+      autoUpdater.checkForUpdates.mockRejectedValueOnce(releasesFeedTimeout());
+      await expect(module.quitAndInstallUpdate("2.2.0")).rejects.toThrow(/timed out/i);
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+
+      autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.2.0", releaseNotes: "New B" } });
+      autoUpdater.downloadUpdate.mockImplementation(async () => { updaterEvents.get("update-downloaded")?.({ version: "2.2.0", releaseNotes: "New B" }); return []; });
+      const confirmed = module.quitAndInstallUpdate("2.2.0");
+      if (platform === "darwin") {
+        await vi.waitFor(() => expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1));
+        nativeAutoUpdater.emit("update-downloaded");
+      }
+      await confirmed;
+      expect(module.getUpdateStatus().staged?.version).toBe("2.2.0");
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+    } finally { restore(); }
+  });
+
+  it.each(["same", "lagging", "offline"] as const)("reuses a same-channel staged build when pre-restart check is %s", async (outcome) => {
+    const restore = stubProcess("darwin", "/usr/bin/node");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const { module, autoUpdater, updaterEvents, nativeAutoUpdater } = await importAutoUpdater(
+        { enabled: false, channel: "nightly", nightlyAck: true, feature: null },
+        { nativeReadyManually: true, version: "0.15.11-nightly.202612180800" },
+      );
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "0.15.11-nightly.202612191000" });
+      nativeAutoUpdater.emit("update-downloaded");
+
+      if (outcome === "offline") {
+        const offline = new Error("net::ERR_INTERNET_DISCONNECTED");
+        autoUpdater.checkForUpdates.mockImplementation(() => {
+          updaterEvents.get("checking-for-update")?.();
+          updaterEvents.get("error")?.(offline);
+          return Promise.reject(offline);
+        });
+      } else {
+        const version = outcome === "same" ? "0.15.11-nightly.202612191000" : "0.15.11-nightly.202612190800";
+        autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version } });
+      }
+      await module.quitAndInstallUpdate("0.15.11-nightly.202612191000");
+      expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+      expect(module.getUpdateStatus().state).toBe("downloaded");
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+    } finally { restore(); }
+  });
+
+  it("replaces a stale-channel staged build on restart instead of installing the old channel", async () => {
+    const restore = stubProcess("darwin", "/usr/bin/node");
+    try {
+      const { module, autoUpdater, updaterEvents, nativeAutoUpdater } = await importAutoUpdater(
+        { enabled: false, channel: "nightly", nightlyAck: true, feature: null },
+        { nativeReadyManually: true, version: "1.0.0" },
+      );
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.1.0-nightly.1" });
+      nativeAutoUpdater.emit("update-downloaded");
+
+      await module.setUpdateSettings(stateDir, { enabled: false, channel: "latest", nightlyAck: false, feature: null });
+      autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
+      autoUpdater.downloadUpdate.mockImplementation(async () => { updaterEvents.get("update-downloaded")?.({ version: "2.0.0" }); return []; });
+      const install = module.quitAndInstallUpdate();
+      await vi.waitFor(() => expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1));
+      nativeAutoUpdater.emit("update-downloaded");
+      await install;
+      expect(module.getUpdateStatus().staged?.version).toBe("2.0.0");
       expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
     } finally { restore(); }
   });
