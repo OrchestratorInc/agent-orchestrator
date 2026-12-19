@@ -32,8 +32,8 @@ const autoSpawnCooldown = 30 * time.Minute
 // retry every 15s tick, so each of their failures still counts.
 const autoSpawnFailureSpacing = 10 * time.Second
 
-// agentSpawnFailureWindow is how close together an agent's identical
-// launch-configuration failures must be to count as one streak.
+// agentSpawnFailureWindow is the span an agent's identical
+// launch-configuration failures must fall within to count as one streak.
 const agentSpawnFailureWindow = 10 * time.Minute
 
 // automaticSpawn reports a start no person asked for just now: tracker intake
@@ -48,13 +48,15 @@ func automaticSpawn(cfg ports.SpawnConfig) bool {
 	return cfg.AutomationRunID != nil || cfg.CreatedBy == domain.SessionCreatedByAutomation
 }
 
-// agentSpawn reports a start an AO session asked for with `ao spawn` or
-// `ao subagent`, or a daemon routine started for an orchestrator. Agents retry
-// a failed spawn on their own, so a launch configuration that cannot start (an
-// unsupported model, a missing login, an agent that is not installed) failed
-// the same way again and again. The desktop never sends a parent session.
+// agentSpawn reports a start an AO session asked for with `ao spawn`, or a
+// daemon routine started for an orchestrator. Agents retry a failed spawn on
+// their own, so a launch configuration that cannot start (an unsupported
+// model, a missing login, an agent that is not installed) failed the same way
+// again and again. The desktop never sends a parent session. Subagents are
+// left out: they inherit their parent's model after admission, so a key built
+// here could pause another parent's working subagents.
 func agentSpawn(cfg ports.SpawnConfig) bool {
-	return !cfg.ManualStart && !automaticSpawn(cfg) && cfg.ParentSessionID != ""
+	return !cfg.ManualStart && !automaticSpawn(cfg) && cfg.ParentSessionID != "" && cfg.Kind != domain.KindSubagent
 }
 
 type autoSpawnKey struct {
@@ -81,6 +83,7 @@ type autoSpawnStreak struct {
 	message  string
 	count    int
 	failedAt time.Time // the last failure that counted
+	firstAt  time.Time // the first failure that counted in this streak
 	settings string    // the project's agent settings when the streak began
 	pausedAt time.Time
 	probing  bool
@@ -200,13 +203,16 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	if streak.code != code {
 		streak.code, streak.count, streak.pausedAt = code, 0, time.Time{}
 	}
-	if attempt.key.agent && streak.pausedAt.IsZero() && streak.count > 0 && now.Sub(streak.failedAt) > agentSpawnFailureWindow {
+	if attempt.key.agent && streak.pausedAt.IsZero() && streak.count > 0 && now.Sub(streak.firstAt) > agentSpawnFailureWindow {
 		streak.count = 0
 	}
 	if streak.count > 0 && !streak.probing && now.Sub(streak.failedAt) < autoSpawnFailureSpacing {
 		return false
 	}
 	streak.count++
+	if streak.count == 1 {
+		streak.firstAt = now
+	}
 	streak.failedAt = now
 	streak.message = message
 	if streak.probing || (streak.count >= autoSpawnFailureLimit && streak.pausedAt.IsZero()) {

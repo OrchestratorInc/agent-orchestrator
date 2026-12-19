@@ -650,15 +650,31 @@ func TestAgentSpawnTaskFailuresNeverPause(t *testing.T) {
 	}
 }
 
-func TestAgentSpawnFailuresFarApartDoNotAddUp(t *testing.T) {
+func TestAgentSpawnFailuresMustFallWithinTheWindow(t *testing.T) {
 	svc, _, fc, _ := newBreakerService(t)
 	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
 	svc.clock = func() time.Time { return now }
 	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrUnsupportedModel)
-	for i := 0; i < autoSpawnFailureLimit+1; i++ {
+	// Failures 9 minutes apart: no ten-minute span holds three of them.
+	for i := 0; i < autoSpawnFailureLimit+2; i++ {
 		if _, _, _, err := svc.Spawn(t.Context(), agentStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
-			t.Fatalf("agent attempt %d was paused, want failures 11 minutes apart to start over", i+1)
+			t.Fatalf("agent attempt %d was paused, want failures spread past the window to start over", i+1)
 		}
-		now = now.Add(agentSpawnFailureWindow + time.Minute)
+		now = now.Add(9 * time.Minute)
+	}
+}
+
+func TestOnlyAgentWorkerSpawnsJoinTheAgentPause(t *testing.T) {
+	if !agentSpawn(agentStart) {
+		t.Fatal("an agent's worker spawn is not paused on launch failures")
+	}
+	for name, cfg := range map[string]ports.SpawnConfig{
+		"subagent": {ProjectID: "mer", Kind: domain.KindSubagent, ParentSessionID: "mer-1"},
+		"manual":   manualStart,
+		"intake":   intakeStart,
+	} {
+		if agentSpawn(cfg) {
+			t.Fatalf("%s spawn joined the agent pause", name)
+		}
 	}
 }
