@@ -4991,6 +4991,26 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(shown).not.toContain("gpt-b");
 	});
 
+	it("falls back to the agent's default when a custom-ID catalog does not list the Settings model", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], harnessDefaults: { codex: { defaultModel: "gpt-retired" } } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: true, customModelEntry: "direct", refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true },
+					{ id: "gpt-b", label: "GPT B" },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: { worker: { agent: "codex" } } } } };
+		});
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(ref.task?.turnSettings.model).toBe("gpt-a");
+	});
+
 	it("keeps the project's effort over the Settings effort", async () => {
 		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex", agentConfig: { effort: "low" } } });
 		const ref = launcher("proj-1");

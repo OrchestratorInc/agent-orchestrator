@@ -113,6 +113,17 @@ func TestSavedModelDefaultFallsBackWhenUnavailable(t *testing.T) {
 	if got := marked.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" {
 		t.Fatalf("unavailable default applied: %+v", got.AgentConfig)
 	}
+	// A catalog that takes custom IDs but does not list the saved model proves it gone too.
+	custom := savedDefaultsManager(defaults, ports.AgentModelInfo{ID: "gpt-other"})
+	custom.modelCatalog = &refreshCountingCatalog{catalog: ports.AgentModelCatalog{AllowCustom: true, Models: []ports.AgentModelInfo{{ID: "gpt-other"}}}}
+	if got := custom.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" {
+		t.Fatalf("an unlisted default on a custom-ID catalog applied: %+v", got.AgentConfig)
+	}
+	stale := savedDefaultsManager(defaults)
+	stale.modelCatalog = &refreshCountingCatalog{catalog: ports.AgentModelCatalog{Stale: true, AllowCustom: true, Models: []ports.AgentModelInfo{{ID: "gpt-other"}}}}
+	if got := stale.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "gpt-gone" {
+		t.Fatalf("a stale catalog proves nothing; the default should be tried: %+v", got.AgentConfig)
+	}
 	unknown := savedDefaultsManager(defaults) // no saved catalog yet
 	if got := unknown.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "gpt-gone" {
 		t.Fatalf("without a catalog the default should be tried: %+v", got.AgentConfig)

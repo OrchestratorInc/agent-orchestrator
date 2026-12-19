@@ -65,8 +65,9 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 
 // savedDefaultModelAvailable reports whether a saved default model may be
 // launched. Only proof counts against it: a model the harness rejects outright,
-// one a fresh saved catalog leaves out, or one it marks unavailable. Without a
-// usable catalog the agent CLI decides, as for any other model.
+// one a fresh saved catalog leaves out (even one that takes custom IDs), or one
+// it marks unavailable. Without a usable catalog the agent CLI decides, as for
+// any other model.
 func (m *Manager) savedDefaultModelAvailable(ctx context.Context, cfg ports.SpawnConfig, model string) bool {
 	if validateSpawnModel(cfg.Harness, model) != nil {
 		return false
@@ -75,7 +76,10 @@ func (m *Manager) savedDefaultModelAvailable(ctx context.Context, cfg ports.Spaw
 		return true
 	}
 	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
-	if err != nil || catalog.Stale || len(catalog.Models) == 0 || catalog.AllowCustom {
+	// A catalog that takes custom IDs still proves a saved default gone when it
+	// is fresh and does not list it: custom entry is a pick made in the moment,
+	// never an automatic default.
+	if err != nil || catalog.Stale || len(catalog.Models) == 0 {
 		return true
 	}
 	if cfg.Harness == domain.HarnessClaudeCode && containsString(claudeFamilyAliases, strings.ToLower(strings.TrimSuffix(model, "[1m]"))) {

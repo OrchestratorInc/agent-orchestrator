@@ -1028,13 +1028,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// at all, falls through to the last pick and the agent's own default.
 	const settingsDefault = isCloudProject ? { model: "", effort: "" } : settingsDefaultModel(settings, selectedAgent, isStandalone);
 	const projectNamesModel = projectModelIsValid || (isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject);
-	// Judged on the agent's own catalog before picker filtering: a model it lists
-	// must be selectable and still offered (not switched off); only a model it
-	// does not list at all can stand as a custom ID, where the catalog takes them.
+	// Judged on the agent's own catalog before picker filtering: the catalog must
+	// list it, selectable and still offered (not switched off). Custom entry is a
+	// pick made here, never an automatic default, so an unlisted saved model falls
+	// back to the agent's default as Settings says.
 	const settingsCatalogEntry = localCatalog?.models?.find((item) => item.id === settingsDefault.model);
-	const settingsChoiceListed = isConcreteModelID(settingsDefault.model) && (settingsCatalogEntry
-		? isModelSelectable(settingsCatalogEntry) && catalogModels.some((item) => item.id === settingsDefault.model)
-		: !catalogUsesModes && Boolean(localCatalog?.allowCustom));
+	const settingsChoiceListed = isConcreteModelID(settingsDefault.model) && settingsCatalogEntry !== undefined &&
+		isModelSelectable(settingsCatalogEntry) && catalogModels.some((item) => item.id === settingsDefault.model);
 	// A mode catalog (Amp) saves its mode as the default model.
 	const settingsModelIsValid = !projectNamesModel && !catalogUsesModes && settingsChoiceListed;
 	const settingsModeIsValid = !projectNamesModel && catalogUsesModes && settingsChoiceListed;
