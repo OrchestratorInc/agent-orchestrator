@@ -909,6 +909,18 @@ func pathWithoutDir(goos, pathList, dir string) string {
 	return strings.Join(kept, separator)
 }
 
+func pathWithDirFirst(goos, pathList, dir string) string {
+	separator := ":"
+	if goos == "windows" {
+		separator = ";"
+	}
+	rest := pathWithoutDir(goos, pathList, dir)
+	if rest == "" {
+		return dir
+	}
+	return dir + separator + rest
+}
+
 // targetInstalledCopy points an update at the copy sessions run. A
 // vendor self-update runs from that binary rather than whichever copy PATH
 // finds first, and npm acts on the global prefix that holds the package with

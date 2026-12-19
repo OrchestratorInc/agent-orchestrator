@@ -1441,6 +1441,11 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		"CI=1", "NONINTERACTIVE=1", "HOMEBREW_NO_AUTO_UPDATE=1",
 		"NPM_CONFIG_AUDIT=false", "NPM_CONFIG_FUND=false",
 	}
+	if s.goos == "windows" && plan.Target == TargetCodex && plan.Method == "official-installer" {
+		if systemDir := windowsSystemDirectory(); systemDir != "" {
+			env = append(env, "PATH="+pathWithDirFirst(s.goos, os.Getenv("PATH"), systemDir))
+		}
+	}
 	if plan.keepPreviousRelease && plan.Method == "homebrew" && !plan.PackageCask {
 		// Live sessions still run the old keg; it is cleaned up after they move.
 		env = append(env, "HOMEBREW_NO_INSTALL_CLEANUP=1")
