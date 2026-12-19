@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -55,7 +56,8 @@ func TestAuthStatusRunsStatusProbe(t *testing.T) {
 		return []byte("Authentication verified"), nil
 	}
 
-	status, err := commandCodeAuthStatus(context.Background(), "/usr/local/bin/cmd")
+	ctx, evidence := ports.WithAuthEvidence(context.Background())
+	status, err := commandCodeAuthStatus(ctx, "/usr/local/bin/cmd")
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -64,6 +66,32 @@ func TestAuthStatusRunsStatusProbe(t *testing.T) {
 	}
 	if gotName != "/usr/local/bin/cmd" || !reflect.DeepEqual(gotArgs, []string{"status"}) {
 		t.Fatalf("probe = (%q, %#v), want (/usr/local/bin/cmd, [status])", gotName, gotArgs)
+	}
+	wantEvidence := domain.CommandSource("/usr/local/bin/cmd", "status")
+	if got := evidence.Identity(); got != wantEvidence {
+		t.Fatalf("evidence = %+v, want %+v", got, wantEvidence)
+	}
+}
+
+func TestAuthStatusRecordsEnvVarEvidence(t *testing.T) {
+	original := authprobe.CmdRunner
+	t.Cleanup(func() { authprobe.CmdRunner = original })
+
+	authprobe.CmdRunner = func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+		return []byte("- Checking authentication status...\n✔ Authentication verified\n✔ Authenticated\n  Provider: Command Code\n  Source:   $COMMAND_CODE_API_KEY (env var)\n"), nil
+	}
+
+	ctx, evidence := ports.WithAuthEvidence(context.Background())
+	status, err := commandCodeAuthStatus(ctx, "/usr/local/bin/cmd")
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("status = %q, want configured", status)
+	}
+	wantEvidence := domain.EnvironmentSource("COMMAND_CODE_API_KEY").WithMethod(domain.AgentAccountMethodAPIKey)
+	if got := evidence.Identity(); got != wantEvidence {
+		t.Fatalf("evidence = %+v, want %+v", got, wantEvidence)
 	}
 }
 

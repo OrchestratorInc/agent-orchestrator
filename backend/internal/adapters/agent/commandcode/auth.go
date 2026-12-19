@@ -40,9 +40,38 @@ func commandCodeAuthStatus(ctx context.Context, binary string) (ports.AgentAuthS
 	out, _ := authprobe.CmdRunner(runCtx, binary, "status")
 	status := commandCodeAuthStatusFromOutput(string(out))
 	if status.HasCredential() {
-		ports.RecordAuthEvidence(ctx, domain.CommandSource(binary, "status"))
+		if envVar := commandCodeEnvVarFromOutput(string(out)); status == ports.AgentAuthStatusConfigured && envVar != "" {
+			ports.RecordAuthEvidence(ctx, domain.EnvironmentSource(envVar).WithMethod(domain.AgentAccountMethodAPIKey))
+		} else {
+			ports.RecordAuthEvidence(ctx, domain.CommandSource(binary, "status"))
+		}
 	}
 	return status, nil
+}
+
+func commandCodeEnvVarFromOutput(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(strings.ToLower(line), "(env var)") {
+			continue
+		}
+		_, rest, ok := strings.Cut(line, "$")
+		if !ok {
+			continue
+		}
+		end := 0
+		for end < len(rest) {
+			c := rest[end]
+			if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+				end++
+				continue
+			}
+			break
+		}
+		if end > 0 {
+			return rest[:end]
+		}
+	}
+	return ""
 }
 
 // commandCodeAuthStatusFromOutput classifies `cmd status` output. Command Code
