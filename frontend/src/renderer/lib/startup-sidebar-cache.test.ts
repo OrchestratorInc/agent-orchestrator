@@ -30,7 +30,11 @@ function workspace(sessions: Partial<WorkspaceSession>[] = [{}]): WorkspaceSumma
 
 describe("startup sidebar snapshot", () => {
 	beforeEach(() => localStorage.clear());
-	afterEach(() => vi.useRealTimers());
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
 
 	it("keeps what the sidebar draws and drops message text and connection URLs", () => {
 		writeStartupSidebarSnapshot([workspace()], 1_000);
@@ -69,14 +73,13 @@ describe("startup sidebar snapshot", () => {
 	it("writes the latest list once after a burst of changes", () => {
 		vi.useFakeTimers();
 		vi.stubGlobal("requestIdleCallback", undefined);
-		const setItem = vi.spyOn(Storage.prototype, "setItem");
+		// The test setup swaps in a plain localStorage object, so spy on it, not Storage.prototype.
+		const setItem = vi.spyOn(localStorage, "setItem");
 		scheduleStartupSidebarSnapshot([workspace([{ title: "first" }])]);
 		scheduleStartupSidebarSnapshot([workspace([{ title: "latest" }])]);
 		expect(setItem).not.toHaveBeenCalled();
 		vi.advanceTimersByTime(5_000);
 		expect(setItem).toHaveBeenCalledTimes(1);
 		expect(readStartupSidebarSnapshot()?.[0]?.sessions[0]?.title).toBe("latest");
-		vi.unstubAllGlobals();
-		setItem.mockRestore();
 	});
 });
