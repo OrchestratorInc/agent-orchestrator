@@ -1130,19 +1130,35 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("keeps a refused Bypass and merge's reason in its dialog", async () => {
-		postMock.mockResolvedValue({ data: undefined, error: { error: { message: "PR is not mergeable" } } });
+	it.each(["Merge", "Bypass and merge"])("pins %s to the head at menu open across a PR refresh", async (action) => {
+		const bypass = action === "Bypass and merge";
+		const message = "PR head changed; refresh before merging";
+		postMock.mockResolvedValue({ error: { code: "PR_HEAD_CHANGED", message } });
 		const queryClient = makeQueryClient();
-		seedMergeAccess(queryClient, true);
-		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary({ ci: { state: "failing", autoInjectCI: false, failingChecks: [], checks: [] } as unknown as SessionPRSummary["ci"] })], linkedPrs: [] });
+		const key = sessionScmSummaryQueryKey("sess-1", undefined);
+		const pr = menuSummary();
+		if (bypass) {
+			seedMergeAccess(queryClient, true);
+			pr.ci.state = "failing";
+		}
+		queryClient.setQueryData(key, { prs: [pr], linkedPrs: [] });
 		renderWithProviders(
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
-		fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Bypass and merge" }));
-		fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Bypass and merge" }));
-		expect(await within(screen.getByRole("dialog")).findByText(/not mergeable|Could not merge PR #42/)).toBeInTheDocument();
+		const item = within(await screen.findByRole("menu")).getByRole("menuitem", { name: action });
+		if (bypass) fireEvent.click(item);
+		const dialog = bypass ? await screen.findByRole("dialog") : null;
+
+		const refreshed = { ...pr, headSha: "b".repeat(40), title: "Updated PR" };
+		queryClient.setQueryData(key, { prs: [refreshed], linkedPrs: [] });
+		await waitFor(() => expect(screen.getByTestId("quick-details-pr-row")).toHaveTextContent(refreshed.title));
+		fireEvent.click(dialog ? within(dialog).getByRole("button", { name: action }) : item);
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge", expect.objectContaining({
+			body: expect.objectContaining({ expectedHeadSha: pr.headSha }),
+		})));
+		if (dialog) expect(await within(dialog).findByText(message)).toBeInTheDocument();
 	});
 
 	it("greys out a blocked GitHub PR's Merge with the reason when the account can't bypass its rules", async () => {
