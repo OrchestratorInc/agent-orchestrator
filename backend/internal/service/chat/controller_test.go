@@ -7842,7 +7842,7 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	if _, err := svc.Start(ctx, chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessOpenCodeV2, WorkspacePath: t.TempDir(),
 		PrepareControllerEnv: func(context.Context, domain.SessionControllerOwner) (map[string]string, error) {
-			return map[string]string{"OPENCODE_CONFIG_CONTENT": `{"model":"a/b"}`}, nil
+			return map[string]string{"OPENCODE_CONFIG_CONTENT": "{\n  // project model\n  \"model\": \"a/b\", /* keep */\n}"}, nil
 		},
 	}); err != nil {
 		t.Fatalf("Start: %v", err)
