@@ -47,8 +47,9 @@ func newReviewFixture(t *testing.T) *reviewFixture {
 			t.Error(err)
 			return
 		}
+		// Reviews, a thread's first comments, and its latest comment.
 		for _, field := range []string{"updatedAt", "lastEditedAt", "isMinimized"} {
-			if strings.Count(req.Query, field) != 2 {
+			if strings.Count(req.Query, field) != 3 {
 				t.Errorf("missing %s on a review or comment", field)
 			}
 		}
@@ -65,6 +66,14 @@ func newReviewFixture(t *testing.T) *reviewFixture {
 				delete(items[i], "body")
 			}
 			thread["comments"] = map[string]any{"nodes": items}
+			if latest, ok := thread["latestComment"].(map[string]any); ok {
+				last := nodes(latest["nodes"])
+				for i, item := range last {
+					last[i] = maps.Clone(item)
+					delete(last[i], "body")
+				}
+				thread["latestComment"] = map[string]any{"nodes": last}
+			}
 		}
 		pr := map[string]any{"id": "pr", "reviewDecision": f.decision,
 			"reviewSummaries": map[string]any{"nodes": []any{review}},
@@ -93,6 +102,23 @@ func (f *reviewFixture) fetch(t *testing.T, requests int) ports.SCMReviewObserva
 		t.Fatalf("got %d requests, want %d", n, requests)
 	}
 	return got
+}
+
+// A thread's latest comment past its first ones keeps its text on a re-read
+// that reuses cached bodies.
+func TestFetchReviewThreadsKeepsTheLatestCommentsBody(t *testing.T) {
+	f := newReviewFixture(t)
+	latest := maps.Clone(f.comment)
+	latest["id"], latest["body"] = "latest", strings.Repeat("l", 4096)
+	f.thread["latestComment"] = map[string]any{"nodes": []any{latest}}
+	first := f.fetch(t, 1)
+	full := f.bytes.Swap(0)
+	if got := first.Threads[0].Comments; len(got) != 2 || got[1].Body != latest["body"] {
+		t.Fatalf("comments = %+v, want the latest comment's text", got)
+	}
+	if got := f.fetch(t, 1); !reflect.DeepEqual(got, first) || f.bytes.Load() >= full/2 {
+		t.Fatal("a cached re-read lost the latest comment's text or downloaded bodies again")
+	}
 }
 
 func TestFetchReviewThreadsRevalidatesBodies(t *testing.T) {

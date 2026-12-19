@@ -244,7 +244,7 @@ func (f *flow) childWorker(parent domain.SessionID) domain.SessionID {
 func TestDefaultDecisionsWakeOnBlockedAndDoneAfterTheGatherWindow(t *testing.T) {
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
-	needs := f.report(worker, domain.ReportNeedsInput, "pick one")
+	needs := f.report(worker, domain.ReportNeedsInput, "pick one?")
 	if needs.FilterDecision != domain.ReportFilterWake || !needs.AvailableAt.Equal(needs.CreatedAt.Add(domain.WakeGatherWindow)) {
 		t.Fatalf("needs_input = %s at %v", needs.FilterDecision, needs.AvailableAt)
 	}

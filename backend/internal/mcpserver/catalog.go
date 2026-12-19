@@ -806,8 +806,9 @@ var catalog = []catalogTool{
 			"Elsewhere checkpoint, needs_input, stuck and done also work.",
 		props: map[string]any{
 			"state":      enumProp("What kind of report this is.", "done", "blocked", "waiting", "checkpoint", "needs_input", "stuck"),
-			"note":       stringProp("What happened, in one or two sentences."),
+			"note":       stringProp("What happened, in one or two sentences. A needs_input note asks a question, with its question mark."),
 			"message":    stringProp("A free-form message for the orchestrator. Not taken under Orchestrator V2."),
+			"for":        enumProp("Who a blocked, needs_input or stuck report asks. Omitted: the project's orchestrator, unless the note names the user.", "user", "orchestrator"),
 			"waitingFor": stringProp("With waiting under Orchestrator V2: how long the wait should take, such as 30m (1m to 24h)."),
 			"followUpId": stringProp("Id of the orchestrator's follow-up this report answers; the report closes it."),
 		},

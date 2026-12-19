@@ -15,6 +15,7 @@ export type SessionPresentationMessageKey =
 	| `status.${SessionStatus}`
 	| `zone.${AttentionZone}`
 	| `column.${KanbanColumn}`
+	| "column.needs_attention.hint"
 	| `timeline.${SessionTimelinePillStatus}`
 	| (typeof displayStatusLabelKeys)[DisplayStatus];
 
@@ -53,18 +54,18 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"zone.pending": "In review",
 	"zone.working": "Working",
 	"zone.done": "Terminated",
-	"column.building": "Building",
+	// The wire value stays "building"; the lane is the agents working now.
+	"column.building": "Working",
 	"column.validating": "Validating",
-	// Deliberate: this lane is the review-feedback loop, not a queue of PRs
-	// awaiting a first human review. It is the fallthrough of
-	// derivePRKanbanColumn, so a card lands here whenever the PR is in its
-	// review cycle and no AO loop is turning it -- awaiting review, carrying
-	// feedback someone has to answer, or holding a failing check someone has to
-	// decide about. The next turn is a person's, but the loop is the same one
-	// "validating" holds while AO turns it. The enum stays needs_review, so
-	// different wording later is one string per locale.
+	"column.needs_attention": "Needs attention",
+	"column.needs_attention.hint": "Nothing here is picked up automatically. Each card says what it needs from you.",
+	// Not a board lane any more: older daemons send needs_review, and
+	// toKanbanColumn moves it onto a current lane.
 	"column.needs_review": "In review",
-	"column.ready": "Ready",
+	// The wire value stays "ready": only a person's approval, where still
+	// needed, and the merge are left (see derivePRKanbanColumn).
+	"column.ready": "Ready to merge",
+	"column.finished": "Finished",
 	"column.archive": "Archive",
 	"timeline.no_signal": "No Signal",
 	"timeline.ci_failed": "CI Failed",
@@ -76,6 +77,7 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"displayStatus.exited": "Exited",
 	"displayStatus.noSignal": "No signal",
 	"displayStatus.interrupted": "Interrupted",
+	"displayStatus.usageLimit": "Usage limit",
 	"displayStatus.idle": "Idle",
 	"displayStatus.fixingCiFailures": "Fixing CI failures",
 	"displayStatus.addressingComments": "Addressing comments",
@@ -83,7 +85,9 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"displayStatus.reviewing": "Reviewing",
 	"displayStatus.retryingReview": "Retrying review",
 	"displayStatus.draft": "Draft",
+	"displayStatus.waitingOnCI": "Waiting on CI",
 	"displayStatus.awaitingReview": "Awaiting review",
+	"displayStatus.needsApproval": "Needs approval",
 	"displayStatus.reviewFailed": "Review failed",
 	"displayStatus.reviewCancelled": "Review cancelled",
 	"displayStatus.ciFailing": "CI failing",
@@ -91,9 +95,11 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"displayStatus.commented": "Commented",
 	"displayStatus.changesRequested": "Changes requested",
 	"displayStatus.waitingOnBasePR": "Waiting on base PR",
+	"displayStatus.waitingOnOrchestrator": "Waiting on orchestrator",
 	"displayStatus.mergeable": "Mergeable",
 	"displayStatus.approved": "Approved",
 	"displayStatus.merged": "Merged",
+	"displayStatus.done": "Done",
 	"displayStatus.closedWithoutMerge": "Closed without merge",
 	"displayStatus.terminated": "Terminated",
 };
@@ -110,6 +116,7 @@ export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${stri
 	Exited: "displayStatus.exited",
 	"No signal": "displayStatus.noSignal",
 	Interrupted: "displayStatus.interrupted",
+	"Usage limit": "displayStatus.usageLimit",
 	Idle: "displayStatus.idle",
 	"Fixing CI failures": "displayStatus.fixingCiFailures",
 	"Addressing comments": "displayStatus.addressingComments",
@@ -117,7 +124,9 @@ export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${stri
 	Reviewing: "displayStatus.reviewing",
 	"Retrying review": "displayStatus.retryingReview",
 	Draft: "displayStatus.draft",
+	"Waiting on CI": "displayStatus.waitingOnCI",
 	"Awaiting review": "displayStatus.awaitingReview",
+	"Needs approval": "displayStatus.needsApproval",
 	"Review failed": "displayStatus.reviewFailed",
 	"Review cancelled": "displayStatus.reviewCancelled",
 	"CI failing": "displayStatus.ciFailing",
@@ -125,9 +134,11 @@ export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${stri
 	Commented: "displayStatus.commented",
 	"Changes requested": "displayStatus.changesRequested",
 	"Waiting on base PR": "displayStatus.waitingOnBasePR",
+	"Waiting on orchestrator": "displayStatus.waitingOnOrchestrator",
 	Mergeable: "displayStatus.mergeable",
 	Approved: "displayStatus.approved",
 	Merged: "displayStatus.merged",
+	Done: "displayStatus.done",
 	"Closed without merge": "displayStatus.closedWithoutMerge",
 	Terminated: "displayStatus.terminated",
 };
@@ -335,17 +346,20 @@ export const attentionZoneOrder: AttentionZone[] = ["merge", "action", "pending"
 export const boardAttentionZoneOrder: AttentionZone[] = ["working", "action", "pending", "merge"];
 
 /**
- * Board lanes in delivery order: building -> validating -> in review ->
- * ready. The middle two are the same review-feedback loop seen from either
- * side: validating while AO turns it, in review while a person does.
- * `archive` is deliberately absent — terminated sessions render in the archive
- * sheet, not as a lane.
+ * Board lanes in delivery order: building -> validating -> needs attention ->
+ * ready to merge -> finished. Validating holds PRs still on their way that no
+ * person has to unblock; needs attention holds failing CI or conflicts nobody
+ * is fixing; ready to merge holds PRs where only approval and the merge are
+ * left; finished holds sessions whose PRs all merged or closed. `archive` is
+ * deliberately absent — terminated sessions render in the archive sheet, not
+ * as a lane.
  */
 export const boardKanbanColumnOrder: KanbanColumn[] = [
 	"building",
 	"validating",
-	"needs_review",
+	"needs_attention",
 	"ready",
+	"finished",
 ];
 
 /**
@@ -353,19 +367,27 @@ export const boardKanbanColumnOrder: KanbanColumn[] = [
  * durable delivery facts and clients render what it sends; this only fills the
  * gap when the field is absent or unrecognized.
  *
- * The fallback keeps the placement the session already had. A daemon that
- * predates `kanbanColumn` still reports `status`, and mapping that through the
- * attention zone reproduces exactly the lane the board used before the column
- * existed — so a mixed-version upgrade leaves cards where the user last saw
- * them instead of collapsing every live session into the leftmost lane.
+ * The fallback places the session by its `status`, which every daemon
+ * reports: a person-action status needs attention, a mergeable or approved
+ * one is ready to merge, a merged one is finished. A mixed-version upgrade so keeps
+ * every card on a lane near where the daemon would put it instead of
+ * collapsing every live session into the leftmost lane, and an older daemon's
+ * needs_review, no longer a lane, splits the same way.
  */
-export function toKanbanColumn(column: string | undefined, status: SessionStatus): KanbanColumn {
+export function toKanbanColumn(column: string | undefined, status: SessionStatus, displayStatus?: string): KanbanColumn {
+	// An older daemon's needs_review is no longer a lane. Something a person
+	// has to fix needs attention; otherwise its status places it like a
+	// session with no column (pending work validates, a working agent works).
+	if (column === "needs_review") return attentionZone(status) === "action" ? "needs_attention" : toKanbanColumn(undefined, status);
+	// An older daemon left settled PRs in "ready"; they belong in Finished. A
+	// PR closed without merge leaves its session's status as the agent's.
+	if (column === "ready" && (status === "merged" || isSettledDisplayStatus(displayStatus))) return "finished";
 	if (column && isKanbanColumn(column)) return column;
 	switch (attentionZone(status)) {
 		case "merge":
-			return "ready";
+			return status === "merged" ? "finished" : "ready";
 		case "action":
-			return "needs_review";
+			return "needs_attention";
 		case "pending":
 			return "validating";
 		case "done":
@@ -375,9 +397,15 @@ export function toKanbanColumn(column: string | undefined, status: SessionStatus
 	}
 }
 
+function isSettledDisplayStatus(displayStatus: string | undefined): boolean {
+	return displayStatus === "Merged" || displayStatus === "Closed without merge";
+}
+
 export type KanbanColumnView = {
 	column: KanbanColumn;
 	label: string;
+	/** One line under the lane's header saying how the lane works, when it needs one. */
+	hint?: string;
 	glow: string;
 	dot: string;
 	dotGlow: boolean;
@@ -385,8 +413,9 @@ export type KanbanColumnView = {
 	dotClassName: string;
 };
 
-type KanbanColumnBase = Omit<KanbanColumnView, "label"> & {
+type KanbanColumnBase = Omit<KanbanColumnView, "label" | "hint"> & {
 	labelKey: SessionPresentationMessageKey;
+	hintKey?: SessionPresentationMessageKey;
 };
 
 const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
@@ -408,6 +437,17 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 		titleClassName: "text-status-validating",
 		dotClassName: "bg-status-validating",
 	},
+	needs_attention: {
+		column: "needs_attention",
+		labelKey: "column.needs_attention",
+		// Nothing automated picks a card up here, so the lane says so once.
+		hintKey: "column.needs_attention.hint",
+		glow: "color-mix(in srgb, var(--color-status-needs-you) 5%, transparent)",
+		dot: "var(--color-status-needs-you)",
+		dotGlow: false,
+		titleClassName: "text-status-needs-you",
+		dotClassName: "bg-status-needs-you",
+	},
 	needs_review: {
 		column: "needs_review",
 		labelKey: "column.needs_review",
@@ -426,6 +466,15 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 		titleClassName: "text-status-ready",
 		dotClassName: "bg-status-ready",
 	},
+	finished: {
+		column: "finished",
+		labelKey: "column.finished",
+		glow: "color-mix(in srgb, var(--color-status-merged) 5%, transparent)",
+		dot: "var(--color-status-merged)",
+		dotGlow: false,
+		titleClassName: "text-status-merged",
+		dotClassName: "bg-status-merged",
+	},
 	archive: {
 		column: "archive",
 		labelKey: "column.archive",
@@ -441,8 +490,8 @@ export function getKanbanColumnView(
 	column: KanbanColumn,
 	translate: ProductUITranslator = defaultProductUITranslator,
 ): KanbanColumnView {
-	const { labelKey, ...view } = kanbanColumnBases[column];
-	return { ...view, label: translate(labelKey) };
+	const { labelKey, hintKey, ...view } = kanbanColumnBases[column];
+	return { ...view, label: translate(labelKey), ...(hintKey ? { hint: translate(hintKey) } : {}) };
 }
 
 export function attentionZone(input: SessionStatus | SessionStatusModel): AttentionZone {

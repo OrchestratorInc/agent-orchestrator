@@ -43,7 +43,7 @@ func TestRetentionDeletesOnlyOldDeliveredReports(t *testing.T) {
 	pending := f.report(busy, domain.ReportCheckpoint, "still waiting")
 	done := f.report(worker, domain.ReportDone, "done, never delivered")
 	f.setPaused(true)
-	held := f.report(worker, domain.ReportNeedsInput, "held for the pause")
+	held := f.report(worker, domain.ReportNeedsInput, "held for the pause?")
 	f.setPaused(false)
 	f.now = f.now.Add(59 * 24 * time.Hour)
 	recent := f.delivered(worker, "recent")

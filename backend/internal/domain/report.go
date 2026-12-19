@@ -68,6 +68,17 @@ const (
 	WakeGatherWindow = 20 * time.Second
 )
 
+// ReportClaims are what a session's reports say about its task now: the
+// newest claim, and the newest question or stuck report (Hold), which a later
+// checkpoint may only restate. Either is zero when there is none. Answered
+// says a person or another session has messaged the session since Hold; AO's
+// own nudges and follow-ups do not count.
+type ReportClaims struct {
+	Latest   ReportRecord
+	Hold     ReportRecord
+	Answered bool
+}
+
 // ReportState is an optional worker-originated coordination claim.
 type ReportState string
 
@@ -86,6 +97,16 @@ const (
 	// ReportSilent is written by Orchestrator, never a worker: the worker's turn
 	// ended mid-task without a report.
 	ReportSilent ReportState = "silent"
+)
+
+// ReportAudience is who a question or stuck report asks.
+type ReportAudience string
+
+// Report audiences. A report with none asks the user, as every report did
+// before audiences.
+const (
+	ReportForUser         ReportAudience = "user"
+	ReportForOrchestrator ReportAudience = "orchestrator"
 )
 
 // Valid reports whether s is a state a worker can report.
@@ -184,7 +205,14 @@ type ReportRecord struct {
 	LastError          string
 	DeliveryBatchID    string
 	TargetSessionID    SessionID
-	DeliveredTurnID    string
+	// Audience is who a question or stuck report asks, and AudienceSessionID
+	// the session asked: the report's recipient, the worker's parent or the
+	// project's orchestrator. EscalatedAt is when that session handed the
+	// question on to the user.
+	Audience          ReportAudience
+	AudienceSessionID SessionID
+	EscalatedAt       time.Time
+	DeliveredTurnID   string
 	// FromSubagent is resolved at delivery time and not persisted.
 	FromSubagent bool
 	// FilterDecision is empty until the V2 wake filter decides.

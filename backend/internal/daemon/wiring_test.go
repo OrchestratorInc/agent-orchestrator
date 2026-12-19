@@ -993,6 +993,13 @@ func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
 	}
 }
 
+func (*fakeSessionLifecycle) ResumeAgentWithMode(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error) {
+	return sessionmanager.RestoreResult{}, nil
+}
+func (*fakeSessionLifecycle) ResumeAgentAutomatically(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error) {
+	return sessionmanager.RestoreResult{}, nil
+}
+
 func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
 
 func (f *fakeSessionLifecycle) Kill(_ context.Context, _ domain.SessionID) (bool, error) {

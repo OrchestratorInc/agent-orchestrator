@@ -7,6 +7,12 @@ running turn, the message is queued and delivered as its own turn after the
 current turn ends; it does not reach the running turn. To correct or redirect
 an agent mid-turn, use `--steer`.
 
+A Chat session whose agent is not running (it exited, or was idle when the app
+quit) is woken: the message is queued, `ao send` prints
+`queued; waking the agent`, and the agent reads it once it is up. AO wakes the
+same agent this way at most once every 5 minutes; within that window, or for an
+archived session, the send fails as before.
+
 ## Syntax
 
 ```
