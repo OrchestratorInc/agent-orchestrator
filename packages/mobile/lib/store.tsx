@@ -38,7 +38,7 @@ import { resolveActiveConfig, runtimeResolveDeps } from "./resolveConfig";
 import { pollIntervalFor } from "./pollInterval";
 import { endpointStillAnswers, fetchAdvertisedEndpoints, rejectedEndpointNeedsRace, type ConnectOptions } from "./connectRuntime";
 import type { Endpoint } from "./endpoints";
-import { activeHost, loadHosts, sameHostConnections, setActiveHost, updateHostEndpoints, type Host } from "./hosts";
+import { activeHost, endpointRevisionOf, findHost, loadHosts, sameHostConnections, setActiveHost, updateHostEndpoints, type Host } from "./hosts";
 import { createLaunchConnect } from "./launchConnect";
 import { knowsRemoteAddress, learnRemoteAddress, LEARN_REMOTE_EVERY_MS, LEARN_REMOTE_FOR_MS } from "./learnRemoteAddress";
 import { loadAccount } from "./account";
@@ -72,6 +72,8 @@ import { ALL_PROJECTS, NO_PROJECTS_KNOWN, STANDALONE_PROJECT, projectsForMachine
 import { MOBILE_EVENTS } from "./telemetry/events";
 import { mobileTelemetry, trackFeature } from "./telemetry/runtime";
 import { useConversationEventTransport } from "./chat/conversationEvents";
+import { onEndpointsChanged, pushesEndpointChanges } from "./endpointPush";
+import { mergeEndpoints, withWorkingEndpoint } from "./mergeEndpoints";
 import { commitHostSwitch, hostRouteMatches, promotableHostConfig } from "./hostRoute";
 import { emptyHostSnapshot, useOtherHosts, type HostSnapshot } from "./otherHosts";
 import { sameArchiveSummary, type ArchiveSummary } from "./archive/archiveSummary";
@@ -1206,6 +1208,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// so leaving the network keeps working without scanning again. A failed ask
 	// stops it: the request carries the password, so repeated refusals would
 	// count toward the machine's lockout, and off its network nothing answers.
+	// A machine whose event stream reports address changes skips these asks.
 	useEffect(() => {
 		if (!config || !isConfigured(config) || !appActive) return;
 		let stopped = false;
@@ -1216,7 +1219,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			clearInterval(id);
 		};
 		const tick = async () => {
-			if (stopped) return;
+			if (stopped || pushesEndpointChanges(machineIdentity(config))) return;
 			const host = await activeHost().catch(() => null);
 			if (stopped) return;
 			// The active machine can change before this config does; its
@@ -1242,6 +1245,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		// The first ask waits one interval: connecting just read the addresses.
 		id = setInterval(() => void tick(), LEARN_REMOTE_EVERY_MS);
 		return stop;
+	}, [config, appActive]);
+
+	// Each time the machine reports an address change, read its addresses the
+	// way a connect does: whatever the phone already knows, and for every change.
+	useEffect(() => {
+		if (!config || !isConfigured(config) || !appActive) return;
+		let disposed = false;
+		const refresh = async () => {
+			// findHost, not activeHost: only its snapshot carries the revision the save checks.
+			const host = config.hostId ? await findHost(config.hostId).catch(() => null) : null;
+			if (disposed || !host) return;
+			const revision = endpointRevisionOf(host);
+			const fresh = await fetchAdvertisedEndpoints(config).catch(() => null);
+			if (disposed || !fresh) return;
+			const working = { kind: config.endpointKind ?? "lan", host: config.host, port: Number(config.httpPort), secure: !!config.secure } as const;
+			await updateHostEndpoints(host.id, mergeEndpoints(host.endpoints, withWorkingEndpoint(fresh, working)), ...(revision === undefined ? [] : [revision])).catch(() => {});
+			// Read back what was stored: the save may have lost to a newer one.
+			const hosts = await loadHosts().catch(() => null);
+			if (disposed || !hosts) return;
+			setPairedHosts((previous) => sameHostConnections(previous, hosts) ? previous : hosts);
+			const saved = hosts.find((h) => h.id === host.id);
+			if (saved) setActiveEndpoints(saved.endpoints);
+		};
+		const unsubscribe = onEndpointsChanged(machineIdentity(config), () => void refresh());
+		return () => {
+			disposed = true;
+			unsubscribe();
+		};
 	}, [config, appActive]);
 
 	// fetchAll returns false when it hit an auth failure (missing/wrong password
