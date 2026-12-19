@@ -47,9 +47,10 @@ export function GlobalSettingsForm({
 }) {
 	const { t } = useTranslation();
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
-	const dictation = useUiStore((state) => state.developerMode && state.dictation);
+
 	const developerMode = useUiStore((state) => state.developerMode);
 	const all = section === "all";
+	const dictation = useUiStore((state) => state.developerMode && state.dictation);
 	const context = { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, focusAgentId, hostId, harnessView, onHarnessViewChange, startLogin, showDiagnostics, singlePage: !all };
 	const items = globalSettingsItemsFor(section, context);
 	// On a single page the pane's title names it; SettingsSection hides only a

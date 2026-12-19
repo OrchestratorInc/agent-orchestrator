@@ -229,3 +229,17 @@ it("finishes a local recording when the window loses focus, and stops listening 
 	expect(socket.send).not.toHaveBeenCalled();
 	off();
 });
+it("reports a terminal error when an automatic stop's audio flush is never acknowledged", async () => {
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	const socket = Socket.instances[0];
+	await socket.emit({ type: "listening" });
+	Worklet.instances[0].port.postMessage = () => {};
+	window.dispatchEvent(new Event("blur"));
+	await vi.waitFor(
+		() => expect(events).toContainEqual({ type: "error", message: "The microphone did not finish. Try recording again." }),
+		{ timeout: 3000 },
+	);
+	off();
+});

@@ -57,6 +57,8 @@ func (c *DictationController) change(w http.ResponseWriter, r *http.Request) {
 		err = c.Svc.Delete(r.Context(), request.Model)
 	case "cancel":
 		c.Svc.CancelInstall()
+	case "unload":
+		err = c.Svc.Unload(r.Context())
 	default:
 		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_DICTATION_ACTION", "Unknown dictation action", nil)
 		return

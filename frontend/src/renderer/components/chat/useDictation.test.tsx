@@ -63,13 +63,14 @@ describe("dictation completion before submission", () => {
 		expect(bridge.stop).not.toHaveBeenCalled();
 	});
 
-	it("never shows interim words: the text arrives once, when recognition finishes", () => {
+	it("streams interim words into the composer, then replaces them with the final wording", () => {
 		const { target } = record();
 		emit({ type: "text", text: "change for" });
+		expect(target.onText).toHaveBeenLastCalledWith("change for");
 		emit({ type: "text", text: "change forty" });
-		expect(target.onText).not.toHaveBeenCalled();
+		expect(target.onText).toHaveBeenLastCalledWith("change forty");
 		emit({ type: "end", text: "Change 42." });
-		expect(target.onText).toHaveBeenCalledExactlyOnceWith("Change 42.");
+		expect(target.onText).toHaveBeenLastCalledWith("Change 42.");
 	});
 
 	it("waits through interim results and delivers the final text before allowing send", async () => {
@@ -89,7 +90,7 @@ describe("dictation completion before submission", () => {
 		emit({ type: "end", text: "Change 42." });
 		await sent;
 		expect(submit).toHaveBeenCalledExactlyOnceWith("Change 42.");
-		expect(target.onEnd).toHaveBeenCalledWith(true);
+		expect(target.onEnd).toHaveBeenCalledWith(true, true);
 	});
 
 	it("requests native stop once when several callers await finalization", async () => {
@@ -111,9 +112,9 @@ describe("dictation completion before submission", () => {
 			emit(event);
 			emit({ type: "end", text: "stale final" });
 			await expect(completion).resolves.toBe(false);
-			expect(target.onText).toHaveBeenCalledExactlyOnceWith("latest words");
+			expect(target.onText).toHaveBeenLastCalledWith("latest words");
 			expect(result.current.error).toContain("Your message wasn’t sent");
-			expect(target.onEnd).toHaveBeenCalledWith(true);
+			expect(target.onEnd).toHaveBeenCalledWith(true, false);
 		},
 	);
 
@@ -198,13 +199,26 @@ describe("dictation sounds", () => {
 	});
 });
 
+it("leaves the first Escape to a dialog opened above the composer", () => {
+	const { target } = record();
+	const dialog = document.createElement("div");
+	dialog.setAttribute("role", "dialog");
+	dialog.setAttribute("data-state", "open");
+	document.body.append(dialog);
+	act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+	expect(target.onEnd).not.toHaveBeenCalled();
+	dialog.remove();
+	act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+	expect(target.onEnd).toHaveBeenCalledWith(false, false);
+});
+
 it("Escape discards dictation and cancels a queued send", async () => {
 	const { result, target } = record();
 	emit({ type: "text", text: "Discard this" });
 	const completion = finish(result.current);
 	act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 	await expect(completion).resolves.toBe(false);
-	expect(target.onEnd).toHaveBeenLastCalledWith(false);
+	expect(target.onEnd).toHaveBeenLastCalledWith(false, false);
 	expect(bridge.cancel).toHaveBeenCalled();
 });
 
@@ -222,7 +236,7 @@ describe("handing dictation from one composer to another", () => {
 			for (const listener of [...bridge.listeners]) listener({ type: "end", text: "First composer's words." });
 		});
 		expect(first.target.onText).toHaveBeenCalledExactlyOnceWith("First composer's words.");
-		expect(first.target.onEnd).toHaveBeenCalledWith(true);
+		expect(first.target.onEnd).toHaveBeenCalledWith(true, true);
 		expect(bridge.start).toHaveBeenCalledTimes(1);
 	});
 
@@ -282,7 +296,7 @@ describe("handing dictation from one composer to another", () => {
 				await vi.advanceTimersByTimeAsync(8000);
 			});
 			expect(bridge.start).toHaveBeenCalledTimes(1);
-			expect(first.target.onEnd).toHaveBeenCalledWith(true);
+			expect(first.target.onEnd).toHaveBeenCalledWith(true, false);
 		} finally {
 			vi.useRealTimers();
 		}

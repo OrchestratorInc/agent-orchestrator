@@ -176,6 +176,65 @@ func TestCancelAndCloseStopOwnedProcesses(t *testing.T) {
 	}
 }
 
+func TestPlatformSupportExplainsLimits(t *testing.T) {
+	cases := []struct {
+		name      string
+		env       hostEnv
+		supported bool
+		reason    string
+	}{
+		{"macos14-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}, true, ""},
+		{"macos11-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 11}, false, "Needs macOS 12 or later"},
+		{"linux-glibc-2.35", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 35}, true, ""},
+		{"linux-glibc-2.27", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 27}, false, "Needs glibc 2.28 or later"},
+		{"linux-musl", hostEnv{goos: "linux", goarch: "amd64", musl: true}, false, "Needs glibc Linux (musl is not supported)"},
+		{"unsupported-arch", hostEnv{goos: "freebsd", goarch: "amd64"}, false, "Local speech models are not supported on this platform"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			supported, reason := platformSupport(tc.env)
+			if supported != tc.supported || reason != tc.reason {
+				t.Fatalf("got (%v, %q), want (%v, %q)", supported, reason, tc.supported, tc.reason)
+			}
+		})
+	}
+	if got := computeFor(hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}); got != "mlx" {
+		t.Fatalf("apple silicon compute = %q, want mlx", got)
+	}
+	if got := computeFor(hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 13}); got != "cpu" {
+		t.Fatalf("macOS 13 compute = %q, want cpu", got)
+	}
+	if got := computeFor(hostEnv{goos: "linux", goarch: "amd64"}); got != "cpu" {
+		t.Fatalf("linux compute = %q, want cpu", got)
+	}
+}
+
+func TestStatusReportsPlatformAndUnload(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	s.host = hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 27}
+	status := statusForTest(t, s)
+	if status.Platform != "linux" || status.Arch != "amd64" || status.Supported ||
+		status.PlatformReason != "Needs glibc 2.28 or later" || status.Compute != "cpu" || status.Loaded {
+		t.Fatalf("unexpected platform status: %+v", status)
+	}
+	cancelled := false
+	s.worker = &worker{cancel: func() { cancelled = true }}
+	if !statusForTest(t, s).Loaded {
+		t.Fatal("a loaded worker is not reported")
+	}
+	if err := s.Unload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.worker != nil || !cancelled || statusForTest(t, s).Loaded {
+		t.Fatal("unload did not release the worker")
+	}
+	s.recording = true
+	if err := s.Unload(context.Background()); err == nil {
+		t.Fatal("unloaded during a recording")
+	}
+}
+
 func TestModelAvailabilityAndDarwinFallbackLock(t *testing.T) {
 	phonon, ok := findModel("phonon-2.5")
 	if !ok {

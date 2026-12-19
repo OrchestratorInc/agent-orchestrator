@@ -107,6 +107,37 @@ func fermionLockFor(env hostEnv) (lock pythonLock, cpuTorch bool) {
 	}
 }
 
+// platformSupport reports whether this machine can run local speech models at
+// all, with the reason a chooser can show when it cannot.
+func platformSupport(env hostEnv) (supported bool, reason string) {
+	if _, ok := uvAssetFor(env.goos, env.goarch); !ok {
+		return false, "Local speech models are not supported on this platform"
+	}
+	switch env.goos {
+	case "linux":
+		if env.musl {
+			return false, "Needs glibc Linux (musl is not supported)"
+		}
+		if env.glibcMajor > 0 && (env.glibcMajor < 2 || (env.glibcMajor == 2 && env.glibcMinor < 28)) {
+			return false, "Needs glibc 2.28 or later"
+		}
+	case "darwin":
+		if env.macOSMajor > 0 && env.macOSMajor < 12 {
+			return false, "Needs macOS 12 or later"
+		}
+	}
+	return true, ""
+}
+
+// computeFor names the accelerator local models use here: MLX on Apple
+// silicon with macOS 14 or later, the CPU everywhere else.
+func computeFor(env hostEnv) string {
+	if env.goos == "darwin" && env.goarch == "arm64" && (env.macOSMajor == 0 || env.macOSMajor >= 14) {
+		return "mlx"
+	}
+	return "cpu"
+}
+
 func modelAvailability(m modelSpec, env hostEnv) (available bool, reason string) {
 	if _, supported := uvAssetFor(env.goos, env.goarch); !supported {
 		return false, "Local speech models are not supported on this platform"

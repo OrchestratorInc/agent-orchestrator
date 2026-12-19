@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dictationClient } from "../../lib/dictation-client";
+import { dictationStreamingEnabled } from "../../lib/dictation-preferences";
 import { playDictationSound } from "../../lib/dictation-sound";
+import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import type { DictationEvent } from "../../../shared/dictation";
 
 import type { DictationPhase } from "../../../shared/dictation-controller";
@@ -20,15 +22,16 @@ type DictationTarget = {
 	onSubmit?(event: KeyboardEvent): boolean;
 	/** Inserts the final transcript or the last available words after an interruption. */
 	onText(text: string): void;
-	/** Ends the dictated run: kept as typed text, or removed. */
-	onEnd(keep: boolean): void;
+	/** Ends the dictated run: kept as typed text, or removed. `completed` is false when it was cut short. */
+	onEnd(keep: boolean, completed?: boolean): void;
 };
 
 /**
- * Local dictation for one composer. The transcript lands in the composer once,
- * when the user finishes; microphone levels go straight to the meter (see
- * DictationMeter) so they never re-render the composer. A short click marks
- * dictation opening and closing (see dictation-sound).
+ * Local dictation for one composer. Partial transcripts stream into the
+ * composer as they are recognized, replaced by the final wording; microphone
+ * levels go straight to the meter (see DictationMeter) so they never re-render
+ * the composer. A short click marks dictation opening and closing (see
+ * dictation-sound).
  */
 export function useDictation(target: DictationTarget) {
 	const [phase, setPhase] = useState<DictationPhase>("idle");
@@ -67,7 +70,7 @@ export function useDictation(target: DictationTarget) {
 		awaitingSend.current = false;
 		if (keep && !completed && interim.current) targetRef.current.onText(interim.current);
 		interim.current = "";
-		targetRef.current.onEnd(keep);
+		targetRef.current.onEnd(keep, completed);
 		for (const resolve of waiting.current) resolve(completed);
 		waiting.current.clear();
 	}, []);
@@ -85,6 +88,8 @@ export function useDictation(target: DictationTarget) {
 					break;
 				case "text":
 					interim.current = event.text;
+					// The editor replaces the run's letters, so showing every update is safe.
+					if (dictationStreamingEnabled()) targetRef.current.onText(event.text);
 					break;
 				case "end":
 					playOffSoundOnce();
@@ -238,6 +243,9 @@ export function useDictation(target: DictationTarget) {
 				return;
 			}
 			if (event.key !== "Escape") return;
+			// A dialog above the composer (a file preview, say) gets the first Escape:
+			// dismissing it must not finish the recording underneath.
+			if (isDialogOrMenuOpen()) return;
 			// Escape belongs to dictation while it runs, not to menus or the page behind.
 			event.preventDefault();
 			event.stopPropagation();

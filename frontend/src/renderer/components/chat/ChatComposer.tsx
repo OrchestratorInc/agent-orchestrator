@@ -8,6 +8,7 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ProgressRing } from "../ui/progress-ring";
 import { refreshDictationStatus, useDictationInstall } from "../../lib/dictation-install";
+import { dictationMode } from "../../lib/dictation-preferences";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
@@ -781,6 +782,9 @@ export const ChatComposer = memo(function ChatComposer({
 	const readSavedMentions = useCallback(() => (draftScopeKey ? readDraftMentions(draftScopeKey) : draftSeed?.mentions ?? []), [draftScopeKey, draftSeed?.mentions]);
 	const formRef = useRef<HTMLFormElement>(null);
 	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
+	// A run that ended with its words kept can be taken back as one step; the count
+	// restarts the window on every run.
+	const [dictationUndo, setDictationUndo] = useState(0);
 	const dictation = useDictation({
 		ownerKey: attachmentScopeKey,
 		onSubmit: (event) => {
@@ -795,17 +799,35 @@ export const ChatComposer = memo(function ChatComposer({
 			return true;
 		},
 		onText: (text) => editor.current?.dictate(text),
-		onEnd: (keep) => editor.current?.endDictation(keep),
+		onEnd: (keep, completed) => {
+			editor.current?.endDictation(keep);
+			if (keep && completed) setDictationUndo((value) => value + 1);
+		},
 	});
+	useEffect(() => {
+		if (!dictationUndo) return;
+		const timer = window.setTimeout(() => setDictationUndo(0), 6000);
+		return () => window.clearTimeout(timer);
+	}, [dictationUndo]);
 	const dictating = dictation.phase !== "idle";
+	// Hold mode records only while the mic button is pressed. A press that ends
+	// before the model is ready stops as soon as listening starts.
+	const holdToTalk = dictationMode() === "hold";
+	const holdStop = useRef(false);
+	useEffect(() => {
+		if (!holdStop.current || !dictating) return;
+		holdStop.current = false;
+		dictation.toggle();
+	}, [dictating, dictation]);
 	// A locked box takes no dictating either: a lock that comes while the user
 	// speaks stops listening, keeping the words so far.
 	const detachDictation = dictation.detach;
 	useEffect(() => {
 		if (typingLocked) detachDictation();
 	}, [detachDictation, typingLocked]);
-	// Dictation remains in preview while native platform coverage expands.
-	const canDictate = useUiStore((state) => state.developerMode && state.dictation);
+	// Dictation records on this machine, so a session on another host never offers it.
+	const dictationEnabled = useUiStore((state) => state.developerMode && state.dictation);
+	const canDictate = dictationEnabled && !remoteHost;
 	// A model download carries on in the background: the mic button shows how far along it is.
 	const dictationInstall = useDictationInstall();
 	useEffect(() => {
@@ -3799,6 +3821,22 @@ export const ChatComposer = memo(function ChatComposer({
 						{dictation.error}
 					</p>
 				) : null}
+				{dictationUndo ? (
+					<div role="status" className="flex items-center gap-2 px-1.5 text-xs leading-snug text-muted-foreground">
+						<span>{t("chat.dictation.added")}</span>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							onClick={() => {
+								setDictationUndo(0);
+								editor.current?.undo();
+							}}
+						>
+							{t("chat.dictation.undo")}
+						</Button>
+					</div>
+				) : null}
 				{steerRefusal ?? steerOutcomeNotice ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
 						{translateDraft(steerRefusal ?? steerOutcomeNotice)}
@@ -3972,7 +4010,35 @@ export const ChatComposer = memo(function ChatComposer({
 											disabled={!dictating && (controlsDisabled || typingLocked)}
 											// Keep focus in the editor, where the words appear.
 											onMouseDown={(event) => event.preventDefault()}
-											onClick={() => {
+											onPointerDown={
+												holdToTalk && !dictating
+													? (event) => {
+															event.preventDefault();
+															editor.current?.focus();
+															holdStop.current = false;
+															void dictationUpgrade.requestStart(dictation.toggle);
+														}
+													: undefined
+											}
+											onPointerUp={
+												holdToTalk
+													? () => {
+															if (dictating) dictation.toggle();
+															else holdStop.current = true;
+														}
+													: undefined
+											}
+											onPointerCancel={
+												holdToTalk
+													? () => {
+															if (dictating) dictation.toggle();
+															else holdStop.current = true;
+														}
+													: undefined
+											}
+											onClick={(event) => {
+												// In hold mode a pointer press is handled above; a keyboard activation still toggles.
+												if (holdToTalk && event.detail !== 0) return;
 												// A download blocks dictation; Settings has its percentage and Cancel.
 												if (downloadingModel) return useUiStore.getState().openGlobalSettings("dictation");
 												editor.current?.focus();
