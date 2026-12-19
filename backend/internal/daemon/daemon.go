@@ -336,6 +336,18 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("recover report delivery claims: %w", err)
 	}
 	steps.done(stepStoreOpen)
+	// Warm the first session list's pages while the rest of boot runs. Stopped
+	// and waited for before the store closes (defers run in reverse order).
+	warmCtx, stopWarm := context.WithTimeout(context.Background(), sessionListWarmupTimeout)
+	warmDone := make(chan struct{})
+	go func() {
+		defer close(warmDone)
+		warmSessionListReads(warmCtx, store, cfg.DataDir, log)
+	}()
+	defer func() {
+		stopWarm()
+		<-warmDone
+	}()
 	// Refresh the embedded using-ao skill into the data dir so worker sessions
 	// in any project can read the ao CLI catalog from a stable absolute path.
 	// Non-fatal: the skill is an enhancement over `ao --help`, not required.
