@@ -22,16 +22,18 @@ var _ ports.AgentAuthChecker = (*Plugin)(nil)
 const adcAuthEnv = "AGY_ADC_AUTH"
 
 const (
-	// Agy saves its Google account sign-in in the OS keyring under this
-	// service/account pair (observed via `security dump-keychain` metadata on
-	// macOS, and as the Credential Manager target "gemini:antigravity" with
-	// user "antigravity" on Windows).
-	keychainService = "gemini"
-	keychainAccount = "antigravity"
+	// Agy saves its Google account sign-in in the OS keyring under service
+	// "gemini" and account "antigravity-unified" (1.6.1+) or legacy
+	// "antigravity" (Credential Manager target "gemini:<account>" on Windows).
+	keychainService        = "gemini"
+	keychainUnifiedAccount = "antigravity-unified"
+	keychainAccount        = "antigravity"
 	// macOSSecurityExitItemNotFound is `security`'s errSecItemNotFound exit.
 	macOSSecurityExitItemNotFound = 44
 	keychainProbeTimeout          = 3 * time.Second
 )
+
+var keychainAccounts = []string{keychainUnifiedAccount, keychainAccount}
 
 // Test seams for the local auth probe.
 var (
@@ -91,12 +93,14 @@ func localAuthStatus(ctx context.Context, binary string) (ports.AgentAuthStatus,
 	if binary != "" && agyLoginStatusOK(ctx, binary) {
 		return ports.AgentAuthStatusAuthorized, nil
 	}
-	found, err := keychainItemExists(ctx, keychainService, keychainAccount)
-	if err != nil && ctx.Err() != nil {
-		return ports.AgentAuthStatusUnknown, ctx.Err()
-	}
-	if err == nil && found {
-		return ports.AgentAuthStatusAuthorized, nil
+	for _, account := range keychainAccounts {
+		found, err := keychainItemExists(ctx, keychainService, account)
+		if err != nil && ctx.Err() != nil {
+			return ports.AgentAuthStatusUnknown, ctx.Err()
+		}
+		if err == nil && found {
+			return ports.AgentAuthStatusAuthorized, nil
+		}
 	}
 	return ports.AgentAuthStatusUnknown, nil
 }

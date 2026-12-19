@@ -32,6 +32,7 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 	write(t, filepath.Join(device, "projects.json"), "{}")
 	write(t, filepath.Join(device, "projects.json.1234.tmp"), "{}")
 	write(t, filepath.Join(device, "google_accounts.json"), `{"active":"me@example.com"}`)
+	write(t, filepath.Join(device, "antigravity-unified-session"), "")
 	write(t, filepath.Join(device, "mcp-oauth-tokens.json"), "{}")
 
 	a := &Agy{DeviceHome: device}
@@ -50,7 +51,7 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 	for _, name := range []string{"antigravity-oauth-token", "conversation_summaries.db", "jetski_state.pbtxt", "log"} {
 		absent(t, filepath.Join(home, "antigravity-cli", name))
 	}
-	for _, name := range []string{"google_accounts.json", "mcp-oauth-tokens.json", "projects.json.1234.tmp"} {
+	for _, name := range []string{"google_accounts.json", "antigravity-unified-session", "mcp-oauth-tokens.json", "projects.json.1234.tmp"} {
 		absent(t, filepath.Join(home, name))
 	}
 	for _, dir := range []string{"antigravity-cli", "antigravity-acp"} {
@@ -263,6 +264,7 @@ func TestAgyUnifiedSignInIsSharedWithACPAndSignedOut(t *testing.T) {
 	for _, name := range names {
 		write(t, filepath.Join(home, "antigravity-cli", name), "x")
 	}
+	write(t, filepath.Join(home, "antigravity-unified-session"), "")
 	if err := (&Agy{DeviceHome: device}).Prepare(home); err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +280,7 @@ func TestAgyUnifiedSignInIsSharedWithACPAndSignedOut(t *testing.T) {
 			absent(t, filepath.Join(home, dir, name))
 		}
 	}
+	absent(t, filepath.Join(home, "antigravity-unified-session"))
 }
 
 func TestAgyLaunchAndSignInNameTheFolder(t *testing.T) {

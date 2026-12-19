@@ -27,8 +27,9 @@ const agyTokenFile = "antigravity-oauth-token" //nolint:gosec // a file name, no
 // agyUnifiedTokenFile is where agy 1.5.30 and later keep a file sign-in, with
 // agyUnifiedSessionFile beside it. Older builds use agyTokenFile.
 const (
-	agyUnifiedTokenFile   = agyTokenFile + "-unified"
-	agyUnifiedSessionFile = agyUnifiedTokenFile + "-session"
+	agyUnifiedTokenFile     = agyTokenFile + "-unified"
+	agyUnifiedSessionFile   = agyUnifiedTokenFile + "-session"
+	agyUnifiedSessionMarker = "antigravity-unified-session"
 )
 
 // agySignInFiles are every file a file sign-in leaves in a storage folder.
@@ -58,7 +59,9 @@ var agyPrivate = map[string]bool{
 
 // agyTopPrivate are entries at the top of the computer's folder that name a
 // login: the Google accounts Antigravity and the Gemini CLI signed in with.
-var agyTopPrivate = map[string]bool{"google_accounts.json": true, "oauth_creds.json": true}
+var agyTopPrivate = map[string]bool{
+	"google_accounts.json": true, "oauth_creds.json": true, agyUnifiedSessionMarker: true,
+}
 
 // agyCredentialName reports an entry whose name says it holds a credential,
 // such as an MCP server's OAuth tokens. It is never shared.
@@ -115,6 +118,9 @@ func (*Agy) Logout(_ context.Context, home string) error {
 				errs = append(errs, err)
 			}
 		}
+	}
+	if err := os.Remove(filepath.Join(home, agyUnifiedSessionMarker)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
