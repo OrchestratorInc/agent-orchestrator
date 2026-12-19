@@ -2636,7 +2636,7 @@
 	"settings.harness.installFailed": "Installation failed.",
 	"settings.harness.installFailure.network": "Couldn't reach the npm registry. Check this machine's network or proxy, then try again.",
 	"settings.harness.installFailure.diskFull": "Not enough disk space to install. Free up space, then try again.",
-	"settings.harness.installFailure.permissionDenied": "npm isn't allowed to write to the install folder. Check its permissions, then try again.",
+	"settings.harness.installFailure.permissionDenied": "npm was denied permission to write a file. Check the path in Diagnostics, then try again.",
 	"settings.harness.update": "Update",
 	"settings.harness.updateAll": "Update all",
 	"settings.harness.startingAllUpdates": "Starting updates…",

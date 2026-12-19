@@ -2674,7 +2674,7 @@
 	"settings.harness.installFailed": "Ошибка установки.",
 	"settings.harness.installFailure.network": "Не удалось подключиться к реестру npm. Проверьте сеть или прокси на этом компьютере и повторите попытку.",
 	"settings.harness.installFailure.diskFull": "Недостаточно места на диске для установки. Освободите место и повторите попытку.",
-	"settings.harness.installFailure.permissionDenied": "У npm нет прав на запись в папку установки. Проверьте её права доступа и повторите попытку.",
+	"settings.harness.installFailure.permissionDenied": "npm отказано в праве записи в файл. Путь указан в диагностике; затем повторите попытку.",
 	"settings.harness.update": "Обновить",
 	"settings.harness.updateAll": "Обновить всё",
 	"settings.harness.startingAllUpdates": "Запуск обновлений…",

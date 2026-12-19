@@ -4046,7 +4046,7 @@
 	"settings.harness.installFailed": "Installation failed.",
 	"settings.harness.installFailure.network": "npm 레지스트리에 연결할 수 없습니다. 이 컴퓨터의 네트워크나 프록시를 확인한 후 다시 시도하세요.",
 	"settings.harness.installFailure.diskFull": "설치할 디스크 공간이 부족합니다. 공간을 확보한 후 다시 시도하세요.",
-	"settings.harness.installFailure.permissionDenied": "npm에 설치 폴더 쓰기 권한이 없습니다. 폴더 권한을 확인한 후 다시 시도하세요.",
+	"settings.harness.installFailure.permissionDenied": "npm이 파일 쓰기 권한을 거부당했습니다. 진단에서 경로를 확인한 후 다시 시도하세요.",
 	"settings.harness.installGuide": "설치 가이드 열기",
 	"settings.harness.installed": "Installed",
 	"settings.harness.configured": "구성됨",
