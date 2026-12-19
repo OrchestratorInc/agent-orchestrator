@@ -604,6 +604,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// Refs because the poll and the network listener run outside render; the
 	// classified result is the only part screens see.
 	const linkTrackerRef = useRef(EMPTY_LINK_TRACKER);
+	const rejectedRouteSince = useRef<number | null>(null);
 	// phoneNetworkRef is the OS's raw report; phoneNetworkReportedAtRef is when
 	// that report last changed. Everything that decides whether the phone is
 	// offline reads trustedNetwork(), which lets an answered request overrule
@@ -641,6 +642,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	}, [publishLink]);
 	const resetLink = useCallback(() => {
 		linkTrackerRef.current = EMPTY_LINK_TRACKER;
+		rejectedRouteSince.current = null;
 		publishLink();
 	}, [publishLink]);
 	const everConnectedRef = useRef(false);
@@ -888,6 +890,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		} catch (cause) {
 			if (!(cause instanceof IncompatibleHostVersionError)) throw cause;
 			if (resolution !== configResolution.current) return null;
+			rejectedRouteSince.current = null;
 			cfgRef.current = null;
 			setConfig(null);
 			setError(cause.message);
@@ -1113,8 +1116,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		// that finally came up waited the full 15 s.
 		let stopped = false;
 		let running = false;
-		let outageSince = Date.now();
 		let reportedAt = phoneNetworkReportedAtRef.current;
+		let outageSince = Math.max(rejectedRouteSince.current ?? Date.now(), reportedAt);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const schedule = () => {
 			if (phoneNetworkReportedAtRef.current !== reportedAt) {
@@ -1124,7 +1127,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// A machine that answered (an incompatible version) is not out, and
 			// trying sooner cannot change its answer. If it stops answering later
 			// (restarting to update), that is a new outage.
-			const answered = linkTrackerRef.current.recent.at(-1) === "answered-error";
+			const answered = rejectedRouteSince.current === null && linkTrackerRef.current.recent.at(-1) === "answered-error";
 			if (answered) outageSince = Date.now();
 			const delay = answered ? RE_RACE_COOLDOWN_MS : recoveryDelayMs(Date.now() - outageSince);
 			timer = setTimeout(async () => {
@@ -1283,6 +1286,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			setSessionMachine(machineIdentity(c));
 			setOrchestratorId(sess.orchestratorId);
 			setStats(sess.stats);
+			rejectedRouteSince.current = null;
 			setError(null);
 			setErrorStatus(null);
 			moveReach("answered");
@@ -1355,6 +1359,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// Decided from the status, not the message text: see shouldKeepPolling.
 			const keepPolling = shouldKeepPolling(status);
 			if (status === 426) {
+				rejectedRouteSince.current = null;
 				cfgRef.current = null;
 				setConfig(null);
 			}
@@ -1363,7 +1368,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				// stays foregrounded. Drop that URL before racing verified endpoints.
 				cfgRef.current = null;
 				setConfig(null);
-				void reloadConfig().catch(() => {});
+				if (rejectedRouteSince.current === null) {
+					rejectedRouteSince.current = Date.now();
+					setConfigResolved(false);
+					void reloadConfig().catch(() => {});
+				}
+				return false;
 			}
 			return keepPolling;
 		}
