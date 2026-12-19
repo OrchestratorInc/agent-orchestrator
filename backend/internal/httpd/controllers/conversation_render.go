@@ -238,19 +238,11 @@ func setSandboxHeaders(h http.Header, csp, etag string) {
 // notModified answers 304 when the request already holds etag, so a frame
 // that revalidates on every load costs no file read.
 func notModified(w http.ResponseWriter, r *http.Request, csp, etag string) bool {
-	if !etagMatches(r, etag) {
-		return false
-	}
-	setSandboxHeaders(w.Header(), csp, etag)
-	w.WriteHeader(http.StatusNotModified)
-	return true
-}
-
-// etagMatches reports whether the request's If-None-Match already holds etag.
-func etagMatches(r *http.Request, etag string) bool {
 	quoted := `"` + etag + `"`
 	for _, candidate := range strings.Split(r.Header.Get("If-None-Match"), ",") {
 		if candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/"); candidate == quoted || candidate == "*" {
+			setSandboxHeaders(w.Header(), csp, etag)
+			w.WriteHeader(http.StatusNotModified)
 			return true
 		}
 	}

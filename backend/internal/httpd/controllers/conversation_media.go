@@ -140,7 +140,7 @@ func (c *ConversationsController) mediaFile(w http.ResponseWriter, r *http.Reque
 	etag := "media-" + mediaID
 	// Only short-circuit If-None-Match when no Range is requested so partial
 	// video streaming stays standard.
-	if r.Header.Get("Range") == "" && etagMatches(r, etag) {
+	if r.Header.Get("Range") == "" && etagMatches(r.Header.Values("If-None-Match"), `"`+etag+`"`) {
 		setMediaHeaders(w.Header(), etag)
 		w.WriteHeader(http.StatusNotModified)
 		return
