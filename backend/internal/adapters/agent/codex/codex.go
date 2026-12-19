@@ -544,7 +544,52 @@ func ResolveCodexBinary(ctx context.Context) (string, error) {
 		}
 	}
 
+	if path, err := lookupCodexInLoginShell(ctx); err != nil {
+		return "", err
+	} else if path != "" {
+		return path, nil
+	}
+
 	return "", errors.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
+}
+
+const codexLookupMarker = "AO_CODEX_PATH="
+
+const codexLookupScript = `printf '\n` + codexLookupMarker + `%s\n' "$(command -v codex)"`
+
+var loginShellLookupTimeout = 1500 * time.Millisecond
+
+func lookupCodexInLoginShell(ctx context.Context) (string, error) {
+	shell := strings.TrimSpace(os.Getenv("SHELL"))
+	if !filepath.IsAbs(shell) {
+		return "", nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, loginShellLookupTimeout)
+	defer cancel()
+	cmd := aoprocess.CommandContext(probeCtx, shell, "-l", "-c", codexLookupScript)
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = 500 * time.Millisecond
+	out, runErr := cmd.Output()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if runErr != nil {
+		return "", nil
+	}
+	candidate := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		if answer, ok := strings.CutPrefix(strings.TrimSpace(line), codexLookupMarker); ok {
+			candidate = strings.TrimSpace(answer)
+		}
+	}
+	if !filepath.IsAbs(candidate) {
+		return "", nil
+	}
+	info, err := os.Stat(candidate)
+	if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		return "", nil
+	}
+	return candidate, nil
 }
 
 // resolveNativeWindowsCodex unwraps an npm command shim, including AO's managed
