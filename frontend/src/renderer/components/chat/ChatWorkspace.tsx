@@ -9515,7 +9515,10 @@ function previewText(value: string, limit: number): string {
 		.replace(/[*_`#>~]+/g, " ")
 		.replace(/\s+/g, " ")
 		.trim();
-	return plain.length > limit ? `${plain.slice(0, limit - 1).trimEnd()}…` : plain;
+	if (plain.length <= limit) return plain;
+	const cutoff = limit - 1;
+	const splitsPair = plain.codePointAt(cutoff - 1)! > 0xffff;
+	return `${plain.slice(0, splitsPair ? cutoff - 1 : cutoff).trimEnd()}…`;
 }
 
 /** The first turn has an outcome, so the opening brief no longer reads as pending. */
