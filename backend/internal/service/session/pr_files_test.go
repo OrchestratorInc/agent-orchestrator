@@ -316,6 +316,33 @@ func TestPRFileRevisionRepresentsDeletedAfterSideAsMissing(t *testing.T) {
 	}
 }
 
+func TestFileRevisionReportsUnreadableBlobInsteadOfMissingSide(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "remote", "add", "origin", "https://example.test/acme/repo.git")
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	writeWorkspaceFile(t, repo, "README.md", "pull request\n")
+	runGit(t, repo, "rm", "src/app.go")
+	runGit(t, repo, "add", "README.md")
+	runGit(t, repo, "commit", "-m", "pr change")
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	blob := strings.TrimSpace(runGit(t, repo, "rev-parse", base+":README.md"))
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	st.prs["ao-1"] = []domain.PullRequest{{Number: 42, URL: "https://example.test/acme/repo/-/merge_requests/42", Provider: "gitlab", Host: "example.test", Repo: "acme/repo", BaseSHA: base, HeadSHA: head}}
+	svc := &Service{store: st}
+
+	var apiErr *apierr.Error
+	if got, err := svc.GetPRFileRevision(context.Background(), "ao-1", 42, "", "README.md", WorkspaceBlobBefore); !errors.As(err, &apiErr) || apiErr.Code != "PR_SOURCE_UNAVAILABLE" {
+		t.Fatalf("before = %#v, %v; want PR_SOURCE_UNAVAILABLE for the unreadable base blob", got, err)
+	}
+	if got, err := svc.GetPRFileRevision(context.Background(), "ao-1", 42, "", "src/app.go", WorkspaceBlobAfter); err != nil || got.Exists {
+		t.Fatalf("deleted after = %#v, %v; want a missing side", got, err)
+	}
+}
+
 func TestPRFilesSelectMatchingChildRepository(t *testing.T) {
 	root := t.TempDir()
 	child := filepath.Join(root, "child")
