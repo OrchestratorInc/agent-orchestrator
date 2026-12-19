@@ -75,12 +75,12 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 				data-onboarding-dialog={step}
 			>
 				<DialogTitle className="sr-only">{t("projectBots.create.title")}</DialogTitle>
-				<div className="flex h-135">
+				<div className="-m-1 flex h-135">
 					<div className="flex w-70 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-6 py-6 text-center" data-onboarding-preview="">
 						<div ref={glide} className="flex w-full flex-col items-center">{preview}</div>
 					</div>
 					{/* The same gap to the preview as the pop-up's inset at its right edge, on every step. */}
-					<div className="flex min-h-0 min-w-0 flex-1 flex-col pt-1 pl-4">
+					<div className="flex min-h-0 min-w-0 flex-1 flex-col pt-1 pl-3">
 						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}
 						<div className="flex items-center gap-3">
 							<h2 className="min-w-0 flex-1 text-heading-sm font-semibold text-foreground">{heading}</h2>
