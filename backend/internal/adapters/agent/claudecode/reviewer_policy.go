@@ -106,6 +106,73 @@ const reviewerSubmitCommand = `(?:` + ports.ReviewPostCommandPattern +
 var reviewerSubmitPipe = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| ` + reviewerSubmitCommand + `$`)
 var reviewerSubmitHeredoc = regexp.MustCompile(`^` + reviewerSubmitCommand + ` <<'` + ports.ReviewSubmitHeredocDelimiter + `'\n(?P<body>(?s:.*\n)?)` + ports.ReviewSubmitHeredocDelimiter + `\n?$`)
 
+// reviewerReadWord is an unquoted word with no shell metacharacter. Quotes are
+// not allowed in git/gh operands: the shell strips them, which would hide a
+// flag such as '--output=x' from the -o check below.
+const reviewerReadWord = `[A-Za-z0-9_@%+=:,./~^-]+`
+
+// reviewerReadJQ is the only quoted operand: the value of --jq/-q.
+const reviewerReadJQ = `'[^'\n]*'`
+
+// reviewerRTKReadCommand matches the read-only commands RTK (a user-level
+// PreToolUse hook that compacts output) rewrites to `rtk <command>` before the
+// permission check sees them (#10685). Claude Code's own read-only check does
+// not recognise the `rtk` prefix, so the request reaches the PermissionRequest
+// hook, which would otherwise deny the diff reads the review task requires.
+// Operands are a conservative charset or a single-quoted literal, so no shell
+// metacharacter, substitution, redirect or chaining can pass.
+var reviewerRTKReadCommand = regexp.MustCompile(`^rtk (?:` +
+	`(?:git (?:diff|show|log|status)|gh pr (?:view|diff|checks))(?: ` + reviewerReadWord + `)*` +
+	`|gh api repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./=%:@~+,-]+(?: (?:--paginate|--slurp|(?:--jq|-q) ` + reviewerReadJQ + `))*` +
+	`)$`)
+
+// ReviewerReadCommandAllowed reports whether command is an RTK-rewritten
+// read-only git/gh command. It refuses git options that write a file
+// (--output) or run a configured helper program (--ext-diff, --textconv), in
+// any abbreviation git accepts, and a short -o option.
+func ReviewerReadCommandAllowed(command string) bool {
+	command = strings.TrimSpace(command)
+	if !reviewerRTKReadCommand.MatchString(command) {
+		return false
+	}
+	if strings.HasPrefix(command, "rtk gh api ") {
+		// Keep the path under repos/<owner>/<repo>/: no dot-dot segment, plain or
+		// percent-encoded. (git ranges like a...b are not paths, so this is gh-only.)
+		path := strings.Fields(command)[3]
+		for _, seg := range strings.Split(path, "/") {
+			if seg == ".." || strings.Contains(strings.ToLower(seg), "%2e") {
+				return false
+			}
+		}
+	}
+	for _, tok := range strings.Fields(command) {
+		if strings.HasPrefix(tok, "-o") && !strings.HasPrefix(tok, "--") {
+			return false
+		}
+		if !strings.HasPrefix(tok, "--") {
+			continue
+		}
+		name, _, _ := strings.Cut(tok, "=")
+		if strings.HasPrefix(name, "--output") {
+			return false
+		}
+		if len(name) >= 3 {
+			for _, banned := range []string{"--output", "--ext-diff", "--textconv"} {
+				if strings.HasPrefix(banned, name) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// ReviewerCommandAllowed admits what a headless reviewer may run when Claude
+// Code asks: the exact submit shapes and RTK-rewritten read commands.
+func ReviewerCommandAllowed(command, workerSessionID string) bool {
+	return ReviewerReadCommandAllowed(command) || ReviewerSubmitCommandAllowed(command, workerSessionID)
+}
+
 // ReviewerSubmitCommandAllowed validates the whole shell command for both a
 // reviewer pane and Chat. A missing worker id indicates a broken launch.
 func ReviewerSubmitCommandAllowed(command, workerSessionID string) bool {

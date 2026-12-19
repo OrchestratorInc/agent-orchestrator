@@ -241,7 +241,7 @@ func reviewerPermissionPolicy(workerSessionID string) acpdriver.PermissionPolicy
 	return func(_ ports.PermissionMode, params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
 		if params.ToolCall.Kind != nil && *params.ToolCall.Kind == acpsdk.ToolKindExecute {
 			input, _ := params.ToolCall.RawInput.(map[string]any)
-			if command, _ := input["command"].(string); claudecode.ReviewerSubmitCommandAllowed(command, workerSessionID) {
+			if command, _ := input["command"].(string); claudecode.ReviewerCommandAllowed(command, workerSessionID) {
 				if id, ok := permissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce); ok {
 					return id, true
 				}
