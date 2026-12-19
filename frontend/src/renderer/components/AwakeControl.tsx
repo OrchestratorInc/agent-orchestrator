@@ -6,7 +6,7 @@ import { useStayAwake } from "../hooks/useStayAwake";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { DropdownMenuItem, DropdownMenuSwitchItem } from "./ui/dropdown-menu";
+import { DropdownMenuSwitchItem } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -117,63 +117,6 @@ export function awakeNeedsAttention(stay: StayAwake): boolean {
 export function AwakeMenuItem({ stay }: { stay: StayAwake }) {
 	if (!isMacPlatform()) return null;
 	return <MacAwakeMenuItem stay={stay} />;
-}
-
-/**
- * Stay Awake as a square icon toggle inside a dropdown row (the Devices menu
- * puts it beside Connect). On shows the active fill; why it paused or failed
- * moves into the tooltip. Renders nothing off macOS.
- */
-export function AwakeMenuIconItem({ stay }: { stay: StayAwake }) {
-	if (!isMacPlatform()) return null;
-	return <MacAwakeMenuIconItem stay={stay} />;
-}
-
-function MacAwakeMenuIconItem({ stay }: { stay: StayAwake }) {
-	const { t } = useTranslation();
-	const descriptionId = useId();
-	const highlighted = stay.starting || (stay.active && !stay.stopping);
-	// A failure can be partial (the phone's wake saved, the Mac's not), so the
-	// next click is not a retry: say what failed, then what a click does now.
-	const description = stay.error ? awakeFailedDescription(t, stay) : awakeNextAction(t, stay);
-	return (
-		<>
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<DropdownMenuItem
-						aria-checked={stay.on}
-						aria-describedby={descriptionId}
-						aria-label={t("awake.title", "Stay Awake")}
-						className={cn(
-							"w-8 shrink-0 justify-center px-0",
-							highlighted && "bg-interactive-active text-foreground [&_svg]:text-foreground",
-						)}
-						data-testid="awake-menu-item"
-						disabled={!stay.supported}
-						onSelect={(event) => {
-							event.preventDefault();
-							stay.toggle();
-						}}
-						role="menuitemcheckbox"
-					>
-						<span className="relative grid place-items-center">
-							<Coffee aria-hidden="true" />
-							{awakeNeedsAttention(stay) ? <TriangleAlert className="absolute -right-1 -top-1 size-icon-glyph! fill-background text-error" strokeWidth={2.5} aria-hidden="true" /> : null}
-						</span>
-						<span className="sr-only" id={descriptionId}>{description}</span>
-					</DropdownMenuItem>
-				</TooltipTrigger>
-				<TooltipContent className="max-w-72 whitespace-pre-line" side="top">{description}</TooltipContent>
-			</Tooltip>
-			{/* Focus stays on the item after a toggle, and a changed description is
-			    not announced, so the failure is said aloud as well. */}
-			{stay.error ? (
-				<span className="sr-only" role="alert">
-					{stay.error}
-				</span>
-			) : null}
-		</>
-	);
 }
 
 function MacAwakeMenuItem({ stay }: { stay: StayAwake }) {
