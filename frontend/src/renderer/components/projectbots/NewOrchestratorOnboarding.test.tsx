@@ -121,9 +121,7 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("heading", { name: "Meet your orchestrator" })).toBeInTheDocument();
 		// Named after the template until the name is edited, with its objective ready to edit.
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("QA Engineer");
-		// Its objective waits as the box's placeholder, used as is unless something is written.
-		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("");
-		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveAttribute("placeholder", QA_TEXT);
+		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue(QA_TEXT);
 		await next();
 
 		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
@@ -152,12 +150,11 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { later: true }, done: true });
 	});
 
-	it("offers a template's objective as the placeholder, keeps an edit through Back, and starts over on another template", async () => {
+	it("fills the objective from a template, keeps an edit through Back, and starts over on another template", async () => {
 		await start();
 		await next();
 		const objective = () => screen.getByRole("textbox", { name: "Objective" });
-		expect(objective()).toHaveValue("");
-		expect(objective()).toHaveAttribute("placeholder", expect.stringContaining("Keep my PR review queue clear"));
+		expect(objective()).toHaveValue(expect.stringContaining("Keep my PR review queue clear"));
 		await userEvent.clear(objective());
 		await userEvent.type(objective(), "Review only the API PRs");
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -166,8 +163,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));
 		await userEvent.click(screen.getByRole("radio", { name: /QA Engineer/ }));
 		await next();
-		expect(objective()).toHaveValue("");
-		expect(objective()).toHaveAttribute("placeholder", QA_TEXT);
+		expect(objective()).toHaveValue(QA_TEXT);
 		await userEvent.clear(objective());
 		await userEvent.type(objective(), "Test the checkout flow");
 		await next();

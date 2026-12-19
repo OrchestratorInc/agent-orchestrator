@@ -169,13 +169,13 @@ export function NewOrchestratorOnboarding() {
 	// The first step picks a template, Start from scratch to begin with; the next step edits its objective.
 	const [objectiveId, setObjectiveId] = useState<OrchestratorObjectiveId>("own");
 	const objective = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === objectiveId);
-	// The box starts empty with the template's objective as its placeholder: left empty, that objective is used.
-	// Picking another template starts it over.
-	const [edited, setEdited] = useState("");
+	// The box starts filled with the template's objective, to edit; picking another template starts it over.
+	const [edited, setEdited] = useState<string>();
 	const templateText = objective ? t(objective.text) : "";
 	const templateTitle = t(objective ? objective.title : "projectBots.objectives.scratch");
 	const templateDescription = t(objective ? objective.subtitle : "projectBots.objectives.writeOwn");
-	const objectiveText = edited.trim() || templateText;
+	const objectiveValue = edited ?? templateText;
+	const objectiveText = objectiveValue.trim();
 	// The daemon caps an objective in UTF-8 bytes, which maxLength (UTF-16 units) does not.
 	const objectiveTooLong = new TextEncoder().encode(objectiveText).length > ORCHESTRATOR_OBJECTIVE_MAX_LENGTH;
 
@@ -199,7 +199,7 @@ export function NewOrchestratorOnboarding() {
 		if (id === objectiveId) return;
 		const ready = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === id);
 		setObjectiveId(id);
-		setEdited("");
+		setEdited(undefined);
 		setColor(ready?.color ?? freeColor);
 		setCharacter(ready?.character ?? DEFAULT_BOT_CHARACTER);
 	};
@@ -273,8 +273,8 @@ export function NewOrchestratorOnboarding() {
 				<Label htmlFor="new-orchestrator-objective" className="mb-2.5">{t("projectBots.objective.title")}</Label>
 				<Textarea
 					id="new-orchestrator-objective"
-					value={edited}
-					placeholder={templateText || t("projectBots.objectives.writeOwn")}
+					value={objectiveValue}
+					placeholder={t("projectBots.objectives.writeOwn")}
 					maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
 					rows={3}
 					aria-invalid={objectiveTooLong || undefined}
