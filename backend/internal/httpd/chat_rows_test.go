@@ -770,11 +770,15 @@ func TestChatRowsPassTurnSettingsNoticesThrough(t *testing.T) {
 // countingChatPages counts the reads it passes to the chat model.
 type countingChatPages struct {
 	*modelChat
-	reads atomic.Int64
+	reads  atomic.Int64
+	onRead func()
 }
 
 func (c *countingChatPages) ReadPage(ctx context.Context, session domain.SessionID, before, after, limit, outputLimit int64) (controllers.ConversationSnapshotResponse, error) {
 	c.reads.Add(1)
+	if c.onRead != nil {
+		c.onRead()
+	}
 	return c.modelChat.ReadPage(ctx, session, before, after, limit, outputLimit)
 }
 
@@ -811,6 +815,48 @@ func TestChatRowsEndOnceTheCredentialIsRevoked(t *testing.T) {
 			}
 			if frame.event == "chat_rows" {
 				t.Fatalf("pushed rows after revocation: %s", frame.data)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("stream stayed open after revocation")
+		}
+	}
+}
+
+// A revocation that lands while the stream reads a chat keeps that read's frame.
+func TestChatRowsDropFramesReadAsTheCredentialIsRevoked(t *testing.T) {
+	feed := &chatRowsTestFeed{}
+	var revoked, armed atomic.Bool
+	pages := &countingChatPages{modelChat: newChatRowsModel()}
+	pages.onRead = func() {
+		if armed.Load() {
+			revoked.Store(true)
+		}
+	}
+	router := chi.NewRouter()
+	(&EventsController{Source: feed, Live: feed, ChatPages: pages, CredentialRevoked: func(requestscope.Credential) bool { return revoked.Load() }}).Register(router)
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	frames, stop := openChatRowsStream(t, ts, "after=latest&chatRows=1&chatSessions=chat-1")
+	defer stop()
+	nextChatRowsFrame(t, frames)
+	if sync := nextChatRowsFrame(t, frames); sync.event != "chat_rows" {
+		t.Fatalf("second frame %q, want the chat's sync", sync.event)
+	}
+	armed.Store(true)
+	// A change the stream reads and would push.
+	rng := rand.New(rand.NewSource(1))
+	for op, conversation := pages.modelChat.step(rng); op == "" || !conversation; op, conversation = pages.modelChat.step(rng) {
+	}
+	feed.publish(chatRowsTestSession, true)
+	for {
+		select {
+		case frame, ok := <-frames:
+			if !ok {
+				return
+			}
+			if frame.event == "chat_rows" {
+				t.Fatalf("pushed rows read during revocation: %s", frame.data)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("stream stayed open after revocation")
