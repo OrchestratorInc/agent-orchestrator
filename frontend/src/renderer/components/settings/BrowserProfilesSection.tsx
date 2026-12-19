@@ -5,6 +5,7 @@ import type { BrowserProfileUsage } from "../../../shared/browser-profiles";
 import type { AoBridge } from "../../../preload";
 import { aoBridge } from "../../lib/bridge";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { forgetBrowserImportSiteData } from "../BrowserImportStart";
 import { Button } from "../ui/button";
 import {
 	DropdownMenu,
@@ -144,6 +145,7 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 		try {
 			if (pendingAction.kind === "clear") {
 				await bridge.clear(pendingAction.profile.id);
+				forgetBrowserImportSiteData(pendingAction.profile.id);
 			} else {
 				const result = await bridge.delete(pendingAction.profile.id, usage.map((session) => session.viewId));
 				if (result.error) throw new Error(result.error);

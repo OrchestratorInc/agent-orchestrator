@@ -30,6 +30,7 @@ const LOGOS: Record<string, string> = {
 
 const profilesWithSiteData = new Set<string>();
 const profilesWithoutSiteData = new Set<string>();
+const siteDataGenerations = new Map<string, number>();
 let signInSources: Promise<BrowserImportSource[]> | undefined;
 let knownSignInSources: BrowserImportSource[] | undefined;
 
@@ -38,6 +39,12 @@ export function resetBrowserImportStartCache(): void {
 	profilesWithoutSiteData.clear();
 	signInSources = undefined;
 	knownSignInSources = undefined;
+}
+
+export function forgetBrowserImportSiteData(profileId: string): void {
+	profilesWithSiteData.delete(profileId);
+	profilesWithoutSiteData.delete(profileId);
+	siteDataGenerations.set(profileId, (siteDataGenerations.get(profileId) ?? 0) + 1);
 }
 
 function loadSignInSources(): Promise<BrowserImportSource[]> {
@@ -98,15 +105,20 @@ export function BrowserImportStart({
 		setStatus(next);
 		if (!profileId || next.state === "hide" || !bridge?.hasSiteData) return;
 		let live = true;
+		const generation = siteDataGenerations.get(profileId) ?? 0;
 		void (async () => {
 			try {
-				if (await bridge.hasSiteData(profileId)) {
-					profilesWithSiteData.add(profileId);
-					profilesWithoutSiteData.delete(profileId);
+				const hasSiteData = await bridge.hasSiteData(profileId);
+				const current = generation === (siteDataGenerations.get(profileId) ?? 0);
+				if (hasSiteData) {
+					if (current) {
+						profilesWithSiteData.add(profileId);
+						profilesWithoutSiteData.delete(profileId);
+					}
 					if (live) setStatus({ profileId, state: "hide", sources: [] });
 					return;
 				}
-				profilesWithoutSiteData.add(profileId);
+				if (current) profilesWithoutSiteData.add(profileId);
 				const sources = await loadSignInSources();
 				if (live) setStatus({ profileId, state: sources.length ? "show" : "hide", sources });
 			} catch {
