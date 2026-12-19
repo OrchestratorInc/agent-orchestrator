@@ -23,6 +23,7 @@ import { aoBridge } from "./lib/bridge";
 import { startDaemonFailureTelemetry } from "./lib/daemon-telemetry";
 import { startUpdateTelemetry } from "./lib/update-telemetry";
 import { installAppHighlight } from "./lib/app-highlight";
+import { startActiveTimeTracker } from "./lib/agent-switch-coachmark";
 import { startSessionManagementTelemetry } from "./lib/session-management-telemetry";
 import { applyPerformanceOptOut, startPerformanceTelemetry } from "./lib/performance-telemetry";
 import { discardUiUsage, startUiUsageTelemetry } from "./lib/ui-usage-telemetry";
@@ -127,6 +128,8 @@ const bootstrapSessionManagementTelemetry = () => {
 bootstrapSessionManagementTelemetry();
 startDaemonFailureTelemetry();
 startUpdateTelemetry();
+// Active use, summed across launches: the agent switch coachmark waits for 30 minutes of it.
+startActiveTimeTracker();
 // `ao app highlight`: Electron main asks this window to outline part of the app.
 installAppHighlight();
 

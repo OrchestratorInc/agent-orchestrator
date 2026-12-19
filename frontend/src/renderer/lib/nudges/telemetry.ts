@@ -3,7 +3,7 @@
 
 import { captureRendererEvent } from "../telemetry";
 import type { Nudge } from "./rules";
-import { NUDGE_EVENTS, type NudgeAction, type NudgeSurface } from "./telemetry-schema";
+import { NUDGE_EVENTS, type NudgeAction, type NudgeDismissal, type NudgeSurface } from "./telemetry-schema";
 
 export { NUDGE_EVENTS };
 export type { NudgeAction, NudgeSurface };
@@ -25,6 +25,6 @@ export function reportNudgeClicked(nudge: Nudge, surface: NudgeSurface, action: 
 	void captureRendererEvent(NUDGE_EVENTS.clicked, { ...nudgeProperties(nudge, surface), action });
 }
 
-export function reportNudgeDismissed(nudge: Nudge, surface: NudgeSurface, dismiss: "snooze" | "never"): void {
+export function reportNudgeDismissed(nudge: Nudge, surface: NudgeSurface, dismiss: NudgeDismissal): void {
 	void captureRendererEvent(NUDGE_EVENTS.dismissed, { ...nudgeProperties(nudge, surface), dismiss });
 }
