@@ -361,16 +361,25 @@ func unlinkSharedMarker(home, deviceHome string) error {
 }
 
 func sameMarkerTarget(dest, deviceMarker string) bool {
-	if filepath.Clean(dest) == deviceMarker {
+	dest = filepath.Clean(dest)
+	if dest == deviceMarker {
 		return true
 	}
-	destInfo, err := os.Stat(dest)
+	if destInfo, err := os.Stat(dest); err == nil {
+		if deviceInfo, err := os.Stat(deviceMarker); err == nil && os.SameFile(destInfo, deviceInfo) {
+			return true
+		}
+	}
+	if filepath.Base(dest) != filepath.Base(deviceMarker) {
+		return false
+	}
+	destDir, err := filepath.EvalSymlinks(filepath.Dir(dest))
 	if err != nil {
 		return false
 	}
-	deviceInfo, err := os.Stat(deviceMarker)
+	deviceDir, err := filepath.EvalSymlinks(filepath.Dir(deviceMarker))
 	if err != nil {
 		return false
 	}
-	return os.SameFile(destInfo, deviceInfo)
+	return destDir == deviceDir
 }

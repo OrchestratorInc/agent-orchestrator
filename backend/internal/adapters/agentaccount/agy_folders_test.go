@@ -89,6 +89,16 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	absent(t, markerLink)
+	if err := os.Remove(filepath.Join(device, "antigravity-unified-session")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(device, "antigravity-unified-session"), markerLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Agy{DeviceHome: deviceAlias}).Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	absent(t, markerLink)
 	unrelatedTarget := filepath.Join(t.TempDir(), "other-marker")
 	write(t, unrelatedTarget, "other")
 	if err := os.Symlink(unrelatedTarget, markerLink); err != nil {
