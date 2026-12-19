@@ -1030,6 +1030,19 @@ const api = {
 				ipcRenderer.off("attention:changed", wrapped);
 			};
 		},
+		/**
+		 * Whether someone can see the app now: "away" while the window is hidden or
+		 * minimized, the screen locked or the machine asleep; "idle" while it is
+		 * shown without input for 10 minutes; else "active".
+		 */
+		getPresence: () => ipcRenderer.invoke("attention:getPresence") as Promise<"active" | "idle" | "away">,
+		onPresenceChange: (listener: (presence: "active" | "idle" | "away") => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, presence: "active" | "idle" | "away") => listener(presence);
+			ipcRenderer.on("attention:presenceChanged", wrapped);
+			return () => {
+				ipcRenderer.off("attention:presenceChanged", wrapped);
+			};
+		},
 	},
 	notifications: {
 		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) =>

@@ -39,6 +39,8 @@ vi.mock("./useCloudCp", () => ({
 				query?.standaloneAgents === "only" ? listStandaloneAgentsMock(orgId, query) : listProjectsMock(orgId, query),
 			listSessionArtifacts: listSessionArtifactsMock,
 			listSessions: listSessionsMock,
+			// A control plane without ETags: every read is a full page.
+			listSessionsIfChanged: async (orgId: string, query?: unknown) => ({ notModified: false, etag: null, page: await listSessionsMock(orgId, query) }),
 			listSharedProjectSessions: listSharedProjectSessionsMock,
 			listSharedProjects: listSharedProjectsMock,
 		},

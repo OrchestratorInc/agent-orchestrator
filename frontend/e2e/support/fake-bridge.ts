@@ -453,6 +453,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				attention: {
 					get: async () => false,
 					onChange: () => () => undefined,
+					getPresence: async () => "active" as const,
+					onPresenceChange: () => () => undefined,
 				},
 				notifications: {
 					show: async () => undefined,
@@ -1567,6 +1569,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				attention: {
 					get: async () => false,
 					onChange: () => () => undefined,
+					getPresence: async () => "active" as const,
+					onPresenceChange: () => () => undefined,
 				},
 				notifications: {
 					show: async () => undefined,

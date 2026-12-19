@@ -464,6 +464,8 @@ export const aoBridge: AoBridge =
 		attention: {
 			get: async () => false,
 			onChange: () => () => undefined,
+			getPresence: async () => "active" as const,
+			onPresenceChange: () => () => undefined,
 		},
 		notifications: {
 			show: async () => undefined,

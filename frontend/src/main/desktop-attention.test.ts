@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
-import { createDesktopAttention, IDLE_POLL_MS, IDLE_THRESHOLD_SECONDS, type AttentionWindow } from "./desktop-attention";
+import { createDesktopAttention, IDLE_POLL_MS, IDLE_THRESHOLD_SECONDS, PRESENT_IDLE_THRESHOLD_SECONDS, type AttentionWindow, type DesktopPresence } from "./desktop-attention";
 
 function setup() {
 	const window = { destroyed: false, visible: true, minimized: false, focused: true };
@@ -11,10 +11,13 @@ function setup() {
 		isFocused: () => window.focused,
 	};
 	let idleState: "active" | "idle" | "locked" | "unknown" = "active";
+	// When set, the state follows the threshold asked about, as Electron's does.
+	let idleSeconds: number | undefined;
 	const thresholds: number[] = [];
 	const power = Object.assign(new EventEmitter(), {
 		getSystemIdleState: (threshold: number) => {
 			thresholds.push(threshold);
+			if (idleSeconds !== undefined) return idleSeconds >= threshold ? "idle" : "active";
 			return idleState;
 		},
 	});
@@ -22,10 +25,12 @@ function setup() {
 	let interval = 0;
 	let cleared = false;
 	const changes: boolean[] = [];
+	const presenceChanges: DesktopPresence[] = [];
 	const attention = createDesktopAttention({
 		getWindow: () => win,
 		powerMonitor: power,
 		onChange: (attended) => changes.push(attended),
+		onPresenceChange: (presence) => presenceChanges.push(presence),
 		setInterval: (callback, ms) => {
 			tick = callback;
 			interval = ms;
@@ -40,9 +45,14 @@ function setup() {
 		window,
 		power,
 		changes,
+		presenceChanges,
 		thresholds,
 		setIdle: (state: typeof idleState) => {
 			idleState = state;
+			idleSeconds = undefined;
+		},
+		setIdleSeconds: (seconds: number) => {
+			idleSeconds = seconds;
 		},
 		tick: () => tick?.(),
 		interval: () => interval,
@@ -111,6 +121,60 @@ describe("desktop attention", () => {
 		t.window.destroyed = true;
 		t.attention.refresh();
 		expect(t.attention.attended()).toBe(false);
+	});
+
+	it("is active while the window is shown, focused or not, and away on minimize or hide", () => {
+		const t = setup();
+		expect(t.attention.presence()).toBe("active");
+		t.window.focused = false;
+		t.attention.refresh();
+		expect(t.attention.presence()).toBe("active");
+		t.window.minimized = true;
+		t.attention.refresh();
+		expect(t.attention.presence()).toBe("away");
+		t.window.minimized = false;
+		t.attention.refresh();
+		t.window.visible = false;
+		t.attention.refresh();
+		expect(t.attention.presence()).toBe("away");
+		expect(t.presenceChanges).toEqual(["active", "away", "active", "away"]);
+	});
+
+	it("turns idle, not away, after longer without input than attention allows", () => {
+		const t = setup();
+		t.setIdleSeconds(IDLE_THRESHOLD_SECONDS + 60);
+		t.tick();
+		expect(t.attention.attended()).toBe(false);
+		expect(t.attention.presence()).toBe("active");
+		t.setIdleSeconds(PRESENT_IDLE_THRESHOLD_SECONDS);
+		t.tick();
+		expect(t.attention.presence()).toBe("idle");
+		// Hidden while idle is away.
+		t.window.visible = false;
+		t.attention.refresh();
+		expect(t.attention.presence()).toBe("away");
+		t.window.visible = true;
+		t.setIdleSeconds(0);
+		t.tick();
+		expect(t.presenceChanges).toEqual(["active", "idle", "away", "active"]);
+		expect(t.changes).toEqual([true, false, true]);
+	});
+
+	it("is active when idle time cannot be read, and away on screen lock or sleep", () => {
+		const t = setup();
+		t.setIdle("unknown");
+		t.tick();
+		expect(t.attention.presence()).toBe("active");
+		t.power.emit("lock-screen");
+		expect(t.attention.presence()).toBe("away");
+		t.power.emit("unlock-screen");
+		t.power.emit("suspend");
+		expect(t.attention.presence()).toBe("away");
+		t.power.emit("resume");
+		t.setIdle("locked");
+		t.tick();
+		expect(t.attention.presence()).toBe("away");
+		expect(t.presenceChanges).toEqual(["active", "away", "active", "away", "active", "away"]);
 	});
 
 	it("stops polling and listening when disposed", () => {
