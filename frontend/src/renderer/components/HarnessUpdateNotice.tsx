@@ -130,15 +130,20 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	}, [enabled, jobs.data, queryClient]);
 
 	/** Resolves to the sessions that kept the update from starting, if any. */
-	const startUpdate = async (agentId: AgentId, advisory: AgentUpdateAdvisory, methodId: string, canStart?: () => boolean): Promise<HarnessInUse | undefined> => {
-		if (startingRef.current.has(agentId) || isActiveInstallJob(queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.find((job) => job.target === agentId))) return undefined;
+	/** reservation: an automatic attempt's release key, released again if no request goes out. */
+	const startUpdate = async (agentId: AgentId, advisory: AgentUpdateAdvisory, methodId: string, canStart?: () => boolean, reservation?: string): Promise<HarnessInUse | undefined> => {
+		if (startingRef.current.has(agentId) || isActiveInstallJob(queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.find((job) => job.target === agentId))) {
+			if (reservation) autoAttemptedReleases.delete(reservation);
+			return undefined;
+		}
 		startedUpdates.current.set(agentId, advisory);
 		startingRef.current.add(agentId);
 		setStarting((current) => new Set([...current, agentId]));
 		setErrors((current) => ({ ...current, [agentId]: undefined }));
 		try {
 			const result = await startHarnessUpdate({ agentId, methodId, canStart });
-			if (result.advisory?.latestVersion) autoAttemptedReleases.add(harnessUpdateNoticeKey(agentId, result.advisory.latestVersion));
+			if (!result.sent && reservation) autoAttemptedReleases.delete(reservation);
+			if (result.sent && result.advisory?.latestVersion) autoAttemptedReleases.add(harnessUpdateNoticeKey(agentId, result.advisory.latestVersion));
 			if (result.inUse) {
 				// The notice only updates; a refusal is explained, never a session list.
 				const refusal = result.inUse.starting ? t("settings.harness.inUseStarting", { agent: agentLabel(agentId) })
@@ -211,15 +216,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		})[0];
 		if (!target) return;
 		autoAttemptedReleases.add(target.key);
-		void startUpdate(target.agentId, target.advisory, target.methodId, () => {
-			const clear = useHarnessAutoUpdateStore.getState().enabled
-				&& [...startingRef.current].every((agentId) => agentId === target.agentId)
-				&& !installRequestPending()
-				&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job));
-			// Held back before anything was sent: not an attempt.
-			if (!clear) autoAttemptedReleases.delete(target.key);
-			return clear;
-		});
+		void startUpdate(target.agentId, target.advisory, target.methodId, () => useHarnessAutoUpdateStore.getState().enabled
+			&& [...startingRef.current].every((agentId) => agentId === target.agentId)
+			&& !installRequestPending()
+			&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job)), target.key);
 	});
 
 	// Settings and the one-time project-click notice are modals that block

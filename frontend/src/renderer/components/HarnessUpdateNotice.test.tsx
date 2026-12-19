@@ -835,6 +835,25 @@ describe("harness updates while sessions run", () => {
 		expect(installs).toHaveLength(1);
 	});
 
+	it("keeps an automatic update eligible when its click-time check sends nothing", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		let lookupFails = true;
+		const get = vi.mocked(apiClient.GET).getMockImplementation() as unknown as (path: unknown, options: unknown) => Promise<never>;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/{agent}/update-advisory" && lookupFails && (options as { params?: { query?: { refresh?: boolean } } })?.params?.query?.refresh) {
+				lookupFails = false;
+				return { data: { ...claudeAdvisory, status: "unknown" } } as never;
+			}
+			return get(path, options);
+		});
+		const { client } = mountNotice();
+		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toMatchObject({ status: "unknown" }));
+		await waitFor(() => expect(autoAttemptedReleases.size).toBe(0));
+		expect(installs).toHaveLength(0);
+		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), claudeAdvisory));
+		await waitFor(() => expect(installs).toHaveLength(1));
+	});
+
 	it("explains on the card an update the daemon turned down without running it", async () => {
 		installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
 		mountNotice();
