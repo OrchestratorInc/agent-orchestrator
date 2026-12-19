@@ -2336,7 +2336,7 @@
 	"archiveOnMergeNotice.previewArchived": "Arşivlendi",
 	"archiveOnMergeNotice.previewRestore": "Geri yükle",
 	"settings.renderMath": "Matematik ifadelerini göster",
-	"settings.renderMathHint": "Sohbetlerde ve Markdown önizlemelerinde $…$, $$…$$, \\(…\\) ve \\[…\\] ifadelerini denklem olarak gösterir. $ ile yazılan bir fiyat matematik ifadesi olarak görünebilir.",
+	"settings.renderMathHint": "Sohbetlerde ve Markdown önizlemelerinde $…$, $$…$$, \\(…\\) ve \\[…\\] ifadelerini denklem olarak gösterir. $HOME/$USER gibi kabuk metnindeki bir $ matematik ifadesi olarak görünebilir.",
 	"settings.terminalCopyOnSelect": "Seçimde kopyala",
 	"settings.terminalClicks": "Terminal tıklamaları",
 	"settings.terminalClicks.app": "Uygulamaya gönder",
