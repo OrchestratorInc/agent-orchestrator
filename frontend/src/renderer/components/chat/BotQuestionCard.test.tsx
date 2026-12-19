@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { AnsweredQuestions, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
+import { ElicitationDock } from "./ElicitationDock";
 import { keepQuestionDraft, questionDraft } from "./questionDrafts";
 
 /** The card's time and Copy carry tooltips, which the app provides once for every chat. */
@@ -169,6 +170,31 @@ describe("BotQuestionCard", () => {
 		expect(screen.getByRole("textbox", { name: "Something else" })).toBeInTheDocument();
 		fireEvent.keyDown(screen.getByRole("textbox", { name: "Something else" }), { key: "1" });
 		expect(onResolve).not.toHaveBeenCalled();
+	});
+
+	it("lets the dock's own answer replace text left unsent on the card", () => {
+		const activity = asked({ question_0: repo, question_0_custom: { type: "string", title: "Other", _meta: custom("question_0") } });
+		const card = render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
+		fireEvent.click(screen.getByText("Something else"));
+		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "foo" } });
+		card.unmount();
+		const dock = rtlRender(<ElicitationDock activity={activity} onResolve={vi.fn()} />);
+		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
+		dock.unmount();
+		render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
+		expect(screen.queryByRole("textbox", { name: "Something else" })).toBeNull();
+		expect(screen.getByRole("radio", { name: /alpha/ })).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("keeps text left unsent on the card when the dock only showed the question", () => {
+		const activity = asked({ question_0: repo, question_0_custom: { type: "string", title: "Other", _meta: custom("question_0") } });
+		const card = render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
+		fireEvent.click(screen.getByText("Something else"));
+		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "foo" } });
+		card.unmount();
+		rtlRender(<ElicitationDock activity={activity} onResolve={vi.fn()} />).unmount();
+		render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
+		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("foo");
 	});
 
 	it("forgets the question's draft once it is answered", async () => {

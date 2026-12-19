@@ -412,8 +412,11 @@ function FormRequest({
 	const [values, setValues] = useState<Record<string, InputValue>>(() => ({ ...initialValues(properties), ...(saved?.values as Record<string, InputValue> | undefined) }));
 	const [missing, setMissing] = useState<Set<string>>(new Set());
 	const [activeQuestion, setActiveQuestion] = useState(() => Math.min(saved?.step ?? 0, Math.max((questionGroups?.length ?? 1) - 1, 0)));
+	const opened = useRef({ values, step: activeQuestion });
+	// The card's unsent text is kept only until the dock's own answer changes; then the dock's wins.
 	useEffect(() => {
-		keepQuestionDraft(activity.id, { ...questionDraft(activity.id), values, step: activeQuestion });
+		const untouched = values === opened.current.values && activeQuestion === opened.current.step;
+		keepQuestionDraft(activity.id, untouched ? { ...questionDraft(activity.id), values, step: activeQuestion } : { values, step: activeQuestion });
 	}, [activity.id, values, activeQuestion]);
 	const [collapsed, setCollapsed] = useState(false);
 	const visibleProperties = questionGroups?.[activeQuestion] ?? properties;

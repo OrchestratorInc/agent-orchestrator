@@ -92,6 +92,20 @@ function drain(from = 0, limitMs = 5000) {
 	return now - from;
 }
 
+describe("A bot's reply while it streams", () => {
+	it("marks only the bubble still being written, so it wraps plainly until it lands", () => {
+		const text = "Run this first.\n\n```sh\nnpm test\n```\n\nThen tell me what fails";
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const bubbles = (ui: ReactNode) => <QueryClientProvider client={client}><BubbleReplies.Provider value>{ui}</BubbleReplies.Provider></QueryClientProvider>;
+		const view = render(bubbles(<AssistantMessage message={message({ text, streaming: false })} />));
+		expect(document.querySelector("[data-bubble-streaming]")).toBeNull();
+		view.rerender(bubbles(<AssistantMessage message={message({ text, streaming: true, revision: 2 })} />));
+		const parts = [...document.querySelectorAll("[data-bubble-part]")];
+		expect(parts.length).toBeGreaterThan(1);
+		expect(parts.map((part) => part.hasAttribute("data-bubble-streaming"))).toEqual([...parts.slice(1).map(() => false), true]);
+	});
+});
+
 describe("SteerMessage in a bubbles chat", () => {
 	const steer = (createdAt: string) => ({
 		kind: "activity" as const, id: "steer-1", turnId: "t", sequence: 2, revision: 0,

@@ -2180,6 +2180,28 @@ describe("ChatWorkspace timeline", () => {
 		expect(row).not.toHaveAttribute("data-bubble-joined");
 	});
 
+	it("does not stop a bubbles chat's turn on Escape: it has no Stop", () => {
+		const onInterrupt = vi.fn();
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
+		render(<BubbleReplies.Provider value><ChatWorkspace snapshot={snapshot} onInterrupt={onInterrupt} /></BubbleReplies.Provider>);
+		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Escape" });
+		expect(onInterrupt).not.toHaveBeenCalled();
+	});
+
+	it("ends a question an agent can't be steered past, then steers the message once more", async () => {
+		const onSteer = vi.fn()
+			.mockResolvedValueOnce({ status: "not-accepted", reason: "The running turn cannot take guidance.", code: "CHAT_TURN_NOT_STEERABLE" })
+			.mockResolvedValue({ status: "accepted" });
+		const onResolveInput = openQuestionChat({ onSteer });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(2));
+		expect(onResolveInput).toHaveBeenCalledWith("request-1", "cancel");
+		const firstId = onSteer.mock.calls[0]![2];
+		expect(onSteer.mock.calls[1]![2]).toBe(`${firstId}:after-question`);
+	});
+
 	it("keeps a bubbles chat's open question when the message sent instead is refused", async () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The agent is busy." });
 		const onResolveInput = openQuestionChat({ onSteer });

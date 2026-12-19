@@ -1291,9 +1291,12 @@ function ChatWorkspaceContent({
 			item.status === "pending" &&
 			(!item.turnId || item.turnId === turn?.id),
 	);
+	// A bot's chat has no Stop, so Escape does not stop its turn either.
+	const bubbleChat = useContext(BubbleReplies);
 	const handleChatKeyDown = useCallback(
 		(event: ReactKeyboardEvent<HTMLElement>) => {
 			if (
+				bubbleChat ||
 				newWorkDisabled ||
 				event.key !== "Escape" ||
 				// Portaled content (the Subagents panel in the inspector) still bubbles keys
@@ -1312,7 +1315,7 @@ function ChatWorkspaceContent({
 			event.preventDefault();
 			onInterrupt();
 		},
-		[hasPendingInteraction, newWorkDisabled, onInterrupt, turn],
+		[bubbleChat, hasPendingInteraction, newWorkDisabled, onInterrupt, turn],
 	);
 	const handleChatSurfaceClick = useCallback((event: ReactMouseEvent<HTMLElement>) => {
 		const target = event.target;
@@ -1861,11 +1864,22 @@ function ChatWorkspaceContent({
 					{ clientMessageId: id, text, createdAt: new Date().toISOString(), ...target },
 				]);
 			}
-			const dropEcho = () => setSteerEchoes((current) => current.filter((echo) => echo.clientMessageId !== id));
+			let steeredId = id;
+			const dropEcho = () => setSteerEchoes((current) => current.filter((echo) => echo.clientMessageId !== steeredId));
 			// A steer that recovers an earlier one asks again; it does not cancel anything.
-			const openQuestion = recoverOnly ? undefined : openQuestionRequestId();
+			let openQuestion = recoverOnly ? undefined : openQuestionRequestId();
 			try {
-				const outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
+				let outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
+				// An agent that takes a steer only between steps (Qwen) can't take one while it waits on a
+				// question: end the question, then steer once more, under a new id (the refusal is kept by id).
+				if (outcome?.status === "not-accepted" && outcome.code === "CHAT_TURN_NOT_STEERABLE" && openQuestion) {
+					await cancelOpenQuestion(openQuestion);
+					openQuestion = undefined;
+					const retryId = `${id}:after-question`;
+					setSteerEchoes((current) => current.map((echo) => (echo.clientMessageId === id ? { ...echo, clientMessageId: retryId } : echo)));
+					steeredId = retryId;
+					outcome = await stableSteer(steerText, attachments, retryId, false, mentions);
+				}
 				if (carried) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
 				// A refused steer stays in the composer, so its echo goes.
 				if (outcome?.status === "not-accepted") {
@@ -1889,7 +1903,7 @@ function ChatWorkspaceContent({
 				} else {
 					const acceptedAfterSequence = latestSequence() ?? 0;
 					setSteerEchoes((current) => current.map((echo) =>
-						echo.clientMessageId === id && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
+						echo.clientMessageId === steeredId && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
 					// The turn took the steer: bring the reader to it.
 					if (target) setComposerSends((count) => count + 1);
 					await cancelOpenQuestion(openQuestion);
@@ -2190,7 +2204,6 @@ function ChatWorkspaceContent({
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
 	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
-	const bubbleChat = useContext(BubbleReplies);
 	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
 	// A message sent after the question is not an answer to it: the card stops taking answers.
 	const questionSuperseded = useMemo(() => {

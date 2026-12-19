@@ -4790,8 +4790,9 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 /* The lines of a bubble break evenly, so the longest one is not far past the
-   rest and the bubble (shrunk to it, chatBubble.ts) sits close round its text. */
-[data-bubble-turn] :is(.chat-reply-bubble, .cursor-chat-human-message, [data-chat-focus-bubble]):not([data-bubble-part="table"]) {
+   rest and the bubble (shrunk to it, chatBubble.ts) sits close round its text.
+   Text still streaming wraps plainly: balancing it every frame makes words hop. */
+[data-bubble-turn] :is(.chat-reply-bubble, .cursor-chat-human-message, [data-chat-focus-bubble]):not([data-bubble-part="table"], [data-bubble-streaming]) {
 	text-wrap: balance;
 }
 
