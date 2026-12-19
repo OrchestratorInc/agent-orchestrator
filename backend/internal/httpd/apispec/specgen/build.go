@@ -736,6 +736,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"AgentauthProviderKey":                        "ProviderKey",
 	"ProviderkeysCheckResult":                     "ProviderKeyCheck",
 	"ControllersProviderKeyNameParam":             "ProviderKeyNameParam",
+	"ControllersRemoveProviderKeyQuery":           "RemoveProviderKeyQuery",
 	"ControllersListProviderKeysResponse":         "ListProviderKeysResponse",
 	"ControllersSaveProviderKeyRequest":           "SaveProviderKeyRequest",
 	"ControllersCheckProviderKeyRequest":          "CheckProviderKeyRequest",
@@ -3432,8 +3433,8 @@ func agentOperations() []operation {
 		{
 			method: http.MethodDelete, path: "/api/v1/agents/provider-keys/{name}", id: "removeProviderKey", tag: "agents",
 			summary:    "Remove a provider key from AO and from the OS user environment when AO published it",
-			pathParams: []any{controllers.ProviderKeyNameParam{}},
-			resps:      []respUnit{{http.StatusOK, agentauth.ProviderKey{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+			pathParams: []any{controllers.ProviderKeyNameParam{}, controllers.RemoveProviderKeyQuery{}},
+			resps:      []respUnit{{http.StatusOK, agentauth.ProviderKey{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/agents/provider-keys/{name}/check", id: "checkProviderKey", tag: "agents",

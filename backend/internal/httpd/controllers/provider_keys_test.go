@@ -12,10 +12,12 @@ import (
 
 type fakeProviderKeyService struct {
 	fakeAgentAuthService
-	name, secret string
-	device       bool
-	removed      string
-	options      agentauth.LoginOptions
+	name, secret     string
+	device           bool
+	removed          string
+	removedRevision  string
+	removeErr        error
+	options          agentauth.LoginOptions
 }
 
 func (f *fakeProviderKeyService) ProviderKeys(context.Context) ([]agentauth.ProviderKey, error) {
@@ -30,8 +32,12 @@ func (f *fakeProviderKeyService) SaveProviderKey(_ context.Context, name, secret
 	return agentauth.ProviderKey{Name: name, Configured: true, Device: device}, nil
 }
 
-func (f *fakeProviderKeyService) RemoveProviderKey(_ context.Context, name string) (agentauth.ProviderKey, error) {
+func (f *fakeProviderKeyService) RemoveProviderKey(_ context.Context, name, expectedRevision string) (agentauth.ProviderKey, error) {
 	f.removed = name
+	f.removedRevision = expectedRevision
+	if f.removeErr != nil {
+		return agentauth.ProviderKey{}, f.removeErr
+	}
 	return agentauth.ProviderKey{Name: name}, nil
 }
 
@@ -60,9 +66,17 @@ func TestProviderKeyRoutesNeverReturnSecrets(t *testing.T) {
 	if status != http.StatusOK || svc.secret != "check-secret" || !strings.Contains(string(body), "gpt-5") || strings.Contains(string(body), "check-secret") {
 		t.Fatalf("check status=%d body=%s", status, body)
 	}
-	if _, status, _ = doRequest(t, server, http.MethodDelete, "/api/v1/agents/provider-keys/OPENAI_API_KEY", ""); status != http.StatusOK || svc.removed != "OPENAI_API_KEY" {
-		t.Fatalf("remove status=%d", status)
+	if _, status, _ = doRequest(t, server, http.MethodDelete, "/api/v1/agents/provider-keys/OPENAI_API_KEY", ""); status != http.StatusOK || svc.removed != "OPENAI_API_KEY" || svc.removedRevision != "" {
+		t.Fatalf("remove status=%d revision=%q", status, svc.removedRevision)
 	}
+	if _, status, _ = doRequest(t, server, http.MethodDelete, "/api/v1/agents/provider-keys/OPENAI_API_KEY?revision=rev-123", ""); status != http.StatusOK || svc.removed != "OPENAI_API_KEY" || svc.removedRevision != "rev-123" {
+		t.Fatalf("conditional remove status=%d revision=%q", status, svc.removedRevision)
+	}
+	svc.removeErr = apierr.Conflict("PROVIDER_KEY_CHANGED", "changed", nil)
+	if body, status, _ = doRequest(t, server, http.MethodDelete, "/api/v1/agents/provider-keys/OPENAI_API_KEY?revision=stale", ""); status != http.StatusConflict || !strings.Contains(string(body), "PROVIDER_KEY_CHANGED") {
+		t.Fatalf("stale remove status=%d body=%s", status, body)
+	}
+	svc.removeErr = nil
 	if _, status, _ = doRequest(t, server, http.MethodPut, "/api/v1/agents/provider-keys/PATH", `{"secret":"x","device":false}`); status != http.StatusBadRequest {
 		t.Fatalf("unknown key status=%d", status)
 	}
