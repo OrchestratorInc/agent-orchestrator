@@ -19,8 +19,8 @@ vi.mock("../../lib/dictation-client", () => ({
 	},
 }));
 const preflight = vi.hoisted(() => ({
-	input: vi.fn(async () => ({ ok: true })),
-	mic: vi.fn(async () => ({ ok: true })),
+	input: vi.fn(async (): Promise<{ ok: boolean; message?: string }> => ({ ok: true })),
+	mic: vi.fn(async (): Promise<{ ok: boolean; message?: string }> => ({ ok: true })),
 }));
 vi.mock("../../lib/dictation-preflight", () => ({
 	checkDictationInput: preflight.input,

@@ -1,9 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SideComposer, appendReference } from "./IndependentSideChats";
 import { emptySideChatDraft } from "./sideChatDraft";
 import { placeLexicalCaretAtEnd, typeInLexicalEditor } from "../../test/lexical";
+import type { DictationEvent } from "../../../shared/dictation";
+import { useUiStore } from "../../stores/ui-store";
+
+const dictation = vi.hoisted(() => ({
+	listeners: new Set<(event: DictationEvent) => void>(),
+	start: vi.fn(async () => {}),
+	stop: vi.fn(async () => {}),
+}));
+vi.mock("../../lib/dictation-client", () => ({
+	dictationClient: {
+		onEvent: (listener: (event: DictationEvent) => void) => {
+			dictation.listeners.add(listener);
+			return () => dictation.listeners.delete(listener);
+		},
+		start: dictation.start,
+		stop: dictation.stop,
+		cancel: vi.fn(async () => {}),
+	},
+}));
+vi.mock("../../lib/dictation-sound", () => ({ playDictationSound: () => {} }));
+vi.mock("./DictationUpgradeDialog", () => ({
+	useDictationUpgrade: () => ({ requestStart: async (start: () => void) => start(), dialog: null }),
+}));
 
 const side = {
 	id: "side-1",
@@ -64,6 +87,29 @@ function renderSideComposer(
 		field: screen.getByLabelText("Side chat question") as HTMLElement,
 	};
 }
+
+describe("side composer dictation", () => {
+	it("streams dictated words into the side chat composer", async () => {
+		useUiStore.setState({ dictation: true });
+		const { field } = renderSideComposer();
+		await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+		act(() => {
+			for (const listener of dictation.listeners) listener({ type: "listening" });
+		});
+		act(() => {
+			for (const listener of dictation.listeners) listener({ type: "text", text: "hello" });
+		});
+		expect(field).toHaveTextContent("hello");
+		act(() => {
+			for (const listener of dictation.listeners) listener({ type: "text", text: "hello there" });
+		});
+		expect(field).toHaveTextContent("hello there");
+		act(() => {
+			for (const listener of dictation.listeners) listener({ type: "end", text: "Hello there." });
+		});
+		expect(field).toHaveTextContent("Hello there.");
+	});
+});
 
 describe("side composer slash menu", () => {
 	it("attaches a clipboard-history image item while leaving its text in the composer", async () => {

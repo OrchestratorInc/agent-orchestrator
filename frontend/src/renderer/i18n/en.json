@@ -5327,6 +5327,8 @@
 	"sideChat.theControllerIsNotConnected": "The controller is not connected",
 	"sideChat.messageTools": "Message tools",
 	"sideChat.attachAFile": "Attach a file",
+	"sideChat.dictate": "Dictate",
+	"sideChat.stopDictation": "Stop dictation",
 	"sideChat.stopTurn": "Stop turn",
 	"sideChat.sendMessage": "Send message",
 	"sideChat.sideChats": "Side chats",
