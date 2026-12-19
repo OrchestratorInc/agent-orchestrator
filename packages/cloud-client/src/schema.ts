@@ -4603,6 +4603,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/chrome-relay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Draft, behind the deployment's Chrome relay flag. Whether this
+         *     session can drive its owner's own Chrome through the owner's machine:
+         *     the machine the owner linked, running AO with the Chrome relay on,
+         *     with its Chrome extension connected. Needs the `worker:browser`
+         *     scope. A deployment without the flag, or one that predates this
+         *     route, answers 404.
+         *      */
+        get: operations["getWorkerChromeRelay"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/chrome-relay/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Draft, behind the deployment's Chrome relay flag. Runs one browser
+         *     command in the session owner's own Chrome. The deployment sends it
+         *     as a `command` frame on the owner's machine's relay connection
+         *     (connectRemoteHostChromeRelay) and answers with that machine's
+         *     `result`. The machine runs it as a local Chrome-mode command for a
+         *     session named after this one: Chrome asks the owner to allow the
+         *     session on its first command, the session works only in its own tab
+         *     group, and the owner's site policy applies. A browser failure is a 200
+         *     with `ok` false and the browser's own error code; the 4xx and 5xx
+         *     answers are relay failures. Needs the `worker:browser` scope.
+         *      */
+        post: operations["runWorkerChromeRelayCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/chrome-relay/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Draft, behind the deployment's Chrome relay flag. Measures the relay
+         *     without touching Chrome: the deployment sends a `ping` frame on the
+         *     owner's machine's relay connection and answers once the machine's
+         *     `pong` arrives. Used by `ao browser relay latency`. Needs the
+         *     `worker:browser` scope.
+         *      */
+        post: operations["pingWorkerChromeRelay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/billing": {
         parameters: {
             query?: never;
@@ -5107,6 +5179,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/remote-hosts/{hostId}/chrome-relay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Upgrade to the machine's Chrome relay WebSocket.
+         * @description Draft, behind the deployment's Chrome relay flag. The machine opens
+         *     this connection outward, only when its owner turned the Chrome relay
+         *     on (`AO_CLOUD_CHROME_RELAY`), so cloud sessions of the accounts that
+         *     list it can drive its own Chrome. The signature covers `GET`, this
+         *     path and an empty body. Each message is one JSON text frame. The
+         *     machine sends `ChromeRelayHostFrame`s: `hello` first, `status` when
+         *     its Chrome connects or disconnects, `result` for each `command`, and
+         *     `pong` for each `ping`. The deployment sends `ChromeRelayCloudFrame`s:
+         *     `command`, `cancel`, `ping`, and `end-session` once a cloud session
+         *     is deleted, so the machine closes its tab group. A newer connection
+         *     from the same machine replaces the older one. A deployment without
+         *     the flag, or one that predates this route, answers 404.
+         *
+         */
+        get: operations["connectRemoteHostChromeRelay"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5473,6 +5580,98 @@ export interface components {
             since: string;
             /** @description Set when a repair request got a new tunnel. */
             repaired?: boolean;
+        };
+        /** @description Draft. The Chrome relay's state for one cloud session. */
+        ChromeRelayStatus: {
+            /** @description The session's owner allows cloud sessions in their Chrome. */
+            available: boolean;
+            /** @description The owner's machine has a relay connection now. */
+            hostOnline: boolean;
+            /** @description That machine's Chrome extension is connected. */
+            chromeConnected: boolean;
+            /** @description The machine serving the relay, when one is online. */
+            hostId?: string;
+            /** @description The Chrome extension version the machine reported. */
+            clientVersion?: string;
+            /** @description The relay protocol version the machine reported in its hello. */
+            protocolVersion?: number;
+        };
+        /** @description Draft. One browser command, in the shape AO's local browser API takes. */
+        ChromeRelayCommandRequest: {
+            /** @description The browser action, such as open, snapshot, click, fill, get or screenshot. */
+            action: string;
+            /** @description The action's arguments. */
+            args?: {
+                [key: string]: unknown;
+            };
+            /** @description How long the deployment waits for the machine. Defaults to 130000, which outlasts Chrome's consent prompt on a session's first command. */
+            timeoutMs?: number;
+        };
+        ChromeRelayError: {
+            /** @description The browser's stable error code, such as BROWSER_CHROME_CONSENT_DENIED. */
+            code: string;
+            message: string;
+        };
+        /** @description Where the time went, in milliseconds. */
+        ChromeRelayTimings: {
+            /** @description From the deployment sending the command to receiving its result. */
+            totalMs: number;
+            /** @description What the machine reported spending on the command, approval waits included. */
+            hostMs: number;
+        };
+        ChromeRelayCommandResult: {
+            requestId: string;
+            ok: boolean;
+            /** @description The browser's result when ok. */
+            result?: {
+                [key: string]: unknown;
+            };
+            error?: components["schemas"]["ChromeRelayError"];
+            timings: components["schemas"]["ChromeRelayTimings"];
+        };
+        ChromeRelayPing: {
+            /** @description From the deployment sending `ping` to receiving `pong`. */
+            relayMs: number;
+            hostId?: string;
+        };
+        /** @description Draft. A frame the machine sends on its relay connection. */
+        ChromeRelayHostFrame: {
+            /** @enum {string} */
+            type: "hello" | "status" | "result" | "pong";
+            /** @description `hello`: the relay protocol version, 1 for this draft. */
+            version?: number;
+            /** @description `hello` and `status`: whether the machine's Chrome extension is connected. */
+            chromeConnected?: boolean;
+            /** @description `hello` and `status`: the connected extension's version. */
+            clientVersion?: string;
+            /** @description `result` and `pong`: the id of the frame answered. */
+            requestId?: string;
+            /** @description `result`: whether the command succeeded. */
+            ok?: boolean;
+            /** @description `result`: the browser's result when ok. */
+            result?: unknown;
+            error?: components["schemas"]["ChromeRelayError"];
+            /** @description `result`: the time the machine spent on the command. */
+            hostMs?: number;
+        };
+        /** @description Draft. A frame the deployment sends on a machine's relay connection. */
+        ChromeRelayCloudFrame: {
+            /** @enum {string} */
+            type: "command" | "cancel" | "ping" | "end-session";
+            /** @description `command`, `cancel` and `ping`: the id the answer carries. */
+            requestId?: string;
+            /** @description `command` and `end-session`: the cloud session's id. */
+            sessionId?: string;
+            /** @description `command`: the session's display name, for the machine's prompts. */
+            sessionName?: string;
+            /** @description `command`: the browser action. */
+            action?: string;
+            /** @description `command`: the action's arguments. */
+            args?: {
+                [key: string]: unknown;
+            };
+            /** @description `command`: how long the deployment waits; the machine stops the command after it. */
+            timeoutMs?: number;
         };
         EmptyObject: Record<string, never>;
         AgentNotificationEvent: {
@@ -19960,6 +20159,98 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    getWorkerChromeRelay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The relay's state for this session. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChromeRelayStatus"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            /** @description `chrome_relay_unavailable`: this deployment has no Chrome relay. */
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    runWorkerChromeRelayCommand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChromeRelayCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description The machine's answer, with relay timings. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChromeRelayCommandResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["WorkerUnauthorized"];
+            /** @description `WORKER_SCOPE_REQUIRED`, or `chrome_relay_not_allowed`: the owner has not turned on cloud sessions in their Chrome. */
+            403: components["responses"]["Error"];
+            /** @description `chrome_relay_unavailable`: this deployment has no Chrome relay. */
+            404: components["responses"]["Error"];
+            /** @description `chrome_relay_host_offline`: the owner's machine has no relay connection now (asleep, offline, or AO not running). */
+            409: components["responses"]["Error"];
+            /** @description `chrome_relay_timeout`: the machine did not answer within the command's timeout. The deployment sent it a `cancel` frame. */
+            504: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    pingWorkerChromeRelay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The round trip between the deployment and the machine. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChromeRelayPing"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            /** @description `chrome_relay_unavailable`: this deployment has no Chrome relay. */
+            404: components["responses"]["Error"];
+            /** @description `chrome_relay_host_offline`: the owner's machine has no relay connection now. */
+            409: components["responses"]["Error"];
+            /** @description `chrome_relay_timeout`: no `pong` arrived in time. */
+            504: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     getOrgBilling: {
         parameters: {
             query?: never;
@@ -20770,6 +21061,32 @@ export interface operations {
             502: components["responses"]["Error"];
             /** @description `fixed_addresses_unavailable` from an older deployment that gives no fixed addresses; current ones answer 404, so a machine that keeps asking does not count as a server error. */
             503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    connectRemoteHostChromeRelay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket protocol upgrade accepted. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            /** @description `chrome_relay_unavailable`: this deployment has no Chrome relay. */
+            404: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

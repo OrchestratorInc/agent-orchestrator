@@ -65,6 +65,9 @@ type Service struct {
 
 	remote RemoteBrowser
 	lender Lender
+
+	// relay orders relayed cloud sessions' commands against their teardown.
+	relay relayTracker
 }
 
 // New creates a browser service.

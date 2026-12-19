@@ -656,3 +656,138 @@ func TestBrokerForceDestroySessionReplaysOnReconnect(t *testing.T) {
 		t.Fatalf("Execute snapshot = %v", err)
 	}
 }
+
+// pipeBroker connects a broker to one end of a pipe without the serve loop,
+// so the test plays the runtime and answers by calling resolve.
+func pipeBroker(t *testing.T) (*Broker, *json.Decoder) {
+	t.Helper()
+	broker := New(nil)
+	brokerConn, runtimeConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = brokerConn.Close()
+		_ = runtimeConn.Close()
+	})
+	broker.mu.Lock()
+	broker.conn = brokerConn
+	broker.connectedAt = time.Now().UTC()
+	broker.mu.Unlock()
+	return broker, json.NewDecoder(runtimeConn)
+}
+
+func TestBrokerExecuteSettledWaitsForTheRuntimeToStop(t *testing.T) {
+	broker, dec := pipeBroker(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := broker.ExecuteSettled(ctx, time.Minute, "session-1", "wait", nil)
+		errCh <- err
+	}()
+	var command, cancelFrame wireMessage
+	if err := dec.Decode(&command); err != nil {
+		t.Fatal(err)
+	}
+	waitPendingRequest(t, broker, command.RequestID)
+	cancel()
+	if err := dec.Decode(&cancelFrame); err != nil || cancelFrame.Type != "cancel" {
+		t.Fatalf("cancel frame = %#v, err = %v", cancelFrame, err)
+	}
+	select {
+	case err := <-errCh:
+		t.Fatalf("returned before the runtime answered: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	broker.resolve(wireMessage{Type: "result", RequestID: command.RequestID, Error: &CommandError{Code: "BROWSER_COMMAND_CANCELED"}})
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("did not return after the runtime answered")
+	}
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	if len(broker.pending) != 0 {
+		t.Fatalf("pending = %v", broker.pending)
+	}
+}
+
+func TestBrokerExecuteSettledGivesUpAfterSettle(t *testing.T) {
+	broker, dec := pipeBroker(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := broker.ExecuteSettled(ctx, 20*time.Millisecond, "session-1", "wait", nil)
+		errCh <- err
+	}()
+	var command, cancelFrame wireMessage
+	if err := dec.Decode(&command); err != nil {
+		t.Fatal(err)
+	}
+	waitPendingRequest(t, broker, command.RequestID)
+	cancel()
+	_ = dec.Decode(&cancelFrame)
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("did not give up after settle")
+	}
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	if len(broker.pending) != 0 {
+		t.Fatalf("pending = %v", broker.pending)
+	}
+}
+
+// A relayed session's end may arrive while Chrome is away: the teardown must
+// wait for the reconnect instead of being dropped.
+func TestBrokerForceDestroyQueuesWhileDisconnected(t *testing.T) {
+	broker := New(nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := broker.ForceDestroySession(ctx, "cloud-abc"); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	if _, queued := broker.pendingForceDestroys["cloud-abc"]; !queued {
+		t.Fatal("teardown was not queued for the reconnect")
+	}
+}
+
+// A cancel that cannot be written never reaches the runtime, which may keep
+// running the command: the settled wait must still hold.
+func TestBrokerExecuteSettledWaitsWhenTheCancelCannotBeSent(t *testing.T) {
+	broker, dec := pipeBroker(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := broker.ExecuteSettled(ctx, time.Minute, "session-1", "wait", nil)
+		errCh <- err
+	}()
+	var command wireMessage
+	if err := dec.Decode(&command); err != nil {
+		t.Fatal(err)
+	}
+	waitPendingRequest(t, broker, command.RequestID)
+	cancel()
+	// Nobody reads the pipe, so the cancel's write gives up after its second.
+	select {
+	case err := <-errCh:
+		t.Fatalf("returned although the runtime never heard the cancel: %v", err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	broker.resolve(wireMessage{Type: "result", RequestID: command.RequestID, OK: true})
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("did not return after the runtime answered")
+	}
+}

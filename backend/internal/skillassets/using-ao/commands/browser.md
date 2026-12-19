@@ -442,3 +442,19 @@ ao browser target panel    # switch back
   then fail with `BROWSER_CHROME_STOPPED` until the user allows the session
   again.
 
+### From an Orchestrator Cloud session (Chrome relay, draft)
+
+When `AO_CLOUD_CHROME_RELAY` is on in a cloud session, `ao browser target
+chrome` sends this session's commands through Orchestrator Cloud to the user's
+own machine and runs them in their Chrome, with the same consent, tab group
+and site policy as above. It works only while the user's machine is
+on, running Orchestrator with the relay on and Chrome mode set up; otherwise
+`ao browser target` reports it not connected and commands fail with
+`chrome_relay_host_offline`. Saved credentials and `devtools` are not
+available through the relay.
+
+```bash
+ao browser relay latency            # round trip to the user's machine
+ao browser relay latency --chrome   # plus a real `get url` in their Chrome
+```
+

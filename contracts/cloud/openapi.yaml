@@ -9074,6 +9074,132 @@ paths:
           $ref: "#/components/responses/WorkerScopeRequired"
         "409":
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/chrome-relay:
+    get:
+      operationId: getWorkerChromeRelay
+      tags: [Worker Transport]
+      security:
+        - workerAuth: []
+      description: |
+        Draft, behind the deployment's Chrome relay flag. Whether this
+        session can drive its owner's own Chrome through the owner's machine:
+        the machine the owner linked, running AO with the Chrome relay on,
+        with its Chrome extension connected. Needs the `worker:browser`
+        scope. A deployment without the flag, or one that predates this
+        route, answers 404.
+      responses:
+        "200":
+          description: The relay's state for this session.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChromeRelayStatus"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          description: "`chrome_relay_unavailable`: this deployment has no Chrome relay."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/chrome-relay/commands:
+    post:
+      operationId: runWorkerChromeRelayCommand
+      tags: [Worker Transport]
+      security:
+        - workerAuth: []
+      description: |
+        Draft, behind the deployment's Chrome relay flag. Runs one browser
+        command in the session owner's own Chrome. The deployment sends it
+        as a `command` frame on the owner's machine's relay connection
+        (connectRemoteHostChromeRelay) and answers with that machine's
+        `result`. The machine runs it as a local Chrome-mode command for a
+        session named after this one: Chrome asks the owner to allow the
+        session on its first command, the session works only in its own tab
+        group, and the owner's site policy applies. A browser failure is a 200
+        with `ok` false and the browser's own error code; the 4xx and 5xx
+        answers are relay failures. Needs the `worker:browser` scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChromeRelayCommandRequest"
+      responses:
+        "200":
+          description: The machine's answer, with relay timings.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChromeRelayCommandResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          description: "`WORKER_SCOPE_REQUIRED`, or `chrome_relay_not_allowed`: the owner has not turned on cloud sessions in their Chrome."
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`chrome_relay_unavailable`: this deployment has no Chrome relay."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`chrome_relay_host_offline`: the owner's machine has no relay connection now (asleep, offline, or AO not running)."
+          $ref: "#/components/responses/Error"
+        "504":
+          description: "`chrome_relay_timeout`: the machine did not answer within the command's timeout. The deployment sent it a `cancel` frame."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/chrome-relay/ping:
+    post:
+      operationId: pingWorkerChromeRelay
+      tags: [Worker Transport]
+      security:
+        - workerAuth: []
+      description: |
+        Draft, behind the deployment's Chrome relay flag. Measures the relay
+        without touching Chrome: the deployment sends a `ping` frame on the
+        owner's machine's relay connection and answers once the machine's
+        `pong` arrives. Used by `ao browser relay latency`. Needs the
+        `worker:browser` scope.
+      responses:
+        "200":
+          description: The round trip between the deployment and the machine.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChromeRelayPing"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          description: "`chrome_relay_unavailable`: this deployment has no Chrome relay."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`chrome_relay_host_offline`: the owner's machine has no relay connection now."
+          $ref: "#/components/responses/Error"
+        "504":
+          description: "`chrome_relay_timeout`: no `pong` arrived in time."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/billing:
     get:
       operationId: getOrgBilling
@@ -10003,6 +10129,41 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/remote-hosts/{hostId}/chrome-relay:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    get:
+      operationId: connectRemoteHostChromeRelay
+      tags: [Remote Hosts]
+      summary: Upgrade to the machine's Chrome relay WebSocket.
+      security:
+        - hostDigest: []
+          hostSignature: []
+        - hostDigest: []
+      description: |
+        Draft, behind the deployment's Chrome relay flag. The machine opens
+        this connection outward, only when its owner turned the Chrome relay
+        on (`AO_CLOUD_CHROME_RELAY`), so cloud sessions of the accounts that
+        list it can drive its own Chrome. The signature covers `GET`, this
+        path and an empty body. Each message is one JSON text frame. The
+        machine sends `ChromeRelayHostFrame`s: `hello` first, `status` when
+        its Chrome connects or disconnects, `result` for each `command`, and
+        `pong` for each `ping`. The deployment sends `ChromeRelayCloudFrame`s:
+        `command`, `cancel`, `ping`, and `end-session` once a cloud session
+        is deleted, so the machine closes its tab group. A newer connection
+        from the same machine replaces the older one. A deployment without
+        the flag, or one that predates this route, answers 404.
+      responses:
+        "101":
+          description: WebSocket protocol upgrade accepted.
+        "401":
+          description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`chrome_relay_unavailable`: this deployment has no Chrome relay."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     hostDigest:
@@ -10051,8 +10212,9 @@ components:
         `worker:turn:complete` for turn execution,
         `worker:credential:read` for the agent secret, `worker:git` for a
         checkout grant, `worker:orchestrate` for child controls, and
-        `worker:transport` for workspace and terminal transport, and
-        `worker:notification` for durable agent notification intake.
+        `worker:transport` for workspace and terminal transport,
+        `worker:notification` for durable agent notification intake, and
+        `worker:browser` for the draft Chrome relay.
   parameters:
     SkillFolder:
       name: folder
@@ -11034,6 +11196,166 @@ components:
         repaired:
           type: boolean
           description: Set when a repair request got a new tunnel.
+    ChromeRelayStatus:
+      type: object
+      additionalProperties: false
+      required: [available, hostOnline, chromeConnected]
+      description: Draft. The Chrome relay's state for one cloud session.
+      properties:
+        available:
+          type: boolean
+          description: The session's owner allows cloud sessions in their Chrome.
+        hostOnline:
+          type: boolean
+          description: The owner's machine has a relay connection now.
+        chromeConnected:
+          type: boolean
+          description: That machine's Chrome extension is connected.
+        hostId:
+          type: string
+          description: The machine serving the relay, when one is online.
+        clientVersion:
+          type: string
+          description: The Chrome extension version the machine reported.
+        protocolVersion:
+          type: integer
+          minimum: 1
+          description: The relay protocol version the machine reported in its hello.
+    ChromeRelayCommandRequest:
+      type: object
+      additionalProperties: false
+      required: [action]
+      description: Draft. One browser command, in the shape AO's local browser API takes.
+      properties:
+        action:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The browser action, such as open, snapshot, click, fill, get or screenshot.
+        args:
+          type: object
+          additionalProperties: true
+          description: The action's arguments.
+        timeoutMs:
+          type: integer
+          minimum: 1000
+          maximum: 300000
+          description: How long the deployment waits for the machine. Defaults to 130000, which outlasts Chrome's consent prompt on a session's first command.
+    ChromeRelayError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: The browser's stable error code, such as BROWSER_CHROME_CONSENT_DENIED.
+        message:
+          type: string
+    ChromeRelayTimings:
+      type: object
+      additionalProperties: false
+      required: [totalMs, hostMs]
+      description: Where the time went, in milliseconds.
+      properties:
+        totalMs:
+          type: number
+          minimum: 0
+          description: From the deployment sending the command to receiving its result.
+        hostMs:
+          type: number
+          minimum: 0
+          description: What the machine reported spending on the command, approval waits included.
+    ChromeRelayCommandResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, ok, timings]
+      properties:
+        requestId:
+          type: string
+        ok:
+          type: boolean
+        result:
+          type: object
+          additionalProperties: true
+          description: The browser's result when ok.
+        error:
+          $ref: "#/components/schemas/ChromeRelayError"
+        timings:
+          $ref: "#/components/schemas/ChromeRelayTimings"
+    ChromeRelayPing:
+      type: object
+      additionalProperties: false
+      required: [relayMs]
+      properties:
+        relayMs:
+          type: number
+          minimum: 0
+          description: From the deployment sending `ping` to receiving `pong`.
+        hostId:
+          type: string
+    ChromeRelayHostFrame:
+      description: Draft. A frame the machine sends on its relay connection.
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [hello, status, result, pong]
+        version:
+          type: integer
+          minimum: 1
+          description: "`hello`: the relay protocol version, 1 for this draft."
+        chromeConnected:
+          type: boolean
+          description: "`hello` and `status`: whether the machine's Chrome extension is connected."
+        clientVersion:
+          type: string
+          description: "`hello` and `status`: the connected extension's version."
+        requestId:
+          type: string
+          description: "`result` and `pong`: the id of the frame answered."
+        ok:
+          type: boolean
+          description: "`result`: whether the command succeeded."
+        result:
+          description: "`result`: the browser's result when ok."
+        error:
+          $ref: "#/components/schemas/ChromeRelayError"
+        hostMs:
+          type: number
+          minimum: 0
+          description: "`result`: the time the machine spent on the command."
+    ChromeRelayCloudFrame:
+      description: Draft. A frame the deployment sends on a machine's relay connection.
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [command, cancel, ping, end-session]
+        requestId:
+          type: string
+          description: "`command`, `cancel` and `ping`: the id the answer carries."
+        sessionId:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{1,64}$"
+          description: "`command` and `end-session`: the cloud session's id."
+        sessionName:
+          type: string
+          maxLength: 120
+          description: "`command`: the session's display name, for the machine's prompts."
+        action:
+          type: string
+          description: "`command`: the browser action."
+        args:
+          type: object
+          additionalProperties: true
+          description: "`command`: the action's arguments."
+        timeoutMs:
+          type: integer
+          minimum: 1000
+          maximum: 300000
+          description: "`command`: how long the deployment waits; the machine stops the command after it."
     EmptyObject:
       type: object
       additionalProperties: false
