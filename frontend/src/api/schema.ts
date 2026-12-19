@@ -13486,6 +13486,8 @@ export interface components {
         SpawnSessionRequest: {
             accountId?: string;
             /** @enum {string} */
+            agentMode?: "low" | "medium" | "high" | "ultra";
+            /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             async?: boolean;
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -13495,6 +13497,7 @@ export interface components {
             baseBranch?: string;
             branch?: string;
             clientRequestId?: string;
+            defaultModel?: boolean;
             displayName?: string;
             displayNameExplicit?: boolean;
             effort?: string;
@@ -13515,6 +13518,7 @@ export interface components {
             prompt?: string;
             /** @enum {string} */
             requestedOutput?: "artifact" | "onboarding";
+            review?: boolean;
             senderSessionId?: string;
             terminateOnPrMerge?: null | boolean;
             /** @enum {string} */

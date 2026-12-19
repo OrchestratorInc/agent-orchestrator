@@ -771,16 +771,20 @@ type SpawnSessionRequest struct {
 	Mode domain.SessionMode `json:"mode,omitempty" enum:"chat,tui"`
 	// ApprovalMode overrides the project/default policy for this spawn.
 	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
-	Prompt       string                `json:"prompt,omitempty" maxLength:"102400"`
+	// Review marks a PR review worker whose permission mode is fixed by AO.
+	Review bool   `json:"review,omitempty"`
+	Prompt string `json:"prompt,omitempty" maxLength:"102400"`
 	// Model is an optional agent model override scoped to this single spawn. Empty
 	// keeps the resolved project/role default. The daemon validates that the
 	// selected harness can honor the model before launching.
 	Model string `json:"model,omitempty" maxLength:"256"`
+	// DefaultModel clears inherited project/role model so the agent uses its own default.
+	DefaultModel bool `json:"defaultModel,omitempty"`
+	// AgentMode is an optional agent-owned mode (e.g. Amp's low/medium/high/ultra).
+	AgentMode string `json:"agentMode,omitempty" enum:"low,medium,high,ultra"`
 	// Effort is the optional reasoning level for the selected model.
 	Effort string `json:"effort,omitempty" maxLength:"32"`
 	// EffortOverride preserves whether effort was explicitly supplied by the caller.
-	// When false, effort is treated as inherited (clearing silently on harnesses or modes
-	// that do not support it). When omitted, effort is considered explicit if non-empty.
 	EffortOverride *bool `json:"effortOverride,omitempty"`
 	// AccountID is the subscription account the agent starts on. Empty uses the
 	// provider's default account.
