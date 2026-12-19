@@ -511,6 +511,7 @@ func (s *ActionService) recordMerge(ctx context.Context, tracked domain.PullRequ
 	s.bgMu.Lock()
 	if s.bgClosed {
 		s.bgMu.Unlock()
+		s.logger.Warn("pr merge succeeded during shutdown; skipping lifecycle notification", "session", tracked.SessionID, "pr", tracked.URL)
 		return
 	}
 	if s.bgCtx == nil {
