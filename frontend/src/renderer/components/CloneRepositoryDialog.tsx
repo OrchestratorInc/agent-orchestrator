@@ -36,6 +36,11 @@ type DestinationCheck =
 
 export const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
 
+/** Each machine remembers its own last folder. */
+export function cloneParentKey(hostId?: string) {
+	return hostId ? `${LAST_CLONE_DESTINATION_KEY}.${hostId}` : LAST_CLONE_DESTINATION_KEY;
+}
+
 export default function CloneRepositoryDialog({
 	firstRun = false,
 	backdrop = false,

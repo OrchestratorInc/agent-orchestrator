@@ -19,7 +19,7 @@ import {
 import { botColorVar } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
-import { LAST_CLONE_DESTINATION_KEY, clonePhaseKeys, joinCloneDestination, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
+import { cloneParentKey, clonePhaseKeys, joinCloneDestination, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { BubbleReplies, formatMessageTimestamp } from "../chat/ChatTimelineItems";
 import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
@@ -733,11 +733,6 @@ type CloneFlow =
 	| { stage: "link"; url: string; error?: string }
 	| { stage: "folder"; url: string; name: string; error?: string }
 	| { stage: "cloning"; url: string; name: string; progress: CloneProgress | null };
-
-/** Each machine remembers its own last folder. */
-function cloneParentKey(hostId?: string) {
-	return hostId ? `${LAST_CLONE_DESTINATION_KEY}.${hostId}` : LAST_CLONE_DESTINATION_KEY;
-}
 
 const NO_WORKSPACES: WorkspaceSummary[] = [];
 
