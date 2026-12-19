@@ -2529,6 +2529,26 @@ textarea,
 	padding-left: var(--tree-indent);
 }
 
+/* A session nested under the session that started it sits 12px further in per
+   level (--session-depth), on top of its row's usual inset. */
+li[data-session-depth] {
+	padding-left: calc(var(--session-indent, 0px) + var(--session-depth) * 12px);
+}
+
+li.sidebar-tree-item[data-session-depth] {
+	padding-left: calc(var(--tree-indent) + var(--session-depth) * 12px);
+}
+
+/* An archived session the tree shows for the live sessions it started. */
+li[data-session-archived] {
+	opacity: 0.6;
+}
+
+/* The session graph's zoom, set from its controls. */
+.session-graph-zoom {
+	zoom: var(--graph-zoom, 1);
+}
+
 .sidebar-tree::before,
 .sidebar-tree-item::before,
 .sidebar-tree-item::after {
