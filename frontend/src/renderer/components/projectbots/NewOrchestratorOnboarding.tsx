@@ -284,8 +284,7 @@ export function NewOrchestratorOnboarding() {
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 				<p className="mt-4 mb-2 text-sm font-medium text-foreground">{t("bots.character")}</p>
 				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
-				<p className="mt-4 mb-2.5 text-sm font-medium text-foreground">{t("bots.color")}</p>
-				<BotColorPicker value={color} onChange={setColor} onPreview={setHoverColor} />
+				<BotColorPicker value={color} onChange={setColor} onPreview={setHoverColor} className="mt-4 justify-center" />
 			</OnboardingDialog>
 		);
 	}
