@@ -1,13 +1,19 @@
 package acp
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -160,6 +166,264 @@ func TestStandardPermissionPolicyParksPersistentOnlyChoices(t *testing.T) {
 			id, handled := policy(mode, request(&edit, offered(acpsdk.PermissionOptionKindAllowAlways, acpsdk.PermissionOptionKindRejectOnce)))
 			if handled || id != "" {
 				t.Fatalf("persistent-only selection = (%q, %v), want parked request", id, handled)
+			}
+		})
+	}
+}
+
+func newPermissionTestConversation() *conversation {
+	return &conversation{
+		log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		pending:        make(map[string]*parkedPermission),
+		pendingInputs:  make(map[string]*parkedInput),
+		capabilities:   make(ports.ChatCapabilities),
+		messages:       make(map[string]string),
+		thoughts:       make(map[string]string),
+		nestedMessages: make(map[string]nestedMessageState),
+		tools:          make(map[string]*toolState),
+		events:         make(chan ports.ChatEvent, 16),
+		activeTurn:     "turn-1",
+	}
+}
+
+func TestRequestPermissionMergesStoredToolCallForPolicy(t *testing.T) {
+	const submitCmd = `gh api --method POST repos/acme/app/pulls/42/reviews --input -`
+	options := offered(acpsdk.PermissionOptionKindAllowOnce, acpsdk.PermissionOptionKindRejectOnce)
+
+	var seen acpsdk.ToolCallUpdate
+	policy := func(_ ports.PermissionMode, params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+		seen = params.ToolCall
+		if params.ToolCall.Kind != nil && *params.ToolCall.Kind == acpsdk.ToolKindExecute {
+			input, _ := params.ToolCall.RawInput.(map[string]any)
+			if cmd, _ := input["command"].(string); cmd == submitCmd {
+				return "allow_once", true
+			}
+		}
+		return "reject_once", true
+	}
+
+	tests := []struct {
+		name      string
+		announced acpsdk.SessionUpdateToolCall
+		req       acpsdk.ToolCallUpdate
+		wantID    acpsdk.PermissionOptionId
+		wantKind  acpsdk.ToolKind
+		wantTitle string
+		wantTool  string
+	}{
+		{
+			name: "review submit allowed when permission omits kind",
+			announced: acpsdk.SessionUpdateToolCall{
+				ToolCallId: "tool-submit",
+				Title:      "Bash",
+				Kind:       acpsdk.ToolKindExecute,
+				Status:     acpsdk.ToolCallStatusPending,
+				RawInput:   map[string]any{"command": submitCmd},
+				Meta:       map[string]any{"claudeCode": map[string]any{"toolName": "Bash"}},
+			},
+			req: acpsdk.ToolCallUpdate{
+				ToolCallId: "tool-submit",
+				RawInput:   map[string]any{"command": submitCmd},
+			},
+			wantID:    "allow_once",
+			wantKind:  acpsdk.ToolKindExecute,
+			wantTitle: "Bash",
+			wantTool:  "Bash",
+		},
+		{
+			name: "unapproved shell command still rejected when kind restored",
+			announced: acpsdk.SessionUpdateToolCall{
+				ToolCallId: "tool-write",
+				Title:      "Bash",
+				Kind:       acpsdk.ToolKindExecute,
+				Status:     acpsdk.ToolCallStatusPending,
+				RawInput:   map[string]any{"command": "touch pwned"},
+			},
+			req: acpsdk.ToolCallUpdate{
+				ToolCallId: "tool-write",
+				RawInput:   map[string]any{"command": "touch pwned"},
+			},
+			wantID:    "reject_once",
+			wantKind:  acpsdk.ToolKindExecute,
+			wantTitle: "Bash",
+		},
+		{
+			name: "incoming kind and title override stored values",
+			announced: acpsdk.SessionUpdateToolCall{
+				ToolCallId: "tool-override",
+				Title:      "Old title",
+				Kind:       acpsdk.ToolKindExecute,
+				Status:     acpsdk.ToolCallStatusPending,
+				RawInput:   map[string]any{"command": submitCmd},
+			},
+			req: acpsdk.ToolCallUpdate{
+				ToolCallId: "tool-override",
+				Title:      acpsdk.Ptr("Edit main.go"),
+				Kind:       acpsdk.Ptr(acpsdk.ToolKindEdit),
+				RawInput:   map[string]any{"command": submitCmd},
+			},
+			wantID:    "reject_once",
+			wantKind:  acpsdk.ToolKindEdit,
+			wantTitle: "Edit main.go",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen = acpsdk.ToolCallUpdate{}
+			conv := newPermissionTestConversation()
+			conv.permissionFor = policy
+
+			if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+				SessionId: "sess-1",
+				Update:    acpsdk.SessionUpdate{ToolCall: &tt.announced},
+			}); err != nil {
+				t.Fatalf("SessionUpdate: %v", err)
+			}
+
+			resp, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+				ToolCall: tt.req,
+				Options:  options,
+			})
+			if err != nil || resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != tt.wantID {
+				t.Fatalf("response = %#v, %v, want %q", resp, err, tt.wantID)
+			}
+			if pointerValue(seen.Kind) != tt.wantKind {
+				t.Fatalf("policy saw kind = %q, want %q", pointerValue(seen.Kind), tt.wantKind)
+			}
+			if pointerValue(seen.Title) != tt.wantTitle {
+				t.Fatalf("policy saw title = %q, want %q", pointerValue(seen.Title), tt.wantTitle)
+			}
+			if tt.wantTool != "" {
+				claude := nestedMap(seen.Meta, "claudeCode")
+				if got, _ := claude["toolName"].(string); got != tt.wantTool {
+					t.Fatalf("policy saw claudeCode.toolName = %q, want %q", got, tt.wantTool)
+				}
+			}
+		})
+	}
+}
+
+func TestRequestPermissionMergesStoredToolCallForInteractiveApproval(t *testing.T) {
+	options := offered(acpsdk.PermissionOptionKindAllowOnce, acpsdk.PermissionOptionKindRejectOnce)
+	tests := []struct {
+		name             string
+		announced        acpsdk.SessionUpdateToolCall
+		req              acpsdk.ToolCallUpdate
+		wantSummary      string
+		wantActivityKind domain.ActivityKind
+		wantToolKind     string
+		wantProviderTool string
+	}{
+		{
+			name: "execute call restores command kind, title, and provider tool name",
+			announced: acpsdk.SessionUpdateToolCall{
+				ToolCallId: "tool-exec",
+				Title:      "Run go test ./...",
+				Kind:       acpsdk.ToolKindExecute,
+				Status:     acpsdk.ToolCallStatusPending,
+				RawInput:   map[string]any{"command": "go test ./..."},
+				Meta:       map[string]any{"claudeCode": map[string]any{"toolName": "Bash"}},
+			},
+			req: acpsdk.ToolCallUpdate{
+				ToolCallId: "tool-exec",
+				RawInput:   map[string]any{"command": "go test ./..."},
+			},
+			wantSummary:      "Run go test ./...",
+			wantActivityKind: domain.ActivityKindCommand,
+			wantToolKind:     string(acpsdk.ToolKindExecute),
+			wantProviderTool: "Bash",
+		},
+		{
+			name: "edit call restores file change kind and input",
+			announced: acpsdk.SessionUpdateToolCall{
+				ToolCallId: "tool-edit",
+				Title:      "Edit main.go",
+				Kind:       acpsdk.ToolKindEdit,
+				Status:     acpsdk.ToolCallStatusPending,
+				RawInput:   map[string]any{"file_path": "/repo/main.go"},
+				Meta:       map[string]any{"claudeCode": map[string]any{"toolName": "Edit"}},
+			},
+			req: acpsdk.ToolCallUpdate{
+				ToolCallId: "tool-edit",
+			},
+			wantSummary:      "Edit main.go",
+			wantActivityKind: domain.ActivityKindFileChange,
+			wantToolKind:     string(acpsdk.ToolKindEdit),
+			wantProviderTool: "Edit",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conv := newPermissionTestConversation()
+			if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+				SessionId: "sess-1",
+				Update:    acpsdk.SessionUpdate{ToolCall: &tt.announced},
+			}); err != nil {
+				t.Fatalf("SessionUpdate: %v", err)
+			}
+
+			done := make(chan acpsdk.RequestPermissionResponse, 1)
+			errCh := make(chan error, 1)
+			go func() {
+				resp, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+					ToolCall: tt.req,
+					Options:  options,
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				done <- resp
+			}()
+
+			var approval ports.ChatEvent
+			deadline := time.After(2 * time.Second)
+			for approval.Kind != ports.ChatEventApprovalRequested {
+				select {
+				case ev := <-conv.events:
+					approval = ev
+				case <-deadline:
+					t.Fatal("timed out waiting for ChatEventApprovalRequested")
+				}
+			}
+
+			if approval.Summary != tt.wantSummary {
+				t.Fatalf("approval.Summary = %q, want %q", approval.Summary, tt.wantSummary)
+			}
+			if approval.ActivityKind != tt.wantActivityKind {
+				t.Fatalf("approval.ActivityKind = %q, want %q", approval.ActivityKind, tt.wantActivityKind)
+			}
+			var detail map[string]any
+			if err := json.Unmarshal(approval.Detail, &detail); err != nil {
+				t.Fatalf("unmarshal approval detail: %v", err)
+			}
+			if detail["toolKind"] != tt.wantToolKind {
+				t.Fatalf("detail.toolKind = %v, want %q", detail["toolKind"], tt.wantToolKind)
+			}
+			if detail["subjectKind"] != string(tt.wantActivityKind) {
+				t.Fatalf("detail.subjectKind = %v, want %q", detail["subjectKind"], tt.wantActivityKind)
+			}
+			if detail["providerToolName"] != tt.wantProviderTool {
+				t.Fatalf("detail.providerToolName = %v, want %q", detail["providerToolName"], tt.wantProviderTool)
+			}
+			if detail["input"] == nil {
+				t.Fatalf("detail.input is nil, want merged rawInput")
+			}
+
+			if err := conv.ResolveRequest(context.Background(), approval.RequestID, ports.ChatDecision{ID: "allow_once"}); err != nil {
+				t.Fatalf("ResolveRequest: %v", err)
+			}
+			select {
+			case resp := <-done:
+				if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow_once" {
+					t.Fatalf("response = %#v, want allow_once", resp)
+				}
+			case err := <-errCh:
+				t.Fatalf("RequestPermission: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for RequestPermission response")
 			}
 		})
 	}

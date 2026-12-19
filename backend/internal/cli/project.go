@@ -185,7 +185,7 @@ type routineConfig struct {
 	Instruction    string     `json:"instruction"`
 	OnlyIfChanged  *bool      `json:"onlyIfChanged,omitempty"`
 	RunAs          string     `json:"runAs,omitempty"`
-	CatchUp        string     `json:"catchUp,omitempty"`
+	CatchUp        string     `json:"catchUp,omitempty"` // deprecated and ignored; kept so older configs round-trip
 	DeliversDigest bool       `json:"deliversDigest,omitempty"`
 	CreatedAt      *time.Time `json:"createdAt,omitempty"`
 	Paused         bool       `json:"paused,omitempty"`

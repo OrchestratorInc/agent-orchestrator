@@ -73,6 +73,10 @@ func (c *RoutinesController) pause(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, SetRoutinePausedResponse{ID: routineID, Paused: req.Paused})
 }
 
+// routineCatchUpReported is what the deprecated catchUp field always reports, so older clients keep reading a value:
+// "next" was the setting that ran every missed routine once Orchestrator was back, which is now the only behaviour.
+const routineCatchUpReported = "next"
+
 // RoutineResponse is one routine with its next and last runs.
 type RoutineResponse struct {
 	ID            string `json:"id"`
@@ -82,11 +86,11 @@ type RoutineResponse struct {
 	Instruction   string `json:"instruction"`
 	RunAs         string `json:"runAs" enum:"worker,orchestrator"`
 	OnlyIfChanged bool   `json:"onlyIfChanged"`
-	// CatchUp is how late a missed run may still happen; "next" means until the next scheduled time.
-	CatchUp     string     `json:"catchUp"`
+	// CatchUp is deprecated: a missed run always runs once when Orchestrator is back, so it is always "next".
+	CatchUp     string     `json:"catchUp" deprecated:"true" description:"Deprecated and ignored; always next. A routine whose scheduled time was missed always runs once when Orchestrator is back."`
 	NextRunAt   *time.Time `json:"nextRunAt,omitempty"`
 	LastRunAt   *time.Time `json:"lastRunAt,omitempty"`
-	LastResult  string     `json:"lastResult,omitempty" enum:"woke,skipped_unchanged,held_paused,failed,missed"`
+	LastResult  string     `json:"lastResult,omitempty" enum:"woke,skipped_unchanged,held_paused,failed,missed" description:"What the last due run did. missed is only on runs recorded by older versions, which skipped a run past its catch-up window."`
 	MissedCount int64      `json:"missedCount"`
 	// Paused is set while the routine is paused; it has no next run then.
 	Paused bool `json:"paused"`
@@ -109,14 +113,10 @@ func (c *RoutinesController) list(w http.ResponseWriter, r *http.Request) {
 	}
 	out := ListRoutinesResponse{Routines: make([]RoutineResponse, len(statuses))}
 	for i, s := range statuses {
-		catchUp := s.Routine.CatchUp
-		if catchUp == "" {
-			catchUp = domain.RoutineCatchUpNext
-		}
 		out.Routines[i] = RoutineResponse{
 			ID: s.Routine.ID, Name: s.Routine.Name, Schedule: s.Routine.Schedule, ScheduleText: s.ScheduleText,
 			Instruction: s.Routine.Instruction, RunAs: string(s.Routine.RunAs.WithDefault()), OnlyIfChanged: s.Routine.ChangesOnly(),
-			CatchUp: catchUp, NextRunAt: timePtr(s.NextRunAt), LastRunAt: timePtr(s.Run.LastRunAt),
+			CatchUp: routineCatchUpReported, NextRunAt: timePtr(s.NextRunAt), LastRunAt: timePtr(s.Run.LastRunAt),
 			LastResult: string(s.Run.LastResult), MissedCount: s.Run.MissedCount, Paused: s.Routine.Paused,
 		}
 	}
