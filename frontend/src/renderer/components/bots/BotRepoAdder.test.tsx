@@ -6,7 +6,8 @@ const { chooseDirectory, cloneHost, picker } = vi.hoisted(() => ({ chooseDirecto
 
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory } } }));
 vi.mock("../../hooks/usePreparedClone", () => ({ usePreparedClone: (hostId?: string) => cloneHost(hostId) ?? ({ cancel: vi.fn(), prepare: vi.fn(), cleanup: vi.fn(), checkDestination: vi.fn() }) }));
-vi.mock("../CloneRepositoryDialog", () => ({
+vi.mock("../CloneRepositoryDialog", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../CloneRepositoryDialog")>()),
 	default: ({ open, value, disabled, error, onContinue, onCancel }: { open: boolean; value: { destinationParent: string }; disabled: boolean; error: string | null; onContinue: (selection: object) => void; onCancel: () => void }) => open ? (
 		<div>
 			<p>into {value.destinationParent}</p>
@@ -15,7 +16,6 @@ vi.mock("../CloneRepositoryDialog", () => ({
 			<button type="button" onClick={onCancel}>cancel clone</button>
 		</div>
 	) : null,
-	cloneParentKey: (hostId?: string) => hostId ? `clone-destination.${hostId}` : "clone-destination",
 }));
 vi.mock("../RemoteDirectoryPicker", () => ({
 	RemoteDirectoryPicker: (props: { hostId: string; onChoose: (path: string) => void }) => {
@@ -60,6 +60,30 @@ describe("BotRepoAdder", () => {
 		expect(screen.getByRole("button", { name: "clone" })).toBeEnabled();
 		await act(async () => handOver());
 		expect(onAdd).not.toHaveBeenCalled();
+	});
+
+	it("adds nothing when the page is left while the folder is handed over", async () => {
+		let handOver = () => {};
+		const release = vi.fn(() => new Promise<void>((resolve) => { handOver = resolve; }));
+		cloneHost.mockReturnValue({ cancel: vi.fn(), prepare: vi.fn(async () => ({ path: "/srv/api" })), cleanup: release, matches: () => false, current: () => null });
+		const onAdd = show({ id: "box-b", label: "Box B" });
+		await openClone();
+		await waitFor(() => expect(release).toHaveBeenCalled());
+		cleanup();
+		await act(async () => handOver());
+		expect(onAdd).not.toHaveBeenCalled();
+	});
+
+	it("still offers a clone when storage is blocked", async () => {
+		const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+		try {
+			show({ id: "box-b", label: "Box B" });
+			await userEvent.click(screen.getByRole("button", { name: "Add repo" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Clone a repo" }));
+			expect(screen.getByText("into ~/ao/projects")).toBeInTheDocument();
+		} finally {
+			read.mockRestore();
+		}
 	});
 
 	it("remembers a machine's last clone folder for that machine only", async () => {
