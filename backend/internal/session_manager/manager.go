@@ -8215,7 +8215,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 func (m *Manager) browserSection() string {
 	const ownBrowser = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
-		"To inspect or interact with a page, read `commands/browser.md` and use `ao browser`: it operates the same live page the user sees in this panel. " + ownBrowser
+		"Use `ao browser` directly on the same live page the user sees in this panel—skip `commands/browser.md` for routine actions (`open <url>`, `tabs`, `tab new [url] [--show]`, `tab select <id> [--show]`, `tab close [id]`, `snapshot --interactive --delta`, `act`, `click`/`fill`/`screenshot`, `batch`). " +
+		"Pass `--show` when the user asks to open or switch to a tab in front; read `commands/browser.md` only for Chrome mode, saved credentials, network capture, waits, or errors. " + ownBrowser
 	if m.agentBrowserURL != "" {
 		browserSection = "## Remote Browser panel\n\n" +
 			"To inspect or interact with a page, read `commands/browser-remote.md` and use `ao browser`: it forwards to one remote Chromium shared by all Orchestrator-managed sessions on this host, including tabs, cookies, and logins; coordinate with other agents before acting. " + ownBrowser +

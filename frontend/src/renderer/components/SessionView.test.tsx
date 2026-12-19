@@ -7663,13 +7663,32 @@ describe("SessionView", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it.each(["snapshot", "click", "fill", "act", "errors"])("only badges Browser for passive %s commands", (action) => {
+	it.each(["snapshot", "click", "fill", "act", "errors", "tab-select"])("only badges Browser for passive %s commands", (action) => {
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
 		browserViewState.agentBrowserActive = true;
 		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action, phase: "started", commandId: "passive-1", startObserved: true };
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 		expect(browserUnseen("sess-1")).toBe(true);
+	});
+
+	it("reveals Browser when tab-select carries reveal", () => {
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		const { rerender } = render(<SessionView sessionId="sess-1" />);
+		browserViewState.agentBrowserActive = true;
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: true,
+			action: "tab-select",
+			phase: "started",
+			commandId: "show-tab-1",
+			reveal: true,
+			startObserved: true,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+		expect(browserUnseen("sess-1")).toBe(false);
 	});
 
 	it("reveals a fast open command even when React only renders its finished event", () => {

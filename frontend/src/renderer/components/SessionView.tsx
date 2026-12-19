@@ -3349,7 +3349,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 		if (!hasInspector || terminated) return;
 		const activity = browserView.agentBrowserActivity;
-		if (activity && BROWSER_REVEAL_ACTIONS.has(activity.action)) {
+		if (activity && (BROWSER_REVEAL_ACTIONS.has(activity.action) || activity.reveal)) {
 			if (!activity.commandId || activity.viewId !== browserView.viewId || !activity.startObserved) {
 				if (browserView.agentBrowserActive && !browserIsVisible(uiSessionId, browserPoppedOut)) setBrowserUnseen(uiSessionId, true);
 				return;
