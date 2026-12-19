@@ -297,7 +297,7 @@ type sessionLifecycle interface {
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
-	SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode)
+	SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error))
 	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
 	MoveTerminalOrchestratorsToChat(ctx context.Context) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
@@ -835,7 +835,7 @@ var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ sessionmanager.ChatSettler = chatLauncher{}
 var _ interface {
-	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
+	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	PrepareChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	AbortChatHandoff(domain.SessionID)
@@ -929,8 +929,8 @@ func (c chatLauncher) StartChat(ctx context.Context, cfg sessionmanager.ChatStar
 	return c.svc.StartChat(ctx, cfg)
 }
 
-func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt)
+func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, content ...ports.ChatContent) (string, error) {
+	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt, content...)
 }
 
 func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {

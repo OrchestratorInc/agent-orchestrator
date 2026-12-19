@@ -258,6 +258,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
 	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
+	"ControllersUpdateNotificationsRevampRequest":          "UpdateNotificationsRevampRequest",
 	"ControllersUpdateOrchestratorModeRequest":             "UpdateOrchestratorModeRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
@@ -2307,6 +2308,17 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
 			summary: "Show or hide bots in the app",
 			reqBody: controllers.UpdateBotsExperienceRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/notifications-revamp", id: "updateNotificationsRevamp", tag: "settings",
+			summary: "Mirror the app's Notifications revamp switch",
+			reqBody: controllers.UpdateNotificationsRevampRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

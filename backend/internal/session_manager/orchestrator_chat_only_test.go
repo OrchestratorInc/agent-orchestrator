@@ -9,7 +9,7 @@ import (
 )
 
 func setOrchestratorMode(m *Manager, mode domain.OrchestratorMode) {
-	m.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+	m.SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error) { return mode, nil })
 }
 
 func asOrchestrator(store *transitionStore) {

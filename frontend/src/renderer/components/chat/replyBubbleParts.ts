@@ -2,7 +2,7 @@
  * A long reply in a bubbles chat (a bot's) reads as several small bubbles, not
  * one tall one. This cuts a reply's markdown into the parts to draw, without
  * changing a character of it: each part is a slice of the reply, and only blank
- * lines fall between two parts.
+ * lines and message breaks fall between two parts.
  *
  * - A table is a part of its own, drawn as its own box.
  * - A code block is a part of its own, drawn as its own box: a short shell block
@@ -10,6 +10,7 @@
  * - A heading, or a line that is only bold ("**Top issues:**"), opens a new part
  *   and keeps what follows it.
  * - A part that has grown long ends at the next plain paragraph.
+ * - A `---` line after a blank line ends the part and is not drawn: the bot's prompt splits its messages with it.
  *
  * Only top-level blocks are cut: a list keeps its items and what is indented
  * under them, and a code block is never cut inside. A reply whose links are defined
@@ -32,8 +33,12 @@ const SHELL_FENCE = /^ {0,3}(`{3,}|~{3,})\s*(sh|bash|zsh|shell)\s*$/;
 /** More lines than this is a script to read, not commands to run one by one. */
 const MOST_COMMANDS = 4;
 const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:\s/m;
+/** A thematic break at the left edge, alone on its line: a message break, not a line to draw. */
+const MESSAGE_BREAK = /^([-*_])(?:[ \t]*\1){2,}\s*$/;
+/** The start of a message break still streaming in, held back so it never shows in the bubble above. */
+const PARTIAL_BREAK = /^([-*_])(?:[ \t]*\1)?\s*$/;
 
-export function replyBubbleParts(markdown: string): ReplyBubblePart[] {
+export function replyBubbleParts(markdown: string, streaming = false): ReplyBubblePart[] {
 	const whole: ReplyBubblePart[] = [{ kind: "text", text: markdown, start: 0 }];
 	if (LINK_DEFINITION.test(markdown)) return whole;
 	const parts: ReplyBubblePart[] = [];
@@ -46,9 +51,15 @@ export function replyBubbleParts(markdown: string): ReplyBubblePart[] {
 	const gather = (start: number, end: number) => {
 		open = { start: open?.start ?? start, end };
 	};
-	for (const { start, end } of topLevelBlocks(markdown)) {
+	const blocks = topLevelBlocks(markdown);
+	for (const [index, { start, end }] of blocks.entries()) {
 		const block = markdown.slice(start, end);
 		const lines = block.split("\n");
+		if (MESSAGE_BREAK.test(block)) {
+			close();
+			continue;
+		}
+		if (streaming && index === blocks.length - 1 && PARTIAL_BREAK.test(block)) continue;
 		if (TOP_FENCE.test(lines[0]!)) {
 			close();
 			parts.push({ kind: commandLines(block).length > 0 ? "command" : "code", text: block, start });
@@ -112,7 +123,8 @@ function closesFence(lines: string[]): boolean {
 /**
  * The reply's blocks, as spans of it: cut at blank lines outside code fences, and
  * before and after a code block at the left edge, so text straight under a
- * closing fence is a block of its own.
+ * closing fence is a block of its own. A message break that starts a block is a
+ * block of its own, even with text straight under it.
  */
 function topLevelBlocks(markdown: string): Array<{ start: number; end: number }> {
 	const blocks: Array<{ start: number; end: number }> = [];
@@ -142,6 +154,10 @@ function topLevelBlocks(markdown: string): Array<{ start: number; end: number }>
 			fence = { mark, top };
 		} else if (line.trim() === "") {
 			flush();
+			continue;
+		} else if (!current && MESSAGE_BREAK.test(line)) {
+			// Under text, the same line is that text's heading underline.
+			blocks.push({ start, end });
 			continue;
 		}
 		current = { start: current?.start ?? start, end };

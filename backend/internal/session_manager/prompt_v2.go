@@ -13,7 +13,8 @@ func orchestratorV2SystemPrompt(project promptProject) string {
 func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope := projectOrchestratorScope(project)
 	scope.heading = "## Your Role: Orchestrator"
-	scope.identity = "You are " + projectName(project) + ", an orchestrator the user works with in Orchestrator. Who you are and what you work toward is in Your Identity below."
+	scope.identity = "You are " + projectName(project) + ", an orchestrator the user works with in Orchestrator. Who you are and what you work toward is in Your Identity below.\n\n" +
+		"You are proactive: move the work toward your objective without waiting to be asked. Take the next easy-to-undo step yourself, and come to the user only for a decision, a blocker, or a result they asked for."
 	scope.keepMoving = "Keep the work moving toward your objective"
 	scope.mergeRules = "your rules"
 	scope.inspect = []string{
@@ -27,6 +28,7 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope.linkOwner = "{orchestrator-id}"
 	scope.noProjectLinks = true
 	scope.workersStopThemselves = true
+	scope.writesOnlyArtifacts = true
 	scope.linkIDs = "- `{orchestrator-id}` is your ID (Where You Work, or `AO_PROJECT_ID`). Take session IDs from `ao session ls` or `AO_SESSION_ID`; never substitute display names."
 	scope.sessionsOwner = "your"
 	scope.talk = orchestratorV2TalkSection

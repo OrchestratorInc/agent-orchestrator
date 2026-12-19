@@ -60,7 +60,7 @@ func TestStartSessionModeMatchesTheSharedCases(t *testing.T) {
 func TestV2OrchestratorsAlwaysRunInChat(t *testing.T) {
 	m := &Manager{}
 	mode := domain.OrchestratorModeV2
-	m.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+	m.SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error) { return mode, nil })
 	ctx := context.Background()
 	if got := m.resolveSessionMode(ctx, domain.KindOrchestrator, domain.SessionModeTUI); got != domain.SessionModeChat {
 		t.Fatalf("V2 orchestrator asking for TUI = %q, want chat", got)
