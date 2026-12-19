@@ -356,17 +356,21 @@ func sessionOnly(ctx context.Context) bool {
 // Windows) is refused too.
 func (s imageStore) readableScope(ctx context.Context, sessionID string) (string, error) {
 	dir, err := s.existingScope(sessionID)
-	if err != nil || dir == "" || !sessionOnly(ctx) {
+	if err != nil || dir == "" || !sessionOnly(ctx) || !s.mayBeShared(dir) {
 		return dir, err
 	}
+	return "", nil
+}
+
+// mayBeShared reports whether dir is the shared folder. A folder it cannot
+// compare counts as shared, so a session-only read fails closed.
+func (s imageStore) mayBeShared(dir string) bool {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return "", nil
+		return true
 	}
-	if shared, err := os.Stat(filepath.Join(s.root, sharedScope)); err == nil && os.SameFile(info, shared) {
-		return "", nil
-	}
-	return dir, nil
+	shared, err := os.Stat(filepath.Join(s.root, sharedScope))
+	return err == nil && os.SameFile(info, shared)
 }
 
 // existingScope returns sessionID's screenshot folder without creating it,
