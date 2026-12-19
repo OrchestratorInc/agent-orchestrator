@@ -3,6 +3,10 @@
 Wake a project's Orchestrator V2 orchestrator on a schedule, such as a morning
 brief. Add, change or remove routines only when the user asks.
 
+Routines are how a V2 orchestrator schedules anything recurring. A V2
+orchestrator never uses or mentions standalone automations (`ao automation`,
+the Automations page); they are refused to it.
+
 ## Syntax
 
 ```text

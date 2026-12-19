@@ -19,6 +19,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/caller"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/daemonmeta"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
@@ -77,6 +78,14 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
 	}
 	r.Use(guard.middleware)
+	v2Guard := &v2OrchestratorGuard{routes: r, mode: deps.LoadOrchestratorMode}
+	if v2Guard.mode == nil && deps.OrchestratorMode != nil {
+		v2Guard.mode = func(ctx context.Context) (domain.OrchestratorMode, error) { return deps.OrchestratorMode(ctx), nil }
+	}
+	if deps.Sessions != nil {
+		v2Guard.orchestrator = orchestratorSessionCheck(deps.Sessions)
+	}
+	r.Use(v2Guard.middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.

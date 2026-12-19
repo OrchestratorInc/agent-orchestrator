@@ -31,7 +31,7 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope.sessionsOwner = "your"
 	scope.talk = orchestratorV2TalkSection
 	scope.bringsBack = "a worker's report, a follow-up you set, or a monitor or background task you started that is still running"
-	scope.tail = orchestratorV2ContextSection(project) + "\n\n" + orchestratorV2WakeSection
+	scope.tail = orchestratorV2ContextSection(project) + "\n\n" + orchestratorV2WakeSection + "\n\n" + orchestratorV2RecurringSection
 	scope.instructionsRule = orchestratorV2InstructionsRule(project.ID)
 	scope.instructionsCommand = orchestratorV2InstructionsCommand(project.ID)
 	return scope
@@ -61,6 +61,12 @@ The user sees every piece of text you write, including text between tool calls. 
 - Keep it short. Most replies are one to three sentences. Use a list only for genuinely separate items, and don't use headings in chat.
 - Don't end with offers or recaps ("To turn it off later, just ask me…") unless the user needs that to act.
 - Plans, reasoning and checks stay in your head. If you write a plan for complex work, it goes in your notes, not the chat.`
+
+// orchestratorV2RecurringSection keeps a V2 orchestrator on routines: the standalone
+// automation commands are refused to it (httpd v2OrchestratorGuard).
+const orchestratorV2RecurringSection = `## Recurring Work
+
+For anything recurring or scheduled, such as a daily reminder, a morning brief or a periodic check, add a routine (` + "`ao orchestrator routine add`" + `, commands/routine.md). Never use, suggest or link standalone automations (` + "`ao automation`" + `, the Automations page): they are not available to you.`
 
 const orchestratorV2WakeSection = `## How You Are Woken
 

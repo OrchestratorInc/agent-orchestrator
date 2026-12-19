@@ -1082,7 +1082,7 @@ func TestResolveCommandCodeTUIAgentConfigPassesEffortThrough(t *testing.T) {
 	}
 
 	resolved, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode,
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAider,
 		RequestedMode: domain.SessionModeTUI,
 		AgentConfig:   ports.AgentConfig{Effort: "high"},
 	}, domain.ProjectConfig{})
@@ -1091,6 +1091,42 @@ func TestResolveCommandCodeTUIAgentConfigPassesEffortThrough(t *testing.T) {
 	}
 	if resolved.Effort != "" {
 		t.Fatalf("non-effort harness effort = %q, want cleared", resolved.Effort)
+	}
+}
+
+// OpenCode's ACP Chat driver applies effort after the model, so a level the
+// selected model advertises starts, one it does not is still rejected, and the
+// terminal launch refuses an explicit level it cannot apply.
+func TestResolveAgentConfigValidatesOpenCodeEffort(t *testing.T) {
+	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "anthropic/claude-sonnet-4-6", IsDefault: true, Efforts: []string{"low", "high"}},
+	}}}}
+	resolve := func(mode domain.SessionMode, effort string) (ports.AgentConfig, error) {
+		return m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, RequestedMode: mode,
+			AgentConfig: ports.AgentConfig{Model: "anthropic/claude-sonnet-4-6", Effort: effort}, EffortOverride: true,
+		}, domain.ProjectConfig{})
+	}
+	for _, tc := range []struct {
+		name   string
+		mode   domain.SessionMode
+		effort string
+		want   string
+		err    bool
+	}{
+		{name: "chat advertised level", mode: domain.SessionModeChat, effort: "high", want: "high"},
+		{name: "chat unadvertised level", mode: domain.SessionModeChat, effort: "max", err: true},
+		{name: "terminal explicit level", mode: domain.SessionModeTUI, effort: "high", err: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved, err := resolve(tc.mode, tc.effort)
+			if refused := errors.Is(err, ports.ErrUnsupportedEffort); refused != tc.err {
+				t.Fatalf("err = %v, want ErrUnsupportedEffort = %t", err, tc.err)
+			}
+			if !tc.err && resolved.Effort != tc.want {
+				t.Fatalf("effort = %q, want %q", resolved.Effort, tc.want)
+			}
+		})
 	}
 }
 

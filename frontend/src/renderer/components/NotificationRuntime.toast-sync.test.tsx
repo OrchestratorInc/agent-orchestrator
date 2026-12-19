@@ -2,10 +2,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
-const { setBadge, show, inbox } = vi.hoisted(() => ({
+const { setBadge, show, inbox, cloud } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
 	show: vi.fn(),
 	inbox: { rows: [] as Array<Record<string, unknown>> },
+	cloud: { userId: "user-1" as string | undefined },
 }));
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
@@ -16,7 +17,7 @@ vi.mock("../hooks/useCloudNotifications", () => ({
 	useCloudNotifications: () => ({ items: [], unreadCount: 0 }),
 }));
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ userId: "user-1", baseUrl: "https://cloud.test", ready: false, client: {} }),
+	useCloudCp: () => ({ userId: cloud.userId, baseUrl: "https://cloud.test", ready: false, client: {} }),
 }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" } }) }));
 vi.mock("../hooks/useRemoteNotifications", () => ({
@@ -50,22 +51,35 @@ const row = (id: string) => ({
 	createdAt: "2026-12-14T10:00:00Z", target: { kind: "session", sessionId: "s-1" },
 });
 
+const sources: Array<{ dispatch: (type: string, data: unknown) => void }> = [];
+
 function mount() {
+	sources.length = 0;
 	class EventSourceStub {
-		addEventListener() {}
+		listeners = new Map<string, (event: MessageEvent<string>) => void>();
+		constructor() {
+			sources.push(this);
+		}
+		addEventListener(type: string, listener: EventListener) {
+			this.listeners.set(type, listener as (event: MessageEvent<string>) => void);
+		}
+		dispatch(type: string, data: unknown) {
+			this.listeners.get(type)?.({ data: JSON.stringify(data) } as MessageEvent<string>);
+		}
 		close() {}
 	}
 	vi.stubGlobal("EventSource", EventSourceStub);
 	useUiStore.setState({ developerMode: true, notificationsRevamp: true });
 	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const view = render(<QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>);
-	return { queryClient, cleanup: () => { view.unmount(); queryClient.clear(); vi.unstubAllGlobals(); useUiStore.getState().clearGlobalToast(); useUiStore.setState({ developerMode: false, notificationsRevamp: false }); } };
+	const tree = () => <QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>;
+	const view = render(tree());
+	return { queryClient, rerender: () => view.rerender(tree()), cleanup: () => { view.unmount(); queryClient.clear(); vi.unstubAllGlobals(); useUiStore.getState().clearGlobalToast(); useUiStore.setState({ developerMode: false, notificationsRevamp: false }); } };
 }
 
 const toastShown = (id: string) => useUiStore.getState().globalToasts.some((toast) => toast.dedupeKey === `notification:${id}`);
 
-it("takes a notification's toast out of the deck once the notification is read some other way", async () => {
+it("keeps a notification's popup up when the notification is read some other way", async () => {
 	inbox.rows = [row("n1"), row("n2")];
 	const { queryClient, cleanup } = mount();
 	try {
@@ -74,28 +88,73 @@ it("takes a notification's toast out of the deck once the notification is read s
 			showNotificationToast({ id: "n1", type: "needs_input", title: "n1 needs your input" }, undefined);
 			showNotificationToast({ id: "n2", type: "needs_input", title: "n2 needs your input" }, undefined);
 		});
-		expect(toastShown("n1") && toastShown("n2")).toBe(true);
-		// Opening its session (or the bell) reads it.
+		// Opening its session (or the bell) reads it; only the person takes the popup down.
 		act(() => markAllCachedNotificationsRead(queryClient, ["n1"], 1));
-		await waitFor(() => expect(toastShown("n1")).toBe(false));
-		expect(toastShown("n2")).toBe(true);
+		await waitFor(() => expect(setBadge).toHaveBeenLastCalledWith(1));
+		expect(toastShown("n1") && toastShown("n2")).toBe(true);
 	} finally {
 		cleanup();
 	}
 });
 
-it("takes it out once the unread list it was in no longer has it (read in another window, or resolved)", async () => {
+it("keeps it up when the unread list no longer has it (read in another window, resolved, or its session archived)", async () => {
 	inbox.rows = [row("n3")];
 	const { queryClient, cleanup } = mount();
 	try {
 		await waitFor(() => expect(setBadge).toHaveBeenLastCalledWith(1));
 		act(() => showNotificationToast({ id: "n3", type: "needs_input", title: "n3 needs your input" }, undefined));
-		expect(toastShown("n3")).toBe(true);
 		inbox.rows = [];
 		await act(() => queryClient.invalidateQueries({ queryKey: unreadNotificationsQueryKey }));
-		await waitFor(() => expect(toastShown("n3")).toBe(false));
+		await waitFor(() => expect(setBadge).toHaveBeenLastCalledWith(0));
+		expect(toastShown("n3")).toBe(true);
 		expect(show).not.toHaveBeenCalled();
 	} finally {
+		cleanup();
+	}
+});
+
+it("takes a popup out when its notification is deleted, and every local one when they are all cleared", async () => {
+	inbox.rows = [row("n4"), row("n5"), row("n6")];
+	const { cleanup } = mount();
+	try {
+		await waitFor(() => expect(setBadge).toHaveBeenLastCalledWith(3));
+		act(() => {
+			for (const id of ["n4", "n5", "n6"]) showNotificationToast({ id, type: "needs_input", title: `${id} needs your input` }, undefined);
+			useUiStore.getState().showGlobalToast("Copied", undefined, { dedupeKey: "copied" });
+		});
+		const source = sources.at(-1)!;
+		act(() => source.dispatch("notification_deleted", row("n4")));
+		await waitFor(() => expect(toastShown("n4")).toBe(false));
+		expect(toastShown("n5") && toastShown("n6")).toBe(true);
+		act(() => source.dispatch("notification_cleared", { clearId: "clear-1", clearEpoch: "epoch-1", clearSequence: 1 }));
+		await waitFor(() => expect(toastShown("n5") || toastShown("n6")).toBe(false));
+		// Other toasts are not notifications and keep their own timers.
+		expect(useUiStore.getState().globalToasts.map((toast) => toast.dedupeKey)).toEqual(["copied"]);
+	} finally {
+		cleanup();
+	}
+});
+
+it("takes Cloud popups down, unread, when the Cloud account changes or signs out", async () => {
+	inbox.rows = [row("n7")];
+	cloud.userId = "user-1";
+	const read = vi.fn();
+	const { rerender, cleanup } = mount();
+	try {
+		await waitFor(() => expect(setBadge).toHaveBeenLastCalledWith(1));
+		act(() => {
+			showNotificationToast({ id: "cloud-notification:c1", type: "needs_input", title: "Cloud needs your input" }, undefined, read);
+			showNotificationToast({ id: "n7", type: "needs_input", title: "n7 needs your input" }, undefined);
+		});
+		expect(toastShown("cloud-notification:c1")).toBe(true);
+		cloud.userId = "user-2";
+		act(() => rerender());
+		await waitFor(() => expect(toastShown("cloud-notification:c1")).toBe(false));
+		// The next account's popups and local ones stay; nothing was read for the old account.
+		expect(toastShown("n7")).toBe(true);
+		expect(read).not.toHaveBeenCalled();
+	} finally {
+		cloud.userId = "user-1";
 		cleanup();
 	}
 });

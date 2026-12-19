@@ -5047,6 +5047,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	pointer-events: none;
 }
 
+.chat-scroll-track {
+	cursor: pointer;
+}
+
 .chat-scroll-marker {
 	position: absolute;
 	right: 3px;
@@ -5756,6 +5760,19 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 .session-inspector__toolbar > .files-panel__topbar-host {
 	width: 100%;
 	min-width: 0;
+}
+
+.session-inspector__toolbar--browser .browser-panel__unified-toolbar {
+	width: 100%;
+}
+
+.session-inspector__toolbar--browser .browser-panel__address-bar {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.session-inspector__toolbar--browser .browser-panel__url-wrap {
+	max-width: none;
 }
 
 /* In browser mode, center the address field in the space between the tabs and

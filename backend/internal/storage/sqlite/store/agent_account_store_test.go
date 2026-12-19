@@ -228,3 +228,37 @@ func TestAgentAccountUsageCountsAgyForItsAntigravityAccount(t *testing.T) {
 	}
 	check("after delete")
 }
+
+func TestRunningAgentAccountsNamesEachSessionsAccount(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	want := func(ids ...string) {
+		t.Helper()
+		got, err := s.RunningAgentAccounts(ctx)
+		mustNoError(t, err)
+		if len(got) != len(ids) {
+			t.Fatalf("running accounts = %v, want %v", got, ids)
+		}
+		for _, id := range ids {
+			if !got[id] {
+				t.Fatalf("running accounts = %v, want %v", got, ids)
+			}
+		}
+	}
+	want()
+	session := seedUsageSession(t, s, domain.HarnessClaudeCode)
+	want("device-claude")
+	for _, id := range []string{"acct-a", "acct-b"} {
+		mustNoError(t, s.CreateAgentAccount(ctx, domain.AgentAccount{
+			ID: id, Provider: domain.AgentAccountProviderClaude, Home: "/tmp/" + id, Email: id + "@example.com", CreatedAt: at,
+		}))
+	}
+	mustNoError(t, s.SetAgentAccountDefault(ctx, domain.AgentAccountProviderClaude, "acct-a"))
+	want("acct-a")
+	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderClaude, "acct-b", at))
+	want("acct-b")
+	session.IsTerminated = true
+	mustNoError(t, s.UpdateSession(ctx, session))
+	want()
+}

@@ -158,11 +158,20 @@ func (s *Service) SetOrchestratorModeChanged(changed func(context.Context, domai
 
 // OrchestratorMode is the saved mode, V1 when it cannot be read.
 func (s *Service) OrchestratorMode(ctx context.Context) domain.OrchestratorMode {
-	snapshot, err := s.store.GetAppSettings(ctx)
+	mode, err := s.LoadOrchestratorMode(ctx)
 	if err != nil {
 		return domain.OrchestratorModeV1
 	}
-	return snapshot.OrchestratorMode.WithDefault()
+	return mode
+}
+
+// LoadOrchestratorMode is the saved mode, or the error that kept it from being read.
+func (s *Service) LoadOrchestratorMode(ctx context.Context) (domain.OrchestratorMode, error) {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.OrchestratorMode.WithDefault(), nil
 }
 
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.
