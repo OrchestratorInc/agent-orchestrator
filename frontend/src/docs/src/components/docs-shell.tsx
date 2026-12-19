@@ -138,7 +138,7 @@ function Header({ homeUrl, onMenu }: { homeUrl: string; onMenu: () => void }) {
 
   return (
     <header className="docs-header" data-scrolled={scrolled || undefined}>
-      <div className="flex h-full items-center gap-4 px-5">
+      <div className="docs-header-row">
         <Logo homeUrl={homeUrl} />
         <nav className="docs-tabs" aria-label={i18n._(msg({ message: "Sections", context: "header" }))}>
           {tabs.map((tab) => (

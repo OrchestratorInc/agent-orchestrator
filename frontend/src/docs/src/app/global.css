@@ -106,6 +106,21 @@ body {
   transition: border-color var(--duration-moderate) var(--ease-out);
 }
 
+.docs-header-row {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  gap: 16px;
+  padding-inline: 20px;
+}
+
+/* With the sidebar showing, the logo lines up with the sidebar's labels. */
+@media (min-width: 64rem) {
+  .docs-header-row {
+    padding-inline-start: 26px;
+  }
+}
+
 /* Below the panel breakpoint the page has no frame, so the header gains a
    hairline once the page scrolls. */
 @media (max-width: 63.99rem) {
@@ -498,7 +513,13 @@ body {
 
 .docs-page[data-full] .docs-article {
   max-width: 60rem;
-  margin-inline: 0;
+  margin-inline: auto;
+}
+
+/* On a full-width page every section opens 80px down, whether a
+   SectionHeader or a plain heading starts it. */
+.docs-page[data-full] .docs-prose h2:not(.not-prose, .not-prose *) {
+  margin-top: 80px;
 }
 
 @media (min-width: 64rem) {
@@ -1015,7 +1036,7 @@ a.docs-tile:hover {
 .docs-card-grid {
   display: grid;
   gap: 12px;
-  margin-block: 28px;
+  margin-block: 32px;
 }
 
 @media (min-width: 40rem) {
@@ -1523,7 +1544,7 @@ a.docs-feature-card:hover .docs-art-card {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 0;
-  margin: 20px 0 24px;
+  margin: 24px 0;
   padding: 0;
   list-style: none;
 }
@@ -1657,7 +1678,7 @@ a.docs-feature-card:hover .docs-art-card {
 
 /* Diagrams: columns of boxes joined by arrows, stacked on a phone. */
 .docs-diagram {
-  margin: 24px 0 32px;
+  margin: 32px 0;
   padding: 20px;
   border-radius: var(--radius-card);
   background: var(--secondary);
@@ -1791,7 +1812,7 @@ a.docs-feature-card:hover .docs-art-card {
 
 /* Annotated screenshots: numbered pins on the image, explained in a list under it. */
 .docs-annotated {
-  margin: 28px 0 32px;
+  margin: 32px 0;
 }
 
 .docs-annotated-frame {

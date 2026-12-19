@@ -131,7 +131,7 @@ export function Accordion({ title, children, open = false }: { title: ReactNode;
 }
 
 export function Steps({ children }: { children: ReactNode }) {
-  return <div className="docs-steps my-8">{children}</div>;
+  return <div className="docs-steps">{children}</div>;
 }
 
 export function Step({ children }: { children: ReactNode }) {

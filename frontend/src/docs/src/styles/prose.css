@@ -46,7 +46,7 @@
 
 .docs-prose h2:not(.not-prose, .not-prose *) {
   margin-top: 56px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
   font-size: 24px;
   font-weight: 500;
   line-height: 1.25;
@@ -54,8 +54,8 @@
 }
 
 .docs-prose h3:not(.not-prose, .not-prose *) {
-  margin-top: 36px;
-  margin-bottom: 10px;
+  margin-top: 40px;
+  margin-bottom: 12px;
   font-size: 18px;
   font-weight: 500;
   line-height: 1.35;
@@ -67,6 +67,23 @@
   margin-bottom: 8px;
   font-size: 16px;
   font-weight: 600;
+}
+
+/* What follows a heading sits at the heading's own distance, whatever it is:
+   16px under an h2, 12px under an h3, 8px under an h4. */
+.docs-prose :is(h2, h3, h4):not(.not-prose, .not-prose *) + :is(*, figure.shiki),
+.docs-prose :is(h2, h3, h4):not(.not-prose, .not-prose *) + span:empty + :is(*, figure.shiki) {
+  margin-top: 0;
+}
+
+/* A step or accordion opens on its heading, with no extra room above it. */
+.docs-prose :is(.docs-callout-body, .docs-flow) > :is(h2, h3, h4, p, figure.shiki):first-child {
+  margin-top: 0;
+}
+
+/* A table's scroll wrapper carries the table's 24px. */
+.docs-prose div:has(> table) {
+  margin-block: 24px;
 }
 
 .docs-prose :is(h2, h3, h4) a:not(.not-prose, .not-prose *) {
@@ -165,7 +182,7 @@
 
 .docs-prose figure.shiki,
 figure.shiki {
-  margin-block: 20px;
+  margin-block: 24px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
@@ -255,7 +272,7 @@ figure.shiki button[aria-label]:hover {
 .docs-prose table {
   display: table;
   width: 100%;
-  margin-block: 24px;
+  margin-block: 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-collapse: separate;
@@ -291,6 +308,12 @@ figure.shiki button[aria-label]:hover {
 .docs-prose td:first-child,
 .docs-prose tbody th {
   color: var(--foreground);
+}
+
+/* A command or flag in the key column stays whole; the wrapper scrolls instead. */
+.docs-prose td:first-child code {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 /* ── Callouts, accordions, steps ─────────────────────────────────────── */
@@ -330,6 +353,7 @@ figure.shiki button[aria-label]:hover {
 
 .docs-steps {
   counter-reset: docs-step;
+  margin-block: 32px;
   margin-inline-start: 12px;
   padding-inline-start: 30px;
   border-inline-start: 1px solid var(--border-subtle);
