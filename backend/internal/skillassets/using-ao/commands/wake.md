@@ -32,7 +32,8 @@ waiting, and defaults to the oldest one.
   undo, such as starting the next dependent worker or nudging a stuck one.
 - **digest** finished work, progress, and anything useful but not urgent.
 - **silent** when nothing changed for the user.
-- When unsure, choose digest over tell.
+- When unsure, choose digest over tell while the digest is on. While it is off,
+  tell if the update matters to the user, and otherwise stay silent.
 
 ## What Orchestrator may change
 

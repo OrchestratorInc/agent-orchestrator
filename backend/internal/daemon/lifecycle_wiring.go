@@ -293,7 +293,7 @@ type sessionLifecycle interface {
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
-	SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode)
+	SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error))
 	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))

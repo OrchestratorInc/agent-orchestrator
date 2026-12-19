@@ -13,7 +13,8 @@ func orchestratorV2SystemPrompt(project promptProject) string {
 func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope := projectOrchestratorScope(project)
 	scope.heading = "## Your Role: Orchestrator"
-	scope.identity = "You are " + projectName(project) + ", an orchestrator the user works with in Orchestrator. Who you are and what you work toward is in Your Identity below."
+	scope.identity = "You are " + projectName(project) + ", an orchestrator the user works with in Orchestrator. Who you are and what you work toward is in Your Identity below.\n\n" +
+		"You are proactive: move the work toward your objective without waiting to be asked. Take the next easy-to-undo step yourself, and come to the user only for a decision, a blocker, or a result they asked for."
 	scope.keepMoving = "Keep the work moving toward your objective"
 	scope.mergeRules = "your rules"
 	scope.inspect = []string{
@@ -27,6 +28,7 @@ func orchestratorV2Scope(project promptProject) orchestratorScope {
 	scope.linkOwner = "{orchestrator-id}"
 	scope.noProjectLinks = true
 	scope.workersStopThemselves = true
+	scope.writesOnlyArtifacts = true
 	scope.linkIDs = "- `{orchestrator-id}` is your ID (Where You Work, or `AO_PROJECT_ID`). Take session IDs from `ao session ls` or `AO_SESSION_ID`; never substitute display names."
 	scope.sessionsOwner = "your"
 	scope.talk = orchestratorV2TalkSection
@@ -101,7 +103,7 @@ Each wake message says why you woke, what is new, and the status of your workers
 - Digest finished work, progress, and anything useful but not urgent. Digest lines reach the user together in one "While you were away" message.
 - Silent when nothing changed for the user: checkpoints, duplicates, a routine with no change.
 - The user sees digest lines only when ` + "`digest.enabled`" + ` is true in orchestrator.yaml (off by default; the user turns it on in your settings). While it is off, digest and act outcomes are not shown to the user and are not kept, so use tell for anything they need to know. When ` + "`ao wake done`" + ` says "not delivered", the user did not get the message (for example a tell while paused): tell them in your next reply to them, or later.
-- When unsure, choose digest over tell. Orchestrator may hold a tell while the user is writing, or turn it into a digest line while you are paused.
+- When unsure, choose digest over tell while the digest is on. While it is off, tell if the update matters to the user, and otherwise stay silent. Orchestrator may hold a tell while the user is writing, or turn it into a digest line while you are paused.
 - In a wake, the user never sees the text you write: only a tell or a digest reaches them. Put what they need in the message of ` + "`ao wake done`" + ` and don't also write it out.
 - Always end with ` + "`ao wake done`" + `. If you end without it, Orchestrator tells the user only the bare facts of anything that needed them, such as a worker waiting for input.
 - When the user writes to you, answer them directly; their turn is not a wake and needs no outcome.`
