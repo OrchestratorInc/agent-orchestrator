@@ -3103,6 +3103,36 @@ func TestPRObservation_MergeConflictReArmsAfterConflictClears(t *testing.T) {
 	}
 }
 
+func TestSCMConflictReturnsAfterRebaseBetweenPolls(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = working("mer-1")
+	msg := &fakeMessenger{}
+	m := New(st, msg)
+	observeConflict := func(head, base string, want int) {
+		t.Helper()
+		o := ports.SCMObservation{
+			Fetched:      true,
+			PR:           ports.SCMPRObservation{URL: "pr1", HeadSHA: head, BaseSHA: base},
+			Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeConflicting)},
+		}
+		if err := m.ApplySCMObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != want {
+			t.Fatalf("head %s base %s: got %d conflict prompts, want %d", head, base, len(msg.msgs), want)
+		}
+	}
+
+	observeConflict("original", "base1", 1)
+	observeConflict("original", "base2", 1)
+	// The worker rebases onto base2 while AO is offline. By the time
+	// polling resumes, base3 has introduced another conflict.
+	m = New(st, msg)
+	observeConflict("rebased", "base3", 2)
+	m = New(st, msg)
+	observeConflict("rebased", "base3", 2)
+}
+
 // TestPRObservation_ConsecutiveMergeConflictsStayDeduplicated pins the other
 // half of #4528: the re-arm must not weaken the dedup that stops an unchanged
 // conflict from re-nudging on every poll.

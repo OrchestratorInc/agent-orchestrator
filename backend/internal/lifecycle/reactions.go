@@ -327,7 +327,18 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			if o.URL != "" {
 				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 			}
-			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: string(o.Mergeability), msg: msg, maxAttempts: 0, urgent: true,
+			// A rebase changes the PR head. If polling missed the clean
+			// interval, notify once for the new head. Base churn alone
+			// must not repeat a prompt for an outstanding conflict.
+			head := pr.HeadSHA
+			if scm != nil {
+				head = firstSCMNonEmpty(scm.PR.HeadSHA, head)
+			}
+			sig := string(o.Mergeability)
+			if head != "" {
+				sig += ":" + head
+			}
+			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: sig, msg: msg, maxAttempts: 0, urgent: true,
 				fb: base.with(deliverytelemetry.FeedbackMergeConflict, time.Time{})})
 		}
 	}
