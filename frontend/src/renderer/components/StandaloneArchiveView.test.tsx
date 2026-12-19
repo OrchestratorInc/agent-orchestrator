@@ -138,7 +138,7 @@ describe("StandaloneArchiveView", () => {
 		expect(within(list).getByText("archived ad hoc")).toBeInTheDocument();
 		expect(screen.queryByText("active ad hoc")).not.toBeInTheDocument();
 		expect(screen.queryByText("project archived")).not.toBeInTheDocument();
-		expect(screen.queryByText("Building")).not.toBeInTheDocument();
+		expect(screen.queryByText("Working")).not.toBeInTheDocument();
 		expect(screen.queryByText("Validating")).not.toBeInTheDocument();
 	});
 

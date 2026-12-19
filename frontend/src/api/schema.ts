@@ -10468,7 +10468,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
             effort?: string;
             harness?: string;
             /** Format: date-time */
@@ -10478,7 +10478,7 @@ export interface components {
             isTerminated: boolean;
             issueId?: string;
             /** @enum {string} */
-            kanbanColumn: "building" | "validating" | "needs_review" | "ready" | "archive";
+            kanbanColumn: "building" | "validating" | "needs_attention" | "needs_review" | "ready" | "finished" | "archive";
             kind: string;
             /** Format: date-time */
             lastEventAt: string;
@@ -13117,7 +13117,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
             harness?: string;
             /** Format: date-time */
             hibernatedAt?: null | string;
@@ -13126,7 +13126,7 @@ export interface components {
             isTerminated: boolean;
             issueId?: string;
             /** @enum {string} */
-            kanbanColumn: "building" | "validating" | "needs_review" | "ready" | "archive";
+            kanbanColumn: "building" | "validating" | "needs_attention" | "needs_review" | "ready" | "finished" | "archive";
             kind: string;
             /** @description Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded. */
             lastTurnError?: string;
