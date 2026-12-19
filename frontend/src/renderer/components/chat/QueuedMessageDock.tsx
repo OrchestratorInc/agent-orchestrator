@@ -667,11 +667,12 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 
 	useEffect(() => {
 		if (steerNextRequest === undefined || steerNextRequest <= handledSteerNextRequest) return;
+		if (steerNextInFlight.current) return;
 		if (!canSteerNext || !onPromoteQueuedTurn) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
-		if (sending || steerNextInFlight.current) return;
+		if (sending) return;
 
 		const next = displayMessages.find((message) => message.turnId === nextQueuedTurnId);
 		if (!next) {

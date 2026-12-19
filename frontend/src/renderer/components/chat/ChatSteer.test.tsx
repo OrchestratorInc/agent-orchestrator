@@ -203,6 +203,63 @@ describe("ChatComposer steering", () => {
 		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
 	});
 
+	it("does not skip the next Cmd/Ctrl+Enter when canSteerNext toggles off during an in-flight steer", async () => {
+		let resolveFirst!: () => void;
+		const first = new Promise<void>((resolve) => {
+			resolveFirst = resolve;
+		});
+		const onPromoteQueuedTurn = vi
+			.fn()
+			.mockImplementationOnce(() => first)
+			.mockResolvedValueOnce(undefined);
+		const messages = [queuedMessage("queued-1", "first"), queuedMessage("queued-2", "second")];
+		const { rerender } = render(
+			<QueuedMessageDock
+				messages={messages}
+				canSteer
+				canSteerNext
+				steerNextRequest={0}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+
+		rerender(
+			<QueuedMessageDock
+				messages={messages}
+				canSteer
+				canSteerNext
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+
+		rerender(
+			<QueuedMessageDock
+				messages={messages}
+				canSteer
+				canSteerNext={false}
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await act(async () => {});
+
+		resolveFirst();
+		await act(async () => {});
+
+		rerender(
+			<QueuedMessageDock
+				messages={messages.slice(1)}
+				canSteer
+				canSteerNext
+				steerNextRequest={2}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenNthCalledWith(2, "queued-2"));
+	});
+
 	it("does not steer the next queued message from a held Enter key", async () => {
 		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
 		render(
