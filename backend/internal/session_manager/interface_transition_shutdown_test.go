@@ -974,6 +974,61 @@ func TestInterfaceTransitionWriterHoldRecordsFinalStateAfter70s(t *testing.T) {
 		})
 	})
 
+	t.Run("shutdown_during_preflight_keeps_chat_fence", func(t *testing.T) {
+		dataDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			daemonCtx, stopDaemon := context.WithCancel(context.Background())
+			defer stopDaemon()
+			fx := newSQLiteTransitionFixture(daemonCtx, t, dataDir, domain.SessionModeChat)
+
+			release := make(chan struct{})
+			var holdDone <-chan error
+			fx.store.onCreate = func() {
+				holdDone = holdSQLiteWriter(t, fx.store.Store, fx.holderID, time.Now().UTC(), func() {
+					<-release
+				})
+			}
+
+			tr, err := fx.manager.StartInterfaceTransition(context.Background(), fx.sessionID, domain.SessionModeTUI,
+				domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+			if err != nil {
+				t.Fatalf("start transition: %v", err)
+			}
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+
+			fx.manager.transitionMu.Lock()
+			run := fx.manager.transitions[fx.sessionID]
+			fx.manager.transitionMu.Unlock()
+			if run == nil {
+				t.Fatal("expected transition worker to still be waiting in preflight")
+			}
+
+			stopDaemon()
+			synctest.Wait()
+
+			select {
+			case <-run.done:
+			default:
+				t.Fatal("transition worker kept blocking after daemon shutdown")
+			}
+			select {
+			case <-fx.chat.aborted:
+				t.Fatal("daemon shutdown reopened the armed Chat dispatch fence")
+			default:
+			}
+
+			close(release)
+			if err := <-holdDone; err != nil {
+				t.Fatalf("writer hold: %v", err)
+			}
+			got, found, err := fx.store.GetSessionInterfaceTransition(context.Background(), tr.ID)
+			if err != nil || !found || !got.Active() {
+				t.Fatalf("after shutdown: %+v found=%v err=%v, want active row", got, found, err)
+			}
+		})
+	})
+
 	t.Run("shutdown_while_waiting_recovers_on_restart", func(t *testing.T) {
 		dataDir := t.TempDir()
 		var sessionID domain.SessionID
