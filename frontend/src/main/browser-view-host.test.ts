@@ -4512,6 +4512,75 @@ describe("agent browser runtime", () => {
 		expect(replacement.id).toBe("t3");
 	});
 
+	it("switches the user's visible tab when show is set and skips redundant native tab-select calls", async () => {
+		const { activeTargets, emit, host, invoke, runtime, sent, views } = setupTabHost();
+		const runAction = vi.mocked(runtime.runAction);
+		const originalRunAction = runAction.getMockImplementation()!;
+		runAction.mockImplementation(async (sessionId, action, args, provider, signal) => {
+			if (action === "tab-new") {
+				const created = await provider.createTarget(typeof args.url === "string" ? args.url : "about:blank");
+				activeTargets.set(sessionId, created.id);
+				return { targetId: created.id, tabId: created.id };
+			}
+			return originalRunAction(sessionId, action, args, provider, signal);
+		});
+
+		const ensured = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		emit("browser:setBounds", {
+			viewId: ensured.viewId,
+			revision: 1,
+			rect: { x: 10, y: 20, width: 320, height: 240 },
+			visible: true,
+		});
+		await host.execute("sess-1", "open", { url: "https://first.example.test/" });
+
+		runAction.mockClear();
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		expect(runAction.mock.calls.map(([, action]) => action)).toEqual(["tab-new"]);
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2", panelTabId: "t1" });
+
+		runAction.mockClear();
+		sent.length = 0;
+		await host.execute("sess-1", "tab-select", { tabId: "t2", show: true });
+		expect(runAction).not.toHaveBeenCalled();
+		expect(sent.filter((event) => event.channel === "browser:agentActivity")).toEqual([
+			expect.objectContaining({ payload: expect.objectContaining({ action: "tab-select", phase: "started", reveal: true }) }),
+			expect.objectContaining({ payload: expect.objectContaining({ action: "tab-select", phase: "finished", reveal: true }) }),
+		]);
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2", panelTabId: "t2" });
+		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+
+		runAction.mockClear();
+		await host.execute("sess-1", "tab-select", { tabId: "t1", show: true });
+		expect(runAction.mock.calls.map(([, action, args]) => [action, args])).toEqual([["tab-select", { tabId: "t1" }]]);
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t1", panelTabId: "t1" });
+
+		runAction.mockClear();
+		await host.execute("sess-1", "tab-new", { url: "https://third.example.test/", show: true });
+		expect(runAction.mock.calls.map(([, action]) => action)).toEqual(["tab-new"]);
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t3", panelTabId: "t3" });
+		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+	});
+
+	it("leaves panelTabId unchanged when tab-select with show fails", async () => {
+		const { host, runtime } = setupTabHost();
+		await host.execute("sess-1", "open", { url: "https://first.example.test/" });
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		const runAction = vi.mocked(runtime.runAction);
+		const originalRunAction = runAction.getMockImplementation()!;
+		runAction.mockImplementation(async (sessionId, action, args, provider, signal) => {
+			if (action === "tab-select" && args.tabId === "t1") {
+				throw Object.assign(new Error("Tab t1 not found"), { code: "AGENT_BROWSER_COMMAND_FAILED" });
+			}
+			return originalRunAction(sessionId, action, args, provider, signal);
+		});
+
+		await expect(host.execute("sess-1", "tab-select", { tabId: "t1", show: true })).rejects.toMatchObject({
+			code: "BROWSER_TARGET_MISMATCH",
+		});
+		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2", panelTabId: "t1" });
+	});
+
 	it("updates the AO active tab when native selection only brings the page to front", async () => {
 		const { activeTargets, host, runtime } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "https://first.example.test/" });

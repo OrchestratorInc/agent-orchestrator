@@ -106,6 +106,7 @@ export type BrowserAgentActivityState = {
   action: string;
   phase?: "started" | "finished";
   commandId?: string;
+  reveal?: boolean;
 };
 
 export type BrowserRuntimeState = {
@@ -598,9 +599,9 @@ export type BrowserSessionEntry = {
   // A tab ID left here after its tab closed (IDs are never reused) makes the
   // agent's next command fall back to the tab in front and say so.
   agentTargetTabId?: string;
-  // Set while the agent's own `tab new` runs: the tab it creates opens behind
-  // the person's tab and becomes the agent's.
-  agentOpeningTab?: boolean;
+  // Set while the agent's own `tab new` runs: `"background"` opens behind the
+  // person's tab (default), `"show"` brings the new tab to the panel's front.
+  agentOpeningTab?: "background" | "show";
   // The agent's tab closed and its commands fell back to the tab in front:
   // the next result that carries a `target` reports `retargeted: true`, once.
   // `tabs` (no target) leaves it pending.

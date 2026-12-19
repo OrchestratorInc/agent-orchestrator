@@ -136,6 +136,7 @@ class FakeChrome {
 					const tab: Tab = { id, windowId: windowId ?? 1, groupId: -1, url: url ?? "about:blank", title: "", active: active ?? true, status: "complete" };
 					self.tabs.set(id, tab);
 					self.registries.set(id, new RefRegistry());
+					if (tab.active) self.activate(id);
 					return { ...tab };
 				},
 				update: async (tabId, props) => {
@@ -579,6 +580,24 @@ describe("Executor", () => {
 		expect(await run("snapshot")).toMatchObject({ target: { tabId: "t1" } });
 		await expect(run("tab-select", { tabId: "t2" })).rejects.toMatchObject({ code: "TAB_NOT_FOUND" });
 		await expect(run("tab-close", { tabId: "t1" })).rejects.toMatchObject({ code: "CANNOT_CLOSE_LAST_TAB" });
+	});
+
+	it("activates Chrome tabs only when show is requested on tab-new or tab-select", async () => {
+		const { fake, run, approve } = setup();
+		await approve();
+		await run("open", { url: "https://shop.test/" });
+		const background = await run("tab-new", { url: "https://shop.test/bg" });
+		expect(background).toMatchObject({ id: "t2", active: true });
+		const bgTab = [...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/bg")!;
+		expect(bgTab.active).toBe(false);
+
+		await run("tab-select", { tabId: "t2", show: true });
+		expect(bgTab.active).toBe(true);
+
+		await run("tab-new", { url: "https://shop.test/front", show: true });
+		const frontTab = [...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/front")!;
+		expect(frontTab.active).toBe(true);
+		expect(bgTab.active).toBe(false);
 	});
 
 	it("releases the session: closes its window and revokes consent", async () => {
