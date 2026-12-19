@@ -448,12 +448,12 @@ func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
 			t.Errorf("orchestrator-v2.md links missing guide %s", link[1])
 		}
 	}
-	for _, want := range []string{"`spawn`", "`send`", "`session`", "`follow-up`", "`wake`", "commands/routine.md", "commands/cloud.md", "`add`", "use\nroutines for anything recurring"} {
+	for _, want := range []string{"`spawn`", "`send`", "`session`", "`follow-up`", "commands/routine.md", "commands/cloud.md", "`add`", "use\nroutines for anything recurring"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("orchestrator-v2.md is missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"commands/automation.md", "| `automation`", "commands/setup.md", "commands/subagent.md", "commands/device.md", "commands/task.md"} {
+	for _, unwanted := range []string{"commands/automation.md", "| `automation`", "| `wake`", "commands/setup.md", "commands/subagent.md", "commands/device.md", "commands/task.md"} {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("orchestrator-v2.md lists %q, which a V2 orchestrator does not use", unwanted)
 		}

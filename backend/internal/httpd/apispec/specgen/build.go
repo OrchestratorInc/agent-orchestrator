@@ -763,8 +763,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
 	"ControllersFollowUpResponse":                 "FollowUpResponse",
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
-	"ControllersWakeDoneRequest":                  "WakeDoneRequest",
-	"ControllersWakeDoneResponse":                 "WakeDoneResponse",
 	"ControllersRoutineResponse":                  "RoutineResponse",
 	"ControllersListRoutinesResponse":             "ListRoutinesResponse",
 	"ControllersReportOutputResponse":             "ReportOutputResponse",
@@ -1456,12 +1454,6 @@ func followUpOperations() []operation {
 		summary:    "Cancel an open follow-up (V2)",
 		pathParams: []any{controllers.SessionIDParam{}, controllers.FollowUpIDParam{}},
 		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
-	}, {
-		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/wake/done", id: "wakeDone", tag: "reports",
-		summary:    "End the orchestrator's current wake with one outcome: silent, digest, tell or act (V2)",
-		pathParams: []any{controllers.SessionIDParam{}},
-		reqBody:    controllers.WakeDoneRequest{},
-		resps:      append([]respUnit{{http.StatusOK, controllers.WakeDoneResponse{}}}, errs...),
 	}}
 }
 

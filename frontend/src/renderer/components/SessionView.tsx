@@ -856,6 +856,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
+	const [quickDetailsCardVisible, setQuickDetailsCardVisible] = useState(false);
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	// The chat reports this while it lists any subagents; it clears it when it unmounts.
@@ -3898,7 +3899,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
-									connectorsContainer={isQuickDetailsVisible ? connectorsContainer : null}
+									connectorsContainer={isQuickDetailsVisible || quickDetailsCardVisible ? connectorsContainer : null}
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
 									key={uiSessionId}
@@ -4192,6 +4193,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									isOpen={isQuickDetailsVisible}
 									maxHeight={`calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
 									onDismiss={handleCloseQuickDetails}
+									onVisibleChange={setQuickDetailsCardVisible}
 									reserveSpace={canDockQuickDetails}
 									sessionKey={uiSessionId}
 									topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}

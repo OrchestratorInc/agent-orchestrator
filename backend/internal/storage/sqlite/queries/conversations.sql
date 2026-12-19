@@ -629,10 +629,21 @@ WHERE conversation_id = sqlc.arg(conversation_id)
 -- so NULL keeps meaning "use whatever the conversation was started with".
 -- NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
 -- offset, so a multi-byte character here silently corrupts later queries.
+-- A changed approval mode also ends what Orchestrator V2 replaced.
 -- name: UpdateConversationTurnSettings :exec
 UPDATE conversations
-SET model = ?, reasoning_effort = ?, approval_mode = ?, opencode_mode = ?, auto_compact_window = ?, updated_at = ?
-WHERE id = ?;
+SET model = sqlc.arg(model), reasoning_effort = sqlc.arg(reasoning_effort),
+    replaced_approval_mode = CASE WHEN approval_mode IS sqlc.arg(approval_mode) THEN replaced_approval_mode END,
+    approval_mode = sqlc.arg(approval_mode), opencode_mode = sqlc.arg(opencode_mode),
+    auto_compact_window = sqlc.arg(auto_compact_window), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- Fixes the approval mode and keeps the user's own ('' when never chosen) to restore later.
+-- name: FixConversationApprovalMode :exec
+UPDATE conversations
+SET replaced_approval_mode = COALESCE(approval_mode, ''),
+    approval_mode = sqlc.arg(approval_mode), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND approval_mode IS NOT sqlc.arg(approval_mode);
 
 -- Token position for the conversation, latest wins.
 --
@@ -2705,6 +2716,21 @@ SELECT a.id, a.kind, a.summary FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
 WHERE c.session_id = sqlc.arg(session_id) AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
 ORDER BY a.sequence;
+
+-- name: SelectFinalAssistantTextsForTurn :many
+-- The texts of a turn's assistant messages after its last tool call, oldest
+-- first: what the turn ended by saying. Narration before a tool call is not
+-- part of it, nor are usage, reasoning or system rows, which can come later.
+SELECT message.text FROM conversation_messages AS message
+WHERE message.turn_id = sqlc.arg(turn_id)
+  AND message.role = 'assistant'
+  AND message.text != ''
+  AND message.sequence > COALESCE((
+    SELECT MAX(activity.sequence) FROM conversation_activities AS activity
+    WHERE activity.turn_id = message.turn_id
+      AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
+  ), 0)
+ORDER BY message.sequence ASC;
 
 -- The message that started a turn: its first user message, and whether it is
 -- the conversation's first user message (a spawned session's task).

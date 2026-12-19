@@ -6828,23 +6828,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{sessionId}/wake/done": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** End the orchestrator's current wake with one outcome: silent, digest, tell or act (V2) */
-        post: operations["wakeDone"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{sessionId}/workspace/branches": {
         parameters: {
             query?: never;
@@ -14825,32 +14808,6 @@ export interface components {
             account?: components["schemas"]["AgentAccountResponse"];
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch" | "not_subscription";
-        };
-        WakeDoneRequest: {
-            /** @description Required for digest and tell; for act, one line saying what you did. */
-            message?: string;
-            /**
-             * @description silent: nothing for the user; digest: a line for the next While you were away message; tell: message the user now; act: you already did the work.
-             * @enum {string}
-             */
-            outcome: "silent" | "digest" | "tell" | "act";
-            /** @description A few words on why this outcome. */
-            reason: string;
-            /** @description The wake to end; defaults to the oldest wake without an outcome. */
-            wakeKey?: string;
-        };
-        WakeDoneResponse: {
-            digestItemId?: string;
-            /** @enum {string} */
-            downgradedBy?: "none" | "quiet_window" | "paused";
-            /** @description The tell waits until the user stops writing. */
-            held?: boolean;
-            notificationId?: string;
-            /** @enum {string} */
-            outcome: "silent" | "digest" | "tell" | "act";
-            /** @description The message reaches no one: it went to the user's digest, which is off. */
-            undelivered?: boolean;
-            wakeKey: string;
         };
         WebhookResponse: {
             /** @description Whether a key is saved. */
@@ -41720,69 +41677,6 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    wakeDone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WakeDoneRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WakeDoneResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
                 headers: {
                     [name: string]: unknown;
                 };
