@@ -152,6 +152,7 @@ describe("CenterPane toolbar session label", () => {
 
 		await waitFor(() => expect(renameSessionMock).toHaveBeenCalledWith("sess-1", "clearer task"));
 		expect(onSelectSessionTerminal).toHaveBeenCalledOnce();
+		expect(screen.getByRole("tab", { name: /^do the thing/ })).toHaveFocus();
 	});
 
 	it("starts owning-session rename from its context menu", async () => {
@@ -181,7 +182,7 @@ describe("CenterPane toolbar session label", () => {
 		await user.type(input, "discard this{Escape}");
 
 		expect(renameSessionMock).not.toHaveBeenCalled();
-		expect(screen.getByRole("tab", { name: /^do the thing/ })).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: /^do the thing/ })).toHaveFocus();
 	});
 
 	it("does not offer rename on the project orchestrator's tab", async () => {
