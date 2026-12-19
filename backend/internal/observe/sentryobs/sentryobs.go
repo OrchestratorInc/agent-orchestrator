@@ -244,7 +244,6 @@ var safeErrorCodes = map[string]struct{}{
 	"ROUTINE_LIST_FAILED":                       {},
 	"ROUTINE_PAUSE_FAILED":                      {},
 	"ROUTINE_UPDATE_FAILED":                     {},
-	"WAKE_DONE_FAILED":                          {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},
 	"CONVERSATION_READ_FAILED":                  {},

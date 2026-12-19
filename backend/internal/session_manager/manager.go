@@ -1413,7 +1413,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// request AO cannot honor should cost nothing, not leave a terminated row and
 	// a worktree behind. Chat inherited from the daemon preference is best-effort:
 	// if it is unavailable for this harness or installation, fall back to TUI.
-	modeExplicitlyRequested := cfg.RequestedMode.Valid()
+	// A V2 orchestrator never falls back to TUI: it runs in Chat or does not start.
+	modeExplicitlyRequested := cfg.RequestedMode.Valid() || m.chatOnlyOrchestrator(ctx, cfg.Kind)
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
 	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
@@ -4136,6 +4137,12 @@ type RestoreSettings struct {
 // RestoreWithSettings restores as RestoreWithMode does, on picks validated as
 // a spawn validates them. A refused pick leaves the session untouched.
 func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (result RestoreResult, err error) {
+	// Registered first, so it runs once the restore no longer holds the session.
+	defer func() {
+		if err == nil {
+			m.moveTerminalOrchestratorToChat(ctx, result.Session)
+		}
+	}()
 	defer func() { m.logRelaunchFailure("restore", id, err) }()
 	if err := m.beginAgentOperation(ctx, id, agentOperationRestore); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -4587,6 +4594,9 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	mover, ok := m.chat.(ChatUsageLimitMover)
 	open := ok && mover.HasChatView(id)
 	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
+	if err == nil {
+		m.moveTerminalOrchestratorToChat(ctx, result.Session)
+	}
 	if !open || !errors.Is(err, ports.ErrChatUsageLimited) || !mover.MoveUsageLimitedSession(ctx, id) {
 		return result, err
 	}

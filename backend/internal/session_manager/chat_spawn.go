@@ -560,11 +560,20 @@ func (m *Manager) defaultPermissions(ctx context.Context, harness domain.AgentHa
 // capability-gated interface transition; it is never re-resolved from the
 // default.
 func (m *Manager) resolveSessionMode(ctx context.Context, kind domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
+	if m.chatOnlyOrchestrator(ctx, kind) {
+		return domain.SessionModeChat
+	}
 	var defaultMode domain.SessionMode
 	if m.defaults != nil {
 		defaultMode = m.defaults.DefaultSessionMode(ctx)
 	}
 	return startSessionMode(kind, requested, defaultMode)
+}
+
+// chatOnlyOrchestrator reports a V2 orchestrator, which always runs in Chat: its wakes reach the user only
+// through the replies its chat records, so a terminal one could never tell the user anything.
+func (m *Manager) chatOnlyOrchestrator(ctx context.Context, kind domain.SessionKind) bool {
+	return kind == domain.KindOrchestrator && m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 }
 
 // startSessionMode is the precedence for a spawn's controller mode:

@@ -104,6 +104,9 @@ func (m *Manager) InterfaceTransitionStatus(
 	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
 		status.ReasonCode = "BOT_CHAT_ONLY"
 		status.Reason = "A bot's home session runs in Chat only. Its workers can switch to Terminal UI."
+	} else if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+		status.ReasonCode = "ORCHESTRATOR_CHAT_ONLY"
+		status.Reason = "An orchestrator runs in Chat only. Its workers can switch to Terminal UI."
 	} else if rec.Kind == domain.KindSubagent {
 		status.ReasonCode = "SUBAGENT_CHAT_ONLY"
 		status.Reason = "A subagent runs in Chat only."
@@ -202,6 +205,9 @@ func (m *Manager) StartInterfaceTransition(
 	// A bot's workers switch like any session; its home session stays a chat.
 	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
 		return domain.SessionInterfaceTransition{}, ErrBotChatOnly
+	}
+	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+		return domain.SessionInterfaceTransition{}, ErrOrchestratorChatOnly
 	}
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)

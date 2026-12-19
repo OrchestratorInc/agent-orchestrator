@@ -138,7 +138,9 @@ When the orchestrator sets a follow-up about you, it sends you its id. Once
 that work is finished or the condition is true, report it with that id on a
 `--done` (or `--blocked`) report; that report closes the follow-up. A
 `--waiting` report can't carry it, and neither can a report that goes to a
-parent session instead of the orchestrator. Use the id only for that report:
+parent session instead of the orchestrator. Use the id only for that report: it
+answers that follow-up and nothing else, so when your assigned work is complete
+too, also send a plain `--done` report without the id:
 
 ```bash
 ao report --done --follow-up fu_3f9a2c1d7e4b --note "CI passed on PR #42"

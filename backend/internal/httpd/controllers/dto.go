@@ -149,25 +149,6 @@ type FollowUpResponse struct {
 	FiredReportID   string     `json:"firedReportId,omitempty"`
 }
 
-// WakeDoneRequest ends the orchestrator's current V2 wake with one outcome.
-type WakeDoneRequest struct {
-	Outcome string `json:"outcome" enum:"silent,digest,tell,act" description:"silent: nothing for the user; digest: a line for the next While you were away message; tell: message the user now; act: you already did the work."`
-	Reason  string `json:"reason" maxLength:"1000" description:"A few words on why this outcome."`
-	Message string `json:"message,omitempty" maxLength:"4000" description:"Required for digest and tell; for act, one line saying what you did."`
-	WakeKey string `json:"wakeKey,omitempty" description:"The wake to end; defaults to the oldest wake without an outcome."`
-}
-
-// WakeDoneResponse is what Orchestrator did with a wake's outcome.
-type WakeDoneResponse struct {
-	WakeKey        string `json:"wakeKey"`
-	Outcome        string `json:"outcome" enum:"silent,digest,tell,act"`
-	DowngradedBy   string `json:"downgradedBy,omitempty" enum:"none,quiet_window,paused"`
-	NotificationID string `json:"notificationId,omitempty"`
-	DigestItemID   string `json:"digestItemId,omitempty"`
-	Held           bool   `json:"held,omitempty" description:"The tell waits until the user stops writing."`
-	Undelivered    bool   `json:"undelivered,omitempty" description:"The message reaches no one: it went to the user's digest, which is off."`
-}
-
 // ListFollowUpsResponse is a project's follow-ups, oldest first.
 type ListFollowUpsResponse struct {
 	FollowUps []FollowUpResponse `json:"followUps"`
