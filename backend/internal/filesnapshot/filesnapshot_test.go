@@ -14,6 +14,7 @@ import (
 
 func TestRestoreReturnsWorktreeAndIndexToTheSnapshot(t *testing.T) {
 	repo := newRepo(t)
+	t.Setenv("GIT_GLOB_PATHSPECS", "1")
 	// Before the turn the user had staged one edit and left one new file untracked.
 	write(t, repo, "a.txt", "staged\n")
 	runGit(t, repo, "add", "a.txt")
