@@ -20,7 +20,8 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 	useRemoteHostWorkspacesQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 }));
-vi.mock("../../hooks/useProjectBot", () => ({
+vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
+	orchestratorTargetKey: (await importOriginal<typeof import("../../hooks/useProjectBot")>()).orchestratorTargetKey,
 	useEnsureChatOrchestrator: () => ({ ...state.ensure, refetch }),
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
 	useProjectRepos: () => ({ data: [] }),
