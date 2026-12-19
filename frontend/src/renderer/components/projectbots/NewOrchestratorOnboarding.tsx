@@ -227,7 +227,7 @@ export function NewOrchestratorOnboarding() {
 				footer={
 					<>
 						<OnboardingBack onClick={() => setStep("objective")} />
-						<Button variant="primary" size="lg" className="min-w-28" disabled={!shownName.trim()} onClick={toRepos}>
+						<Button variant="primary" disabled={!shownName.trim()} onClick={toRepos}>
 							{t("bots.setup.continue")}
 						</Button>
 					</>
@@ -261,7 +261,7 @@ export function NewOrchestratorOnboarding() {
 			heading={t("projectBots.objective.placeholder")}
 			onClose={close}
 			footer={
-				<Button variant="primary" size="lg" className="ml-auto min-w-28" disabled={!objectiveText || objectiveTooLong} onClick={() => setStep("character")}>
+				<Button variant="primary" className="ml-auto" disabled={!objectiveText || objectiveTooLong} onClick={() => setStep("character")}>
 					{t("bots.setup.continue")}
 				</Button>
 			}

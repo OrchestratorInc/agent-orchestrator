@@ -34,18 +34,18 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 				onInteractOutside={(event) => event.preventDefault()}
 				// Opening doesn't land on the corner ✕: Tab reaches the step's choices first.
 				onOpenAutoFocus={(event) => event.preventDefault()}
-				className="max-h-full w-225 max-w-full overflow-y-auto"
+				className="max-h-full w-190 max-w-full overflow-y-auto"
 				data-onboarding-dialog={step}
 			>
 				<DialogTitle className="sr-only">{t("projectBots.create.title")}</DialogTitle>
-				<div className="-m-2 flex min-h-145">
-					<div className="flex w-82.5 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-7 py-8 text-center" data-onboarding-preview="">
+				<div className="-m-2 flex min-h-125">
+					<div className="flex w-70 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-6 py-6 text-center" data-onboarding-preview="">
 						{preview}
 					</div>
 					<div className="flex min-w-0 flex-1 flex-col pt-1 pl-7">
 						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}
 						<div className="flex items-center gap-3 pr-1">
-							<h2 className="min-w-0 flex-1 text-heading font-semibold text-foreground">{heading}</h2>
+							<h2 className="min-w-0 flex-1 text-heading-sm font-semibold text-foreground">{heading}</h2>
 							<DialogClose asChild>
 								<CloseButton aria-label={t("common.close")} disabled={closeDisabled} />
 							</DialogClose>
@@ -53,7 +53,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 						<div key={step} className="flex flex-1 animate-in fade-in-0 duration-moderate flex-col motion-reduce:animate-none" data-new-orchestrator-step={step}>
 							{subheading ? <p className="mt-1.5 text-sm text-muted-foreground">{subheading}</p> : null}
 							<div className="mt-5 flex flex-col">{children}</div>
-							<div className="mt-auto flex items-center gap-2 pt-6">{footer}</div>
+							<div className="mt-auto flex items-center gap-2 pt-5">{footer}</div>
 						</div>
 					</div>
 				</div>
@@ -66,7 +66,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 export function OnboardingBack({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
 	const { t } = useTranslation();
 	return (
-		<Button variant="secondary" size="lg" className="mr-auto" disabled={disabled} onClick={onClick}>
+		<Button variant="secondary" className="mr-auto" disabled={disabled} onClick={onClick}>
 			{t("createProject.back")}
 		</Button>
 	);
@@ -75,9 +75,9 @@ export function OnboardingBack({ onClick, disabled }: { onClick: () => void; dis
 /** The preview's orchestrator: its look, large, over a shadow in its colour. */
 export function PreviewMascot({ look }: { look: string }) {
 	return (
-		<span aria-hidden="true" className="relative flex h-37.5 w-42.5 items-end justify-center">
-			<span className="absolute bottom-0.5 h-4.5 w-37.5 rounded-full bg-(--bot-shadow)" style={{ "--bot-shadow": `color-mix(in oklch, ${botColorVar(look)} 42%, black)` } as CSSProperties} />
-			<BotMascot color={look} className="relative mb-2 h-32 w-37.5" />
+		<span aria-hidden="true" className="relative flex h-28 w-32 items-end justify-center">
+			<span className="absolute bottom-0.5 h-3.5 w-28 rounded-full bg-(--bot-shadow)" style={{ "--bot-shadow": `color-mix(in oklch, ${botColorVar(look)} 42%, black)` } as CSSProperties} />
+			<BotMascot color={look} className="relative mb-1.5 h-24 w-28" />
 		</span>
 	);
 }

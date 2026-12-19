@@ -591,11 +591,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
-					<Button variant="secondary" size="lg" disabled={busy || (!canMake && !made)} onClick={() => void onCreate(cloud, [])}>
+					<Button variant="secondary" disabled={busy || (!canMake && !made)} onClick={() => void onCreate(cloud, [])}>
 						{t("bots.setup.later")}
 					</Button>
 					{canMake ? (
-						<Button variant="primary" size="lg" className="min-w-28" loading={busy} disabled={busy || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
+						<Button variant="primary" loading={busy} disabled={busy || nothingPicked || pickedBlocked || (cloud && sources.busy)} onClick={() => void continueRepos()}>
 							{t("bots.setup.continue")}
 						</Button>
 					) : null}
