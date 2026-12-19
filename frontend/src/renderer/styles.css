@@ -400,6 +400,10 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	backdrop-filter: blur(var(--blur-overlay));
 }
 
+@utility dialog-overlay-no-drag {
+	-webkit-app-region: no-drag;
+}
+
 /* Diagnostics updates both its graphs and the board behind it. Blur the app
  * surface rather than sampling it through a backdrop filter, which flickers
  * in the translucent Electron shell. The portalled dialog stays sharp. */

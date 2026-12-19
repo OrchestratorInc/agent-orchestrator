@@ -355,18 +355,72 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 const VIEWER_FRAME_CLASS = "flex h-full min-h-0 flex-1 flex-col outline-none";
 
 const MODAL_ESCAPE_OWNERS = "[data-artifact-comment-ui], .cm-search, .cm-tooltip-autocomplete";
+const BACKDROP_DRAG_THRESHOLD_PX = 4;
 
 function isArtifactModalPortalTarget(target: EventTarget | null): boolean {
-	return target instanceof Element && Boolean(target.closest("[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog']"));
+	return target instanceof Element && Boolean(target.closest("[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']"));
 }
 
-function ArtifactModalOverlay() {
+function ArtifactModalOverlay({ onDismiss }: { onDismiss: () => void }) {
+	const startRef = useRef<{ dragging: boolean; id: number; inTopbar: boolean; x: number; y: number } | null>(null);
+	useEffect(() => () => {
+		if (startRef.current?.dragging && startRef.current.inTopbar) aoBridge.window.dragEnd();
+		startRef.current = null;
+	}, []);
 	return (
 		<div
 			aria-hidden="true"
-			className="dialog-overlay animate-overlay-in motion-reduce:animate-none"
+			className="dialog-overlay dialog-overlay-no-drag animate-overlay-in motion-reduce:animate-none"
 			data-slot="dialog-overlay"
 			data-state="open"
+			onPointerCancel={() => {
+				if (startRef.current?.dragging && startRef.current.inTopbar) aoBridge.window.dragEnd();
+				startRef.current = null;
+			}}
+			onPointerDown={(event) => {
+				if (event.button !== 0 || document.querySelector('[role="menu"][data-state="open"]')) {
+					startRef.current = null;
+					return;
+				}
+				const topbar = document.querySelector<HTMLElement>('[data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar');
+				const topbarBottom = topbar?.getBoundingClientRect().bottom || 48;
+				startRef.current = { dragging: false, id: event.pointerId, inTopbar: event.clientY <= topbarBottom, x: event.clientX, y: event.clientY };
+				try {
+					event.currentTarget.setPointerCapture?.(event.pointerId);
+				} catch {
+					// Synthetic events in tests have no active pointer to capture.
+				}
+			}}
+			onPointerMove={(event) => {
+				const start = startRef.current;
+				if (!start || start.id !== event.pointerId) return;
+				if (!start.dragging) {
+					if (Math.hypot(event.clientX - start.x, event.clientY - start.y) <= BACKDROP_DRAG_THRESHOLD_PX) return;
+					start.dragging = true;
+					if (start.inTopbar) {
+						aoBridge.window.dragStart();
+						aoBridge.window.dragMove();
+					}
+					return;
+				}
+				if (start.inTopbar) aoBridge.window.dragMove();
+			}}
+			onPointerUp={(event) => {
+				const start = startRef.current;
+				startRef.current = null;
+				try {
+					event.currentTarget.releasePointerCapture?.(event.pointerId);
+				} catch {
+					// Ignore if capture was not acquired.
+				}
+				if (!start || start.id !== event.pointerId) return;
+				if (start.dragging) {
+					if (start.inTopbar) aoBridge.window.dragEnd();
+					return;
+				}
+				if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > BACKDROP_DRAG_THRESHOLD_PX) return;
+				onDismiss();
+			}}
 		/>
 	);
 }
@@ -494,7 +548,7 @@ function ArtifactViewerFrame({
 						onPointerDownOutside={(event) => {
 							if (isArtifactModalPortalTarget(event.target)) event.preventDefault();
 						}}
-						overlay={<ArtifactModalOverlay />}
+						overlay={<ArtifactModalOverlay onDismiss={onExitFullscreen} />}
 						showCloseButton={false}
 						size="artifact"
 					>
