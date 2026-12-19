@@ -24,18 +24,21 @@ beforeEach(() => {
 });
 
 describe("the move flow from a suggestion", () => {
-	it("moves only running local workers, as the session menu does", () => {
+	it("moves only running workers, on this computer or a remote host, as the session menu does", () => {
 		expect(canMoveToCloud(ws("w"))).toBe(true);
 		expect(canMoveToCloud(ws("o", { kind: "orchestrator" }))).toBe(false);
 		expect(canMoveToCloud(ws("c", { cloud: { orgId: "o" } }))).toBe(false);
-		expect(canMoveToCloud(ws("r", { hostId: "h" }))).toBe(false);
+		expect(canMoveToCloud(ws("r", { hostId: "h" }))).toBe(true);
 		expect(canMoveToCloud(ws("m", { movedTo: { orgId: "o", sessionId: "s" } }))).toBe(false);
 		expect(canMoveToCloud(ws("t", { isTerminated: true }))).toBe(false);
 	});
 
 	it("resolves ids against the local daemon's sessions only", () => {
-		const queryClient = client([ws("w1"), ws("w2", { isTerminated: true })], [{ id: "c", name: "cloud", path: "", kind: "cloud", sessions: [ws("w3", { cloud: { orgId: "o" } })] }]);
-		expect(movableSessions(queryClient, ["w1", "w2", "w3", "missing"]).map((s) => s.id)).toEqual(["w1"]);
+		const queryClient = client([ws("w1"), ws("w2", { isTerminated: true })], [
+			{ id: "c", name: "cloud", path: "", kind: "cloud", sessions: [ws("w3", { cloud: { orgId: "o" } })] },
+			{ id: "r", name: "remote", path: "/r", hostId: "h", sessions: [ws("w4", { hostId: "h" })] },
+		]);
+		expect(movableSessions(queryClient, ["w1", "w2", "w3", "w4", "missing"]).map((s) => s.id)).toEqual(["w1"]);
 	});
 
 	it("opens the existing move dialog for one session and watches for its move", () => {

@@ -46,9 +46,9 @@ export function useMarkShown(suggestion: CloudSuggestion | null, surface: CloudS
 	}, [key, surface]);
 }
 
-/** A local worker the Move to Orchestrator Cloud flow accepts, as its menu item checks (a bot's sessions never move). */
+/** A worker, on this computer or a remote host, the Move to Orchestrator Cloud flow accepts (a bot's sessions never move). */
 export function canMoveToCloud(session: WorkspaceSession): boolean {
-	return !session.cloud && !session.hostId && !session.movedTo && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
+	return !session.cloud && !session.movedTo && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
 }
 
 /** The local sessions behind ids, as the daemon last listed them, that can move. */

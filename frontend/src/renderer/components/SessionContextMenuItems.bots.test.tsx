@@ -59,8 +59,8 @@ describe("session menu Move to Orchestrator Cloud", () => {
 		expect(cloud()).toMatchObject({ label: "Move to cloud…" });
 	});
 
-	it("does not send a remote session through the local Cloud workflow", () => {
-		expect(moveDestinations({ ...worker, hostId: "other" })).toEqual([]);
+	it("is offered for a live worker on a remote host", () => {
+		expect(moveDestinations({ ...worker, hostId: "other" })).toEqual(["session-move-to-cloud"]);
 	});
 
 	// A bot's sessions run in the bot's folders here and cannot move to AO Cloud.
