@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"cmp"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,8 +15,10 @@ var (
 	askEnding    = regexp.MustCompile(`[?？]` + askClosers + `$`)
 	markdownLink = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 	lineMarker   = regexp.MustCompile(`^(?:#{1,6}|[-*+>]|\d+[.)])\s+`)
+	listItem     = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+`)
+	listIntro    = regexp.MustCompile(`[:：][*_]*$`)
 	lineStart    = regexp.MustCompile("^(?:#{1,6}\\s|[-*+>]\\s|\\d+[.)]\\s|\\||```)")
-	anyQuestion  = regexp.MustCompile(`？|\?` + askClosers + `(?:\s|$)`)
+	anyQuestion  = regexp.MustCompile(`？|\?` + askClosers + `(?:[”’」』）】》〉»›]|\s|$)`)
 	sentenceEnd  = regexp.MustCompile(`[.!?](?:[*_)\]"'”’]*)\s+`)
 )
 
@@ -29,7 +33,7 @@ func MentionsQuestion(reply string) bool {
 }
 
 // NotificationLine is the last paragraph or list item of what an orchestrator said, where its question is, as plain
-// text on one line. A long one keeps its last sentences.
+// text on one line. A list item keeps the line that introduces its list. A long one keeps its last sentences.
 func NotificationLine(reply string) string {
 	lines := strings.Split(strings.TrimSpace(reply), "\n")
 	first := len(lines) - 1
@@ -42,7 +46,8 @@ func NotificationLine(reply string) string {
 		first--
 	}
 	line := strings.Join(strings.Fields(strings.Join(lines[first:], " ")), " ")
-	line = lineMarker.ReplaceAllString(line, "")
+	list := introducedList(lines[:first], line)
+	line = cmp.Or(list, lineMarker.ReplaceAllString(line, ""))
 	line = markdownLink.ReplaceAllString(line, "$1")
 	line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
 	for utf8.RuneCountInString(line) > MaxTellCharacters {
@@ -53,4 +58,32 @@ func NotificationLine(reply string) string {
 		line = line[next[1]:]
 	}
 	return line
+}
+
+// introducedList is the list that last ends, on one line after the line that introduces it, or "" when last is not a
+// list item or nothing introduces it.
+func introducedList(before []string, last string) string {
+	if !listItem.MatchString(last) {
+		return ""
+	}
+	items := []string{listItem.ReplaceAllString(last, "")}
+	wrapped := ""
+	for i := len(before) - 1; i >= 0; i-- {
+		raw := before[i]
+		line := strings.TrimSpace(raw)
+		switch {
+		case line == "":
+		case listItem.MatchString(line):
+			items = append(items, strings.TrimSpace(listItem.ReplaceAllString(line, "")+" "+wrapped))
+			wrapped = ""
+		case listIntro.MatchString(line) && wrapped == "":
+			slices.Reverse(items)
+			return lineMarker.ReplaceAllString(line, "") + " " + strings.Join(items, "; ")
+		case strings.TrimLeft(raw, " \t") != raw:
+			wrapped = strings.TrimSpace(line + " " + wrapped)
+		default:
+			return ""
+		}
+	}
+	return ""
 }
