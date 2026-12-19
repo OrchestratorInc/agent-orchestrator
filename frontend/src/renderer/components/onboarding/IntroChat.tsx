@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FolderPlus } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
 import { seedOpeningLocalEcho } from "../../hooks/useConversation";
@@ -21,6 +22,7 @@ import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND } from "../../types/workspa
 import { ChatWorkspace } from "../chat/ChatWorkspace";
 import { startingConversationSnapshot } from "../chat/OrchestratorStartingChat";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
+import { Button } from "../ui/button";
 import { openAddProjectForFunnel, setFunnelEntry } from "./FirstTaskFunnel";
 
 // The chat-first onboarding test's chat (docs/onboarding.md): Home after setup,
@@ -183,6 +185,21 @@ export function IntroChat() {
 					parkUnsentSends={false}
 					welcomeHeading={t("introChat.opening")}
 					welcomePrompts={false}
+					welcomeLead={
+						<Button
+							type="button"
+							variant="outline"
+							shape="pill"
+							disabled={Boolean(chat.starting)}
+							onClick={() => {
+								setFunnelEntry("chat");
+								useUiStore.getState().requestCreateProject();
+							}}
+						>
+							<FolderPlus aria-hidden="true" className="size-icon-sm shrink-0" />
+							<span className="whitespace-nowrap">{t("introChat.addProject")}</span>
+						</Button>
+					}
 					busy={Boolean(chat.starting || chat.sessionId)}
 					onSend={(text, _attachments, clientMessageId) => startAgent(text, clientMessageId)}
 				/>

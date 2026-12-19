@@ -96,6 +96,14 @@ describe("IntroChat", () => {
 		expect(screen.queryByRole("button", { name: /skip/i })).toBeNull();
 	});
 
+	it("opens Add Project from the chat's add-project pill, as a project from the chat", () => {
+		render(<IntroChat />);
+		fireEvent.click(screen.getByRole("button", { name: "Add a project" }));
+		expect(useUiStore.getState().createProjectNonce).toBe(1);
+		expect(JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null")).toMatchObject({ entry: "chat" });
+		expect(apiClient.POST).not.toHaveBeenCalled();
+	});
+
 	it("counts a click on the outlined add-project button as a project from the chat", () => {
 		render(<IntroChat />);
 		noteIntroChatHighlightClicked("add-project");

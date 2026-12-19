@@ -760,6 +760,7 @@
 	"introChat.title": "开始使用",
 	"introChat.opening": "你好。你想让 Orchestrator 帮你做什么？",
 	"introChat.prefill": "Orchestrator 能帮我做什么？",
+	"introChat.addProject": "添加项目",
 	"introChat.sessionName": "开始使用",
 	"home.getStarted": "开始使用",
 	"firstRun.ariaLabel": "设置 Orchestrator",

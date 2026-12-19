@@ -745,6 +745,7 @@
 	"introChat.title": "Начало работы",
 	"introChat.opening": "Здравствуйте. С чем вам помочь в Orchestrator?",
 	"introChat.prefill": "Чем Orchestrator может мне помочь?",
+	"introChat.addProject": "Добавить проект",
 	"introChat.sessionName": "Начало работы",
 	"home.getStarted": "Начать",
 	"firstRun.ariaLabel": "Настройка Orchestrator",

@@ -760,6 +760,7 @@
 	"introChat.title": "はじめに",
 	"introChat.opening": "こんにちは。Orchestrator で何をしたいですか？",
 	"introChat.prefill": "Orchestrator は何を手伝ってくれますか？",
+	"introChat.addProject": "プロジェクトを追加",
 	"introChat.sessionName": "はじめに",
 	"home.getStarted": "始めましょう",
 	"firstRun.ariaLabel": "Orchestrator のセットアップ",

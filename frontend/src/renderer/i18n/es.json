@@ -773,6 +773,7 @@
 	"introChat.title": "Primeros pasos",
 	"introChat.opening": "Hola. ¿Con qué quieres que te ayude Orchestrator?",
 	"introChat.prefill": "¿Cómo puede ayudarme Orchestrator?",
+	"introChat.addProject": "Añadir un proyecto",
 	"introChat.sessionName": "Primeros pasos",
 	"home.getStarted": "Empieza",
 	"firstRun.ariaLabel": "Configurar Orchestrator",

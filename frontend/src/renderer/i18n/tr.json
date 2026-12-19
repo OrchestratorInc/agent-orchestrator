@@ -688,6 +688,7 @@
 	"introChat.title": "Başlarken",
 	"introChat.opening": "Merhaba. Orchestrator size hangi konuda yardımcı olsun?",
 	"introChat.prefill": "Orchestrator bana nasıl yardımcı olabilir?",
+	"introChat.addProject": "Proje ekle",
 	"introChat.sessionName": "Başlarken",
 	"home.getStarted": "Başlayın",
 	"firstRun.ariaLabel": "Orchestrator'ı kurun",
