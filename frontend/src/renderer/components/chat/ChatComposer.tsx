@@ -2026,6 +2026,13 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const approvalActive = Boolean(approval);
 	const previousApprovalActive = useRef(approvalActive);
+	const approvalFormRef = useRef<HTMLFormElement>(null);
+	// Holds focus in the frame so the approval card does not take it and an Enter typed for the draft cannot allow it.
+	const approvalReplacesFocusedComposer =
+		approvalActive && !previousApprovalActive.current && Boolean(formRef.current?.contains(document.activeElement));
+	useLayoutEffect(() => {
+		if (approvalReplacesFocusedComposer) approvalFormRef.current?.focus();
+	}, [approvalReplacesFocusedComposer]);
 	useEffect(() => {
 		const wasActive = previousApprovalActive.current;
 		previousApprovalActive.current = approvalActive;
@@ -3478,8 +3485,10 @@ export const ChatComposer = memo(function ChatComposer({
 	if (approval) {
 		return withQueueStack(
 			<form
+				ref={approvalFormRef}
+				tabIndex={-1}
 				onSubmit={(event) => event.preventDefault()}
-				className="cursor-chat-composer relative flex flex-col gap-1.5 px-3 py-3"
+				className="cursor-chat-composer relative flex flex-col gap-1.5 px-3 py-3 outline-none"
 			>
 				{approval}
 				{commandError ? (

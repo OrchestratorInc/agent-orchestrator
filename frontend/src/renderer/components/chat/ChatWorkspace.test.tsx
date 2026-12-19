@@ -3860,6 +3860,49 @@ describe("ChatWorkspace timeline", () => {
 		menu.remove();
 	});
 
+	it("leaves a pending approval unfocused when it replaces the draft being typed", async () => {
+		const user = userEvent.setup();
+		const onDecide = vi.fn();
+		const idle = structuredClone(chatFixture);
+		idle.items = idle.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
+		const pending = structuredClone(idle);
+		pending.items.push({
+			kind: "activity",
+			id: "approval-1",
+			sequence: 99,
+			revision: 1,
+			turnId: "turn-2",
+			activityKind: "approval",
+			status: "pending",
+			summary: "Run command",
+			requestId: "approval-1",
+			decisions: [
+				{ id: "deny", label: "Deny", kind: "reject_once" },
+				{ id: "allow_once", label: "Allow Once", kind: "allow_once" },
+			],
+			detail: { command: "rm -rf build" },
+			createdAt: "2026-08-08T00:00:00Z",
+		});
+
+		const { rerender } = render(<ChatWorkspace snapshot={idle} onDecide={onDecide} onInterrupt={vi.fn()} />);
+		await user.click(screen.getByLabelText("Message the agent"));
+		await user.keyboard("Ship it");
+		rerender(<ChatWorkspace snapshot={pending} onDecide={onDecide} onInterrupt={vi.fn()} />);
+		const approval = screen.getByRole("group", { name: "Approval request approval-1" });
+		expect(approval.contains(document.activeElement)).toBe(false);
+		await user.keyboard("{Enter}{Escape}");
+		expect(onDecide).not.toHaveBeenCalled();
+		await user.tab();
+		expect(approval.contains(document.activeElement)).toBe(true);
+
+		rerender(<ChatWorkspace snapshot={idle} onDecide={onDecide} onInterrupt={vi.fn()} />);
+		act(() => {
+			if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+		});
+		rerender(<ChatWorkspace snapshot={pending} onDecide={onDecide} onInterrupt={vi.fn()} />);
+		expect(screen.getByRole("group", { name: "Approval request approval-1" })).toHaveFocus();
+	});
+
 	it("moves a pending approval into the chat composer", async () => {
 		const user = userEvent.setup();
 		const onDecide = vi.fn();
