@@ -52,6 +52,7 @@ it("offers a neutral choice on first use, including profiles that dismissed the 
 	await userEvent.click(screen.getByText("Dictate"));
 	expect(await screen.findByRole("dialog")).toHaveTextContent("Choose how you dictate");
 	expect(screen.getByRole("button", { name: "Use macOS dictation" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Use macOS dictation" })).toHaveAttribute("aria-current", "true");
 	expect(screen.getByRole("button", { name: "Use recommended model" })).toBeEnabled();
 	expect(screen.getByRole("dialog")).toHaveTextContent("156 MB");
 	expect(start).not.toHaveBeenCalled();
@@ -112,8 +113,9 @@ it("offers download and exploration but no native option on Windows/Linux", asyn
 	render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
 	expect(await screen.findByRole("button", { name: "Use recommended model" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Use recommended model" })).toHaveAttribute("aria-current", "true");
 	expect(screen.queryByRole("button", { name: "Use macOS dictation" })).not.toBeInTheDocument();
-	await userEvent.click(screen.getByRole("button", { name: "See all available models" }));
+	await userEvent.click(screen.getByRole("button", { name: "More options" }));
 	expect(api.explore).toHaveBeenCalledWith("dictation");
 	expect(start).not.toHaveBeenCalled();
 });

@@ -25,12 +25,19 @@ import {
 
 export const dictationUpgradeKey = dictationChooserKey;
 const recommendedModel = "phonon-2.5";
+const englishModel = "phonon-2.5-en";
 const accurateModel = "handy-computer/parakeet-tdt-0.6b-v3-gguf";
 const nativeModel = "native-macos";
 const modelNames: Record<string, string> = {
 	[recommendedModel]: "Phonon 2.5",
+	[englishModel]: "Phonon 2.5 English",
 	[accurateModel]: "Parakeet TDT 0.6B v3",
 };
+
+/** The app's language, so the first-use choice matches how the person speaks. */
+export function dictationLanguage(): string {
+	return typeof navigator === "undefined" ? "en" : navigator.language || "en";
+}
 
 type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number };
 
@@ -42,6 +49,7 @@ function DictationRow({
 	action,
 	disabled,
 	chevron,
+	preselected,
 	onClick,
 }: {
 	icon: ReactNode;
@@ -51,12 +59,16 @@ function DictationRow({
 	action: string;
 	disabled?: boolean;
 	chevron?: boolean;
+	/** The first-use default: focused when the chooser opens. */
+	preselected?: boolean;
 	onClick: () => void;
 }) {
 	return (
 		<Pressable
 			className="group flex w-full items-center gap-4 rounded-lg bg-interactive-hover px-4 py-3 text-left hover:bg-interactive-active disabled:pointer-events-none disabled:opacity-50"
 			aria-label={action}
+			aria-current={preselected ? "true" : undefined}
+			autoFocus={preselected}
 			disabled={disabled}
 			onClick={onClick}
 		>
@@ -106,6 +118,9 @@ export function useDictationUpgrade(ownerKey?: string) {
 	}, [ownerKey]);
 	const toast = (title: string, body: string | undefined, tone: "info" | "success" | "error") =>
 		useUiStore.getState().showGlobalToast(title, body, { tone, dedupeKey: "dictation-install" });
+	// The app's language picks which local model is offered as the default;
+	// the full catalog stays under More options.
+	const english = dictationLanguage().toLowerCase().startsWith("en");
 	const requestStart = async (onStart: () => void) => {
 		if (checking.current || open) return;
 		checking.current = true;
@@ -135,7 +150,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 				return;
 			}
 			const models: Record<string, ModelOption> = {};
-			for (const id of [recommendedModel, accurateModel]) {
+			for (const id of [recommendedModel, accurateModel, ...(english ? [englishModel] : [])]) {
 				const found = data.models.find((model) => model.id === id);
 				if (found)
 					models[id] = {
@@ -227,6 +242,13 @@ export function useDictationUpgrade(ownerKey?: string) {
 		setBusy(false);
 		setOpen(false);
 	};
+	// What Enter would pick: macOS speech when it is there (no download), else the
+	// model that matches the app's language, else the smallest recommended one.
+	const preferred = options.native
+		? nativeModel
+		: english && options.models[englishModel]?.available
+			? englishModel
+			: recommendedModel;
 	return {
 		requestStart,
 		dialog: (
@@ -258,17 +280,40 @@ export function useDictationUpgrade(ownerKey?: string) {
 								<DictationRow
 									icon={<Laptop className="size-icon-lg" aria-hidden="true" strokeWidth={1.6} />}
 									label={t("dictation.upgrade.nativeName")}
+									badge={preferred === nativeModel ? t("dictation.upgrade.recommended") : undefined}
 									hint={t("dictation.upgrade.nativeDetail")}
 									action={t("dictation.upgrade.native")}
 									disabled={busy}
+									preselected={preferred === nativeModel}
 									onClick={() => void choose(nativeModel)}
+								/>
+							)}
+							{options.models[englishModel] && (
+								<DictationRow
+									icon={modelIcon(options.models[englishModel])}
+									label="Phonon 2.5 English"
+									badge={preferred === englishModel ? t("dictation.upgrade.recommended") : undefined}
+									hint={
+										!options.models[englishModel].available && options.models[englishModel].unavailableReason
+											? options.models[englishModel].unavailableReason
+											: t(
+													options.models[englishModel].installed
+														? "dictation.upgrade.installed"
+														: "dictation.upgrade.download",
+													{ size: Math.round(options.models[englishModel].bytes / 1_000_000) },
+												)
+									}
+									action={t("dictation.upgrade.useEnglish")}
+									disabled={busy || !options.models[englishModel].available}
+									preselected={preferred === englishModel}
+									onClick={() => void choose(englishModel)}
 								/>
 							)}
 							{options.models[recommendedModel] && (
 								<DictationRow
 									icon={modelIcon(options.models[recommendedModel])}
 									label="Phonon 2.5"
-									badge={t("dictation.upgrade.recommended")}
+									badge={preferred === recommendedModel ? t("dictation.upgrade.recommended") : undefined}
 									hint={
 										!options.models[recommendedModel].available && options.models[recommendedModel].unavailableReason
 											? options.models[recommendedModel].unavailableReason
@@ -281,6 +326,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 									}
 									action={t("dictation.upgrade.install")}
 									disabled={busy || !options.models[recommendedModel].available}
+									preselected={preferred === recommendedModel}
 									onClick={() => void choose(recommendedModel)}
 								/>
 							)}

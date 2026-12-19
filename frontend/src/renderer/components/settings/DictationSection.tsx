@@ -10,6 +10,7 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 import { useDictationSounds } from "../../lib/dictation-sound";
+import { useUiStore } from "../../stores/ui-store";
 import { SettingsSection } from "./SettingsSection";
 import { useDictation } from "../chat/useDictation";
 import { DictationMeter } from "../chat/DictationMeter";
@@ -20,6 +21,8 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const cache = useQueryClient();
 	const [search, setSearch] = useState("");
 	const [sounds, setSounds] = useDictationSounds();
+	const enabled = useUiStore((state) => state.dictation);
+	const setEnabled = useUiStore((state) => state.setDictation);
 	const [error, setError] = useState<string>();
 	const [pending, setPending] = useState(false);
 	const [authorizing, setAuthorizing] = useState(false);
@@ -73,6 +76,9 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const busy = pending || Boolean(status.data?.installing) || Boolean(status.data?.recording) || test.phase !== "idle";
 	return (
 		<SettingsSection title={t("settings.dictation")} titleHidden={titleHidden} sectionId="dictation" grouped>
+			<SettingsRow label={t("settings.dictation")} description={t("settings.dictationToggleHint")}>
+				<Switch aria-label={t("settings.dictation")} checked={enabled} onCheckedChange={setEnabled} />
+			</SettingsRow>
 			<SettingsRow label={t("dictation.sounds")} description={t("dictation.soundsDescription")}>
 				<Switch aria-label={t("dictation.sounds")} checked={sounds} onCheckedChange={setSounds} />
 			</SettingsRow>

@@ -4410,6 +4410,16 @@ describe("sending a dictated message", () => {
 		});
 		return () => chooser.mockRestore();
 	});
+	it("offers the microphone without Developer Mode", async () => {
+		const previous = useUiStore.getState();
+		useUiStore.setState({ developerMode: false, dictation: true });
+		try {
+			render(<ChatComposer onSend={vi.fn()} />);
+			expect(screen.getByRole("button", { name: /^Dictate$/ })).toBeEnabled();
+		} finally {
+			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
+		}
+	});
 	it("streams dictated words and keeps each recording's words in order across restarts", async () => {
 		const listeners = new Set<(event: DictationEvent) => void>();
 		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
