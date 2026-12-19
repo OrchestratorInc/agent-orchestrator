@@ -640,6 +640,39 @@ describe("background turns in the orchestrator chat", () => {
 		expect(within(rows[0]!).getByText("Noted.")).toBeInTheDocument();
 	});
 
+	// A worker's report often finishes the user's plan: the turn it opens shows the
+	// checklist ticked off, which is how the user sees the task is done.
+	it("keeps a worker turn that shows the plan in view", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Started paperclip-42 on it."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Worker paperclip-42 is idle; close-out sent."),
+		]);
+		value.turns[0]!.plan = { spansTurns: true, superseded: true, steps: [{ text: "Strip the palette", status: "in_progress", worked: true }] };
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }] };
+		render(orchestratorView()(value));
+
+		expect(screen.queryByTestId("background-updates")).not.toBeInTheDocument();
+		expect(screen.getByText("Worker paperclip-42 is idle; close-out sent.")).toBeInTheDocument();
+		expect(screen.getByText("Strip the palette")).toBeInTheDocument();
+	});
+
+	it("still folds a worker turn whose plan copy only repeats finished steps", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Done."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Noted."),
+		]);
+		value.turns[0]!.plan = { spansTurns: true, superseded: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }] };
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed" }] };
+		render(orchestratorView()(value));
+
+		expect(screen.getByTestId("background-updates")).toHaveTextContent(/^1 background update · 1 done · /);
+		expect(screen.queryByText("Noted.")).not.toBeInTheDocument();
+	});
+
 	it("keeps a report that still needs the user in view, and folds it once that worker moves on", () => {
 		renderOrchestrator([
 			report("t1", 1, "[needs_input] [iOS pages](ao://sessions/proj/proj-286)\nTunnel or loopback?"),

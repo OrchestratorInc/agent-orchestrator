@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
-import { accountFailure, turnStanding } from "../components/chat/background-turns";
+import { accountFailure, ownTurnPlans, turnStanding } from "../components/chat/background-turns";
 import { indexWorkerUpdates, placeBatchedReports } from "../components/chat/WorkerUpdates";
 import { fetchRecentConversation } from "../hooks/useConversation";
 import { isUserQueuePrompt } from "../types/conversation";
@@ -65,12 +65,13 @@ function settledTurnsStandOut(id: string, sessionId: string, hostId: string | un
 			const from = Math.floor(since / 1000) * 1000;
 			const settled = snapshot.turns.filter((turn) => turn.state !== "cancelled" && Date.parse(turn.completedAt ?? "") >= from);
 			const ids = new Set(settled.map((turn) => turn.id));
+			const plans = ownTurnPlans(snapshot.turns);
 			const drained = (snapshot.batchedDeliveries ?? []).filter((delivery) => ids.has(delivery.deliveredWithTurnId));
 			const standsOut = [...settled, ...drained.map((delivery) => ({ id: delivery.turnId, state: "completed", hasHumanPrompt: false }))].some((turn) => {
 				if (turn.hasHumanPrompt || accountFailure(turn)) return true;
 				const items = snapshot.items.filter((item) => item.turnId === turn.id);
 				if (items.length === 0 && !ids.has(turn.id)) return false;
-				const standing = turnStanding(items, turn, index, under);
+				const standing = turnStanding(items, turn, index, under, plans.get(turn.id));
 				return standing !== "background" && standing !== "replaced";
 			});
 			const started = snapshot.turns.some((turn) => {
