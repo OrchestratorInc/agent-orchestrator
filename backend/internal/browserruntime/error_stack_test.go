@@ -5,9 +5,9 @@ import (
 
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/browserruntime"
 )
 
 func TestReadRuntimeTokenEmptyCarriesOriginStack(t *testing.T) {

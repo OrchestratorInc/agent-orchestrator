@@ -3,7 +3,7 @@ package chat
 import (
 	"context"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 // RestartForNewPrompt ignores open views: the user changed the prompt and expects the session to follow it.

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 func routineOutputsFixture(t *testing.T) (*Service, *fakeStore, domain.SessionRecord, string, string) {

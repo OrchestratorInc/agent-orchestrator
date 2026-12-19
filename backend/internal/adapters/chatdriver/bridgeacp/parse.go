@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // Sink receives the provider-neutral output of one headless turn.

@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
 )
 
 // orchestratorRefusedCommands are the ao commands an Orchestrator V2 orchestrator may not run: they run a

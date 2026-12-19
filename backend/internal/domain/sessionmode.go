@@ -1,6 +1,6 @@
 package domain
 
-import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
+import "github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 // SessionMode is the conversation controller currently committed for a session.
 // It is chosen before the first controller launches and can change only through

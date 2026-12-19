@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	reportsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/report"
 )
 
 // RideAlongLimit is how long a held checkpoint waits for a wake before the health loop retires it.

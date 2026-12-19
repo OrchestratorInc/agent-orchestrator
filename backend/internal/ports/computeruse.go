@@ -1,6 +1,6 @@
 package ports
 
-import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
+import "github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 // ErrComputerUseDriverNotFound is returned when Cua Driver is not installed
 // in any location its official installers use. It lives here because the

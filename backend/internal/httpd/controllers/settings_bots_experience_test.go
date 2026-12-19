@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	settingssvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/settings"
 )
 
 type botsExperienceSettingsService struct {

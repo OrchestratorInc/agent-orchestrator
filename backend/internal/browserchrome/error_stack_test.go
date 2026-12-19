@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/browserchrome"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/browserchrome"
 )
 
 func TestReadEndpointIncompleteCarriesOriginStack(t *testing.T) {

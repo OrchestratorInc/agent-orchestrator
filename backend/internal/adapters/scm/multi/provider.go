@@ -5,14 +5,14 @@
 package multi
 
 import (
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"context"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	scmobserve "github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	scmobserve "github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/scm"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 // NamedProvider pairs a routing key with a provider. The Key must match the

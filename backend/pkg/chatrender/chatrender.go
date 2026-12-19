@@ -15,8 +15,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
-	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/mcpserver"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/renderpage"
 )
 
 // Limits and defaults of a published page, as `ao render` and html_render

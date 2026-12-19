@@ -5,7 +5,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // maxDeferredInput bounds input buffered before a deferred process starts.

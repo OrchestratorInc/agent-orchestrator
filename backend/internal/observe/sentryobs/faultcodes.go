@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // faultCodes are daemon faults that answer with a 4xx or 503 so clients can

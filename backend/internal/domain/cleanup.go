@@ -3,7 +3,7 @@ package domain
 import (
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrSessionHistoryShared refuses deleting a session that a conversation it
