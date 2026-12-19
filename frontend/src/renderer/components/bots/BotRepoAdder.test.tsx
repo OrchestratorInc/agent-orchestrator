@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,14 +7,15 @@ const { chooseDirectory, cloneHost, picker } = vi.hoisted(() => ({ chooseDirecto
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory } } }));
 vi.mock("../../hooks/usePreparedClone", () => ({ usePreparedClone: (hostId?: string) => cloneHost(hostId) ?? ({ cancel: vi.fn(), prepare: vi.fn(), cleanup: vi.fn(), checkDestination: vi.fn() }) }));
 vi.mock("../CloneRepositoryDialog", () => ({
-	default: ({ open, disabled, error, onContinue, onCancel }: { open: boolean; disabled: boolean; error: string | null; onContinue: (selection: object) => void; onCancel: () => void }) => open ? (
+	default: ({ open, value, disabled, error, onContinue, onCancel }: { open: boolean; value: { destinationParent: string }; disabled: boolean; error: string | null; onContinue: (selection: object) => void; onCancel: () => void }) => open ? (
 		<div>
+			<p>into {value.destinationParent}</p>
 			{error ? <p role="alert">{error}</p> : null}
 			<button type="button" disabled={disabled} onClick={() => onContinue({ remoteUrl: "https://github.com/acme/api.git", destinationParent: "/srv" })}>clone</button>
 			<button type="button" onClick={onCancel}>cancel clone</button>
 		</div>
 	) : null,
-	LAST_CLONE_DESTINATION_KEY: "clone-destination",
+	cloneParentKey: (hostId?: string) => hostId ? `clone-destination.${hostId}` : "clone-destination",
 }));
 vi.mock("../RemoteDirectoryPicker", () => ({
 	RemoteDirectoryPicker: (props: { hostId: string; onChoose: (path: string) => void }) => {
@@ -38,6 +39,7 @@ describe("BotRepoAdder", () => {
 		chooseDirectory.mockReset().mockResolvedValue("/Users/me/api");
 		picker.mockReset();
 		cloneHost.mockReset();
+		window.localStorage.clear();
 	});
 
 	const openClone = async () => {
@@ -58,6 +60,24 @@ describe("BotRepoAdder", () => {
 		expect(screen.getByRole("button", { name: "clone" })).toBeEnabled();
 		await act(async () => handOver());
 		expect(onAdd).not.toHaveBeenCalled();
+	});
+
+	it("remembers a machine's last clone folder for that machine only", async () => {
+		const done = { cancel: vi.fn(), prepare: vi.fn(async () => ({ path: "/srv/api" })), cleanup: vi.fn(), matches: () => false, current: () => null };
+		cloneHost.mockReturnValue(done);
+		const reopen = async (host?: BotOps["host"]) => {
+			cleanup();
+			show(host);
+			await userEvent.click(screen.getByRole("button", { name: "Add repo" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Clone a repo" }));
+		};
+		const onAdd = show({ id: "box-b", label: "Box B" });
+		await openClone();
+		await waitFor(() => expect(onAdd).toHaveBeenCalled());
+		await reopen({ id: "box-b", label: "Box B" });
+		expect(screen.getByText("into /srv")).toBeInTheDocument();
+		await reopen();
+		expect(screen.getByText("into ~/ao/projects")).toBeInTheDocument();
 	});
 
 	it("finishes a clone whose hand-over failed instead of cloning again", async () => {

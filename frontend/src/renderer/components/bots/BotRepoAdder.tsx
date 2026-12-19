@@ -4,15 +4,14 @@ import { useTranslation } from "react-i18next";
 import { usePreparedClone, type CloneProgress } from "../../hooks/usePreparedClone";
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
-import CloneRepositoryDialog, { LAST_CLONE_DESTINATION_KEY, type CloneRepositoryDetails, type CloneRepositorySelection } from "../CloneRepositoryDialog";
+import CloneRepositoryDialog, { cloneParentKey, type CloneRepositoryDetails, type CloneRepositorySelection } from "../CloneRepositoryDialog";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { useOptionalBotOps } from "./bot-ops";
 
 function defaultCloneDetails(hostId?: string): CloneRepositoryDetails {
-	// The remembered folder is this computer's; another machine starts from its default.
-	const parent = typeof window === "undefined" || hostId ? "" : window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY);
+	const parent = typeof window === "undefined" ? "" : window.localStorage.getItem(cloneParentKey(hostId));
 	return { remoteUrl: "", destinationParent: parent || "~/ao/projects" };
 }
 
@@ -99,6 +98,14 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 			if (controller.signal.aborted) return;
 			await add(prepared.path, controller.signal);
 			if (controller.signal.aborted) return;
+			if (host) {
+				// The dialog remembers this computer's folder itself.
+				try {
+					window.localStorage.setItem(cloneParentKey(host.id), selection.destinationParent);
+				} catch {
+					// Only the next default folder is lost.
+				}
+			}
 			setCloneOpen(false);
 			setDetails(defaultCloneDetails(host?.id));
 		} catch (err) {
