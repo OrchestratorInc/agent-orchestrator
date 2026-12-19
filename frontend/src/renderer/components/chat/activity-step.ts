@@ -79,6 +79,7 @@ export function activityCommandStep(activity: ConversationActivity): CommandStep
  * no command line, only a summary, so that case is read from the summary.
  */
 const CHAINED_OR_WRAPPED_SHELL = /(?:&&|\|\||\n)|^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+/;
+const QUOTED_SHELL_WRAPPER_START = /^(?:\S*\/)?(?<shell>(?:ba|z|da|k|fi)?sh)[ \t]+-[A-Za-z]*c[ \t]+(?<terminator>--[ \t]+)?(?<quote>['"])/;
 const WEB_SEARCH_SUMMARY = /^Searched the web(?:\s+for\s+([\s\S]+))?$/i;
 
 function describeActivityCommandStep(activity: ConversationActivity): CommandStep {
@@ -139,12 +140,12 @@ export function summaryShellCommand(activity: ConversationActivity): string | un
  * with the shell's own quoting, is what ran and what copy should give.
  */
 export function ranCommand(detail: { command?: string; rawCommand?: string } | undefined): string | undefined {
+	const command = detail?.command?.trim();
 	const raw = detail?.rawCommand?.trim();
 	if (raw) {
 		const script = unwrapShellCommand(raw);
-		if (script !== raw) return script;
+		if (script !== raw || !command || QUOTED_SHELL_WRAPPER_START.test(raw) || /^--(?:\s|$)/.test(command)) return script;
 	}
-	const command = detail?.command?.trim();
 	return command ? unwrapShellCommand(command) : undefined;
 }
 
@@ -155,19 +156,27 @@ export function ranCommand(detail: { command?: string; rawCommand?: string } | u
 export function unwrapShellCommand(command: string): string {
 	let text = command.trim();
 	for (let depth = 0; depth < 2; depth += 1) {
-		const wrapped = /^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+(['"])([\s\S]*)\1$/.exec(text);
-		if (!wrapped) break;
-		const [, quote, script] = wrapped as unknown as [string, string, string];
-		if (quote === "'") {
-			// A single-quoted script can only hold a quote as '\''.
-			if (script.replace(/'\\''/g, "").includes("'")) break;
-			text = script.replace(/'\\''/g, "'").trim();
-		} else {
-			if (/(?<!\\)"/.test(script)) break;
-			text = script.replace(/\\(["\\$`])/g, "$1").trim();
-		}
+		const script = unwrapQuotedShellScript(text);
+		if (script === undefined) break;
+		text = script;
 	}
 	return text;
+}
+
+function unwrapQuotedShellScript(text: string, requireTerminator = false): string | undefined {
+	const wrapper = QUOTED_SHELL_WRAPPER_START.exec(text);
+	if (!wrapper?.groups) return undefined;
+	const { shell, terminator, quote } = wrapper.groups;
+	if ((requireTerminator && !terminator) || (terminator && shell === "fish")) return undefined;
+	if (wrapper[0].length === text.length || !text.endsWith(quote)) return undefined;
+	const script = text.slice(wrapper[0].length, -1);
+	if (quote === "'") {
+		// A single-quoted script can only hold a quote as '\''.
+		if (script.replace(/'\\''/g, "").includes("'")) return undefined;
+		return script.replace(/'\\''/g, "'").trim();
+	}
+	if (!/^(?:[^"\\]|\\[\s\S])*$/.test(script)) return undefined;
+	return script.replace(/\\(["\\$`\n])/g, (_, escaped: string) => escaped === "\n" ? "" : escaped).trim();
 }
 
 /** Programs that only steer or narrate a file step: they neither make one nor stop one. */
@@ -527,6 +536,8 @@ function isUnexpanded(target: string | undefined, command: string): boolean {
 
 /** The script of a `bash -c` / `-lc` / `-ic` command, when it is not the command itself. */
 function inlineScript(command: string): string | undefined {
+	const terminated = unwrapQuotedShellScript(command.trim(), true);
+	if (terminated !== undefined) return terminated;
 	const segment = mainSegment(command);
 	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
 	return inline !== command ? inline : undefined;
