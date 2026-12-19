@@ -348,9 +348,9 @@ func unlinkSharedMarker(home, deviceHome string) error {
 		return err
 	}
 	if !filepath.IsAbs(dest) {
-		dest = filepath.Join(home, dest)
+		dest = home + string(filepath.Separator) + dest
 	}
-	deviceMarker := filepath.Join(filepath.Clean(deviceHome), agyUnifiedSessionMarker)
+	deviceMarker := filepath.Join(deviceHome, agyUnifiedSessionMarker)
 	if !sameMarkerTarget(dest, deviceMarker) {
 		return nil
 	}
@@ -361,25 +361,26 @@ func unlinkSharedMarker(home, deviceHome string) error {
 }
 
 func sameMarkerTarget(dest, deviceMarker string) bool {
-	dest = filepath.Clean(dest)
-	if dest == deviceMarker {
-		return true
-	}
 	if destInfo, err := os.Stat(dest); err == nil {
-		if deviceInfo, err := os.Stat(deviceMarker); err == nil && os.SameFile(destInfo, deviceInfo) {
-			return true
+		if deviceInfo, err := os.Stat(deviceMarker); err == nil {
+			return os.SameFile(destInfo, deviceInfo)
 		}
 	}
-	if filepath.Base(dest) != filepath.Base(deviceMarker) {
+	destParent, destBase := filepath.Split(dest)
+	deviceParent, deviceBase := filepath.Split(deviceMarker)
+	if destBase != deviceBase {
 		return false
 	}
-	destDir, err := filepath.EvalSymlinks(filepath.Dir(dest))
-	if err != nil {
-		return false
+	if destParent == "" {
+		destParent = "."
 	}
-	deviceDir, err := filepath.EvalSymlinks(filepath.Dir(deviceMarker))
-	if err != nil {
-		return false
+	if deviceParent == "" {
+		deviceParent = "."
 	}
-	return destDir == deviceDir
+	if destDirInfo, err := os.Stat(destParent); err == nil {
+		if deviceDirInfo, err := os.Stat(deviceParent); err == nil {
+			return os.SameFile(destDirInfo, deviceDirInfo)
+		}
+	}
+	return filepath.Clean(dest) == filepath.Clean(deviceMarker)
 }
