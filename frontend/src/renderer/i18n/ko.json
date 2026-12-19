@@ -6424,7 +6424,6 @@
 	"bots.repos.add": "저장소 추가",
 	"bots.repos.openFolder": "로컬 폴더 열기",
 	"bots.repos.openHostFolder": "{{host}}의 폴더 열기",
-	"bots.repos.setUpOnHost": "{{host}}의 {{folder}}은(는) 아직 GitHub의 Git 저장소가 아닙니다. {{host}}에서 설정한 후 다시 추가하세요.",
 	"bots.repos.clone": "저장소 복제",
 	"bots.repos.chooseFolder": "이 봇의 저장소 선택",
 	"orchestratorView.chooseRepoFolder": "이 오케스트레이터의 저장소 선택",

@@ -10,8 +10,9 @@ import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { useOptionalBotOps } from "./bot-ops";
 
-function defaultCloneDetails(): CloneRepositoryDetails {
-	const parent = typeof window === "undefined" ? "" : window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY);
+function defaultCloneDetails(hostId?: string): CloneRepositoryDetails {
+	// The remembered folder is this computer's; another machine starts from its default.
+	const parent = typeof window === "undefined" || hostId ? "" : window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY);
 	return { remoteUrl: "", destinationParent: parent || "~/ao/projects" };
 }
 
@@ -35,12 +36,12 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 }) {
 	const { t } = useTranslation();
 	// A self-hosted orchestrator's repos are folders on its machine: picked from
-	// that machine's folders, never this one's, and never cloned here.
+	// that machine's folders, never this one's, and cloned there.
 	const host = useOptionalBotOps()?.host;
-	const [remotePicking, setRemotePicking] = useState(false);
-	const clone = usePreparedClone();
+	const [remotePicking, setRemotePicking] = useState<"repo" | "clone">();
+	const clone = usePreparedClone(host?.id);
 	const [cloneOpen, setCloneOpen] = useState(false);
-	const [details, setDetails] = useState<CloneRepositoryDetails>(defaultCloneDetails);
+	const [details, setDetails] = useState<CloneRepositoryDetails>(() => defaultCloneDetails(host?.id));
 	const [activity, setActivity] = useState<"cloning" | null>(null);
 	const [progress, setProgress] = useState<CloneProgress | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -61,7 +62,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	const openFolder = async () => {
 		setFolderError(null);
 		if (host) {
-			setRemotePicking(true);
+			setRemotePicking("repo");
 			return;
 		}
 		const path = await aoBridge.app.chooseDirectory({ title: orchestrator ? t("orchestratorView.chooseRepoFolder") : t("bots.repos.chooseFolder") });
@@ -86,7 +87,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 			await clone.cleanup();
 			await add(prepared.path);
 			setCloneOpen(false);
-			setDetails(defaultCloneDetails());
+			setDetails(defaultCloneDetails(host?.id));
 		} catch (err) {
 			if (!isAbort(err)) setError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
 		} finally {
@@ -105,15 +106,19 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 					hostId={host.id}
 					hostLabel={host.label}
 					connected
-					onClose={() => setRemotePicking(false)}
+					initialPath={remotePicking === "clone" ? details.destinationParent : ""}
+					onClose={() => setRemotePicking(undefined)}
 					onChoose={(path) => {
-						setRemotePicking(false);
-						void addFolder(path);
+						setRemotePicking(undefined);
+						if (remotePicking === "clone") setDetails((current) => ({ ...current, destinationParent: path }));
+						else void addFolder(path);
 					}}
 				/>
 			) : null}
 			<CloneRepositoryDialog
 				backdrop
+				remote={Boolean(host)}
+				onChooseRemoteDestination={() => setRemotePicking("clone")}
 				open={cloneOpen}
 				disabled={activity !== null}
 				cloning={activity === "cloning"}
@@ -139,7 +144,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 		</>
 	);
 
-	return { openFolder: () => void openFolder(), openClone: () => setCloneOpen(true), canClone: !host, elements };
+	return { openFolder: () => void openFolder(), openClone: () => setCloneOpen(true), elements };
 }
 
 /** The "Add repo" menu: open a local folder, or clone a repo. */
@@ -178,12 +183,10 @@ export function BotRepoAdder({
 						<FolderOpen aria-hidden="true" />
 						{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}
 					</DropdownMenuItem>
-					{adding.canClone ? (
-						<DropdownMenuItem onSelect={adding.openClone}>
-							<GitBranch aria-hidden="true" />
-							{t("bots.repos.clone")}
-						</DropdownMenuItem>
-					) : null}
+					<DropdownMenuItem onSelect={adding.openClone}>
+						<GitBranch aria-hidden="true" />
+						{t("bots.repos.clone")}
+					</DropdownMenuItem>
 				</DropdownMenuContent>
 			</DropdownMenu>
 			{adding.elements}

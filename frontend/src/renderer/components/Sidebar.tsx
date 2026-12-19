@@ -1395,6 +1395,7 @@ export const Sidebar = memo(function Sidebar({
 					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-bots-rail="">
 						<BotsSidebarRail
 							workspaces={workspaces}
+							remoteWorkspaces={remoteWorkspaces}
 							renderBot={({ bot, active, open, working }) => (
 								<SidebarMenuItem key={bot.id}>
 									{/* 18px: the face is wider than tall, so it draws as wide as the 16px icons. */}

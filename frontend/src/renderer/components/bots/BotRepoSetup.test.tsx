@@ -115,6 +115,7 @@ describe("BotRepoSetupQueue", () => {
 		expect(apply).toHaveBeenCalledWith(
 			{ path: "/src/scratch", option: "create_github", owner: "me", name: "proto", private: true, gitignore: false, pushSecrets: false },
 			expect.any(Function),
+			undefined,
 		);
 		expect(onReady).not.toHaveBeenCalled();
 	});
@@ -228,7 +229,7 @@ describe("BotRepoSetupQueue", () => {
 		await userEvent.click(within(review).getByRole("checkbox", { name: "Push these files anyway" }));
 		expect(create).toBeEnabled();
 		await userEvent.click(create);
-		expect(apply).toHaveBeenCalledWith(expect.objectContaining({ pushSecrets: true }), expect.any(Function));
+		expect(apply).toHaveBeenCalledWith(expect.objectContaining({ pushSecrets: true }), expect.any(Function), undefined);
 	});
 
 	it("warns that a public repo shows the secrets to anyone, and points at the .gitignore when it's unticked", async () => {

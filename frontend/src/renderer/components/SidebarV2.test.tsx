@@ -799,6 +799,23 @@ describe("Sessions view menu (group by, density)", () => {
 		}
 	});
 
+	it("lists self-hosted machines' orchestrators beside this computer's in Orchestrator V2, even with the same id", () => {
+		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({
+				workspaces: [{ ...workspace, identity }, adhoc],
+				remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
+				remoteWorkspaces: [{ ...workspace, hostId: "box-b", sessions: [], identity: { ...identity, name: "Release" } }],
+			});
+			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+			expect(section.querySelectorAll('[data-orchestrator-row="proj-1"]')).toHaveLength(2);
+			expect(within(section).getByRole("button", { name: /Release · Box B$/ })).toBeInTheDocument();
+		} finally {
+			settingsState.orchestratorMode = "v1";
+		}
+	});
+
 	it("switches the orchestrator rows' density and order from the Orchestrators ⋯ menu, and saves them", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };

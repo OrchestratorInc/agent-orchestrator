@@ -6407,7 +6407,6 @@
 	"bots.repos.add": "Add repo",
 	"bots.repos.openFolder": "Open a local folder",
 	"bots.repos.openHostFolder": "Open a folder on {{host}}",
-	"bots.repos.setUpOnHost": "{{folder}} on {{host}} isn't a Git repo on GitHub yet. Set it up on {{host}}, then add it again.",
 	"bots.repos.clone": "Clone a repo",
 	"bots.repos.chooseFolder": "Choose a repo for this bot",
 	"orchestratorView.chooseRepoFolder": "Choose a repo for this orchestrator",

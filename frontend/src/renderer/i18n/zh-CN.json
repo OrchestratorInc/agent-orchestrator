@@ -6406,7 +6406,6 @@
 	"bots.repos.add": "添加仓库",
 	"bots.repos.openFolder": "打开本地文件夹",
 	"bots.repos.openHostFolder": "打开 {{host}} 上的文件夹",
-	"bots.repos.setUpOnHost": "{{host}} 上的 {{folder}} 还不是 GitHub 上的 Git 仓库。请先在 {{host}} 上设置好，再重新添加。",
 	"bots.repos.clone": "克隆仓库",
 	"bots.repos.chooseFolder": "为此机器人选择仓库",
 	"orchestratorView.chooseRepoFolder": "为此编排器选择仓库",

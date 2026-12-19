@@ -6625,7 +6625,6 @@
 	"bots.repos.add": "Adicionar repositório",
 	"bots.repos.openFolder": "Abrir uma pasta local",
 	"bots.repos.openHostFolder": "Abrir uma pasta em {{host}}",
-	"bots.repos.setUpOnHost": "{{folder}} em {{host}} ainda não é um repositório Git no GitHub. Configure-o em {{host}} e adicione-o novamente.",
 	"bots.repos.clone": "Clonar um repositório",
 	"bots.repos.chooseFolder": "Escolha um repositório para este bot",
 	"orchestratorView.chooseRepoFolder": "Escolha um repositório para este orquestrador",

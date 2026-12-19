@@ -7089,7 +7089,6 @@
 	"bots.repos.add": "Depo ekle",
 	"bots.repos.openFolder": "Yerel klasör aç",
 	"bots.repos.openHostFolder": "{{host}} üzerinde bir klasör aç",
-	"bots.repos.setUpOnHost": "{{host}} üzerindeki {{folder}} henüz GitHub'da bir Git deposu değil. {{host}} üzerinde kurun, sonra yeniden ekleyin.",
 	"bots.repos.clone": "Depo klonla",
 	"bots.repos.chooseFolder": "Bu bot için bir depo seçin",
 	"orchestratorView.chooseRepoFolder": "Bu orkestratör için bir depo seçin",

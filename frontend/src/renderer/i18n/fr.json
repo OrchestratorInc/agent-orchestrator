@@ -6625,7 +6625,6 @@
 	"bots.repos.add": "Ajouter un dépôt",
 	"bots.repos.openFolder": "Ouvrir un dossier local",
 	"bots.repos.openHostFolder": "Ouvrir un dossier sur {{host}}",
-	"bots.repos.setUpOnHost": "{{folder}} sur {{host}} n'est pas encore un dépôt Git sur GitHub. Configurez-le sur {{host}}, puis ajoutez-le à nouveau.",
 	"bots.repos.clone": "Cloner un dépôt",
 	"bots.repos.chooseFolder": "Choisissez un dépôt pour ce bot",
 	"orchestratorView.chooseRepoFolder": "Choisissez un dépôt pour cet orchestrateur",
