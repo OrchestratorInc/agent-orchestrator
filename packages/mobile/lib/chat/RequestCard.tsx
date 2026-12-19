@@ -113,8 +113,18 @@ export function RequestCard({
 
 	// Past the last question, send the lot; otherwise on to the next one.
 	const advance = (next: Record<string, unknown>) => {
+		setValues(next);
 		if (page >= total - 1) run(onResolveInput(model.requestId ?? "", "accept", next));
 		else goTo(page + 1);
+	};
+
+	const skip = () => {
+		if (busy || !skippable) return;
+		const next = { ...values };
+		if (current.propertyName) delete next[current.propertyName];
+		if (current.freeText) delete next[current.freeText.name];
+		setDraft("");
+		advance(next);
 	};
 
 	const answer = (value: unknown, property?: string) => {
@@ -125,9 +135,7 @@ export function RequestCard({
 		}
 		const name = property ?? current.propertyName;
 		if (!name) return;
-		const next = { ...values, [name]: value };
-		setValues(next);
-		advance(next);
+		advance({ ...values, [name]: value });
 	};
 
 	// Several answers: each option toggles, and the question moves on only when
@@ -282,7 +290,7 @@ export function RequestCard({
 							accessibilityState={{ disabled: busy }}
 							disabled={busy}
 							android_ripple={textFeedback.android_ripple}
-							onPress={() => { if (page < total - 1) goTo(page + 1); else run(onResolveInput(model.requestId ?? "", "accept", values)); }}
+							onPress={skip}
 							style={({ pressed }) => [styles.skip, pressed && textFeedback.pressed, busy && styles.dim]}
 						>
 							<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.skipText}>Skip</Text>
