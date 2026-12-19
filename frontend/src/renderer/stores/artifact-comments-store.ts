@@ -330,6 +330,22 @@ export function threadNoteText(thread: LocalArtifactThread, commentId?: string):
 	return thread.comments.filter((comment) => !commentId || comment.id === commentId).map((comment) => comment.body.trim()).filter(Boolean).join("\n\n");
 }
 
+/** Threads a Send N that did not finish got to the agent, with the text it has: the next one skips them. */
+export const deliveredThreads = new Map<string, string>();
+
+/** Counts notes sent any way toward their file's unfinished Send N, which ends once every open thread went. */
+function countDelivered(pending: Record<string, PendingArtifact>, ids: readonly string[]): void {
+	for (const { comments, threads = [] } of Object.values(pending)) {
+		const open = threads.filter((thread) => !thread.resolvedAt);
+		const sent = comments.filter((note) => note.threadId && ids.includes(note.id));
+		if (sent.length === 0 || !open.some((thread) => deliveredThreads.has(thread.id))) continue;
+		for (const thread of open) {
+			if (sent.some((note) => note.threadId === thread.id && note.feedback === threadNoteText(thread))) deliveredThreads.set(thread.id, threadNoteText(thread));
+		}
+		if (open.every((thread) => deliveredThreads.get(thread.id) === threadNoteText(thread))) for (const thread of open) deliveredThreads.delete(thread.id);
+	}
+}
+
 /** Applies `change` to the list's threads, updating the text of their notes waiting in the chat box. */
 function changeThreads(state: ArtifactCommentsState, key: string, change: (threads: LocalArtifactThread[]) => LocalArtifactThread[]): Partial<ArtifactCommentsState> | ArtifactCommentsState {
 	const artifact = state.pending[key];
@@ -391,7 +407,7 @@ function pruned(state: ArtifactCommentsState, gone: (entry: PendingArtifact) => 
 	};
 }
 
-export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => ({
+export const useArtifactCommentsStore = create<ArtifactCommentsState>((set, get) => ({
 	pending: readPending(),
 	sending: [],
 	pickingFor: null,
@@ -483,13 +499,16 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => (
 		}
 		return { sending, ...(pending === state.pending ? {} : { pending }) };
 	}),
-	settle: (ids) => set((state) => {
-		// Their threads stay on the file, and can go to chat again.
-		const pending = withoutComments(state.pending, ids);
-		const listed = state.sending.some((id) => ids.includes(id));
-		if (pending === state.pending && !listed) return state;
-		return { pending, sending: listed ? state.sending.filter((id) => !ids.includes(id)) : state.sending };
-	}),
+	settle: (ids) => {
+		countDelivered(get().pending, ids);
+		set((state) => {
+			// Their threads stay on the file, and can go to chat again.
+			const pending = withoutComments(state.pending, ids);
+			const listed = state.sending.some((id) => ids.includes(id));
+			if (pending === state.pending && !listed) return state;
+			return { pending, sending: listed ? state.sending.filter((id) => !ids.includes(id)) : state.sending };
+		});
+	},
 	clear: (key) => set((state) => {
 		// Comments on their way are the send's to settle; the rest go.
 		const artifact = state.pending[key];

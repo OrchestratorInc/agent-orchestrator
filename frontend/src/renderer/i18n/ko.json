@@ -7353,7 +7353,6 @@
 	"artifactComments.local.line": "{{line}}번째 줄",
 	"artifactComments.local.wholeFile": "파일 전체",
 	"artifactComments.local.listLabel": "아직 보내지 않은 댓글",
-	"artifactComments.local.buttonCount": "댓글: 보내지 않음 {{count}}개",
 	"artifactComments.local.chatLine": "<file>{{name}}</file>에 <strong>{{comments}}</strong>",
 	"artifactComments.local.count_one": "댓글 {{count}}개",
 	"artifactComments.local.count_other": "댓글 {{count}}개",

@@ -1,4 +1,4 @@
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	artifactCommentAnchorKey,
@@ -18,6 +18,9 @@ import { ShownLocalNote, useDismissShown } from "./LocalArtifactComments";
  * file's media takes comments on a point, a box or a moment of it.
  */
 export const LocalMediaCommentsContext = createContext<ArtifactCommentQueue | null>(null);
+
+/** Told while the media view is drawn: without it (SVG source, a failed load) its threads open at the bottom of the view. */
+export const LocalMediaDrawnContext = createContext<((drawn: boolean) => void) | null>(null);
 
 // The box itself takes the stage's width less its margins, at most its own: never wider than a narrow pane.
 const BOX_CLASS = "absolute right-2 z-overlay flex w-80 max-w-[calc(100%-1rem)] flex-col";
@@ -54,6 +57,11 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 }) {
 	const { t } = useTranslation();
 	const { addAt, canSend, comments, key } = queue;
+	const setDrawn = useContext(LocalMediaDrawnContext);
+	useLayoutEffect(() => {
+		setDrawn?.(true);
+		return () => setDrawn?.(false);
+	}, [setDrawn]);
 	const threads = useMemo(() => comments.flatMap((comment) => asThread(comment) ?? []), [comments]);
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
 	const pickedRef = useRef(picked);

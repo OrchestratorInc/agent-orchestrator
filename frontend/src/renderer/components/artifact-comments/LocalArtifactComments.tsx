@@ -421,11 +421,11 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 	return <>{marks}{lost}</>;
 }
 
-/** A note with no place on the page, opened from the chat box: its box floats at the bottom of the view. */
-export function LocalUnplacedNote({ queue }: { queue: ArtifactCommentQueue }) {
+/** A note with no place on the page, opened from the chat box or the thread list: its box floats at the bottom of the view. */
+export function LocalUnplacedNote({ mediaDrawn = false, queue }: { mediaDrawn?: boolean; queue: ArtifactCommentQueue }) {
 	const { comments, key } = queue;
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
-	const shown = shownId ? comments.find((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line" || comment.place.kind === "described")) : undefined;
+	const shown = shownId ? comments.find((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line" || comment.place.kind === "described" || (comment.place.kind === "media" && !mediaDrawn))) : undefined;
 	return shown ? <UnplacedNoteBox comment={shown} key={shown.id} queue={queue} /> : null;
 }
 
@@ -446,7 +446,7 @@ export function UnplacedNoteBox({ comment, queue }: { comment: PendingArtifactCo
 	);
 }
 
-/** An unpublished file's Comments button: toggles comment mode, with its count of notes in the chat box. */
+/** An unpublished file's Comments button: toggles comment mode, with its count of open threads. */
 export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) {
 	const { t } = useTranslation();
 	const count = useArtifactCommentsStore((state) => state.pending[queueKey]?.threads?.filter((thread) => !thread.resolvedAt).length ?? 0);
@@ -457,7 +457,7 @@ export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) 
 		<ArtifactCommentsCountButton
 			count={count}
 			countTestId="local-artifact-comments-count"
-			label={count > 0 ? `${label} · ${t("artifactComments.local.buttonCount", { count })}` : label}
+			label={count > 0 ? `${label} · ${t("artifactComments.buttonCount", { n: count })}` : label}
 			onToggle={() => setPicking(picking ? null : queueKey)}
 			pressed={picking}
 			tooltip={label}

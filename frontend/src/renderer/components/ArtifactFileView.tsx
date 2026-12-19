@@ -4,7 +4,7 @@ import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIden
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
-import { LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
 import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
@@ -123,6 +123,7 @@ export function ArtifactFileView({
 		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],
 	);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const [mediaDrawn, setMediaDrawn] = useState(false);
 	// The Send bar sits under the scrolling content, so the zoom never scales or moves it.
 	const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
 	const [editing, setEditing] = useState(initialEditing && !readOnly);
@@ -182,7 +183,9 @@ export function ArtifactFileView({
 				{/* Room under the last lines for the threads bar, which floats over the file. */}
 				<div className={cn("h-full origin-top-left", local && queue.threads.length > 0 && "pb-16")} ref={contentRef}>
 					<LocalMediaCommentsContext.Provider value={local ? queue : null}>
+					<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
 					<FileContentPane active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} />
+					</LocalMediaDrawnContext.Provider>
 					</LocalMediaCommentsContext.Provider>
 				</div>
 			</div>
@@ -190,7 +193,7 @@ export function ArtifactFileView({
 			<div className="shrink-0" ref={setFooterHost} />
 			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} />}
 			{local ? <LocalArtifactCommentMarks containerRef={scrollRef} queue={queue} /> : null}
-			{local ? <LocalUnplacedNote queue={queue} /> : null}
+			{local ? <LocalUnplacedNote mediaDrawn={mediaDrawn} queue={queue} /> : null}
 		</div>
 	);
 }

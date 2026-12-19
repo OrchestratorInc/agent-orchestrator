@@ -7353,7 +7353,6 @@
 	"artifactComments.local.line": "Zeile {{line}}",
 	"artifactComments.local.wholeFile": "Ganze Datei",
 	"artifactComments.local.listLabel": "Noch nicht gesendete Kommentare",
-	"artifactComments.local.buttonCount": "Kommentare: {{count}} nicht gesendet",
 	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> zu <file>{{name}}</file>",
 	"artifactComments.local.count_one": "{{count}} Kommentar",
 	"artifactComments.local.count_other": "{{count}} Kommentare",

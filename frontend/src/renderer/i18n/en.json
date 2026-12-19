@@ -7333,7 +7333,6 @@
 	"artifactComments.local.line": "Line {{line}}",
 	"artifactComments.local.wholeFile": "Whole file",
 	"artifactComments.local.listLabel": "Comments not sent yet",
-	"artifactComments.local.buttonCount": "Comments: {{count}} not sent",
 	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> on <file>{{name}}</file>",
 	"artifactComments.local.count_one": "{{count}} comment",
 	"artifactComments.local.count_other": "{{count}} comments",

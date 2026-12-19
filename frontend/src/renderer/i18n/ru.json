@@ -7839,7 +7839,6 @@
 	"artifactComments.local.line": "Строка {{line}}",
 	"artifactComments.local.wholeFile": "Весь файл",
 	"artifactComments.local.listLabel": "Неотправленные комментарии",
-	"artifactComments.local.buttonCount": "Комментарии: не отправлено {{count}}",
 	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> к <file>{{name}}</file>",
 	"artifactComments.local.count_one": "{{count}} комментарий",
 	"artifactComments.local.count_few": "{{count}} комментария",

@@ -7333,7 +7333,6 @@
 	"artifactComments.local.line": "{{line}}. satır",
 	"artifactComments.local.wholeFile": "Tüm dosya",
 	"artifactComments.local.listLabel": "Henüz gönderilmemiş yorumlar",
-	"artifactComments.local.buttonCount": "Yorumlar: {{count}} gönderilmedi",
 	"artifactComments.local.chatLine": "<file>{{name}}</file> üzerinde <strong>{{comments}}</strong>",
 	"artifactComments.local.count_one": "{{count}} yorum",
 	"artifactComments.local.count_other": "{{count}} yorum",

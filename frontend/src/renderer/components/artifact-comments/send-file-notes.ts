@@ -22,10 +22,10 @@ export async function sendFileNotes(key: string, owner: { sessionId: string; hos
 			releaseCarriedArtifactComments(carried);
 			throw error;
 		}
+		onSent?.(carried.ids);
 		settleCarriedArtifactComments(carried);
 		for (const id of carried.ids) left.delete(id);
 		sent += carried.ids.length;
-		onSent?.(carried.ids);
 	}
 	for (const id of await sendLongArtifactNotes({ held: heldArtifactNoteIds(sessionId, hostId), hostId, ids: left, key, maxBytes, onSent, send: deliver, sessionId })) {
 		left.delete(id);

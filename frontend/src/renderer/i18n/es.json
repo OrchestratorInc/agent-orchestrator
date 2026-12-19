@@ -7595,7 +7595,6 @@
 	"artifactComments.local.line": "Línea {{line}}",
 	"artifactComments.local.wholeFile": "Todo el archivo",
 	"artifactComments.local.listLabel": "Comentarios aún sin enviar",
-	"artifactComments.local.buttonCount": "Comentarios: {{count}} sin enviar",
 	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> en <file>{{name}}</file>",
 	"artifactComments.local.count_one": "{{count}} comentario",
 	"artifactComments.local.count_many": "{{count}} comentarios",

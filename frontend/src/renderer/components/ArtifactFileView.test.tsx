@@ -3,6 +3,7 @@ import { FileAnnotationSendBar } from "./WorkspaceDiffView";
 import { useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import type { ArtifactCommentPlace } from "../../shared/artifact-comment-batch";
+import { imageCommentAnchor } from "../../shared/artifact-comments";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -682,6 +683,21 @@ describe("ArtifactFileView", () => {
 		await screen.findByText("Ship on Monday.");
 		act(() => useArtifactCommentsStore.getState().setShown({ key, id }));
 		expect(within(await screen.findByTestId("local-thread-card")).getByText("Say which Friday")).toBeInTheDocument();
+	});
+
+	it("opens an image's thread at the bottom of the view while its picture is not drawn, as in an SVG's source or after a failed load", async () => {
+		fetchMock.mockImplementation(async () => new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+		const key = artifactCommentsKey("sess-media", "logo.svg");
+		const id = addNote(key, { sessionId: "sess-media", path: "logo.svg", name: "logo.svg" }, { kind: "media", anchor: imageCommentAnchor({ x: 0.5, y: 0.5, w: 0, h: 0 }) }, "Move it left");
+		renderWithQuery(<ArtifactFileView artifactName="logo.svg" path="logo.svg" rawUrl={RAW_URL} sessionId="sess-media" />);
+		const picture = (await screen.findByTestId("svg-note-view")).querySelector("img")!;
+		act(() => useArtifactCommentsStore.getState().setShown({ key, id }));
+		expect(within(screen.getByTestId("svg-note-view")).getByTestId("local-thread-card")).toBeInTheDocument();
+		expect(screen.getAllByTestId("local-thread-card")).toHaveLength(1);
+
+		fireEvent.error(picture);
+		expect(screen.queryByTestId("svg-note-view")).not.toBeInTheDocument();
+		expect(within(screen.getByTestId("local-thread-card")).getByText("Move it left")).toBeInTheDocument();
 	});
 
 	it("leaves room under the file's last lines for the threads bar once a file has threads", async () => {

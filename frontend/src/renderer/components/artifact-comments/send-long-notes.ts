@@ -40,8 +40,8 @@ export async function sendLongArtifactNotes({ held, ids, key, maxBytes, onSent, 
 			throw error;
 		}
 		partsSent.delete(note.id);
-		store.settle([note.id]);
 		onSent?.([note.id]);
+		store.settle([note.id]);
 		done.push(note.id);
 	}
 	return done;

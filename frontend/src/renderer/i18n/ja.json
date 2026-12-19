@@ -7353,7 +7353,6 @@
 	"artifactComments.local.line": "{{line}} 行目",
 	"artifactComments.local.wholeFile": "ファイル全体",
 	"artifactComments.local.listLabel": "未送信のコメント",
-	"artifactComments.local.buttonCount": "コメント: 未送信 {{count}} 件",
 	"artifactComments.local.chatLine": "<file>{{name}}</file> に <strong>{{comments}}</strong>",
 	"artifactComments.local.count_one": "{{count}} 件のコメント",
 	"artifactComments.local.count_other": "{{count}} 件のコメント",

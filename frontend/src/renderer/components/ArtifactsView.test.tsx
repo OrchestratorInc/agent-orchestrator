@@ -1505,6 +1505,20 @@ describe("ArtifactsView", () => {
 		expect(within(screen.getByRole("dialog", { name: "pricing.md" })).getByTestId("artifact-file-preview")).toHaveAttribute("data-published", "true");
 	});
 
+	it("keeps a published PDF's own comments in its preview, as its page takes none", async () => {
+		const user = userEvent.setup();
+		const review = session("ao-pdf", "Review report", [{ name: "report.pdf", updatedAt: "2026-10-11T10:00:00Z" }]);
+		review.artifactFiles![0].rawUrl = "http://127.0.0.1:3002/report.pdf?raw=true";
+		review.artifactFiles![0].shareUrl = "https://share.test/report";
+		mocks.workspaces = [{ id: "ao", name: "AO", path: "/code/ao", sessions: [{ ...review, status: "terminated" }] }];
+		renderView();
+
+		await user.click(within(artifactList()).getByRole("button", { name: /^report\.pdf/ }));
+		const preview = within(screen.getByRole("dialog", { name: "report.pdf" })).getByTestId("artifact-file-preview");
+		expect(preview).toHaveAttribute("data-published", "false");
+		expect(preview).toHaveAttribute("data-no-feedback", "false");
+	});
+
 	it("takes comments in a live session's file's preview with no chat box, and opens the session at the file once they are sent", async () => {
 		const user = userEvent.setup();
 		const review = session("ao-dock", "Review notes", [{ name: "draft.md", updatedAt: "2026-10-11T10:00:00Z" }, { name: "pricing.md", updatedAt: "2026-10-11T10:00:00Z" }]);

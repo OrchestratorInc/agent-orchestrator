@@ -7335,7 +7335,6 @@
 	"artifactComments.local.line": "第 {{line}} 行",
 	"artifactComments.local.wholeFile": "整个文件",
 	"artifactComments.local.listLabel": "尚未发送的评论",
-	"artifactComments.local.buttonCount": "评论：{{count}} 条未发送",
 	"artifactComments.local.chatLine": "<file>{{name}}</file> 上的 <strong>{{comments}}</strong>",
 	"artifactComments.local.count_one": "{{count}} 条评论",
 	"artifactComments.local.count_other": "{{count}} 条评论",

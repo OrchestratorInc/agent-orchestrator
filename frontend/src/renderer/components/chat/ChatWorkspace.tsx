@@ -904,6 +904,8 @@ function OfflineRemoteTerminal() {
 	return <div className="flex h-full items-center justify-center text-sm text-muted-foreground" role="status">{t("remote.hostOffline")}</div>;
 }
 
+const NO_ARTIFACT_NOTES: readonly SessionArtifactNotes[] = [];
+
 /**
  * Do not mount any renderer draft owner until the daemon incarnation has
  * authoritatively claimed its storage scope. The activation transition itself
@@ -911,8 +913,6 @@ function OfflineRemoteTerminal() {
  * then only fail closed against the successor lease. If storage alone fails,
  * Chat still mounts, but with an in-memory composer that owns no saved drafts.
  */
-const NO_ARTIFACT_NOTES: readonly SessionArtifactNotes[] = [];
-
 export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const { snapshot, session, draftOwner, uiSessionId = draftOwner?.sessionId ?? snapshot.sessionId } = props;
 	const draftScope = useMemo<ChatDraftScope>(

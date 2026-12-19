@@ -85,6 +85,33 @@ describe("useArtifactCommentQueue", () => {
 		expect(sendMessage.mock.calls.slice(before).map(([text]) => text).join()).toContain("aaa");
 	});
 
+	it("sends every thread again once the rest of a failed Send N went from the chat box, but not once they were only taken out of it", async () => {
+		const sendMessage = vi.fn<(message: string) => Promise<void>>().mockResolvedValue(undefined);
+		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", path: "plan.md", sendMessage, sessionId: "sess-q" }));
+		for (const letter of ["a", "b", "c"]) act(() => result.current.addAt({ kind: "file" }, letter.repeat(30_000)));
+		const failPartWay = async () => {
+			sendMessage.mockClear();
+			sendMessage.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+			await act(async () => { await expect(result.current.send()).rejects.toThrow("offline"); });
+			sendMessage.mockClear();
+			return artifact()!.comments.map((note) => note.id);
+		};
+		const sentNext = async () => {
+			await act(async () => { expect(await result.current.send()).toBe("sent"); });
+			return sendMessage.mock.calls.map(([text]) => text).join();
+		};
+
+		const removed = await failPartWay();
+		act(() => { for (const id of removed) useArtifactCommentsStore.getState().remove(key, id); });
+		expect(await sentNext()).not.toContain("aaa");
+
+		const settled = await failPartWay();
+		act(() => useArtifactCommentsStore.getState().settle(settled));
+		const all = await sentNext();
+		expect(all).toContain("aaa");
+		expect(all).toContain("ccc");
+	});
+
 	it("sends a delivered thread again once it has changed", async () => {
 		const sendMessage = vi.fn<(message: string) => Promise<void>>().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
 		const { result } = renderHook(() => useArtifactCommentQueue({ name: "plan.md", path: "plan.md", sendMessage, sessionId: "sess-q" }));

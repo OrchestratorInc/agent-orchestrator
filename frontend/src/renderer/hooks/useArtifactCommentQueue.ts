@@ -6,7 +6,7 @@ import type { ActiveFileAnnotationTarget, FileAnnotationModel } from "../compone
 import { sendErrorMessage, type SessionMessageSender } from "../components/artifact-comments/ArtifactChatDock";
 import { sendFileNotes } from "../components/artifact-comments/send-file-notes";
 import { heldArtifactNoteIds } from "../components/chat/ArtifactNotesCards";
-import { artifactCommentsKey, threadNoteText, useArtifactCommentsStore, useArtifactThreads, type PendingArtifactComment } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, deliveredThreads, threadNoteText, useArtifactCommentsStore, useArtifactThreads, type PendingArtifactComment } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
 
 /** An artifact beyond its path, as the views that list it know it. */
@@ -38,9 +38,6 @@ function artifactCommentPlace(target: FileAnnotationTarget): ArtifactCommentPlac
 	}
 	return { kind: "file" };
 }
-
-/** Threads a Send N that did not finish got to the agent, with the text it has: the next one skips them. */
-const deliveredThreads = new Map<string, string>();
 
 /** The comment threads on one unpublished artifact; `comments` is each open thread's place and first comment. */
 export function useArtifactCommentQueue({ artifact, canSend = true, hostId, name, onSent, path, sendMessage, sessionId }: {

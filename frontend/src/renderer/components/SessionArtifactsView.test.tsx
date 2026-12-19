@@ -564,6 +564,7 @@ describe("SessionArtifactsView", () => {
 			expect(useArtifactCommentsStore.getState().pending[byId]).toMatchObject({ path: "final/summary.html", name: "summary.html", artifactId: "art-1" });
 			expect(useArtifactCommentsStore.getState().pending[byPath]).toBeUndefined();
 			expect(await screen.findByTestId("local-artifact-comments-count")).toHaveTextContent("1");
+			expect(screen.getByRole("button", { name: /Comments, 1 open$/ })).toBeInTheDocument();
 		} finally {
 			useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null });
 		}
