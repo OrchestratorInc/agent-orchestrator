@@ -11,7 +11,7 @@ import (
 
 // museAuthFingerprint names the login Muse's ACP model list belongs to. The
 // list is account-scoped, so signing in to another account, switching between
-// OAuth and an API key, or setting META_API_KEY must invalidate the cached
+// OAuth and an API key, or changing META_API_KEY must invalidate the cached
 // catalog. Token and expiry fields are left out so a routine token refresh
 // does not force rediscovery. Only a digest is returned, never a credential.
 func museAuthFingerprint(env map[string]string) string {
@@ -23,8 +23,11 @@ func museAuthFingerprint(env map[string]string) string {
 		_, _ = hash.Write(login)
 	}
 	_, _ = hash.Write([]byte{0})
-	if envValue(env, "META_API_KEY") != "" {
-		_, _ = hash.Write([]byte("meta-api-key"))
+	// The key itself names the account, so two keys must not share a catalog.
+	// It only enters the hash, like Codex's endpoint key.
+	if key := envValue(env, "META_API_KEY"); key != "" {
+		keyDigest := sha256.Sum256([]byte(key))
+		_, _ = hash.Write(keyDigest[:])
 	}
 	return hex.EncodeToString(hash.Sum(nil)[:8])
 }
