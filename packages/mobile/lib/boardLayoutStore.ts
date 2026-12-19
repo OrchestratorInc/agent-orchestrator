@@ -5,7 +5,8 @@ import { getSyncItem, setSyncItem } from "./syncStorage";
 
 const BOARD_LAYOUT_KEY = "ao.boardLayout";
 
-let layout: BoardLayout = parse(getSyncItem(BOARD_LAYOUT_KEY));
+const savedSynchronously = getSyncItem(BOARD_LAYOUT_KEY);
+let layout: BoardLayout = parse(savedSynchronously);
 let changedSinceLoad = false;
 let loading: Promise<void> | undefined;
 const listeners = new Set<() => void>();
@@ -19,6 +20,7 @@ function emit(): void {
 }
 
 async function loadBoardLayout(): Promise<void> {
+	if (typeof savedSynchronously === "string") return;
 	let raw: string | null;
 	try {
 		raw = await AsyncStorage.getItem(BOARD_LAYOUT_KEY);
@@ -38,10 +40,11 @@ function boardLayout(): BoardLayout {
 }
 
 export function setBoardLayout(next: BoardLayout): void {
-	if (next === layout) return;
 	changedSinceLoad = true;
-	layout = next;
-	emit();
+	if (next !== layout) {
+		layout = next;
+		emit();
+	}
 	setSyncItem(BOARD_LAYOUT_KEY, next);
 	AsyncStorage.setItem(BOARD_LAYOUT_KEY, next).catch(() => undefined);
 }

@@ -86,7 +86,11 @@ function WorkerFilterMenu({
 						key={choice.layout}
 						label={choice.label}
 						selected={choice.layout === layout}
-						onClick={() => choose(layout, onSelectLayout)(choice.layout)}
+						onClick={() => {
+							close();
+							if (choice.layout !== layout) haptics.select();
+							startTransition(() => onSelectLayout(choice.layout));
+						}}
 					/>
 				))}
 				{projects.length > 1 ? <HorizontalDivider color={t.borderDefault} /> : null}
