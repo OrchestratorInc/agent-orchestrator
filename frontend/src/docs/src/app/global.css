@@ -1412,7 +1412,7 @@ a.docs-feature-card:focus-visible {
 }
 
 .docs-feature-art[data-align="center"] .docs-feature-image {
-  width: 62%;
+  width: 80%;
   border-radius: 24px 24px 0 0;
   box-shadow: 0 16px 40px -12px rgb(0 0 0 / 0.6);
 }
