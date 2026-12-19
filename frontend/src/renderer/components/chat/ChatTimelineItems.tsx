@@ -2260,8 +2260,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const reportArtifact = useCallback((href: string) => setArtifactLinks((known) => (known.includes(href) ? known : [...known, href])), []);
 	const bubbleParts = useMemo(() => {
 		if (!bubble) return undefined;
-		return replyBubbleParts(visibleText);
-	}, [bubble, visibleText]);
+		return replyBubbleParts(visibleText, renderingStreaming);
+	}, [bubble, visibleText, renderingStreaming]);
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
 	// live the row below the answer is the live status; both actions take its place
