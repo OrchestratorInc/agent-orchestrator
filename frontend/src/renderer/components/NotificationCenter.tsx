@@ -62,6 +62,7 @@ import { registerNotificationBell, useNotificationBellRing } from "../lib/notifi
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
 	allowsEveryNotification,
+	isShownInSession,
 	isNotificationAllowed,
 	remoteNotificationSource,
 	type NotificationPreferences,
@@ -480,7 +481,7 @@ export function NotificationRuntime() {
 					shownRemoteNotifications.current.delete(shownRemoteNotifications.current.keys().next().value!);
 				}
 				const { hostId, sessionId } = routeRef.current;
-				const watched = (notification.type === "needs_input" || notification.type === "turn_finished") && hostId === host.hostId &&
+				const watched = isShownInSession(notification.type) && hostId === host.hostId &&
 					sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
 					useUiStore.getState().visibleTerminalKindBySession[sessionUiKey(sessionId, hostId)] === "worker";
 				void aoBridge.notifications.show({

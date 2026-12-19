@@ -443,7 +443,7 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("in Orchestrator V2 chooses what shows in the chat, only what needs you by default", async () => {
+	it("in Orchestrator V2 turns on the summary for when you are back, off by default", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
 			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
@@ -451,9 +451,9 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("shop", undefined, undefined, true);
 
-		const chat = await screen.findByRole("button", { name: "What shows in the chat" });
-		expect(chat).toHaveTextContent("Only what needs you");
-		await chooseOption(chat, "A summary when you're back");
+		const summary = await screen.findByRole("switch", { name: "Show a summary when you're back" });
+		expect(summary).not.toBeChecked();
+		await userEvent.click(summary);
 		submitSettings();
 
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
@@ -523,7 +523,7 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
 	});
 
-	it("does not show the chat choice in project settings", async () => {
+	it("does not show the summary switch in project settings", async () => {
 		mockProject({
 			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
 			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
@@ -532,7 +532,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings();
 
 		await screen.findByText("Project One");
-		expect(screen.queryByRole("button", { name: "What shows in the chat" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Show a summary when you're back" })).not.toBeInTheDocument();
 	});
 
 	it("renders git scp-style remotes as clickable https links", async () => {

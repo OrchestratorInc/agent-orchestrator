@@ -58,6 +58,8 @@ type OutcomeDeps struct {
 	// Record shows an orchestrator message in its chat.
 	Record   func(context.Context, domain.SessionID, domain.OrchestratorMessage) error
 	Attended func() bool
+	// Notifications is which messages notify the user; nil uses the defaults. All of them reach the chat.
+	Notifications func(context.Context) domain.OrchestratorNotifications
 	// Poke makes the health loop look at follow-ups now.
 	Poke   func()
 	Now    func() time.Time
@@ -97,6 +99,8 @@ type openWake struct {
 	NotificationID string
 	// RoutineResults are the results of routine workers in the wake, shown in full under its tell.
 	RoutineResults []string
+	// NeedsUser marks a tell of plain facts about workers that need the user.
+	NeedsUser bool
 }
 
 type heldTell struct {
@@ -165,7 +169,7 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 		return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 	}
 	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
-	b.WriteString("\n\nWhat you write after your last command reaches the user as a notification. Start it with " + DigestMarker + " to put it in their digest instead, or end with no text if nothing here needs them.")
+	b.WriteString("\n\nWhat you write after your last command reaches the user in the chat. When you need something from them, end it with the question, which also notifies them. Start it with " + DigestMarker + " to put it in their digest instead, or end with no text if nothing here needs them.")
 	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 }
 
@@ -467,7 +471,7 @@ func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) b
 	return !last.IsZero() && now.Sub(last) < domain.TellQuietWindow
 }
 
-// sendTell notifies the user, unless the wake already did, and shows the tell in the chat on the wake's turn.
+// sendTell notifies the user when they want it, unless the wake already did, and shows the tell in the chat on the wake's turn.
 // A failed chat write returns the notification's ID with its error, so a retry writes only the card.
 func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) (string, error) {
 	text, detail := domain.SplitTell(message)
@@ -477,14 +481,17 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 	}
 	id := wake.NotificationID
 	if id == "" && o.d.Notify != nil {
-		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
-			Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID,
-			SourceKey: "orchestrator_message:" + wake.Key, Title: text, Body: detail,
-		})
+		intent, notify, err := o.tellNotification(ctx, wake, message, text, detail)
 		if err != nil {
 			return "", err
 		}
-		id = rec.ID
+		if notify {
+			rec, _, err := o.d.Notify(ctx, intent)
+			if err != nil {
+				return "", err
+			}
+			id = rec.ID
+		}
 	}
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
@@ -494,6 +501,34 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 		}
 	}
 	return id, nil
+}
+
+// tellNotification is the notification a tell sends, if the user wants one: when the orchestrator needs them, or
+// when it passes on a routine's result. Any other tell only shows in the chat.
+func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message, text, detail string) (ports.NotificationIntent, bool, error) {
+	wants := domain.DefaultOrchestratorNotifications()
+	if o.d.Notifications != nil {
+		wants = o.d.Notifications(ctx)
+	}
+	key := "orchestrator_message:" + wake.Key
+	switch {
+	case wake.NeedsUser || domain.AsksUser(message):
+		if !wants.NeedsYou {
+			return ports.NotificationIntent{}, false, nil
+		}
+		project, _, err := o.d.Store.GetProject(ctx, string(wake.ProjectID))
+		if err != nil {
+			return ports.NotificationIntent{}, false, err
+		}
+		return ports.OrchestratorQuestion(wake.SessionID, wake.ProjectID, cmp.Or(project.DisplayName, "Orchestrator"), message, key), true, nil
+	case wake.TriggerKind == domain.WakeTriggerRoutine || len(wake.RoutineResults) > 0:
+		return ports.NotificationIntent{
+			Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID,
+			SourceKey: key, Title: text, Body: detail,
+		}, wants.Routines, nil
+	default:
+		return ports.NotificationIntent{}, false, nil
+	}
 }
 
 func (o *Outcomes) queue(ctx context.Context, projectID domain.ProjectID, wakeKey, text string) (string, error) {
@@ -945,6 +980,7 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 		if !answered {
 			// The orchestrator never got to decide, so a worker that needs the user is told as plain facts.
 			reply, reason = strings.Join(w.Facts, " "), "turn gave no answer"
+			w.NeedsUser = true
 		}
 		if res, err := o.endWake(ctx, w, reply, reason); err != nil {
 			if now.Sub(w.StartedAt) >= WakeAbandonAfter {
@@ -995,7 +1031,12 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 		o.log(w, res)
 		return res, nil
 	}
-	if line, ok := digestLine(reply); ok {
+	line, digest := digestLine(reply)
+	if digest && domain.AsksUser(line) {
+		// A question always reaches the user, whatever it is marked as.
+		reply, digest = line, false
+	}
+	if digest {
 		if line != "" {
 			var err error
 			res = wakeResult{Outcome: domain.WakeOutcomeDigest, Reason: "digest marker", Message: line, DowngradedBy: domain.WakeDowngradeNone}

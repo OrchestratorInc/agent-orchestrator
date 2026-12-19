@@ -183,24 +183,26 @@ type AgentSwitchFailureReceipt struct {
 }
 
 type AppSetting struct {
-	ID                   int64
-	DefaultSessionMode   domain.SessionMode
-	UpdatedAt            time.Time
-	CloudOffering        bool
-	HarnessDefaults      string
-	VersionRefresh       bool
-	ComputerUse          bool
-	SessionRetentionDays int64
-	AccountHandoff       bool
-	LimitHistory         bool
-	CommitAttribution    bool
-	SkillSharing         bool
-	BotsExperience       bool
-	Canvas               bool
-	ClaudeInChrome       string
-	ArchiveOnMerge       bool
-	OrchestratorMode     string
-	NotificationsRevamp  bool
+	ID                                int64
+	DefaultSessionMode                domain.SessionMode
+	UpdatedAt                         time.Time
+	CloudOffering                     bool
+	HarnessDefaults                   string
+	VersionRefresh                    bool
+	ComputerUse                       bool
+	SessionRetentionDays              int64
+	AccountHandoff                    bool
+	LimitHistory                      bool
+	CommitAttribution                 bool
+	SkillSharing                      bool
+	BotsExperience                    bool
+	Canvas                            bool
+	ClaudeInChrome                    string
+	ArchiveOnMerge                    bool
+	OrchestratorMode                  string
+	NotificationsRevamp               bool
+	OrchestratorNeedsYouNotifications bool
+	OrchestratorRoutineNotifications  bool
 }
 
 type Automation struct {

@@ -28,14 +28,14 @@ func TestDigestOffKeepsNothingForTheUser(t *testing.T) {
 		res := r.endWith("done")
 		r.now = r.now.Add(time.Hour)
 		r.tick(r.h)
-		if res.DowngradedBy != domain.WakeDowngradePaused || !res.Held || len(r.notes) != 0 {
-			t.Fatalf("paused tell while off = %+v, notes %+v, want it held", res, r.notes)
+		if res.DowngradedBy != domain.WakeDowngradePaused || !res.Held || len(r.tells()) != 0 {
+			t.Fatalf("paused tell while off = %+v, chat %+v, want it held", res, r.tells())
 		}
 		r.setPaused(false)
 		r.tick(r.h)
 		r.tick(r.h)
-		if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
-			t.Fatalf("after the unpause: notes %+v, pending %v, want it sent once", r.notes, r.pendingDigestTexts())
+		if len(r.tells()) != 1 || len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("after the unpause: chat %+v, pending %v, want it sent once", r.tells(), r.pendingDigestTexts())
 		}
 	})
 	t.Run("lines kept while on are dropped, not shown, once it is off", func(t *testing.T) {
@@ -71,14 +71,14 @@ func TestDigestOffHeldTellSurvivesARestart(t *testing.T) {
 	r.o.held = nil
 	r.o.mu.Unlock()
 	r.tick(r.h)
-	if len(r.notes) != 0 {
+	if len(r.tells()) != 0 {
 		t.Fatal("sent inside the quiet window")
 	}
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
 	r.tick(r.h)
-	if len(r.notes) != 1 || r.notes[0].Title != "B needs you." || len(r.pendingDigestTexts()) != 0 {
-		t.Fatalf("after restart: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
+	if len(r.tells()) != 1 || r.tells()[0].Text != "B needs you." || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("after restart: chat %+v, pending %v", r.tells(), r.pendingDigestTexts())
 	}
 }
 
@@ -90,8 +90,8 @@ func TestDigestOffHeldTellReleasedNormallyIsSentOnce(t *testing.T) {
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
 	r.tick(r.h)
-	if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
-		t.Fatalf("released: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
+	if len(r.tells()) != 1 || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("released: chat %+v, pending %v", r.tells(), r.pendingDigestTexts())
 	}
 }
 
@@ -103,21 +103,21 @@ func TestDigestOffHeldTellWaitsOutAPauseAndARestart(t *testing.T) {
 	r.setPaused(true)
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
-	if len(r.notes) != 0 || r.held() != 1 {
-		t.Fatalf("while paused: notes %+v, held %d, want it still held", r.notes, r.held())
+	if len(r.tells()) != 0 || r.held() != 1 {
+		t.Fatalf("while paused: chat %+v, held %d, want it still held", r.tells(), r.held())
 	}
 	r.o.mu.Lock()
 	r.o.held = nil
 	r.o.mu.Unlock()
 	r.tick(r.h)
-	if len(r.notes) != 0 || len(r.pendingDigestTexts()) != 1 {
-		t.Fatalf("restarted while paused: notes %+v, pending %v, want its stand-in kept", r.notes, r.pendingDigestTexts())
+	if len(r.tells()) != 0 || len(r.pendingDigestTexts()) != 1 {
+		t.Fatalf("restarted while paused: chat %+v, pending %v, want its stand-in kept", r.tells(), r.pendingDigestTexts())
 	}
 	r.setPaused(false)
 	r.now = r.now.Add(time.Minute)
 	r.tick(r.h)
-	if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
-		t.Fatalf("after the unpause: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
+	if len(r.tells()) != 1 || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("after the unpause: chat %+v, pending %v", r.tells(), r.pendingDigestTexts())
 	}
 }
 
@@ -203,13 +203,13 @@ func TestOrphanedHeldTellWaitsWhileTheUserWrites(t *testing.T) {
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.userWrites()
 	r.tick(r.h)
-	if len(r.notes) != 0 {
-		t.Fatalf("sent while the user writes: %+v", r.notes)
+	if len(r.tells()) != 0 {
+		t.Fatalf("sent while the user writes: %+v", r.tells())
 	}
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
-	if len(r.notes) != 1 {
-		t.Fatalf("after the user stopped: notes %+v, want the tell", r.notes)
+	if len(r.tells()) != 1 {
+		t.Fatalf("after the user stopped: chat %+v, want the tell", r.tells())
 	}
 }
 

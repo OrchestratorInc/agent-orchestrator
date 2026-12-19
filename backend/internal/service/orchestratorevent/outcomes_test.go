@@ -21,6 +21,8 @@ type outcomeRig struct {
 	notes    []ports.NotificationIntent
 	shown    []domain.OrchestratorMessage
 	attended bool
+	// wants is which orchestrator messages notify.
+	wants domain.OrchestratorNotifications
 	// replies is what the orchestrator ended each turn by saying, by turn id.
 	replies map[string]string
 	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
@@ -51,7 +53,7 @@ func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.Turn
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState)}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.OrchestratorNotifications{NeedsYou: true, Routines: true}}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
@@ -73,8 +75,9 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 			r.shown = append(r.shown, msg)
 			return nil
 		},
-		Attended: func() bool { return r.attended },
-		Now:      func() time.Time { return r.now },
+		Attended:      func() bool { return r.attended },
+		Notifications: func(context.Context) domain.OrchestratorNotifications { return r.wants },
+		Now:           func() time.Time { return r.now },
 	})
 	r.coordinator.SetWakeComposer(r.o)
 	r.h = r.healthLoop(domain.OrchestratorModeV2)
@@ -104,6 +107,17 @@ func (r *outcomeRig) endWakeTurn(reply string) {
 		r.t.Fatal(err)
 	}
 	r.o.TurnEnded(r.ctx, rec)
+}
+
+// tells is the orchestrator's messages in the chat, without digests.
+func (r *outcomeRig) tells() []domain.OrchestratorMessage {
+	var out []domain.OrchestratorMessage
+	for _, msg := range r.shown {
+		if msg.Kind == domain.OrchestratorMessageTell {
+			out = append(out, msg)
+		}
+	}
+	return out
 }
 
 // held is how many tells wait for the user to stop writing.
@@ -326,7 +340,7 @@ func TestWakeWithoutAnAnswerTellsTheFacts(t *testing.T) {
 			r.afterGather()
 			*r.turnState = state
 			r.endWakeTurn("Let me check B's PR.")
-			if len(r.notes) != 1 || !strings.HasSuffix(r.notes[0].Title, "needs your input: Which region?") {
+			if len(r.notes) != 1 || !strings.HasSuffix(r.notes[0].Body, "needs your input: Which region?") {
 				t.Fatalf("notes = %+v, want the blocked worker's question", r.notes)
 			}
 		})
@@ -384,12 +398,13 @@ func TestTimerWakeEndedWithNoReplyIsOnlyLogged(t *testing.T) {
 
 func TestWakeEndingTellsTheUserTheFinalReply(t *testing.T) {
 	cases := map[string]struct {
-		reply string
-		tell  bool
+		reply    string
+		tell     bool
+		notifies bool
 	}{
-		"a question is told":     {reply: "PR is ready. Should I release it?", tell: true},
-		"a statement is told":    {reply: "Merged the docs PR.", tell: true},
-		"no reply sends nothing": {},
+		"a question is told and notifies":      {reply: "PR is ready. Should I release it?", tell: true, notifies: true},
+		"a statement is told in the chat only": {reply: "Merged the docs PR.", tell: true},
+		"no reply sends nothing":               {},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -405,7 +420,7 @@ func TestWakeEndingTellsTheUserTheFinalReply(t *testing.T) {
 			}
 			r.replies["turn-1"] = tc.reply
 			r.endTurn()
-			if got := len(r.notes) == 1 && r.notes[0].Title == tc.reply && len(r.shown) == 1; got != tc.tell {
+			if got := len(r.tells()) == 1 && r.tells()[0].Text == tc.reply; got != tc.tell || (len(r.notes) == 1) != tc.notifies {
 				t.Fatalf("notifications = %+v chat = %+v, want tell=%v", r.notes, r.shown, tc.tell)
 			}
 			if !tc.tell && (len(r.notes) != 0 || len(r.shown) != 0) {
@@ -438,8 +453,8 @@ func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 	if res := r.endWith("[digest]"); res.Outcome != domain.WakeOutcomeSilent || len(r.pendingDigestTexts()) != 0 || len(r.notes) != 0 {
 		t.Fatalf("a bare marker = %+v, want silent", res)
 	}
-	if r.endWith("See [digest] below."); len(r.notes) != 1 {
-		t.Fatalf("notes = %+v, want a marker mid-reply told as written", r.notes)
+	if r.endWith("See [digest] below."); len(r.tells()) != 1 {
+		t.Fatalf("chat = %+v, want a marker mid-reply told as written", r.tells())
 	}
 }
 
@@ -463,7 +478,7 @@ func TestTurnEndEndsTheWakeAtOnceAndOnlyOnce(t *testing.T) {
 	*r.turnOver = true
 	r.replies["turn-1"] = "B needs a region. I recommend us-east-1; OK?"
 	r.o.TurnEnded(r.ctx, orchestrator)
-	if len(r.notes) != 1 || r.notes[0].Title != "B needs a region. I recommend us-east-1; OK?" {
+	if len(r.notes) != 1 || r.notes[0].Body != "B needs a region. I recommend us-east-1; OK?" {
 		t.Fatalf("notes = %+v, want the reply told at the turn's end", r.notes)
 	}
 	r.tick(r.h)
@@ -482,41 +497,41 @@ func TestTellGuardrails(t *testing.T) {
 				t.Fatalf("tell %d in the same hour = %+v", i+1, res)
 			}
 		}
-		if len(r.notes) != 10 {
-			t.Fatalf("notes = %d, want every tell sent", len(r.notes))
+		if len(r.tells()) != 10 {
+			t.Fatalf("chat = %d, want every tell sent", len(r.tells()))
 		}
 	})
 	t.Run("quiet window", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.userWrites()
 		res := r.endWith("B needs you.")
-		if !res.Held || res.DowngradedBy != domain.WakeDowngradeQuietWindow || len(r.notes) != 0 {
+		if !res.Held || res.DowngradedBy != domain.WakeDowngradeQuietWindow || len(r.tells()) != 0 {
 			t.Fatalf("tell while the user writes = %+v", res)
 		}
 		r.now = r.now.Add(30 * time.Second)
 		r.tick(r.h)
-		if len(r.notes) != 0 {
+		if len(r.tells()) != 0 {
 			t.Fatal("released inside the quiet window")
 		}
 		r.now = r.now.Add(31 * time.Second)
 		r.tick(r.h)
-		if len(r.notes) != 1 || r.notes[0].Title != "B needs you." {
-			t.Fatalf("released = %+v", r.notes)
+		if len(r.tells()) != 1 || r.tells()[0].Text != "B needs you." {
+			t.Fatalf("released = %+v", r.tells())
 		}
 	})
 	t.Run("paused", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.setPaused(true)
 		res := r.endWith("done")
-		if res.Outcome != domain.WakeOutcomeDigest || res.DowngradedBy != domain.WakeDowngradePaused || len(r.notes) != 0 {
+		if res.Outcome != domain.WakeOutcomeDigest || res.DowngradedBy != domain.WakeDowngradePaused || len(r.tells()) != 0 {
 			t.Fatalf("tell while paused = %+v", res)
 		}
 	})
 	t.Run("a long reply is folded under its first two sentences", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.endWith("B is blocked. I recommend Postgres. Details: the schema needs JSON columns and we already run it.")
-		if len(r.notes) != 1 || r.notes[0].Title != "B is blocked. I recommend Postgres." || !strings.Contains(r.notes[0].Body, "JSON columns") {
-			t.Fatalf("notes = %+v", r.notes)
+		if len(r.tells()) != 1 || r.tells()[0].Text != "B is blocked. I recommend Postgres." || !strings.Contains(r.tells()[0].Detail, "JSON columns") {
+			t.Fatalf("chat = %+v", r.tells())
 		}
 	})
 }
@@ -762,7 +777,7 @@ func TestUnpauseWakeTellsWhatTheOrchestratorReplied(t *testing.T) {
 	}
 	r.replies["turn-1"] = "The deploy worker is stuck; retry it?"
 	r.endTurn()
-	if len(r.notes) != 1 || r.notes[0].Title != "The deploy worker is stuck; retry it?" {
+	if len(r.notes) != 1 || r.notes[0].Body != "The deploy worker is stuck; retry it?" {
 		t.Fatalf("notifications = %+v, want the orchestrator's reply", r.notes)
 	}
 }
@@ -804,11 +819,11 @@ func TestUserMessageCountsOnlyOnceAccepted(t *testing.T) {
 func TestHeldTellSurvivesAFailedSendAndHasADigestStandIn(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.userWrites()
-	res := r.endWith("Release is ready.")
+	res := r.endWith("Release is ready. Ship it?")
 	if !res.Held || len(r.notes) != 0 {
 		t.Fatalf("result = %+v notes = %+v, want the tell held", res, r.notes)
 	}
-	if texts := r.pendingDigestTexts(); len(texts) != 1 || texts[0] != "Release is ready." {
+	if texts := r.pendingDigestTexts(); len(texts) != 1 || texts[0] != "Release is ready. Ship it?" {
 		t.Fatalf("digest = %v, want the held tell's stand-in", texts)
 	}
 	r.notifyErr = errors.New("notifications down")
@@ -819,7 +834,7 @@ func TestHeldTellSurvivesAFailedSendAndHasADigestStandIn(t *testing.T) {
 	}
 	r.now = r.now.Add(time.Minute)
 	r.tick(r.h)
-	if len(r.notes) != 1 || r.notes[0].Title != "Release is ready." {
+	if len(r.notes) != 1 || r.notes[0].Body != "Release is ready. Ship it?" {
 		t.Fatalf("notes = %+v, want the held tell sent on retry", r.notes)
 	}
 	if texts := r.pendingDigestTexts(); len(texts) != 0 {
@@ -832,7 +847,7 @@ func TestFailedTellLeavesTheWakeOpenToRetry(t *testing.T) {
 	worker := r.session(domain.KindWorker)
 	r.report(worker, domain.ReportBlocked, "Which region?")
 	r.afterGather()
-	r.replies["turn-1"] = "Worker needs a region."
+	r.replies["turn-1"] = "Which region should the worker use?"
 	r.notifyErr = errors.New("notifications down")
 	*r.turnOver = true
 	r.setActivity(r.orchestratorID(), domain.ActivityIdle)
@@ -841,7 +856,7 @@ func TestFailedTellLeavesTheWakeOpenToRetry(t *testing.T) {
 		t.Fatalf("notes = %+v open = %+v, want the wake kept after the failed send", r.notes, r.o.open)
 	}
 	r.tick(r.h)
-	if len(r.notes) != 1 || r.notes[0].Title != "Worker needs a region." || len(r.o.open) != 0 {
+	if len(r.notes) != 1 || r.notes[0].Body != "Which region should the worker use?" || len(r.o.open) != 0 {
 		t.Fatalf("notes = %+v open = %+v, want the reply sent on retry", r.notes, r.o.open)
 	}
 }
@@ -851,7 +866,7 @@ func TestFailedChatWriteRetriesOnlyTheCardOnTheWakesTurn(t *testing.T) {
 	worker := r.session(domain.KindWorker)
 	r.report(worker, domain.ReportBlocked, "Which region?")
 	r.afterGather()
-	r.replies["turn-1"] = "Worker needs a region."
+	r.replies["turn-1"] = "Which region should the worker use?"
 	r.recordErr = errors.New("no conversation yet")
 	*r.turnOver = true
 	r.setActivity(r.orchestratorID(), domain.ActivityIdle)
@@ -896,8 +911,8 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 		r.setPaused(true)
 		r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
 		r.tick(r.h)
-		if len(r.notes) != 0 {
-			t.Fatalf("notes = %+v, want nothing sent while paused", r.notes)
+		if len(r.tells()) != 0 {
+			t.Fatalf("chat = %+v, want nothing sent while paused", r.tells())
 		}
 		if texts := r.pendingDigestTexts(); len(texts) != 1 {
 			t.Fatalf("digest = %v, want the tell left as its digest line", texts)
@@ -910,8 +925,8 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 		r.endWith("Second is ready.")
 		r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
 		r.tick(r.h)
-		if len(r.notes) != 2 || r.notes[0].Title != "First is ready." || r.notes[1].Title != "Second is ready." {
-			t.Fatalf("notes = %+v, want both tells sent", r.notes)
+		if len(r.tells()) != 2 || r.tells()[0].Text != "First is ready." || r.tells()[1].Text != "Second is ready." {
+			t.Fatalf("chat = %+v, want both tells sent", r.tells())
 		}
 		if texts := r.pendingDigestTexts(); len(texts) != 0 {
 			t.Fatalf("digest = %v, want nothing left to the digest", texts)
@@ -924,7 +939,7 @@ func TestReleasedHeldTellRespectsPauseAndThePingCap(t *testing.T) {
 func TestNotifiedHeldTellRetriesItsCardPastTheReleaseGuards(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.userWrites()
-	r.endWith("Release is ready.")
+	r.endWith("Release is ready. Ship it?")
 	r.now = r.now.Add(domain.TellQuietWindow + time.Minute)
 	r.recordErr = errors.New("no conversation yet")
 	_ = r.h.Tick(r.ctx)
