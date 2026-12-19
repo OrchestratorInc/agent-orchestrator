@@ -176,6 +176,92 @@ type Service struct {
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
 	botHomeSync        BotHomeSync
+	mcpOrigins         MCPServerOrigins
+	mcpOriginsMu       sync.Mutex
+	mcpOriginsGen      uint64
+	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
+}
+
+// MCPServerOrigins resolves configured remote MCP server origins by server name.
+type MCPServerOrigins func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string
+
+type mcpOriginsKey struct {
+	sessionID domain.SessionID
+	harness   domain.AgentHarness
+	workspace string
+	repoPath  string
+}
+
+type mcpOriginsEntry struct {
+	origins   map[string]string
+	expiresAt time.Time
+}
+
+const mcpOriginsCacheTTL = 30 * time.Second
+
+// SetMCPServerOrigins installs the fallback lookup for missing MCP server origins.
+func (s *Service) SetMCPServerOrigins(lookup MCPServerOrigins) {
+	s.mcpOriginsMu.Lock()
+	s.mcpOrigins = lookup
+	s.mcpOriginsGen++
+	s.mcpOriginsCache = nil
+	s.mcpOriginsMu.Unlock()
+}
+
+func (s *Service) fillMCPServerOrigins(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string, servers []domain.ConversationMCPServer) []domain.ConversationMCPServer {
+	if len(servers) == 0 {
+		return servers
+	}
+	missing := false
+	for _, server := range servers {
+		if server.Origin == "" {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return servers
+	}
+	s.mcpOriginsMu.Lock()
+	lookup := s.mcpOrigins
+	gen := s.mcpOriginsGen
+	key := mcpOriginsKey{sessionID: sessionID, harness: harness, workspace: workspace, repoPath: repoPath}
+	var origins map[string]string
+	cached := false
+	if lookup != nil {
+		if entry, ok := s.mcpOriginsCache[key]; ok && time.Now().Before(entry.expiresAt) {
+			origins = entry.origins
+			cached = true
+		}
+	}
+	s.mcpOriginsMu.Unlock()
+	if lookup == nil {
+		return servers
+	}
+	if !cached {
+		origins = lookup(ctx, sessionID, harness, workspace, repoPath)
+		if ctx.Err() == nil {
+			s.mcpOriginsMu.Lock()
+			if s.mcpOriginsGen == gen {
+				if s.mcpOriginsCache == nil || len(s.mcpOriginsCache) >= 64 {
+					s.mcpOriginsCache = make(map[mcpOriginsKey]mcpOriginsEntry)
+				}
+				s.mcpOriginsCache[key] = mcpOriginsEntry{origins: origins, expiresAt: time.Now().Add(mcpOriginsCacheTTL)}
+			}
+			s.mcpOriginsMu.Unlock()
+		}
+	}
+	if len(origins) == 0 {
+		return servers
+	}
+	out := make([]domain.ConversationMCPServer, len(servers))
+	copy(out, servers)
+	for i := range out {
+		if out[i].Origin == "" {
+			out[i].Origin = origins[out[i].Name]
+		}
+	}
+	return out
 }
 
 // OrchestratorUserMessage hears a message the user is sending an orchestrator. The note it returns travels
@@ -680,6 +766,13 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if writesOnlyArtifacts {
 		cfg.NoFileEdits = true
 	}
+	// The mode V2 gave this session; the user's own returns once V2 no longer does.
+	v2Mode := permissionsFixed || (writesOnlyArtifacts && cfg.Kind == domain.KindSubagent)
+	if writesOnlyArtifacts && cfg.Kind == domain.KindSubagent && (cfg.ProviderConversationID == "" || cfg.ForkFirstStart) {
+		if chosenPermissions, err = s.subagentModeOutsideV2(ctx, cfg); err != nil {
+			return nil, err
+		}
+	}
 	if target := cfg.AwakeReconnectTarget; target != nil {
 		s.mu.Lock()
 		candidate, exists := s.awakeInterrupted[owner]
@@ -1109,7 +1202,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// model when rebuilding a controller after a daemon restart; the caller's
 	// session default must not silently replace it.
 	if cfg.ProviderConversationID != "" {
-		modeChanged := !permissionsFixed && restoreReplacedMode(&conversation)
+		modeChanged := !v2Mode && restoreReplacedMode(&conversation)
 		applyConversationSettings(&cfg, conversation.Settings)
 		// A V2 orchestrator's saved mode gives way to the fixed one, and is saved
 		// so every reader agrees. The user's own returns once nothing fixes it.
@@ -2704,6 +2797,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 
 	return Snapshot{
 		Conversation:                     rows.Conversation,
@@ -2825,6 +2919,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
 	return Snapshot{
 		Conversation:                     rows.Conversation,
 		ActiveBranch:                     rows.ActiveBranch,
@@ -3602,6 +3697,90 @@ func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartCon
 		return "", false, nil
 	}
 	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
+}
+
+// subagentModeOutsideV2 is the mode a V2 orchestrator's subagent would start in
+// had V2 not bypassed its orchestrator: no looser than the mode V2 replaced.
+func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (ports.PermissionMode, error) {
+	id, seen := cfg.SessionID, map[domain.SessionID]bool{}
+	for !seen[id] {
+		seen[id] = true
+		record, ok, err := s.sessions.GetSession(ctx, id)
+		if err != nil {
+			return "", errors.Errorf("read session %s for its permission mode: %w", id, err)
+		}
+		if !ok {
+			return cfg.Permissions, nil
+		}
+		if record.Kind == domain.KindSubagent && record.ParentSessionID != "" {
+			id = record.ParentSessionID
+			continue
+		}
+		conversation, err := s.store.ConversationForSession(ctx, id)
+		if errors.Is(err, domain.ErrNoConversation) {
+			return cfg.Permissions, nil
+		}
+		if err != nil {
+			return "", errors.Errorf("read conversation of %s for its permission mode: %w", id, err)
+		}
+		if conversation.ReplacedApprovalMode == nil {
+			return cfg.Permissions, nil
+		}
+		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeAuto))
+		return s.loosestWithin(ctx, cfg.Harness, cfg.Permissions, ceiling)
+	}
+	return cfg.Permissions, nil
+}
+
+// loosestWithin is mode when it is no looser than ceiling, else the loosest the agent supports that is.
+func (s *Service) loosestWithin(ctx context.Context, harness domain.AgentHarness, mode, ceiling ports.PermissionMode) (ports.PermissionMode, error) {
+	rank := func(mode ports.PermissionMode) int {
+		return slices.Index(ports.PermissionModesStrictestFirst, domain.PortablePermissionMode(harness, mode))
+	}
+	limit := slices.Index(ports.PermissionModesStrictestFirst, ceiling)
+	if rank(cmp.Or(mode, ports.PermissionModeAuto)) <= limit {
+		return mode, nil
+	}
+	supported, err := s.PermissionModes(ctx, harness)
+	if err != nil {
+		return "", errors.Errorf("permission modes for %s: %w", harness, err)
+	}
+	best := ceiling
+	found := false
+	for _, candidate := range supported {
+		if rank(candidate) <= limit && (!found || rank(candidate) > rank(best)) {
+			best, found = candidate, true
+		}
+	}
+	return best, nil
+}
+
+// releasedSettings is the source's settings, with the mode V2 replaced put back
+// when V2 no longer sets it: a chat still running from V2 holds the old one.
+func (s *Service) releasedSettings(ctx context.Context, source *Controller) domain.ConversationSettings {
+	settings := source.Settings()
+	conversation, err := s.store.ConversationForSession(ctx, source.sessionID)
+	if err != nil || conversation.ReplacedApprovalMode == nil || s.sessions == nil {
+		return settings
+	}
+	record, ok, err := s.sessions.GetSession(ctx, source.sessionID)
+	if err != nil || !ok {
+		return settings
+	}
+	if held, err := s.heldByV2(ctx, record, source.harness); err != nil || held {
+		return settings
+	}
+	settings.ApprovalMode = cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeAuto)
+	return settings
+}
+
+// heldByV2 reports whether V2 still sets this session's mode.
+func (s *Service) heldByV2(ctx context.Context, record domain.SessionRecord, harness domain.AgentHarness) (bool, error) {
+	if record.Kind == domain.KindSubagent {
+		return s.orchestratorWritesOnlyArtifacts(ctx, StartConfig{SessionID: record.ID, Kind: record.Kind, Harness: harness})
+	}
+	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, harness)
+	return fixed, err
 }
 
 // restoreReplacedMode puts back the user's mode that V2 replaced, and reports

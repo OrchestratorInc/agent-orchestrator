@@ -89,6 +89,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
@@ -562,7 +563,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		HibernationEnabled:  settingsSvc.ChatHibernationEnabled,
 		// V2 orchestrators run with permissions bypassed and offer no mode picker.
 		OrchestratorPermissionsFixed: func(ctx context.Context) (bool, error) {
-			mode, err := settingsSvc.ReadOrchestratorMode(ctx)
+			mode, err := settingsSvc.LoadOrchestratorMode(ctx)
 			return mode == domain.OrchestratorModeV2, err
 		},
 		VersionRefresh: func() (time.Duration, bool) {
@@ -1033,7 +1034,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if githubRepos != nil {
 		sessionSvc.SetGitHubRepositoryResolver(githubRepos)
 	}
-	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos, DataDir: cfg.DataDir, ProjectFiles: sessMgr, SupportsChat: chatDrivers.SupportsChat, OrchestratorMode: settingsSvc.ReadOrchestratorMode})
+	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos, DataDir: cfg.DataDir, ProjectFiles: sessMgr, SupportsChat: chatDrivers.SupportsChat, OrchestratorMode: settingsSvc.LoadOrchestratorMode})
 	sessMgr.SetOwnedRootRepairer(projectSvc)
 	// Neither project creation nor session start saves an uninstalled fallback:
 	// when no launchable agent is found, empty roles stay empty so the next
@@ -1106,7 +1107,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
-	healthLoop.AddTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
+	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
 	healthDone := healthLoop.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
@@ -1171,6 +1172,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// desktop-launched daemon's PATH rarely includes.
 	cuaDriver := cuadriver.New()
 	systemInstall.SetSystemTargetResolver(systeminstall.TargetCuaDriver, cuaDriver.Locate)
+	dictationService := dictation.New(cfg.DataDir)
+	defer dictationService.Close()
 	computerUse := computeruse.New(cuaDriver, cfg.DataDir)
 	// Computer-use calls run only while "Let agents use this computer" is on,
 	// and it turns on only with Cua Driver installed.
@@ -1185,7 +1188,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return settingsSvc.ComputerUseEnabled(ctx) || hostID != ""
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
-	sessMgr.SetOrchestratorMode(settingsSvc.ReadOrchestratorMode)
+	sessMgr.SetOrchestratorMode(settingsSvc.LoadOrchestratorMode)
 	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
 		go func() {
 			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -1200,6 +1203,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
+	chatSvc.SetMCPServerOrigins(func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string {
+		var env map[string]string
+		if agentAccountSvc != nil {
+			env, _ = agentAccountSvc.SessionLaunchEnv(ctx, sessionID, harness)
+		}
+		return connectors.NativeOrigins(ctx, harness, workspace, repoPath, env)
+	})
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})
@@ -1602,7 +1612,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
-		OrchestratorMode:   settingsSvc.OrchestratorMode,
+		OrchestratorMode:     settingsSvc.OrchestratorMode,
+		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
+
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
@@ -1616,6 +1628,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		AgentAccounts:      freshAccountUsage{agentAccountSvc, usagePipeline},
 		SystemChecks:       systemChecks,
 		Installer:          systemInstall,
+		Dictation:          dictationService,
 		ComputerUse:        computerUse,
 		Sessions:           sessionSvc,
 		SessionMoves:       sessionSvc,

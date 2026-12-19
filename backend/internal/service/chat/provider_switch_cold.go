@@ -186,11 +186,11 @@ func (s *Service) coldSwitchProvider(
 			return err
 		}
 		if conversation.ReplacedApprovalMode != nil {
-			_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, record.Harness)
+			held, err := s.heldByV2(ctx, record, record.Harness)
 			if err != nil {
 				return err
 			}
-			if !fixed {
+			if !held {
 				restoreReplacedMode(&conversation)
 			}
 		}

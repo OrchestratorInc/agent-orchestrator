@@ -9,6 +9,7 @@
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
@@ -65,7 +66,10 @@ const settingsReadTimeoutMs = 10_000;
 // ("AO daemon is starting"); without a refetch the whole cloud offering stays
 // hidden until a manual reload. Poll like the workspace query so it self-heals
 // once the daemon is ready.
-const settingsRefetchInterval = 15_000;
+const settingsRefetchInterval = (query: Query<Settings>) => {
+	if (query.state.status === "error" || query.state.data === undefined) return 15_000;
+	return query.queryKey.length > 1 || getEventsConnectionState() !== "connected" ? 15_000 : 60_000;
+};
 
 export function settingsQueryOptions(hostId?: string) {
 	return {

@@ -158,19 +158,18 @@ func (s *Service) SetOrchestratorModeChanged(changed func(context.Context, domai
 
 // OrchestratorMode is the saved mode, V1 when it cannot be read.
 func (s *Service) OrchestratorMode(ctx context.Context) domain.OrchestratorMode {
-	snapshot, err := s.store.GetAppSettings(ctx)
+	mode, err := s.LoadOrchestratorMode(ctx)
 	if err != nil {
 		return domain.OrchestratorModeV1
 	}
-	return snapshot.OrchestratorMode.WithDefault()
+	return mode
 }
 
-// ReadOrchestratorMode is OrchestratorMode for a caller that must not take a
-// failed read for V1, such as one that fixes a V2 orchestrator's permissions.
-func (s *Service) ReadOrchestratorMode(ctx context.Context) (domain.OrchestratorMode, error) {
+// LoadOrchestratorMode is the saved mode, or the error that kept it from being read.
+func (s *Service) LoadOrchestratorMode(ctx context.Context) (domain.OrchestratorMode, error) {
 	snapshot, err := s.store.GetAppSettings(ctx)
 	if err != nil {
-		return "", errors.Errorf("read app settings: %w", err)
+		return "", err
 	}
 	return snapshot.OrchestratorMode.WithDefault(), nil
 }

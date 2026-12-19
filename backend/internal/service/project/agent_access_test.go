@@ -68,6 +68,9 @@ func TestManager_V2AgentsCannotChangeTheirAccessThroughTheConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		unreal := stored()
+		unreal.Worker.Harness = domain.HarnessUnreal
+		wantCode(t, write(agent, unreal), "ORCHESTRATOR_ACCESS_USER_ONLY")
 		cfg := stored()
 		cfg.AgentRules, cfg.Paused, cfg.PreRemove = "be brief", true, []string{}
 		if err := write(agent, cfg); err != nil {

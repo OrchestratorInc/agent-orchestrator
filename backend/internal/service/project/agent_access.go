@@ -32,6 +32,11 @@ func (m *Service) refuseAgentAccessChange(ctx context.Context, id string, next d
 		return apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
 	if sameAccess(row.Config, next) {
+		// Unreal Agent runs only bypassed, so choosing it for workers allows bypass.
+		if next.Worker.Harness == domain.HarnessUnreal && row.Config.Worker.Harness != domain.HarnessUnreal {
+			return apierr.Forbidden("ORCHESTRATOR_ACCESS_USER_ONLY",
+				"Unreal Agent runs with permissions bypassed, so an agent cannot make it the worker agent in Orchestrator V2. Ask the user to change it in the app.")
+		}
 		return nil
 	}
 	return apierr.Forbidden("ORCHESTRATOR_ACCESS_USER_ONLY",

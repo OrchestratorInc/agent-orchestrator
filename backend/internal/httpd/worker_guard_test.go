@@ -41,6 +41,11 @@ func guardedRouter(mode domain.OrchestratorMode, worker bool) http.Handler {
 		method, pattern, _ := strings.Cut(key, " ")
 		r.Method(method, pattern, http.HandlerFunc(echo))
 	}
+	for key := range userSettingRoutes {
+		method, pattern, _ := strings.Cut(key, " ")
+		r.Method(method, pattern, http.HandlerFunc(echo))
+	}
+	r.Post("/api/v1/sessions/{sessionId}/provider-switch", echo)
 	r.Post("/api/v1/reports", echo)
 	r.Get("/api/v1/sessions", echo)
 	r.Get("/api/v1/projects", echo)
@@ -199,5 +204,59 @@ func TestOrchestratedWorkerCheckCoversAWorkersSubagents(t *testing.T) {
 		if got := check(context.Background(), id); got != want {
 			t.Errorf("%s: orchestrated worker = %v, want %v", id, got, want)
 		}
+	}
+}
+
+// Agents cannot change what agents may do on this machine in Orchestrator V2.
+func TestWorkerGuardKeepsAgentAccessSettingsForTheUserInV2(t *testing.T) {
+	v2, v1 := guardedRouter(domain.OrchestratorModeV2, false), guardedRouter(domain.OrchestratorModeV1, false)
+	for key := range userSettingRoutes {
+		method, path, _ := strings.Cut(key, " ")
+		if rec := guardedCall(t, v2, method, path, "ao-1", `{}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "SETTINGS_USER_ONLY") {
+			t.Fatalf("%s from a V2 agent = %d %s, want SETTINGS_USER_ONLY", key, rec.Code, rec.Body.String())
+		}
+		if rec := guardedCall(t, v2, method, path, "", `{}`); rec.Code != http.StatusOK {
+			t.Fatalf("%s from the user = %d, want 200", key, rec.Code)
+		}
+		if rec := guardedCall(t, v1, method, path, "ao-1", `{}`); rec.Code != http.StatusOK {
+			t.Fatalf("%s from a V1 agent = %d, want 200", key, rec.Code)
+		}
+	}
+}
+
+func TestWorkerGuardRefusesV2AgentsSwitchingASessionToBypass(t *testing.T) {
+	const path = "/api/v1/sessions/ao-2/provider-switch"
+	for body, want := range map[string]int{
+		`{"targetHarness":"claude-code","permissionMode":"bypass-permissions"}`:   http.StatusForbidden,
+		`{"targetHarness":"claude-code","permissionMode":" bypass-permissions "}`: http.StatusForbidden,
+		`{"targetHarness":"codex","permissionMode":"default"}`:                    http.StatusForbidden,
+		`{"permissionMode":"default"}`:                                            http.StatusForbidden,
+		`{"targetHarness":"unreal-agent"}`:                                        http.StatusForbidden,
+		`{`:                                                                       http.StatusForbidden,
+		`{"targetHarness":"claude-code","permissionMode":"default"}`:              http.StatusOK,
+		`{"targetHarness":"codex","permissionMode":"auto"}`:                       http.StatusOK,
+		`{"targetHarness":"codex","model":"m"}`:                                   http.StatusOK,
+	} {
+		rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, path, "ao-1", body)
+		if rec.Code != want || (want == http.StatusOK && rec.Body.String() != body) {
+			t.Fatalf("switch %s = %d %s, want %d", body, rec.Code, rec.Body.String(), want)
+		}
+		if rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, path, "", body); rec.Code != http.StatusOK {
+			t.Fatalf("switch %s by the user = %d, want 200", body, rec.Code)
+		}
+	}
+}
+
+func TestWorkerGuardRefusesUserOnlyRequestsWhenTheModeCannotBeRead(t *testing.T) {
+	r := chi.NewRouter()
+	r.Use(caller.Middleware)
+	guard := &workerGuard{
+		routes: r, mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV1 },
+		loadMode: func(context.Context) (domain.OrchestratorMode, error) { return "", errors.New("settings unavailable") },
+	}
+	r.Use(guard.middleware)
+	r.Delete("/api/v1/projects/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	if rec := guardedCall(t, r, http.MethodDelete, "/api/v1/projects/p1", "ao-1", ""); rec.Code < http.StatusInternalServerError {
+		t.Fatalf("project rm with an unreadable mode = %d, want a server error", rec.Code)
 	}
 }

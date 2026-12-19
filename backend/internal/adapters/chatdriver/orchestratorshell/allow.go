@@ -56,9 +56,36 @@ func (c *checker) visit(node syntax.Node) bool {
 		return c.refuse("let is not allowed")
 	case *syntax.CoprocClause:
 		return c.refuse("coproc is not allowed")
+	case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.CStyleLoop:
+		// Arithmetic runs a command substitution held in a variable's text.
+		return c.refuse("shell arithmetic is not allowed")
+	case *syntax.ExtGlob:
+		// zsh reads *(e:'cmd':) as a glob that runs cmd.
+		return c.refuse("extended globs are not allowed")
+	case *syntax.UnaryTest:
+		if n.Op == syntax.TsVarSet || n.Op == syntax.TsRefVar {
+			return c.refuse("testing variables with " + n.Op.String() + " is not allowed")
+		}
+	case *syntax.BinaryTest:
+		switch n.Op {
+		case syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
+			return c.refuse("shell arithmetic is not allowed")
+		}
+	case *syntax.WordIter:
+		if protectedVariable(n.Name.Value) {
+			return c.refuse("setting " + n.Name.Value + " is not allowed")
+		}
 	case *syntax.ParamExp:
-		if n.Exp != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
-			return c.refuse("assigning inside an expansion is not allowed")
+		if n.Excl || n.Index != nil || n.Slice != nil {
+			return c.refuse("indirect, indexed and sliced expansions are not allowed")
+		}
+		if n.Exp != nil {
+			switch n.Exp.Op {
+			case syntax.AssignUnset, syntax.AssignUnsetOrNull:
+				return c.refuse("assigning inside an expansion is not allowed")
+			case syntax.OtherParamOps:
+				return c.refuse("transforming an expansion is not allowed")
+			}
 		}
 	case *syntax.Redirect:
 		if reason := c.redirect(n); reason != "" {
@@ -68,6 +95,12 @@ func (c *checker) visit(node syntax.Node) bool {
 		for _, assign := range n.Assigns {
 			if protectedVariable(assign.Name.Value) {
 				return c.refuse("setting " + assign.Name.Value + " is not allowed")
+			}
+			if assign.Index != nil || assign.Array != nil {
+				return c.refuse("arrays are not allowed")
+			}
+			if len(n.Args) > 0 && !slices.Contains(commandEnv, assign.Name.Value) {
+				return c.refuse("setting " + assign.Name.Value + " for a command is not allowed")
 			}
 		}
 		if len(n.Args) == 0 {
@@ -109,10 +142,25 @@ func (c *checker) redirect(r *syntax.Redirect) string {
 	return ""
 }
 
+// commandEnv may be set for one command: they change only how it prints.
+var commandEnv = []string{"LANG", "LC_ALL", "TZ", "NO_COLOR", "COLUMNS"}
+
+// GitConfigPath reports a path git would read its config from. Config can name
+// programs, so an agent that may run git must not write one anywhere.
+func GitConfigPath(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+		if strings.EqualFold(part, ".git") {
+			return true
+		}
+	}
+	base := strings.ToLower(filepath.Base(path))
+	return base == "config" || base == "config.worktree" || base == ".gitconfig" || base == ".gitmodules"
+}
+
 // writable reports a literal absolute path inside the artifacts folder or a
 // temp folder (the folder itself included).
 func (c *checker) writable(path string) bool {
-	if !filepath.IsAbs(path) {
+	if !filepath.IsAbs(path) || GitConfigPath(path) {
 		return false
 	}
 	for _, dir := range writableDirs(c.artifactsDir) {
@@ -147,6 +195,9 @@ func (c *checker) call(words []*syntax.Word) string {
 		args = append(args, arg{text: text, literal: literal})
 	}
 	if name == "ao" {
+		if reason := checkAO(c, args); reason != "" {
+			return "ao: " + reason
+		}
 		return ""
 	}
 	if slices.Contains(readOnlyCommands, name) {
@@ -167,10 +218,10 @@ func (c *checker) call(words []*syntax.Word) string {
 
 // readOnlyCommands only read, print or wait, whatever their arguments.
 var readOnlyCommands = []string{
-	":", "[", "basename", "cat", "cd", "cmp", "column", "comm", "cut", "date",
-	"df", "diff", "dirname", "du", "echo", "egrep", "false", "fgrep", "file",
+	":", "basename", "cat", "cd", "cmp", "column", "comm", "cut", "date",
+	"df", "diff", "dirname", "du", "echo", "egrep", "false", "fgrep",
 	"grep", "head", "hostname", "id", "jq", "ls", "nl", "printenv", "pwd",
-	"realpath", "seq", "sleep", "stat", "tail", "test", "tr", "true", "type",
+	"realpath", "seq", "sleep", "stat", "tail", "tr", "true", "type",
 	"uname", "wait", "wc", "which", "whoami",
 }
 
@@ -182,11 +233,19 @@ type commandCheck struct {
 }
 
 var checkedCommands = map[string]commandCheck{
+	"test": {dynamicArgs: true, fn: checkTest},
+	"[":    {dynamicArgs: true, fn: checkTest},
+	"file": {fn: func(_ *checker, args []arg) string {
+		if bundledShortFlag(args, 'C') {
+			return "-C is not allowed"
+		}
+		return refuseFlags(args, "--compile")
+	}},
 	"printf": {fn: func(_ *checker, args []arg) string {
 		return refuseFlags(args, "-v")
 	}},
 	"rg": {fn: func(_ *checker, args []arg) string {
-		return refuseFlags(args, "--pre")
+		return refuseFlags(args, "--pre", "--hostname-bin")
 	}},
 	"sort": {fn: func(_ *checker, args []arg) string {
 		if bundledShortFlag(args, 'o') {
@@ -204,10 +263,16 @@ var checkedCommands = map[string]commandCheck{
 		return ""
 	}},
 	"tree": {fn: func(_ *checker, args []arg) string {
-		return refuseFlags(args, "-o")
+		if bundledShortFlag(args, 'o') || bundledShortFlag(args, 'R') {
+			return "-o and -R are not allowed"
+		}
+		return refuseFlags(args, "--output")
 	}},
 	"base64": {fn: func(_ *checker, args []arg) string {
-		return refuseFlags(args, "-o", "--output")
+		if bundledShortFlag(args, 'o') {
+			return "-o is not allowed"
+		}
+		return refuseFlags(args, "--output")
 	}},
 	"uniq": {fn: func(_ *checker, args []arg) string {
 		if len(operands(args)) > 1 {
@@ -234,9 +299,16 @@ var checkedCommands = map[string]commandCheck{
 		return ""
 	}},
 	"cp": {fn: func(c *checker, args []arg) string {
+		// A copied link could be written through later, so a folder copy follows links.
+		follows := slices.ContainsFunc(args, func(a arg) bool { return a.text == "-L" || a.text == "-RL" || a.text == "-rL" })
 		for _, a := range args {
 			switch a.text {
-			case "-r", "-R", "-p", "-v", "-f", "-n":
+			case "-L", "-RL", "-rL", "-p", "-v", "-f", "-n":
+				continue
+			case "-r", "-R":
+				if !follows {
+					return "copy folders with -RL"
+				}
 				continue
 			}
 			if strings.HasPrefix(a.text, "-") {
@@ -246,6 +318,9 @@ var checkedCommands = map[string]commandCheck{
 		files := operands(args)
 		if len(files) < 2 || !c.writable(files[len(files)-1]) {
 			return "copies may go only into the artifacts folder"
+		}
+		if slices.ContainsFunc(files, GitConfigPath) {
+			return "copying git config is not allowed"
 		}
 		return ""
 	}},
@@ -259,30 +334,64 @@ var gitReadOnly = map[string]func([]arg) string{
 	"status": nil, "log": nil, "diff": nil, "show": nil, "rev-parse": nil,
 	"ls-files": nil, "ls-tree": nil, "blame": nil, "shortlog": nil, "describe": nil,
 	"merge-base": nil, "cat-file": nil, "show-ref": nil, "rev-list": nil,
-	"grep": func(args []arg) string { return refuseFlags(args, "-O", "--open-files-in-pager") },
-	"fetch": func(args []arg) string {
-		return refuseFlags(args, "--upload-pack", "--recurse-submodules")
-	},
-	"branch": listOnly("--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"),
-	"tag":    listOnly("--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"),
-	"remote": func(args []arg) string {
-		if ops := operands(args); len(ops) > 0 && ops[0] != "get-url" && ops[0] != "show" {
-			return "only listing remotes is allowed"
+	"grep": func(args []arg) string {
+		if bundledShortFlag(args, 'O') {
+			return "-O is not allowed"
 		}
-		return ""
+		return refuseFlags(args, "--open-files-in-pager")
 	},
-	"worktree": firstOperandIn("list"),
-	"stash":    firstOperandIn("list", "show"),
-	"reflog":   firstOperandIn("show"),
-	"config": func(args []arg) string {
-		for _, a := range args {
-			switch a.text {
-			case "--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--global", "--local":
-				return ""
-			}
+	"fetch":    checkGitFetch,
+	"branch":   checkGitList,
+	"tag":      checkGitList,
+	"remote":   firstArgIn(true, "-v", "--verbose", "get-url", "show"),
+	"worktree": firstArgIn(false, "list"),
+	"stash":    firstArgIn(false, "list", "show"),
+	"reflog":   firstArgIn(true, "show"),
+	"config":   checkGitConfig,
+}
+
+// checkGitFetch allows updating remote-tracking refs: no flag that names a
+// program or a config, and no refspec that writes another ref.
+func checkGitFetch(args []arg) string {
+	if reason := onlyFlags(args, "-p", "--prune", "-t", "--tags", "-n", "--no-tags", "-q", "--quiet", "-v", "--verbose",
+		"--all", "--dry-run", "--depth=", "--deepen=", "--unshallow", "--progress", "--no-progress"); reason != "" {
+		return reason
+	}
+	for i, op := range operands(args) {
+		remoteURL := i == 0 && (strings.Contains(op, "://") || strings.HasPrefix(op, "git@"))
+		if strings.HasPrefix(op, "+") || strings.Contains(op, "::") || (strings.Contains(op, ":") && !remoteURL) {
+			return "fetching into a named ref is not allowed"
 		}
+	}
+	return ""
+}
+
+// checkGitList allows listing branches or tags; a name without a listing flag would create one.
+func checkGitList(args []arg) string {
+	patterns := []string{"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"}
+	if reason := onlyFlags(args, append([]string{"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "-i", "--ignore-case",
+		"--show-current", "--format=", "--sort=", "--column", "--no-column", "--color", "--no-color", "--abbrev=", "--no-abbrev",
+		"--contains=", "--no-contains=", "--merged=", "--no-merged=", "--points-at="}, patterns...)...); reason != "" {
+		return reason
+	}
+	listing := slices.ContainsFunc(args, func(a arg) bool {
+		name, _, _ := strings.Cut(a.text, "=")
+		return slices.Contains(patterns, name)
+	})
+	if len(operands(args)) > 0 && !listing {
+		return "only listing is allowed"
+	}
+	return ""
+}
+
+// checkGitConfig allows reads: one read action, and no flag outside the list.
+func checkGitConfig(args []arg) string {
+	reads := []string{"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
+	if !slices.ContainsFunc(args, func(a arg) bool { return slices.Contains(reads, a.text) }) {
 		return "only reading config is allowed"
-	},
+	}
+	return onlyFlags(args, append([]string{"--global", "--local", "--system", "--worktree", "--show-origin", "--show-scope",
+		"--name-only", "-z", "--null", "--includes", "--no-includes", "--type=", "--bool", "--int", "--path"}, reads...)...)
 }
 
 var gitWriteFlags = []string{"--output", "--ext-diff"}
@@ -357,68 +466,135 @@ func checkGHAPI(args []arg) string {
 	if hasDynamic(args) {
 		return "computed gh api arguments are not allowed"
 	}
-	for i, a := range args {
-		switch {
-		case a.text == "-X" || a.text == "--method":
-			if i+1 >= len(args) || !strings.EqualFold(args[i+1].text, "GET") {
+	for i := 0; i < len(args); i++ {
+		name, value, hasValue := ghAPIFlag(args[i].text)
+		if name == "" {
+			continue
+		}
+		takesValue, ok := ghAPIFlags[name]
+		if !ok {
+			return name + " is not allowed; only GET requests without a body are"
+		}
+		if !takesValue {
+			continue
+		}
+		if !hasValue {
+			if i++; i >= len(args) {
+				return name + " needs a value"
+			}
+			value = args[i].text
+		}
+		switch name {
+		case "--method":
+			if !strings.EqualFold(value, "GET") {
 				return "only GET requests are allowed"
 			}
-		case strings.HasPrefix(a.text, "--method="):
-			if !strings.EqualFold(strings.TrimPrefix(a.text, "--method="), "GET") {
-				return "only GET requests are allowed"
-			}
-		case strings.HasPrefix(a.text, "-X") && len(a.text) > 2:
-			if !strings.EqualFold(a.text[2:], "GET") {
-				return "only GET requests are allowed"
+		case "--header":
+			if header, _, _ := strings.Cut(value, ":"); !strings.EqualFold(strings.TrimSpace(header), "Accept") &&
+				!strings.EqualFold(strings.TrimSpace(header), "X-GitHub-Api-Version") {
+				return "only Accept and X-GitHub-Api-Version headers are allowed"
 			}
 		}
-	}
-	if reason := refuseFlags(args, "-f", "-F", "--field", "--raw-field", "--input"); reason != "" {
-		return "request bodies are not allowed (" + reason + ")"
 	}
 	return ""
 }
 
-func listOnly(listFlags ...string) func([]arg) string {
-	return func(args []arg) string {
-		listing := false
-		for _, a := range args {
-			if slices.Contains(listFlags, a.text) || strings.HasPrefix(a.text, "--contains=") ||
-				strings.HasPrefix(a.text, "--merged=") || strings.HasPrefix(a.text, "--points-at=") {
-				listing = true
-			}
-			switch a.text {
-			case "-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "--delete", "--move", "--copy",
-				"--force", "--set-upstream-to", "--unset-upstream", "--edit-description", "--track", "-s", "-e":
-				return a.text + " is not allowed"
-			}
-			if strings.HasPrefix(a.text, "--set-upstream-to=") {
-				return "--set-upstream-to is not allowed"
-			}
-		}
-		if len(operands(args)) > 0 && !listing {
-			return "only listing is allowed"
-		}
-		return ""
-	}
+// ghAPIFlags are the gh api flags an orchestrator may pass, and whether each takes a value.
+var ghAPIFlags = map[string]bool{
+	"--method": true, "--header": true, "--jq": true, "--template": true, "--preview": true, "--hostname": true, "--cache": true,
+	"--include": false, "--paginate": false, "--slurp": false, "--silent": false, "--verbose": false, "--help": false,
 }
 
-func firstOperandIn(allowed ...string) func([]arg) string {
+// ghAPIFlag reads one flag by its long name. -i takes no value, so others may
+// follow it in one argument (-iXGET); any other flag ends the argument.
+func ghAPIFlag(text string) (name, value string, hasValue bool) {
+	if strings.HasPrefix(text, "--") {
+		return strings.Cut(text, "=")
+	}
+	if len(text) < 2 || text[0] != '-' {
+		return "", "", false
+	}
+	short := strings.TrimLeft(text[1:], "i")
+	if short == "" {
+		return "--include", "", false
+	}
+	long := map[byte]string{'X': "--method", 'H': "--header", 'q': "--jq", 't': "--template", 'p': "--preview"}[short[0]]
+	if long == "" {
+		return "-" + short[:1], "", false
+	}
+	value = strings.TrimPrefix(short[1:], "=")
+	return long, value, value != ""
+}
+
+// firstArgIn requires the first argument to be one of allowed, or none when bare is set.
+func firstArgIn(bare bool, allowed ...string) func([]arg) string {
 	return func(args []arg) string {
-		if ops := operands(args); len(ops) == 0 || !slices.Contains(allowed, ops[0]) {
+		if len(args) == 0 && bare {
+			return ""
+		}
+		if len(args) == 0 || !slices.Contains(allowed, args[0].text) {
 			return "only " + strings.Join(allowed, "/") + " is allowed"
 		}
+		if strings.HasPrefix(args[0].text, "-") && len(args) > 1 {
+			return "only " + args[0].text + " alone is allowed"
+		}
 		return ""
 	}
 }
 
-// refuseFlags refuses any of flags, alone or as --flag=value / -ovalue.
+// onlyFlags refuses any flag not in allowed. An entry ending in = takes a value in the same argument.
+func onlyFlags(args []arg, allowed ...string) string {
+	for _, a := range args {
+		if a.text == "--" {
+			return ""
+		}
+		if !strings.HasPrefix(a.text, "-") || a.text == "-" {
+			continue
+		}
+		name := a.text
+		if flag, _, ok := strings.Cut(a.text, "="); ok {
+			name = flag + "="
+		}
+		if !slices.Contains(allowed, name) {
+			return a.text + " is not allowed"
+		}
+	}
+	return ""
+}
+
+// checkTest refuses -v and -R, which evaluate a subscript in their operand, and
+// a computed argument that could turn out to be one of them.
+func checkTest(_ *checker, args []arg) string {
+	comparisons := []string{"=", "==", "!=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
+	unary := []string{"-n", "-z", "-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h"}
+	for i, a := range args {
+		if a.literal {
+			if a.text == "-v" || a.text == "-R" {
+				return "testing variables is not allowed"
+			}
+			continue
+		}
+		operand := i > 0 && args[i-1].literal && (slices.Contains(comparisons, args[i-1].text) || slices.Contains(unary, args[i-1].text))
+		compared := i+1 < len(args) && args[i+1].literal && slices.Contains(comparisons, args[i+1].text)
+		if !operand && !compared {
+			return "a computed argument is allowed only beside an operator"
+		}
+	}
+	return ""
+}
+
+// refuseFlags refuses any of flags, alone or as --flag=value / -ovalue. Many
+// tools accept a shortened long flag, so any prefix of one is refused too.
 func refuseFlags(args []arg, flags ...string) string {
 	for _, a := range args {
 		if a.text == "--" {
 			return ""
 		}
+		long, _, _ := strings.Cut(a.text, "=")
 		for _, flag := range flags {
+			if len(long) > 2 && strings.HasPrefix(long, "--") && strings.HasPrefix(flag, long) {
+				return flag + " is not allowed"
+			}
 			if a.text == flag || strings.HasPrefix(a.text, flag+"=") ||
 				(len(flag) == 2 && flag[0] == '-' && flag[1] != '-' && strings.HasPrefix(a.text, flag)) {
 				return flag + " is not allowed"
@@ -443,8 +619,13 @@ func bundledShortFlag(args []arg, flag byte) bool {
 
 func operands(args []arg) []string {
 	var out []string
+	flags := true
 	for _, a := range args {
-		if !strings.HasPrefix(a.text, "-") || a.text == "-" {
+		if flags && a.text == "--" {
+			flags = false
+			continue
+		}
+		if !flags || !strings.HasPrefix(a.text, "-") || a.text == "-" {
 			out = append(out, a.text)
 		}
 	}
@@ -507,10 +688,11 @@ func shellWrapper(words []*syntax.Word) (string, bool) {
 func protectedVariable(name string) bool {
 	switch name {
 	case "PATH", "HOME", "ENV", "BASH_ENV", "IFS", "PS4", "PROMPT_COMMAND", "SHELL",
-		"EDITOR", "VISUAL", "PAGER", "NODE_OPTIONS", "SHELLOPTS", "BASHOPTS", "CDPATH":
+		"EDITOR", "VISUAL", "PAGER", "NODE_OPTIONS", "SHELLOPTS", "BASHOPTS", "CDPATH",
+		"BROWSER", "ZDOTDIR", "FPATH", "NULLCMD", "READNULLCMD", "TMPDIR", "LESSOPEN", "LESSCLOSE":
 		return true
 	}
-	for _, prefix := range []string{"GIT_", "GH_", "XDG_", "LD_", "DYLD_", "BASH_FUNC_", "AO_", "JQ_", "RIPGREP_"} {
+	for _, prefix := range []string{"GIT_", "GH_", "XDG_", "LD_", "DYLD_", "BASH_FUNC_", "AO_", "SSH_", "JQ_", "RIPGREP_"} {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}
@@ -523,6 +705,9 @@ func protectedVariable(name string) bool {
 func wordText(word *syntax.Word) (string, bool) {
 	if word == nil {
 		return "", false
+	}
+	if word.Lit() == "[" {
+		return "[", true
 	}
 	var b strings.Builder
 	for i, part := range word.Parts {

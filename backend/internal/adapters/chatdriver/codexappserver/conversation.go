@@ -28,7 +28,7 @@ import (
 
 // eventBuffer bounds the normalized event stream. Deltas are dropped when a
 // consumer falls this far behind; lifecycle events are not.
-const eventBuffer = 4096
+const eventBuffer = 512
 
 // approvalWait bounds how long the provider is left blocked on an unanswered
 // approval. Codex holds its turn until the client replies, so an approval nobody
@@ -1237,7 +1237,7 @@ func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
 		return false
 	}
 	for _, path := range paths {
-		if !sessionartifacts.Contains(c.writableDir, path) {
+		if !sessionartifacts.Contains(c.writableDir, path) || orchestratorshell.GitConfigPath(path) {
 			return false
 		}
 	}
