@@ -18,6 +18,7 @@ import (
 	aoconfig "github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/jsonc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
@@ -588,11 +589,8 @@ func withOpenCodeAutoCompactOff(env map[string]string) (map[string]string, error
 func openCodeConfigWithoutAutoCompact(content string) (string, error) {
 	config := map[string]any{}
 	if strings.TrimSpace(content) != "" {
-		if err := json.Unmarshal([]byte(content), &config); err != nil {
+		if err := jsonc.UnmarshalObject([]byte(content), &config); err != nil {
 			return "", errors.Errorf("%s must be a JSON object: %w", openCodeConfigContentEnv, err)
-		}
-		if config == nil {
-			config = map[string]any{}
 		}
 	}
 	compaction, ok := config["compaction"].(map[string]any)
@@ -612,7 +610,7 @@ func openCodeConfigWithoutAutoCompact(content string) (string, error) {
 // leaving OpenCode's own default. Content it cannot read is returned unchanged.
 func openCodeConfigWithAutoCompactRestored(content string) string {
 	var config map[string]any
-	if err := json.Unmarshal([]byte(content), &config); err != nil || config == nil {
+	if err := jsonc.UnmarshalObject([]byte(content), &config); err != nil || config == nil {
 		return content
 	}
 	compaction, ok := config["compaction"].(map[string]any)
