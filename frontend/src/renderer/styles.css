@@ -1138,6 +1138,24 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	);
 }
 
+/* Project row clearance for its hover actions: size tokens only, set by
+ * data-project-action-count (one to five actions) on the row's menu button. */
+[data-project-action-count="1"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-single);
+}
+[data-project-action-count="2"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions);
+}
+[data-project-action-count="3"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-pinned);
+}
+[data-project-action-count="4"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-four);
+}
+[data-project-action-count="5"] {
+	--sidebar-project-actions: var(--size-sidebar-project-actions-five);
+}
+
 /* Sidebar chrome clearance: size tokens only — set by data-topbar-offset on the
  * fixed sidebar container so top/height/overlay pad share one offset. */
 [data-topbar-offset="toolbar"] {
@@ -2527,6 +2545,26 @@ textarea,
 .sidebar-tree-item {
 	position: relative;
 	padding-left: var(--tree-indent);
+}
+
+/* A session nested under the session that started it sits 12px further in per
+   level (--session-depth), on top of its row's usual inset. */
+li[data-session-depth] {
+	padding-left: calc(var(--session-indent, 0px) + var(--session-depth) * 12px);
+}
+
+li.sidebar-tree-item[data-session-depth] {
+	padding-left: calc(var(--tree-indent) + var(--session-depth) * 12px);
+}
+
+/* An archived session the tree shows for the live sessions it started. */
+li[data-session-archived] {
+	opacity: 0.6;
+}
+
+/* The session graph's zoom, set from its controls. */
+.session-graph-zoom {
+	zoom: var(--graph-zoom, 1);
 }
 
 .sidebar-tree::before,
