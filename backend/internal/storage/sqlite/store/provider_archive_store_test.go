@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -139,5 +140,39 @@ func TestProviderArchiveSweepCompactsSettledRows(t *testing.T) {
 	}
 	if archiveTurnEvent(t, s, conversation, session, "keyed-delta", "message.delta", "t1", "m1", old, nil) {
 		t.Fatal("a swept event was archived again on replay")
+	}
+}
+
+func TestFailedSessionDeleteKeepsReplayKeys(t *testing.T) {
+	s, session, conversation, dbPath := guardedConversationFixture(t)
+	ctx := context.Background()
+	archiveTurnEvent(t, s, conversation, session, "start", "turn.started", "t1", "", histClock, nil)
+	archiveTurnEvent(t, s, conversation, session, "delta-1", "message.delta", "t1", "m1", histClock, nil)
+	archiveTurnEvent(t, s, conversation, session, "end", "turn.completed", "t1", "", histClock, nil)
+
+	raw := openRawDB(t, filepath.Dir(dbPath))
+	for _, query := range []string{
+		`UPDATE sessions SET is_terminated = 1`,
+		`CREATE TRIGGER refuse_session_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+	} {
+		if _, err := raw.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if deleted, err := s.DeleteTerminatedSession(ctx, session); err == nil || deleted {
+		t.Fatalf("delete = %v, %v; want the refused delete to fail", deleted, err)
+	}
+	if archiveTurnEvent(t, s, conversation, session, "delta-1", "message.delta", "t1", "m1", histClock, nil) {
+		t.Fatal("a failed session delete let a compacted delta replay")
+	}
+
+	if _, err := raw.ExecContext(ctx, `DROP TRIGGER refuse_session_delete`); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := s.DeleteTerminatedSession(ctx, session); err != nil || !deleted {
+		t.Fatalf("delete = %v, %v; want deleted", deleted, err)
+	}
+	if n := countRows(t, raw, `SELECT COUNT(*) FROM conversation_provider_event_keys`); n != 0 {
+		t.Fatalf("%d replay keys outlived their session", n)
 	}
 }
