@@ -9,6 +9,7 @@ import { prDetailsLoadQueryKey, usePRDetailsLoad } from "../../hooks/usePRDetail
 import { agentLabel } from "../../lib/agent-options";
 import { sessionUiKey } from "../../lib/hosts";
 import { formatTimeCompact } from "../../lib/format-time";
+import { prDetailsStatus } from "../../lib/pr-display";
 import { reviewCommentIsOpen, reviewerRowKey, type ReviewComment, type ReviewPRBlock, type ReviewReviewer, type ReviewReviewerStatus } from "../../lib/review-comments";
 import { replyQuote } from "../../../../../packages/shared/review/review-messages";
 import { cn } from "../../lib/utils";
@@ -258,6 +259,8 @@ function ReviewPRBlockView({
 
 	// Nothing to read: one row, the PR and its menus, with no list to open.
 	if (comments.length === 0) {
+		const status = block.provider && prDetailsStatus(block.provider, { cloud: false, failed: detailsFailed });
+		const label = status === "pending" ? t("inspector.loadingReviews") : t("inspector.review.noComments");
 		return (
 			<article className="min-w-0 rounded-lg border border-border/60" data-testid="review-pr-block">
 				<div className="flex w-full min-w-0 select-none items-center gap-2 py-2.5 pr-2 pl-3" data-testid="review-pr-row">
@@ -267,7 +270,7 @@ function ReviewPRBlockView({
 						<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
 						<span className="text-caption tabular-nums text-passive">
 							{meta}
-							{detailsFailed ? null : ` · ${t("inspector.review.noComments")}`}
+							{detailsFailed ? null : ` · ${label}`}
 						</span>
 					</span>
 					<span className="flex shrink-0 items-center gap-1">{toolbar}</span>
