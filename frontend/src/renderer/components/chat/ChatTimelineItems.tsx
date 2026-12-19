@@ -1816,7 +1816,9 @@ export function HumanMessage({
 	const actionRowClass = cn("flex h-7 items-center gap-1", status ? "-mt-0.5" : "mt-1");
 	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
 	const bubbleChat = useContext(BubbleReplies);
-	const timeStamped = useContext(TimeStampedMessages).has(message.id) && !queued;
+	// Only a turn drawn as bubbles: a bot's chat keeps the orchestrator's history above its switch line as it was.
+	const stamps = useContext(TimeStampedMessages);
+	const timeStamped = bubbleChat && stamps.has(message.id) && !queued;
 	const messageActions = (
 		<>
 			<MessageTimestamp createdAt={message.createdAt} timeOnly={bubbleChat} />

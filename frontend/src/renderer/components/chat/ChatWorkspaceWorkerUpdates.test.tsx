@@ -1576,6 +1576,19 @@ describe("the V1 → V2 marker", () => {
 		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
 	});
 
+	it("puts a time over the person's messages below the line only, not over the orchestrator's history above it", () => {
+		const said = (turnId: string, minute: number, text: string): ConversationMessage => ({ ...automation(turnId, minute, text), id: `${turnId}-ask`, origin: "human" });
+		renderBotChat([
+			{ ...said("t1", 1, "resolve conflicts here"), sequence: 1 }, { ...reply("t1", 1, "On it."), sequence: 3 },
+			marker,
+			{ ...said("t2", 30, "run this locally"), sequence: 11 }, { ...reply("t2", 30, "Running it."), sequence: 12 },
+		]);
+		const stamps = [...document.querySelectorAll("[data-message-time-stamp]")];
+		expect(stamps).toHaveLength(1);
+		const line = screen.getByRole("separator", { name: "Switched to Juno" });
+		expect(line.compareDocumentPosition(stamps[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
 	it("keeps the bot's chat as it was once Orchestrator V2 is off, with a line where it switched back", () => {
 		const back: ConversationActivity = { ...marker, id: "ao-orchestrator-v1", sequence: 20, summary: "V2 → V1", createdAt: at(8), detail: { event: "orchestrator.v1" } };
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
