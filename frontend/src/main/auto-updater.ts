@@ -2359,6 +2359,7 @@ function wireUpdaterEvents(): void {
       (info?.version === stagedVersion ||
         (hasStagedBuild() && !supersedesStagedBuild(info?.version)))
     ) {
+      if (hasStagedBuild() && info?.version !== stagedVersion) autoUpdater.autoDownload = false;
       // The feed answered, so the check succeeded even if staging is refused.
       broadcastCompletedCheck(stagedDownloadedStatus(), true);
       return;
@@ -3406,7 +3407,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         new Promise<void>((resolve) => setTimeout(resolve, 750)),
       ]);
     }
-    if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
+    if (!stagedInCurrentProcess || !stagedVersion || (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings))) {
       throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
     }
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
