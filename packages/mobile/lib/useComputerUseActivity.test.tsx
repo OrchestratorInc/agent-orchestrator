@@ -82,6 +82,15 @@ it.each([401, 404])("stops after a refusal or missing route (%i)", async (status
 	expect(read).toHaveBeenCalledTimes(2);
 });
 
+it("asks again after a missing route once the turn ends, so an updated daemon lists it", async () => {
+	read.mockRejectedValueOnce(new ApiError(404, "Not found")).mockResolvedValue([earlier]);
+	await act(async () => { renderer = create(<Probe />); });
+	expect(shown()).toBe("- -");
+	await act(async () => renderer.update(<Probe running={false} />));
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(shown()).toBe("menu -");
+});
+
 it("waits out a lockout once, then reads again", async () => {
 	read.mockRejectedValueOnce(new ApiError(429, "Locked out")).mockResolvedValue([earlier, step]);
 	await act(async () => { renderer = create(<Probe />); });

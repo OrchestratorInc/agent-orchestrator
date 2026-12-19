@@ -8,7 +8,7 @@ const POLL_MS = 8_000;
 /** How long the daemon's LAN lockout lasts after a 429. */
 const LOCKOUT_MS = 60_000;
 
-type Read = { scope: string; newest: number | null; unsupported?: boolean };
+type Read = { scope: string; newest: number | null };
 
 export type ComputerUseActivity = {
 	/** The session has made a computer-use call: the menu can open its steps. */
@@ -39,21 +39,22 @@ export function useComputerUseActivity(config: ServerConfig | null | undefined, 
 	if (gate.current.scope !== scope || gate.current.config !== config) gate.current = newGate(scope, config);
 	const known = read?.scope === scope ? read : undefined;
 	const newest = known?.newest ?? null;
-	const unsupported = Boolean(known?.unsupported);
 	const active = Boolean(turn) && Number.isFinite(start) && newest !== null && newest >= start;
 	const live = visible && Boolean(turn) && Number.isFinite(start) && newest !== null && !active;
 
-	// One read on open, on each turn start and end, and after a lockout.
+	// One read on open, on each turn start and end, and after a lockout. A 404
+	// (an older daemon) holds nothing: the next of these reads asks again, so
+	// the entry returns once the paired computer is updated.
 	useEffect(() => {
-		if (!visible || !config || !scope || unsupported) return;
+		if (!visible || !config || !scope) return;
 		const controller = new AbortController();
 		void readTimeline(config, id, gate.current, controller.signal, setRead, setRetry);
 		return () => controller.abort();
-	}, [config, id, retry, scope, turn, unsupported, visible]);
+	}, [config, id, retry, scope, turn, visible]);
 
 	// Then, while the running turn may still make its first step, every few seconds.
 	useEffect(() => {
-		if (!live || !config || unsupported) return;
+		if (!live || !config) return;
 		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const tick = async () => {
@@ -61,7 +62,7 @@ export function useComputerUseActivity(config: ServerConfig | null | undefined, 
 		};
 		timer = setTimeout(() => void tick(), POLL_MS);
 		return () => { controller.abort(); clearTimeout(timer); };
-	}, [config, id, live, retry, scope, unsupported]);
+	}, [config, id, live, retry, scope]);
 
 	// A pending lockout retry belongs to its session: clear the timer of the
 	// gate this effect started with, not the one that replaced it.
@@ -111,9 +112,9 @@ async function readTimeline(
 		return true;
 	} catch (cause) {
 		if (signal.aborted || !(cause instanceof ApiError)) return !signal.aborted;
-		// Older daemons keep the timeline loopback-only.
+		// Older daemons keep the timeline loopback-only: stop polling until the next read.
 		if (cause.status === 404) {
-			setRead({ scope: gate.scope, newest: null, unsupported: true });
+			setRead({ scope: gate.scope, newest: null });
 			return false;
 		}
 		// Wait out the lockout once instead of extending it with more reads.

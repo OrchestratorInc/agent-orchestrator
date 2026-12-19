@@ -60,6 +60,11 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 				const next = await getComputerUseTimeline(config, id, controller.signal);
 				if (controller.signal.aborted) return;
 				setEntries(next);
+				// Retention pruned the zoomed screenshot: close it with the list.
+				setOpened((open) => {
+					const shot = open?.screenshot;
+					return shot && next.some((entry) => entry.screenshots?.includes(shot)) ? open : undefined;
+				});
 				setError(undefined);
 				setReads((count) => count + 1);
 			} catch (cause) {
