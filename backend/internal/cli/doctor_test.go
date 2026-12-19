@@ -1414,16 +1414,22 @@ func TestDoctorCodexLaunchFlagsProbesSpawnResolvedBinary(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, toggle, want string
+		pathBinary         bool
 	}{
-		{"managed by default", "", managed},
-		{"disabled falls back", "off", fallback},
+		{"managed by default", "", managed, true},
+		{"disabled falls back", "off", fallback, true},
+		{"managed without a PATH binary", "", managed, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_MANAGED_HARNESS_INSTALLS", tc.toggle)
 			probed := false
-			c := doctorContext(t, map[string]string{"codex": fallback},
+			lookup := map[string]string{}
+			if tc.pathBinary {
+				lookup["codex"] = fallback
+			}
+			c := doctorContext(t, lookup,
 				func(_ context.Context, name string, args ...string) ([]byte, error) {
-					if name == fallback && len(args) == 1 && args[0] == "--version" {
+					if len(args) == 1 && args[0] == "--version" && (name == managed || name == fallback) {
 						return []byte("codex-cli 0.159.2"), nil
 					}
 					probed = true
@@ -1434,9 +1440,21 @@ func TestDoctorCodexLaunchFlagsProbesSpawnResolvedBinary(t *testing.T) {
 				})
 			c.deps.ResolveAgentBinary = DefaultDeps().ResolveAgentBinary
 
-			check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex-launch-flags")
+			checks := c.runDoctor(context.Background())
+			check := findDoctorCheck(t, checks, "codex-launch-flags")
 			if !probed || check.Level != doctorPass || !strings.Contains(check.Message, "accepts") {
 				t.Fatalf("canary = %+v, probed = %t, want PASS after probing %q", check, probed, tc.want)
+			}
+			inventory := findDoctorCheck(t, checks, "codex")
+			if inventory.Level != doctorPass || !strings.Contains(inventory.Message, tc.want) {
+				t.Fatalf("codex inventory = %+v, want PASS resolving to %q", inventory, tc.want)
+			}
+			if !tc.pathBinary {
+				for _, collapsed := range collapseNotInstalledAgents(checks) {
+					if collapsed.Name == "not-installed" && collapsed.Level == doctorWarn {
+						t.Fatalf("summary = %+v, want no install-a-coding-agent warning when codex is installed", collapsed)
+					}
+				}
 			}
 		})
 	}
@@ -1473,16 +1491,13 @@ func TestDoctorCodexLaunchFlagsSkipsCanceledResolution(t *testing.T) {
 	for _, resolverErr := range []error{context.Canceled, fmt.Errorf("resolve codex: %w", context.Canceled)} {
 		t.Run(resolverErr.Error(), func(t *testing.T) {
 			c := &commandContext{deps: Deps{
-				ResolveAgentBinary: func(context.Context, string) (string, error) {
-					return "", resolverErr
-				},
 				CommandOutput: func(context.Context, string, ...string) ([]byte, error) {
 					t.Fatal("canceled resolution must not run a launch-flag probe")
 					return nil, nil
 				},
 			}}
 
-			check := c.checkCodexLaunchFlags(context.Background())
+			check := c.checkCodexLaunchFlags(context.Background(), "", resolverErr)
 			if check.Level != doctorPass || check.Message != "skipped: codex binary resolution canceled" {
 				t.Fatalf("canary = %+v, want skipped PASS for canceled resolution", check)
 			}
@@ -1495,9 +1510,6 @@ func TestDoctorCodexLaunchFlagsHandlesWindowsShims(t *testing.T) {
 		t.Run(ext, func(t *testing.T) {
 			shim := filepath.Join(t.TempDir(), "codex"+ext)
 			c := &commandContext{deps: Deps{
-				ResolveAgentBinary: func(context.Context, string) (string, error) {
-					return shim, nil
-				},
 				CommandOutput: func(context.Context, string, ...string) ([]byte, error) {
 					if runtime.GOOS == "windows" {
 						t.Fatal("launch-flag probe must not execute a Windows shim")
@@ -1506,7 +1518,7 @@ func TestDoctorCodexLaunchFlagsHandlesWindowsShims(t *testing.T) {
 				},
 			}}
 
-			check := c.checkCodexLaunchFlags(context.Background())
+			check := c.checkCodexLaunchFlags(context.Background(), shim, nil)
 			if runtime.GOOS != "windows" {
 				if check.Level != doctorPass || !strings.Contains(check.Message, "accepts") {
 					t.Fatalf("canary = %+v, want regular probe outside Windows", check)

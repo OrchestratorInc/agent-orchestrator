@@ -91,6 +91,11 @@ type harnessProbe struct {
 	// DaemonInstalled is true when the running daemon reports the agent
 	// installed.
 	DaemonInstalled bool
+	// ResolvedPath is the executable a spawn would use, already resolved by
+	// the caller. When empty and ResolveErr is nil, the probe falls back to
+	// LookPath(BinaryName).
+	ResolvedPath string
+	ResolveErr   error
 }
 
 type harnessProbeSpec struct {
@@ -327,6 +332,14 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 			daemonInstalled[agent.ID] = true
 		}
 	}
+	if cfg.ManagedHarnessInstalls {
+		binaryutil.SetManagedBinDir(filepath.Join(cfg.DataDir, "harnesses", "bin"))
+		defer binaryutil.SetManagedBinDir("")
+	}
+	// Resolve codex once, the way a spawn does. The launch-flags canary and,
+	// without the daemon's list, the codex inventory row must agree about a
+	// managed install outside this shell's PATH.
+	codexPath, codexResolveErr := c.deps.ResolveAgentBinary(ctx, "codex")
 	for _, ha := range registry.Harnessed() {
 		id := string(ha.Harness)
 		spec := harnessProbeSpecs[id]
@@ -334,22 +347,22 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		if binaryName == "" {
 			binaryName = id
 		}
-		check := c.checkHarness(ctx, harnessProbe{
+		probe := harnessProbe{
 			Name:                  id,
 			BinaryName:            binaryName,
 			VersionArg:            spec.VersionArg,
 			VersionCheck:          spec.VersionCheck,
 			ExpectedVersionPrefix: spec.ExpectedVersionPrefix,
 			DaemonInstalled:       daemonInstalled[id],
-		})
+		}
+		if id == "codex" && !inventoryRead {
+			probe.ResolvedPath, probe.ResolveErr = codexPath, codexResolveErr
+		}
+		check := c.checkHarness(ctx, probe)
 		check.pathOnly = check.notInstalled && !inventoryRead
 		checks = append(checks, check)
 	}
-	if cfg.ManagedHarnessInstalls {
-		binaryutil.SetManagedBinDir(filepath.Join(cfg.DataDir, "harnesses", "bin"))
-		defer binaryutil.SetManagedBinDir("")
-	}
-	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx))
+	checks = append(checks, c.checkCodexLaunchFlags(ctx, codexPath, codexResolveErr), c.checkGitHubToken(ctx))
 	checks = append(checks, c.checkGitLabTokens(ctx, cfg.GitLab)...)
 	return checks
 }
@@ -666,7 +679,10 @@ func checkHooksLog(dataDir string, now time.Time) doctorCheck {
 }
 
 func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe) doctorCheck {
-	path, err := c.deps.LookPath(harness.BinaryName)
+	path, err := harness.ResolvedPath, harness.ResolveErr
+	if path == "" && err == nil {
+		path, err = c.deps.LookPath(harness.BinaryName)
+	}
 	if err != nil || path == "" {
 		if harness.DaemonInstalled {
 			return doctorCheck{
@@ -721,7 +737,7 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 // a doctor warning. The probes come from the codex adapter itself so they
 // cannot drift from the real spawn argv.
 //
-// The binary must be resolved exactly the way a spawn resolves it. A bare PATH
+// path must be resolved exactly the way a spawn resolves it. A bare PATH
 // lookup is not equivalent on Windows: `codex` on PATH is the npm shim
 // (codex.cmd), and Windows runs a .cmd through cmd.exe, which
 // re-parses the command line and corrupts Orchestrator's `-c hooks.*=` value. Codex then
@@ -729,9 +745,8 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 // reports a config regression that does not exist when the real launch uses the
 // npm package's own codex.exe and passes argv directly (#6443). If only the shim
 // is found, real launches are affected too; report that cause without probing it.
-func (c *commandContext) checkCodexLaunchFlags(ctx context.Context) doctorCheck {
+func (c *commandContext) checkCodexLaunchFlags(ctx context.Context, path string, err error) doctorCheck {
 	const name = "codex-launch-flags"
-	path, err := c.deps.ResolveAgentBinary(ctx, "codex")
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return doctorCheck{Level: doctorPass, Section: doctorSectionAgents, Name: name, Message: "skipped: codex binary resolution canceled"}
