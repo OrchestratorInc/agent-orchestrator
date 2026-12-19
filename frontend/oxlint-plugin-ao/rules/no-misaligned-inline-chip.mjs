@@ -19,8 +19,27 @@ function isNonBaselineAlign(utility) {
 	return NON_BASELINE_ALIGN.has(utility) || /^align-(?:\[.+\]|\(.+\))$/u.test(utility);
 }
 
+function hasTopLevelCombinator(selector) {
+	let depth = 0;
+	for (let index = 0; index < selector.length; index++) {
+		const char = selector[index];
+		if (char === "[" || char === "(") depth++;
+		else if ((char === "]" || char === ")") && depth > 0) depth--;
+		else if (depth === 0 && (char === "_" || char === " " || char === ">" || char === "+" || char === "~")) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function targetsDescendant(variants) {
-	return variants.some((variant) => variant === "*" || variant === "**" || /^\[&[\s_>+~]/u.test(variant));
+	return variants.some((variant) => {
+		if (variant === "*" || variant === "**") return true;
+		if (variant.startsWith("[") && variant.endsWith("]")) {
+			return hasTopLevelCombinator(variant.slice(1, -1));
+		}
+		return false;
+	});
 }
 
 function selfUtilitiesOf(text) {
@@ -49,13 +68,28 @@ export function chipAlignOverrideMessage(text) {
 	return null;
 }
 
-function isChipClassRef(node) {
+function hasChipClassRef(node) {
 	if (!node) return false;
 	if (node.type === "Identifier") return CHIP_CLASS_CONSTANTS.has(node.name);
 	if (node.type === "CallExpression" && node.callee.type === "Identifier") {
-		return node.callee.name === "composerChipClass";
+		if (node.callee.name === "composerChipClass") return true;
+		if (node.callee.name === "cn") return node.arguments.some(hasChipClassRef);
 	}
+	if (node.type === "ArrayExpression") return node.elements.some(hasChipClassRef);
+	if (node.type === "LogicalExpression") return hasChipClassRef(node.left) || hasChipClassRef(node.right);
+	if (node.type === "ConditionalExpression") return hasChipClassRef(node.consequent) || hasChipClassRef(node.alternate);
 	return false;
+}
+
+function completeQuasiText(text, index, total) {
+	let result = text;
+	if (index > 0 && result.length > 0 && !/^\s/u.test(result)) {
+		result = result.replace(/^\S+/u, "");
+	}
+	if (index < total - 1 && result.length > 0 && !/\s$/u.test(result)) {
+		result = result.replace(/\S+$/u, "");
+	}
+	return result;
 }
 
 /** Collects strings reachable from `node`, split into unconditional (`always`) and guarded (`maybe`). */
@@ -75,8 +109,11 @@ function collectStrings(node) {
 			if (typeof node.value === "string") result.always.push({ node, text: node.value });
 			break;
 		case "TemplateLiteral":
-			for (const quasi of node.quasis) {
-				result.always.push({ node: quasi, text: quasi.value.cooked ?? quasi.value.raw });
+			for (let index = 0; index < node.quasis.length; index++) {
+				const quasi = node.quasis[index];
+				const raw = quasi.value.cooked ?? quasi.value.raw;
+				const text = completeQuasiText(raw, index, node.quasis.length);
+				if (text.length > 0) result.always.push({ node: quasi, text });
 			}
 			for (const expr of node.expressions) merge(collectStrings(expr), false);
 			break;
@@ -140,9 +177,6 @@ export default {
 			TemplateLiteral(node) {
 				checkCoexisting(collectStrings(node), reportOnce);
 			},
-			ArrayExpression(node) {
-				checkCoexisting(collectStrings(node), reportOnce);
-			},
 			JSXOpeningElement(node) {
 				if (node.name.type !== "JSXIdentifier" || !CHIP_COMPONENTS.has(node.name.name)) return;
 				const classAttr = node.attributes.find(
@@ -157,7 +191,7 @@ export default {
 			CallExpression(node) {
 				if (node.callee.type !== "Identifier" || node.callee.name !== "cn") return;
 				const collected = collectStrings(node);
-				if (node.arguments.some(isChipClassRef)) {
+				if (node.arguments.some(hasChipClassRef)) {
 					for (const entry of [...collected.always, ...collected.maybe]) {
 						reportOnce(entry.node, chipAlignOverrideMessage(entry.text));
 					}

@@ -87,6 +87,7 @@ describe("ao/no-misaligned-inline-chip", () => {
 		"inline-flex items-center align-middle",
 		"inline-flex items-baseline align-bottom",
 		"inline-flex items-baseline [&_svg]:align-middle",
+		"inline-flex items-baseline [&:hover_svg]:align-middle",
 		"inline-flex items-baseline *:align-middle",
 	])("leaves %s alone", (classes) => {
 		expect(inlineBaselineAlignMessage(classes)).toBeNull();
@@ -146,10 +147,12 @@ describe("the plugin under Oxlint", () => {
 				'\t\t\t<span className="inline-flex h-5 items-baseline align-middle leading-5" />',
 				'\t\t\t<span className={`inline-flex items-baseline ${cond ? "align-middle" : ""}`} />',
 				'\t\t\t<span className={cn(["items-baseline", "align-middle"])} />',
+				'\t\t\t{["items-baseline", "align-middle"].map((c) => <span key={c} className={c} />)}',
 				'\t\t\t<span className={cn(cond ? "items-baseline" : "items-center align-middle")} />',
 				'\t\t\t<span className={cn(cond ? "items-baseline" : "items-center", !cond && "align-middle")} />',
 				'\t\t\t<MentionChip className="align-middle select-none" />',
-				'\t\t\t<a className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle")} />',
+				'\t\t\t<MentionChip className={`[&_${tag}]:align-middle`} />',
+				'\t\t\t<a className={cn([PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle"])} />',
 				"\t\t\t<button type=\"button\">x</button>",
 				"\t\t\t{/* oxlint-disable-next-line ao/no-raw-button -- fixture: a reasoned disable is honoured */}",
 				"\t\t\t<button type=\"button\">y</button>",
