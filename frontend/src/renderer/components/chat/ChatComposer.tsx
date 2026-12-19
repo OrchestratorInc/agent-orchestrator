@@ -799,9 +799,9 @@ export const ChatComposer = memo(function ChatComposer({
 			return true;
 		},
 		onText: (text) => editor.current?.dictate(text),
-		onEnd: (keep) => {
+		onEnd: (keep, completed) => {
 			editor.current?.endDictation(keep);
-			if (keep) setDictationUndo((value) => value + 1);
+			if (keep && completed) setDictationUndo((value) => value + 1);
 		},
 	});
 	useEffect(() => {
