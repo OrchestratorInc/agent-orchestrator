@@ -140,15 +140,15 @@ function StripMark({ strip, stacked }: { strip: NonNullable<HarnessUpdateStrip>;
 			{shown.map((queuedId, index) => (
 				<AgentAvatar
 					className={cn(
-						"relative -ml-1 size-icon-xs [filter:drop-shadow(0_0_1px_var(--color-sidebar))_drop-shadow(0_0_1px_var(--color-sidebar))]",
-						index === 0 ? "z-[2]" : "z-[1]",
+						"relative size-icon-xs [filter:drop-shadow(0_0_1px_var(--color-sidebar))_drop-shadow(0_0_1px_var(--color-sidebar))]",
+						index === 0 ? "z-[2] -ml-2" : "z-[1] -ml-1.5",
 					)}
 					decorative
 					key={queuedId}
 					provider={queuedId}
 				/>
 			))}
-			{queued.length > shown.length ? <span className="ml-0.5 text-caption tabular-nums text-passive">+{queued.length - shown.length}</span> : null}
+			{queued.length > shown.length ? <span className="ml-px text-caption tabular-nums text-passive">+{queued.length - shown.length}</span> : null}
 		</span>
 	);
 }
