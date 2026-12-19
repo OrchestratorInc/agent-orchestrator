@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "../lib/pr-display";
-import { descriptionMedia } from "../lib/pr-description";
+import { descriptionMedia, withoutRawHtml } from "../lib/pr-description";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 
 const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary => ({
@@ -105,6 +105,28 @@ describe("PRDescriptionBody", () => {
       { alt: "ref", src: "https://example.com/ref.png" },
     ]);
     expect(tables).toBe(1);
+  });
+
+  it("keeps a screenshot whose alt text describes markup", async () => {
+    renderDescription(loaded({
+      description: 'Before and after:\n\n<img alt="Comparison src=before and src=after" src="https://example.com/compare.png">',
+    }));
+    const pane = within(screen.getByTestId("pr-description"));
+    await userEvent.click(pane.getByRole("button", { name: "Open image: Comparison src=before and src=after" }));
+    expect(within(screen.getByTestId("pr-image-gallery")).getByRole("img", { name: "Comparison src=before and src=after" }))
+      .toHaveAttribute("src", "https://example.com/compare.png");
+  });
+
+  it("reads an image tag's attributes the way a browser does", () => {
+    expect(withoutRawHtml('<img alt="Comparison src=before and src=after" src="https://example.com/a.png">'))
+      .toBe("![Comparison src=before and src=after](<https://example.com/a.png>)");
+    expect(withoutRawHtml("<img alt='uses alt=\"x\"' src=https://example.com/b.png>"))
+      .toBe('![uses alt="x"](<https://example.com/b.png>)');
+    expect(withoutRawHtml('<img alt="a > b" src="https://example.com/c.png">'))
+      .toBe("![a > b](<https://example.com/c.png>)");
+    expect(withoutRawHtml('<img data-src="https://example.com/lazy.png" SRC="https://example.com/d.png" src="https://example.com/e.png" alt=one alt=two>'))
+      .toBe("![one](<https://example.com/d.png>)");
+    expect(withoutRawHtml('<img alt="no source, only src=here.png">')).toBe("");
   });
 
   it("opens a linked image as the image alone, not the link too", async () => {

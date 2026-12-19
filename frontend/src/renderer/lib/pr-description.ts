@@ -18,13 +18,23 @@ export function withoutRawHtml(markdown: string): string {
 		.replace(/<!--[\s\S]*?-->/g, "")
 		.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "")
 		.replace(/<kbd>([^<`]*)<\/kbd>/gi, "`$1`")
-		.replace(/<img\b[^>]*>/gi, imageAsMarkdown)
+		.replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, imageAsMarkdown)
 		.replace(/<\/?[a-z][a-z0-9-]*(\s[^>]*)?\/?>/gi, ""));
 }
 
+/**
+ * Reads a tag's attributes in order, as a browser does: a whole name, then its
+ * quoted or bare value. Text inside a quoted value, such as an alt that says
+ * "src=before", is never read as an attribute. The first of a repeated name
+ * wins.
+ */
 function htmlAttribute(tag: string, name: string): string | undefined {
-	const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
-	return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+	const attributes = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+	attributes.lastIndex = tag.search(/\s|\/|>|$/);
+	for (let match = attributes.exec(tag); match; match = attributes.exec(tag)) {
+		if (match[1].toLowerCase() === name) return match[2] ?? match[3] ?? match[4] ?? "";
+	}
+	return undefined;
 }
 
 function imageAsMarkdown(tag: string): string {
