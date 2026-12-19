@@ -69,7 +69,7 @@ vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</
 
 import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName, uniqueOrchestratorName } from "./NewOrchestratorOnboarding";
 
-const QA_TEXT = "Test each pull request I open by running end-to-end checks on the affected flows.";
+const QA_TEXT = "Test every PR I open end to end, record the run, and report what passed or failed.";
 const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
 const next = () => userEvent.click(screen.getByRole("button", { name: "Continue" }));
 /** Opens it and picks PR Reviewer, which brings the violet Listener. */
@@ -121,7 +121,9 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("heading", { name: "Meet your orchestrator" })).toBeInTheDocument();
 		// Named after the template until the name is edited, with its objective ready to edit.
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("QA Engineer");
-		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue(expect.stringContaining(QA_TEXT));
+		// Its objective waits as the box's placeholder, used as is unless something is written.
+		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("");
+		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveAttribute("placeholder", QA_TEXT);
 		await next();
 
 		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
@@ -150,11 +152,12 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { later: true }, done: true });
 	});
 
-	it("fills the objective from a template, keeps an edit through Back, and starts over on another template", async () => {
+	it("offers a template's objective as the placeholder, keeps an edit through Back, and starts over on another template", async () => {
 		await start();
 		await next();
 		const objective = () => screen.getByRole("textbox", { name: "Objective" });
-		expect(objective()).toHaveValue(expect.stringContaining("Keep my PR review queue clear."));
+		expect(objective()).toHaveValue("");
+		expect(objective()).toHaveAttribute("placeholder", expect.stringContaining("Keep my PR review queue clear"));
 		await userEvent.clear(objective());
 		await userEvent.type(objective(), "Review only the API PRs");
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -163,7 +166,8 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Back" }));
 		await userEvent.click(screen.getByRole("radio", { name: /QA Engineer/ }));
 		await next();
-		expect(objective()).toHaveValue(expect.stringContaining(QA_TEXT));
+		expect(objective()).toHaveValue("");
+		expect(objective()).toHaveAttribute("placeholder", QA_TEXT);
 		await userEvent.clear(objective());
 		await userEvent.type(objective(), "Test the checkout flow");
 		await next();
@@ -283,7 +287,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
 		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
 		await next();
-		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear.") });
+		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear") });
 		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api"]);
 		expect(create).not.toHaveBeenCalled();
 	});
