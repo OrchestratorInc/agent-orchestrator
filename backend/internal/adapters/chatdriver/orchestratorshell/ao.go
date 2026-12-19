@@ -48,7 +48,6 @@ var aoCommands = map[string][]string{
 	"task":         nil,
 	"token":        {"list", "ls"},
 	"version":      nil,
-	"wake":         nil,
 	"whoami":       nil,
 }
 

@@ -49,6 +49,8 @@ type notificationSink interface {
 // lifecycleStack owns the runtime reaper goroutine started with the lifecycle
 // reducer. The reducer itself is only used for wiring observations into storage.
 type lifecycleStack struct {
+	// orchestratorTurnEnded hears each orchestrator turn that ends; set once wake outcomes exist.
+	orchestratorTurnEnded *atomic.Pointer[func(domain.SessionRecord)]
 	// LCM is the Lifecycle Manager (the canonical write path). It is exposed so
 	// startSession can share the same reducer the reaper drives, rather than
 	// standing up a second store+LCM pair that would diverge under writes.
@@ -87,6 +89,7 @@ type lifecycleStack struct {
 const turnFailureIdleTick = 30 * time.Second
 
 func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, runtime ports.Runtime, messenger ports.AgentMessenger, notifier notificationSink, agentEvents ports.AgentEvents, telemetry ports.EventSink, agents ports.AgentResolver, logger *slog.Logger, sessionChanges <-chan struct{}) *lifecycleStack {
+	orchestratorTurnEnded := &atomic.Pointer[func(domain.SessionRecord)]{}
 	lcm := lifecycle.New(store, messenger,
 		lifecycle.WithNotificationSink(notifier),
 		lifecycle.WithTelemetry(telemetry),
@@ -100,7 +103,7 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		lifecycle.WithPromptReporting(activitydispatch.ReportsPrompts),
 		lifecycle.WithDataDir(dataDir),
 		lifecycle.WithAgentEvents(agentEvents),
-		lifecycle.WithTurnRecorder(workerTurnRecorder{store: store, logger: logger}),
+		lifecycle.WithTurnRecorder(workerTurnRecorder{store: store, logger: logger, orchestratorTurnEnded: orchestratorTurnEnded}),
 	)
 	reaperStart := make(chan struct{})
 	rp := reaper.New(lcm, store, runtime, reaper.Config{Logger: logger, StartAfter: reaperStart})
@@ -121,18 +124,19 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 	artifactVersions := artifactversions.New(store, dataDir, logger)
 	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger})
 	return &lifecycleStack{
-		LCM:              lcm,
-		ArtifactVersions: artifactVersions,
-		runtimeReaper:    rp,
-		reaperStart:      reaperStart,
-		reaperDone:       rp.Start(ctx),
-		activityDone:     activityPoller.Start(ctx),
-		turnFailureDone:  turnFailurePoller.Start(ctx),
-		nativeDone:       nativeSessionPoller.Start(ctx),
-		herdr:            herdrServer,
-		artifactsDone:    artifactsPoller.Start(ctx),
-		activity:         activityPoller,
-		activityStart:    activityStart,
+		orchestratorTurnEnded: orchestratorTurnEnded,
+		LCM:                   lcm,
+		ArtifactVersions:      artifactVersions,
+		runtimeReaper:         rp,
+		reaperStart:           reaperStart,
+		reaperDone:            rp.Start(ctx),
+		activityDone:          activityPoller.Start(ctx),
+		turnFailureDone:       turnFailurePoller.Start(ctx),
+		nativeDone:            nativeSessionPoller.Start(ctx),
+		herdr:                 herdrServer,
+		artifactsDone:         artifactsPoller.Start(ctx),
+		activity:              activityPoller,
+		activityStart:         activityStart,
 	}
 }
 
@@ -295,6 +299,7 @@ type sessionLifecycle interface {
 	SetComputerUseEnabled(enabled func(context.Context) bool)
 	SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error))
 	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
+	MoveTerminalOrchestratorsToChat(ctx context.Context) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))
 	SetComputerUseBinding(bind func(sessionID, target string))
@@ -1105,10 +1110,17 @@ func (r reviewPRRefresher) RefreshPR(ctx context.Context, workerID domain.Sessio
 	}
 }
 
-// workerTurnRecorder keeps each worker's latest turn for the V2 silent-stop check.
+// SetOrchestratorTurnEnded makes fn hear each orchestrator turn that ends, off the lifecycle lock.
+func (s *lifecycleStack) SetOrchestratorTurnEnded(fn func(domain.SessionRecord)) {
+	s.orchestratorTurnEnded.Store(&fn)
+}
+
+// workerTurnRecorder keeps each worker's latest turn for the V2 silent-stop check, and passes each
+// orchestrator turn that ends on to wake outcomes, which end the wake it ran.
 type workerTurnRecorder struct {
-	store  *sqlite.Store
-	logger *slog.Logger
+	store                 *sqlite.Store
+	logger                *slog.Logger
+	orchestratorTurnEnded *atomic.Pointer[func(domain.SessionRecord)]
 }
 
 func (r workerTurnRecorder) TurnStarted(rec domain.SessionRecord, at time.Time) {
@@ -1121,6 +1133,13 @@ func (r workerTurnRecorder) TurnStarted(rec domain.SessionRecord, at time.Time) 
 }
 
 func (r workerTurnRecorder) TurnEnded(rec domain.SessionRecord, at time.Time) {
+	if rec.Kind == domain.KindOrchestrator && r.orchestratorTurnEnded != nil {
+		// Run apart: the recorder is called under the lifecycle lock and must not block.
+		if fn := r.orchestratorTurnEnded.Load(); fn != nil {
+			go (*fn)(rec)
+		}
+		return
+	}
 	if rec.Kind != domain.KindWorker {
 		return
 	}

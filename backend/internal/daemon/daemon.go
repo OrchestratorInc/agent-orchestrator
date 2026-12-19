@@ -1110,6 +1110,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
+	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
 	healthDone := healthLoop.Start(ctx)
 	defer func() {
@@ -1643,7 +1644,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
-		Wake:               wakeOutcomes,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
@@ -1901,6 +1901,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				sentryobs.CaptureBackground(ctx, reconcileErr, "lifecycle", "reconcile", map[string]string{"reason": "runtime"})
 			}
 			restore.done(stepRuntime)
+			if moveErr := sessMgr.MoveTerminalOrchestratorsToChat(ctx); moveErr != nil {
+				log.Warn("move terminal orchestrators to chat on boot", "err", moveErr)
+			}
 			// A restore cut short by shutdown is not a startup measurement.
 			if ctx.Err() == nil {
 				emitStartupSteps(telemetrySink, daemonStartupReconciledEvent, restore, daemonReconcileTotal)

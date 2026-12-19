@@ -2717,6 +2717,21 @@ JOIN conversations c ON c.id = a.conversation_id
 WHERE c.session_id = sqlc.arg(session_id) AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
 ORDER BY a.sequence;
 
+-- name: SelectFinalAssistantTextsForTurn :many
+-- The texts of a turn's assistant messages after its last tool call, oldest
+-- first: what the turn ended by saying. Narration before a tool call is not
+-- part of it, nor are usage, reasoning or system rows, which can come later.
+SELECT message.text FROM conversation_messages AS message
+WHERE message.turn_id = sqlc.arg(turn_id)
+  AND message.role = 'assistant'
+  AND message.text != ''
+  AND message.sequence > COALESCE((
+    SELECT MAX(activity.sequence) FROM conversation_activities AS activity
+    WHERE activity.turn_id = message.turn_id
+      AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
+  ), 0)
+ORDER BY message.sequence ASC;
+
 -- The message that started a turn: its first user message, and whether it is
 -- the conversation's first user message (a spawned session's task).
 -- name: SelectTurnLeadUserMessage :one
