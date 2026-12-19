@@ -1,12 +1,62 @@
 package chat
 
 import (
+	"context"
+	"log/slog"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+// turnStartStore counts the turn reads; every other Store method panics.
+type turnStartStore struct {
+	Store
+	reads int
+}
+
+func (s *turnStartStore) TurnStart(context.Context, string, string) (domain.TurnStart, bool, error) {
+	s.reads++
+	return domain.TurnStart{}, false, nil
+}
+
+type noSessions struct{}
+
+func (noSessions) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
+	return domain.SessionRecord{}, false, nil
+}
+
+func TestTurnFinishedRecordsNothingWhileTheRevampIsOff(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		on        func(context.Context) bool
+		wantReads int
+	}{
+		{"no switch wired", nil, 0},
+		{"switch off", func(context.Context) bool { return false }, 0},
+		{"switch on", func(context.Context) bool { return true }, 1},
+	} {
+		store := &turnStartStore{}
+		notified := 0
+		svc := &Service{
+			store:         store,
+			sessions:      noSessions{},
+			log:           slog.New(slog.DiscardHandler),
+			repliesNotify: tc.on,
+			notify: func(context.Context, ports.NotificationIntent) error {
+				notified++
+				return nil
+			},
+		}
+		svc.notifyTurnFinished(t.Context(), "w-1", "conv-1", "turn-1", time.Now())
+		if store.reads != tc.wantReads || notified != 0 {
+			t.Errorf("%s: turn reads = %d, want %d; notified %d times", tc.name, store.reads, tc.wantReads, notified)
+		}
+	}
+}
 
 func TestTurnFinishedNotifiesOnlyForTheUsersOwnMessages(t *testing.T) {
 	worker := domain.SessionRecord{ID: "w-1", Kind: domain.KindWorker}

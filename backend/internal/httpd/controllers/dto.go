@@ -5164,6 +5164,8 @@ type SettingsResponse struct {
 	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
 	// BotsExperience shows the bot UI in the app.
 	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
+	// NotificationsRevamp mirrors the app's Notifications revamp preview.
+	NotificationsRevamp bool `json:"notificationsRevamp" description:"Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user."`
 	// OrchestratorMode is which interface the app shows over the same projects.
 	OrchestratorMode domain.OrchestratorMode `json:"orchestratorMode" enum:"v1,v2" description:"Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2."`
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
@@ -5241,6 +5243,11 @@ type UpdateChatHibernationRequest struct {
 // UpdateOrchestratorModeRequest switches the Orchestrator mode.
 type UpdateOrchestratorModeRequest struct {
 	Mode domain.OrchestratorMode `json:"mode" enum:"v1,v2"`
+}
+
+// UpdateNotificationsRevampRequest switches the Notifications revamp setting.
+type UpdateNotificationsRevampRequest struct {
+	Enabled *bool `json:"enabled"`
 }
 
 // UpdateBotsExperienceRequest switches the Bots Experience setting.

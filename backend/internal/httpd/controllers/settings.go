@@ -62,6 +62,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	c.registerSharedSkills(r)
 	r.Patch("/settings/canvas", c.setCanvas)
 	r.Patch("/settings/bots-experience", c.setBotsExperience)
+	r.Patch("/settings/notifications-revamp", c.setNotificationsRevamp)
 	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
@@ -207,6 +208,43 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 	if errors.Is(err, settingssvc.ErrBotsExperienceUnsupported) {
 		// The service has the setter but its store cannot save it.
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// NotificationsRevampSettings switches the Notifications revamp setting. It is
+// separate from SettingsService so services that predate it need not
+// implement it.
+type NotificationsRevampSettings interface {
+	SetNotificationsRevamp(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+}
+
+// setNotificationsRevamp saves the app's Notifications revamp switch. While it
+// is off the daemon records no session-reply notifications.
+func (c *SettingsController) setNotificationsRevamp(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(NotificationsRevampSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/notifications-revamp")
+		return
+	}
+	var req UpdateNotificationsRevampRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"NOTIFICATIONS_REVAMP_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := svc.SetNotificationsRevamp(r.Context(), *req.Enabled)
+	if errors.Is(err, settingssvc.ErrNotificationsRevampUnsupported) {
+		// The service has the setter but its store cannot save it.
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/notifications-revamp")
 		return
 	}
 	if err != nil {
@@ -474,6 +512,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
 		BotsExperience:         snapshot.BotsExperience,
+		NotificationsRevamp:    snapshot.NotificationsRevamp,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
 		SessionRetentionDays:   snapshot.SessionRetentionDays,
 		CloudEnabled:           offering.CloudEnabled(),

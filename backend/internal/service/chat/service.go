@@ -76,6 +76,7 @@ type Service struct {
 	prCreated              func(domain.SessionID, []string)
 	notify                 func(context.Context, ports.NotificationIntent) error
 	resolveNotification    func(context.Context, ports.NotificationResolution) error
+	repliesNotify          func(context.Context) bool
 	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	telemetry              chatTelemetry
@@ -405,6 +406,9 @@ type Options struct {
 	// ResolveNotification reads a session's earlier reply notification when a
 	// newer one arrives, so each session keeps at most one.
 	ResolveNotification func(context.Context, ports.NotificationResolution) error
+	// RepliesNotify reports whether a finished reply may notify: the app's
+	// Notifications revamp preview is on. Nil, or false, sends none.
+	RepliesNotify func(context.Context) bool
 	// TurnsDispatched is told the client message ids of the messages a session
 	// just handed to its agent, for delivery latency telemetry. It must not
 	// block. Nil skips it.
@@ -450,6 +454,7 @@ func New(opts Options) *Service {
 		prCreated:              opts.PRCreated,
 		notify:                 opts.Notify,
 		resolveNotification:    opts.ResolveNotification,
+		repliesNotify:          opts.RepliesNotify,
 		turnsDispatched:        opts.TurnsDispatched,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,

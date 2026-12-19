@@ -17,9 +17,10 @@ const turnFinishedReplyRunes = 160
 // completed, when the user's own message started it. Turns AO started
 // (PR, CI and review feedback), another session's messages (the orchestrator's
 // `ao send`, a parent's brief) and automations do not notify, nor does a
-// spawned session's opening task.
+// spawned session's opening task. It is part of the Notifications revamp
+// preview, so nothing is recorded while that is off.
 func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.SessionID, conversationID, providerTurnID string, at time.Time) {
-	if s.notify == nil || s.sessions == nil {
+	if s.notify == nil || s.sessions == nil || s.repliesNotify == nil || !s.repliesNotify(ctx) {
 		return
 	}
 	start, ok, err := s.store.TurnStart(ctx, conversationID, providerTurnID)

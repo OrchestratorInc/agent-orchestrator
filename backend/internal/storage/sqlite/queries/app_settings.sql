@@ -57,3 +57,6 @@ UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetArchiveOnMerge :exec
 UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetNotificationsRevamp :exec
+UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1;
