@@ -326,7 +326,7 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, nil, catalog, launcher)
 			var err error
 			if mode == domain.ReviewerInterfaceChat {
-				err = eng.RecoverChatReviewers(t.Context())
+				err = eng.ResumeChatReviewer(t.Context(), row)
 			} else {
 				_, err = eng.RestoreReviewer(t.Context(), worker.ID)
 			}
@@ -388,8 +388,8 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			}}
 			restorer := &fakeLauncher{handle: "restored", interfaceMode: mode}
 			engine := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, nil, catalog, restorer)
-			// The chat startup recovery path may run before the PR tracker is
-			// available; terminal restore must also work after a PR is untracked.
+			// Resuming an idle chat reviewer must not need the PR tracker;
+			// terminal restore must also work after a PR is untracked.
 			if mode == domain.ReviewerInterfaceChat {
 				engine.prs = nil
 			} else {
@@ -397,7 +397,7 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			}
 			var err error
 			if mode == domain.ReviewerInterfaceChat {
-				err = engine.RecoverChatReviewers(t.Context())
+				err = engine.ResumeChatReviewer(t.Context(), row)
 			} else {
 				_, err = engine.RestoreReviewer(t.Context(), worker.ID)
 			}
@@ -408,8 +408,7 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			restorer.restored, restorer.launchID = false, ""
 			firstRestoreLaunch := st.review.ReviewerLaunchID
 			if mode == domain.ReviewerInterfaceChat {
-				st.recoverableReviews = []domain.Review{*st.review}
-				err = engine.RecoverChatReviewers(t.Context())
+				err = engine.ResumeChatReviewer(t.Context(), *st.review)
 			} else {
 				_, err = engine.RestoreReviewer(t.Context(), worker.ID)
 			}
