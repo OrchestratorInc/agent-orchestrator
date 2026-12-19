@@ -23,7 +23,7 @@ export type AuthTerminalWorkflow = {
 	terminalInput?: string;
 	phase: "running" | "verifying" | "unauthorized" | "unverified" | "closing" | "cleanup_failed" | "timed_out";
 	reason?: string;
-	overrideKey?: { name: string; clearable: boolean };
+	overrideKey?: { name: string; clearable: boolean; revision?: string };
 	startedAt: number;
 };
 

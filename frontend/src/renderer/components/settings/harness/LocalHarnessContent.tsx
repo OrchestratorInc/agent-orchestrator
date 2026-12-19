@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
 import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, followsSavedAccount } from "../../../hooks/useAgentAccounts";
+import { apiErrorCode } from "../../../lib/api-client";
 import { useAncestorsUntilFlag } from "../../../hooks/useElementFlag";
 import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth } from "../../../hooks/useAgentAuth";
 import { agentModelsQueryOptions, invalidateAgentModelCatalogs, refreshAgentModels } from "../../../hooks/useAgentModelsQuery";
@@ -749,7 +750,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return accounts?.find((account) => account.provider === provider && account.device)?.id;
 	}, [hostId, queryClient]);
 
-	const verifyAuthWorkflow = useCallback(async (workflow: AuthTerminalWorkflow, attempts: number, options: { clearedKeyName?: string } = {}) => {
+	const verifyAuthWorkflow = useCallback(async (workflow: AuthTerminalWorkflow, attempts: number, options: { clearedKeyName?: string; reasonOverride?: string } = {}) => {
 		if (!mountedRef.current) return;
 		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined, overrideKey: undefined };
 		setAuthWorkflow(authWorkflowRef.current);
@@ -789,22 +790,31 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			return;
 		}
 		const clearedKeyName = options.clearedKeyName;
+		const authAccount = queryClient.getQueryData<AgentReadiness>(readinessKey)?.agents
+			.find((agent) => agent.id === workflow.agentId)?.authentication.account;
+		const activeEnvKey = authAccount?.sourceKind === "environment" ? authAccount.source?.trim() : undefined;
 		let storedKey: ProviderKey | undefined;
-		if (signingIn && result?.agent?.authStatus === "configured" && !clearedKeyName) {
+		if (signingIn && result?.agent?.authStatus === "configured" && activeEnvKey && !clearedKeyName) {
 			const keys = await queryClient.fetchQuery({
 				queryKey: providerKeysQueryKey(hostId),
 				queryFn: () => fetchProviderKeys(hostId),
 				staleTime: 0,
 			}).catch(() => undefined);
 			if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
-			// Only a key this harness alone reads is offered for one-click removal:
-			// a shared key is not proven to cause this status, and removing it
-			// would sign other harnesses out too.
-			storedKey = keys?.find((key) => key.configured && key.agents.length === 1 && key.agents[0] === workflow.agentId);
+			// Only offer one-click removal when the probe evidenced this exact
+			// environment variable, AO holds a revision-bound copy, and no other
+			// harness shares it.
+			storedKey = keys?.find((key) =>
+				key.configured
+				&& Boolean(key.revision)
+				&& key.name === activeEnvKey
+				&& key.agents.length === 1
+				&& key.agents[0] === workflow.agentId,
+			);
 		}
-		const overrideKey = clearedKeyName && result?.agent?.authStatus === "configured"
+		const overrideKey = clearedKeyName && result?.agent?.authStatus === "configured" && activeEnvKey === clearedKeyName
 			? { name: clearedKeyName, clearable: false }
-			: storedKey ? { name: storedKey.name, clearable: true }
+			: storedKey?.revision ? { name: storedKey.name, clearable: true, revision: storedKey.revision }
 				: undefined;
 		setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 			...current,
@@ -812,10 +822,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			overrideKey,
 			reason: !signingIn ? t("settings.harness.logoutUnverified")
 				: signedOut ? t("settings.harness.notLoggedIn")
-					: overrideKey ? t(overrideKey.clearable ? "settings.harness.overrideKeyStored" : "settings.harness.overrideKeyEnv", { name: overrideKey.name })
-						: t("settings.harness.loginUnknown"),
+					: options.reasonOverride ? options.reasonOverride
+						: overrideKey ? t(overrideKey.clearable ? "settings.harness.overrideKeyStored" : "settings.harness.overrideKeyEnv", { name: overrideKey.name })
+							: t("settings.harness.loginUnknown"),
 		} : current);
-	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, refreshCliLogin, shellKey, t]);
+	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, readinessKey, refreshCliLogin, shellKey, t]);
 
 	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
@@ -824,9 +835,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const clearOverrideAndRecheck = useCallback(async (workflow: AuthTerminalWorkflow) => {
 		const key = workflow.overrideKey;
-		if (!mountedRef.current || !key?.clearable || authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+		if (!mountedRef.current || !key?.clearable || !key.revision || authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
 		try {
-			const result = await removeProviderKey(key.name, hostId);
+			const result = await removeProviderKey(key.name, hostId, key.revision);
 			if (!mountedRef.current) return;
 			// Shown outside the terminal panel, so it stays even when the recheck
 			// succeeds and closes the panel.
@@ -838,6 +849,16 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			await verifyAuthWorkflow(workflow, 1, { clearedKeyName: key.name });
 		} catch (error) {
 			if (!mountedRef.current) return;
+			if (apiErrorCode(error) === "PROVIDER_KEY_CHANGED") {
+				await invalidateProviderKeys();
+				if (!mountedRef.current) return;
+				const current = authWorkflowRef.current;
+				if (current?.terminal.handleId !== workflow.terminal.handleId || current.phase !== "unverified") return;
+				await verifyAuthWorkflow(workflow, 1, {
+					reasonOverride: error instanceof Error ? error.message : undefined,
+				});
+				return;
+			}
 			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 				...current,
 				reason: error instanceof Error ? error.message : t("settings.harness.authFailed"),
