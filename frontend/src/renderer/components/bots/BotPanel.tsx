@@ -149,6 +149,7 @@ const LAST_RUN_KEYS = {
 	skipped_unchanged: "projectBots.routines.skipped",
 	held_paused: "projectBots.routines.held",
 	failed: "projectBots.routines.failed",
+	// Only on runs recorded by older versions, which skipped a run past its catch-up window; missed runs now always catch up.
 	missed: "projectBots.routines.missed",
 } as const;
 
