@@ -7459,6 +7459,23 @@ export interface paths {
         patch: operations["updateOrchestratorMode"];
         trace?: never;
     };
+    "/api/v1/settings/orchestrator-notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose which V2 orchestrator messages notify the user */
+        patch: operations["updateOrchestratorNotifications"];
+        trace?: never;
+    };
     "/api/v1/settings/session-interface": {
         parameters: {
             query?: never;
@@ -12173,6 +12190,12 @@ export interface components {
             orchestratorId?: string;
             setUp: boolean;
         };
+        OrchestratorNotificationSettings: {
+            /** @description Notify when an orchestrator asks something or waits for the user. On by default. */
+            needsYou: boolean;
+            /** @description Notify when an orchestrator passes on a routine's result. Off by default. */
+            routines: boolean;
+        };
         OrchestratorResponse: {
             id: string;
             projectId: string;
@@ -13914,6 +13937,8 @@ export interface components {
              * @enum {string}
              */
             orchestratorMode: "v1" | "v2";
+            /** @description Which of a V2 orchestrator's messages notify the user. Every message reaches the chat either way. */
+            orchestratorNotifications: components["schemas"]["OrchestratorNotificationSettings"];
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             /** @description Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume. */
@@ -14606,6 +14631,10 @@ export interface components {
         UpdateOrchestratorModeRequest: {
             /** @enum {string} */
             mode: "v1" | "v2";
+        };
+        UpdateOrchestratorNotificationsRequest: {
+            needsYou?: null | boolean;
+            routines?: null | boolean;
         };
         UpdateProjectRepoInput: {
             setup: components["schemas"]["WorkspaceRepoSetup"];
@@ -43900,6 +43929,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateOrchestratorModeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateOrchestratorNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrchestratorNotificationsRequest"];
             };
         };
         responses: {

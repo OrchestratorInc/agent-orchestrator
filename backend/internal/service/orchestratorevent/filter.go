@@ -95,12 +95,14 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		names := make([]string, len(p.Routines))
 		for i, r := range p.Routines {
 			names[i] = "'" + r.Name + "'"
+			t.Routines = append(t.Routines, r.Name)
 		}
 		t.Kind, t.Why = domain.WakeTriggerRoutine, "Routine "+strings.Join(names, ", ")+" is due."
 	case domain.OrchestratorEventRoutineWorker:
 		var p domain.RoutineWorkerPayload
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Ref = domain.WakeTriggerRoutine, string(p.SessionID)
+		t.Routines = []string{routineName(p.Name)}
 		if p.Reason == domain.RoutineWorkerTimedOut {
 			t.Why = "Routine run " + p.Name + " ran too long and is being stopped."
 		} else {

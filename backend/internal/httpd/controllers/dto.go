@@ -5149,6 +5149,8 @@ type SettingsResponse struct {
 	NotificationsRevamp bool `json:"notificationsRevamp" description:"Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user."`
 	// OrchestratorMode is which interface the app shows over the same projects.
 	OrchestratorMode domain.OrchestratorMode `json:"orchestratorMode" enum:"v1,v2" description:"Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2."`
+	// OrchestratorNotifications is which V2 orchestrator messages notify the user.
+	OrchestratorNotifications OrchestratorNotificationSettings `json:"orchestratorNotifications" description:"Which of a V2 orchestrator's messages notify the user. Every message reaches the chat either way."`
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool `json:"archiveOnMerge" description:"A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions."`
 	// SessionRetentionDays is how long an archived session is kept.
@@ -5224,6 +5226,18 @@ type UpdateChatHibernationRequest struct {
 // UpdateOrchestratorModeRequest switches the Orchestrator mode.
 type UpdateOrchestratorModeRequest struct {
 	Mode domain.OrchestratorMode `json:"mode" enum:"v1,v2"`
+}
+
+// OrchestratorNotificationSettings is which V2 orchestrator messages notify the user.
+type OrchestratorNotificationSettings struct {
+	NeedsYou bool `json:"needsYou" description:"Notify when an orchestrator asks something or waits for the user. On by default."`
+	Routines bool `json:"routines" description:"Notify when an orchestrator passes on a routine's result. Off by default."`
+}
+
+// UpdateOrchestratorNotificationsRequest switches the orchestrator notifications it names.
+type UpdateOrchestratorNotificationsRequest struct {
+	NeedsYou *bool `json:"needsYou,omitempty"`
+	Routines *bool `json:"routines,omitempty"`
 }
 
 // UpdateNotificationsRevampRequest switches the Notifications revamp setting.

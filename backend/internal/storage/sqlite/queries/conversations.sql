@@ -2712,9 +2712,11 @@ GROUP BY t.id
 ORDER BY MIN(m.sequence);
 
 -- name: ListPendingInteractions :many
+-- An orchestrator's conversation belongs to its project: only current_session_id names the session.
 SELECT a.id, a.kind, a.summary FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
-WHERE c.session_id = sqlc.arg(session_id) AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
+WHERE (c.session_id = sqlc.arg(session_id) OR c.current_session_id = sqlc.arg(session_id))
+  AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
 ORDER BY a.sequence;
 
 -- name: SelectFinalAssistantTextsForTurn :many

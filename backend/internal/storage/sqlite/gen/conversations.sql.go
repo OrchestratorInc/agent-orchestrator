@@ -1986,7 +1986,8 @@ func (q *Queries) ListInterruptedSessions(ctx context.Context, jsonEach interfac
 const listPendingInteractions = `-- name: ListPendingInteractions :many
 SELECT a.id, a.kind, a.summary FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
-WHERE c.session_id = ?1 AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
+WHERE (c.session_id = ?1 OR c.current_session_id = ?1)
+  AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
 ORDER BY a.sequence
 `
 
@@ -1996,6 +1997,7 @@ type ListPendingInteractionsRow struct {
 	Summary string
 }
 
+// An orchestrator's conversation belongs to its project: only current_session_id names the session.
 func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain.SessionID) ([]ListPendingInteractionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPendingInteractions, sessionID)
 	if err != nil {

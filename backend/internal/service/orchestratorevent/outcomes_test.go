@@ -11,6 +11,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 type outcomeRig struct {
@@ -21,6 +22,11 @@ type outcomeRig struct {
 	notes    []domain.OrchestratorMessage
 	shown    []domain.OrchestratorMessage
 	attended bool
+	// alerts are the notifications sent, and wants is which messages send one.
+	alerts []ports.NotificationIntent
+	wants  domain.OrchestratorNotifications
+	// notifyErr fails the next notification.
+	notifyErr error
 	// replies is what the orchestrator ended each turn by saying, by turn id.
 	replies map[string]string
 	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
@@ -50,7 +56,7 @@ func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.Turn
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState)}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
@@ -67,8 +73,17 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 			}
 			return nil
 		},
-		Attended: func() bool { return r.attended },
-		Now:      func() time.Time { return r.now },
+		Notify: func(_ context.Context, in ports.NotificationIntent) error {
+			if err := r.notifyErr; err != nil {
+				r.notifyErr = nil
+				return err
+			}
+			r.alerts = append(r.alerts, in)
+			return nil
+		},
+		Notifications: func(context.Context) domain.OrchestratorNotifications { return r.wants },
+		Attended:      func() bool { return r.attended },
+		Now:           func() time.Time { return r.now },
 	})
 	r.coordinator.SetWakeComposer(r.o)
 	r.h = r.healthLoop(domain.OrchestratorModeV2)

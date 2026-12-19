@@ -101,6 +101,9 @@ describe("notification preferences", () => {
 		expect(allowsEveryNotification(preferences)).toBe(false);
 		expect(isNotificationAllowed(preferences, "pr_merged", "cloud")).toBe(false);
 		expect(isNotificationAllowed(preferences, "brand_new_type", "cloud")).toBe(false);
+		// The daemon keeps its own switches for orchestrator messages.
+		expect(isNotificationAllowed(preferences, "orchestrator_message", "local")).toBe(true);
+		expect(isNotificationAllowed(preferences, "orchestrator_message", "remote:host-a")).toBe(false);
 		expect(isNotificationAllowed(preferences, "needs_input", "remote:host-a")).toBe(false);
 		expect(isNotificationAllowed(preferences, "needs_input", "remote:host-b")).toBe(true);
 		expect(isNotificationAllowed({ ...everything, enabled: false }, "needs_input", "local")).toBe(false);

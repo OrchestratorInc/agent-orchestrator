@@ -67,6 +67,9 @@ func (r RoutineRunAs) WithDefault() RoutineRunAs {
 // MinRoutineInterval is the shortest time allowed between two runs of a routine.
 const MinRoutineInterval = 15 * time.Minute
 
+// RoutineWorkerNamePrefix starts the display name of a routine's hidden worker.
+const RoutineWorkerNamePrefix = "Routine: "
+
 // MaxRoutineNameCharacters bounds a routine's name.
 const MaxRoutineNameCharacters = 80
 
