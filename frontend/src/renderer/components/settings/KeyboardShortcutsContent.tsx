@@ -397,12 +397,16 @@ export function KeyboardShortcutsContent({
 								<Search aria-hidden="true" className="size-icon-md shrink-0 text-settings-muted" />
 								<input
 									ref={searchRef}
-									type="search"
-									className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted [&::-webkit-search-cancel-button]:hidden"
+									type="text"
+									role="searchbox"
+									className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
 									aria-label={t("shortcut.searchPlaceholder")}
 									placeholder={t("shortcut.searchPlaceholder")}
 									value={query}
 									onChange={(event) => { if (recording) endRecording(false); setQuery(event.target.value); }}
+									onKeyDown={(event) => {
+										if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) setQuery("");
+									}}
 								/>
 								{query ? <Button type="button" variant="quiet" size="icon" className="-mr-2" aria-label={t("shortcut.clearSearch")} onClick={() => { setQuery(""); searchRef.current?.focus(); }}><X className="size-icon-md" aria-hidden="true" /></Button> : null}
 							</div>
