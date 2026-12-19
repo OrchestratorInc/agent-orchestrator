@@ -203,10 +203,10 @@ export function useStartHarnessUpdate(hostId?: string) {
 			// No longer behind: the refreshed advisory already shows why.
 			if (!hasConfirmedHarnessUpdate(fresh) || canStart?.() === false) return {};
 			if (maintenanceMethodId(fresh) !== methodId) return { error: t("settings.harness.updateMethodChanged", { agent: agentLabel(agentId) }) };
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/install", {
+			const { data, error } = await trackInstallRequest(clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/install", {
 				params: { path: { agent: agentId } },
 				body: { method: methodId, operation: "update", expectedVersion: fresh.latestVersion },
-			});
+			}));
 			const inUse = harnessInUseFromError(error);
 			if (inUse) return { inUse, advisory: fresh };
 			if (error || !data) return { error: apiErrorMessage(error, t("settings.harness.updateFailed")), advisory: fresh };
@@ -216,6 +216,23 @@ export function useStartHarnessUpdate(hostId?: string) {
 			return { error: error instanceof Error ? error.message : t("settings.harness.updateFailed") };
 		}
 	}, [hostId, queryClient, t]);
+}
+
+const pendingInstallRequests = new Set<symbol>();
+
+/** Marks an install request as in flight until it settles, before its job reaches the shared list. */
+export async function trackInstallRequest<T>(request: Promise<T>): Promise<T> {
+	const token = Symbol("install-request");
+	pendingInstallRequests.add(token);
+	try {
+		return await request;
+	} finally {
+		pendingInstallRequests.delete(token);
+	}
+}
+
+export function installRequestPending(): boolean {
+	return pendingInstallRequests.size > 0;
 }
 
 export function maintenanceMethodId(advisory?: AgentUpdateAdvisory): string {

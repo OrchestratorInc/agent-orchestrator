@@ -7,7 +7,7 @@ import { useHarnessUpdateNoticeRect } from "../hooks/useHarnessUpdateNoticeClear
 import { apiClient } from "../lib/api-client";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { appI18n } from "../i18n";
-import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey } from "../hooks/useHarnessUpdates";
+import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey, trackInstallRequest } from "../hooks/useHarnessUpdates";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
 import { autoAttemptedReleases, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
@@ -805,6 +805,20 @@ describe("harness updates while sessions run", () => {
 		mountNotice();
 		expect(await screen.findByRole("button", { name: "Update" })).toBeEnabled();
 		expect(installs).toHaveLength(0);
+	});
+
+	it("waits for an install request sent from elsewhere before starting an automatic update", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		const other = deferred<void>();
+		const pending = trackInstallRequest(other.promise);
+		const { client } = mountNotice();
+		await waitFor(() => expect(client.getQueryData(installJobsQueryKey)).toBeDefined());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+		expect(installs).toHaveLength(0);
+		other.resolve();
+		await pending;
+		act(() => client.setQueryData(installJobsQueryKey, [{ target: "tmux", status: "succeeded" }]));
+		await waitFor(() => expect(installs).toHaveLength(1));
 	});
 
 	it("explains on the card an update the daemon turned down without running it", async () => {

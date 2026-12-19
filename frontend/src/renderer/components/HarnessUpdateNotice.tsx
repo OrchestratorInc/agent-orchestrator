@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useAgentAuthPlans } from "../hooks/useAgentAuth";
 import { cacheAgentReadiness, ensureAgentReadiness, useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { CLOUD_HARNESS_HOST, CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions, type CloudHarnessDetails } from "../hooks/useCloudHarnessVersions";
-import { advisoryInUse, hasConfirmedHarnessUpdate, harnessUpdateNoticeKey, installedAgentIds, installerQueryKey, installersQueryOptions, installJobsQueryKey, installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, maintenanceMethodId, needsHarnessLogin, updateAdvisoryQueryKey, useHarnessUpdates, useStartHarnessUpdate, versionLabel, type AgentUpdateAdvisory, type HarnessInUse, type InstallJob } from "../hooks/useHarnessUpdates";
+import { advisoryInUse, hasConfirmedHarnessUpdate, harnessUpdateNoticeKey, installedAgentIds, installerQueryKey, installersQueryOptions, installJobsQueryKey, installJobsQueryOptions, installRequestPending, isActiveInstallJob, isFailedInstallJob, maintenanceMethodId, needsHarnessLogin, updateAdvisoryQueryKey, useHarnessUpdates, useStartHarnessUpdate, versionLabel, type AgentUpdateAdvisory, type HarnessInUse, type InstallJob } from "../hooks/useHarnessUpdates";
 import { publishHarnessUpdateNoticeRect } from "../hooks/useHarnessUpdateNoticeClearance";
 import { useLiveBrowserViewportRect, type ViewportRect } from "../hooks/useLiveBrowserViewportRect";
 import { useCenterPanelBox } from "../hooks/useCenterPanelBox";
@@ -181,7 +181,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 
 	// One automatic update at a time: the next starts only once no agent job is running.
 	useEffect(() => {
-		if (!enabled || !autoUpdate || starting.size > 0 || !readinessComplete || readiness.isError) return;
+		if (!enabled || !autoUpdate || starting.size > 0 || installRequestPending() || !readinessComplete || readiness.isError) return;
 		if (!authPlans.data || !installers.data || !jobs.data) return;
 		if (jobs.data.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job))) return;
 		const readinessById = new Map(readiness.data?.agents.map((agent) => [agent.id, agent]));
@@ -201,6 +201,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		void startUpdate(target.agentId, target.advisory, target.methodId, () => {
 			const clear = useHarnessAutoUpdateStore.getState().enabled
 				&& [...startingRef.current].every((agentId) => agentId === target.agentId)
+				&& !installRequestPending()
 				&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job));
 			// Held back before anything was sent: not an attempt.
 			if (!clear) autoAttemptedReleases.delete(target.key);
