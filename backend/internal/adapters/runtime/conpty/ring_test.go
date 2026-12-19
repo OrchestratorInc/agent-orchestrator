@@ -197,6 +197,32 @@ func TestRingConcurrent(t *testing.T) {
 	wg.Wait()
 }
 
+// A full-screen TUI never prints a newline. Once its partial line is large,
+// everything before the latest screen clear goes: replay paints the same
+// screen from the clear onwards.
+func TestRingDropsPartialBeforeScreenClear(t *testing.T) {
+	r := NewRing()
+	r.Append([]byte("$ agent\n"))
+	r.Append([]byte(strings.Repeat("\x1b[Hold frame", partialTrimBytes/8)))
+	// The clear arrives split across two chunks.
+	r.Append([]byte("\x1b["))
+	r.Append([]byte("2J\x1b[Hnew frame"))
+
+	got := string(r.Replay())
+	if want := "$ agent\n\x1b[2J\x1b[Hnew frame"; got != want {
+		t.Fatalf("Replay = %q (len %d), want %q", got[:min(len(got), 80)], len(got), want)
+	}
+}
+
+// Below the trim threshold the partial line is kept whole, clears included.
+func TestRingKeepsSmallPartialAcrossClear(t *testing.T) {
+	r := NewRing()
+	r.Append([]byte("a\x1b[2Jb"))
+	if got := string(r.Replay()); got != "a\x1b[2Jb" {
+		t.Fatalf("Replay = %q", got)
+	}
+}
+
 func TestRingBoundsNewlineFreeOutput(t *testing.T) {
 	r := NewRing()
 	chunk := strings.Repeat("a", MaxOutputBytes)
@@ -224,6 +250,12 @@ type refRing struct {
 func (r *refRing) append(raw []byte) {
 	parts := strings.Split(r.partialLine+string(raw), "\n")
 	r.partialLine = parts[len(parts)-1]
+	if len(r.partialLine) > partialTrimBytes {
+		at := max(strings.LastIndex(r.partialLine, "\x1b[2J"), strings.LastIndex(r.partialLine, "\x1bc"))
+		if at > 0 {
+			r.partialLine = r.partialLine[at:]
+		}
+	}
 	for _, line := range parts[:len(parts)-1] {
 		r.lines = append(r.lines, line+"\n")
 		r.size += len(line) + 1
