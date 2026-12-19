@@ -7,6 +7,7 @@ import { fireEvent } from "@testing-library/react";
 import { AUTOMATION_TEMPLATES } from "../lib/automation-templates";
 import { CloudCpError } from "../lib/cloud-cp";
 import { useUiStore } from "../stores/ui-store";
+import { appI18n } from "../i18n";
 import { AutomationsView } from "./AutomationsView";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -1157,6 +1158,12 @@ describe("AutomationsView", () => {
 		await user.hover(failure);
 		expect(await screen.findByRole("tooltip")).toHaveTextContent("agent crashed");
 		expect(within(details).getAllByRole("button", { name: "Open session" })).toHaveLength(1);
+		await act(() => appI18n.changeLanguage("ja"));
+		try {
+			expect(within(details).getByText("4 分 5 秒")).toBeInTheDocument();
+		} finally {
+			await act(() => appI18n.changeLanguage("en"));
+		}
 	});
 
 	it("shows five runs at first and five more on each Show more", async () => {

@@ -731,12 +731,12 @@ function SessionRow({
 }
 
 /** Seconds under a minute, then minutes, then hours: "38s", "4m 10s", "1h 2m". */
-export function formatDuration(ms: number): string {
+export function formatDuration(ms: number, t: TFunction): string {
 	const total = Math.max(0, Math.round(ms / 1000));
-	if (total < 60) return `${total}s`;
+	if (total < 60) return t("time.durationSeconds", { seconds: total });
 	const minutes = Math.floor(total / 60);
-	if (minutes < 60) return `${minutes}m ${total % 60}s`;
-	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+	if (minutes < 60) return t("time.durationMinutes", { minutes, seconds: total % 60 });
+	return t("time.durationHours", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
 }
 
 /**
@@ -746,7 +746,7 @@ export function formatDuration(ms: number): string {
  */
 function statusText(current: SessionStepReading | undefined, session: WorkspaceSession, working: boolean, t: TFunction): string {
 	if (isOrchestratorSession(session) && !current) return t("shell.memoryRowOrchestrator");
-	if (current) return `${current.tool} · ${formatDuration(Date.now() - Date.parse(current.startedAt))}`;
+	if (current) return `${current.tool} · ${formatDuration(Date.now() - Date.parse(current.startedAt), t)}`;
 	if (working) return t("shell.memoryRowWorking");
 	const since = formatTimeTerse(session.activity?.lastActivityAt);
 	return since === "now" ? t("shell.memoryRowIdle") : t("shell.memoryRowIdleFor", { time: since });
@@ -813,7 +813,7 @@ export function sessionReport(
 		lines.push("", t("shell.memoryRecent"));
 		for (const step of recent) {
 			const started = new Date(step.startedAt);
-			const duration = step.endedAt ? formatDuration(Date.parse(step.endedAt) - started.getTime()) : "";
+			const duration = step.endedAt ? formatDuration(Date.parse(step.endedAt) - started.getTime(), t) : "";
 			lines.push(
 				`  ${started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}  ${step.tool.padEnd(12)} ${duration}${step.failed ? ` ${t("shell.memoryStepFailed")}` : ""}`.trimEnd(),
 			);
@@ -900,7 +900,7 @@ function RecentSteps({ steps }: { steps: SessionStepReading[] }) {
 						<td />
 						<td />
 						<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.cpu)}>
-							{duration !== undefined && duration >= 1000 ? formatDuration(duration) : "·"}
+							{duration !== undefined && duration >= 1000 ? formatDuration(duration, t) : "·"}
 						</td>
 						<td />
 						<td />

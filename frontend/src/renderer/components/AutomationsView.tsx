@@ -835,7 +835,7 @@ function AutomationDetails({ item, projectName, busy, runNowPending, onClose, on
 							<ul className="divide-y divide-border">
 								{runs.data.slice(0, visibleRuns).map((run) => {
 									const failed = run.status === "failed";
-									const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
+									const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt), t) : null;
 									const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
 									const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
 									return (
@@ -1019,7 +1019,7 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 						<ul className="divide-y divide-border">
 							{runs.data.slice(0, visibleRuns).map((run) => {
 								const failed = cloudRunFailed(run.status);
-								const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
+								const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt), t) : null;
 								const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
 								const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
 								const runError = cloudRunErrorMessage(run, t);

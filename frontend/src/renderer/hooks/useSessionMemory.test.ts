@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { appI18n } from "../i18n";
 import { formatCPU, formatMemory } from "./useSessionMemory";
 import { formatDuration, processKind } from "../components/SessionMemoryPanel";
 
@@ -26,9 +27,9 @@ describe("processKind", () => {
 });
 
 describe("formatDuration", () => {
-	it("reads as seconds, then minutes, then hours", () => {
-		expect(formatDuration(38_400)).toBe("38s");
-		expect(formatDuration(250_000)).toBe("4m 10s");
-		expect(formatDuration(3_720_000)).toBe("1h 2m");
+	it("reads as seconds, then minutes, then hours, in the app language", () => {
+		const ja = appI18n.getFixedT("ja");
+		expect([38_400, 250_000, 300_000, 3_720_000].map((ms) => formatDuration(ms, appI18n.t))).toEqual(["38s", "4m 10s", "5m 0s", "1h 2m"]);
+		expect([38_400, 250_000, 300_000, 3_720_000].map((ms) => formatDuration(ms, ja))).toEqual(["38 秒", "4 分 10 秒", "5 分 0 秒", "1 時間 2 分"]);
 	});
 });
