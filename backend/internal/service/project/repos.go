@@ -363,7 +363,7 @@ func (m *Service) prepareAddedRepo(ctx context.Context, row domain.ProjectRecord
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
-		name = folderName(path)
+		name = domain.WorkspaceRepoNameFromPath(path)
 	}
 	if err := domain.ValidateWorkspaceRepoName(name); err != nil {
 		return domain.WorkspaceRepoRecord{}, apierr.Invalid("INVALID_REPO_NAME", err.Error(), map[string]any{

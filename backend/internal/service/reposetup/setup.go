@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -356,7 +357,7 @@ func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, Folde
 	if err != nil {
 		return RepoCheck{}, FolderFacts{}, err
 	}
-	check := RepoCheck{Path: facts.Path, Name: repoNameFromPath(facts.Path)}
+	check := RepoCheck{Path: facts.Path, Name: domain.WorkspaceRepoNameFromPath(facts.Path)}
 	switch facts.Kind {
 	case FolderRepo:
 		if facts.OriginURL != "" {

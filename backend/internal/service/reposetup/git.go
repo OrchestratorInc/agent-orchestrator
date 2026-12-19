@@ -3,32 +3,15 @@ package reposetup
 import (
 	"context"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // repoInspectTimeout bounds the local git reads one repo needs.
 const repoInspectTimeout = 10 * time.Second
-
-var repoNameUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-
-// repoNameFromPath derives a repo's name from its folder's name.
-func repoNameFromPath(path string) string {
-	name := repoNameUnsafe.ReplaceAllString(filepath.Base(path), "-")
-	name = strings.TrimLeft(name, "._-")
-	if len(name) > domain.MaxWorkspaceRepoNameLength {
-		name = name[:domain.MaxWorkspaceRepoNameLength]
-	}
-	if name == "" {
-		name = "repo"
-	}
-	return name
-}
 
 func ghOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := aoprocess.CommandContext(ctx, "gh", args...)

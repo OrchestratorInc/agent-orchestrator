@@ -22,6 +22,21 @@ const MaxWorkspaceRepoNameLength = 64
 
 var workspaceRepoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+var workspaceRepoNameUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// WorkspaceRepoNameFromPath derives a repo's name from its folder's name.
+func WorkspaceRepoNameFromPath(path string) string {
+	name := workspaceRepoNameUnsafe.ReplaceAllString(filepath.Base(filepath.Clean(path)), "-")
+	name = strings.TrimLeft(name, "._-")
+	if len(name) > MaxWorkspaceRepoNameLength {
+		name = name[:MaxWorkspaceRepoNameLength]
+	}
+	if name == "" {
+		name = "repo"
+	}
+	return name
+}
+
 // OwnedProjectRoot is the git root Orchestrator creates for a project under its
 // data dir.
 func OwnedProjectRoot(dataDir string, id ProjectID) string {

@@ -47,9 +47,12 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 	settingUp: boolean;
 	element: ReactNode;
 } {
+	const { t } = useTranslation();
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
+	const [saveError, setSaveError] = useState<unknown>();
 	const add = async (path: string) => {
 		setToSetUp(undefined);
+		setSaveError(undefined);
 		const check = await checkBotRepo(path);
 		if (check.ready) await saveRepos([...bot.repos.map((repo) => repo.path), path]);
 		else setToSetUp([{ path, check }]);
@@ -60,10 +63,14 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 			onReady={() => {
 				const [item] = toSetUp;
 				setToSetUp(undefined);
-				if (item) void saveRepos([...bot.repos.map((repo) => repo.path), item.path]).catch(() => undefined);
+				if (item) void saveRepos([...bot.repos.map((repo) => repo.path), item.path]).catch(setSaveError);
 			}}
 			onPickOther={() => setToSetUp(undefined)}
 		/>
+	) : saveError ? (
+		<p role="alert" className="px-1 text-xs text-error">
+			{apiErrorMessage(saveError, t("bots.saveFailed"))}
+		</p>
 	) : null;
 	return { add, settingUp: Boolean(toSetUp), element };
 }
