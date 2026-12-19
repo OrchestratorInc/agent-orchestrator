@@ -151,6 +151,14 @@ func (r *AccessDevices) Match(token string) (AccessDevice, bool) {
 	return device, ok
 }
 
+// Has reports whether a device is still paired.
+func (r *AccessDevices) Has(id string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.devices[id]
+	return ok
+}
+
 // Touch updates the device's last-seen time.
 func (r *AccessDevices) Touch(id string, now time.Time) {
 	r.mu.RLock()
