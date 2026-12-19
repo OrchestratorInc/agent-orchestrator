@@ -414,7 +414,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId) })}
 		icon={<AgentAvatar className="size-icon-lg shrink-0" decorative provider={agentId} />}
 		title={t("settings.harness.sync.title", { agent: agentLabel(agentId) })}>
-		<ul className="mt-2 space-y-0.5">
+		<ul tabIndex={0} aria-label={t("settings.harness.sync.title", { agent: agentLabel(agentId) })} className="mt-2 max-h-[min(280px,calc(100dvh-240px))] space-y-0.5 overflow-y-auto overscroll-contain">
 			{results.map((result) => <li key={result.hostId} className={cn("break-words text-caption", result.outcome === "skipped" && result.reason !== "not_installed" && result.reason !== "current" ? "text-warning" : "text-muted-foreground")}>
 				{result.outcome === "started"
 					? t("settings.harness.sync.started", { host: result.label, version: versionLabel(result.version) })
