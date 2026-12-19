@@ -118,7 +118,7 @@ describe("ChatComposer steering", () => {
 		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
 	});
 
-	it("does not steer the message just queued when Cmd/Ctrl+Enter follows right after sending", async () => {
+	it("steers the message just queued when Cmd/Ctrl+Enter follows right after sending, but ignores plain Enter", async () => {
 		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
 		const onSend = vi.fn().mockResolvedValue(undefined);
 		render(
@@ -143,10 +143,64 @@ describe("ChatComposer steering", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledWith("just queued"));
 		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
 		await userEvent.keyboard("{Enter}");
-		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await act(async () => {});
-
 		expect(onPromoteQueuedTurn).not.toHaveBeenCalled();
+
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+	});
+
+	it("waits to steer a queued message when Cmd/Ctrl+Enter is pressed while it is still pending confirmation", async () => {
+		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
+		const pending = { ...queuedMessage("pending-1", "just queued"), pending: true };
+		const { rerender } = render(
+			<QueuedMessageDock
+				messages={[pending]}
+				canSteer
+				canSteerNext
+				sending
+				steerNextRequest={0}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+
+		rerender(
+			<QueuedMessageDock
+				messages={[pending]}
+				canSteer
+				canSteerNext
+				sending
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await act(async () => {});
+		expect(onPromoteQueuedTurn).not.toHaveBeenCalled();
+
+		rerender(
+			<QueuedMessageDock
+				messages={[pending]}
+				canSteer
+				canSteerNext
+				sending={false}
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await act(async () => {});
+		expect(onPromoteQueuedTurn).not.toHaveBeenCalled();
+
+		rerender(
+			<QueuedMessageDock
+				messages={[queuedMessage("queued-1", "just queued")]}
+				canSteer
+				canSteerNext
+				sending={false}
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
 	});
 
 	it("does not steer the next queued message from a held Enter key", async () => {

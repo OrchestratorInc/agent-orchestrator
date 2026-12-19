@@ -671,10 +671,15 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
-		if (steerNextInFlight.current) return;
+		if (sending || steerNextInFlight.current) return;
 
 		const next = displayMessages.find((message) => message.turnId === nextQueuedTurnId);
-		if (!next || next.resetContext) {
+		if (!next) {
+			if (pendingMessages.length > 0) return;
+			setHandledSteerNextRequest(steerNextRequest);
+			return;
+		}
+		if (next.resetContext) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
@@ -689,7 +694,9 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		handledSteerNextRequest,
 		nextQueuedTurnId,
 		onPromoteQueuedTurn,
+		pendingMessages.length,
 		runAction,
+		sending,
 		steerNextRequest,
 	]);
 
