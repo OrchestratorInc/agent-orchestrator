@@ -2704,6 +2704,7 @@ function OrchestratorStarterRow({
 						className={cn(
 							NAV_ROW_HIGHLIGHT_HOST_CLASS,
 							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							detailed && DETAILED_ROW_REACH_CLASS,
 							// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
 							detailed ? "pl-2.5" : "pl-1.5",
 						)}
@@ -3165,7 +3166,7 @@ function OrchestratorListRow({
 					className={cn(
 						NAV_ROW_HIGHLIGHT_HOST_CLASS,
 						"group/orch-row flex items-center rounded-lg",
-						detailed ? "h-12" : "h-8",
+						detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
 						active ? "text-foreground" : "text-muted-foreground",
 					)}
 					data-orchestrator-density={detailed ? "detailed" : "compact"}
