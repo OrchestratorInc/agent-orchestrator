@@ -1206,4 +1206,21 @@ describe("session search recency", () => {
 			expect(bestMatch(ranked, "archive")).toBe(ranked[0]);
 		}
 	});
+
+	it("falls back to updatedAt/createdAt for cloud sessions and createdAt for unmessaged local sessions", () => {
+		const rows = workspaces();
+		rows[0].sessions = [
+			session({ id: "cloud", title: "Cloud session", updatedAt: "2026-12-15T00:00:00Z", createdAt: "2026-12-10T00:00:00Z", cloud: { orgId: "org-1" } }),
+			session({ id: "local-created", title: "Fresh local session", updatedAt: "2026-12-16T00:00:00Z", createdAt: "2026-12-12T00:00:00Z" }),
+			session({ id: "local-updated-only", title: "Updated only local session", updatedAt: "2026-12-16T00:00:00Z" }),
+		];
+		const byId = new Map(
+			buildCommands({ workspaces: rows })
+				.filter((item) => item.group === "sessions")
+				.map((item) => [item.id, item.lastInteractionAt]),
+		);
+		expect(byId.get("session:cloud")).toBe("2026-12-15T00:00:00Z");
+		expect(byId.get("session:local-created")).toBe("2026-12-12T00:00:00Z");
+		expect(byId.get("session:local-updated-only")).toBeUndefined();
+	});
 });

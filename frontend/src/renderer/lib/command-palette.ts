@@ -411,10 +411,11 @@ function attentionMarkerRank(session: WorkspaceSession): number {
 	return marker === "input" || marker === "attention" ? 0 : marker === "review" ? 1 : -1;
 }
 
-/** When the person last worked in a session, as the sidebar's age shows it. */
 function sessionConversationAt(session: WorkspaceSession): string | undefined {
-	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
-	return at && Number.isFinite(Date.parse(at)) ? at : undefined;
+	const candidates = session.cloud
+		? [session.lastInteractionAt, session.lastUserMessageAt, session.updatedAt, session.createdAt]
+		: [session.lastInteractionAt, session.lastUserMessageAt, session.createdAt];
+	return candidates.find((at) => at && Number.isFinite(Date.parse(at)));
 }
 
 function lastInteraction(session: WorkspaceSession): number {
