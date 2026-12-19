@@ -1,6 +1,7 @@
 import { useLatestCallback } from "../hooks/useStable";
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
 import { mediaCrossOrigin } from "../lib/file-media";
+import { formatBytes } from "../../../../packages/shared/files/file-size";
 import { fileReferenceSource } from "../lib/file-reference-source";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
@@ -28,11 +29,7 @@ import { Button } from "./ui/button";
 /** How long a revealed line stays marked, matching the chat and settings focus highlights. */
 export const REVEALED_LINE_HIGHLIGHT_MS = 2_000;
 
-export function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { formatBytes };
 
 function workspaceRawImageUrl(sessionId: string, path: string, side: "before" | "after", hostId?: string, remoteBaseUrl?: string): string | undefined {
 	const base = hostId ? remoteBaseUrl : getApiBaseUrl();
