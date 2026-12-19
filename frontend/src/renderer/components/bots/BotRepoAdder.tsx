@@ -1,18 +1,17 @@
 import { FolderOpen, GitBranch, Plus } from "@/components/app-icons";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { usePreparedClone, type CloneProgress } from "../../hooks/usePreparedClone";
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
-import CloneRepositoryDialog, { cloneParentKey, type CloneRepositoryDetails, type CloneRepositorySelection } from "../CloneRepositoryDialog";
+import CloneRepositoryDialog, { cloneParentKey, lastCloneParent, type CloneRepositoryDetails, type CloneRepositorySelection } from "../CloneRepositoryDialog";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { useOptionalBotOps } from "./bot-ops";
 
 function defaultCloneDetails(hostId?: string): CloneRepositoryDetails {
-	const parent = typeof window === "undefined" ? "" : window.localStorage.getItem(cloneParentKey(hostId));
-	return { remoteUrl: "", destinationParent: parent || "~/ao/projects" };
+	return { remoteUrl: "", destinationParent: lastCloneParent(hostId).parent };
 }
 
 function isAbort(error: unknown) {
@@ -41,6 +40,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 	const clone = usePreparedClone(host?.id);
 	// The whole clone and add: Cancel also counts after the clone itself is done, until the repo is added.
 	const cloning = useRef<AbortController | null>(null);
+	useEffect(() => () => cloning.current?.abort(), []);
 	const cancelClone = () => {
 		cloning.current?.abort();
 		clone.cancel();

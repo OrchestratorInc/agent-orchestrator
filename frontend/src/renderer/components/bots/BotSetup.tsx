@@ -19,7 +19,7 @@ import {
 import { botColorVar } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
-import { cloneParentKey, clonePhaseKeys, joinCloneDestination, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
+import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { BubbleReplies, formatMessageTimestamp } from "../chat/ChatTimelineItems";
 import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
@@ -735,16 +735,6 @@ type CloneFlow =
 	| { stage: "cloning"; url: string; name: string; progress: CloneProgress | null };
 
 const NO_WORKSPACES: WorkspaceSummary[] = [];
-
-function lastCloneParent(hostId?: string): { parent: string; remembered: boolean } {
-	try {
-		const parent = window.localStorage.getItem(cloneParentKey(hostId));
-		if (parent) return { parent, remembered: true };
-	} catch {
-		// Storage can be blocked; the default folder still works.
-	}
-	return { parent: "~/ao/projects", remembered: false };
-}
 
 function isAbort(error: unknown) {
 	return error instanceof DOMException && error.name === "AbortError";
