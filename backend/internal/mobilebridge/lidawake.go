@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -456,7 +457,7 @@ func (l *LidAwake) checkRegisteredHelper(ctx context.Context) error {
 		if os.IsNotExist(err) {
 			// The label may still belong to a coordinator using the legacy
 			// ~/.ao/wake layout. Never replace it while it could own leases.
-			return fmt.Errorf("registered wake helper metadata is missing: %w", errLidHelperUpgrade)
+			return errors.Errorf("registered wake helper metadata is missing: %w", errLidHelperUpgrade)
 		}
 		return err
 	}

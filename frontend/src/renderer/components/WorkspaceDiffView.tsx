@@ -12,7 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Check, LoaderCircle, Plus, Send as SendIcon, type AppIcon } from "@/components/app-icons";
+import { Check, Plus, Send as SendIcon } from "@/components/app-icons";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import {
 	type WorkspaceCompareMode,
@@ -30,6 +30,8 @@ import { Button } from "./ui/button";
 import { ImageDiffView } from "./ImageDiffView";
 import "./chat/code-theme.css";
 import { primaryModifierPrefix } from "../lib/platform";
+import { EmptyState } from "./EmptyState";
+import type { RutoScene } from "./illustrations/ruto-scenes";
 
 type WorkspaceFileStatus = WorkspaceFileSummary["status"];
 
@@ -272,6 +274,9 @@ function DiffView({
 	truncated?: boolean;
 	wrap: boolean;
 }) {
+	// @tanstack/react-virtual's useVirtualizer mutates its returned instance in place;
+	// React Compiler would otherwise memoize virtualizer.getVirtualItems() to an empty list.
+	"use no memo";
 	const { t } = useTranslation();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [hasSelection, setHasSelection] = useState(false);
@@ -376,8 +381,8 @@ function DiffView({
 const HunkBand = memo(function HunkBand({ row }: { row: DiffRow }) {
 	return (
 		<div className="flex select-none items-baseline gap-2 bg-surface-faint px-2.5 py-0.75 text-passive">
-			<span className="shrink-0 text-passive/70">{row.text}</span>
-			{row.section ? <span className="min-w-0 truncate text-passive/90">{row.section}</span> : null}
+			<span className="shrink-0 text-passive">{row.text}</span>
+			{row.section ? <span className="min-w-0 truncate text-passive">{row.section}</span> : null}
 		</div>
 	);
 });
@@ -413,7 +418,7 @@ function DiffRowContentInner({ annotation, index, path, previousPath, row, runs,
 					t={t}
 					target={lineAnnotationTarget(path, previousPath, row, index)}
 				/>
-				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
+				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive tabular-nums">
 					{row.newNo ?? row.oldNo ?? ""}
 				</span>
 				<span
@@ -606,7 +611,7 @@ function SplitSide({
 					target={target}
 				/>
 			) : null}
-			<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
+			<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive tabular-nums">
 				{lineNo ?? ""}
 			</span>
 			<span className="min-w-0 whitespace-pre-wrap break-all px-1.5">{renderDiffRuns(runs, row.kind === "add")}</span>
@@ -693,7 +698,7 @@ export function LineFeedbackButtonControl({
 			type="button"
 			variant="primary"
 		>
-			<Plus className="size-4" aria-hidden="true" />
+			<Plus className="size-icon-md" aria-hidden="true" />
 		</Button>
 	);
 }
@@ -862,7 +867,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					)}
 					{add ? (
 						<>
-							<Button className="px-2" disabled={!text.trim() || sending || sent} size="sm" type="submit" variant="quiet">
+							<Button className="px-2" loading={sending} loadingLabel={t("browser.sending")} disabled={!text.trim() || sent} size="sm" type="submit" variant="quiet">
 								{t("artifactComments.local.send")}
 							</Button>
 							<Button className="px-2" disabled={!text.trim() || sending || sent} onClick={addComment} size="sm" type="button" variant="primary">
@@ -873,13 +878,14 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						<Button
 							aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
 							className="disabled:opacity-100"
-							disabled={!text.trim() || sending || sent}
+							loading={sending}
+							disabled={!text.trim() || sent}
 							size="icon-sm"
 							title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
 							type="submit"
 							variant="quiet"
 						>
-							{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
+							{sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
 						</Button>
 					)}
 				</div>
@@ -906,8 +912,8 @@ export function FileAnnotationSendBar({ annotation, className, surface }: { anno
 			<Button className="px-2" disabled={sending || sent} onClick={() => annotation.cancel()} size="sm" type="button" variant="destructive-ghost">
 				{t("files.discardFeedback")}
 			</Button>
-			<Button className="px-2" disabled={sending || sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
-				{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
+			<Button className="px-2" loading={sending} loadingLabel={t("browser.sending")} disabled={sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
+				{sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
 				{t("files.sendAllFeedback", { count: written.length })}
 			</Button>
 		</div>
@@ -946,6 +952,7 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
 				"grid place-items-center text-center text-xs text-muted-foreground",
 				compact ? "min-h-16 p-3" : "min-h-[180px] p-6",
 			)}
+			data-telemetry-zone="files.message"
 		>
 			<div className="flex max-w-sm flex-col items-center gap-3">
 				<p>{children}</p>
@@ -960,14 +967,15 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
  * way out, a little above the middle of the space it fills (where the eye
  * lands), so it reads as a state of the pane rather than a stray line at its top.
  */
-export function EmptyMessage({ icon: Icon, title, action }: { icon: AppIcon; title: ReactNode; action?: ReactNode }) {
+export function EmptyMessage({ title, action, scene, description }: { title: ReactNode; action?: ReactNode; scene?: RutoScene; description?: ReactNode }) {
 	return (
-		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-[15vh] text-center" data-testid="empty-message">
-			<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
-				<Icon className="size-5" />
-			</span>
-			<p className="max-w-xs text-heading-sm font-medium text-foreground">{title}</p>
-			{action ?? null}
+		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-empty-offset-y text-center" data-testid="empty-message">
+			{scene ? <EmptyState actions={action} description={description} scene={scene} size="panel" title={title} /> : (
+				<>
+					<p className="max-w-xs text-control text-muted-foreground">{title}</p>
+					{action ?? null}
+				</>
+			)}
 		</div>
 	);
 }

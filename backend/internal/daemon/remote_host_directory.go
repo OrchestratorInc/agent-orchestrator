@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,7 +21,7 @@ import (
 // current address outward; clients still reach the daemon directly, never
 // through AO Cloud. A failed publish is retried on the next tick.
 func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.BridgeService, controlPlaneURL string, log *slog.Logger) {
-	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := newHostClient()
 	lastSent, nextAt, refusedWait := "", time.Time{}, refusedRetry
 	publish := func() {
 		address, hash := accountListingAddress(bridge)
@@ -66,6 +67,10 @@ func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.Brid
 			publish()
 		}
 	}
+}
+
+func newHostClient() *http.Client {
+	return &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // republishEvery spaces publishes of an unchanged address. One AO Cloud
@@ -119,4 +124,37 @@ func publishRemoteHostAddress(ctx context.Context, client *http.Client, controlP
 		return errors.Errorf("control plane returned %d", response.StatusCode)
 	}
 	return nil
+}
+
+// botKeyActive asks AO Cloud whether a bot's key still works on this machine.
+// Only a clear no stops its events; an AO Cloud that cannot answer does not.
+func botKeyActive(ctx context.Context, client *http.Client, controlPlaneURL, hostID, keyID, statePath string) bool {
+	state, err := mobilebridge.Load(statePath)
+	if err != nil {
+		return true
+	}
+	if state.AccountTokenHash == "" {
+		return false
+	}
+	target, err := mobilebridge.ControlPlaneTarget(controlPlaneURL, "/api/cloud/v1/remote-hosts/"+url.PathEscape(hostID)+"/bots/"+url.PathEscape(keyID))
+	if err != nil {
+		return true
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, bytes.NewReader(nil))
+	if err != nil {
+		return true
+	}
+	response, err := mobilebridge.DoHostRequest(client, req, nil, state.AccountTokenHash, statePath)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return !mobilebridge.IsHostDigestRefusal(response)
+	}
+	answer := struct {
+		Active bool `json:"active"`
+	}{Active: true}
+	_ = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&answer)
+	return answer.Active
 }

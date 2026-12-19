@@ -10,7 +10,6 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "@/components/app-icons";
 import type { MoveAccess } from "../hooks/useSessionMove";
 import { useCloudSession } from "../lib/cloud-session";
 import { noteSignInSource } from "../lib/cloud-telemetry";
@@ -29,8 +28,13 @@ export function MoveCloudAccess({ access, repos }: {
 	return access === "sign_in" ? <MoveSignIn /> : <MoveGitHubAccess repos={repos ?? []} />;
 }
 
-function MoveSignIn() {
-	const { t } = useTranslation();
+/**
+ * The browser sign-in a move offers when signed out: whether it is waiting on
+ * the browser, whether it can start (not while the session is still read), and
+ * the start itself. Shared by the sign-in body here and dialogs that put the
+ * Sign in button in their own footer.
+ */
+export function useMoveSignIn(): { waiting: boolean; disabled: boolean; start: () => void } {
 	const { status, signIn } = useCloudSession();
 	const [waitingSince, setWaitingSince] = useState<number>();
 	useEffect(() => {
@@ -39,22 +43,32 @@ function MoveSignIn() {
 		return () => window.clearTimeout(timer);
 	}, [waitingSince]);
 	const waiting = waitingSince !== undefined && status !== "authenticated";
+	return {
+		waiting,
+		disabled: waiting || status === "loading",
+		start: () => {
+			noteSignInSource("move");
+			setWaitingSince(Date.now());
+			signIn();
+		},
+	};
+}
+
+function MoveSignIn() {
+	const { t } = useTranslation();
+	const { waiting, disabled, start } = useMoveSignIn();
 	return (
 		<div className="flex flex-col items-start gap-2" data-testid="move-sign-in">
 			<p className="text-sm text-settings-muted">{waiting ? t("move.signingIn") : t("move.signedOut")}</p>
 			<Button
+				loading={waiting} loadingLabel={t("cloudSuggest.signingInShort")}
 				type="button"
 				size="sm"
 				variant="primary"
 				// While the session is still being read there may be nothing to sign in to.
-				disabled={waiting || status === "loading"}
-				onClick={() => {
-					noteSignInSource("move");
-					setWaitingSince(Date.now());
-					signIn();
-				}}
+				disabled={disabled}
+				onClick={start}
 			>
-				{waiting ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
 				{t("move.signIn")}
 			</Button>
 		</div>
@@ -77,9 +91,9 @@ function MoveGitHubAccess({ repos }: { repos: readonly string[] }) {
 		<div className="flex flex-col items-start gap-2" data-testid="move-github-access">
 			<p className="text-sm text-settings-muted">{connection.busy ? t("move.githubFinishInBrowser") : message}</p>
 			<div className="flex items-center gap-2">
-				<Button type="button" size="sm" variant="primary" disabled={connection.busy} onClick={() => void connection.connect()}>
-					{connection.busy ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : <GitHubIcon className="size-icon-sm" />}
-					{connection.busy ? t("move.githubWaiting") : appConnected && repo ? t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
+				<Button type="button" size="sm" variant="primary" loading={connection.busy} loadingLabel={t("move.githubWaiting")} onClick={() => void connection.connect()}>
+					<GitHubIcon className="size-icon-sm" />
+					{appConnected && repo ? t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
 				</Button>
 				{!connection.busy && appConnected ? (
 					<Button type="button" size="sm" variant="quiet" disabled={connection.repositories.isFetching} onClick={() => void connection.repositories.refetch()}>

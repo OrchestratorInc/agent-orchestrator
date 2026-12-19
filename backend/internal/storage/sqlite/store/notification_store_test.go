@@ -141,6 +141,34 @@ func TestNotificationStore_ResolutionNotReadReopensDedupe(t *testing.T) {
 	}
 }
 
+func TestNotificationStore_ResolutionReadsTheRow(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	sess, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	rec := domain.NotificationRecord{
+		ID: "ntf_1", SessionID: sess.ID, ProjectID: sess.ProjectID, Type: domain.NotificationNeedsInput,
+		Title: "needs input", Status: domain.NotificationUnread, CreatedAt: now,
+	}
+	if _, inserted, err := s.CreateNotification(ctx, rec); err != nil || !inserted {
+		t.Fatalf("CreateNotification inserted=%v err=%v", inserted, err)
+	}
+	resolved, err := s.ResolveSessionNotifications(ctx, sess.ID, domain.NotificationNeedsInput, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("ResolveSessionNotifications: %v", err)
+	}
+	if len(resolved) != 1 || resolved[0].Status != domain.NotificationRead {
+		t.Fatalf("resolved = %+v, want one read row", resolved)
+	}
+	if unread, err := s.CountUnreadNotifications(ctx); err != nil || unread != 0 {
+		t.Fatalf("CountUnreadNotifications=%d err=%v, want 0 nil", unread, err)
+	}
+}
+
 // The unresolved list is independent of the seen state and excludes terminal
 // facts: a merged PR is worth seeing once, never worth resolving.
 func TestNotificationStore_ListUnresolvedIgnoresSeenAndTerminalTypes(t *testing.T) {
@@ -488,6 +516,44 @@ func TestNotificationStore_CheckConstraintRejectsInvalidStatus(t *testing.T) {
 	})
 	if !errors.Is(err, domain.ErrInvalidNotificationStatus) {
 		t.Fatalf("err = %v, want invalid status", err)
+	}
+}
+
+// A chat's notification also stands for its subagents, so one answer does not close it while another waits.
+func TestNotificationStore_NeedsInputWaitsForEverySubagent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	create := func(kind domain.SessionKind, parent domain.SessionID, state domain.ActivityState) domain.SessionRecord {
+		rec := sampleRecord("mer")
+		rec.Kind, rec.ParentSessionID, rec.Activity.State = kind, parent, state
+		created, err := s.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+	parent := create(domain.KindWorker, "", domain.ActivityIdle)
+	child := create(domain.KindSubagent, parent.ID, domain.ActivityIdle)
+	nested := create(domain.KindSubagent, child.ID, domain.ActivityBlocked)
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, inserted, err := s.CreateNotification(ctx, domain.NotificationRecord{
+		ID: "ask", SessionID: parent.ID, ProjectID: "mer", Type: domain.NotificationNeedsInput, Title: "ask", Status: domain.NotificationUnread, CreatedAt: now,
+	}); err != nil || !inserted {
+		t.Fatalf("inserted=%v err=%v", inserted, err)
+	}
+	if rows, err := s.ResolveSessionNotifications(ctx, parent.ID, domain.NotificationNeedsInput, now); err != nil || len(rows) != 0 {
+		t.Fatalf("resolved = %+v, %v while a nested subagent waits", rows, err)
+	}
+	if rows, err := s.ReconcileResolvedNotifications(ctx, now); err != nil || len(rows) != 0 {
+		t.Fatalf("reconciled = %+v, %v while a nested subagent waits", rows, err)
+	}
+	nested.Activity.State = domain.ActivityActive
+	if err := s.UpdateSession(ctx, nested); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.ResolveSessionNotifications(ctx, parent.ID, domain.NotificationNeedsInput, now); err != nil || len(rows) != 1 {
+		t.Fatalf("resolved = %+v, %v, want the answered notification", rows, err)
 	}
 }
 

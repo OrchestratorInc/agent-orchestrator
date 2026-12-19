@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "@/components/app-icons";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -97,8 +96,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 			) : null}
 			{overflowShown && summary.entitled && limitReached && !credits.overflowEnabled ? (
 				<SettingsRow label={t("settings.credits.limitReached")} description={t("settings.credits.limitReachedDetail")}>
-					<Button size="sm" variant="secondary" disabled={saving} onClick={() => void continueOnCredits()}>
-						{saving ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
+					<Button size="sm" variant="secondary" loading={saving} loadingLabel={t("settings.agentAccounts.saving")} onClick={() => void continueOnCredits()}>
 						{t("settings.credits.continueOnCredits")}
 					</Button>
 				</SettingsRow>
@@ -197,9 +195,8 @@ export function TopUpDialog({ open, onOpenChange, offer, buy }: {
 					</p>
 					{error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
 					<DialogFooter>
-						<Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>{t("settings.billing.cancel")}</Button>
-						<Button type="submit" size="sm" disabled={!valid || pending}>
-							{pending ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
+						<Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>{t("settings.billing.cancel")}</Button>
+						<Button loading={pending} loadingLabel={t("device.opening")} type="submit" size="sm" disabled={!valid}>
 							{t("settings.credits.continueToPayment")}
 						</Button>
 					</DialogFooter>

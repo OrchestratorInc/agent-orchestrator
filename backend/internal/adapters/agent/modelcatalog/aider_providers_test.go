@@ -8,6 +8,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -110,4 +111,9 @@ func TestAiderCatalogMarksAnthropicCredentials(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := discoverConfigCatalog("unknown-origin-stack-adapter", "", nil)
+	errorstest.RequireOriginStack(t, err, "adapters/agent/modelcatalog")
 }

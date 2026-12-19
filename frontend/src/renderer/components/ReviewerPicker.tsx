@@ -10,6 +10,7 @@ import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../
 import { agentLabel } from "../lib/agent-options";
 import { buildRankedAgentOptions, isLaunchableAgent, isReadyAgent, unknownAgentReadiness, type AgentInfo } from "../lib/agent-select-options";
 import { KNOWN_REVIEWER_HARNESS_IDS } from "../lib/reviewer-harnesses";
+import { collapseModelVariants, findModelVariant, pickModelVariant } from "../lib/model-variants";
 import { cn } from "../lib/utils";
 import { CHAT_PICKER_DIVIDER, CHAT_PICKER_SUB_CLASS, CHAT_PICKER_TRIGGER_CLASS } from "./chat/AgentSwitchPicker";
 import { ModelMenuChoices } from "./chat/ModelMenuChoices";
@@ -111,32 +112,48 @@ export function ReviewerPicker({
 	});
 	// An agent-only picker offers no models, even with a list another picker cached under the same key.
 	const catalog = agentOnly ? undefined : catalogQuery.data;
-	const { models: offered } = useOfferedModels(harness, catalog?.models, { hostId, keep: [model, mode] });
+	const { models: offered } = useOfferedModels(harness, catalog?.models, { hostId, keep: [model, mode, harness === "agy" ? inherited.model : undefined] });
 	const isMode = catalog?.selectionMode === "mode";
-	const rows = offered
+	const concreteModels = offered
 		.filter((item) => isConcreteModelID(item.id))
 		// The catalog's reason a model cannot run here (such as an old agent version) keeps it from being picked.
 		.map((item) => ({ id: item.id, label: agentModelDisplayLabel(harness, modelChoiceLabel(item)), unavailableReason: item.unavailableReason }));
 	const defaultID = defaultModelID(catalog);
+	const listedFamilies = harness === "agy" ? collapseModelVariants(concreteModels) : undefined;
+	const families = listedFamilies?.map((family) => ({
+		...family,
+		variants: family.variants.filter((variant) => !concreteModels.find((item) => item.id === variant.id)?.unavailableReason),
+	}));
+	const rows = families?.map((family) => ({
+		id: family.id,
+		label: family.label,
+		unavailableReason: family.variants.length ? undefined : concreteModels.find((item) => item.id === family.defaultVariant.id)?.unavailableReason,
+	})) ?? concreteModels;
 
 	// The daemon fills an empty session field from the project's reviewer for this
 	// agent, so show what the reviewer will actually run with.
 	const shownModel = model || (mode ? "" : inherited.model ?? "");
 	const shownMode = mode || (model ? "" : inherited.mode ?? "");
 	const inheritedEffort = inherited.effort ?? "";
-	const shownEffort = effort || inheritedEffort;
 	const runsWith = shownMode || shownModel || defaultID;
-	const runsWithLabel = rows.find((row) => row.id === runsWith)?.label || runsWith;
+	const selected = listedFamilies && findModelVariant(listedFamilies, runsWith);
+	const family = families?.find((entry) => entry.id === selected?.family.id);
+	const selectedID = selected?.family.id ?? runsWith;
+	const defaultSelectedID = listedFamilies ? findModelVariant(listedFamilies, defaultID)?.family.id : defaultID;
+	const runsWithLabel = rows.find((row) => row.id === selectedID)?.label || runsWith;
+	const shownEffort = listedFamilies ? selected?.variant.effort ?? "" : effort || inheritedEffort;
 
 	// Effort belongs to the model the reviewer runs with.
 	const effortModel = catalogModel(catalog, runsWith);
-	const choices = (effortModel?.efforts ?? []).filter((level) => level && level.toLowerCase() !== "default").map((level) => ({ value: level }));
+	const levels = family ? family.efforts.filter((level) => family.variants.some((variant) => variant.effort === level))
+		: listedFamilies ? [] : effortModel?.efforts ?? [];
+	const choices = levels.filter((level) => level && level.toLowerCase() !== "default").map((level) => ({ value: level }));
 	const reportedDefault = effortModel?.defaultEffort?.trim().toLowerCase();
 	// Saving an empty effort means "inherit". With nothing inherited that is the
 	// model's default, so picking the reported default clears the override. When
 	// the project sets an effort, every level is saved as picked, or the model's
 	// default could never be chosen; Clear effort then goes back to the project's.
-	const needsClear = effort !== "" && (inheritedEffort !== ""
+	const needsClear = !listedFamilies && effort !== "" && (inheritedEffort !== ""
 		|| (choices.some((choice) => choice.value === effort) && !choices.some((choice) => choice.value.toLowerCase() === reportedDefault)));
 	const effortLabel = effortDisplayLabel({ value: shownEffort, choices, followLabel: t("agentSwitch.defaultModel"), t, defaultEffort: effortModel?.defaultEffort });
 
@@ -149,6 +166,12 @@ export function ReviewerPicker({
 	// over a project-level choice; "Use agent model" is the way back.
 	const pickModel = (id: string) => {
 		if (disabled) return;
+		if (families) {
+			if (!id) return save({ model: "", mode: "", effort: "" });
+			const target = families.find((entry) => entry.id === id);
+			if (target?.variants.length) save({ model: pickModelVariant(target, { effort: selected?.variant.effort ?? target.defaultVariant.effort }).id, mode: "", effort: "" });
+			return;
+		}
 		// Check the effort against the model the run will use: an empty id inherits
 		// the project's reviewer model, and only then the catalog default.
 		const target = catalogModel(catalog, id || (isMode ? inherited.mode : inherited.model) || defaultID);
@@ -162,7 +185,14 @@ export function ReviewerPicker({
 		save({ model: isMode ? "" : id, mode: isMode ? id : "", effort: kept });
 	};
 	const pickEffort = (level: string) => {
-		if (!disabled) save({ model, mode, effort: level });
+		if (disabled) return;
+		if (listedFamilies) {
+			if (family && choices.some((choice) => choice.value === level)) {
+				save({ model: pickModelVariant(family, { effort: level }).id, mode: "", effort: "" });
+			}
+			return;
+		}
+		save({ model, mode, effort: level });
 	};
 	// Picking the reviewer already saved changes nothing: saving it again would
 	// drop its model, effort, and hidden settings.
@@ -180,7 +210,7 @@ export function ReviewerPicker({
 		<OptionMenuItem
 			key={row.id}
 			id={optionId}
-			active={row.id === runsWith}
+			active={row.id === selectedID}
 			searchActive={searchActive}
 			radio
 			disabled={Boolean(row.unavailableReason)}
@@ -190,11 +220,11 @@ export function ReviewerPicker({
 			{/* As in the chat model menu: the reason sits under the name. */}
 			{row.unavailableReason ? (
 				<span className="min-w-0">
-					<span className="block truncate">{row.label}</span>
-					<span className="block whitespace-normal text-micro text-muted-foreground">{row.unavailableReason}</span>
+					<span className="block truncate text-muted-foreground">{row.label}</span>
+					<span className="block whitespace-normal text-caption text-muted-foreground">{row.unavailableReason}</span>
 				</span>
 			) : <span className="min-w-0 truncate">{row.label}</span>}
-			{row.id === defaultID ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{t("agentSwitch.defaultModel")}</span> : null}
+			{row.id === defaultSelectedID ? <span className="ml-2 shrink-0 text-caption text-passive">{t("agentSwitch.defaultModel")}</span> : null}
 		</OptionMenuItem>
 	);
 
@@ -216,15 +246,15 @@ export function ReviewerPicker({
 				className={cn(CHAT_PICKER_TRIGGER_CLASS, "ml-auto min-w-0 max-w-full")}
 				showCaret={false}
 			>
-				<ProviderMark provider={harness} className="size-3.5" />
+				<ProviderMark provider={harness} className="size-icon-sm" />
 				{/* The agent's name is read out and searchable; the mark shows it. */}
 				<span className="sr-only">{agentLabel(harness)}</span>
 				<span className="min-w-0 max-w-[28ch] truncate">{runsWithLabel || agentLabel(harness)}</span>
 				{shownEffort ? <span className="shrink-0 text-muted-foreground">{effortLabel}</span> : null}
 				{needsSetup ? <span className="shrink-0 text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null}
 			</OptionMenuTrigger>
-			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-label!" onCloseAutoFocus={management.onCloseAutoFocus}>
-				<ModelMenuChoices models={rows} selectedId={runsWith} searchable searchPlaceholder={t("settings.models.searchPlaceholder")}>
+			<OptionMenuContent align="end" steady className="w-64 text-label!" onCloseAutoFocus={management.onCloseAutoFocus}>
+				<ModelMenuChoices models={rows} selectedId={selectedID} searchable searchPlaceholder={t("settings.models.searchPlaceholder")}>
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => modelRow(row, optionID?.(row.id), row.id === searchActiveID)) : (
 						<>
 							<OptionMenuSub closeOnSelect>
@@ -233,7 +263,7 @@ export function ReviewerPicker({
 									<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 										{/* The project default comes first: picking it follows the project. */}
 										<OptionMenuItem active={value === ""} radio disabled={defaultBlocked} onSelect={() => pickAgent("")} className="text-xs text-foreground">
-											<ProviderMark provider={defaultHarness} className="mr-2 size-3.5" />
+											<ProviderMark provider={defaultHarness} className="mr-2 size-icon-sm" />
 											<span className="min-w-0 truncate">{defaultHarnessLabel}</span>
 											<span className="ml-auto shrink-0 pl-3 text-muted-foreground">{t("agentSwitch.defaultModel")}</span>
 										</OptionMenuItem>
@@ -247,7 +277,7 @@ export function ReviewerPicker({
 												onSelect={() => pickAgent(agent.id)}
 												className="text-xs text-foreground"
 											>
-												<ProviderMark provider={agent.id} className="mr-2 size-3.5" />
+												<ProviderMark provider={agent.id} className="mr-2 size-icon-sm" />
 												<span className="min-w-0 truncate">{agent.label}</span>
 												{agent.status ? <span className="ml-auto shrink-0 pl-3 text-muted-foreground">{agent.status}</span> : null}
 											</OptionMenuItem>
@@ -289,10 +319,10 @@ export function ReviewerPicker({
 									<OptionMenuSubContent className={CHAT_PICKER_SUB_CLASS}>
 										<EffortMenuItems
 											value={shownEffort}
-											defaultValue={inheritedEffort ? null : ""}
+											defaultValue={listedFamilies || inheritedEffort ? null : ""}
 											choices={choices}
 											defaultEffort={effortModel?.defaultEffort}
-											availability={effortModel?.efforts === undefined ? "unknown" : choices.length > 0 ? "supported" : "unsupported"}
+											availability={!listedFamilies && effortModel?.efforts === undefined ? "unknown" : choices.length > 0 ? "supported" : "unsupported"}
 											compact
 											onChange={pickEffort}
 										/>

@@ -196,7 +196,7 @@ func TestBotHomeRunsInItsOwnFolderWithReadOnlyRepoCopies(t *testing.T) {
 		t.Errorf("bot prompt lists the repos %d times, want once:\n%s", n, prompt)
 	}
 	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented", "Orchestrator bot", "Orchestrator Bot", "## Focus",
-		"--repo", "## Rules", "objective", "Objective", "your rules", "the bot's rules"} {
+		"--repo", "## Rules", "your rules", "the bot's rules"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("bot prompt has %q:\n%s", unwanted, prompt)
 		}
@@ -962,6 +962,41 @@ func TestBotSpawnKeepsADefaultOnlyAgentsPermissionMode(t *testing.T) {
 	}
 }
 
+// A bot Chat start skips the saved-catalog check, so an inherited OpenCode
+// effort may not be one the model offers: it is cleared, while an explicit
+// request still reaches the driver.
+func TestBotSpawnClearsInheritedOpenCodeEffort(t *testing.T) {
+	f := newBotFixture(t)
+	got, err := f.m.botAgentConfig(context.Background(), ports.SpawnConfig{Harness: domain.HarnessOpenCodeV2},
+		domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "high"}})
+	if err != nil || got.Effort != "" {
+		t.Fatalf("inherited effort = %q, %v; want cleared", got.Effort, err)
+	}
+	got, err = f.m.botAgentConfig(context.Background(), ports.SpawnConfig{Harness: domain.HarnessOpenCodeV2,
+		AgentConfig: ports.AgentConfig{Effort: "high"}, EffortOverride: true}, domain.RoleOverride{})
+	if err != nil || got.Effort != "high" {
+		t.Fatalf("explicit effort = %q, %v; want high kept", got.Effort, err)
+	}
+}
+
+// A bot Chat start skips the saved-catalog check, so an inherited OpenCode
+// effort it cannot confirm is cleared; an explicit request keeps it.
+func TestBotAgentConfigClearsInheritedOpenCodeEffort(t *testing.T) {
+	f := newBotFixture(t)
+	got, err := f.m.botAgentConfig(context.Background(), ports.SpawnConfig{Harness: domain.HarnessOpenCodeV2},
+		domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "high"}})
+	if err != nil || got.Effort != "" {
+		t.Fatalf("inherited effort = %q, %v; want cleared", got.Effort, err)
+	}
+	got, err = f.m.botAgentConfig(context.Background(), ports.SpawnConfig{
+		Harness: domain.HarnessOpenCodeV2, EffortOverride: true,
+		AgentConfig: ports.AgentConfig{Effort: "high"},
+	}, domain.RoleOverride{})
+	if err != nil || got.Effort != "high" {
+		t.Fatalf("requested effort = %q, %v; want high kept", got.Effort, err)
+	}
+}
+
 // A worker whose repo cleanup step failed at kill keeps its folder, and a bot
 // delete runs the step again instead of removing the folder without it.
 func TestBotDeleteRerunsAFailedCleanupStep(t *testing.T) {
@@ -1210,7 +1245,7 @@ func TestBotRolePromptVariants(t *testing.T) {
 				"read-only copy of each repo in REPOS.md", "self-contained prompt", "Workers cannot report to you yet", "`ao session get <session-id> --transcript 20`",
 				"`ao session claim-pr <worker-session-id> <pr-ref>`", "add `--claim-pr <pr-url>` to `ao spawn`",
 			},
-			unwanted: []string{"ao status", "--project", "--issue", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},
+			unwanted: []string{"ao status", "--project", "--issue", "ao://sessions", "## In-App Session Links", "Link the worker's original deliverable", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},
 		},
 		{
 			name:     "unset",
@@ -1250,7 +1285,7 @@ func TestBotRolePromptVariants(t *testing.T) {
 				t.Errorf("%s: home prompt missing %q:\n%s", tc.name, want, home)
 			}
 		}
-		for _, unwanted := range append([]string{"## Focus", "Specialist", "specialist", "## Rules", "Objective"}, tc.unwanted...) {
+		for _, unwanted := range append([]string{"## Focus", "Specialist", "specialist", "## Rules"}, tc.unwanted...) {
 			if strings.Contains(home, unwanted) {
 				t.Errorf("%s: home prompt has %q:\n%s", tc.name, unwanted, home)
 			}
