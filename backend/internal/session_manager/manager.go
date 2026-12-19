@@ -2252,7 +2252,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	if cfg.Harness == domain.HarnessGrok && cfg.RequestedMode == domain.SessionModeChat {
 		// Project/role effort may be tuned for another harness or Grok model.
 		// Keep effort from an explicit override or a matching review spawn.
-		if !cfg.EffortOverride && !(cfg.Review && strings.TrimSpace(requested.Effort) != "") {
+		if !cfg.EffortOverride && (!cfg.Review || strings.TrimSpace(requested.Effort) == "") {
 			resolved.Effort = ""
 		}
 		return resolved, nil
