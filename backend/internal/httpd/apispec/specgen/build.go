@@ -4628,7 +4628,7 @@ func projectOperations() []operation {
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/projects/{id}", id: "updateProjectSettings", tag: "projects",
-			summary:    "Atomically replace a project's display name and config",
+			summary:    "Save project settings and display name while retaining inline worker and orchestrator instructions",
 			pathParams: []any{controllers.ProjectIDParam{}},
 			reqBody:    projectsvc.UpdateSettingsInput{},
 			resps: []respUnit{

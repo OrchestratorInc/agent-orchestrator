@@ -8876,7 +8876,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Atomically replace a project's display name and config
+      summary: Save project settings and display name while retaining inline worker
+        and orchestrator instructions
       tags:
       - projects
   /api/v1/projects/{id}/config:

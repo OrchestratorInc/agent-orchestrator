@@ -1132,6 +1132,10 @@ func TestManager_UpdateSettings(t *testing.T) {
 		OrchestratorRules: "Delegate implementation.",
 		AgentConfig:       domain.AgentConfig{Model: "claude-opus-4-5"},
 	}
+	if _, err := m.SetInstructions(ctx, "ao", project.SetInstructionsInput{AgentRules: &cfg.AgentRules, OrchestratorRules: &cfg.OrchestratorRules}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AgentRules, cfg.OrchestratorRules = "stale worker", ""
 	proj, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{
 		DisplayName: "  AO Project  ",
 		Config:      cfg,
@@ -2489,11 +2493,11 @@ func TestManager_CanonicalRepositoryConfigPersistence(t *testing.T) {
 func TestManager_SetPermissionsPreservesConfig(t *testing.T) {
 	ctx := context.Background()
 	m := newManager(t)
-	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+	cfg := domain.ProjectConfig{DefaultBranch: "develop", Env: map[string]string{"KEEP": "yes"}, AgentRules: "keep rules", AgentConfig: domain.AgentConfig{Model: "base", Permissions: domain.PermissionModeDefault}, Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "worker", Permissions: domain.PermissionModeAcceptEdits}}, Orchestrator: domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "orchestrator", Permissions: domain.PermissionModeBypassPermissions}}}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao"), Name: ptr("Keep name")}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := domain.ProjectConfig{DefaultBranch: "develop", Env: map[string]string{"KEEP": "yes"}, AgentRules: "keep rules", AgentConfig: domain.AgentConfig{Model: "base", Permissions: domain.PermissionModeDefault}, Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "worker", Permissions: domain.PermissionModeAcceptEdits}}, Orchestrator: domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "orchestrator", Permissions: domain.PermissionModeBypassPermissions}}}
-	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
+	if _, err := m.SetConfig(ctx, "ao", project.SetConfigInput{Config: cfg}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := m.SetPermissions(ctx, "ao", project.SetPermissionsInput{Permissions: domain.PermissionModeAuto})
@@ -2542,9 +2546,6 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
 	ctx := context.Background()
 	m := newManager(t)
-	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
-		t.Fatal(err)
-	}
 	cfg := domain.ProjectConfig{
 		DefaultBranch:     "develop",
 		Env:               map[string]string{"KEEP": "yes"},
@@ -2553,7 +2554,10 @@ func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
 		OrchestratorRules: "initial orch",
 		AutoReview:        true,
 	}
-	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao"), Name: ptr("Keep name")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetConfig(ctx, "ao", project.SetConfigInput{Config: cfg}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -935,8 +935,7 @@ func remoteHost(remote string) string {
 	return strings.ToLower(r)
 }
 
-// UpdateSettings atomically replaces the project's stored display name and
-// config. Both values are validated before a single database update.
+// UpdateSettings keeps inline instructions and the active Chat selection.
 func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in UpdateSettingsInput) (Project, error) {
 	if err := validateProjectID(id); err != nil {
 		return Project{}, err
