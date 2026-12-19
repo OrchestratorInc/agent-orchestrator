@@ -162,6 +162,66 @@ func TestLauncherSpawnWithholdsKeysTheReviewerHarnessNeverReceives(t *testing.T)
 	}
 }
 
+type fakeReviewerAccounts struct {
+	accountID  string
+	env        map[string]string
+	gotSession domain.SessionID
+	gotHarness domain.AgentHarness
+}
+
+func (f *fakeReviewerAccounts) ReviewerLaunchEnv(_ context.Context, id domain.SessionID, h domain.AgentHarness) (map[string]string, error) {
+	f.gotSession, f.gotHarness = id, h
+	if f.accountID == "" {
+		return nil, nil
+	}
+	return f.env, nil
+}
+
+// #11139: a native review must run under the worker session's saved account,
+// not the daemon's device login, and a project value must not quietly send it
+// to a different login.
+func TestLauncherSpawnRunsUnderTheWorkerAccount(t *testing.T) {
+	reviewer := &fakeReviewer{env: map[string]string{"CLAUDE_CONFIG_DIR": "/adapter/home"}}
+	rt := &fakeRuntime{}
+	accounts := &fakeReviewerAccounts{accountID: "saved-1", env: map[string]string{"CLAUDE_CONFIG_DIR": "/accounts/saved-1"}}
+	l := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, t.TempDir(), WithAccountEnv(accounts))
+
+	spec := launchSpec()
+	spec.ProjectEnv = map[string]string{"CLAUDE_CONFIG_DIR": "/project/home"}
+	if runtime.GOOS == "windows" {
+		spec.ProjectEnv = map[string]string{"claude_config_dir": "/project/home"}
+	}
+	if _, err := l.Spawn(context.Background(), spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+
+	if accounts.gotSession != "mer-1" || accounts.gotHarness != domain.AgentHarness(domain.ReviewerClaudeCode) {
+		t.Fatalf("resolved account for session=%q harness=%q, want the worker session and its reviewer harness", accounts.gotSession, accounts.gotHarness)
+	}
+	if _, exists := rt.createCfg.Env["claude_config_dir"]; exists {
+		t.Fatal("project spelling of CLAUDE_CONFIG_DIR survived the account overlay")
+	}
+	if got := rt.createCfg.Env["CLAUDE_CONFIG_DIR"]; got != "/accounts/saved-1" {
+		t.Fatalf("CLAUDE_CONFIG_DIR = %q, want the worker's saved account to win over the project and adapter values", got)
+	}
+}
+
+// A worker on the device login (no saved account) adds no account env, so the
+// reviewer keeps launching as the daemon does today.
+func TestLauncherSpawnOnDeviceLoginAddsNoAccountEnv(t *testing.T) {
+	reviewer := &fakeReviewer{}
+	rt := &fakeRuntime{}
+	accounts := &fakeReviewerAccounts{accountID: "", env: map[string]string{"CLAUDE_CONFIG_DIR": "/accounts/should-not-apply"}}
+	l := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, t.TempDir(), WithAccountEnv(accounts))
+
+	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if _, ok := rt.createCfg.Env["CLAUDE_CONFIG_DIR"]; ok {
+		t.Fatalf("device-login reviewer should set no CLAUDE_CONFIG_DIR: %v", rt.createCfg.Env["CLAUDE_CONFIG_DIR"])
+	}
+}
+
 func TestLauncherSpawnPinsPATHToAOExecutable(t *testing.T) {
 	aoDir := t.TempDir()
 	aoExe := filepath.Join(aoDir, "ao")
