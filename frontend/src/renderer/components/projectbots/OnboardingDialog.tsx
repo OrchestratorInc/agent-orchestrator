@@ -44,7 +44,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 					</div>
 					<div className="flex min-w-0 flex-1 flex-col pt-1 pl-5">
 						{/* The step's question and the ✕ share the top row; the ✕ sits in the corner. */}
-						<div className="flex items-center gap-3 pr-1">
+						<div className="flex items-center gap-3">
 							<h2 className="min-w-0 flex-1 text-heading-sm font-semibold text-foreground">{heading}</h2>
 							<DialogClose asChild>
 								<CloseButton aria-label={t("common.close")} disabled={closeDisabled} />

@@ -292,7 +292,7 @@ export function NewOrchestratorOnboarding() {
 				value={objectiveId}
 				onValueChange={(next) => pickObjective(next as OrchestratorObjectiveId)}
 				aria-label={t("projectBots.objective.title")}
-				className="flex flex-col"
+				className="-ml-2.75 flex flex-col"
 			>
 				<ScratchRow checked={objectiveId === "own"} />
 				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} />)}
