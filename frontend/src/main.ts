@@ -3617,9 +3617,15 @@ function reportDaemonRestartFailure(error: unknown): DaemonStatus {
 }
 
 // Boot starts the daemon without awaiting it. A spawn that throws would
-// otherwise be an unhandled rejection that leaves the UI on "starting".
+// otherwise be an unhandled rejection that leaves the UI on "starting". A
+// start that a stop or a newer start replaced (the epoch moved) or that the
+// quit cancelled reports nothing, so its failure cannot overwrite their status.
 function startDaemonAtLaunch(): void {
-	void startDaemon().catch((error: unknown) => {
+	const start = startDaemon();
+	// startDaemon fixes its epoch before its first await, so this is the start's own.
+	const startEpoch = daemonStartEpoch;
+	void start.catch((error: unknown) => {
+		if (startEpoch !== daemonStartEpoch || browserQuitRequested) return;
 		setDaemonStatus({
 			state: "error",
 			message: `Could not start the Orchestrator daemon: ${error instanceof Error ? error.message : String(error)}`,
