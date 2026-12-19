@@ -1216,7 +1216,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
-		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content)) {
+		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content), update.AgentMessageChunk.Meta) {
 			break
 		}
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
