@@ -553,6 +553,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
+					logHarnessSync: async () => undefined,
 				},
 				cloud: {
 					getSession: async () => null,
@@ -1650,6 +1651,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
+					logHarnessSync: async () => undefined,
 				},
 				cloud: {
 					getSession: async () => null,
