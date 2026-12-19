@@ -52,10 +52,6 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 	if !ok {
 		return func() generatedTaskName { return fallback }, settled
 	}
-	content := m.taskNamingAttachments(m.backgroundContext, rec.ID, cfg.Attachments)
-	if strings.TrimSpace(prompt) == "" && len(content) == 0 {
-		return func() generatedTaskName { return fallback }, settled
-	}
 	namingCtx, cancelNaming := context.WithTimeout(m.backgroundContext, taskNamingTimeout)
 	cancel := func() { cancelNaming(); settled() }
 	done := make(chan generatedTaskName, 1)
@@ -71,6 +67,11 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 		rec.Metadata.Model, rec.Metadata.Effort = config.Model, config.Effort
 		m.runInBackground(func() {
 			defer func() { <-slots }()
+			content := m.taskNamingAttachments(namingCtx, rec.ID, cfg.Attachments)
+			if strings.TrimSpace(prompt) == "" && len(content) == 0 {
+				done <- fallback
+				return
+			}
 			started := time.Now()
 			raw, err := m.runRecordBackgroundTask(namingCtx, rec, taskNamingSystemPrompt, prompt, content, runner.RunBackgroundTask)
 			name := fallback
@@ -111,7 +112,7 @@ func (m *Manager) taskNamingAttachments(ctx context.Context, id domain.SessionID
 		if len(data) == 0 {
 			continue
 		}
-		mimeType := taskNamingImageMIME(data, attachment.Ext)
+		mimeType := taskNamingImageMIME(data)
 		if mimeType == "" {
 			continue
 		}
@@ -166,20 +167,10 @@ func (m *Manager) readTaskNamingAttachment(ctx context.Context, id domain.Sessio
 	return data
 }
 
-func taskNamingImageMIME(data []byte, ext string) string {
+func taskNamingImageMIME(data []byte) string {
 	switch sniffed := http.DetectContentType(data); sniffed {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 		return sniffed
-	}
-	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
 	default:
 		return ""
 	}

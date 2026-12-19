@@ -552,18 +552,16 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		input = append(input, map[string]any{"type": "text", "text": msg.Text})
 	}
 	for _, item := range msg.Content {
-		switch item.Type {
-		case "image":
-			if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
-				return ports.ChatTurnRef{}, errors.New("image content requires data and image MIME type")
-			}
-			input = append(input, map[string]any{
-				"type": "image",
-				"url":  "data:" + item.MIMEType + ";base64," + item.Data,
-			})
-		default:
-			return ports.ChatTurnRef{}, errors.Errorf("unsupported chat content type %q", item.Type)
+		if item.Type != "image" {
+			continue
 		}
+		if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
+			return ports.ChatTurnRef{}, errors.New("image content requires data and image MIME type")
+		}
+		input = append(input, map[string]any{
+			"type": "image",
+			"url":  "data:" + item.MIMEType + ";base64," + item.Data,
+		})
 	}
 	if len(input) == 0 {
 		// There is no keystroke concept here: an empty message is a caller bug,
