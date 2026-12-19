@@ -25,7 +25,11 @@ import (
 // session advertisements. Cursor owns tools, project rules, and auth; AO adds a
 // session-scoped standing rule and resolves permissions through ACP.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
-	return nativeacp.New(plugin, nativeacp.Config{
+	return nativeacp.New(plugin, nativeConfig(), log)
+}
+
+func nativeConfig() nativeacp.Config {
+	return nativeacp.Config{
 		Harness:          domain.HarnessCursor,
 		HideCommand:      hiddenCommands,
 		Configure:        configure,
@@ -41,11 +45,12 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		// Subagents are announced over ACP; see subagents.go.
 		SpawnedSubagents:     spawnedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
+		FinalChunkFailure:    cursorFinalChunkFailure(),
 		VersionProbe:         versionProbe,
 		// Cursor has no session/close and ignores stdin closing; it exits on
 		// SIGTERM in about 50ms.
 		QuickStop: true,
-	}, log)
+	}
 }
 
 func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnSettings) error {
