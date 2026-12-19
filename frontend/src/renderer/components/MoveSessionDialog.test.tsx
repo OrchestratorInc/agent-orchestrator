@@ -250,6 +250,22 @@ it("does not say the session is unchanged when this computer's Orchestrator does
 	expect(cloud.createSession).not.toHaveBeenCalled();
 });
 
+it("says the agent was not stopped and nothing moved when stopping it fails", async () => {
+	daemon.posts = {
+		...moveReplies,
+		"/api/v1/sessions/{sessionId}/exit-agent": { error: { code: "AGENT_START_IN_PROGRESS", message: "The agent is still starting. Try again in a moment." } },
+	};
+	renderDialog();
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("The agent here is still starting, so it could not be stopped. Try again in a moment.")).toBeTruthy();
+	expect(screen.getByText("The agent here was not stopped, and nothing moved.")).toBeTruthy();
+	expect(screen.queryByText("The agent here is still stopped. Resume it from the session menu.")).toBeNull();
+	expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+	expect(daemon.postCalls.map((call) => call.path)).not.toContain("/api/v1/sessions/{sessionId}/move/export");
+	expect(cloud.createSession).not.toHaveBeenCalled();
+});
+
 it("says the outcome is unknown for a failure that is not a move error", async () => {
 	// A reply without a manifest makes the move itself throw.
 	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/move/export": { data: {} } };

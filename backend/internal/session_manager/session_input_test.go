@@ -136,9 +136,9 @@ func TestKillWaitsForInFlightResume(t *testing.T) {
 	})
 }
 
-// Kill polls every 20ms, so on fake time it gives up on the first poll at or
-// past its limit. The later context deadline turns a wait that never ends into
-// the wrong error instead of a hung test.
+// Kill waits on the slot's release and a deadline timer, so on fake time it
+// gives up exactly at its limit. The later context deadline turns a wait that
+// never ends into the wrong error instead of a hung test.
 func TestKillGivesUpOnAWedgedResume(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newInputLeaseTestManager()
@@ -155,8 +155,8 @@ func TestKillGivesUpOnAWedgedResume(t *testing.T) {
 		if !errors.Is(err, errAgentOperationInProgress) {
 			t.Fatalf("kill error = %v, want errAgentOperationInProgress", err)
 		}
-		if waited, want := time.Since(started), 60*time.Millisecond; waited != want {
-			t.Fatalf("kill gave up after %v, want %v (first 20ms poll past the %v limit)", waited, want, m.killResumeWait)
+		if waited := time.Since(started); waited != m.killResumeWait {
+			t.Fatalf("kill gave up after %v, want its %v limit", waited, m.killResumeWait)
 		}
 		if !m.SessionMutationInProgress(id) {
 			t.Fatal("giving up released the resume's operation")
@@ -181,8 +181,8 @@ func TestKillWaitingForResumeHonorsContext(t *testing.T) {
 }
 
 // expiringContext reports an error from Err once expired but never closes
-// Done. It stands in for the moment a real deadline and Kill's 20ms poll are
-// ready together and select picks the poll: the only guard left is the
+// Done. It stands in for the moment a real deadline and the slot's release are
+// ready together and select picks the release: the only guard left is the
 // context check admission repeats under agentOpMu.
 type expiringContext struct {
 	context.Context
@@ -212,8 +212,8 @@ func TestKillDoesNotClaimAFreedSlotPastItsDeadline(t *testing.T) {
 		ctx := &expiringContext{Context: context.Background()}
 		killed := make(chan error, 1)
 		go func() { killed <- m.beginKillOperation(ctx, id) }()
-		// Kill is parked on its poll timer; Done never fires, so the poll is
-		// the branch it wakes on, after both changes below.
+		// Kill is parked on the slot's release; Done never fires, so the
+		// release is the branch it wakes on, after both changes below.
 		synctest.Wait()
 		ctx.expire(context.DeadlineExceeded)
 		m.endAgentResume(id)
@@ -226,10 +226,10 @@ func TestKillDoesNotClaimAFreedSlotPastItsDeadline(t *testing.T) {
 	})
 }
 
-// Only Kill's own admission waits for a resume. Other operations, and the
-// workspace-cleanup and delete paths that also take agentOperationKill through
-// beginAgentOperation, keep refusing at once. On fake time that means no time
-// passes before the refusal.
+// Only Kill's and ExitAgent's own admissions wait for a resume. Other
+// operations, and the workspace-cleanup and delete paths that also take
+// agentOperationKill through beginAgentOperation, keep refusing at once. On
+// fake time that means no time passes before the refusal.
 func TestOtherOperationsStillRefuseAnInFlightResume(t *testing.T) {
 	for _, kind := range []agentOperationKind{agentOperationKill, agentOperationResume, agentOperationExit, agentOperationRestore, agentOperationProviderSwitch, agentOperationHibernate} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -248,6 +248,182 @@ func TestOtherOperationsStillRefuseAnInFlightResume(t *testing.T) {
 				}
 				if waited := time.Since(started); waited != 0 {
 					t.Fatalf("%s waited %v for the resume; want an immediate refusal", kind, waited)
+				}
+			})
+		})
+	}
+}
+
+// A stop asked for while AO starts the agent, restores the session or checks
+// it after a restart waits for that to end, and takes the slot the moment it
+// is released: on fake time, no time passes between the release and the stop.
+func TestExitWaitsForOperationsThatEndOnTheirOwn(t *testing.T) {
+	for _, holder := range []agentOperationKind{agentOperationResume, agentOperationRestore, agentOperationReconcile, agentOperationInterfaceRecovery} {
+		t.Run(string(holder), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newInputLeaseTestManager()
+				id := domain.SessionID("worker-1")
+				if err := m.beginAgentOperation(context.Background(), id, holder); err != nil {
+					t.Fatal(err)
+				}
+				exited := make(chan error, 1)
+				go func() { exited <- m.beginExitOperation(context.Background(), id) }()
+				synctest.Wait()
+				select {
+				case err := <-exited:
+					t.Fatalf("exit returned while %s held the session: %v", holder, err)
+				default:
+				}
+				time.Sleep(time.Second)
+				released := time.Now()
+				m.endAgentOperation(id, holder)
+				if err := <-exited; err != nil {
+					t.Fatalf("exit after %s ended: %v", holder, err)
+				}
+				if lag := time.Since(released); lag != 0 {
+					t.Fatalf("exit took the slot %v after its release, want at once", lag)
+				}
+				m.endAgentOperation(id, agentOperationExit)
+			})
+		})
+	}
+}
+
+// A holder that never ends leaves the stop refused at its limit, naming the
+// holder, and the holder's slot untouched. A deferred interface recovery
+// holds the slot with no operation recorded and is named as one.
+func TestExitGivesUpOnAWedgedHolder(t *testing.T) {
+	for _, holder := range []agentOperationKind{agentOperationResume, agentOperationRestore, agentOperationReconcile, ""} {
+		name := string(holder)
+		if holder == "" {
+			name = "deferred_interface_recovery"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newInputLeaseTestManager()
+				m.exitWait = 50 * time.Millisecond
+				id := domain.SessionID("worker-1")
+				want := holder
+				if holder == "" {
+					m.deferredInterfaceRecovery = map[domain.SessionID]string{id: "transition-1"}
+					want = agentOperationInterfaceRecovery
+				} else if err := m.beginAgentOperation(context.Background(), id, holder); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				started := time.Now()
+				err := m.beginExitOperation(ctx, id)
+				var busy *agentOperationBusyError
+				if !errors.As(err, &busy) || busy.holder != want || !errors.Is(err, errAgentOperationInProgress) {
+					t.Fatalf("exit error = %v, want a refusal naming %s", err, want)
+				}
+				if waited := time.Since(started); waited != m.exitWait {
+					t.Fatalf("exit gave up after %v, want its %v limit", waited, m.exitWait)
+				}
+				if !m.SessionMutationInProgress(id) {
+					t.Fatal("giving up released the holder's slot")
+				}
+			})
+		})
+	}
+}
+
+// An archive, a retirement, a provider switch or another exit is not waited
+// for: the stop is refused at once, naming it.
+func TestExitRefusesAtOnceWhatItMustNotWaitFor(t *testing.T) {
+	for _, holder := range []agentOperationKind{agentOperationKill, agentOperationRetire, agentOperationProviderSwitch, agentOperationExit} {
+		t.Run(string(holder), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newInputLeaseTestManager()
+				id := domain.SessionID("worker-1")
+				if err := m.beginAgentOperation(context.Background(), id, holder); err != nil {
+					t.Fatal(err)
+				}
+				started := time.Now()
+				var busy *agentOperationBusyError
+				if err := m.beginExitOperation(context.Background(), id); !errors.As(err, &busy) || busy.holder != holder {
+					t.Fatalf("exit error = %v, want a refusal naming %s", err, holder)
+				}
+				if waited := time.Since(started); waited != 0 {
+					t.Fatalf("exit waited %v for %s; want an immediate refusal", waited, holder)
+				}
+			})
+		})
+	}
+}
+
+func TestExitWaitingForAWakeHonorsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newInputLeaseTestManager()
+		id := domain.SessionID("worker-1")
+		if err := m.beginAgentResume(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+		defer m.endAgentResume(id)
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer cancel()
+		started := time.Now()
+		if err := m.beginExitOperation(ctx, id); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("exit error = %v, want context.DeadlineExceeded", err)
+		}
+		if waited := time.Since(started); waited != 40*time.Millisecond {
+			t.Fatalf("exit gave up after %v, want the context's 40ms", waited)
+		}
+	})
+}
+
+// A release racing the waiter's registration must still wake it: a lost
+// wake-up would leave the stop parked until its 30s limit.
+func TestExitWaitLosesNoWakeUpToARacingRelease(t *testing.T) {
+	m := newInputLeaseTestManager()
+	id := domain.SessionID("worker-1")
+	for range 200 {
+		if err := m.beginAgentResume(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+		exited := make(chan error, 1)
+		go func() { exited <- m.beginExitOperation(context.Background(), id) }()
+		go m.endAgentResume(id)
+		select {
+		case err := <-exited:
+			if err != nil {
+				t.Fatalf("exit after a racing release: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("exit missed the release that freed the session")
+		}
+		m.endAgentOperation(id, agentOperationExit)
+	}
+}
+
+// Opening a session that is hibernating or already waking waits for that to
+// end and goes on the moment it does: on fake time, no time passes between
+// the release and the wake's next step.
+func TestWakeHibernatedChatGoesOnTheMomentTheSlotIsReleased(t *testing.T) {
+	for _, holder := range []agentOperationKind{agentOperationHibernate, agentOperationResume} {
+		t.Run(string(holder), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mgr, store, _ := newChatManager(t, &recordingLauncher{live: true})
+				seedChatResumeSession(store, domain.ActivityIdle)
+				if err := mgr.beginAgentOperation(context.Background(), "mer-1", holder); err != nil {
+					t.Fatal(err)
+				}
+				woke := make(chan error, 1)
+				go func() { woke <- mgr.WakeHibernatedChat(context.Background(), "mer-1") }()
+				synctest.Wait()
+				select {
+				case err := <-woke:
+					t.Fatalf("wake returned while %s held the session: %v", holder, err)
+				default:
+				}
+				released := time.Now()
+				mgr.endAgentOperation("mer-1", holder)
+				if err := <-woke; err != nil {
+					t.Fatalf("wake after %s ended: %v", holder, err)
+				}
+				if lag := time.Since(released); lag != 0 {
+					t.Fatalf("wake went on %v after the release, want at once", lag)
 				}
 			})
 		})

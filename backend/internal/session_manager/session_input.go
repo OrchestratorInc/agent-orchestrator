@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -156,7 +157,7 @@ func (m *Manager) agentOperationActiveLocked(id domain.SessionID) bool {
 // no interval in which it can pass a boolean check and write into the new
 // provider generation.
 func (m *Manager) beginAgentOperation(ctx context.Context, id domain.SessionID, kind agentOperationKind) error {
-	return m.admitAgentOperation(ctx, id, kind, false)
+	return m.admitAgentOperation(ctx, id, kind, admissionWait{})
 }
 
 // beginKillOperation is Kill's admission. Unlike the workspace-cleanup and
@@ -164,12 +165,94 @@ func (m *Manager) beginAgentOperation(ctx context.Context, id domain.SessionID, 
 // in-flight resume. That resume is usually a wake started by the user opening
 // the session they are now archiving.
 func (m *Manager) beginKillOperation(ctx context.Context, id domain.SessionID) error {
-	return m.admitAgentOperation(ctx, id, agentOperationKill, true)
+	return m.admitAgentOperation(ctx, id, agentOperationKill, admissionWait{
+		holders: []agentOperationKind{agentOperationResume},
+		limit:   m.killResumeWaitLimit(),
+	})
 }
 
-func (m *Manager) admitAgentOperation(ctx context.Context, id domain.SessionID, kind agentOperationKind, waitForResume bool) error {
+// beginExitOperation is ExitAgent's admission. Starting the agent (a wake on
+// open, a resume, an update), restoring the session and checking it after a
+// restart all end on their own, so the stop waits for them, bounded, and then
+// stops whatever agent they left. An archive, a retirement, a provider switch
+// or another exit still refuses at once.
+func (m *Manager) beginExitOperation(ctx context.Context, id domain.SessionID) error {
+	return m.admitAgentOperation(ctx, id, agentOperationExit, admissionWait{
+		holders: []agentOperationKind{agentOperationResume, agentOperationRestore, agentOperationReconcile, agentOperationInterfaceRecovery},
+		limit:   m.exitWaitLimit(),
+	})
+}
+
+// beginQuitExitOperation is the stop of an app quit or daemon shutdown. It
+// waits for a hibernation, as every operation does, but refuses anything else
+// at once, so one held session cannot spend the shutdown budget the chat
+// teardown after it still needs.
+func (m *Manager) beginQuitExitOperation(ctx context.Context, id domain.SessionID) error {
+	return m.beginAgentOperation(ctx, id, agentOperationExit)
+}
+
+// admissionWait names the operations an admission waits for instead of
+// refusing, and how long it waits for them in all. Every operation also waits
+// for a hibernation, which ends once its bounded shutdown does.
+type admissionWait struct {
+	holders []agentOperationKind
+	limit   time.Duration
+}
+
+// agentOperationBusyError is an admission's refusal, naming the operation
+// that held the session. It matches errAgentOperationInProgress.
+type agentOperationBusyError struct {
+	holder agentOperationKind
+}
+
+func (e *agentOperationBusyError) Error() string {
+	return errAgentOperationInProgress.Error() + " (" + string(e.holder) + ")"
+}
+
+func (e *agentOperationBusyError) Unwrap() error { return errAgentOperationInProgress }
+
+// agentOperationHolderLocked names the operation holding id's slot. A deferred
+// interface recovery holds it with no operation recorded.
+func (m *Manager) agentOperationHolderLocked(id domain.SessionID) agentOperationKind {
+	if holder := m.agentOperations[id]; holder != "" {
+		return holder
+	}
+	return agentOperationInterfaceRecovery
+}
+
+// agentSlotReleasedLocked returns a channel closed the next time id's slot is
+// released. Taken under agentOpMu with the holder it waits on, so a release
+// after the caller unlocks cannot be missed.
+func (m *Manager) agentSlotReleasedLocked(id domain.SessionID) <-chan struct{} {
+	if m.agentSlotReleased == nil {
+		m.agentSlotReleased = make(map[domain.SessionID]chan struct{})
+	}
+	released := m.agentSlotReleased[id]
+	if released == nil {
+		released = make(chan struct{})
+		m.agentSlotReleased[id] = released
+	}
+	return released
+}
+
+func (m *Manager) signalAgentSlotReleasedLocked(id domain.SessionID) {
+	if released := m.agentSlotReleased[id]; released != nil {
+		close(released)
+		delete(m.agentSlotReleased, id)
+	}
+}
+
+func (m *Manager) admitAgentOperation(ctx context.Context, id domain.SessionID, kind agentOperationKind, wait admissionWait) error {
 	var drained <-chan struct{}
-	var resumeDeadline time.Time
+	var holder agentOperationKind
+	var waitedSince time.Time
+	var deadline *time.Timer
+	expired := false
+	defer func() {
+		if deadline != nil {
+			deadline.Stop()
+		}
+	}()
 	for {
 		m.agentOpMu.Lock()
 		// Rechecked on every pass: a wait below can outlast the caller's
@@ -179,41 +262,57 @@ func (m *Manager) admitAgentOperation(ctx context.Context, id domain.SessionID, 
 			return err
 		}
 		if m.agentOperationActiveLocked(id) {
-			current := m.agentOperations[id]
+			holder = m.agentOperationHolderLocked(id)
+			// Background cleanup yields to every explicit operation once its
+			// bounded shutdown completes; it must not make Kill/Switch fail.
+			yields := holder == agentOperationHibernate && kind != agentOperationHibernate
+			// Opening a hibernated Chat session wakes it, and the wake holds
+			// a resume for as long as the provider takes to reload the
+			// conversation. An archive or a stop clicked meanwhile must not
+			// fail for work the user did not start: wait for it, bounded so a
+			// wedged holder still leaves the operation most of its budget.
+			bounded := slices.Contains(wait.holders, holder)
+			if bounded && expired {
+				m.agentOpMu.Unlock()
+				m.agentWaitLogger().Warn("agent operation gave up waiting for another operation to finish",
+					"sessionID", id, "operation", kind, "holder", holder, "waited", wait.limit)
+				return &agentOperationBusyError{holder: holder}
+			}
+			if !yields && !bounded {
+				m.agentOpMu.Unlock()
+				return &agentOperationBusyError{holder: holder}
+			}
+			released := m.agentSlotReleasedLocked(id)
 			m.agentOpMu.Unlock()
-			switch {
-			case current == agentOperationHibernate && kind != agentOperationHibernate:
-				// Background cleanup yields to every explicit operation once its
-				// bounded shutdown completes; it must not make Kill/Switch fail.
-			case current == agentOperationResume && waitForResume:
-				// Opening a hibernated Chat session wakes it, and the wake holds
-				// a resume for as long as the provider takes to reload the
-				// conversation. An archive clicked meanwhile must not fail for
-				// work the user did not start: wait for the wake, bounded so a
-				// wedged resume still leaves Kill most of its teardown budget.
-				if resumeDeadline.IsZero() {
-					resumeDeadline = time.Now().Add(m.killResumeWaitLimit())
-				} else if time.Now().After(resumeDeadline) {
-					m.agentWaitLogger().Warn("kill gave up waiting for a resume to finish",
-						"sessionID", id, "waited", m.killResumeWaitLimit())
-					return errAgentOperationInProgress
+			var expiry <-chan time.Time
+			if bounded {
+				if deadline == nil {
+					deadline = time.NewTimer(wait.limit)
 				}
-			default:
-				return errAgentOperationInProgress
+				expiry = deadline.C
+			}
+			if waitedSince.IsZero() {
+				waitedSince = time.Now()
 			}
 			select {
+			case <-released:
+			case <-expiry:
+				expired = true
 			case <-ctx.Done():
 				m.agentWaitLogger().Warn("agent operation gave up waiting for another operation to finish",
-					"sessionID", id, "operation", kind, "holder", current, "error", ctx.Err())
+					"sessionID", id, "operation", kind, "holder", holder, "error", ctx.Err())
 				return ctx.Err()
-			case <-time.After(20 * time.Millisecond):
-				continue
 			}
+			continue
 		}
 		m.agentOperations[id] = kind
 		drained = m.inputDrained[id]
 		m.agentOpMu.Unlock()
 		break
+	}
+	if !waitedSince.IsZero() {
+		m.agentWaitLogger().Info("agent operation waited for another operation to finish",
+			"sessionID", id, "operation", kind, "holder", holder, "waited", time.Since(waitedSince).Round(time.Millisecond))
 	}
 	if drained == nil {
 		return nil
@@ -252,6 +351,18 @@ func (m *Manager) killResumeWaitLimit() time.Duration {
 		return m.killResumeWait
 	}
 	return killResumeWaitBudget
+}
+
+// exitWaitBudget bounds how long ExitAgent waits for a wake, restore or
+// startup check to finish before reporting what holds the session. Like Kill's,
+// it keeps the stop inside the REST layer's 60s timeout.
+const exitWaitBudget = 30 * time.Second
+
+func (m *Manager) exitWaitLimit() time.Duration {
+	if m.exitWait > 0 {
+		return m.exitWait
+	}
+	return exitWaitBudget
 }
 
 // Some tests build a Manager without New, so the logger may be unset.
@@ -312,6 +423,7 @@ func (m *Manager) endAgentOperation(id domain.SessionID, kind agentOperationKind
 	if current, ok := m.agentOperations[id]; ok && current == kind {
 		delete(m.agentOperations, id)
 		m.resumeDeferredInterfaceRecoveryLocked(id)
+		m.signalAgentSlotReleasedLocked(id)
 	}
 }
 
@@ -335,6 +447,7 @@ func (m *Manager) resumeDeferredInterfaceRecoveryLocked(id domain.SessionID) {
 			m.agentOpMu.Lock()
 			if m.deferredInterfaceRecovery[id] == transitionID {
 				delete(m.deferredInterfaceRecovery, id)
+				m.signalAgentSlotReleasedLocked(id)
 			}
 			m.agentOpMu.Unlock()
 		}
@@ -342,21 +455,29 @@ func (m *Manager) resumeDeferredInterfaceRecoveryLocked(id domain.SessionID) {
 }
 
 func (m *Manager) waitForResumeToEnd(ctx context.Context, id domain.SessionID) error {
-	deadline := time.Now().Add(m.killResumeWaitLimit())
+	deadline := time.NewTimer(m.killResumeWaitLimit())
+	defer deadline.Stop()
+	expired := false
 	for {
 		m.agentOpMu.Lock()
 		resuming := m.agentOperations[id] == agentOperationResume
+		var released <-chan struct{}
+		if resuming {
+			released = m.agentSlotReleasedLocked(id)
+		}
 		m.agentOpMu.Unlock()
 		if !resuming {
 			return nil
 		}
-		if time.Now().After(deadline) {
+		if expired {
 			return ErrResumeInProgress
 		}
 		select {
+		case <-released:
+		case <-deadline.C:
+			expired = true
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }

@@ -55,6 +55,14 @@ var (
 	ErrAgentNotExited      = errors.New("session: agent has not exited")
 	ErrAgentExitInProgress = errors.New("session: agent exit is already in progress")
 	ErrIncompleteHandle    = errors.New("session: incomplete teardown handle")
+	// The refusals of an agent stop name what still holds the session: AO
+	// starting the agent (a wake, resume or update), restoring the session,
+	// checking it after a restart, archiving it, or switching its agent.
+	ErrAgentStartInProgress      = errors.New("session: agent is still starting")
+	ErrSessionRestoreInProgress  = errors.New("session: session is still being restored")
+	ErrSessionRecoveryInProgress = errors.New("session: session is still being checked after a restart")
+	ErrSessionArchiveInProgress  = errors.New("session: session is being archived")
+	ErrAgentSwitchInProgress     = errors.New("session: agent switch is in progress")
 	// ErrProjectNotResolvable means the spawn's project has no usable repo
 	// (unregistered, archived, or missing a path). The API maps it to a 400.
 	ErrProjectNotResolvable = errors.New("session: project repo not resolvable")
@@ -542,6 +550,9 @@ type Manager struct {
 	// killResumeWait bounds Kill's wait for an in-flight resume. Zero means
 	// killResumeWaitBudget; tests shrink it to prove Kill still gives up.
 	killResumeWait time.Duration
+	// exitWait bounds ExitAgent's wait for a wake, restore or startup check.
+	// Zero means exitWaitBudget; tests shrink it to prove the stop gives up.
+	exitWait time.Duration
 	// openTranscriptFile is os.Open in production. The narrow seam lets tests
 	// deterministically prove that a post-stop transcript read failure falls
 	// back without advertising the provider path.
@@ -573,6 +584,9 @@ type Manager struct {
 	startupChatRetryDelays      []time.Duration
 	agentOpMu                   sync.Mutex
 	agentOperations             map[domain.SessionID]agentOperationKind
+	// agentSlotReleased is closed when a session's exclusive operation ends,
+	// waking admissions that wait for it.
+	agentSlotReleased map[domain.SessionID]chan struct{}
 	// launchStartWait bounds the wait to see a new supervised launch alive.
 	launchStartWait time.Duration
 	// nativeRestoreProofWait bounds a native restore's identity proof.
@@ -4251,15 +4265,12 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 // terminal identity, and provider-native conversation remain available for an
 // exact ResumeAgentWithMode call.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	return m.exitAgent(ctx, id, true)
+	return m.exitAgent(ctx, id, true, m.beginExitOperation)
 }
 
-func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool) (domain.SessionRecord, error) {
-	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
-		if errors.Is(err, errAgentOperationInProgress) {
-			err = ErrAgentExitInProgress
-		}
-		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool, admit func(context.Context, domain.SessionID) error) (domain.SessionRecord, error) {
+	if err := admit(ctx, id); err != nil {
+		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, exitRefusal(err))
 	}
 	defer m.endAgentOperation(id, agentOperationExit)
 
@@ -4313,6 +4324,30 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn b
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrSwitchSourceStopUnconfirmed)
 	}
 	return exited, nil
+}
+
+// exitRefusal names what held the session when ExitAgent could not take it.
+func exitRefusal(err error) error {
+	var busy *agentOperationBusyError
+	if !errors.As(err, &busy) {
+		return err
+	}
+	switch busy.holder {
+	case agentOperationExit:
+		return ErrAgentExitInProgress
+	case agentOperationResume:
+		return ErrAgentStartInProgress
+	case agentOperationRestore:
+		return ErrSessionRestoreInProgress
+	case agentOperationReconcile, agentOperationInterfaceRecovery:
+		return ErrSessionRecoveryInProgress
+	case agentOperationKill, agentOperationRetire:
+		return ErrSessionArchiveInProgress
+	case agentOperationProviderSwitch:
+		return ErrAgentSwitchInProgress
+	default:
+		return ErrOperationInProgress
+	}
 }
 
 // releaseTerminalRuntime records, before a terminal agent's runtime is
@@ -4470,17 +4505,19 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) error {
 	waitCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
 	for {
 		m.agentOpMu.Lock()
 		operation := m.agentOperations[id]
-		m.agentOpMu.Unlock()
+		var released <-chan struct{}
 		if operation == agentOperationHibernate || operation == agentOperationResume {
+			released = m.agentSlotReleasedLocked(id)
+		}
+		m.agentOpMu.Unlock()
+		if released != nil {
 			select {
 			case <-waitCtx.Done():
 				return waitCtx.Err()
-			case <-ticker.C:
+			case <-released:
 				continue
 			}
 		}

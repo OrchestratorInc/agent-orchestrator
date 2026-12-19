@@ -193,6 +193,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							) : null}
 							{moveFailureNote(error, {
 								unknown: t("move.failedUnknown"),
+								notStopped: t("move.failedNotStopped"),
 								notRolledBack: t("move.failedNotRolledBack"),
 								resumed: t("move.failedResumed"),
 								rolledBack: t("move.failedRolledBack"),
@@ -732,16 +733,18 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
  * whose message already says what to do (Try again finishes the move, or
  * check the session) gets no line that could contradict it.
  */
-function moveFailureNote(error: Error, notes: { unknown: string; notRolledBack: string; resumed: string; rolledBack: string }) {
+function moveFailureNote(error: Error, notes: { unknown: string; notStopped?: string; notRolledBack: string; resumed: string; rolledBack: string }) {
 	const note = !(error instanceof MoveError)
 		? notes.unknown
 		: error.followUp
 			? undefined
-			: !error.rolledBack
-				? notes.notRolledBack
-				: error.pushed
-					? notes.resumed
-					: notes.rolledBack;
+			: error.step === "stop" && notes.notStopped
+				? notes.notStopped
+				: !error.rolledBack
+					? notes.notRolledBack
+					: error.pushed
+						? notes.resumed
+						: notes.rolledBack;
 	return note ? <p className="text-settings-muted">{note}</p> : null;
 }
 
