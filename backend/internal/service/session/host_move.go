@@ -200,7 +200,13 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 			if !m.waitForTurn(ctx) {
 				return
 			}
-			run.set(func(st *HostMoveStatus) { st.State, st.Step = "moving", "prepare" })
+			run.mu.Lock()
+			if run.status.Code == "MOVE_CANCELLED" {
+				run.mu.Unlock()
+				return
+			}
+			run.status.State, run.status.Step = "moving", "prepare"
+			run.mu.Unlock()
 		}
 		err := m.move(ctx)
 		// The user started another turn while this one waited: wait for that too.
