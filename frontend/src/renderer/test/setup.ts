@@ -628,6 +628,11 @@ if (typeof window !== "undefined") {
 			list: async () => [],
 			getActive: async () => null,
 		},
+		cloudLend: {
+			status: async () => ({ screen: false, signedIn: false, state: "off" as const }),
+			setScreen: async () => ({ screen: false, signedIn: false, state: "off" as const }),
+			onChanged: () => () => undefined,
+		},
 		remotes: {
 			list: async () => [],
 			syncAccountHosts: async () => undefined,

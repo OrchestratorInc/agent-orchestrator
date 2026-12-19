@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import type { RemoteHostView } from "../../../main/remotes-ipc";
+import type { CloudLendView } from "../../../shared/cloud-lend";
 import { useLendHosts } from "../../hooks/useLendHosts";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
@@ -18,6 +19,59 @@ type Device = components["schemas"]["ComputerUseRemoteDevice"];
 type Row = { key: string; label: string; on: boolean; host?: RemoteHostView; devices: Device[] };
 
 const shortTime = (at: string) => new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+// "My Cloud sessions": lends this screen to the person's own Cloud sessions
+// (ADR 0010). Off by default; each session asks on this computer first.
+function CloudLendRow() {
+	const { t } = useTranslation();
+	const [view, setView] = useState<CloudLendView | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	useEffect(() => {
+		let live = true;
+		const load = () => void aoBridge.cloudLend.status().then((next) => { if (live) setView(next); }, () => undefined);
+		load();
+		const off = aoBridge.cloudLend.onChanged(load);
+		return () => {
+			live = false;
+			off();
+		};
+	}, []);
+	const toggle = async (on: boolean) => {
+		setBusy(true);
+		setError(null);
+		try {
+			const next = await aoBridge.cloudLend.setScreen(on);
+			setView(next);
+			if (next.error) {
+				setError(next.error.code === "CLOUD_LEND_NO_KEYCHAIN"
+					? t("settings.otherComputers.cloudNoStorage")
+					: next.error.code === "CLOUD_LEND_SIGNED_OUT" ? t("settings.otherComputers.cloudSignedOut") : next.error.message);
+			}
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : String(cause));
+		} finally {
+			setBusy(false);
+		}
+	};
+	const describe = () => {
+		if (error) return <span className="text-error" role="alert">{error}</span>;
+		if (view && !view.signedIn) return t("settings.otherComputers.cloudSignedOut");
+		if (view?.screen && view.state === "connected") return t("settings.otherComputers.connected");
+		if (view?.screen && view.state === "unreachable") return <span className="text-error">{t("settings.otherComputers.unreachable")}</span>;
+		return t("settings.otherComputers.cloudDescription");
+	};
+	return (
+		<SettingsRow label={t("settings.otherComputers.cloud")} description={describe()}>
+			<Switch
+				aria-label={t("settings.otherComputers.cloud")}
+				checked={view?.screen ?? false}
+				disabled={busy || !view || (!view.signedIn && !view.screen)}
+				onCheckedChange={(on) => void toggle(on)}
+			/>
+		</SettingsRow>
+	);
+}
 
 export function OtherComputersSection({ kind, titleHidden }: { kind: Kind; titleHidden?: boolean }) {
 	const { t } = useTranslation();
@@ -81,6 +135,7 @@ export function OtherComputersSection({ kind, titleHidden }: { kind: Kind; title
 			titleHidden={titleHidden}
 			grouped
 		>
+			{kind === "screen" ? <CloudLendRow /> : null}
 			{rows.map((row) => (
 				<SettingsRow key={row.key} label={row.label} description={describe(row)}>
 					<Switch aria-label={row.label} checked={row.on} disabled={busy !== null || !devicesReady} onCheckedChange={(on) => void toggle(row, on)} />

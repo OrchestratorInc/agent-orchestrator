@@ -1,3 +1,4 @@
+import type { CloudLendView } from "./shared/cloud-lend";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
 import type { VaultListResult } from "./main/browser-vault-ipc";
@@ -1155,6 +1156,19 @@ const api = {
 	featureBuilds: {
 		list: () => ipcRenderer.invoke("featureBuilds:list") as Promise<FeatureBuild[]>,
 		getActive: () => ipcRenderer.invoke("featureBuilds:getActive") as Promise<{ pr: number } | null>,
+	},
+	// Lending this computer's screen to the person's own Cloud sessions
+	// (ADR 0010). The token and grants stay in main.
+	cloudLend: {
+		status: () => ipcRenderer.invoke("cloudLend:status") as Promise<CloudLendView>,
+		setScreen: (on: boolean) => ipcRenderer.invoke("cloudLend:setScreen", on) as Promise<CloudLendView>,
+		onChanged: (listener: () => void) => {
+			const handler = () => listener();
+			ipcRenderer.on("cloudLend:changed", handler);
+			return () => {
+				ipcRenderer.removeListener("cloudLend:changed", handler);
+			};
+		},
 	},
 	// Saved AO daemons in ~/.ao/remotes.json. Everything the renderer receives
 	// back is password-free (see main/remotes-ipc.ts); a password only travels

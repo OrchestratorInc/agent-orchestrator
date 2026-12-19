@@ -534,6 +534,12 @@ export const aoBridge: AoBridge =
 			list: async () => [],
 			getActive: async () => null,
 		},
+		// Lending needs the desktop app; the web build shows the row as off.
+		cloudLend: {
+			status: async () => ({ screen: false, signedIn: false, state: "off" as const }),
+			setScreen: async () => { throw new AoError("CLOUD_LEND_NEEDS_DESKTOP", "Lending this computer needs the desktop app."); },
+			onChanged: () => () => undefined,
+		},
 		// The daemon-served web build has no Electron bridge and so no access to
 		// ~/.ao/remotes.json. Reporting no hosts leaves the UI showing local only,
 		// which is the truth there.

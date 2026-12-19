@@ -336,6 +336,9 @@ import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFold
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
 import { computerName, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
 import { startLentLinks } from "./main/lent-links";
+import { installCloudLend } from "./main/cloud-lend-main";
+import type { LendSocket } from "./main/cloud-lend";
+import { WebSocket as LendWebSocket } from "ws";
 import { startLiveCopy } from "./main/browser-live-copy";
 import { sealSavedPasswords, setPasswordCipher, type RemoteEntry } from "./main/remotes-store";
 import { createLocalHostIdentity } from "./main/remote-request";
@@ -5320,6 +5323,7 @@ installCloudIPC(cloudDataDir, notifyRenderersOfCloudSession, async () => {
 installCloudLocalAuthIPC(cloudDataDir, notifyRenderersOfCloudSession);
 
 setCloudSignInStateListener((state) => {
+	cloudLend?.refresh();
 	const contents = getShellWebContents();
 	if (contents && !contents.isDestroyed()) contents.send("cloud:signInState", state);
 });
@@ -5384,6 +5388,43 @@ registerCloudSigninsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
+
+// Lending this computer's screen to the person's own Cloud sessions (ADR
+// 0010): off until "My Cloud sessions" is switched on in Settings. Steps run
+// through the daemon's lent computer-use routes, like 0009's screen steps.
+const cloudLend = installCloudLend({
+	ipcMain,
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
+	dataDir: cloudDataDir,
+	encrypt: (text) => (protectedStorageAvailable() ? safeStorage.encryptString(text) : null),
+	decrypt: (data) => safeStorage.decryptString(data),
+	account: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? null,
+	request: async (method, requestPath, body) => {
+		const baseUrl = await cloudControlPlaneUrl();
+		if (!baseUrl) throw new AoError("CLOUD_LEND_NO_CONTROL_PLANE", "No Orchestrator Cloud control plane is configured.");
+		const response = await cloudCpProxy.request({
+			baseUrl, path: requestPath, method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+		}, { hostTokens: true });
+		return { status: response.status, body: response.body };
+	},
+	platform: () => (process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux"),
+	controlPlane: cloudControlPlaneUrl,
+	computerName: () => computerName(),
+	connect: (url, headers) =>
+		new LendWebSocket(url, { headers, perMessageDeflate: false, handshakeTimeout: 10_000, maxPayload: 4 << 20 }) as unknown as LendSocket,
+	computerUse: lentComputerUse,
+	showMessageBox: (options) => dialog.showMessageBox(options),
+	locale: () => cachedUiLocale,
+	inUse: (sessions, stop) => trayController?.setLendInUse(sessions.map((session) => ({ title: session.title || session.id })), stop),
+	changed: () => {
+		for (const contents of trustedShellWebContents.values()) if (!contents.isDestroyed()) contents.send("cloudLend:changed");
+	},
+	log: (message, error) => console.warn(message, error),
+});
+app.once("will-quit", () => cloudLend.dispose());
 ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
 
