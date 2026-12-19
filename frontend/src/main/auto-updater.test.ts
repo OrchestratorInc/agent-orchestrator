@@ -4101,26 +4101,77 @@ describe("quitAndInstallUpdate", () => {
     } finally { restore(); }
   });
 
-  it("replaces a stale-channel staged build on restart instead of installing the old channel", async () => {
-    const restore = stubProcess("darwin", "/usr/bin/node");
+  it.each(["darwin", "win32"] as const)("replaces a stale-channel staged build after confirmation on %s", async (platform) => {
+    const restore = stubProcess(platform, "/usr/bin/node");
     try {
       const { module, autoUpdater, updaterEvents, nativeAutoUpdater } = await importAutoUpdater(
         { enabled: false, channel: "nightly", nightlyAck: true, feature: null },
-        { nativeReadyManually: true, version: "1.0.0" },
+        { nativeReadyManually: platform === "darwin", version: "1.0.0" },
       );
       await module.startAutoUpdates(stateDir);
       updaterEvents.get("update-downloaded")?.({ version: "2.1.0-nightly.1" });
-      nativeAutoUpdater.emit("update-downloaded");
+      if (platform === "darwin") nativeAutoUpdater.emit("update-downloaded");
 
       await module.setUpdateSettings(stateDir, { enabled: false, channel: "latest", nightlyAck: false, feature: null });
       autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } });
+      await expect(module.quitAndInstallUpdate("2.1.0-nightly.1")).resolves.toMatchObject({ state: "confirmation-required", version: "2.0.0" });
+      await expect(module.quitAndInstallUpdate("2.1.0-nightly.1")).rejects.toThrow(/Check for updates/);
+
       autoUpdater.downloadUpdate.mockImplementation(async () => { updaterEvents.get("update-downloaded")?.({ version: "2.0.0" }); return []; });
-      const install = module.quitAndInstallUpdate();
-      await vi.waitFor(() => expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1));
-      nativeAutoUpdater.emit("update-downloaded");
+      const install = module.quitAndInstallUpdate("2.0.0");
+      if (platform === "darwin") {
+        await vi.waitFor(() => expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1));
+        nativeAutoUpdater.emit("update-downloaded");
+      }
       await install;
       expect(module.getUpdateStatus().staged?.version).toBe("2.0.0");
       expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+    } finally { restore(); }
+  });
+
+  it("rejects an older lagging offer for a remembered build and invalidates non-darwin fallback after download failure", async () => {
+    const restore = stubProcess("win32", "/usr/bin/node");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      writeFileSync(nodePath.join(stateDir, "staged-update.json"), JSON.stringify({ version: "2.2.0", stagedAt: Date.now(), channel: "latest" }));
+      const { module, autoUpdater, updaterEvents } = await importAutoUpdater({ enabled: false, channel: "latest", nightlyAck: false, feature: null });
+      await module.startAutoUpdates(stateDir);
+
+      autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.1.0" } });
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow(/no longer available/);
+      expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+
+      updaterEvents.get("update-downloaded")?.({ version: "2.2.0" });
+      autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.3.0" } });
+      autoUpdater.downloadUpdate.mockRejectedValueOnce(new Error("download failed"));
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow(/download failed|Couldn't install/);
+
+      // Failed download cleared electron-updater's installer cache; offline restart must not reuse 2.2.0.
+      autoUpdater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_INTERNET_DISCONNECTED"));
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow(/couldn't be reached|Couldn't install/i);
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    } finally { restore(); }
+  });
+
+  it("refuses non-darwin install when a queued channel change rejects the downloaded build", async () => {
+    const restore = stubProcess("win32", "/usr/bin/node");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { module, autoUpdater, updaterEvents } = await importAutoUpdater({ enabled: false, channel: "nightly", nightlyAck: true, feature: null });
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.1.0-nightly.1" });
+
+      autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: "2.1.0-nightly.2" } });
+      const channelSwitch = deferred<void>();
+      autoUpdater.downloadUpdate.mockImplementationOnce(async () => {
+        const queued = module.setUpdateSettings(stateDir, { enabled: false, channel: "latest", nightlyAck: false, feature: null });
+        updaterEvents.get("update-downloaded")?.({ version: "2.1.0-nightly.2" });
+        void queued.then(() => channelSwitch.resolve());
+        return [];
+      });
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow(/no longer ready/);
+      await channelSwitch.promise;
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
     } finally { restore(); }
   });
 

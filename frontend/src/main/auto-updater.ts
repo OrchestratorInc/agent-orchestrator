@@ -1472,12 +1472,14 @@ function settleRequestedChannelChange(marker: typeof requestedChannelChange): vo
  * only lever that works on all three.
  */
 let awaitingStagedReplacement = false;
+let pendingReplacementTarget: string | undefined;
 
 function discardStagedBuild(): void {
   timedOutNativePreparation = undefined;
   // Nothing valid is installable until the replacement lands: the only build in
   // the cache belongs to a channel the user has left.
   awaitingStagedReplacement = true;
+  pendingReplacementTarget = undefined;
   nativeReadyVersion = undefined;
   stagedInCurrentProcess = false;
   forgetPersistedStagedBuild(escalationStateDir);
@@ -2473,6 +2475,7 @@ function wireUpdaterEvents(): void {
     // and a later rejection is a NEW one rather than a repeat delivery.
     handledInstallRejection = undefined;
     awaitingStagedReplacement = false;
+    pendingReplacementTarget = undefined;
     applyInstallOnQuitPolicy();
     persistStagedBuild(escalationStateDir);
     automaticCheckPreviousStatus = undefined;
@@ -3347,7 +3350,8 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     throw new Error("A valid confirmed update version is required.");
   }
   if (!app.isPackaged) return;
-  if (awaitingStagedReplacement) {
+  const confirmingReplacement = confirmedVersion !== undefined && confirmedVersion === pendingReplacementTarget;
+  if (awaitingStagedReplacement && !confirmingReplacement) {
     throw new Error("Check for updates and download an update before restarting to install.");
   }
   const blocker = getMacInstallBlocker();
@@ -3355,7 +3359,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     throw new Error(blocker);
   }
   if (process.platform !== "darwin") {
-    if (!hasStagedBuild() || lastStatus.state === "downloading" || lastStatus.state === "preparing") {
+    if ((!hasStagedBuild() && !confirmingReplacement) || lastStatus.state === "downloading" || lastStatus.state === "preparing") {
       throw new Error("The update is not ready to install. Check for updates again.");
     }
     const prepared: { confirmation?: UpdateInstallResult } = {};
@@ -3373,6 +3377,9 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       throw userFacingInstallError(err);
     }
     if (prepared.confirmation) return prepared.confirmation;
+    if (!stagedInCurrentProcess || !stagedVersion || (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings))) {
+      throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
+    }
     if (confirmedVersion !== undefined && stagedVersion && confirmedVersion !== stagedVersion) {
       return {
         state: "confirmation-required",
@@ -3421,7 +3428,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     };
     let progress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
     try {
-      if (!escalationStateDir || !hasStagedBuild()) {
+      if (!escalationStateDir || (!hasStagedBuild() && !confirmingReplacement)) {
         throw new Error("Check for updates and download an update before restarting to install.");
       }
       confirmation = await prepareUpdateForRestart(confirmedVersion);
@@ -3515,6 +3522,7 @@ async function waitForNativePreparation(version: string): Promise<void> {
 // user explicitly confirmed a newer unstaged target.
 async function prepareUpdateForRestart(confirmedVersion?: string): Promise<UpdateInstallResult> {
   if (!escalationStateDir) throw new Error("Check for updates before restarting to install.");
+  pendingReplacementTarget = undefined;
   const settings = await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir));
   applyUpdaterPolicy(settings);
   configureFeed(settings);
@@ -3545,8 +3553,16 @@ async function prepareUpdateForRestart(confirmedVersion?: string): Promise<Updat
     if (result?.isUpdateAvailable === true && result.updateInfo?.version) {
       const latestVersion = result.updateInfo.version;
       const latestNotes = normalizeReleaseNotes(result.updateInfo.releaseNotes) ?? directFeedReleaseNotes;
+      const olderThanStaged =
+        hasStagedBuild() && stagedVersion !== undefined &&
+        semver.valid(latestVersion) !== null && semver.valid(stagedVersion) !== null &&
+        semver.lt(latestVersion, stagedVersion);
+      if (olderThanStaged && !canReuseStaged) {
+        throw new AoError("UPDATE_TARGET_UNAVAILABLE", "The update is no longer available on the selected channel. Check for updates and try again.");
+      }
       if (!canReuseStaged || supersedesStagedBuild(latestVersion)) {
         if (confirmedVersion !== undefined && latestVersion !== confirmedVersion) {
+          if (awaitingStagedReplacement || !hasStagedBuild()) pendingReplacementTarget = latestVersion;
           offeredReleaseNotes = latestNotes ?? offeredReleaseNotes;
           broadcastAvailable(latestVersion);
           return { state: "confirmation-required", version: latestVersion, releaseNotes: latestNotes };
@@ -3561,6 +3577,8 @@ async function prepareUpdateForRestart(confirmedVersion?: string): Promise<Updat
         try {
           await autoUpdater.downloadUpdate(token);
         } catch (err) {
+          stagedInCurrentProcess = false;
+          nativeReadyVersion = undefined;
           if (downloadStalled || (lastStatus.state === "error" && lastStatus.message === "Download stopped responding. Try again.")) {
             downloadStalled = false;
             throw new AoError("UPDATE_DOWNLOAD_STALLED", "Download stopped responding. Try again.");
@@ -3568,6 +3586,13 @@ async function prepareUpdateForRestart(confirmedVersion?: string): Promise<Updat
           throw err;
         } finally {
           clearDownloadStallWatchdog();
+        }
+        if (
+          !stagedInCurrentProcess ||
+          stagedVersion !== latestVersion ||
+          (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings))
+        ) {
+          throw new AoError("UPDATE_TARGET_UNAVAILABLE", "The update is no longer ready to install on the selected channel. Check for updates again.");
         }
         return undefined;
       }
