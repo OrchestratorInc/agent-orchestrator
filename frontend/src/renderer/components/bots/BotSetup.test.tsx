@@ -183,6 +183,12 @@ describe("BotSetup", () => {
 		expect(replaceRepos).toHaveBeenCalled();
 	});
 
+	it("says a self-hosted orchestrator's clone uses that machine's Git credentials", async () => {
+		render(<HostHarness />);
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Clone a repo" }));
+		expect(screen.getByText("Private repositories use credentials already configured for Git on Box B.")).toBeInTheDocument();
+	});
+
 	it("sets up a self-hosted orchestrator's folder that isn't a Git repo yet, as on this computer", async () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: false }));
 		render(<HostHarness />);

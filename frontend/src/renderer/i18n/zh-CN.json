@@ -6444,6 +6444,7 @@
 	"bots.chat.startedSubagents_one": "我已启动 {{count}} 个子代理：{{list}}。",
 	"bots.chat.startedSubagents_other": "我已启动 {{count}} 个子代理：{{list}}。",
 	"bots.setup.clone.askLink": "要克隆哪个仓库？",
+	"bots.setup.clone.hostCredentialsHint": "私有仓库会使用 {{host}} 上已为 Git 配置的凭据。",
 	"bots.setup.clone.folderQuestion": "要克隆到哪里？",
 	"bots.setup.clone.folderHint": "仓库将创建在 {{path}}。",
 	"bots.setup.clone.otherFolder": "选择其他文件夹",

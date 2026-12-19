@@ -1,5 +1,6 @@
 import { type DragEvent, type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { useHostConnection } from "../../hooks/useHostConnection";
 import { botChatItems } from "../../lib/bot-chat";
 import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
@@ -44,6 +45,8 @@ export type BotChatReaderProps = {
 export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
+	// A host's chat reads through the host's own address; without it the chat shows as offline.
+	const { baseUrl: hostBase } = useHostConnection(hostId);
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
 		if (!bot.orchestrator) return;
@@ -86,6 +89,8 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 								key={home.id}
 								session={home}
 								hostId={hostId}
+								assetBaseUrl={hostBase}
+								daemonReady={hostId ? Boolean(hostBase) : undefined}
 								{...chat}
 								connectorsContainer={connectorsContainer}
 								subagentContainer={subagentContainer}

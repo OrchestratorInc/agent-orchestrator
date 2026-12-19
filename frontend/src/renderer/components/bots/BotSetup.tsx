@@ -756,8 +756,10 @@ function isAbort(error: unknown) {
 }
 
 /** The clone's first question: the repo's link, typed into the card. */
-function CloneLinkCard({ initial, error, onBack, onContinue }: {
+function CloneLinkCard({ initial, hostLabel, error, onBack, onContinue }: {
 	initial: string;
+	/** The host that clones, whose Git credentials are used; this computer without one. */
+	hostLabel?: string;
 	error?: string;
 	onBack: () => void;
 	onContinue: (url: string) => void;
@@ -769,7 +771,7 @@ function CloneLinkCard({ initial, error, onBack, onContinue }: {
 	return (
 		<div role="group" aria-label={question} className={cn(CARD_CLASS, "pt-3")} data-setup-question="">
 			<p className="px-3 pt-0.5 pb-0.5 text-sm font-medium text-foreground">{question}</p>
-			<p className="px-3 pb-2 text-xs text-muted-foreground">{t("createProject.cloneCredentialsHint")}</p>
+			<p className="px-3 pb-2 text-xs text-muted-foreground">{hostLabel ? t("bots.setup.clone.hostCredentialsHint", { host: hostLabel }) : t("createProject.cloneCredentialsHint")}</p>
 			<div className="px-2.5 py-1">
 				<Input
 					aria-label={question}
@@ -888,7 +890,7 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 	let status: ReactNode = null;
 	if (flow?.stage === "link") {
 		// Keyed by the error so a failed clone opens the card again with its link.
-		body = <CloneLinkCard key={flow.error ?? ""} initial={flow.url} error={flow.error} onBack={() => setFlow(undefined)} onContinue={takeLink} />;
+		body = <CloneLinkCard key={flow.error ?? ""} initial={flow.url} hostLabel={host?.label} error={flow.error} onBack={() => setFlow(undefined)} onContinue={takeLink} />;
 	} else if (flow?.stage === "folder") {
 		const { url, name } = flow;
 		const { parent, remembered } = lastCloneParent(host?.id);

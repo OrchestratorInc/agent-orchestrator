@@ -6462,6 +6462,7 @@
 	"bots.chat.startedSubagents_one": "하위 에이전트 {{count}}개를 시작했습니다: {{list}}.",
 	"bots.chat.startedSubagents_other": "하위 에이전트 {{count}}개를 시작했습니다: {{list}}.",
 	"bots.setup.clone.askLink": "어떤 저장소를 클론할까요?",
+	"bots.setup.clone.hostCredentialsHint": "비공개 저장소는 {{host}}의 Git에 이미 구성된 인증 정보를 사용합니다.",
 	"bots.setup.clone.folderQuestion": "어디에 클론할까요?",
 	"bots.setup.clone.folderHint": "저장소가 {{path}}에 생성됩니다.",
 	"bots.setup.clone.otherFolder": "다른 폴더 선택",
