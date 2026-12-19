@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -49,6 +50,7 @@ const (
 	maxSubagentDepth      = 8
 	maxSubagentRecoveries = 64
 	subagentRecoveryWait  = 10 * time.Second
+	subagentLaunchPage    = 8
 )
 
 func isSpawnAgent(it threadItem) bool {
@@ -318,17 +320,22 @@ func (c *conversation) parentThread(ctx context.Context, thread string) (string,
 	return deref(resp.Thread.ParentThreadID), nil
 }
 
-// launchIndex is the newest launch on one parent thread naming each child, read
-// once. mu is held across the read, so recoveries that need the same parent wait
-// for that one read rather than each reading its whole history.
+// launchIndex is the newest launch on one parent thread naming each child, from the
+// pages of its turns read so far, newest first. mu is held across a page read, so
+// recoveries that need the same parent continue one walk rather than each starting
+// its own.
 type launchIndex struct {
 	mu       sync.Mutex
 	launches map[string]string
+	cursor   string
+	read     bool
 }
 
-// launchNaming is the newest launch on parent that names child. The parent's
-// history is read once per reattach and shared by every child recovering under it;
-// a read that fails is not kept, so a later recovery reads again.
+// launchNaming is the newest launch on parent that names child. The parent's turns
+// are read newest first, a page at a time, only until child is found, so a long
+// history behind a recent launch does not use up the recovery's wait. The pages are
+// shared by every child recovering under the parent; a page that fails is read
+// again by a later recovery.
 func (c *conversation) launchNaming(ctx context.Context, parent, child string) (string, error) {
 	c.launchIndexMu.Lock()
 	if c.launchIndexes == nil {
@@ -336,21 +343,67 @@ func (c *conversation) launchNaming(ctx context.Context, parent, child string) (
 	}
 	index := c.launchIndexes[parent]
 	if index == nil {
-		index = &launchIndex{}
+		index = &launchIndex{launches: map[string]string{}}
 		c.launchIndexes[parent] = index
 	}
 	c.launchIndexMu.Unlock()
 
 	index.mu.Lock()
 	defer index.mu.Unlock()
-	if index.launches == nil {
-		launches, err := c.readLaunches(ctx, parent)
-		if err != nil {
+	for {
+		if launch, found := index.launches[child]; found || index.read {
+			return launch, nil
+		}
+		if err := c.readLaunchPage(ctx, parent, index); err != nil {
 			return "", err
 		}
-		index.launches = launches
 	}
-	return index.launches[child], nil
+}
+
+// readLaunchPage adds the next older page of parent's turns to index. A provider
+// that refuses the page, such as one older than thread/turns/list, has the whole
+// history read at once instead.
+func (c *conversation) readLaunchPage(ctx context.Context, parent string, index *launchIndex) error {
+	params := map[string]any{
+		"threadId":      parent,
+		"limit":         subagentLaunchPage,
+		"itemsView":     codexproto.TurnItemsViewFull,
+		"sortDirection": codexproto.SortDirectionDesc,
+	}
+	if index.cursor != "" {
+		params["cursor"] = index.cursor
+	}
+	var resp struct {
+		Data []struct {
+			Items []threadItem `json:"items"`
+		} `json:"data"`
+		NextCursor *string `json:"nextCursor"`
+	}
+	err := c.conn.request(ctx, "thread/turns/list", params, &resp)
+	var rpcErr *rpcError
+	if errors.As(err, &rpcErr) {
+		launches, err := c.readLaunches(ctx, parent)
+		if err != nil {
+			return err
+		}
+		index.launches, index.read = launches, true
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, turn := range resp.Data {
+		for i := len(turn.Items) - 1; i >= 0; i-- {
+			for _, child := range namedChildren(turn.Items[i]) {
+				if _, newer := index.launches[child]; !newer {
+					index.launches[child] = turn.Items[i].itemID()
+				}
+			}
+		}
+	}
+	index.cursor = deref(resp.NextCursor)
+	index.read = index.cursor == ""
+	return nil
 }
 
 // readLaunches reads parent's history and indexes, for each child a launch named,
