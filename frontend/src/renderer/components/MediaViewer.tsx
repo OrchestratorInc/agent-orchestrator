@@ -187,10 +187,10 @@ export function MediaViewer({
 		if (index === null || count < 2) return;
 		const onKey = (event: KeyboardEvent) => {
 			if (isEditableTarget(event.target)) return;
-			if (event.key === "ArrowRight") {
+			if (event.key === "ArrowRight" || event.key === "ArrowDown") {
 				event.preventDefault();
 				step(1);
-			} else if (event.key === "ArrowLeft") {
+			} else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
 				event.preventDefault();
 				step(-1);
 			}
@@ -290,12 +290,12 @@ export function MediaViewer({
 				<TooltipProvider>
 					{hasMinimap ? (
 						<>
-							<div className="fixed left-5 top-1/2 z-10 -translate-y-1/2">
+							<div className="media-viewer-nav-prev">
 								<Button aria-label={t("pr.description.previousImage")} onClick={() => step(-1)} size="icon" type="button" variant="media">
 									<ChevronLeft aria-hidden="true" className="size-icon-md" />
 								</Button>
 							</div>
-							<div className="fixed right-5 top-1/2 z-10 -translate-y-1/2">
+							<div className="media-viewer-nav-next">
 								<Button aria-label={t("pr.description.nextImage")} onClick={() => step(1)} size="icon" type="button" variant="media">
 									<ChevronRight aria-hidden="true" className="size-icon-md" />
 								</Button>
