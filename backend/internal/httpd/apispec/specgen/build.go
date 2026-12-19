@@ -320,6 +320,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationSkillResponse":                 "ConversationSkillResponse",
 	"ControllersConversationTurnSettingsPayload":           "ConversationTurnSettingsPayload",
 	"ControllersConversationUsagePayload":                  "ConversationUsagePayload",
+	"ControllersConversationLastRequestResponse":           "ConversationLastRequestResponse",
+	"ControllersConversationRequestItemResponse":           "ConversationRequestItemResponse",
 	"ControllersConversationRateLimitsPayload":             "ConversationRateLimitsPayload",
 	"ControllersConversationPlanResponse":                  "ConversationPlanResponse",
 	"ControllersConversationPlanStepResponse":              "ConversationPlanStepResponse",

@@ -1128,6 +1128,15 @@ func TestProjectConversationKeepsHistoryAcrossContextReset(t *testing.T) {
 	}, "old-turn", histClock.Add(time.Second)); err != nil {
 		t.Fatalf("append old message: %v", err)
 	}
+	settle := func(turnID string, at time.Time) {
+		t.Helper()
+		if err := s.BindTurnToProvider(ctx, turnID, "provider-"+turnID, at); err != nil {
+			t.Fatalf("bind %s: %v", turnID, err)
+		}
+		if err := s.SettleTurn(ctx, conversation.ID, "provider-"+turnID, domain.TurnStateCompleted, "", at); err != nil {
+			t.Fatalf("settle %s: %v", turnID, err)
+		}
+	}
 	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
 		ID: "old-activity", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
 		Summary: "old project activity", ProviderItemID: "old-project-history",
@@ -1160,6 +1169,9 @@ func TestProjectConversationKeepsHistoryAcrossContextReset(t *testing.T) {
 	if got := turnIDs(pending.Turns); len(got) != 0 {
 		t.Fatalf("pending reset page turns = %v; the earlier orchestrator's unfinished turn is not the new one's", got)
 	}
+	if pending.LastRequest != nil {
+		t.Fatalf("pending reset last request = %+v, want none from the old orchestrator", pending.LastRequest)
+	}
 	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
 		ID: "context-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
 		Summary:        "Started a fresh agent context.",
@@ -1172,6 +1184,7 @@ func TestProjectConversationKeepsHistoryAcrossContextReset(t *testing.T) {
 	}, "fresh-turn", histClock.Add(5*time.Second)); err != nil {
 		t.Fatalf("append fresh message: %v", err)
 	}
+	settle("fresh-turn", histClock.Add(5*time.Second))
 
 	page, err := s.LoadConversationSnapshotPage(ctx, conversation.ID, 0, 10)
 	if err != nil {
@@ -1185,6 +1198,9 @@ func TestProjectConversationKeepsHistoryAcrossContextReset(t *testing.T) {
 	}
 	if got := turnIDs(page.Turns); !reflect.DeepEqual(got, []string{"fresh-turn"}) {
 		t.Fatalf("page turns = %v", got)
+	}
+	if got := page.LastRequest; got == nil || len(got.Requests) != 1 || got.Requests[0].ID != "fresh-message" || got.RepliedTo != nil || !got.Opening {
+		t.Fatalf("page last request = %+v, want the fresh message as the only one", got)
 	}
 
 	older, err := s.LoadConversationSnapshotPage(ctx, conversation.ID, page.OldestSequence, 10)

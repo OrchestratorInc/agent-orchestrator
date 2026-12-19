@@ -99,6 +99,7 @@ func TestFindExcludesHiddenMessageBodies(t *testing.T) {
 		{ID: "daemon", Role: domain.MessageRoleAssistant, Origin: domain.MessageOriginDaemon, Text: "needle secret"},
 		{ID: "continue", Role: domain.MessageRoleUser, Continuation: true, Text: "needle secret"},
 		{ID: "attachment", Role: domain.MessageRoleUser, Text: "hi\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-secret.png"},
+		{ID: "two-blocks", Role: domain.MessageRoleUser, Text: "hi\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/attachment-secret.txt\n\nAttached images (read these files in the workspace for visual context):\n- .ao/attachments/image-shot.png"},
 	}
 	for _, query := range []string{"secret", "needle"} {
 		result, err := findMessages(context.Background(), domain.ConversationRecord{}, messages, query, "")

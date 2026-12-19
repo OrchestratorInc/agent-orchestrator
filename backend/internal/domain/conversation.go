@@ -753,6 +753,7 @@ type QueuedTurn struct {
 	// AuthoredByUser is user-written content AO delivered as automation, which
 	// the user may promote like their own typed message.
 	AuthoredByUser    bool
+	Continuation      bool
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string
@@ -824,6 +825,26 @@ func PRFeedbackClientID(id string) bool {
 		strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
 		strings.HasPrefix(id, ReviewFeedbackClientIDPrefix) ||
 		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
+}
+
+// ConversationRequestItem is one message of the exchange the chat pins: a message
+// or steer the user typed, or the agent reply they answered.
+type ConversationRequestItem struct {
+	ID        string
+	Kind      string
+	Sequence  int64
+	Text      string
+	Truncated bool
+	CreatedAt time.Time
+}
+
+// ConversationLastRequest is the user's latest run of messages and steers, oldest
+// first, and the agent's last reply before it. Opening means the run is the only
+// thing the user typed: the brief the session started with.
+type ConversationLastRequest struct {
+	Requests  []ConversationRequestItem
+	RepliedTo *ConversationRequestItem
+	Opening   bool
 }
 
 // ConversationMessage is one readable block of text.
