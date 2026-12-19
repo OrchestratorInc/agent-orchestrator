@@ -13,7 +13,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 )
 
@@ -99,5 +101,47 @@ func TestComputerUseSessionTargetReportsWhereTheChatRuns(t *testing.T) {
 	computerUseRouter(svc).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/computer-use/sessions/ao-1/target", nil))
 	if recorder.Code != http.StatusOK || svc.gotSession != "ao-1" || !strings.Contains(recorder.Body.String(), `"target":"host-mac"`) {
 		t.Fatalf("status = %d, session = %q, body = %s", recorder.Code, svc.gotSession, recorder.Body)
+	}
+}
+
+type knownSessions map[domain.SessionID]bool
+
+func (k knownSessions) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
+	if !k[id] {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
+	}
+	return domain.Session{ID: id}, nil
+}
+
+// A session's saved steps outlive it, so a LAN read of a deleted session's
+// timeline or screenshots is refused; the desktop's own reads are not.
+func TestComputerUseLANReadsNeedAnExistingSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(path, []byte("\x89PNG\r\n\x1a\n0000"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := &timelineComputerUse{entries: []computeruse.TimelineEntry{{ID: "1", Tool: "click", OK: true}}, screenshots: map[string]string{"shot.png": path}}
+	r := chi.NewRouter()
+	(&ComputerUseController{Svc: svc, Sessions: knownSessions{"ao-1": true}}).Register(r)
+	for _, tc := range []struct {
+		path string
+		lan  bool
+		want int
+	}{
+		{"/computer-use/sessions/ao-1/timeline", true, http.StatusOK},
+		{"/computer-use/sessions/ao-1/screenshots/shot.png", true, http.StatusOK},
+		{"/computer-use/sessions/ao-gone/timeline", true, http.StatusNotFound},
+		{"/computer-use/sessions/ao-gone/screenshots/shot.png", true, http.StatusNotFound},
+		{"/computer-use/sessions/ao-gone/timeline", false, http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		if tc.lan {
+			req = req.WithContext(requestscope.WithLAN(req.Context()))
+		}
+		recorder := httptest.NewRecorder()
+		r.ServeHTTP(recorder, req)
+		if recorder.Code != tc.want {
+			t.Errorf("%s (lan=%t) = %d, want %d: %s", tc.path, tc.lan, recorder.Code, tc.want, recorder.Body)
+		}
 	}
 }

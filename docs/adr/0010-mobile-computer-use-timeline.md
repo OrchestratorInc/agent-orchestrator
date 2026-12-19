@@ -37,6 +37,10 @@ blocked with a 404, as before.
   the resolved folder with the shared one (`WithSessionOnly`), so another
   spelling of its name is refused too. `_remote`, which holds other
   computers' calls, cannot be named by the session pattern.
+- **Live sessions only.** A session's saved steps can outlive the session.
+  A LAN read first loads the session it names and is refused with
+  `SESSION_NOT_FOUND` once the session is deleted, so a paired device cannot
+  read a deleted session's screenshots by its old ID.
 - **Reads only.** Nothing here starts, stops or allows computer use, or
   changes a setting.
 - **No new credential.** The routes accept what the rest of the app API

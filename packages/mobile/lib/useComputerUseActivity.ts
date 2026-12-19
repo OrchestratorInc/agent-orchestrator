@@ -63,8 +63,12 @@ export function useComputerUseActivity(config: ServerConfig | null | undefined, 
 		return () => { controller.abort(); clearTimeout(timer); };
 	}, [config, id, live, retry, scope, unsupported]);
 
-	// A pending lockout retry belongs to its session.
-	useEffect(() => () => clearTimeout(gate.current.lockout), [config, scope]);
+	// A pending lockout retry belongs to its session: clear the timer of the
+	// gate this effect started with, not the one that replaced it.
+	useEffect(() => {
+		const owned = gate.current;
+		return () => clearTimeout(owned.lockout);
+	}, [config, scope]);
 
 	return { hasSteps: newest !== null, active };
 }

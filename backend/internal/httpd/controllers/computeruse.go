@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -48,6 +49,15 @@ type ComputerUseController struct {
 	// DeviceName names a paired device by ID. A call that a device token
 	// authenticated is shown under that name, not the one in its body.
 	DeviceName func(id string) (string, bool)
+	// Sessions confirms that a session a LAN read names still exists: its
+	// saved steps outlive a deleted session, and a paired device must not
+	// read them after that. Nil skips the check.
+	Sessions ComputerUseSessionReader
+}
+
+// ComputerUseSessionReader reads the session a timeline or screenshot read names.
+type ComputerUseSessionReader interface {
+	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 }
 
 // Register mounts the computer-use routes on the supplied router.
@@ -303,12 +313,19 @@ func remoteDeviceCaller(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // inspectorScope limits a read that crossed the LAN listener to one session's
-// folder: a paired device inspects a session, never the shared folder.
-func inspectorScope(r *http.Request) context.Context {
-	if requestscope.IsLAN(r.Context()) {
-		return computeruse.WithSessionOnly(r.Context())
+// folder: a paired device inspects a session that still exists, never the
+// shared folder. It writes the refusal itself when it returns false.
+func (c *ComputerUseController) inspectorScope(w http.ResponseWriter, r *http.Request) (context.Context, bool) {
+	if !requestscope.IsLAN(r.Context()) {
+		return r.Context(), true
 	}
-	return r.Context()
+	if c.Sessions != nil {
+		if _, err := c.Sessions.Get(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId"))); err != nil {
+			envelope.WriteError(w, r, err)
+			return nil, false
+		}
+	}
+	return computeruse.WithSessionOnly(r.Context()), true
 }
 
 func (c *ComputerUseController) timeline(w http.ResponseWriter, r *http.Request) {
@@ -316,7 +333,11 @@ func (c *ComputerUseController) timeline(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/sessions/{sessionId}/timeline")
 		return
 	}
-	entries, err := c.Svc.Timeline(inspectorScope(r), chi.URLParam(r, "sessionId"))
+	ctx, ok := c.inspectorScope(w, r)
+	if !ok {
+		return
+	}
+	entries, err := c.Svc.Timeline(ctx, chi.URLParam(r, "sessionId"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -347,7 +368,11 @@ func (c *ComputerUseController) screenshot(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	name := chi.URLParam(r, "name")
-	path, err := c.Svc.ScreenshotPath(inspectorScope(r), chi.URLParam(r, "sessionId"), name)
+	ctx, ok := c.inspectorScope(w, r)
+	if !ok {
+		return
+	}
+	path, err := c.Svc.ScreenshotPath(ctx, chi.URLParam(r, "sessionId"), name)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

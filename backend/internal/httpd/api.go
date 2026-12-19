@@ -353,7 +353,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		dictation:     &controllers.DictationController{Svc: deps.Dictation},
-		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
+		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices), Sessions: computerUseSessions(deps.Sessions)},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		agentMCP:      &controllers.AgentMCPController{Svc: deps.AgentMCP},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
@@ -773,4 +773,13 @@ func routinePauser(projects any) controllers.RoutinePauser {
 		return p
 	}
 	return nil
+}
+
+// computerUseSessions is deps.Sessions as the computer-use controller reads
+// it, or nil when there is none, so an unset service skips the check.
+func computerUseSessions(sessions controllers.SessionService) controllers.ComputerUseSessionReader {
+	if sessions == nil {
+		return nil
+	}
+	return sessions
 }

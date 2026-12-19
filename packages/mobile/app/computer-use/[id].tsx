@@ -33,6 +33,9 @@ function SessionTimeline({ id, hostId }: { id: string; hostId: string }) {
 
 type Step = ReturnType<typeof computerUseSteps>[number];
 
+/** How long the daemon's LAN lockout lasts after a 429. */
+const LOCKOUT_MS = 60_000;
+
 function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -45,9 +48,13 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 	// connection was down loads again once it is back.
 	const [reads, setReads] = useState(0);
 	const [opened, setOpened] = useState<Step>();
+	// Bumped once a lockout (429) has passed, so polling starts again and a
+	// refusal the lockout hid still clears the screen.
+	const [resume, setResume] = useState(0);
 	useEffect(() => {
 		if (!foreground || !focused) return;
 		const controller = new AbortController();
+		let lockout: ReturnType<typeof setTimeout> | undefined;
 		const stop = startSerialPoll(async () => {
 			try {
 				const next = await getComputerUseTimeline(config, id, controller.signal);
@@ -58,7 +65,13 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 			} catch (cause) {
 				if (controller.signal.aborted) return;
 				if (cause instanceof ApiError && cause.status === 404) {
-					setError("Update Orchestrator on the paired computer to view its timeline.");
+					// A deleted session's steps are gone for the phone too.
+					const deleted = cause.code === "SESSION_NOT_FOUND";
+					setError(deleted ? "This session no longer exists." : "Update Orchestrator on the paired computer to view its timeline.");
+					if (deleted) {
+						setEntries(undefined);
+						setOpened(undefined);
+					}
 					stop();
 				} else {
 					setError(userFacingError(cause));
@@ -67,12 +80,15 @@ function Timeline({ id, config }: { id: string; config: ServerConfig }) {
 						setEntries(undefined);
 						setOpened(undefined);
 					}
-					if (cause instanceof ApiError && !shouldKeepPolling(cause.status)) stop();
+					if (cause instanceof ApiError && !shouldKeepPolling(cause.status)) {
+						stop();
+						if (classifyConnectionFailure(cause.status) === "rate-limited") lockout = setTimeout(() => setResume((count) => count + 1), LOCKOUT_MS);
+					}
 				}
 			}
 		}, 2_000);
-		return () => { controller.abort(); stop(); };
-	}, [config, focused, foreground, id]);
+		return () => { controller.abort(); stop(); clearTimeout(lockout); };
+	}, [config, focused, foreground, id, resume]);
 
 	const steps = useMemo(() => computerUseSteps(entries ?? []), [entries]);
 	const latest = steps.find((step) => step.screenshot);
