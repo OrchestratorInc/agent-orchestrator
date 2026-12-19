@@ -81,6 +81,7 @@ import { cliShadowEnabled } from "./shared/cli-shadow";
 import { registerDictationIpc } from "./main/dictation";
 import { launchCommand } from "./main/launch-command";
 import { createLaunchTiming } from "./main/launch-timing";
+import { startsDaemonBeforeAppReady } from "./main/early-daemon-start";
 import { createResourceSampler } from "./main/resource-sampler";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import { readNativeAppIcon } from "./main/native-app-icon";
@@ -886,7 +887,8 @@ protocol.registerSchemesAsPrivileged([
 // releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks and
 // billing returns: a second launch that is about to exit must not change it.
 // See registerCloudProtocol. Must run before app.whenReady().
-if (!app.requestSingleInstanceLock()) {
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
 	app.exit(0);
 } else {
 	registerCloudProtocol();
@@ -2148,6 +2150,7 @@ function ensureShellEnv(): Promise<void> {
 			}
 			shellEnvPromise = resolveShellEnvWithSpec(probe, runLoginShell).then((resolved) => {
 				cachedShellEnv = resolved;
+				launchTiming.mark("shellEnvReady");
 				if (!resolved) {
 					console.error("AO: could not read the login-shell environment; falling back to the process environment.");
 				}
@@ -2156,6 +2159,8 @@ function ensureShellEnv(): Promise<void> {
 		}
 		shellEnvPromise = resolveShellEnv(process.env, runLoginShell, configuredLoginShell).then((resolved) => {
 			cachedShellEnv = resolved;
+			// The daemon spawn waits on this probe; ao.launches.timed reports when it settled.
+			launchTiming.mark("shellEnvReady");
 			if (!resolved) {
 				console.error("AO: could not read the login-shell environment; falling back to a static PATH floor.");
 			}
@@ -4390,6 +4395,7 @@ ipcMain.handle("telemetry:launchSteps", (event): LaunchSteps | null => {
 	return {
 		appReadyMs: marks.appReady,
 		windowShownMs: marks.windowShown,
+		shellEnvMs: marks.shellEnvReady,
 		serverSpawnMs: spawned,
 		serverReadyMs: ready,
 		...(ready === undefined ? {} : { serverReused: spawned === undefined || spawned > ready }),
@@ -5936,7 +5942,9 @@ app.whenReady().then(async () => {
 	// Boot the daemon alongside the window, not after it: the board cannot show
 	// until the daemon answers. createWindow links the browser runtime itself
 	// when the daemon is already ready by the time the window exists. Windows
-	// keeps the old order until this path has been tried there.
+	// keeps the old order until this path has been tried there. Most macOS and
+	// Linux launches already started it before the app was ready (end of this
+	// file); startDaemon is memoized, so this call then attaches to that start.
 	const daemonStartsWithWindow = process.platform !== "win32";
 	if (daemonStartsWithWindow) void startDaemon();
 	await createWindow();
@@ -6171,3 +6179,16 @@ app.on("window-all-closed", () => {
 		app.quit();
 	}
 });
+
+// Spawn the daemon while Electron is still starting. On a cold macOS launch the
+// spawn used to wait for app ready (~1.1 s median) and the setup after it
+// (~0.65 s), and the sidebar waits on the daemon in most launches. Kept at the
+// end of the module so every binding startDaemon reads is initialized; it still
+// waits for the login-shell env probe, which starts with the process.
+if (hasSingleInstanceLock && startsDaemonBeforeAppReady({
+	platform: process.platform,
+	isPackaged: app.isPackaged,
+	inApplicationsFolder: () => app.isInApplicationsFolder(),
+})) {
+	void startDaemon();
+}
