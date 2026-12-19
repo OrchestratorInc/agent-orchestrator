@@ -20,6 +20,10 @@ type Entry struct {
 	PipePath     string `json:"pipePath"`
 	LaunchID     string `json:"launchId,omitempty"`
 	RegisteredAt string `json:"registeredAt"` // RFC3339; set by caller
+	// Owner is the run-file path of the daemon instance that registered the
+	// host. Entries written before the field existed have none, and a daemon
+	// sharing this registry file with another instance sees foreign owners.
+	Owner string `json:"owner,omitempty"`
 }
 
 // pidAlive is the PID-liveness probe. Tests replace it with a fake.
@@ -44,6 +48,14 @@ const UnresolvedPipePath = "ao-conpty://startup-unresolved"
 // the unsynchronized package var has no concurrent access to race against.
 var overrideDir string
 
+// runFilePath is this daemon instance's running.json path as passed to
+// SetRunFilePath — the ownership identity stamped onto registered entries and
+// compared by destructive consumers (the boot sweep) so a daemon that merely
+// shares the registry's directory with another instance cannot reap that
+// instance's hosts. Set once at daemon startup with overrideDir, so the
+// unsynchronized var has no concurrent access to race against.
+var runFilePath string
+
 // registryMu makes each read-modify-write operation atomic within the daemon.
 // Session starts can run concurrently; without this lock two successful hosts
 // could race and leave only one recoverable registry entry on disk.
@@ -63,12 +75,18 @@ var registryMu sync.Mutex
 // same way the SQLite store already is. An empty path clears any override,
 // reverting to the ~/.ao default.
 func SetRunFilePath(path string) {
+	runFilePath = path
 	if path == "" {
 		overrideDir = ""
 		return
 	}
 	overrideDir = filepath.Dir(path)
 }
+
+// OwnerRunFilePath returns the ownership identity stamped onto entries this
+// instance registers; empty when SetRunFilePath was never called (a runtime
+// that cannot create conpty hosts).
+func OwnerRunFilePath() string { return runFilePath }
 
 // registryFile resolves the pty-host registry path: overrideDir joined with
 // the registry filename when set via SetRunFilePath, otherwise
@@ -208,10 +226,14 @@ func writeRaw(ctx context.Context, entries []Entry) error {
 }
 
 // Register adds or replaces the entry for entry.SessionID. registeredAt must
-// be set by the caller (e.g. time.Now().UTC().Format(time.RFC3339)).
+// be set by the caller (e.g. time.Now().UTC().Format(time.RFC3339)). An entry
+// without an explicit Owner is stamped with this instance's run-file path.
 func Register(ctx context.Context, entry Entry) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if entry.Owner == "" {
+		entry.Owner = runFilePath
 	}
 	registryMu.Lock()
 	defer registryMu.Unlock()

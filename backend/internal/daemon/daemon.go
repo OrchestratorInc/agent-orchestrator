@@ -1482,6 +1482,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
+	// Ownerless conpty panes (the crash windows of #5948) have no one left to
+	// tear them down. Sweep before the listener accepts traffic so no fresh
+	// pane can appear mid-sweep, and before ReconcileBackground's adopt pass.
+	if reconcileErr := sessMgr.ReconcileOrphanedPtyHosts(ctx); reconcileErr != nil {
+		log.Warn("orphaned pty-host sweep deferred", "err", reconcileErr)
+	}
 	go func() {
 		defer sentryobs.RecoverBackground()
 		if err := sessMgr.RefreshReposFiles(ctx); err != nil {
