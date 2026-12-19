@@ -2921,6 +2921,216 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 	}
 }
 
+type discussionStore struct {
+	*fakeStore
+	details    map[string]domain.PullRequestDetails
+	detailsErr error
+	onDetails  func()
+	runs       []domain.ReviewRun
+}
+
+func (s *discussionStore) GetPRDetails(_ context.Context, prURL string) (domain.PullRequestDetails, bool, error) {
+	if s.onDetails != nil {
+		s.onDetails()
+	}
+	if s.detailsErr != nil {
+		return domain.PullRequestDetails{}, false, s.detailsErr
+	}
+	d, ok := s.details[prURL]
+	return d, ok, nil
+}
+
+func (s *discussionStore) ListReviewRunsBySession(context.Context, domain.SessionID) ([]domain.ReviewRun, error) {
+	return s.runs, nil
+}
+
+// Comment-only reviews and conversation comments reach the worker like
+// changes-requested reviews do, except a bot's, the worker's own (posted as
+// the PR author), AO's reviewer's, and anything from before the session.
+func TestPRObservation_DiscussionFeedback(t *testing.T) {
+	started := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	after, before := started.Add(time.Hour), started.Add(-time.Hour)
+	setup := func(autoInject bool) (*Manager, *discussionStore, *fakeMessenger) {
+		st := &discussionStore{fakeStore: newFakeStore(), details: map[string]domain.PullRequestDetails{}}
+		msg := &fakeMessenger{}
+		rec := working("mer-1")
+		rec.CreatedAt, rec.AutoInjectReview = started, autoInject
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Author: "owner"}}
+		st.reviews["pr1"] = []domain.PullRequestReview{
+			{ID: "r1", Author: "owner", State: domain.ReviewNone, Body: "blocker: the cache races", URL: "https://github.com/o/r/pull/1#pullrequestreview-11", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r2", Author: "alice", State: domain.ReviewNone, Body: "  ", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r3", Author: "copilot[bot]", State: domain.ReviewNone, Body: "Reviewed 3 files", IsBot: true, SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r4", Author: "owner", State: domain.ReviewNone, Body: "AO review findings", URL: "https://github.com/o/r/pull/1#pullrequestreview-44", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r5", Author: "alice", State: domain.ReviewNone, Body: "old note", SubmittedAt: before, AutoInjectReview: autoInject},
+		}
+		st.runs = []domain.ReviewRun{{PRURL: "pr1", Status: domain.ReviewRunCompleted, GithubReviewID: "44"}}
+		st.details["pr1"] = domain.PullRequestDetails{Conversation: []domain.PullRequestConversationComment{
+			{ID: "c1", Author: "bob", Body: "please also handle nil", URL: "https://github.com/o/r/pull/1#issuecomment-1", CreatedAt: after},
+			{ID: "c2", Author: "ci-bot[bot]", IsBot: true, Body: "coverage 80%", CreatedAt: after},
+			{ID: "c3", Author: "Owner", Body: "Fixed in abc123", CreatedAt: after},
+			{ID: "c4", Author: "bob", Body: "before the session", CreatedAt: before},
+		}}
+		return New(st, msg), st, msg
+	}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewNone}
+	// A terminal session gets its due items joined in one paste; count items.
+	sent := func(f *fakeMessenger) []string { return feedbackItems(f.msgs) }
+
+	m, st, msg := setup(true)
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 {
+		t.Fatalf("want the owner's comment-only review and bob's comment, got %d:\n%s", len(sent(msg)), strings.Join(sent(msg), "\n---\n"))
+	}
+	for i, want := range []string{"A review comment from @owner is on your PR.", "A comment from @bob is on your PR."} {
+		if !strings.HasPrefix(sent(msg)[i], want) || !strings.Contains(sent(msg)[i], "or reply on the PR if you disagree") {
+			t.Fatalf("message %d = %q, want prefix %q and the reply instruction", i, sent(msg)[i], want)
+		}
+	}
+	if !strings.Contains(sent(msg)[1], "https://github.com/o/r/pull/1#issuecomment-1") {
+		t.Fatalf("comment message lacks its URL:\n%s", sent(msg)[1])
+	}
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 {
+		t.Fatalf("an unchanged comment was sent again: %d messages", len(sent(msg)))
+	}
+	st.details["pr1"].Conversation[0].Body = "please also handle nil and empty"
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 3 || !strings.Contains(sent(msg)[2], "nil and empty") {
+		t.Fatalf("an edited comment was not sent once more: %v", sent(msg))
+	}
+	// Delivered revisions do not use up the retry budget of later ones.
+	for i, body := range []string{"rev 3", "rev 4", "rev 5"} {
+		st.details["pr1"].Conversation[0].Body = body
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		if len(sent(msg)) != 4+i || !strings.Contains(sent(msg)[3+i], body) {
+			t.Fatalf("revision %q was not sent: %v", body, sent(msg))
+		}
+	}
+
+	// A review AO's reviewer posted carries its marker before the pass records
+	// its id; a person's review on the same PR is not held back by the pass.
+	// An unmarked review from the PR author, whose account the reviewer posts
+	// with, waits for the pass and is reported held meanwhile.
+	m, st, msg = setup(true)
+	st.runs = append(st.runs, domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunRunning})
+	st.reviews["pr1"] = append(st.reviews["pr1"],
+		domain.PullRequestReview{ID: "r6", Author: "owner", State: domain.ReviewNone,
+			Body: "findings\n\n" + domain.ReviewRunMarker("run-9"), SubmittedAt: after, AutoInjectReview: true},
+		domain.PullRequestReview{ID: "r7", Author: "owner", State: domain.ReviewNone,
+			Body: "unmarked findings", SubmittedAt: after, AutoInjectReview: true},
+		domain.PullRequestReview{ID: "r8", Author: "alice", State: domain.ReviewNone,
+			Body: "please rename it", SubmittedAt: after, AutoInjectReview: true})
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 || !strings.HasPrefix(sent(msg)[0], "A review comment from @alice") || strings.Contains(strings.Join(sent(msg), ""), "findings") {
+		t.Fatalf("want alice's review and bob's comment during a pass, not the author's: %v", sent(msg))
+	}
+	if !m.HasHeldFeedback("pr1") {
+		t.Fatal("the author's review held for the pass was not reported held")
+	}
+	// The pass records r7 as its review: the author's own review goes out and
+	// AO's does not.
+	st.runs[len(st.runs)-1] = domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunCompleted, GithubReviewID: "r7"}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 3 || !strings.HasPrefix(sent(msg)[2], "A review comment from @owner") || strings.Contains(sent(msg)[2], "findings") {
+		t.Fatalf("after the pass want only the owner's review added: %v", sent(msg))
+	}
+	if m.HasHeldFeedback("pr1") {
+		t.Fatal("feedback still held after the pass recorded its review")
+	}
+
+	// A session waiting on input gets nothing; its queued feedback goes once
+	// it can take it.
+	m, st, msg = setup(true)
+	rec := st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 0 {
+		t.Fatalf("needs-input run sent %v, want nothing", sent(msg))
+	}
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 {
+		t.Fatalf("resumed run sent %v, want both", sent(msg))
+	}
+
+	// A send the guard suppresses, because the session started waiting on input
+	// after this run read it, goes on a later run.
+	m, st, msg = setup(true)
+	st.onDetails = func() {
+		r := st.sessions["mer-1"]
+		r.Activity.State = domain.ActivityWaitingInput
+		st.sessions["mer-1"] = r
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 0 {
+		t.Fatalf("suppressed run sent %v, want nothing", sent(msg))
+	}
+	st.onDetails = nil
+	rec = st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 {
+		t.Fatalf("retry sent %v, want both", sent(msg))
+	}
+
+	// A failed conversation read still sends the rest and reports the error.
+	m, st, msg = setup(true)
+	st.detailsErr = errors.New("details unavailable")
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil || !strings.Contains(err.Error(), "details unavailable") {
+		t.Fatalf("err = %v, want the deferred details error", err)
+	}
+	if len(sent(msg)) != 1 || !strings.HasPrefix(sent(msg)[0], "A review comment from @owner") {
+		t.Fatalf("a failed details read held back the review: %v", sent(msg))
+	}
+
+	m, _, msg = setup(false)
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 0 {
+		t.Fatalf("automatic review feedback is off, got %v", sent(msg))
+	}
+}
+
+// feedbackItems splits terminal pastes back into their feedback items.
+func feedbackItems(msgs []string) []string {
+	var out []string
+	for _, m := range msgs {
+		header, rest, ok := strings.Cut(m, "\n\n")
+		if !ok || !strings.Contains(header, " updates on ") {
+			out = append(out, m)
+			continue
+		}
+		out = append(out, strings.Split(rest, "\n\n---\n\n")...)
+	}
+	return out
+}
+
 func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")

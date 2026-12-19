@@ -14,6 +14,7 @@ For a step-by-step pull-request workflow, see [Handle CI and review feedback](/g
 | --- | --- |
 | Failing CI checks | Sends the failing check names and links to the owning session |
 | Changes requested or unresolved review comments | Sends focused unresolved feedback to the owning session |
+| A comment-only review with a body, or a PR conversation comment | Sends it, with its author and link, to the owning session to address or answer. Comments from bots, from before the session started, and from the PR author (the account the agent posts as) are skipped; the PR author's comment-only reviews are sent |
 | Merge conflict | Asks the eligible session to rebase and resolve it |
 | PR ready to merge | Creates a durable in-app notification |
 | PR merged or closed | Updates session facts and creates/resolves notifications |

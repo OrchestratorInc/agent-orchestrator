@@ -216,3 +216,18 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 		t.Fatal("Codex review prompt bypasses the run check")
 	}
 }
+
+// Every posting path, including direct gh api ones, carries the run marker,
+// so the lifecycle never relays AO's own review summary as human feedback.
+func TestEverySubmitExampleMarksTheReview(t *testing.T) {
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerKiro, domain.ReviewerOpenCodeV2, domain.ReviewerCursor} {
+		post, _, rules := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
+		if !domain.HasReviewRunMarker(post + rules) {
+			t.Errorf("%s: post example has no review marker:\n%s\n%s", harness, post, rules)
+		}
+	}
+	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerClaudeCode, WorkerID: "worker-1"})
+	if !strings.Contains(prompt, "Keep the hidden `<!-- ao-review-run:<run-id> -->` line") {
+		t.Fatal("prompt does not tell the reviewer to keep the marker")
+	}
+}

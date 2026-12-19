@@ -115,6 +115,13 @@ type Lifecycle interface {
 	ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error
 }
 
+// heldFeedbackReporter is an optional Lifecycle extension: it reports a PR
+// whose discussion feedback was held while its session needed input, which
+// only another lifecycle run can send.
+type heldFeedbackReporter interface {
+	HasHeldFeedback(prURL string) bool
+}
+
 type credentialChecker interface {
 	SCMCredentialsAvailable(ctx context.Context) (bool, error)
 }
@@ -911,14 +918,31 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 	}
 	prepared := o.prepareForPersistence(obs, local, opts, now)
 	if !prepared.Changed.Metadata && !prepared.Changed.CI && !prepared.Changed.Review {
+		open := !prepared.PR.Merged && !prepared.PR.Closed
+		// Details can arrive a poll after the change that moved the PR (a
+		// failed details read), carrying a conversation comment to relay. A
+		// failed relay stays pending, since later polls carry no details.
+		relay := open && o.hasPendingLifecycle(local)
 		if prepared.PR.Details != nil {
 			pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 			if err := o.store.WriteSCMObservation(writeCtx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
 				return dispatchIncomplete
 			}
+			relay = relay || open
+		}
+		if relay && o.lifecycle != nil {
+			if err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared); err != nil {
+				prURL := firstNonEmpty(local.URL, prepared.PR.URL)
+				o.markPendingLifecycle(prURL)
+				o.logger.Warn("scm observer: lifecycle after PR details failed", "session", subj.session.ID, "pr", prURL, "err", err)
+				return dispatchIncomplete
+			}
 		}
 		o.clearPendingLifecycle(local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
+		if relay {
+			o.keepHeldFeedbackPending(firstNonEmpty(local.URL, prepared.PR.URL), prepared.PR.URL, local.URL)
+		}
 		return dispatchUnchanged
 	}
 	finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
@@ -968,7 +992,26 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 		}
 	}
 	o.clearPendingLifecycle(finalPR.URL, local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
+	if !prepared.PR.Merged && !prepared.PR.Closed {
+		o.keepHeldFeedbackPending(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL), prepared.PR.URL, finalPR.URL, local.URL)
+	}
 	return dispatchApplied
+}
+
+// keepHeldFeedbackPending keeps the lifecycle pending for a PR whose
+// discussion feedback was held for a session that needed input, so unchanged
+// polls run it again and send the feedback once the session can take it.
+func (o *Observer) keepHeldFeedbackPending(pendingURL string, urls ...string) {
+	reporter, ok := o.lifecycle.(heldFeedbackReporter)
+	if !ok {
+		return
+	}
+	for _, u := range urls {
+		if u != "" && reporter.HasHeldFeedback(u) {
+			o.markPendingLifecycle(pendingURL)
+			return
+		}
+	}
 }
 
 // takeForcedReviews returns and clears the pending forced refreshes.

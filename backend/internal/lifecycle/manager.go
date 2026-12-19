@@ -269,6 +269,9 @@ type Manager struct {
 	deferredWG           sync.WaitGroup
 	deferredRetryDelay   time.Duration
 	teardownAdmitted     map[domain.SessionID]bool
+	// heldFeedback lists PRs whose discussion feedback a needs-input hold
+	// dropped; guarded by mu.
+	heldFeedback map[string]bool
 	// archiveOnMerge reads the Archive on merge setting at each merge; nil is on.
 	archiveOnMerge func(context.Context) bool
 	reportsPrompts func(domain.AgentHarness) bool

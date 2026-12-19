@@ -183,7 +183,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// persisted their own dedup signature so the next poll retries only the rest.
 	ident := prIdentity(o)
 	var nudges []pendingNudge
-	var ciPolicyErr error
+	var ciPolicyErr, discussionErr error
+	var discussionHeld bool
 	// The observation facts every SCM feedback nudge carries to its send.
 	var base feedbackFacts
 	if scm != nil {
@@ -262,7 +263,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 
 		if o.Review == domain.ReviewChangesRequest {
 			for _, review := range reviews {
-				if !contract.IsActionableReview(review.State) || !review.AutoInjectReview {
+				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview ||
+					!contract.IsActionableReview(review.State, review.IsBot, review.Body) {
 					continue
 				}
 				msg := formatReviewChangesRequestedMessage(review)
@@ -276,13 +278,24 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 					fb: base.with(deliverytelemetry.FeedbackChangesRequested, review.SubmittedAt)})
 			}
 		}
+		// Deferred like the CI policy error, so a failed discussion read cannot
+		// hold back the nudges already queued.
+		feedback, held, err := m.discussionFeedbackNudges(ctx, rec, o.URL, prAuthor, reviews)
+		discussionErr, discussionHeld = err, held
+		for _, n := range feedback {
+			if ident != "your PR" {
+				n.msg = strings.Replace(n.msg, "your PR", ident, 1)
+			}
+			n.fb = base.with(deliverytelemetry.FeedbackReviewComment, n.fb.eventAt)
+			nudges = append(nudges, n)
+		}
 		return nil
 	}()
 	// Whether every nudge condition was read, kept before a needs-input session
 	// discards the policy error: an unread condition must not prune its hold.
-	builtAll := buildErr == nil && ciPolicyErr == nil
+	builtAll := buildErr == nil && ciPolicyErr == nil && discussionErr == nil
 	if needsInput {
-		ciPolicyErr = nil
+		ciPolicyErr, discussionErr = nil, nil
 	} else if buildErr != nil {
 		return buildErr
 	}
@@ -346,6 +359,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	if needsInput {
 		m.recordInputHolds(ctx, o.URL, nudges, string(rec.Activity.State))
 	}
+	// A review held for AO's running review pass is not queued, so the observer
+	// must run this again once the pass records its review.
+	m.setHeldFeedback(o.URL, discussionHeld)
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"
 	// signature; rearmErr is surfaced at the end of this function alongside the
@@ -364,6 +380,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// nudges have been sent, so one failed lookup cannot hide another reaction.
 	if ciPolicyErr != nil {
 		return ciPolicyErr
+	}
+	if discussionErr != nil {
+		return discussionErr
 	}
 	if blockedCheckErr != nil {
 		return blockedCheckErr
