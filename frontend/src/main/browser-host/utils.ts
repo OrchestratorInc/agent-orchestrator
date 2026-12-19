@@ -258,8 +258,10 @@ export function withDefaultScheme(raw: string): string {
 
 // Treat input as a navigable host when the authority (the part before any
 // path/query/fragment) is an IPv6 literal, carries an explicit :port, or has a
-// dot (a domain). Bare words like "hi" fail this and become a search instead.
+// dot (a domain). Bare words like "hi" fail this and become a search instead,
+// as do bare numbers like "2.5" or "1.2.3" that the URL parser expands to IPv4.
 export function looksLikeHost(raw: string): boolean {
+  if (/^\d+(?:\.\d+){1,2}$/.test(raw)) return false;
   const host = raw.split(/[/?#]/, 1)[0];
   if (host === "") return false;
   if (host.startsWith("[") && host.includes("]")) return true;

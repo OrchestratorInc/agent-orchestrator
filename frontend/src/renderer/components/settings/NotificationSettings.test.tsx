@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
@@ -127,6 +127,20 @@ describe("Settings › Notifications on this computer", () => {
 
 		const row = screen.getByRole("switch", { name: "Pull request merged" }).closest<HTMLElement>("[data-notification-kind]")!;
 		expect(within(row).getByText("A pull request was merged.")).toBeInTheDocument();
+	});
+
+	it("offers the switch for session replies only with the Notifications revamp", async () => {
+		useUiStore.setState({ developerMode: true, notificationsRevamp: false });
+		renderPage();
+		await userEvent.click(screen.getByRole("button", { name: /Manage notifications/ }));
+		expect(screen.queryByRole("switch", { name: "Replies" })).not.toBeInTheDocument();
+		cleanup();
+
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		renderPage();
+		await userEvent.click(screen.getByRole("button", { name: /Manage notifications/ }));
+		expect(screen.getByRole("switch", { name: "Replies" })).toBeChecked();
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 	});
 
 	it("holds the switch until the saved preferences have loaded", () => {

@@ -348,7 +348,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		const trigger = screen.getByRole("button", { name: /unread notifications/ });
 		const bell = trigger.querySelector("svg");
-		const badge = trigger.querySelector("span:not([data-nav-row-highlight])");
+		const badge = trigger.querySelector("span:not([data-nav-row-highlight]):not([data-bell-ring])");
 
 		expect(bell?.classList.contains("size-icon-md")).toBe(true);
 		expect(badge?.classList.contains("h-3")).toBe(true);

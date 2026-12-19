@@ -240,7 +240,7 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
 	const { refresh, showQueue, showState } = usePRSummaryCache(pr, sessionId, hostId, cloud);
 	const cloudWrites = useCloudPRWrites(cloud, sessionId, pr);
 	return useMutation({
-		mutationFn: async ({ method, admin = false }: { method: PRMergeMethod; admin?: boolean }) => {
+		mutationFn: async ({ method, expectedHeadSha, admin = false }: { method: PRMergeMethod; expectedHeadSha: string; admin?: boolean }) => {
 			if (usePreviewData) return undefined;
 			if (cloudWrites) {
 				try {
@@ -254,7 +254,7 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/merge", {
 				params: { path: { id: String(pr.number) } },
 				// The PR view merges a PR nothing checks; the daemon confirms it first.
-				body: { prUrl: pr.url, expectedHeadSha: pr.headSha, method, allowNoChecks: true, ...(admin ? { admin: true } : {}) },
+				body: { prUrl: pr.url, expectedHeadSha, method, allowNoChecks: true, ...(admin ? { admin: true } : {}) },
 			});
 			if (error) throw apiErrorException(error, t("pr.merge.failed", { number: pr.number }));
 			return data;
@@ -392,7 +392,7 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 	// doesn't hold it up: the daemon re-checks before merging.
 	const mergeAllowed = canMerge && !lowerBlock && !stackQuery.isLoading;
 	const severalLayers = landing && landing.length > 1 ? landing : undefined;
-	const mergeNow = severalLayers ? () => setConfirmStack(true) : landing ? () => mergeStack.mutate() : () => merge.mutate({ method });
+	const mergeNow = severalLayers ? () => setConfirmStack(true) : landing ? () => mergeStack.mutate() : () => merge.mutate({ method, expectedHeadSha: pr.headSha });
 	const merging = merge.isPending || mergeStack.isPending;
 	const mergeNotice = mergeStack.data?.status === "enqueued" ? t("pr.stack.queued") : mergeStack.data?.status === "pending" ? t("pr.stack.pending") : null;
 	const methodLabel = t(`pr.merge.method.${method}`);

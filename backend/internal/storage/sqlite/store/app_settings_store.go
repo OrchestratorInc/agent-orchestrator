@@ -43,6 +43,9 @@ type AppSettings struct {
 	Canvas bool
 	// BotsExperience shows the bot UI in the app. Off by default.
 	BotsExperience bool
+	// NotificationsRevamp mirrors the app's Notifications revamp preview
+	// (Developer mode). Off by default.
+	NotificationsRevamp bool
 	// OrchestratorMode is which interface the app shows.
 	OrchestratorMode domain.OrchestratorMode
 	// SessionRetentionDays is how long an archived session is kept before the
@@ -83,6 +86,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		SkillSharing:         row.SkillSharing,
 		Canvas:               row.Canvas,
 		BotsExperience:       row.BotsExperience,
+		NotificationsRevamp:  row.NotificationsRevamp,
 		OrchestratorMode:     domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
@@ -197,6 +201,27 @@ func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) erro
 		return errors.Errorf("set canvas: %w", err)
 	}
 	return nil
+}
+
+// SetNotificationsRevamp persists the app's Notifications revamp switch.
+// Turning it off also dismisses the session-reply notifications it let in, so
+// no list (the phone's inbox included) keeps showing them.
+func (s *Store) SetNotificationsRevamp(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "set notifications revamp", func(q *gen.Queries) error {
+		if err := q.SetNotificationsRevamp(ctx, gen.SetNotificationsRevampParams{
+			NotificationsRevamp: enabled,
+			UpdatedAt:           now,
+		}); err != nil {
+			return err
+		}
+		if enabled {
+			return nil
+		}
+		_, err := q.DismissNotificationsByType(ctx, domain.NotificationTurnFinished)
+		return err
+	})
 }
 
 // SetBotsExperience persists whether the app shows the bot UI.

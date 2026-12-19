@@ -64,6 +64,12 @@ export function botColorVar(token: string): string {
 	return isBotColor(color) ? `var(--account-color-${color})` : "var(--foreground)";
 }
 
+/** The person's bubble colour in a bot's chat; undefined for a colour the app doesn't know, which keeps the default bubble. */
+export function botBubbleColorVar(token: string): string | undefined {
+	const { color } = parseBotLook(token);
+	return isBotColor(color) ? `var(--account-color-${color})` : undefined;
+}
+
 /** The first palette colour no bot uses, in palette order; once all are used, they repeat in order. */
 export function nextBotColor(used: readonly string[]): BotColor {
 	const colors = used.map((token) => parseBotLook(token).color);

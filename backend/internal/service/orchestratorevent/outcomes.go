@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -19,15 +18,14 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
-// Fallback timing for a wake that ended without ao wake done.
+// When a wake counts as ended. A wake whose turn is known ends with that turn; these cover the rest.
 const (
-	// WakeSettle is how long after a wake starts its turn must have gone idle before the wake counts as ended.
+	// WakeSettle is how long after a wake with no known turn starts its orchestrator must have gone idle before the wake counts as ended.
 	WakeSettle = 30 * time.Second
 	// WakeAbandonAfter ends a wake whose turn never seems to end.
 	WakeAbandonAfter = 2 * time.Hour
@@ -49,7 +47,7 @@ type OutcomeStore interface {
 	ListPendingOrchestratorDigestItems(ctx context.Context) ([]domain.OrchestratorDigestItem, error)
 	MarkOrchestratorDigestItemsDelivered(ctx context.Context, ids []string, deliveredIn string, at time.Time) (int, error)
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
-	LatestAssistantText(ctx context.Context, turnID string) (string, error)
+	WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error)
 }
 
 // OutcomeDeps configures Outcomes. Attended, Poke, Now, Logger and NewKey are optional.
@@ -93,8 +91,10 @@ type openWake struct {
 	Reasons     []string
 	Facts       []string
 	StartedAt   time.Time
-	// TurnID is the orchestrator turn the wake started, read for its reply when the wake ends without an outcome.
+	// TurnID is the orchestrator turn the wake started, read for its final reply when the wake ends.
 	TurnID string
+	// NotificationID is the notification its tell already sent, so a retry after a failed chat write only writes the card.
+	NotificationID string
 	// RoutineResults are the results of routine workers in the wake, shown in full under its tell.
 	RoutineResults []string
 }
@@ -165,7 +165,7 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 		return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 	}
 	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
-	b.WriteString("\n\nFinish this wake by running `ao wake done --outcome <silent|digest|tell|act> --reason \"<short why>\"` with one outcome. Add `--message \"<text>\"` for digest and tell, and a one-line summary of what you did for act.")
+	b.WriteString("\n\nWhat you write after your last command reaches the user as a notification. Start it with " + DigestMarker + " to put it in their digest instead, or end with no text if nothing here needs them.")
 	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 }
 
@@ -369,6 +369,11 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 	o.mu.Lock()
 	o.open[target] = append(o.open[target], wake)
 	o.mu.Unlock()
+	// A short turn can end before its wake is registered here, when its turn-end call found nothing to end:
+	// the health loop looks again now rather than at its next tick.
+	if wake.TurnID != "" && o.d.Poke != nil {
+		o.d.Poke()
+	}
 }
 
 func factSuffix(note string) string {
@@ -378,97 +383,20 @@ func factSuffix(note string) string {
 	if i := strings.IndexByte(note, '\n'); i >= 0 {
 		note = note[:i]
 	}
+	if strings.HasSuffix(note, "?") || strings.HasSuffix(note, "!") {
+		return ": " + note
+	}
 	return ": " + strings.TrimSuffix(note, ".") + "."
-}
-
-// WakeResult is what ao wake done did.
-type WakeResult struct {
-	WakeKey        string             `json:"wakeKey"`
-	Outcome        domain.WakeOutcome `json:"outcome"`
-	DowngradedBy   string             `json:"downgradedBy,omitempty"`
-	NotificationID string             `json:"notificationId,omitempty"`
-	DigestItemID   string             `json:"digestItemId,omitempty"`
-	Held           bool               `json:"held,omitempty"`
-	// Undelivered: the message reaches no one, because the digest it went to is off.
-	Undelivered bool `json:"undelivered,omitempty"`
 }
 
 type wakeResult struct {
 	Outcome        domain.WakeOutcome
 	Reason         string
 	Message        string
-	Actions        []string
 	NotificationID string
 	DigestItemID   string
 	DowngradedBy   domain.WakeDowngrade
-	Fallback       string
 	Held           bool
-}
-
-// Done applies the outcome an orchestrator chose for its current wake (ao wake done).
-func (o *Outcomes) Done(ctx context.Context, sessionID domain.SessionID, in domain.WakeDoneInput) (WakeResult, error) {
-	if !o.v2(ctx) {
-		return WakeResult{}, apierr.Invalid("WAKE_V2_ONLY", "Wake outcomes are available in Orchestrator V2 only", nil)
-	}
-	caller, ok, err := o.d.Store.GetSession(ctx, sessionID)
-	if err != nil {
-		return WakeResult{}, err
-	}
-	if !ok {
-		return WakeResult{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
-	}
-	if caller.Kind != domain.KindOrchestrator || caller.ProjectID == "" {
-		return WakeResult{}, apierr.Invalid("WAKE_ORCHESTRATOR_REQUIRED", "Only a project's orchestrator ends wakes", nil)
-	}
-	in.Message, in.Reason = strings.TrimSpace(in.Message), strings.TrimSpace(in.Reason)
-	if err := in.Validate(); err != nil {
-		return WakeResult{}, apierr.Invalid("INVALID_WAKE_OUTCOME", invalidOutcomeText(in), nil)
-	}
-	if in.Outcome == domain.WakeOutcomeTell && domain.TellTooLong(in.Message) {
-		return WakeResult{}, apierr.Invalid("TELL_TOO_LONG", fmt.Sprintf("A tell is one short line of at most two sentences and %d characters: what is ready or what you need, with a link. "+
-			"Leave out what the worker did and how; the link has the details. Shorten it and run ao wake done again.", domain.MaxTellCharacters), nil)
-	}
-	wake := o.take(sessionID, in.WakeKey)
-	taken := wake != nil
-	if wake == nil {
-		wake = &openWake{Key: cmp.Or(in.WakeKey, o.d.NewKey()), ProjectID: caller.ProjectID, SessionID: sessionID, StartedAt: o.d.Now().UTC()}
-	}
-	res := wakeResult{Outcome: in.Outcome, Reason: in.Reason, Message: in.Message, DowngradedBy: domain.WakeDowngradeNone}
-	switch in.Outcome {
-	case domain.WakeOutcomeDigest:
-		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, in.Message)
-	case domain.WakeOutcomeAct:
-		res.Actions = []string{in.Message}
-		res.DigestItemID, err = o.queue(ctx, wake.ProjectID, wake.Key, "On my own: "+in.Message)
-	case domain.WakeOutcomeTell:
-		err = o.tell(ctx, *wake, in.Message, &res)
-	}
-	undelivered := err == nil && res.Outcome != domain.WakeOutcomeSilent && res.NotificationID == "" && res.DigestItemID == "" && !res.Held
-	if err != nil {
-		// Still open, so a retry or the end-of-turn fallback can apply it.
-		if taken {
-			o.reopen(wake)
-		}
-		return WakeResult{}, err
-	}
-	o.log(*wake, res)
-	return WakeResult{
-		WakeKey: wake.Key, Outcome: res.Outcome, NotificationID: res.NotificationID, DigestItemID: res.DigestItemID,
-		DowngradedBy: string(res.DowngradedBy), Held: res.Held, Undelivered: undelivered,
-	}, nil
-}
-
-func invalidOutcomeText(in domain.WakeDoneInput) string {
-	switch {
-	case strings.TrimSpace(in.Reason) == "":
-		return "--reason is required: say in a few words why you chose this outcome"
-	case in.Outcome == domain.WakeOutcomeDigest || in.Outcome == domain.WakeOutcomeTell:
-		return "--message is required for digest and tell"
-	case in.Outcome == domain.WakeOutcomeAct:
-		return "--message is required for act: one line saying what you did"
-	default:
-		return "--outcome must be silent, digest, tell or act"
-	}
 }
 
 func (o *Outcomes) reopen(w *openWake) {
@@ -482,8 +410,12 @@ func (o *Outcomes) take(sessionID domain.SessionID, key string) *openWake {
 	defer o.mu.Unlock()
 	wakes := o.open[sessionID]
 	for i, w := range wakes {
-		if key == "" || w.Key == key {
-			o.open[sessionID] = slices.Delete(wakes, i, i+1)
+		if w.Key == key {
+			if wakes = slices.Delete(wakes, i, i+1); len(wakes) == 0 {
+				delete(o.open, sessionID)
+			} else {
+				o.open[sessionID] = wakes
+			}
 			return w
 		}
 	}
@@ -497,11 +429,16 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, res 
 		return err
 	}
 	now := o.d.Now().UTC()
+	paused := project.Config.Paused
 	switch {
-	case project.Config.Paused:
+	case paused && project.Config.Digest.Enabled:
 		res.Outcome, res.DowngradedBy = domain.WakeOutcomeDigest, domain.WakeDowngradePaused
-	case o.userActive(ctx, wake, now):
+	case paused, o.userActive(ctx, wake, now):
+		// With no digest to leave it to, a tell waits out the pause rather than being lost.
 		res.DowngradedBy, res.Held = domain.WakeDowngradeQuietWindow, true
+		if paused {
+			res.DowngradedBy = domain.WakeDowngradePaused
+		}
 		// Its stand-in row is written even with the digest off, so a restart cannot lose it, nor the routine
 		// results shown under the tell, kept apart from the message so the digest shows only the headline.
 		digestID, err := o.createDigestItem(ctx, heldDigestPrefix+newDigestKey(), wake.ProjectID, wake.Key, message, strings.Join(wake.RoutineResults, "\n\n"))
@@ -530,14 +467,16 @@ func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) b
 	return !last.IsZero() && now.Sub(last) < domain.TellQuietWindow
 }
 
+// sendTell notifies the user, unless the wake already did, and shows the tell in the chat on the wake's turn.
+// A failed chat write returns the notification's ID with its error, so a retry writes only the card.
 func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) (string, error) {
 	text, detail := domain.SplitTell(message)
 	if len(wake.RoutineResults) > 0 {
 		detail = strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n")
 		detail = strings.TrimSpace(detail)
 	}
-	id := ""
-	if o.d.Notify != nil {
+	id := wake.NotificationID
+	if id == "" && o.d.Notify != nil {
 		rec, _, err := o.d.Notify(ctx, ports.NotificationIntent{
 			Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID,
 			SourceKey: "orchestrator_message:" + wake.Key, Title: text, Body: detail,
@@ -549,9 +488,9 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 	}
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
-			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, NotificationID: id,
+			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, NotificationID: id, TurnID: wake.TurnID,
 		}); err != nil {
-			o.d.Logger.Warn("orchestrator tell: show in chat", "wakeKey", wake.Key, "error", err)
+			return id, errors.Errorf("show tell in chat: %w", err)
 		}
 	}
 	return id, nil
@@ -608,8 +547,25 @@ func (o *Outcomes) pendingDigest(ctx context.Context) (map[domain.ProjectID][]do
 	return out, nil
 }
 
+// notifiedStandIns lists the stand-ins of held tells that already notified and only owe their chat card: the user
+// was told, so the digest skips them even when retiring them failed.
+func (o *Outcomes) notifiedStandIns() map[string]bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := map[string]bool{}
+	for _, h := range o.held {
+		if h.wake.NotificationID != "" && h.digestID != "" {
+			out[h.digestID] = true
+		}
+	}
+	return out
+}
+
 func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID, items []domain.OrchestratorDigestItem, why string) error {
-	items = slices.DeleteFunc(slices.Clone(items), tellOnly)
+	notified := o.notifiedStandIns()
+	items = slices.DeleteFunc(slices.Clone(items), func(item domain.OrchestratorDigestItem) bool {
+		return tellOnly(item) || notified[item.ID]
+	})
 	if len(items) == 0 {
 		return nil
 	}
@@ -667,7 +623,7 @@ func (o *Outcomes) deliverDigest(ctx context.Context, projectID domain.ProjectID
 }
 
 // sendOrphanedHeld sends, as tells, held tells whose stand-in outlived the daemon that held them, when the
-// digest is off; with it on, the stand-in reaches the user in the digest. A pause drops them, as on release.
+// digest is off; with it on, the stand-in reaches the user in the digest. A pause keeps them waiting, as on release.
 func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.OrchestratorDigestItem, held map[string]bool, now time.Time) error {
 	var errs []error
 	for _, item := range items {
@@ -687,33 +643,37 @@ func (o *Outcomes) sendOrphanedHeld(ctx context.Context, items []domain.Orchestr
 		if project.Config.Digest.Enabled && !tellOnly(item) {
 			continue
 		}
-		// A pause, as on a normal release, turns it into a digest line when there is a digest.
-		if project.Config.Digest.Enabled && project.Config.Paused {
-			errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, item.Text, item.ID, now))
+		// A pause, as on a normal release, turns it into a digest line, or keeps it waiting when there is no digest.
+		if project.Config.Paused {
+			if project.Config.Digest.Enabled {
+				errs = append(errs, o.toDigestLine(ctx, item.ProjectID, item.WakeKey, item.Text, item.ID, now))
+			}
 			continue
 		}
-		deliveredIn := "digest-off"
-		if !project.Config.Paused {
-			sessions, err := o.d.Store.ListSessions(ctx, item.ProjectID)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			orchestrator, ok := newestLiveOrchestrator(sessions)
-			if !ok {
-				continue
-			}
-			wake := openWake{Key: item.WakeKey, ProjectID: item.ProjectID, SessionID: orchestrator.ID}
-			if item.Detail != "" {
-				wake.RoutineResults = []string{item.Detail}
-			}
-			id, err := o.sendTell(ctx, wake, item.Text)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			deliveredIn = "tell:" + cmp.Or(id, item.WakeKey)
+		sessions, err := o.d.Store.ListSessions(ctx, item.ProjectID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
 		}
+		orchestrator, ok := newestLiveOrchestrator(sessions)
+		if !ok {
+			continue
+		}
+		wake := openWake{Key: item.WakeKey, ProjectID: item.ProjectID, SessionID: orchestrator.ID}
+		if item.Detail != "" {
+			wake.RoutineResults = []string{item.Detail}
+		}
+		id, err := o.sendTell(ctx, wake, item.Text)
+		if err != nil && id == "" {
+			errs = append(errs, err)
+			continue
+		}
+		if err != nil {
+			// Already notified; sending it again on retry would notify the user twice. Known gap, as on main:
+			// the card is not retried, since that needs the notification ID stored on the digest item.
+			o.d.Logger.Warn("orchestrator tell", "wakeKey", item.WakeKey, "error", err)
+		}
+		deliveredIn := "tell:" + cmp.Or(id, item.WakeKey)
 		if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{item.ID}, deliveredIn, now); err != nil {
 			errs = append(errs, err)
 		}
@@ -938,80 +898,129 @@ func (o *Outcomes) sweepWakes(ctx context.Context, sessions []domain.SessionReco
 	for _, rec := range sessions {
 		byID[rec.ID] = rec
 	}
-	var ended []openWake
+	return o.endWakes(ctx, "", byID, now)
+}
+
+// TurnEnded ends an orchestrator's wakes whose turn just finished, so its reply reaches the user at once
+// rather than at the next health tick.
+func (o *Outcomes) TurnEnded(ctx context.Context, rec domain.SessionRecord) {
+	if rec.Kind != domain.KindOrchestrator {
+		return
+	}
+	if err := o.endWakes(ctx, rec.ID, map[domain.SessionID]domain.SessionRecord{rec.ID: rec}, o.d.Now().UTC()); err != nil {
+		o.d.Logger.Warn("orchestrator wake: end at turn end", "sessionID", rec.ID, "error", err)
+	}
+}
+
+// endWakes ends the open wakes whose turn is over, of the one orchestrator only names or, with only empty, of all.
+func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions map[domain.SessionID]domain.SessionRecord, now time.Time) error {
+	var open []openWake
 	o.mu.Lock()
 	for id, wakes := range o.open {
-		rec, ok := byID[id]
-		var keep []*openWake
-		for _, w := range wakes {
-			gone := !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited
-			settled := rec.Activity.State == domain.ActivityIdle && now.Sub(w.StartedAt) >= WakeSettle && !rec.Activity.LastActivityAt.Before(w.StartedAt)
-			if gone || settled || now.Sub(w.StartedAt) >= WakeAbandonAfter {
-				ended = append(ended, *w)
-				continue
-			}
-			keep = append(keep, w)
+		if only != "" && id != only {
+			continue
 		}
-		if len(keep) == 0 {
-			delete(o.open, id)
-		} else {
-			o.open[id] = keep
+		for _, w := range wakes {
+			open = append(open, *w)
 		}
 	}
 	o.mu.Unlock()
 	var errs []error
-	for _, w := range ended {
-		res := wakeResult{Outcome: domain.WakeOutcomeNone, Reason: "turn ended without ao wake done", DowngradedBy: domain.WakeDowngradeNone}
-		var err error
-		if len(w.Facts) > 0 {
-			res.Fallback = "tell"
-			res.Message = strings.Join(w.Facts, " ")
-			tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
-			err = o.tell(ctx, w, res.Message, &tell)
-			res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
-		} else {
-			err = o.replyFallback(ctx, w, &res)
-		}
+	for _, w := range open {
+		ended, answered, reply, err := o.wakeEnded(ctx, w, sessions, now)
 		if err != nil {
-			// Tried again on the next pass rather than lost.
-			o.reopen(&w)
 			errs = append(errs, err)
 			continue
 		}
-		o.log(w, res)
+		if !ended {
+			continue
+		}
+		// Taken first, so a turn end and a health tick never both end it; the taken wake has the latest retry state.
+		taken := o.take(w.SessionID, w.Key)
+		if taken == nil {
+			continue
+		}
+		w = *taken
+		reason := "final reply"
+		if !answered {
+			// The orchestrator never got to decide, so a worker that needs the user is told as plain facts.
+			reply, reason = strings.Join(w.Facts, " "), "turn gave no answer"
+		}
+		if res, err := o.endWake(ctx, w, reply, reason); err != nil {
+			if now.Sub(w.StartedAt) >= WakeAbandonAfter {
+				o.d.Logger.Warn("orchestrator wake: gave up ending it", "wakeKey", w.Key, "error", err)
+				continue
+			}
+			// Tried again on the next pass rather than lost, without notifying the user twice.
+			w.NotificationID = cmp.Or(w.NotificationID, res.NotificationID)
+			o.reopen(&w)
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
 
-// replyFallback keeps what an orchestrator wrote in a wake it ended without an outcome:
-// a reply that asks the user something is told, any other reply goes to the digest.
-func (o *Outcomes) replyFallback(ctx context.Context, w openWake, res *wakeResult) error {
-	if w.TurnID == "" {
-		return nil
+// wakeEnded reports whether a wake's turn is over, whether the orchestrator answered it, and what it ended the
+// turn by saying. Only a completed turn answers: one that failed, was stopped, was never recorded (a terminal
+// has no turns) or outlived its session does not.
+func (o *Outcomes) wakeEnded(ctx context.Context, w openWake, sessions map[domain.SessionID]domain.SessionRecord, now time.Time) (ended, answered bool, reply string, err error) {
+	if w.TurnID != "" {
+		state, reply, err := o.d.Store.WakeTurnReply(ctx, w.TurnID)
+		if err != nil || state != "" {
+			return state != "", state == domain.TurnStateCompleted, reply, err
+		}
 	}
-	reply, err := o.d.Store.LatestAssistantText(ctx, w.TurnID)
-	if err != nil || reply == "" {
-		return err
-	}
-	res.Message = reply
-	if asksUser(reply) && !domain.TellTooLong(reply) {
-		res.Fallback = "tell"
-		tell := wakeResult{Outcome: domain.WakeOutcomeTell, DowngradedBy: domain.WakeDowngradeNone}
-		err = o.tell(ctx, w, reply, &tell)
-		res.NotificationID, res.DigestItemID, res.DowngradedBy, res.Held = tell.NotificationID, tell.DigestItemID, tell.DowngradedBy, tell.Held
-		return err
-	}
-	res.Fallback = "digest"
-	res.DigestItemID, err = o.queue(ctx, w.ProjectID, w.Key, reply)
-	return err
+	rec, ok := sessions[w.SessionID]
+	gone := !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited
+	settled := w.TurnID == "" && rec.Activity.State == domain.ActivityIdle && now.Sub(w.StartedAt) >= WakeSettle && !rec.Activity.LastActivityAt.Before(w.StartedAt)
+	return gone || settled || now.Sub(w.StartedAt) >= WakeAbandonAfter, false, "", nil
 }
 
-// asksUser reports a reply that ends in a question, as the chat reads one.
-func asksUser(reply string) bool {
-	return askEnding.MatchString(strings.TrimSpace(reply))
+// DigestMarker starts a final reply the orchestrator wants in the user's digest rather than as a notification.
+const DigestMarker = "[digest]"
+
+// endWake applies how a wake ended: the orchestrator's final reply is told to the user, a reply starting with
+// DigestMarker becomes a digest line (dropped while the user's digest is off), and no reply keeps the wake silent.
+// A tell's guardrails still apply: it is held while the user is writing, and digested, or held with the digest
+// off, while paused. reason is logged with a tell.
+func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
+	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
+	if w.NotificationID != "" {
+		// Its tell already notified the user and only its chat card failed: write the card, past the guardrails
+		// it already passed.
+		res = wakeResult{Outcome: domain.WakeOutcomeTell, Reason: reason, Message: reply, NotificationID: w.NotificationID, DowngradedBy: domain.WakeDowngradeNone}
+		if _, err := o.sendTell(ctx, w, reply); err != nil {
+			return res, err
+		}
+		o.log(w, res)
+		return res, nil
+	}
+	if line, ok := digestLine(reply); ok {
+		if line != "" {
+			var err error
+			res = wakeResult{Outcome: domain.WakeOutcomeDigest, Reason: "digest marker", Message: line, DowngradedBy: domain.WakeDowngradeNone}
+			if res.DigestItemID, err = o.queue(ctx, w.ProjectID, w.Key, line); err != nil {
+				return res, err
+			}
+		}
+	} else if reply != "" {
+		res = wakeResult{Outcome: domain.WakeOutcomeTell, Reason: reason, Message: reply, DowngradedBy: domain.WakeDowngradeNone}
+		if err := o.tell(ctx, w, reply, &res); err != nil {
+			return res, err
+		}
+	}
+	o.log(w, res)
+	return res, nil
 }
 
-var askEnding = regexp.MustCompile(`[?？][*_)\]"'”’` + "`" + `」』）】》〉»›]*$`)
+// digestLine reports a reply that starts with DigestMarker, in any case, and the text after it.
+func digestLine(reply string) (string, bool) {
+	reply = strings.TrimSpace(reply)
+	if len(reply) < len(DigestMarker) || !strings.EqualFold(reply[:len(DigestMarker)], DigestMarker) {
+		return "", false
+	}
+	return strings.TrimSpace(reply[len(DigestMarker):]), true
+}
 
 func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 	o.mu.Lock()
@@ -1039,36 +1048,23 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 	}
 	var errs []error
 	for _, h := range held {
-		if o.userActive(ctx, h.wake, now) {
-			keep(h)
-			continue
-		}
-		// A digest delivered meanwhile already told the user.
-		if h.digestID != "" && !pending[h.digestID] {
-			continue
-		}
-		// A pause applies again on release: it leaves the tell to its digest line.
-		project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
-		if err != nil {
-			keep(h)
-			errs = append(errs, err)
-			continue
-		}
-		if project.Config.Paused {
-			o.d.Logger.Info("orchestrator held tell not sent: paused", "wakeKey", h.wake.Key)
-			// With the digest off its stand-in shows nowhere, so it is retired rather than sent later.
-			if !project.Config.Digest.Enabled {
-				if _, err := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "digest-off", now); err != nil {
-					errs = append(errs, err)
-				}
-			} else if len(h.wake.RoutineResults) > 0 {
-				// The digest does not take a stand-in with routine results, so its headline joins it as a line.
-				errs = append(errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, h.message, h.digestID, now))
-			}
+		// A tell that already notified only owes its chat card, so the guards below, which decide whether to
+		// notify at all, do not apply to its retry.
+		if h.wake.NotificationID == "" && o.heldTellWaits(ctx, h, pending, now, keep, &errs) {
 			continue
 		}
 		id, err := o.sendTell(ctx, h.wake, h.message)
+		if err != nil && id != "" && h.digestID != "" {
+			// The notification went out, so its digest stand-in is retired now rather than shown again while
+			// the card is retried.
+			if _, markErr := o.d.Store.MarkOrchestratorDigestItemsDelivered(ctx, []string{h.digestID}, "tell:"+id, now); markErr != nil {
+				errs = append(errs, markErr)
+			} else {
+				h.digestID = ""
+			}
+		}
 		if err != nil {
+			h.wake.NotificationID = id
 			keep(h)
 			errs = append(errs, err)
 			continue
@@ -1081,6 +1077,40 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 		o.d.Logger.Info("orchestrator tell released after the quiet window", "wakeKey", h.wake.Key, "notificationId", id, "heldFor", now.Sub(h.since).Round(time.Second).String())
 	}
 	return errors.Join(errs...)
+}
+
+// heldTellWaits applies the release guards to a held tell that has not notified yet: it is kept while the user is
+// active, dropped when a digest already told the user, and while the project is paused left to the digest, or kept
+// until the unpause with the digest off. It reports whether the tell is not sent now.
+func (o *Outcomes) heldTellWaits(ctx context.Context, h heldTell, pending map[string]bool, now time.Time, keep func(heldTell), errs *[]error) bool {
+	if o.userActive(ctx, h.wake, now) {
+		keep(h)
+		return true
+	}
+	// A digest delivered meanwhile already told the user.
+	if h.digestID != "" && !pending[h.digestID] {
+		return true
+	}
+	// A pause applies again on release: it leaves the tell to its digest line.
+	project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
+	if err != nil {
+		keep(h)
+		*errs = append(*errs, err)
+		return true
+	}
+	if project.Config.Paused {
+		if !project.Config.Digest.Enabled {
+			keep(h)
+			return true
+		}
+		o.d.Logger.Info("orchestrator held tell not sent: paused", "wakeKey", h.wake.Key)
+		if len(h.wake.RoutineResults) > 0 {
+			// The digest does not take a stand-in with routine results, so its headline joins it as a line.
+			*errs = append(*errs, o.toDigestLine(ctx, h.wake.ProjectID, h.wake.Key, h.message, h.digestID, now))
+		}
+		return true
+	}
+	return false
 }
 
 // OpenWakeReports lists the reports of wakes still waiting for an outcome, which retention must keep.
@@ -1115,11 +1145,9 @@ type wakeLogLine struct {
 	Outcome               domain.WakeOutcome `json:"outcome"`
 	Reason                string             `json:"reason"`
 	Message               string             `json:"message"`
-	Actions               []string           `json:"actions"`
 	NotificationID        string             `json:"notification_id"`
 	DigestItemID          string             `json:"digest_item_id"`
 	DowngradedBy          string             `json:"downgraded_by"`
-	Fallback              string             `json:"fallback,omitempty"`
 	Held                  bool               `json:"held,omitempty"`
 	TokensIn              int64              `json:"tokens_in"`
 	TokensOut             int64              `json:"tokens_out"`
@@ -1132,19 +1160,15 @@ func (o *Outcomes) log(w openWake, res wakeResult) {
 	line := wakeLogLine{
 		WakeKey: w.Key, ProjectID: w.ProjectID, OrchestratorSessionID: w.SessionID, TriggerKind: string(w.TriggerKind), TriggerRef: w.TriggerRef,
 		ReportIDs: nonNil(w.ReportIDs), EventIDs: nonNil(w.EventIDs), FilterReasons: nonNil(w.Reasons),
-		Outcome: res.Outcome, Reason: res.Reason, Message: res.Message, Actions: nonNil(res.Actions),
+		Outcome: res.Outcome, Reason: res.Reason, Message: res.Message,
 		NotificationID: res.NotificationID, DigestItemID: res.DigestItemID, DowngradedBy: string(cmp.Or(res.DowngradedBy, domain.WakeDowngradeNone)),
-		Fallback: res.Fallback, Held: res.Held, StartedAt: w.StartedAt, EndedAt: o.d.Now().UTC(),
+		Held: res.Held, StartedAt: w.StartedAt, EndedAt: o.d.Now().UTC(),
 	}
 	data, err := json.Marshal(line)
 	if err != nil {
 		return
 	}
-	level := slog.LevelInfo
-	if res.Outcome == domain.WakeOutcomeNone {
-		level = slog.LevelWarn
-	}
-	o.d.Logger.Log(context.Background(), level, "orchestrator wake", "wake", json.RawMessage(data))
+	o.d.Logger.Info("orchestrator wake", "wake", json.RawMessage(data))
 }
 
 func nonNil(v []string) []string {

@@ -60,3 +60,6 @@ UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetStandaloneDefault :exec
 UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetNotificationsRevamp :exec
+UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1;

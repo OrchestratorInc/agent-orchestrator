@@ -61,6 +61,8 @@ export interface Settings {
 	canvas?: boolean;
 	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
 	botsExperience?: boolean;
+	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
+	notificationsRevamp?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
 	orchestratorMode?: "v1" | "v2";
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
@@ -124,6 +126,8 @@ export function settingsQueryOptions(hostId?: string) {
 				canvas: data?.canvas,
 				// A daemon that predates bots has none to show.
 				botsExperience: data?.botsExperience ?? false,
+				// Absent on a daemon that predates it, which has nothing to sync.
+				notificationsRevamp: data?.notificationsRevamp,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
 				orchestratorMode: data?.orchestratorMode,
 				// Absent on a daemon that predates retention, which keeps every session.

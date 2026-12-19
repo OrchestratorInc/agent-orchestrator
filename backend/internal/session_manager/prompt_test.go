@@ -507,8 +507,13 @@ func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
 		"These do not wake you.",
 		"## Deciding What to Do After a Wake",
 		"## Following Up With the User",
-		"Always end with `ao wake done`.",
-		"When unsure, choose digest over tell.",
+		"What you write after your last command is your reply, and Orchestrator sends it to the user as a notification.",
+		"Otherwise end with no text after your last command.",
+		"Reply only about something the user asked to hear about, something that needs their decision or approval, or a must-act step that failed and you cannot fix yourself.",
+		"Do not report every wake or routine update. Stay silent about finished work the user didn't ask to hear about, review and CI rounds still in progress, and sessions the user is already talking to directly.",
+		"while it is off they are dropped, so stay silent instead: never turn such an update into a reply just to get it reported",
+		"start the reply with `[digest]`",
+		"You are proactive: move the work toward your objective without waiting to be asked.",
 		"The commands and which one to use are in the using-ao skill's commands/follow-up.md.",
 		"Never end a turn promising to check on something later unless something will bring it back to you: a worker's report, a follow-up you set, or a monitor or background task you started that is still running.",
 	} {
@@ -516,7 +521,7 @@ func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
 			t.Errorf("V2 prompt is missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"ao follow-up", "--state", "--timeout", "status.md"} {
+	for _, unwanted := range []string{"ao follow-up", "--state", "--timeout", "status.md", "ao wake done", "--outcome"} {
 		if strings.Contains(v2, unwanted) {
 			t.Errorf("V2 prompt has %q", unwanted)
 		}
