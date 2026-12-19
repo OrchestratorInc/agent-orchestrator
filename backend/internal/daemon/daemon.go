@@ -716,6 +716,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 					Env:     request.Env,
 				}, request.WorkingDir, log)
 			},
+			// `muse acp` lists the account's models in session/new. Muse would
+			// save that probe in the user's history and cannot delete it, so the
+			// probe runs with memory-only sessions.
+			"muse": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return chatdriveracp.DiscoverConfigOptions(listCtx, chatdriveracp.Launch{
+					Command: request.Binary,
+					Args:    []string{"acp", "--no-session-log"},
+					Env:     request.Env,
+				}, request.WorkingDir, log)
+			},
 			"hermes": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
 				return chatdriveracp.DiscoverConfigOptionsForHarness(listCtx, chatdriveracp.Launch{
 					Command: request.Binary,
