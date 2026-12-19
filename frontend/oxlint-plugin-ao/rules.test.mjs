@@ -92,7 +92,7 @@ describe("ao/no-misaligned-inline-chip", () => {
 	])("leaves %s alone", (classes) => {
 		expect(inlineBaselineAlignMessage(classes)).toBeNull();
 	});
-	it.each(["align-middle select-none", "mx-0.5 align-top", "align-[0.1em]", "align-(--chip-align)", "hover:align-middle"])("reports chip align override %s", (classes) => {
+	it.each(["align-middle select-none", "mx-0.5 align-top", "align-[0.1em]", "align-(--chip-align)", "hover:align-middle", "[.compact_&]:align-middle"])("reports chip align override %s", (classes) => {
 		expect(chipAlignOverrideMessage(classes)).toMatch(/vertical-align: baseline/);
 	});
 	it.each(["mx-0.5 select-none", "align-baseline select-none", "[&_svg]:align-middle"])("leaves chip class %s alone", (classes) => {
@@ -151,6 +151,7 @@ describe("the plugin under Oxlint", () => {
 				'\t\t\t<span className={cn(cond ? "items-baseline" : "items-center align-middle")} />',
 				'\t\t\t<span className={cn(cond ? "items-baseline" : "items-center", !cond && "align-middle")} />',
 				'\t\t\t<MentionChip className="align-middle select-none" />',
+				'\t\t\t<MentionChip className={`align-middle${active ? " font-medium" : ""}`} />',
 				'\t\t\t<MentionChip className={`[&_${tag}]:align-middle`} />',
 				'\t\t\t<a className={cn([PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle"])} />',
 				"\t\t\t<button type=\"button\">x</button>",
@@ -172,6 +173,7 @@ describe("the plugin under Oxlint", () => {
 			"ao(motion-tokens)",
 			"ao(no-decorative-gradient)",
 			"ao(no-hover-motion)",
+			"ao(no-misaligned-inline-chip)",
 			"ao(no-misaligned-inline-chip)",
 			"ao(no-misaligned-inline-chip)",
 			"ao(no-misaligned-inline-chip)",

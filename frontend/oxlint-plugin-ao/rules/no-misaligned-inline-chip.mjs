@@ -19,24 +19,25 @@ function isNonBaselineAlign(utility) {
 	return NON_BASELINE_ALIGN.has(utility) || /^align-(?:\[.+\]|\(.+\))$/u.test(utility);
 }
 
-function hasTopLevelCombinator(selector) {
+function targetsDescendantSelector(selector) {
 	let depth = 0;
+	let lastCombinator = -1;
 	for (let index = 0; index < selector.length; index++) {
 		const char = selector[index];
 		if (char === "[" || char === "(") depth++;
 		else if ((char === "]" || char === ")") && depth > 0) depth--;
 		else if (depth === 0 && (char === "_" || char === " " || char === ">" || char === "+" || char === "~")) {
-			return true;
+			lastCombinator = index;
 		}
 	}
-	return false;
+	return lastCombinator >= 0 && !selector.slice(lastCombinator + 1).includes("&");
 }
 
 function targetsDescendant(variants) {
 	return variants.some((variant) => {
 		if (variant === "*" || variant === "**") return true;
 		if (variant.startsWith("[") && variant.endsWith("]")) {
-			return hasTopLevelCombinator(variant.slice(1, -1));
+			return targetsDescendantSelector(variant.slice(1, -1));
 		}
 		return false;
 	});
@@ -81,12 +82,24 @@ function hasChipClassRef(node) {
 	return false;
 }
 
-function completeQuasiText(text, index, total) {
+function isBoundaryExpr(node, side) {
+	if (!node) return false;
+	if (node.type === "Literal" && typeof node.value === "string") {
+		if (node.value === "") return true;
+		return side === "start" ? /^\s/u.test(node.value) : /\s$/u.test(node.value);
+	}
+	if (node.type === "ConditionalExpression") {
+		return isBoundaryExpr(node.consequent, side) && isBoundaryExpr(node.alternate, side);
+	}
+	return false;
+}
+
+function completeQuasiText(text, index, quasis, expressions) {
 	let result = text;
-	if (index > 0 && result.length > 0 && !/^\s/u.test(result)) {
+	if (index > 0 && result.length > 0 && !/^\s/u.test(result) && !isBoundaryExpr(expressions[index - 1], "end")) {
 		result = result.replace(/^\S+/u, "");
 	}
-	if (index < total - 1 && result.length > 0 && !/\s$/u.test(result)) {
+	if (index < quasis.length - 1 && result.length > 0 && !/\s$/u.test(result) && !isBoundaryExpr(expressions[index], "start")) {
 		result = result.replace(/\S+$/u, "");
 	}
 	return result;
@@ -112,7 +125,7 @@ function collectStrings(node) {
 			for (let index = 0; index < node.quasis.length; index++) {
 				const quasi = node.quasis[index];
 				const raw = quasi.value.cooked ?? quasi.value.raw;
-				const text = completeQuasiText(raw, index, node.quasis.length);
+				const text = completeQuasiText(raw, index, node.quasis, node.expressions);
 				if (text.length > 0) result.always.push({ node: quasi, text });
 			}
 			for (const expr of node.expressions) merge(collectStrings(expr), false);
