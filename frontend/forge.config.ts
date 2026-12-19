@@ -492,6 +492,8 @@ const config: ForgeConfig = {
 					icon: "assets/icon.png",
 					categories: LINUX_DESKTOP_CATEGORIES,
 					maintainer: appPackage.author,
+					// The executable links libasound.so.2; the defaults only recommend it.
+					depends: ["libasound2t64 | libasound2"],
 					homepage: "https://github.com/aoagents/agent-orchestrator",
 					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},

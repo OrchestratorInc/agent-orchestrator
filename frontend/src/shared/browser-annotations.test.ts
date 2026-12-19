@@ -247,4 +247,47 @@ describe("formatBrowserAnnotationMessage", () => {
 		expect(message).toMatch(/\n<\/browser_annotations>$/);
 		expect(parseBrowserAnnotationMessage(message)).not.toBeNull();
 	});
+
+	it("keeps the screenshot references when long notes are cut", () => {
+		const session = createBrowserAnnotationSession("http://localhost:5173/", "Preview");
+		for (let index = 1; index <= 4; index += 1) {
+			session.annotations.push({
+				id: `annotation-${index}`,
+				number: index,
+				kind: "comment",
+				body: "x".repeat(2_000),
+				target: { context: context() },
+				adjustments: [],
+				createdAt: "2026-09-10T12:00:00.000Z",
+				updatedAt: "2026-09-10T12:00:00.000Z",
+			});
+		}
+
+		const message = formatBrowserAnnotationMessage(submitPayload(session), {
+			screenshotPaths: [".ao/attachments/one.png", ".ao/attachments/two.png"],
+		});
+
+		expect(message.length).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+		expect(message).toContain("[truncated]");
+		expect(message).toContain("- .ao/attachments/one.png\n- .ao/attachments/two.png\n\n</browser_annotations>");
+		expect(parseBrowserAnnotationMessage(message)?.screenshotCount).toBe(2);
+	});
+
+	it("does not split an emoji when cutting a note", () => {
+		const session = createBrowserAnnotationSession("http://localhost:5173/", "Preview");
+		for (let length = 1_380; length <= 1_390; length += 1) {
+			session.annotations.splice(0, session.annotations.length, {
+				id: "annotation-1",
+				number: 1,
+				kind: "comment",
+				body: "a".repeat(length) + "😀".repeat(50),
+				target: { context: context() },
+				adjustments: [],
+				createdAt: "2026-09-10T12:00:00.000Z",
+				updatedAt: "2026-09-10T12:00:00.000Z",
+			});
+			const message = formatBrowserAnnotationMessage(submitPayload(session));
+			expect(message).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+		}
+	});
 });

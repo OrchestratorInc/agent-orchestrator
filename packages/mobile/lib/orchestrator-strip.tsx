@@ -17,11 +17,15 @@ import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
 
+// A letter with its combining marks, so "སྒྲ" keeps its subjoined letters.
+const MONOGRAM_LETTER = /[\p{L}\p{N}]\p{M}*/gu;
+
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
 export function projectMonogram(name: string): string {
-	const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+	const words = name.split(/[^\p{L}\p{M}\p{N}]+/u).map((word) => word.match(MONOGRAM_LETTER) ?? []).filter((letters) => letters.length > 0);
 	if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
-	return (words[0] ?? name).slice(0, 2).toUpperCase();
+	if (words.length === 1) return words[0].slice(0, 2).join("").toUpperCase();
+	return name.slice(0, 2).toUpperCase();
 }
 
 const SQUARE = 52;

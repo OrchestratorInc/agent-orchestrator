@@ -531,6 +531,9 @@ func extensionForMimeType(mimeType string) string {
 		"video/quicktime": ".mov",
 		// Go's table also lists .f4v for MP4, and which comes first differs by platform.
 		"video/mp4": ".mp4",
+		// The desktop names these for scripts the browser reports no type for.
+		"application/x-powershell": ".ps1",
+		"application/x-bat":        ".bat",
 	}
 
 	// Check if we have a preferred extension for this MIME type

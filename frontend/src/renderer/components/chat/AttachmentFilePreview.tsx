@@ -16,6 +16,7 @@ import {
 	ATTACHMENT_TILE_PILL_CLASS,
 	ATTACHMENT_TILE_SOLID_FILL_CLASS,
 	attachmentTypeLabel,
+	decodeTextBytes,
 	formatAttachmentSize,
 	type AttachmentPreviewKind,
 } from "./messageAttachments";
@@ -38,8 +39,8 @@ const TEXT_VIEWER_BYTES = 4 * 1024 * 1024;
 async function readTextUpTo(response: Response, limit: number): Promise<{ text: string; more: boolean }> {
 	const reader = response.body?.getReader();
 	if (!reader) {
-		const text = await response.text();
-		return { text: text.slice(0, limit), more: text.length > limit };
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		return { text: decodeTextBytes(bytes.subarray(0, limit), bytes.length > limit), more: bytes.length > limit };
 	}
 	const chunks: Uint8Array[] = [];
 	let size = 0;
@@ -61,7 +62,7 @@ async function readTextUpTo(response: Response, limit: number): Promise<{ text: 
 		bytes.set(part, offset);
 		offset += part.length;
 	}
-	return { text: new TextDecoder().decode(bytes, { stream: size > limit }), more: size > limit };
+	return { text: decodeTextBytes(bytes, size > limit), more: size > limit };
 }
 
 /** The first TEXT_PREVIEW_BYTES of a response, for a tile. */
@@ -213,7 +214,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 		const local = src.startsWith("blob:");
 		void fetch(rawTextUrl(src), {
 			signal: controller.signal,
-			headers: local ? undefined : { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` },
+			headers: local ? undefined : { Range: `bytes=0-${TEXT_PREVIEW_BYTES}` },
 		})
 			.then((response) => {
 				if (!response.ok) throw new Error(`Preview failed: ${response.status}`);

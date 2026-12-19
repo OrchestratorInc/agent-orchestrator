@@ -132,7 +132,7 @@ func listModels(ctx context.Context, client *http.Client, spec Spec, baseURL str
 	if client == nil {
 		client = ProbeClient
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+spec.ModelsPath, http.NoBody)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, canonicalBaseURL(baseURL)+spec.ModelsPath, http.NoBody)
 	if err != nil {
 		return nil, errors.New("build the model listing request")
 	}

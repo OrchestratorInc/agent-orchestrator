@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+	attachmentMimeType,
+	attachmentPreviewKind,
 	attachmentTypeLabel,
+	decodeTextBytes,
 	formatAttachmentSize,
 	labelInlineImages,
 	proseBesideImages,
@@ -21,6 +24,30 @@ describe("file chip details", () => {
 		expect(attachmentTypeLabel("report.final.pdf")).toBe("PDF");
 		expect(attachmentTypeLabel("Makefile")).toBeUndefined();
 		expect(attachmentTypeLabel("notes.not-an-extension")).toBeUndefined();
+	});
+
+	it("previews shell and Windows scripts as text", () => {
+		for (const path of ["deploy.sh", "setup.ps1", "build.bat", "run.CMD"]) expect(attachmentPreviewKind(path)).toBe("text");
+		expect(attachmentPreviewKind("tool.exe")).toBeUndefined();
+	});
+
+	it("stages Windows scripts under their own extension, which the browser gives no type", () => {
+		const types = [{ name: "setup.ps1", type: "" }, { name: "build.BAT", type: "" }, { name: "run.cmd", type: "application/octet-stream" }].map(attachmentMimeType);
+		expect(types).toEqual(["application/x-powershell", "application/x-bat", "application/x-bat"]);
+		expect(spawnAttachmentPaths(types)).toEqual([".ao/attachments/attachment-1.ps1", ".ao/attachments/attachment-2.bat", ".ao/attachments/attachment-3.bat"]);
+		expect(attachmentMimeType({ name: "notes", type: "" })).toBe("application/octet-stream");
+		expect(attachmentMimeType({ name: "sample.constructor", type: "" })).toBe("application/octet-stream");
+		expect(attachmentMimeType({ name: "a.png", type: "image/png" })).toBe("image/png");
+	});
+
+	it("decodes a UTF-16 script by its byte order mark", () => {
+		const utf16le = Uint8Array.from([0xff, 0xfe, ..."Get-Date".split("").flatMap((char) => [char.charCodeAt(0), 0])]);
+		const utf16be = Uint8Array.from([0xfe, 0xff, ..."echo".split("").flatMap((char) => [0, char.charCodeAt(0)])]);
+		expect(decodeTextBytes(utf16le)).toBe("Get-Date");
+		expect(decodeTextBytes(utf16be)).toBe("echo");
+		expect(decodeTextBytes(new TextEncoder().encode("\ufeffWrite-Host é"))).toBe("Write-Host é");
+		const cutEmoji = Uint8Array.from([0xff, 0xfe, 0x61, 0x00, 0x3d, 0xd8]);
+		expect(decodeTextBytes(cutEmoji, true)).toBe("a");
 	});
 
 	it("scales a size to the unit that reads best", () => {

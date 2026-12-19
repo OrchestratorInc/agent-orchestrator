@@ -64,6 +64,19 @@ func TestDecodeSpawnAttachments(t *testing.T) {
 		}
 	})
 
+	t.Run("keeps script extensions the desktop names by type", func(t *testing.T) {
+		out, err := decodeSpawnAttachments([]AttachmentInput{
+			{MimeType: "application/x-powershell", Data: b64([]byte("Get-Date"))},
+			{MimeType: "application/x-bat", Data: b64([]byte("echo off"))},
+		})
+		if err != nil {
+			t.Fatalf("scripts rejected: %+v", err)
+		}
+		if out[0].Ext != ".ps1" || out[1].Ext != ".bat" {
+			t.Fatalf("script extensions = %q %q, want .ps1 .bat", out[0].Ext, out[1].Ext)
+		}
+	})
+
 	t.Run("accepts video above previous file limit", func(t *testing.T) {
 		const size = 11 << 20
 		out, err := decodeSpawnAttachments([]AttachmentInput{{MimeType: "video/quicktime", Data: b64(make([]byte, size))}})

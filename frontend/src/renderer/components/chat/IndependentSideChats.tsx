@@ -15,7 +15,7 @@ import { apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/a
 import { ApprovalCard } from "./ChatTimelineItems";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
-import { attachmentURL } from "./messageAttachments";
+import { attachmentMimeType, attachmentURL } from "./messageAttachments";
 import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
@@ -389,7 +389,7 @@ export function SideComposer({
 }
 
 async function sideFilePayload(file: File): Promise<OutgoingAttachment> {
-	const mimeType = file.type || "application/octet-stream";
+	const mimeType = attachmentMimeType(file);
 	// A large file is not read: staging streams it from disk to the daemon.
 	if (file.size > INLINE_ATTACHMENT_BYTES) return { mimeType, data: "", file };
 	return { mimeType, data: await readBlobAsBase64(file) };

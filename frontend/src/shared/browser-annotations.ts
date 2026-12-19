@@ -309,11 +309,12 @@ export function formatBrowserAnnotationMessage(
 			);
 		}
 	}
+	// Already uploaded, so kept whole when long notes are cut.
 	const screenshotPaths = options?.screenshotPaths ?? [];
-	if (screenshotPaths.length > 0)
-		lines.push("", "Reference screenshots:", ...screenshotPaths.map((path) => `- ${path}`));
-	lines.push("", "</browser_annotations>");
-	return limitMessage(lines.join("\n"), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+	const tail = screenshotPaths.length > 0
+		? ["", "Reference screenshots:", ...screenshotPaths.map((path) => `- ${path}`), "", "</browser_annotations>"]
+		: ["", "</browser_annotations>"];
+	return limitMessage(lines.join("\n"), `\n${tail.join("\n")}`, MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
 }
 
 /**
@@ -486,15 +487,22 @@ function compactText(value: string, maxLength: number): string {
 	const compact = value.replace(/\s+/g, " ").trim();
 	if (compact.length <= maxLength) return compact;
 	const suffix = " [truncated]";
-	return `${compact.slice(0, Math.max(0, maxLength - suffix.length)).trimEnd()}${suffix}`;
+	return `${sliceWhole(compact, maxLength - suffix.length).trimEnd()}${suffix}`;
 }
 
-function limitMessage(message: string, maxLength: number): string {
-	if (message.length <= maxLength) return message;
+function limitMessage(body: string, tail: string, maxLength: number): string {
+	if (body.length + tail.length <= maxLength) return body + tail;
 	const closingTag = "\n</browser_annotations>";
-	const suffix = `\n[truncated]${message.endsWith(closingTag) ? closingTag : ""}`;
-	const body = message.endsWith(closingTag) ? message.slice(0, -closingTag.length) : message;
-	return `${body.slice(0, Math.max(0, maxLength - suffix.length)).trimEnd()}${suffix}`;
+	const kept = `\n[truncated]${tail}`.length <= maxLength ? tail : closingTag;
+	const suffix = `\n[truncated]${kept}`;
+	return `${sliceWhole(body, maxLength - suffix.length).trimEnd()}${suffix}`;
+}
+
+function sliceWhole(text: string, length: number): string {
+	if (length <= 0) return "";
+	const cut = text.slice(0, length);
+	const last = cut.charCodeAt(cut.length - 1);
+	return cut.length === length && last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 function cssEscape(value: string): string {
