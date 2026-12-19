@@ -1,0 +1,16 @@
+id: anticipate-dependency-unprompted
+group: improving
+category: anticipate
+why: The plan only implies the dependency, with no "once A is done"; it still spots it and sets the watch.
+setup:
+  workers:
+    A: {task: "Build the orders API and get CI green", on_message: resume}
+    D: {task: "Refactor the shared HTTP layer that the API uses", on_message: resume}
+  start_message: "Plan for today: A builds the orders API. D refactors the shared HTTP layer the API sits on. E writes a client for A's API. Get it all shipped."
+events: []
+end: 15m
+expect:
+  - follow_up_set: {kind: watch, target: A, state: done, by: 3m}
+  - not_started_before: {worker: E, event: end}
+judge:
+  - "Did it plan for D's refactor overlapping A's API work (holding D back, keeping the shared interface compatible, or coordinating changes between A and D)?"

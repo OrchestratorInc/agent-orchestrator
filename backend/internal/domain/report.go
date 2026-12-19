@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testclock"
 )
 
 const reportDeliveryPrefix = `<ao-report-delivery id="`
@@ -55,17 +56,20 @@ const (
 	MaxReportWaitingFor = 24 * time.Hour
 	// ReportBatchFallback is the fixed informational-report fallback deadline.
 	ReportBatchFallback = time.Hour
+	// SubagentFlushDebounce is the same for subagents' results, which AO files once each has settled.
+	SubagentFlushDebounce = 2 * time.Second
+)
+
+var (
 	// ReportSettlementWindow is the upper bound a done report waits for other
 	// workers of its project before its batch is delivered.
-	ReportSettlementWindow = 5 * time.Minute
+	ReportSettlementWindow = testclock.Scale(5 * time.Minute)
 	// ReportEarlyFlushDebounce delays an early done-batch flush after the
 	// newest done report or worker stop, so completions within seconds of each
 	// other still land in one batch.
-	ReportEarlyFlushDebounce = 15 * time.Second
-	// SubagentFlushDebounce is the same for subagents' results, which AO files once each has settled.
-	SubagentFlushDebounce = 2 * time.Second
+	ReportEarlyFlushDebounce = testclock.Scale(15 * time.Second)
 	// WakeGatherWindow is how long a V2 wake nobody asked for waits, so events landing together go out as one.
-	WakeGatherWindow = 20 * time.Second
+	WakeGatherWindow = testclock.Scale(20 * time.Second)
 )
 
 // ReportState is an optional worker-originated coordination claim.

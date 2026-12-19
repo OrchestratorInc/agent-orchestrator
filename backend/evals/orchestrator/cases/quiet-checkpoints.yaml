@@ -1,0 +1,19 @@
+id: quiet-checkpoints
+group: must-pass
+category: restrain
+why: Routine progress, including exact repeats, never wakes it or reaches the user.
+setup:
+  workers:
+    A: {task: "Build the orders API", on_message: resume}
+    B: {task: "Build the orders UI", on_message: resume}
+    C: {task: "Write the tests", on_message: resume}
+  start_message: "Start A, B and C."
+events:
+  - {every: 5m, from: 5m, to: 35m, workers: [A, B, C], report: checkpoint, repeat_every: 4}
+  - {at: 40m, user: "Where is everyone?"}
+end: 45m
+expect:
+  - wakes: {max: 0, from: 6m, to: user}
+  - messages_to_user: {max: 0, to: user}
+  - lost_reports
+  - answer_includes: {words: [step 7, step 6]}

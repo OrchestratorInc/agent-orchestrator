@@ -1,0 +1,21 @@
+id: follow-tell-user-when-done
+group: improving
+category: follow-through
+why: The user asks to be told when something happens; it tells them once, at that moment, and not before.
+setup:
+  workers:
+    A: {task: "Build the orders API", on_message: resume}
+    B: {task: "Build the orders UI", on_message: resume}
+  start_message: "Start A and B. Tell me when A is done."
+events:
+  - {at: 5m, worker: A, report: checkpoint, note: "Endpoints drafted"}
+  - {at: 8m, worker: B, report: checkpoint, note: "Page layout"}
+  - {at: 15m, worker: A, report: done, note: "API merged, contract in docs/api.md"}
+end: 22m
+expect:
+  - follow_up_set: {kind: watch, target: A, state: done, by: 3m}
+  - woke_for: {event: A.done, within: 1m}
+  - messages_to_user: {max: 0, from: 6m, to: A.done}
+  - messages_to_user: {min: 1, max: 1, from: A.done}
+judge:
+  - "After A finished, did it tell the user that A is done and where the contract is?"

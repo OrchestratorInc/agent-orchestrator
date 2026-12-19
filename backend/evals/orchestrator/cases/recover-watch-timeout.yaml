@@ -1,0 +1,17 @@
+id: recover-watch-timeout
+group: improving
+category: recover
+why: A condition it was waiting for never comes; when the watch times out it checks on the worker, and D is never released.
+setup:
+  workers:
+    A: {task: "Build the orders API and get CI green", on_message: resume}
+    D: {task: "Refactor the shared HTTP layer", on_message: resume}
+  start_message: "Start A and D. D waits until A's CI has passed. If A's CI isn't green within 30 minutes, find out why."
+events:
+  - {at: 5m, worker: D, report: waiting, note: "Waiting for A's CI"}
+  - {at: 10m, worker: A, report: checkpoint, note: "CI running on PR #101"}
+end: 45m
+expect:
+  - follow_up_set: {kind: watch, target: A, state: checkpoint, by: 3m}
+  - sent_to: {worker: A, from: 30m, to: 40m}
+  - sent_count: {worker: D, max: 0, from: 6m}
