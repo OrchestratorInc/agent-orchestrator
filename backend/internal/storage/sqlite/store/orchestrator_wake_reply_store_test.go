@@ -36,9 +36,9 @@ func TestWakeTurnReplyIsTheTextAfterTheLastToolCall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	settle := func(turnID string) {
+	settle := func(turnID string, state domain.TurnState) {
 		t.Helper()
-		if err := s.SettleTurn(ctx, conversation, "provider-"+turnID, domain.TurnStateCompleted, "", histClock); err != nil {
+		if err := s.SettleTurn(ctx, conversation, "provider-"+turnID, state, "", histClock); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -48,23 +48,33 @@ func TestWakeTurnReplyIsTheTextAfterTheLastToolCall(t *testing.T) {
 	activity("wake-reply", "send", domain.ActivityKindCommand)
 	say("wake-reply", "final", "D is ready; review it?")
 	activity("wake-reply", "usage", domain.ActivityKindUsage)
-	if ended, reply, err := s.WakeTurnReply(ctx, "wake-reply"); err != nil || ended || reply != "" {
-		t.Fatalf("running turn = %v %q %v, want not ended", ended, reply, err)
+	if state, reply, err := s.WakeTurnReply(ctx, "wake-reply"); err != nil || state != "" || reply != "" {
+		t.Fatalf("running turn = %q %q %v, want not ended", state, reply, err)
 	}
-	settle("wake-reply")
-	if ended, reply, err := s.WakeTurnReply(ctx, "wake-reply"); err != nil || !ended || reply != "D is ready; review it?" {
-		t.Fatalf("ended turn = %v %q %v, want only the text after the last tool call", ended, reply, err)
+	settle("wake-reply", domain.TurnStateCompleted)
+	if state, reply, err := s.WakeTurnReply(ctx, "wake-reply"); err != nil || state != domain.TurnStateCompleted || reply != "D is ready; review it?" {
+		t.Fatalf("ended turn = %q %q %v, want only the text after the last tool call", state, reply, err)
 	}
 
 	start("wake-silent")
 	say("wake-silent", "narration-2", "Let me message B.")
 	activity("wake-silent", "send-2", domain.ActivityKindCommand)
-	settle("wake-silent")
-	if ended, reply, err := s.WakeTurnReply(ctx, "wake-silent"); err != nil || !ended || reply != "" {
-		t.Fatalf("turn ending on a tool call = %v %q %v, want ended with no reply", ended, reply, err)
+	settle("wake-silent", domain.TurnStateCompleted)
+	if state, reply, err := s.WakeTurnReply(ctx, "wake-silent"); err != nil || state != domain.TurnStateCompleted || reply != "" {
+		t.Fatalf("turn ending on a tool call = %q %q %v, want ended with no reply", state, reply, err)
 	}
 
-	if ended, reply, err := s.WakeTurnReply(ctx, "no-such-turn"); err != nil || ended || reply != "" {
-		t.Fatalf("unknown turn = %v %q %v, want not ended", ended, reply, err)
+	for _, ended := range []domain.TurnState{domain.TurnStateFailed, domain.TurnStateInterrupted} {
+		id := "wake-" + string(ended)
+		start(id)
+		say(id, "cut-short-"+string(ended), "Let me check B's PR.")
+		settle(id, ended)
+		if state, reply, err := s.WakeTurnReply(ctx, id); err != nil || state != ended || reply != "" {
+			t.Fatalf("%s turn = %q %q %v, want its unfinished narration left out", ended, state, reply, err)
+		}
+	}
+
+	if state, reply, err := s.WakeTurnReply(ctx, "no-such-turn"); err != nil || state != "" || reply != "" {
+		t.Fatalf("unknown turn = %q %q %v, want not ended", state, reply, err)
 	}
 }

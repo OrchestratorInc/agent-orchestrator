@@ -1893,6 +1893,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				sentryobs.CaptureBackground(ctx, reconcileErr, "lifecycle", "reconcile", map[string]string{"reason": "runtime"})
 			}
 			restore.done(stepRuntime)
+			if moveErr := sessMgr.MoveTerminalOrchestratorsToChat(ctx); moveErr != nil {
+				log.Warn("move terminal orchestrators to chat on boot", "err", moveErr)
+			}
 			// A restore cut short by shutdown is not a startup measurement.
 			if ctx.Err() == nil {
 				emitStartupSteps(telemetrySink, daemonStartupReconciledEvent, restore, daemonReconcileTotal)

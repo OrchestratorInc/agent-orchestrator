@@ -21,13 +21,21 @@ func TestDigestOffKeepsNothingForTheUser(t *testing.T) {
 			t.Fatalf("digest while off: pending %v", r.pendingDigestTexts())
 		}
 	})
-	t.Run("a tell downgraded by a pause is dropped", func(t *testing.T) {
+	t.Run("a tell while paused waits for the unpause", func(t *testing.T) {
 		r := newOutcomeRig(t)
 		r.setDigest(false)
 		r.setPaused(true)
 		res := r.endWith("done")
-		if res.DowngradedBy != domain.WakeDowngradePaused || len(r.notes) != 0 || len(r.pendingDigestTexts()) != 0 {
-			t.Fatalf("paused tell while off = %+v, notes %+v, pending %v", res, r.notes, r.pendingDigestTexts())
+		r.now = r.now.Add(time.Hour)
+		r.tick(r.h)
+		if res.DowngradedBy != domain.WakeDowngradePaused || !res.Held || len(r.notes) != 0 {
+			t.Fatalf("paused tell while off = %+v, notes %+v, want it held", res, r.notes)
+		}
+		r.setPaused(false)
+		r.tick(r.h)
+		r.tick(r.h)
+		if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("after the unpause: notes %+v, pending %v, want it sent once", r.notes, r.pendingDigestTexts())
 		}
 	})
 	t.Run("lines kept while on are dropped, not shown, once it is off", func(t *testing.T) {
@@ -87,7 +95,7 @@ func TestDigestOffHeldTellReleasedNormallyIsSentOnce(t *testing.T) {
 	}
 }
 
-func TestDigestOffHeldTellPausedIsDroppedNotSentLater(t *testing.T) {
+func TestDigestOffHeldTellWaitsOutAPauseAndARestart(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.setDigest(false)
 	r.userWrites()
@@ -95,11 +103,21 @@ func TestDigestOffHeldTellPausedIsDroppedNotSentLater(t *testing.T) {
 	r.setPaused(true)
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
+	if len(r.notes) != 0 || r.held() != 1 {
+		t.Fatalf("while paused: notes %+v, held %d, want it still held", r.notes, r.held())
+	}
+	r.o.mu.Lock()
+	r.o.held = nil
+	r.o.mu.Unlock()
+	r.tick(r.h)
+	if len(r.notes) != 0 || len(r.pendingDigestTexts()) != 1 {
+		t.Fatalf("restarted while paused: notes %+v, pending %v, want its stand-in kept", r.notes, r.pendingDigestTexts())
+	}
 	r.setPaused(false)
 	r.now = r.now.Add(time.Minute)
 	r.tick(r.h)
-	if len(r.notes) != 0 || len(r.pendingDigestTexts()) != 0 {
-		t.Fatalf("paused release: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
+	if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("after the unpause: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
 	}
 }
 

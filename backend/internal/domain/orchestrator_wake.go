@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -126,8 +127,26 @@ type OrchestratorMessage struct {
 	TurnID string `json:"-"`
 }
 
+// listOrHeading matches the marker that opens a Markdown heading or list line.
+var listOrHeading = regexp.MustCompile(`^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+`)
+
+// splitLead separates the heading and list lines a message opens with from its first line of prose, which makes
+// the better headline. A message with no prose keeps its first line, without the marker.
+func splitLead(message string) (lead, body string) {
+	for at := 0; at < len(message); {
+		line, _, _ := strings.Cut(message[at:], "\n")
+		if strings.TrimSpace(line) != "" && !listOrHeading.MatchString(line) {
+			return strings.TrimSpace(message[:at]), message[at:]
+		}
+		at += len(line) + 1
+	}
+	return "", message[len(listOrHeading.FindString(message)):]
+}
+
 // SplitTell keeps the first two sentences, up to MaxTellCharacters, as the tell and returns the rest as detail.
+// Headings and list items the message opens with go to the detail.
 func SplitTell(message string) (string, string) {
+	lead, message := splitLead(strings.TrimSpace(message))
 	message = strings.TrimSpace(message)
 	cut := len(message)
 	sentences := 0
@@ -157,7 +176,7 @@ func SplitTell(message string) (string, string) {
 		cut = len(head)
 	}
 	tell := strings.TrimSpace(message[:cut])
-	rest := strings.TrimSpace(message[cut:])
+	rest := strings.TrimSpace(lead + "\n\n" + strings.TrimSpace(message[cut:]))
 	if truncated {
 		tell += "…"
 	}

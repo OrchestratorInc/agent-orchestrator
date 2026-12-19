@@ -1048,6 +1048,8 @@ func (*fakeSessionLifecycle) SetVersionTelemetry(ports.EventSink)               
 func (*fakeSessionLifecycle) SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy) {}
 func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)                   {}
 func (*fakeSessionLifecycle) SetOrchestratorMode(func(context.Context) domain.OrchestratorMode)  {}
+func (*fakeSessionLifecycle) MoveTerminalOrchestratorsToChat(context.Context) error              { return nil }
+
 func (*fakeSessionLifecycle) RefreshOrchestratorPrompts(context.Context, domain.ProjectID) error {
 	return nil
 }

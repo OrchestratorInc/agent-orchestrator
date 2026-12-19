@@ -126,29 +126,33 @@ func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDige
 	}
 }
 
-// WakeTurnReply reports whether a turn has ended and, once it has, what it ended by saying: its
-// assistant text after its last tool call, or "" when it ended on a tool call, said nothing, or was
-// absorbed into another turn.
-func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (bool, string, error) {
+// WakeTurnReply reports the state a turn ended in, or "" while it has not, and what a completed turn ended
+// by saying: its assistant text after its last tool call, or "" when it ended on a tool call, said nothing,
+// or was absorbed into another turn. A failed or stopped turn has no reply: its last text is narration it
+// never got to finish.
+func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error) {
 	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return false, "", errors.Errorf("read turn %s: %w", turnID, err)
+		return "", "", errors.Errorf("read turn %s: %w", turnID, err)
 	}
 	if !turn.State.Terminal() {
-		return false, "", nil
+		return "", "", nil
 	}
 	// A wake steered into a running turn ends with no reply of its own: the turn that absorbed it answers
 	// for both, in the chat when it is the user's turn or as its own wake's tell. Reading that reply here
 	// would send it a second time.
 	if turn.PromotedToTurnID.Valid && turn.PromotedToTurnID.String != "" {
-		return true, "", nil
+		return domain.TurnStateCompleted, "", nil
+	}
+	if turn.State != domain.TurnStateCompleted {
+		return turn.State, "", nil
 	}
 	texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
 	if err != nil {
-		return false, "", errors.Errorf("read final reply of turn %s: %w", turnID, err)
+		return "", "", errors.Errorf("read final reply of turn %s: %w", turnID, err)
 	}
 	var parts []string
 	for _, text := range texts {
@@ -156,5 +160,5 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (bool, string,
 			parts = append(parts, text)
 		}
 	}
-	return true, strings.Join(parts, "\n\n"), nil
+	return turn.State, strings.Join(parts, "\n\n"), nil
 }

@@ -25,6 +25,8 @@ type outcomeRig struct {
 	replies map[string]string
 	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
 	turnOver *bool
+	// turnState is how those turns ended; empty means completed.
+	turnState *domain.TurnState
 	// notifyErr fails the next notification; recordErr the next chat message.
 	notifyErr error
 	recordErr error
@@ -32,25 +34,29 @@ type outcomeRig struct {
 
 type replyStore struct {
 	OutcomeStore
-	replies  map[string]string
-	turnOver *bool
+	replies   map[string]string
+	turnOver  *bool
+	turnState *domain.TurnState
 }
 
-func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (bool, string, error) {
+func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.TurnState, string, error) {
 	if !*s.turnOver {
-		return false, "", nil
+		return "", "", nil
 	}
-	return true, s.replies[turnID], nil
+	if *s.turnState != "" {
+		return *s.turnState, "", nil
+	}
+	return domain.TurnStateCompleted, s.replies[turnID], nil
 }
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool)}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState)}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
-		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Notify: func(_ context.Context, in ports.NotificationIntent) (domain.NotificationRecord, bool, error) {
 			if err := r.notifyErr; err != nil {
 				r.notifyErr = nil
@@ -81,7 +87,7 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 func (r *outcomeRig) endWith(reply string) wakeResult {
 	r.t.Helper()
 	w := openWake{Key: r.o.d.NewKey(), ProjectID: "proj", SessionID: r.orchestratorID(), StartedAt: r.now}
-	res, err := r.o.endWake(r.ctx, w, reply)
+	res, err := r.o.endWake(r.ctx, w, reply, "final reply")
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -309,6 +315,55 @@ func TestWakeEndedWithNoReplyIsSilentEvenForABlockedWorker(t *testing.T) {
 	if len(r.notes) != 0 || len(r.pendingDigestTexts()) != 0 || len(r.o.open) != 0 {
 		t.Fatalf("notes = %+v digest = %v open = %+v, want the wake ended silently", r.notes, r.pendingDigestTexts(), r.o.open)
 	}
+}
+
+// A wake whose turn gave no answer tells the user what the worker needs, in plain facts.
+func TestWakeWithoutAnAnswerTellsTheFacts(t *testing.T) {
+	for _, state := range []domain.TurnState{domain.TurnStateFailed, domain.TurnStateInterrupted, domain.TurnStateRecovered} {
+		t.Run(string(state), func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region?")
+			r.afterGather()
+			*r.turnState = state
+			r.endWakeTurn("Let me check B's PR.")
+			if len(r.notes) != 1 || !strings.HasSuffix(r.notes[0].Title, "needs your input: Which region?") {
+				t.Fatalf("notes = %+v, want the blocked worker's question", r.notes)
+			}
+		})
+	}
+	t.Run("no turn recorded, as in a terminal", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region?")
+		r.afterGather()
+		r.o.mu.Lock()
+		for _, wakes := range r.o.open {
+			for _, w := range wakes {
+				w.TurnID = ""
+			}
+		}
+		r.o.mu.Unlock()
+		r.endTurn()
+		if len(r.notes) != 1 || len(r.o.open) != 0 {
+			t.Fatalf("notes = %+v open = %+v, want the facts told once", r.notes, r.o.open)
+		}
+	})
+	t.Run("nothing needs the user", func(t *testing.T) {
+		r := newOutcomeRig(t)
+		worker := r.session(domain.KindWorker)
+		if _, err := r.followUps().Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), WorkerID: worker, State: string(domain.ReportDone), Instruction: "start C"}); err != nil {
+			t.Fatal(err)
+		}
+		r.report(worker, domain.ReportDone, "merged")
+		r.afterGather()
+		if len(r.o.open) != 1 {
+			t.Fatalf("open = %+v, want the watched done to wake", r.o.open)
+		}
+		*r.turnState = domain.TurnStateFailed
+		r.endWakeTurn("")
+		if len(r.notes) != 0 || len(r.o.open) != 0 {
+			t.Fatalf("notes = %+v open = %+v, want it silent", r.notes, r.o.open)
+		}
+	})
 }
 
 func TestTimerWakeEndedWithNoReplyIsOnlyLogged(t *testing.T) {

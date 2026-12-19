@@ -12,6 +12,10 @@ func TestSplitTellKeepsTwoSentencesUpTo300Characters(t *testing.T) {
 		{"B is blocked. I recommend Postgres. The schema needs JSON.", "B is blocked. I recommend Postgres.", "The schema needs JSON."},
 		{"Version 1.2 shipped. Next is docs.", "Version 1.2 shipped. Next is docs.", ""},
 		{"First line\nsecond line", "First line", "second line"},
+		{"## Summary\n\nB needs a region. Use eu-west? It is closest.", "B needs a region. Use eu-west?", "## Summary\n\nIt is closest."},
+		{"- A is done\n- B is done\n\nMerge both?", "Merge both?", "- A is done\n- B is done"},
+		{"1. Merge A\n2. Merge B", "Merge A", "2. Merge B"},
+		{"## B needs you", "B needs you", ""},
 	} {
 		tell, rest := SplitTell(tc.in)
 		if tell != tc.tell || rest != tc.rest {
