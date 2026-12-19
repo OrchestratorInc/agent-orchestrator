@@ -157,24 +157,24 @@ describe("retained-stack host routes", () => {
 	// background; a machine that refused this phone has stopped polling, so a
 	// screen that waited on it spun for good.
 	it("says a machine is offline or refused this phone only by the shared rule, never for a connection an app switch closed", () => {
-		const screens: [path: string, gate: string, state: string][] = [
-			["../app/preview/[id].tsx", "const machine = !config ? machineState(app) : \"ok\";", "machine"],
-			["../app/artifact/[sessionId].tsx", "const machine = !backend && !cloud ? machineState(app) : \"ok\";", "machine"],
-			["../app/artifacts/[sessionId].tsx", "const machine = !backend && !cloud ? machineState(app) : \"ok\";", "machine"],
-			["../app/files/[sessionId]/index.tsx", "const machine = !backend ? machineState(app) : \"ok\";", "machine"],
-			["../app/files/[sessionId]/folder.tsx", "const machine = !backend ? machineState(app) : \"ok\";", "machine"],
-			["../app/files/[sessionId]/file.tsx", "const machine = !backend ? machineState(app) : \"ok\";", "machine"],
-			["../app/shell/[handleId].tsx", "const state = !config && !opened ? machineState(app) : \"ok\";", "state"],
+		const screens: [path: string, read: string, gate: string, state: string][] = [
+			["../app/preview/[id].tsx", "const app = useApp();", "const machine = !config ? machineState(app) : \"ok\";", "machine"],
+			["../app/artifact/[sessionId].tsx", "const app = useApp();", "const machine = !backend && !cloud ? machineState(app) : \"ok\";", "machine"],
+			["../app/artifacts/[sessionId].tsx", "const app = useApp();", "const machine = !backend && !cloud ? machineState(app) : \"ok\";", "machine"],
+			["../app/files/[sessionId]/index.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
+			["../app/files/[sessionId]/folder.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
+			["../app/files/[sessionId]/file.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
+			["../app/shell/[handleId].tsx", "const app = useApp();", "const state = !config && !opened ? machineState(app) : \"ok\";", "state"],
 		];
 		// A paired, reachable machine whose connection an app switch closed: the
 		// shared rule reads it as a reconnect, so neither of the branches below
 		// wins and the screen keeps waiting.
 		expect(machineState({ paired: true, unreachable: false, connection: "closed", error: null, errorStatus: null })).toBe("ok");
-		for (const [path, gate, state] of screens) {
+		for (const [path, read, gate, state] of screens) {
 			const screen = source(path);
 			expect(screen, path).not.toMatch(CLOSED_CONNECTION_CHECK);
 			expect(screen, path).not.toContain("machineOffline");
-			expect(screen, path).toContain("const app = useApp();");
+			expect(screen, path).toContain(read);
 			expect(screen, path).toContain(gate);
 			// The refusal gets the board's copy and repair, before "Machine offline".
 			expectBefore(screen, `${state} === "rejected"`, `${state} === "offline"`);
