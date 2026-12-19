@@ -1184,6 +1184,45 @@ describe("portable inspector presentations", () => {
     expect(screen.getByTestId("inline-comment-body")).toHaveTextContent("A short comment");
   });
 
+  it("previews an inline comment without its defined footnote and opens to the comment as written", () => {
+    const body = "Guard the null case[^1].\n\n[^1]: Seen in #42.";
+    render(
+      <InspectorReviewsView
+        externalLink={ExternalLink}
+        groups={[{
+          github: {
+            entries: [{
+              id: "review-comments",
+              inlineComments: [{ body, file: "src/panel.tsx", line: 42 }],
+              reviewerId: "maya",
+              submittedAt: "2026-08-09T10:00:00Z",
+              submittedAtLabel: "Now",
+              verdict: { label: "Commented", tone: "neutral" },
+            }],
+            unresolved: 1,
+            unresolvedBy: [],
+          },
+          meta: "#12",
+          number: 12,
+          title: "Footnoted comment",
+        }]}
+        isLoading={false}
+        labels={reviewLabels}
+        renderAvatar={() => null}
+        renderMarkdown={(markdown) => <p>{markdown}</p>}
+      />,
+    );
+
+    expandFirstReviewGroup();
+    fireEvent.click(screen.getByRole("button", { name: /maya.*Commented/i }));
+    const preview = screen.getByText("Guard the null case.");
+    const toggle = preview.closest('[role="button"]')!;
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(preview);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("inline-comment-body").textContent).toBe(body);
+  });
+
   it("offers AO browser, system browser, and worker-send actions for summaries", async () => {
     const onOpenInAOBrowser = vi.fn();
     const onSendReviewSummary = vi.fn().mockResolvedValue(undefined);
@@ -1308,5 +1347,16 @@ describe("commentTextLines", () => {
     expect(commentTextLines("> [!NOTE]\n> Free review of this PR on us.")).toEqual(["Free review of this PR on us."]);
     expect(commentTextLines("[!warning]\nCheck the migration.")).toEqual(["Check the migration."]);
     expect(commentTextLines("> [!NOTE]\n> ## Reviews paused\n> - Resume with a comment")).toEqual(["Reviews paused", "Resume with a comment"]);
+  });
+
+  it("drops footnotes the comment defines, but not ones in code or left undefined", () => {
+    expect(commentTextLines("Guard the null case[^1].\n\nIt crashes on logout.\n\n[^1]: Seen in #42.\n    Twice.")).toEqual(["Guard the null case.", "It crashes on logout."]);
+    expect(commentTextLines("Guard it [^Note] here.\n\n[^note]: Seen in #42.")).toEqual(["Guard it here."]);
+    expect(commentTextLines("Write `case[^1]` and case\\[^1] as is[^1].\n\n[^1]: Literal.")).toEqual(["Write case[^1] and case\\[^1] as is."]);
+    expect(commentTextLines("Guard the null case[^1].")).toEqual(["Guard the null case[^1]."]);
+    expect(commentTextLines("Guard it[^1].\n\n```md\nx[^1]\n[^1]: in code\n```")).toEqual(["Guard it[^1].", "x[^1]", "[^1]: in code"]);
+    expect(commentTextLines("````md\n```\nx[^1]\n```\n````\n\nGuard it[^1].\n\n[^1]: Seen in #42.")).toEqual(["x[^1]", "Guard it."]);
+    expect(commentTextLines("Use ``[^1]`` and text[^1].\n\n[^1]: note")).toEqual(["Use [^1] and text."]);
+    expect(commentTextLines("[^1]: Seen with:\n\n    ```\n    x()\n    ```\n\nGuard it[^1].")).toEqual(["Guard it."]);
   });
 });
