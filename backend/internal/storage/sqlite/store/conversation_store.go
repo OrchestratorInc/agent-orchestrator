@@ -2961,6 +2961,7 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		AuthoredByUser:      row.AuthoredByUser != 0,
 		ProviderSwitchJSON:  row.ProviderSwitchJson,
 	}, nil
 }

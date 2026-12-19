@@ -308,6 +308,55 @@ describe("ChatWorkspace queue reorder", () => {
 			expect(onReorderQueuedTurns).toHaveBeenCalledWith(["queued-last", "queued-automation", "queued-first"]);
 		});
 	});
+
+	it("offers no Send now until a reorder of an idle queue is saved", async () => {
+		let saveReorder: () => void = () => {};
+		const onReorderQueuedTurns = vi.fn(
+			() => new Promise<void>((resolve) => {
+				saveReorder = resolve;
+			}),
+		);
+		// The daemon lists turns by requestedAt, and a saved reorder hands the queue's
+		// requestedAt values out in the new order.
+		const idleQueue = (queueOrder: string[]) => ({
+			...chatFixture,
+			controller: { state: "ready" as const },
+			turns: [
+				...chatFixture.turns.map((turn) => (turn.state === "running" ? { ...turn, state: "failed" as const } : turn)),
+				...queueOrder.map((id, index) => ({ id, state: "queued" as const, requestedAt: `2026-08-11T10:0${index + 1}:00Z` })),
+			],
+			items: [
+				...chatFixture.items,
+				queuedPrompt("queued-first", 100, "human", "first prompt"),
+				queuedPrompt("queued-second", 101, "human", "second prompt"),
+			],
+		});
+		const chat = (snapshot: ReturnType<typeof idleQueue>) => (
+			<ChatWorkspace
+				snapshot={snapshot}
+				onSteer={vi.fn()}
+				onPromoteQueuedTurn={vi.fn()}
+				onReorderQueuedTurns={onReorderQueuedTurns}
+			/>
+		);
+		const { rerender } = renderChat(chat(idleQueue(["queued-first", "queued-second"])));
+		expect(
+			within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Send this queued message now" }),
+		).toBeInTheDocument();
+
+		simulateDrag("queued-second", "queued-first");
+
+		await waitFor(() => expect(onReorderQueuedTurns).toHaveBeenCalled());
+		expect(screen.queryByRole("button", { name: "Send this queued message now" })).not.toBeInTheDocument();
+
+		await act(async () => saveReorder());
+		rerender(chat(idleQueue(["queued-second", "queued-first"])));
+
+		expect(screen.getAllByRole("button", { name: "Send this queued message now" })).toHaveLength(1);
+		expect(
+			within(screen.getByTestId("queued-message-queued-second")).getByRole("button", { name: "Send this queued message now" }),
+		).toBeInTheDocument();
+	});
 });
 
 describe("QueuedMessageDock action errors", () => {

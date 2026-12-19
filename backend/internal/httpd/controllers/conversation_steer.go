@@ -173,6 +173,9 @@ func writeQueuedTurnSteerError(w http.ResponseWriter, r *http.Request, err error
 	case errors.Is(err, chatsvc.ErrTurnNotQueued):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_TURN_NOT_QUEUED", "that message is no longer queued", nil)
+	case errors.Is(err, chatsvc.ErrTurnNotNextQueued):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_TURN_NOT_NEXT", "an earlier queued message is sent first", nil)
 	case errors.Is(err, chatsvc.ErrPromotionUncertain):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_PROMOTION_UNCERTAIN",
