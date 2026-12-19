@@ -46,10 +46,7 @@ func NotificationLine(reply string) string {
 		first--
 	}
 	line := strings.Join(strings.Fields(strings.Join(lines[first:], " ")), " ")
-	list := introducedList(lines[:first], line)
-	line = cmp.Or(list, lineMarker.ReplaceAllString(line, ""))
-	line = markdownLink.ReplaceAllString(line, "$1")
-	line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
+	line = cmp.Or(introducedList(lines[:first], line), plainLine(line))
 	for utf8.RuneCountInString(line) > MaxTellCharacters {
 		next := sentenceEnd.FindStringIndex(line)
 		if len(next) == 0 || next[1] >= len(line) {
@@ -60,8 +57,13 @@ func NotificationLine(reply string) string {
 	return line
 }
 
+func plainLine(line string) string {
+	line = markdownLink.ReplaceAllString(lineMarker.ReplaceAllString(line, ""), "$1")
+	return strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
+}
+
 // introducedList is the list that last ends, on one line after the line that introduces it, or "" when last is not a
-// list item or nothing introduces it.
+// list item or nothing introduces it. A list too long to show leaves out the items before last.
 func introducedList(before []string, last string) string {
 	if !listItem.MatchString(last) {
 		return ""
@@ -78,7 +80,13 @@ func introducedList(before []string, last string) string {
 			wrapped = ""
 		case listIntro.MatchString(line) && wrapped == "":
 			slices.Reverse(items)
-			return lineMarker.ReplaceAllString(line, "") + " " + strings.Join(items, "; ")
+			intro, end := plainLine(line), plainLine(last)
+			for _, list := range []string{plainLine(strings.Join(items, "; ")), "…; " + end} {
+				if full := intro + " " + list; utf8.RuneCountInString(full) <= MaxTellCharacters {
+					return full
+				}
+			}
+			return ""
 		case strings.TrimLeft(raw, " \t") != raw:
 			wrapped = strings.TrimSpace(line + " " + wrapped)
 		default:

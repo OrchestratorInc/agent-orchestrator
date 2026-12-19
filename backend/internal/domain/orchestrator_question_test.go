@@ -18,6 +18,8 @@ func TestNotificationLineIsTheQuestionAsPlainText(t *testing.T) {
 		"Options:\n- SQLite\n- Postgres\nWhich one?":                                                "Which one?",
 		"Done with setup.\n\nWhich database should I use:\n\n- SQLite\n- Postgres\n  with backups?": "Which database should I use: SQLite; Postgres with backups?",
 		"「Which database should I use:\n- SQLite\n- Postgres?」":                                     "「Which database should I use: SQLite; Postgres?」",
+		"Which target should I use:\n- staging-" + strings.Repeat("a", 230) + "\n- Use production?": "Which target should I use: …; Use production?",
+		strings.Repeat("a", 230) + ":\n- Staging\n- Use production?":                                "Use production?",
 		"": "",
 	} {
 		if got := NotificationLine(reply); got != want {
