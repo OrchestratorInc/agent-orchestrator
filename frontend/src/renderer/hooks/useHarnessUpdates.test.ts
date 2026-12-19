@@ -1,15 +1,16 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
-import { hasConfirmedHarnessUpdate, maintenanceMethodId, harnessUpdateNoticeKey, installJobsQueryKeyForHost, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin, syncHarnessUpdateToHosts, updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
+import { HARNESS_SYNC_HOST_TIMEOUT_MS, hasConfirmedHarnessUpdate, maintenanceMethodId, harnessUpdateNoticeKey, installJobsQueryKeyForHost, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin, syncHarnessUpdateToHosts, updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
 
-type FakeHost = { advisory?: unknown; unreachable?: boolean; install?: unknown };
+type FakeHost = { advisory?: unknown; unreachable?: boolean; stalls?: boolean; install?: unknown };
 const fakeHosts = vi.hoisted(() => new Map<string, FakeHost>());
 const hostInstalls = vi.hoisted(() => [] as Array<{ hostId: string; body: unknown }>);
 vi.mock("../lib/host-clients", () => ({
 	clientForSessionHost: (hostId: string) => ({
 		GET: async () => {
 			if (fakeHosts.get(hostId)?.unreachable) throw new Error("fetch failed");
+			if (fakeHosts.get(hostId)?.stalls) return new Promise(() => undefined);
 			return { data: fakeHosts.get(hostId)?.advisory };
 		},
 		POST: async (_path: string, options: { body: unknown }) => {
@@ -108,5 +109,22 @@ describe("syncHarnessUpdateToHosts", () => {
 		expect(log).toHaveBeenCalledWith("harness sync: codex on behind (behind): started update to 0.167.0");
 		expect(log).toHaveBeenCalledWith("harness sync: codex on asleep (asleep): skipped (offline)");
 		expect(log).toHaveBeenCalledWith("harness sync: codex on unconfirmed (unconfirmed): skipped (unconfirmed: ownership_unconfirmed)");
+	});
+
+	it("reports a host that never answers on its own, without holding back the others", async () => {
+		vi.useFakeTimers();
+		try {
+			fakeHosts.set("quick", { advisory: { agentId: "codex", status: "current", binaryPath: "/bin/codex", currentVersion: "0.167.0", latestVersion: "0.167.0", checkedAt: "2026-12-17T00:00:00Z" } });
+			fakeHosts.set("stalled", { stalls: true });
+			const pending = syncHarnessUpdateToHosts(new QueryClient(), "codex", [
+				{ hostId: "quick", label: "quick", status: "connected" },
+				{ hostId: "stalled", label: "stalled", status: "connected" },
+			]);
+			await vi.advanceTimersByTimeAsync(HARNESS_SYNC_HOST_TIMEOUT_MS);
+			const results = await pending;
+			expect(results.map((result) => [result.hostId, result.outcome === "started" ? "started" : result.reason])).toEqual([["quick", "current"], ["stalled", "timeout"]]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

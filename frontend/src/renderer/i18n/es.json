@@ -271,6 +271,7 @@
 	"settings.harness.sync.unconfirmed": "{{host}}: sin actualizar, no se pudo confirmar la actualización allí",
 	"settings.harness.sync.busy": "{{host}}: sin actualizar, una sesión allí lo está usando",
 	"settings.harness.sync.failed": "{{host}}: sin actualizar: {{detail}}",
+	"settings.harness.sync.timeout": "{{host}}: no respondió a tiempo, revisa ese equipo",
 	"settings.harness.updateStackTitle_one": "{{count}} actualización de agente",
 	"settings.harness.updateStackTitle_other": "{{count}} actualizaciones de agentes",
 	"settings.harness.updateStackTitle_many": "{{count}} actualizaciones de agentes",

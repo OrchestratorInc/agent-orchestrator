@@ -133,8 +133,8 @@ function syncInstallerMethods(queryClient: QueryClient, advisory: AgentUpdateAdv
 	return advisory;
 }
 
-export async function fetchUpdateAdvisory(agentId: AgentId, hostId?: string, refresh = false): Promise<AgentUpdateAdvisory> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: agentId }, ...(refresh ? { query: { refresh: true } } : {}) } });
+export async function fetchUpdateAdvisory(agentId: AgentId, hostId?: string, refresh = false, signal?: AbortSignal): Promise<AgentUpdateAdvisory> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: agentId }, ...(refresh ? { query: { refresh: true } } : {}) }, ...(signal ? { signal } : {}) });
 	if (error || !data) throw apiErrorException(error, appI18n.t("settings.harness.updateCheckUnavailable"));
 	return data;
 }
@@ -223,7 +223,10 @@ export function useStartHarnessUpdate(hostId?: string) {
 	}, [hostId, queryClient, t]);
 }
 
-export type HarnessSyncSkipReason = "offline" | "not_installed" | "current" | "unconfirmed" | "busy" | "failed";
+export type HarnessSyncSkipReason = "offline" | "not_installed" | "current" | "unconfirmed" | "busy" | "failed" | "timeout";
+
+/** How long one host may take to answer before it is reported on its own. */
+export const HARNESS_SYNC_HOST_TIMEOUT_MS = 30_000;
 
 export type HarnessSyncResult = { hostId: string; label: string } & (
 	| { outcome: "started"; version: string }
@@ -239,12 +242,29 @@ function syncLogLine(agentId: AgentId, result: HarnessSyncResult): string {
 async function syncHarnessUpdateToHost(queryClient: QueryClient, agentId: AgentId, host: SavedRemoteHost): Promise<HarnessSyncResult> {
 	const base = { hostId: host.hostId, label: host.label };
 	if (host.status !== "connected") return { ...base, outcome: "skipped", reason: "offline" };
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<HarnessSyncResult>((resolve) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			resolve({ ...base, outcome: "skipped", reason: "timeout" });
+		}, HARNESS_SYNC_HOST_TIMEOUT_MS);
+	});
+	try {
+		return await Promise.race([requestHarnessUpdateOnHost(queryClient, agentId, host, base, controller.signal), deadline]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function requestHarnessUpdateOnHost(queryClient: QueryClient, agentId: AgentId, host: SavedRemoteHost, base: { hostId: string; label: string }, signal: AbortSignal): Promise<HarnessSyncResult> {
 	let advisory: AgentUpdateAdvisory;
 	try {
-		advisory = await fetchUpdateAdvisory(agentId, host.hostId, true);
+		advisory = await fetchUpdateAdvisory(agentId, host.hostId, true, signal);
 	} catch (error) {
 		return { ...base, outcome: "skipped", reason: "offline", detail: error instanceof Error ? error.message : String(error) };
 	}
+	if (signal.aborted) return { ...base, outcome: "skipped", reason: "timeout" };
 	queryClient.setQueryData(updateAdvisoryQueryKey(agentId, host.hostId), advisory);
 	if (!advisory.binaryPath && !advisory.currentVersion?.trim()) return { ...base, outcome: "skipped", reason: "not_installed" };
 	if (advisory.status === "current" || advisory.status === "ahead_of_latest") return { ...base, outcome: "skipped", reason: "current" };
@@ -254,7 +274,9 @@ async function syncHarnessUpdateToHost(queryClient: QueryClient, agentId: AgentI
 		const { data, error } = await clientForSessionHost(host.hostId).POST("/api/v1/agents/{agent}/install", {
 			params: { path: { agent: agentId } },
 			body: { method: methodId, operation: "update", expectedVersion: advisory.latestVersion },
+			signal,
 		});
+		if (signal.aborted) return { ...base, outcome: "skipped", reason: "timeout" };
 		if (apiErrorCode(error) === "INSTALL_ACTIVE") return { ...base, outcome: "started", version: advisory.latestVersion ?? "" };
 		if (harnessInUseFromError(error)) return { ...base, outcome: "skipped", reason: "busy" };
 		if (error || !data) return { ...base, outcome: "skipped", reason: "failed", detail: apiErrorMessage(error, appI18n.t("settings.harness.updateFailed")) };

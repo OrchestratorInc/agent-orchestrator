@@ -266,6 +266,7 @@
 	"settings.harness.sync.unconfirmed": "{{host}}: 未更新（更新を確認できませんでした）",
 	"settings.harness.sync.busy": "{{host}}: 未更新（セッションが使用中）",
 	"settings.harness.sync.failed": "{{host}}: 未更新: {{detail}}",
+	"settings.harness.sync.timeout": "{{host}}: 時間内に応答がありません。そのマシンを確認してください",
 	"settings.harness.updateStackTitle_one": "{{count}} 件のエージェント更新",
 	"settings.harness.updateStackTitle_other": "{{count}} 件のエージェント更新",
 	"settings.harness.availableVersion": "利用可能なバージョン",

@@ -227,6 +227,7 @@
 	"settings.harness.sync.unconfirmed": "{{host}}: güncellenmedi, güncelleme orada doğrulanamadı",
 	"settings.harness.sync.busy": "{{host}}: güncellenmedi, oradaki bir oturum kullanıyor",
 	"settings.harness.sync.failed": "{{host}}: güncellenmedi: {{detail}}",
+	"settings.harness.sync.timeout": "{{host}}: zamanında yanıt vermedi, o makineyi kontrol et",
 	"settings.harness.updateStackTitle_one": "{{count}} aracı güncellemesi",
 	"settings.harness.updateStackTitle_other": "{{count}} aracı güncellemesi",
 	"settings.harness.availableVersion": "Mevcut sürüm",

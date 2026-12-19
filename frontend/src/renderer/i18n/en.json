@@ -266,6 +266,7 @@
 	"settings.harness.sync.unconfirmed": "{{host}}: not updated, the update couldn't be confirmed there",
 	"settings.harness.sync.busy": "{{host}}: not updated, a session there is using it",
 	"settings.harness.sync.failed": "{{host}}: not updated: {{detail}}",
+	"settings.harness.sync.timeout": "{{host}}: no answer in time, check that machine",
 	"settings.harness.updateStackTitle_one": "{{count}} agent update",
 	"settings.harness.updateStackTitle_other": "{{count}} agent updates",
 	"settings.harness.availableVersion": "Available version",

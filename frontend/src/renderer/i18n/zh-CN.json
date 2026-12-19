@@ -266,6 +266,7 @@
 	"settings.harness.sync.unconfirmed": "{{host}}：未更新，无法确认该主机上的更新",
 	"settings.harness.sync.busy": "{{host}}：未更新，有会话正在使用",
 	"settings.harness.sync.failed": "{{host}}：未更新：{{detail}}",
+	"settings.harness.sync.timeout": "{{host}}：未及时响应，请检查该机器",
 	"settings.harness.updateStackTitle_one": "{{count}} 个智能体更新",
 	"settings.harness.updateStackTitle_other": "{{count}} 个智能体更新",
 	"settings.harness.availableVersion": "可用版本",
