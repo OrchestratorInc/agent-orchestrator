@@ -1520,7 +1520,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	// Homebrew exits 1 when only its post-install relinking of a bundled
 	// dylib fails, after the formula is built and linked.
-	homebrewBuilt := runErr != nil && !cleanupFailed && plan.Method == "homebrew" &&
+	homebrewBuilt := runErr != nil && !cleanupFailed && operation == AgentOperationUpdate && plan.Method == "homebrew" &&
 		strings.Contains(out.String(), "The formula built, but you may encounter issues using it")
 	if homebrewBuilt {
 		if baseline != nil {
