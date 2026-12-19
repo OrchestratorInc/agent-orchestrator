@@ -41,6 +41,16 @@ func (r *workspaceProbeRuntime) Create(ctx context.Context, c ports.RuntimeConfi
 	return r.fakeRuntime.Create(ctx, c)
 }
 
+type fakeGitHubRepos map[string]int64
+
+func (f fakeGitHubRepos) ResolveGitHubRepository(_ context.Context, owner, name string) (ports.GitHubRepository, error) {
+	id, ok := f[strings.ToLower(owner+"/"+name)]
+	if !ok {
+		return ports.GitHubRepository{}, errors.New("repository not found")
+	}
+	return ports.GitHubRepository{ID: id}, nil
+}
+
 type fixtureReviewProject struct {
 	project domain.ProjectRecord
 	repos   []domain.WorkspaceRepoRecord
@@ -243,6 +253,57 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		}
 	})
 
+	t.Run("repository renamed on GitHub", func(t *testing.T) {
+		renamed := pr
+		renamed.URL, renamed.Repo = "https://github.com/new-owner/api/pull/2", "new-owner/api"
+		sameID := fakeGitHubRepos{"fixture/api": 1, "new-owner/api": 1, "fixture/cli": 2, "fixture/root": 3}
+		for _, tc := range []struct {
+			name     string
+			origin   string
+			repos    ports.GitHubRepositoryResolver
+			rejected bool
+		}{
+			{name: "registered under the old name", origin: "fixture/api", repos: sameID},
+			{name: "checkout origin already updated", origin: "new-owner/api", repos: sameID},
+			{name: "checkout origin is another repository", origin: "fixture/cli", repos: sameID, rejected: true},
+			{name: "different repository", origin: "fixture/api", repos: fakeGitHubRepos{"fixture/api": 1, "new-owner/api": 9}, rejected: true},
+			{name: "lookup fails", origin: "fixture/api", repos: fakeGitHubRepos{}, rejected: true},
+			{name: "no resolver", origin: "fixture/api", rejected: true},
+		} {
+			for _, source := range []domain.ReviewTriggerSource{domain.ReviewTriggerManual, domain.ReviewTriggerAuto} {
+				t.Run(tc.name+" "+string(source), func(t *testing.T) {
+					git(api, "remote", "set-url", "origin", "https://github.com/"+tc.origin+".git")
+					t.Cleanup(func() { git(api, "remote", "set-url", "origin", "https://github.com/fixture/api.git") })
+					launcher := &fakeLauncher{handle: "renamed-pane"}
+					eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{renamed}}, catalog, launcher)
+					eng.githubRepos = tc.repos
+					_, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Source: source})
+					if tc.rejected {
+						if launcher.spawned || (source == domain.ReviewTriggerManual && !errors.Is(err, ErrInvalid)) {
+							t.Fatalf("reviewed an unverified repository: spawned=%t err=%v", launcher.spawned, err)
+						}
+						return
+					}
+					if err != nil || launcher.gotSpec.WorkspacePath != api {
+						t.Fatalf("renamed repository: checkout=%q err=%v", launcher.gotSpec.WorkspacePath, err)
+					}
+				})
+			}
+		}
+
+		row := domain.Review{ID: "renamed-history", SessionID: worker.ID, Harness: domain.ReviewerCodex}
+		st := &fakeStore{review: &row, runs: []domain.ReviewRun{
+			{ID: "old-name", ReviewID: row.ID, SessionID: worker.ID, Harness: row.Harness, PRURL: pr.URL, TargetSHA: sha, Status: domain.ReviewRunCompleted},
+			{ID: "new-name", ReviewID: row.ID, SessionID: worker.ID, Harness: row.Harness, PRURL: renamed.URL, TargetSHA: sha, CreatedAt: time.Unix(1, 0), Status: domain.ReviewRunCompleted},
+		}}
+		launcher := &fakeLauncher{handle: "restored"}
+		eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, nil, catalog, launcher)
+		eng.githubRepos = sameID
+		if _, err := eng.RestoreReviewer(t.Context(), worker.ID); err != nil || launcher.gotSpec.WorkspacePath != api {
+			t.Fatalf("restore across a rename: checkout=%q err=%v", launcher.gotSpec.WorkspacePath, err)
+		}
+	})
+
 	t.Run("legacy root without a session worktree row", func(t *testing.T) {
 		project := catalog.project
 		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root", HeadSHA: git(root, "rev-parse", "HEAD")}
@@ -251,12 +312,12 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 				project.Config.CanonicalRepoURL = project.RepoOriginURL
 				project.RepoOriginURL = ""
 			}
-			got, err := reviewCheckout(t.Context(), project, worker, catalog.repos, catalog.trees[1:], rootPR, rootPR.HeadSHA)
+			got, err := reviewCheckout(t.Context(), project, worker, catalog.repos, catalog.trees[1:], rootPR, rootPR.HeadSHA, repositoryRenames{})
 			if err != nil || got != root {
 				t.Fatalf("canonicalOnly=%t: checkout=%q err=%v", canonicalOnly, got, err)
 			}
 		}
-		if _, err := reviewCheckout(t.Context(), project, worker, catalog.repos, nil, rootPR, "HEAD"); !errors.Is(err, ErrInvalid) {
+		if _, err := reviewCheckout(t.Context(), project, worker, catalog.repos, nil, rootPR, "HEAD", repositoryRenames{}); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("legacy root accepted unpinned head: %v", err)
 		}
 	})
@@ -271,7 +332,7 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		linkedWorker := worker
 		linkedWorker.Metadata.WorkspacePath = alias
 		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root"}
-		if got, err := reviewCheckout(t.Context(), catalog.project, linkedWorker, catalog.repos, nil, rootPR, git(root, "rev-parse", "HEAD")); err != nil || got != alias {
+		if got, err := reviewCheckout(t.Context(), catalog.project, linkedWorker, catalog.repos, nil, rootPR, git(root, "rev-parse", "HEAD"), repositoryRenames{}); err != nil || got != alias {
 			t.Fatalf("verified root alias: checkout=%q err=%v", got, err)
 		}
 	})
@@ -281,7 +342,7 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		}
 		trees := slices.Clone(catalog.trees)
 		trees[1].WorktreePath = filepath.ToSlash(strings.ToUpper(api))
-		path, err := reviewCheckout(t.Context(), catalog.project, worker, catalog.repos, trees, pr, sha)
+		path, err := reviewCheckout(t.Context(), catalog.project, worker, catalog.repos, trees, pr, sha, repositoryRenames{})
 		if err != nil || !sameWorkspacePath(path, api) {
 			t.Fatalf("equivalent Windows checkout: path=%q err=%v", path, err)
 		}
@@ -339,7 +400,7 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 	t.Run("origin identity is case-insensitive only for GitHub", func(t *testing.T) {
 		git(api, "remote", "set-url", "origin", "https://github.com/FIXTURE/API.git")
 		t.Cleanup(func() { git(api, "remote", "set-url", "origin", "https://github.com/fixture/api.git") })
-		if got, err := reviewCheckout(t.Context(), catalog.project, worker, catalog.repos, catalog.trees, pr, pr.HeadSHA); err != nil || got != api {
+		if got, err := reviewCheckout(t.Context(), catalog.project, worker, catalog.repos, catalog.trees, pr, pr.HeadSHA, repositoryRenames{}); err != nil || got != api {
 			t.Fatalf("equivalent GitHub origin failed: %q %v", got, err)
 		}
 		git(api, "remote", "set-url", "origin", "https://gitlab.com/FIXTURE/api.git")
@@ -347,7 +408,7 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		repos[0].RepoOriginURL = "https://gitlab.com/fixture/api.git"
 		target := pr
 		target.Provider, target.Host = "gitlab", "gitlab.com"
-		if _, err := reviewCheckout(t.Context(), catalog.project, worker, repos, catalog.trees, target, target.HeadSHA); !errors.Is(err, ErrInvalid) {
+		if _, err := reviewCheckout(t.Context(), catalog.project, worker, repos, catalog.trees, target, target.HeadSHA, repositoryRenames{}); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("different GitLab namespace accepted: %v", err)
 		}
 	})

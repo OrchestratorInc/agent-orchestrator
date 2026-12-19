@@ -123,6 +123,8 @@ type Deps struct {
 	Projects   Projects
 	RuleFiles  ProjectRuleFiles
 	Launcher   Launcher
+	// GitHubRepos matches a renamed github.com repository; nil compares names only.
+	GitHubRepos ports.GitHubRepositoryResolver
 	// ChatRecoveryDone gates operations that could mistake a recovering reviewer for an exited one.
 	ChatRecoveryDone <-chan struct{}
 	// RunLifecycle sets the review runs' time limits; zero fields take
@@ -141,15 +143,16 @@ type Deps struct {
 
 // Engine is the core code-review engine.
 type Engine struct {
-	harnessUse HarnessUseGate
-	store      Store
-	sessions   Sessions
-	prs        PRs
-	projects   Projects
-	ruleFiles  ProjectRuleFiles
-	launcher   Launcher
-	clock      func() time.Time
-	newID      func() string
+	harnessUse  HarnessUseGate
+	store       Store
+	sessions    Sessions
+	prs         PRs
+	projects    Projects
+	ruleFiles   ProjectRuleFiles
+	launcher    Launcher
+	githubRepos ports.GitHubRepositoryResolver
+	clock       func() time.Time
+	newID       func() string
 
 	chatRecoveryDone <-chan struct{}
 
@@ -182,6 +185,7 @@ func New(d Deps) *Engine {
 		projects:     d.Projects,
 		ruleFiles:    d.RuleFiles,
 		launcher:     d.Launcher,
+		githubRepos:  d.GitHubRepos,
 		clock:        clock,
 		newID:        newID,
 		triggerLocks: make(map[domain.SessionID]*sync.Mutex),

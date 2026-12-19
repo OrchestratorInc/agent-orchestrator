@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -43,13 +44,14 @@ func (e *Engine) workspaceReview(ctx context.Context, worker domain.SessionRecor
 	if err != nil {
 		return nil, err
 	}
-	return &workspaceReview{project: project, repos: repos, trees: trees}, nil
+	return &workspaceReview{project: project, repos: repos, trees: trees, renames: repositoryRenames{github: e.githubRepos}}, nil
 }
 
 type workspaceReview struct {
 	project domain.ProjectRecord
 	repos   []domain.WorkspaceRepoRecord
 	trees   []domain.SessionWorktreeRecord
+	renames repositoryRenames
 }
 
 func (workspace *workspaceReview) batch(ctx context.Context, worker domain.SessionRecord, prs []domain.PullRequest, due []PRReviewState, auto bool, activeCheckout string) ([]PRReviewState, string, error) {
@@ -64,10 +66,10 @@ func (workspace *workspaceReview) batch(ctx context.Context, worker domain.Sessi
 		if !ok {
 			return nil, "", errors.Errorf("%w: due pull request %s not tracked in this workspace", ErrInvalid, state.PRURL)
 		}
-		if len(selected) > 0 && !samePRRepository(pr, first) {
+		if len(selected) > 0 && !workspace.renames.samePRRepository(ctx, pr, first) {
 			continue
 		}
-		path, err := reviewCheckout(ctx, workspace.project, worker, workspace.repos, workspace.trees, pr, state.TargetSHA)
+		path, err := reviewCheckout(ctx, workspace.project, worker, workspace.repos, workspace.trees, pr, state.TargetSHA, workspace.renames)
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}
@@ -103,8 +105,39 @@ func pullRequestsByURL(prs []domain.PullRequest) map[string]domain.PullRequest {
 	return byURL
 }
 
-func samePRRepository(a, b domain.PullRequest) bool {
-	return a.Provider == b.Provider && a.Host == b.Host && sameRepositoryName(a.Provider, a.Repo, b.Repo)
+type repositoryRenames struct {
+	github ports.GitHubRepositoryResolver
+}
+
+func (r repositoryRenames) samePRRepository(ctx context.Context, a, b domain.PullRequest) bool {
+	return a.Provider == b.Provider && a.Host == b.Host &&
+		(sameRepositoryName(a.Provider, a.Repo, b.Repo) || r.renamed(ctx, a.Host, a.Repo, b.Repo))
+}
+
+func (r repositoryRenames) sameRepository(ctx context.Context, a, b domain.RepositoryIdentity) bool {
+	aName, bName := a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name
+	return a.Provider == b.Provider && a.Host == b.Host &&
+		(sameRepositoryName(a.Provider, aName, bName) || r.renamed(ctx, a.Host, aName, bName))
+}
+
+func (r repositoryRenames) renamed(ctx context.Context, host, a, b string) bool {
+	if host != "github.com" {
+		return false
+	}
+	id := r.githubID(ctx, a)
+	return id != 0 && r.githubID(ctx, b) == id
+}
+
+func (r repositoryRenames) githubID(ctx context.Context, fullName string) int64 {
+	owner, name, ok := strings.Cut(fullName, "/")
+	if r.github == nil || !ok {
+		return 0
+	}
+	repo, err := r.github.ResolveGitHubRepository(ctx, owner, name)
+	if err != nil {
+		return 0
+	}
+	return repo.ID
 }
 
 func sameRepositoryName(provider, a, b string) bool {
@@ -123,7 +156,7 @@ func (e *Engine) restoreWorkspaceReviewer(ctx context.Context, worker domain.Ses
 }
 
 func (workspace *workspaceReview) previousCheckout(ctx context.Context, worker domain.SessionRecord, review domain.Review, runs []domain.ReviewRun, verifyHead bool) (string, string, error) {
-	run, err := previousWorkspaceLaunch(runs, review)
+	run, err := previousWorkspaceLaunch(ctx, runs, review, workspace.renames)
 	if err != nil {
 		return "", "", err
 	}
@@ -135,10 +168,10 @@ func (workspace *workspaceReview) previousCheckout(ctx context.Context, worker d
 		return "", "", err
 	}
 	if verifyHead {
-		path, err := reviewCheckout(ctx, workspace.project, worker, workspace.repos, workspace.trees, pr, run.TargetSHA)
+		path, err := reviewCheckout(ctx, workspace.project, worker, workspace.repos, workspace.trees, pr, run.TargetSHA, workspace.renames)
 		return path, run.ID, err
 	}
-	path, err := workspaceCheckoutPath(ctx, workspace.project, worker, workspace.repos, workspace.trees, pr)
+	path, err := workspaceCheckoutPath(ctx, workspace.project, worker, workspace.repos, workspace.trees, pr, workspace.renames)
 	return path, run.ID, err
 }
 
@@ -150,7 +183,7 @@ func savedReviewPR(url string) (domain.PullRequest, error) {
 	return domain.PullRequest{URL: ref.URL, Provider: ref.Provider, Host: ref.Host, Repo: ref.Repository, Number: ref.Number}, nil
 }
 
-func previousWorkspaceLaunch(runs []domain.ReviewRun, review domain.Review) (domain.ReviewRun, error) {
+func previousWorkspaceLaunch(ctx context.Context, runs []domain.ReviewRun, review domain.Review, renames repositoryRenames) (domain.ReviewRun, error) {
 	if review.WorkspaceCheckoutRunID != "" {
 		for _, run := range runs {
 			if run.ID == review.WorkspaceCheckoutRunID && run.PRURL != "" {
@@ -185,7 +218,7 @@ func previousWorkspaceLaunch(runs []domain.ReviewRun, review domain.Review) (dom
 		if err != nil {
 			return domain.ReviewRun{}, err
 		}
-		if latest.PRURL != "" && !samePRRepository(owner, pr) {
+		if latest.PRURL != "" && !renames.samePRRepository(ctx, owner, pr) {
 			return domain.ReviewRun{}, errors.Errorf("%w: workspace reviewer history spans repositories; start a review for the intended pull request", ErrInvalid)
 		}
 		if latest.PRURL == "" || run.CreatedAt.After(latest.CreatedAt) {
@@ -195,8 +228,8 @@ func previousWorkspaceLaunch(runs []domain.ReviewRun, review domain.Review) (dom
 	return latest, nil
 }
 
-func reviewCheckout(ctx context.Context, p domain.ProjectRecord, w domain.SessionRecord, repos []domain.WorkspaceRepoRecord, trees []domain.SessionWorktreeRecord, pr domain.PullRequest, targetSHA string) (string, error) {
-	path, err := workspaceCheckoutPath(ctx, p, w, repos, trees, pr)
+func reviewCheckout(ctx context.Context, p domain.ProjectRecord, w domain.SessionRecord, repos []domain.WorkspaceRepoRecord, trees []domain.SessionWorktreeRecord, pr domain.PullRequest, targetSHA string, renames repositoryRenames) (string, error) {
+	path, err := workspaceCheckoutPath(ctx, p, w, repos, trees, pr, renames)
 	if err != nil {
 		return "", err
 	}
@@ -212,16 +245,11 @@ func reviewCheckout(ctx context.Context, p domain.ProjectRecord, w domain.Sessio
 	return path, nil
 }
 
-func workspaceCheckoutPath(ctx context.Context, p domain.ProjectRecord, w domain.SessionRecord, repos []domain.WorkspaceRepoRecord, trees []domain.SessionWorktreeRecord, pr domain.PullRequest) (string, error) {
+func workspaceRepositoryFor(p domain.ProjectRecord, repos []domain.WorkspaceRepoRecord, pr domain.PullRequest, sameName func(string) bool) (name, rel, origin string, err error) {
 	matches := func(raw string) bool {
 		id, err := domain.ParseRepositoryIdentity(raw)
-		if err != nil || pr.Provider != id.Provider || pr.Host != id.Host {
-			return false
-		}
-		name := id.Namespace + "/" + id.Name
-		return sameRepositoryName(id.Provider, name, pr.Repo)
+		return err == nil && pr.Provider == id.Provider && pr.Host == id.Host && sameName(id.Namespace+"/"+id.Name)
 	}
-	name, rel, origin := "", "", ""
 	if matches(p.RepoOriginURL) || matches(p.Config.CanonicalRepoURL) {
 		name = domain.RootWorkspaceRepoName
 		origin = p.RepoOriginURL
@@ -235,9 +263,24 @@ func workspaceCheckoutPath(ctx context.Context, p domain.ProjectRecord, w domain
 			continue
 		}
 		if name != "" || r.Name == "" || r.Name == domain.RootWorkspaceRepoName || !filepath.IsLocal(r.RelativePath) || filepath.Clean(r.RelativePath) == "." {
-			return "", errors.Errorf("%w: ambiguous workspace repository for %s", ErrInvalid, pr.URL)
+			return "", "", "", errors.Errorf("%w: ambiguous workspace repository for %s", ErrInvalid, pr.URL)
 		}
 		name, rel, origin = r.Name, r.RelativePath, r.RepoOriginURL
+	}
+	return name, rel, origin, nil
+}
+
+func workspaceCheckoutPath(ctx context.Context, p domain.ProjectRecord, w domain.SessionRecord, repos []domain.WorkspaceRepoRecord, trees []domain.SessionWorktreeRecord, pr domain.PullRequest, renames repositoryRenames) (string, error) {
+	name, rel, origin, err := workspaceRepositoryFor(p, repos, pr, func(registered string) bool {
+		return sameRepositoryName(pr.Provider, registered, pr.Repo)
+	})
+	if err == nil && name == "" {
+		name, rel, origin, err = workspaceRepositoryFor(p, repos, pr, func(registered string) bool {
+			return renames.renamed(ctx, pr.Host, pr.Repo, registered)
+		})
+	}
+	if err != nil {
+		return "", err
 	}
 	if name == "" {
 		return "", errors.Errorf("%w: no registered workspace repository owns %s", ErrInvalid, pr.URL)
@@ -284,8 +327,7 @@ func workspaceCheckoutPath(ctx context.Context, p domain.ProjectRecord, w domain
 	out, err := process.CommandContext(ctx, "git", "-C", path, "remote", "get-url", "origin").Output()
 	saved, savedErr := domain.ParseRepositoryIdentity(origin)
 	current, currentErr := domain.ParseRepositoryIdentity(strings.TrimSpace(string(out)))
-	if err != nil || savedErr != nil || currentErr != nil || current.Provider != saved.Provider || current.Host != saved.Host ||
-		!sameRepositoryName(saved.Provider, current.Namespace, saved.Namespace) || !sameRepositoryName(saved.Provider, current.Name, saved.Name) {
+	if err != nil || savedErr != nil || currentErr != nil || !renames.sameRepository(ctx, saved, current) {
 		return "", errors.Errorf("%w: workspace checkout origin differs from registration", ErrInvalid)
 	}
 	return path, nil
