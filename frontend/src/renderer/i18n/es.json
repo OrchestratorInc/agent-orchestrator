@@ -7843,7 +7843,6 @@
 	"projectBots.objectives.tooLong": "Este objetivo es demasiado largo. Acórtalo para continuar.",
 	"projectBots.create.cloneFromUrl": "Clonar desde URL",
 	"projectBots.create.changeFolder": "Cambiar carpeta",
-	"projectBots.create.moreRepos": "+{{n}} más",
 	"projectBots.create.filterRepos": "Filtrar repos",
 	"projectBots.create.noReposMatch": "Ningún repo coincide con «{{query}}».",
 	"projectBots.create.reposSelected_one": "{{count}} seleccionado",
