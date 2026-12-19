@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -23,10 +24,10 @@ type AttentionReporter interface {
 const (
 	// maxAttentionClientID bounds the client id, which arrives in the path.
 	maxAttentionClientID = 128
-	// maxAttentionMutedKinds and maxAttentionKindLength bound mutedKinds. The
-	// desktop has a dozen kinds; the slack is for kinds added later.
-	maxAttentionMutedKinds = 32
-	maxAttentionKindLength = 64
+	// maxMutedKinds and maxMutedKindLength bound mutedKinds. There are a dozen
+	// kinds; the slack is for kinds added later.
+	maxMutedKinds      = 32
+	maxMutedKindLength = 64
 )
 
 // AttentionController owns /attention: a desktop app says whether the person is
@@ -122,15 +123,25 @@ func attentionShows(n *AttentionNotifications) (attention.Shows, bool) {
 	if n == nil {
 		return attention.Shows{}, true
 	}
-	if !n.enabledPresent || len(n.MutedKinds) > maxAttentionMutedKinds {
+	if !n.enabledPresent || !validMutedKinds(n.MutedKinds) {
 		return attention.Shows{}, false
 	}
-	for _, kind := range n.MutedKinds {
-		if kind == "" || len(kind) > maxAttentionKindLength {
-			return attention.Shows{}, false
+	return attention.Shows{None: !n.Enabled, MutedKinds: n.MutedKinds}, true
+}
+
+// validMutedKinds bounds a list of muted notification kinds, which a client
+// sends and the daemon keeps.
+func validMutedKinds(kinds []string) bool {
+	if len(kinds) > maxMutedKinds {
+		return false
+	}
+	for _, kind := range kinds {
+		// The limit is in characters, as the schema publishes it, not UTF-8 bytes.
+		if kind == "" || utf8.RuneCountInString(kind) > maxMutedKindLength {
+			return false
 		}
 	}
-	return attention.Shows{None: !n.Enabled, MutedKinds: n.MutedKinds}, true
+	return true
 }
 
 func (c *AttentionController) forget(w http.ResponseWriter, r *http.Request) {

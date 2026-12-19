@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -249,5 +250,68 @@ func TestRegisterPushDeviceRequiresAnIdentity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRegisterPushDeviceStoresThePhonesNotificationChoice(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		want *mobilebridge.PushNotifications
+	}{
+		"omitted":       {`{"installId":"inst-1"}`, nil},
+		"muted kinds":   {`{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":["pr_merged"]}}`, &mobilebridge.PushNotifications{MutedKinds: []string{"pr_merged"}}},
+		"machine muted": {`{"installId":"inst-1","notifications":{"enabled":false}}`, &mobilebridge.PushNotifications{Off: true}},
+	}
+	for name, tc := range cases {
+		reg := &fakePushRegistry{}
+		srv := newPushTestServer(t, reg)
+		res, err := http.Post(srv.URL+"/api/v1/push/devices", "application/json", strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatalf("%s: post: %v", name, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || len(reg.upserts) != 1 {
+			t.Fatalf("%s: status = %d, upserts = %d", name, res.StatusCode, len(reg.upserts))
+		}
+		if got := reg.upserts[0].Notifications; !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s: notifications = %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+func TestRegisterPushDeviceRejectsABadNotificationChoice(t *testing.T) {
+	for name, body := range map[string]string{
+		"no enabled":   `{"installId":"inst-1","notifications":{"mutedKinds":["pr_merged"]}}`,
+		"null enabled": `{"installId":"inst-1","notifications":{"enabled":null}}`,
+		"empty kind":   `{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":[""]}}`,
+		"many kinds":   `{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":[` + strings.TrimSuffix(strings.Repeat(`"k",`, 33), ",") + `]}}`,
+		"long kind":    `{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":["` + strings.Repeat("é", 65) + `"]}}`,
+	} {
+		reg := &fakePushRegistry{}
+		srv := newPushTestServer(t, reg)
+		res, err := http.Post(srv.URL+"/api/v1/push/devices", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("%s: post: %v", name, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest || len(reg.upserts) != 0 {
+			t.Fatalf("%s: status = %d, upserts = %d", name, res.StatusCode, len(reg.upserts))
+		}
+	}
+}
+
+// The 64-character limit counts characters, not UTF-8 bytes: 64 two-byte
+// characters are within it.
+func TestRegisterPushDeviceCountsKindLengthInCharacters(t *testing.T) {
+	reg := &fakePushRegistry{}
+	srv := newPushTestServer(t, reg)
+	body := `{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":["` + strings.Repeat("é", 64) + `"]}}`
+	res, err := http.Post(srv.URL+"/api/v1/push/devices", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || len(reg.upserts) != 1 {
+		t.Fatalf("status = %d, upserts = %d; want 200 and one upsert", res.StatusCode, len(reg.upserts))
 	}
 }

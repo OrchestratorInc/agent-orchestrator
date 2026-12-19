@@ -4,6 +4,7 @@ import {
 	describePushToggle,
 	describeRegisterFailure,
 	hasServer,
+	notificationsRowKind,
 	type PushStatus,
 } from "./pushStatus";
 
@@ -167,5 +168,43 @@ describe("describeRegisterFailure", () => {
 			expect(title.length).toBeGreaterThan(0);
 			expect(message.length).toBeGreaterThan(0);
 		}
+	});
+});
+
+describe("notificationsRowKind", () => {
+	const on = { value: true, disabled: false };
+	const off = { value: false, disabled: false };
+	const unavailable = { value: false, disabled: true };
+	const granted = { supported: true, granted: true };
+	const row = (toggle: { value: boolean; disabled: boolean }, extra: Partial<Parameters<typeof notificationsRowKind>[0]> = {}) =>
+		notificationsRowKind({ toggle, pending: null, cloud: false, status: granted, ...extra });
+
+	it("opens what notifications cover while on, and is the switch while off", () => {
+		expect(row(on)).toBe("link");
+		expect(row(off)).toBe("toggle");
+		expect(row(on, { pending: false })).toBe("toggle");
+	});
+
+	it("hides while checking or with nothing paired", () => {
+		expect(row(unavailable, { status: null })).toBe("hidden");
+		expect(row(unavailable)).toBe("hidden");
+	});
+
+	it("opens Settings › Notifications for an account signed in to Cloud, once notifications are allowed", () => {
+		expect(row(unavailable, { cloud: true })).toBe("link");
+		expect(row(unavailable, { cloud: true, status: { supported: false, granted: false } })).toBe("hidden");
+		expect(row(unavailable, { cloud: true, status: null })).toBe("hidden");
+	});
+
+	// Registered with Cloud but not with the paired machine (it is unreachable):
+	// the row still opens the page, where Cloud can be muted.
+	it("opens Settings › Notifications while signed in to Cloud though no machine has the phone", () => {
+		expect(row(off, { cloud: true })).toBe("link");
+	});
+
+	// Without permission, the page's switches can't help: the row is the
+	// switch, which asks, or opens system settings once permission is blocked.
+	it("is the switch for an account signed in to Cloud alone while notifications aren't allowed", () => {
+		expect(row(off, { cloud: true, status: { supported: true, granted: false } })).toBe("toggle");
 	});
 });

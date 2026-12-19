@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +31,26 @@ type PushDevice struct {
 	HostName   string    `json:"hostName,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
+	// Notifications is which of this daemon's notifications the phone wants
+	// pushed, chosen in the phone's own settings. Nil wants every one, as phone
+	// builds without those settings do.
+	Notifications *PushNotifications `json:"notifications,omitempty"`
+}
+
+// PushNotifications is what a phone has chosen not to be pushed from this
+// daemon.
+type PushNotifications struct {
+	// Off is set when the phone has muted this machine.
+	Off bool `json:"off,omitempty"`
+	// MutedKinds are the notification kinds (domain.NotificationType.Kind) it
+	// does not want.
+	MutedKinds []string `json:"mutedKinds,omitempty"`
+}
+
+// Wants reports whether the phone wants a notification of this kind pushed.
+func (d PushDevice) Wants(kind string) bool {
+	n := d.Notifications
+	return n == nil || (!n.Off && !slices.Contains(n.MutedKinds, kind))
 }
 
 // pushDevicesFile is the on-disk shape, wrapped in a struct (rather than a bare
@@ -166,16 +187,25 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 			if dev.HostName == "" {
 				dev.HostName = merged.HostName
 			}
+			if dev.Notifications == nil {
+				dev.Notifications = merged.Notifications
+			}
 			delete(r.devices, tokenKey)
 		case hasInstall:
 			dev.CreatedAt, dev.Token = carryOver(byInstall, dev)
 			if dev.HostName == "" {
 				dev.HostName = byInstall.HostName
 			}
+			if dev.Notifications == nil {
+				dev.Notifications = byInstall.Notifications
+			}
 		case hasToken:
 			dev.CreatedAt, dev.Token = carryOver(byToken, dev)
 			if dev.HostName == "" {
 				dev.HostName = byToken.HostName
+			}
+			if dev.Notifications == nil {
+				dev.Notifications = byToken.Notifications
 			}
 			delete(r.devices, tokenKey) // re-key from the legacy/synthesized id
 		}
@@ -224,6 +254,9 @@ func mergeIdentities(primary, other PushDevice) PushDevice {
 	}
 	if out.Platform == "" {
 		out.Platform = other.Platform
+	}
+	if out.Notifications == nil {
+		out.Notifications = other.Notifications
 	}
 	return out
 }

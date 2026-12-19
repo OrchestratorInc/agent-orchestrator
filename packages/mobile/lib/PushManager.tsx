@@ -14,7 +14,12 @@ import { getInstallId } from "./installId";
 import { launchNotificationResponse, markNotificationResponseHandled } from "./launchNotification";
 import { findHost } from "./hosts";
 import { notificationTarget } from "./notificationView";
+import { subscribeNotificationPreferences } from "./notificationPreferences";
 import { announcePairedDevice, configurePushHandler, ensureAndroidChannel, onManualPushRegistration, registerForPush, retryPendingUnpairs } from "./push";
+import { retryWhile } from "./pushRetry";
+import { isPassingPushFailure } from "./pushStatus";
+import type { ServerConfig } from "./config";
+import type { HostSnapshot } from "./otherHosts";
 import { useAppSelector, useAppSnapshot } from "./store";
 import { useCloud } from "./cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "./cloud/mapping";
@@ -23,6 +28,20 @@ import { MOBILE_EVENTS } from "./telemetry/events";
 import { notificationOpenedProperties } from "./telemetry/notificationOpened";
 import { mobileTelemetry } from "./telemetry/runtime";
 import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry";
+
+/** How long notification settings rest before machines are told. */
+const PREFERENCES_SETTLE_MS = 500;
+
+/** The machines the phone is connected to now; none while the app is in the background. */
+function openConfigs(hostStates: HostSnapshot[]): ServerConfig[] {
+	if (!shouldPoll(AppState.currentState)) return [];
+	return hostStates.flatMap(({ config, connection }) => config && connection === "open" ? [config] : []);
+}
+
+/** The same paired machine, even if its address or password changed since. */
+function sameMachine(a: ServerConfig, b: ServerConfig): boolean {
+	return a.hostId ? a.hostId === b.hostId : a.host === b.host && a.httpPort === b.httpPort;
+}
 
 // Set the foreground presentation policy before any notification can arrive.
 configurePushHandler();
@@ -82,10 +101,7 @@ export function PushManager(): null {
 	// Each daemon keeps its own device roster and push registration. Reconnect
 	// re-verifies identity before a foreground refresh can use a bearer.
 	useEffect(() => {
-		const connectedConfigs = () =>
-			shouldPoll(AppState.currentState)
-				? getAppState().hostStates.flatMap(({ config, connection }) => config && connection === "open" ? [config] : [])
-				: [];
+		const connectedConfigs = () => openConfigs(getAppState().hostStates);
 		if (connectedConfigs().length === 0) return;
 		const refresh = () => {
 			const configs = connectedConfigs();
@@ -110,6 +126,38 @@ export function PushManager(): null {
 
 	// Route notification taps: warm via the response listener, cold start via
 	// getLastNotificationResponseAsync (the listener alone misses the launch tap).
+	// A change in the phone's notification settings reaches every connected
+	// machine at once (one that is not connected learns on its next connect).
+	// Switches flipped in quick succession go out as one registration. A machine
+	// that could not take it is asked again while it stays connected, until it
+	// does or a newer change replaces it.
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let run = { cancelled: false };
+		const off = subscribeNotificationPreferences(() => {
+			clearTimeout(timer);
+			run.cancelled = true;
+			timer = setTimeout(() => {
+				const current = { cancelled: false };
+				run = current;
+				const connected = () => openConfigs(getAppState().hostStates);
+				for (const config of connected()) {
+					const stillConnected = () => connected().find((other) => sameMachine(other, config));
+					void retryWhile(
+						() => registerForPush(stillConnected() ?? config, { ask: false }),
+						isPassingPushFailure,
+						{ cancelled: () => current.cancelled || !stillConnected() },
+					).catch((e) => console.warn("[push] registration failed", e));
+				}
+			}, PREFERENCES_SETTLE_MS);
+		});
+		return () => {
+			clearTimeout(timer);
+			run.cancelled = true;
+			off();
+		};
+	}, [getAppState]);
+
 	useEffect(() => {
 		if (!navState?.key) return; // wait until navigation is ready to accept routes
 

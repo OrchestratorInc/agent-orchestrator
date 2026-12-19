@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -30,16 +31,17 @@ const (
 	NotificationTurnFinished NotificationType = "turn_finished"
 )
 
+// notificationTypes is every type the daemon stores and sends. A type added
+// here also needs a kind the apps agree on; the kind test checks each one.
+var notificationTypes = []NotificationType{
+	NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
+	NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorMessage,
+	NotificationTurnFinished,
+}
+
 // Valid reports whether t is one of the v1 notification kinds.
 func (t NotificationType) Valid() bool {
-	switch t {
-	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorMessage,
-		NotificationTurnFinished:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(notificationTypes, t)
 }
 
 // NeedsResolution reports whether t describes an issue that stays open until
