@@ -1,3 +1,4 @@
+import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
@@ -9,7 +10,7 @@ import { docsTree } from "@/lib/docs-tree";
 import { OG_IMAGE_SIZE, ogImagePath, SITE_NAME } from "@/lib/seo";
 import { source } from "@/lib/source";
 import { translations } from "@/lib/translations";
-import { LocalizedDocsLayout } from "./docs-layout";
+import { DocsShell } from "./docs-shell";
 import { Providers } from "./providers";
 import "../app/global.css";
 
@@ -39,7 +40,7 @@ export function siteLayout(locale: SupportedLocale) {
     return (
       <html
         lang={locale}
-        className={`dark overscroll-none ${GeistSans.variable}`}
+        className={`${GeistSans.variable} ${GeistMono.variable}`}
         suppressHydrationWarning
       >
         <head>
@@ -47,9 +48,9 @@ export function siteLayout(locale: SupportedLocale) {
         </head>
         <body className="min-h-screen bg-background text-foreground antialiased">
           <Providers urlLocale={isEnglish ? undefined : locale} translations={translated}>
-            <LocalizedDocsLayout tree={docsTree(locale)} homeUrl={source.getPage([], locale) ? localePath("/", locale) : "/"}>
+            <DocsShell tree={docsTree(locale)} homeUrl={source.getPage([], locale) ? localePath("/", locale) : "/"}>
               {children}
-            </LocalizedDocsLayout>
+            </DocsShell>
           </Providers>
         </body>
       </html>

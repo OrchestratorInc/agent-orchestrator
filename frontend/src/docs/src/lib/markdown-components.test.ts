@@ -88,8 +88,166 @@ describe("expandComponents", () => {
     expect(expandComponents(card)).toBe("- [Quickstart](https://docs.orchestrator.inc/quickstart.md)");
   });
 
-  it("keeps other Markdown and components unchanged", () => {
-    const input = '## Heading\n\n<Steps>\n  <Step>\n    Do it.\n  </Step>\n</Steps>\n\n- a\n\n- b';
-    expect(expandComponents(input)).toBe(input);
+  it("turns the overview's landing components into plain Markdown", () => {
+    const input = [
+      '<Hero title="Get started">',
+      "",
+      "**Lead:** more.",
+      "",
+      "</Hero>",
+      "",
+      "<Actions>",
+      '\t<Pill href="/installation" variant="primary">Download</Pill>',
+      '\t<Pill href="https://github.com/x/y" variant="text">GitHub</Pill>',
+      "</Actions>",
+      "",
+      '<SectionHeader id="s" title="What it does" href="/quickstart" label="Quickstart" />',
+      "",
+      "<FeatureGrid>",
+      '\t<FeatureCard title="Review loop" description="Route changes back." href="/guides/review-loop" image="/docs/images/feat-review.jpg" alt="A review" />',
+      '\t<FeatureCard title="CLI" description="Drive the daemon." href="/cli">',
+      '\t\t<TerminalArt title="Terminal" lines={["ao setup --json"]} />',
+      "\t</FeatureCard>",
+      "</FeatureGrid>",
+      "",
+      '<AgentColumns agents={[{ id: "codex", name: "Codex", href: "/plugins/agents/codex" }]} />',
+      "",
+      '<Flow steps={["Add a project", "Start a session", "Merge"]} />',
+      "",
+      '<Flow steps="[&#x22;Pull request&#x22;, &#x22;Clean up&#x22;]" />',
+      "",
+      "Tail.",
+    ].join("\n");
+    expect(expandComponents(input).replace(/\n{3,}/g, "\n\n").trim()).toBe(
+      [
+        "**Lead:** more.",
+        "",
+        "- [Download](https://docs.orchestrator.inc/installation.md)",
+        "- [GitHub](https://github.com/x/y)",
+        "",
+        "## What it does",
+        "",
+        "- [Review loop](https://docs.orchestrator.inc/guides/review-loop.md): Route changes back.",
+        "- [CLI](https://docs.orchestrator.inc/cli.md): Drive the daemon.",
+        "",
+        "Add a project → Start a session → Merge",
+        "",
+        "Pull request → Clean up",
+        "",
+        "Tail.",
+      ].join("\n"),
+    );
+  });
+
+  it("turns an annotated screenshot into the image and a numbered list", () => {
+    const input = [
+      '<Annotated src="/docs/images/desktop/board.jpg" alt="The board" width="2160" height="1350">',
+      '  <Mark x="11.6" y="10.6" title="Search">',
+      "    Opens the command palette.",
+      "  </Mark>",
+      "",
+      '  <Mark x="8.3" y="24.1" title="Projects">',
+      "    Each project lists its sessions. ",
+      "",
+      "    **+**",
+      "",
+      "     adds a project.",
+      "  </Mark>",
+      "</Annotated>",
+      "",
+      "Next paragraph.",
+    ].join("\n");
+    expect(expandComponents(input)).toBe(
+      [
+        "![The board](https://docs.orchestrator.inc/docs/images/desktop/board.jpg)",
+        "",
+        "1. **Search**: Opens the command palette.",
+        "2. **Projects**: Each project lists its sessions. **+** adds a project.",
+        "",
+        "Next paragraph.",
+      ].join("\n"),
+    );
+    expect(expandComponents('<Annotated src="/a.jpg" alt="Settings" width="10" height="10" />')).toBe("![Settings](https://docs.orchestrator.inc/a.jpg)");
+  });
+
+  it("turns a diagram into its label, one item per column and its caption", () => {
+    const input = [
+      '<Diagram label="How it connects" caption="Only the daemon opens SQLite.">',
+      '  <DiagramColumn title="Clients">',
+      '    <DiagramNode icon="dashboard" title="Desktop app" detail="Electron and React" />',
+      "",
+      '    <DiagramNode icon="terminal" title="ao CLI" />',
+      "  </DiagramColumn>",
+      "",
+      '  <DiagramColumn title="Daemon">',
+      '    <DiagramNode icon="server" title="Go daemon" detail="HTTP API" parts="[&#x22;SSE events&#x22;, &#x22;Terminal mux&#x22;]" />',
+      "  </DiagramColumn>",
+      "</Diagram>",
+    ].join("\n");
+    expect(expandComponents(input)).toBe(
+      [
+        "How it connects:",
+        "",
+        "1. **Clients**: Desktop app (Electron and React); ao CLI",
+        "2. **Daemon**: Go daemon (HTTP API, SSE events, Terminal mux)",
+        "",
+        "Only the daemon opens SQLite.",
+      ].join("\n"),
+    );
+  });
+
+  it("unwraps steps, accordions and callouts, dedenting their content", () => {
+    const input = [
+      "## Heading",
+      "",
+      "<Steps>",
+      "  <Step>",
+      "    Do it.",
+      "",
+      "    ```bash",
+      "    ao setup",
+      "    ```",
+      "  </Step>",
+      "</Steps>",
+      "",
+      "<Accordions>",
+      '  <Accordion title="The daemon is down">',
+      "    Run `ao start`.",
+      "  </Accordion>",
+      "</Accordions>",
+      "",
+      '<Callout type="warn">',
+      "  Back up first.",
+      "</Callout>",
+      "",
+      "- a",
+    ].join("\n");
+    expect(expandComponents(input)).toBe(
+      [
+        "## Heading",
+        "",
+        "Do it.",
+        "",
+        "```bash",
+        "ao setup",
+        "```",
+        "",
+        "### The daemon is down",
+        "",
+        "Run `ao start`.",
+        "",
+        "**Warning**",
+        "",
+        "Back up first.",
+        "",
+        "- a",
+      ].join("\n"),
+    );
+  });
+
+  it("points site links at Markdown copies and leaves file links alone", () => {
+    expect(expandComponents("See [forks](/guides/session-forks#at-a-turn) and ![b](/docs/images/b.png).")).toBe(
+      "See [forks](https://docs.orchestrator.inc/guides/session-forks.md#at-a-turn) and ![b](/docs/images/b.png).",
+    );
   });
 });

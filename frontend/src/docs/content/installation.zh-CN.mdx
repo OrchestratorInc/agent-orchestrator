@@ -12,6 +12,17 @@ translatedFrom: 282b3a04bf68
 
 桌面应用是标准的安装方式。它管理本地守护进程，不需要全局的 `ao` 命令，并会在启动后和运行期间检查更新。
 
+<span id="install-the-cli-only" />
+## 只安装 CLI
+
+在 macOS 和 Linux（arm64 / x64）上，可以不安装桌面应用，只安装 `ao` 及其守护进程。安装脚本会从最新版本下载主机包，校验 SHA-256，安装到 `~/.ao/host`，并写入 `~/.local/bin/ao`。不需要 `sudo`。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+然后在仓库中运行 `ao setup`。之后用 `ao update` 更新。选项请参阅[英文版](/installation#install-the-cli-only)。
+
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />
 ## 用包管理器安装

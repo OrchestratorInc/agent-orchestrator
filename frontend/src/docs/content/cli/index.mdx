@@ -1,21 +1,31 @@
 ---
-title: CLI reference
-description: Commands provided by the current Go CLI.
+title: CLI guide
+description: How to run the ao CLI, the commands agents and scripts use most, their JSON output and exit codes.
 ---
 
-The `ao` CLI is a thin client for the local desktop app's daemon. Commands that operate on projects and sessions require the app and its daemon to be running. `ao start` opens or downloads the app, `ao status` inspects daemon state even when it is stopped, and `ao doctor` checks the local environment without requiring a running daemon. Run `ao <command> --help` to see flags supported by your installed version.
+The `ao` CLI talks to the local Orchestrator daemon. The desktop app runs that daemon for you; on a server or in a terminal-only setup, `ao serve` runs it without the app (`ao setup` starts it when needed). Commands that work on projects and sessions need a running daemon. `ao status` inspects the daemon even when it is stopped, and `ao doctor` checks the local environment without one. Run `ao <command> --help` for the flags of your installed version, or see the [command reference](/cli/commands) for every command.
 
 **Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and `ao task wait <task-id> --until done` waits for its result (`ao task status <task-id>` checks once). Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
 
 ## Run the CLI
 
-The desktop app bundles the CLI and links it onto your PATH on first launch when it can (see below). Until it is linked, run it by its full path. On macOS:
+There are two ways to get `ao`:
 
-```bash
-"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao" status
-```
+- **CLI only.** The one-line installer downloads the headless host package for macOS or Linux (arm64 or x64) from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host` and writes `~/.local/bin/ao`. It needs no `sudo` and installs no desktop app. Run it again to update; add `--nightly` for the newest nightly or `--version X.Y.Z` for one release.
 
-On Windows and Linux the binary is `daemon/ao` (`ao.exe` on Windows) inside the app's `resources` folder.
+  ```bash
+  curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+  ```
+
+  Put `~/.local/bin` on your `PATH` if it isn't already (the installer prints the line to add), or set `AO_INSTALL_BIN_DIR` to write `ao` somewhere else. `ao update` updates this install later.
+
+- **With the desktop app.** The app bundles `ao` and links it onto your `PATH` on first launch when it can (see below). Until it is linked, run it by its full path. On macOS:
+
+  ```bash
+  "/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao" status
+  ```
+
+  On Windows and Linux the binary is `daemon/ao` (`ao.exe` on Windows) inside the app's `resources` folder.
 
 To use the short `ao` name in any terminal on macOS or Linux, open **Settings → General** and choose **Install** beside **ao command**. A new install makes this link by itself on first launch, when no `ao` is on your `PATH` yet and one of `/usr/local/bin`, `/opt/homebrew/bin` (macOS), `~/.local/bin` or `~/bin` is on your `PATH` and writable without a password. When none of those folders can be used, **Install** puts the link in `~/.local/bin` and offers **Add to PATH**, which adds one line to your shell startup file (`.zshrc`, fish's `config.fish`, or `.bashrc` on Linux). The link stays up to date with the app. On macOS, move the app to Applications first; an AppImage install does not show this row. Sessions that Orchestrator starts already have `ao` on their PATH.
 
@@ -23,38 +33,11 @@ To have a coding agent run these commands for you, see [Set up with your coding 
 
 ## Command tree
 
-```text
-ao
-├── start                         Open the desktop app (download it when needed)
-├── stop                          Stop the local daemon
-├── status                        Show daemon health
-├── serve                         Run the daemon without the desktop app
-├── service                       install, status, uninstall (keep serve running)
-├── update                        Update a CLI-only install to the newest release
-├── setup                         Set up the daemon, agent, GitHub and project in one command
-├── doctor                        Check the local Orchestrator environment
-├── agent ls                      List built-in agent adapters and readiness
-├── project                       add, ls, get, set-config, rm
-├── spawn                         Create a worker or orchestrator session
-├── task                          start, status, wait: hand off a task and check it started
-├── session                       ls, get, kill, restore, rename, cleanup, delete,
-│                                 claim-pr, exit-agent, resume-agent
-├── automation                    create, list, get, update, delete, run, runs
-├── report                        Report worker progress or artifacts
-├── orchestrator ls               List orchestrator sessions
-├── send                           Send a message to a session
-├── pr                             merge, resolve-comments
-├── review                         ls, trigger, cancel, submit
-├── preview                        select/clear a target; start, status, stop a server
-├── browser                        Control the selected session browser
-├── login, logout                  Sign in to your Orchestrator account
-├── hosts                          List your machines; status, share, pair, devices
-├── import                         Import projects from legacy product data
-├── completion                     Generate shell completions
-└── version                        Print build information
-```
+Every public command, with what it does. The [command reference](/cli/commands) lists each subcommand and flag, generated from the CLI itself.
 
-This reference omits internal commands such as `daemon`, `hooks`, `launch`, `agent-process`, and `pty-host`. `ao dev` is a developer launcher; see the repository development guide for source builds.
+{/* cliref:overview */}
+
+Hidden runtime commands such as `daemon`, `hooks`, `launch`, `agent-process` and `pty-host` are not listed: the app and its sessions run them, not you.
 
 ## Desktop and daemon
 
@@ -407,7 +390,7 @@ ao report --done --note "Focused tests passed"
 
 ## Agent tokens and limits
 
-Unreleased: an agent that runs `ao` from outside the app can have its own token, and the daemon holds that token to a limit. A caller with no token on this machine is still you, with no limit.
+An agent that runs `ao` from outside the app can have its own token, and the daemon holds that token to a limit. A caller with no token on this machine is still you, with no limit.
 
 ```bash
 ao token create ci-bot --level operate --project my-app --expires 30d
@@ -514,13 +497,13 @@ Sign in to your Orchestrator account, run commands on any of its machines, and l
 | `AO_SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown limit. It also scales how long a starting daemon waits for a previous daemon to release the data directory (9 × this + 18 s). |
 | `AO_SESSION_ID` | unset | Current session context for preview, browser, and in-session calls. |
 | `AO_PROJECT_ID` | unset | Current project context for spawn resolution. |
-| `AO_TOKEN` | unset | Unreleased: the agent token the CLI presents. The caller is then held to that token's limit. |
+| `AO_TOKEN` | unset | The agent token the CLI presents. The caller is then held to that token's limit. |
 
 All current Orchestrator application state stays under `~/.ao` unless `AO_DATA_DIR` or `AO_RUN_FILE` overrides it. The one file outside it is the service definition that `ao service install` writes, which holds no state.
 
 ## Report a problem
 
-Unreleased: `ao triage` collects bounded, redacted diagnostics and opens Claude Code
+`ao triage` collects bounded, redacted diagnostics and opens Claude Code
 or Codex to help draft a report, even with the daemon down. Files go under
 `$AO_DATA_DIR/triage` when set, otherwise `~/.ao/triage`. After the agent exits,
 review the text and answer `[y/N]` before posting. Use `--no-launch` to prepare

@@ -3,30 +3,32 @@ title: Set up with your coding agent
 description: Ask Claude Code, Codex, or another coding agent to register your project and start its orchestrator.
 ---
 
-After you [install the desktop app](/installation), a coding agent can do the rest of the setup. Two steps stay with you: signing in to the agent, and signing in to GitHub with `gh auth login`.
+After you [install Orchestrator](/installation), a coding agent can do the rest of the setup. Two steps stay with you: signing in to the agent, and signing in to GitHub with `gh auth login`.
 
 ## Ask an agent inside Orchestrator
 
-1. Click **+** next to **Projects**, choose **On this computer**, then **Start a standalone agent**.
+1. Start a chat with any agent: on the Home page choose **Start a standalone agent**, or press **+** (**New session**) in the sidebar.
 2. Send a request like this one:
 
-```text
+```text title="Prompt"
 Set up Orchestrator for my repository at /path/to/repo: register it as a project, start its orchestrator, and tell me where to click next.
 ```
 
 Agents that Orchestrator starts already have the `ao` command on their PATH and a guide to it.
 
-If the page says **No agent is ready**, install and sign in to one under **Settings → Agents** first.
+If it says **No agent is ready**, install and sign in to one under **Settings → Agents** first.
 
 ## Ask an agent outside Orchestrator
 
-An agent in your own terminal needs the bundled CLI, which a new install does not add to your PATH. See [Run the CLI](/cli#run-the-cli). Give the agent [Use Orchestrator from your coding agent](/agent-setup#start-here), which starts with one command:
+An agent in your own terminal needs `ao` on its `PATH`. The one-line installer (`curl -fsSL https://orchestrator.inc/cli/install.sh | sh`, macOS and Linux) puts it in `~/.local/bin`; with the desktop app, link the bundled copy as [Run the CLI](/cli#run-the-cli) describes. Then point the agent at [Use Orchestrator from your coding agent](/agent-setup), or at its Markdown copy, `https://docs.orchestrator.inc/agent-setup.md`. It starts with one command:
 
 ```bash
 ao setup --path <absolute-path> --json
 ```
 
-It starts the daemon, picks an agent, checks that it is signed in, registers the repository and lists anything that needs you. Then `ao task start "<brief>" --project <project-id> --wait` hands the project a task, using the `project.id` that `ao setup` printed (outside the repository, `ao task start` can't tell which project you mean), and `ao task status <task-id>` checks on it.
+It starts the daemon, picks an agent, checks that it is signed in, registers the repository and lists anything that needs you. Then `ao task start "<brief>" --project <project-id> --wait --json` hands the project a task, using the `project.id` that `ao setup` printed (outside the repository, `ao task start` can't tell which project you mean), and `ao task wait <task-id> --until done --json` waits for the result.
+
+To give that agent the full guide to the `ao` commands, run `ao skills install`. To give it Orchestrator's tools over MCP, add `ao mcp` to it, for example `claude mcp add orchestrator -- ao mcp`.
 
 If `ao setup` is not available in your version, follow these steps instead:
 

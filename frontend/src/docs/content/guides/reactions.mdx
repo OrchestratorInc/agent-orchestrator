@@ -1,6 +1,6 @@
 ---
 title: Handle CI and review feedback
-description: Practical guidance for AO's built-in CI, review, conflict, and notification behavior.
+description: Practical guidance for Orchestrator's built-in CI, review, conflict, and notification behavior.
 ---
 
 Orchestrator routes CI failures, review feedback, and merge conflicts with built-in rules. These rules are not configured through a project `reactions:` field. See [Migration](/migration) before reusing old configuration examples.
@@ -20,7 +20,7 @@ The one-argument form uses `AO_SESSION_ID` and is preferred inside a worker sess
 
 Orchestrator then routes failing checks, requested changes, unresolved comments, and eligible merge conflicts to that session. Delivery is mode-aware, so the same workflow works for structured Chat and Terminal UI.
 
-Each session has two switches in its inspector: "Automatically fix CI failures", which also covers merge conflicts, and "Automatically fix review comments". To review someone else's PR without being sent its feedback, claim it as a review. That turns both switches off, along with native auto-review, before the claim:
+Each session has two switches in its inspector: **Automatically fix CI failures**, which also covers merge conflicts, and **Automatically fix review comments**. To review someone else's PR without being sent its feedback, claim it as a review. That turns both switches off, along with native auto-review, before the claim:
 
 ```bash
 ao session claim-pr <pr-number-or-url> --no-takeover --review
@@ -34,24 +34,26 @@ Orchestrator remembers the feedback it has already sent. It sends another messag
 
 ## Know what requires a human
 
-The notification center provides durable read/unread history for:
+The notification bell in the sidebar footer keeps a durable read/unread history of events that need a person, including:
 
-- a session waiting for input;
+- an agent that needs your input or approval;
+- a pull request an agent opened;
+- a review that finished or asked for changes;
 - a pull request ready to merge;
 - a merged pull request;
 - a pull request closed without merging.
 
-Click a notification to open its session or PR context. Desktop toasts supplement the durable history while the app is running.
+Click a notification to open its session or PR context. Desktop alerts supplement the durable history while the app is running. Choose which kinds notify you in **Settings → Notifications → Manage notifications**.
 
 ## Intervene manually
 
 Send a focused instruction to a session from its Chat composer or Terminal UI. The CLI equivalent is:
 
 ```bash
-ao send --help
+ao send --session <session-id> --message "Rerun the failing test and fix it"
 ```
 
-Use the help output for the current target and message flags. For an independent code review, use `ao review trigger <worker-session-id>`.
+Add `--steer` to change an active Chat turn, or `--wait` to block until the session finishes its next turn. Run `ao send --help` for every flag. For an independent code review, use `ao review trigger <worker-session-id>`.
 
 Merge is always an explicit action:
 
@@ -63,7 +65,7 @@ For work on a schedule, use **Automations** rather than lifecycle reaction keys.
 
 ## Switch interfaces when useful
 
-For compatible Claude Code and Codex sessions, choose **Switch to chat UI** or **Switch to terminal UI**. Orchestrator keeps the session and worktree, then finishes or interrupts active work as directed before replacing the controller.
+For compatible Claude Code and Codex sessions, choose **Switch to chat UI** or **Switch to terminal UI** from the session tab's **⋮** menu. Orchestrator keeps the session and worktree, then finishes or interrupts active work as directed before replacing the controller.
 
 <Callout type="info">
 	The [Dashboard guide](/dashboard#switch-interfaces) explains what happens to conversation history when you switch interfaces.
