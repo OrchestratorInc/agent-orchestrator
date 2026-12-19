@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDaemonOutputForwarder, defaultDaemonLogLevel } from "./daemon-output-log";
 import { createDesktopLogWriter, initializeDesktopLog } from "./desktop-log";
 
 // Windows reports no separate owner, group and other permission bits.
@@ -47,5 +48,29 @@ describe("desktop.log", () => {
 		const text = readFileSync(path.join(dir, "desktop.log"), "utf8");
 		for (const word of ["hello", "warning", "failure", "uncaught"]) expect(text).toContain(word);
 		for (const original of originals) expect(original).toHaveBeenCalledOnce();
+	});
+});
+describe("daemon output in desktop.log", () => {
+	const forward = (chunks: string[]) => {
+		const logged: string[] = [];
+		const forwarder = createDaemonOutputForwarder((text) => logged.push(text));
+		for (const chunk of chunks) forwarder.write(chunk);
+		forwarder.flush();
+		return logged;
+	};
+	const slog = (level: string) => `time=2026-12-18T10:00:00.000+05:30 level=${level} msg="x"\n`;
+	it("leaves every daemon log line to daemon.log", () => {
+		const out = ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "DEBUG-2", "INFO+2"].map(slog).join("");
+		expect(forward([out.slice(0, 50), out.slice(50)])).toEqual([]);
+	});
+	it("keeps every line of a panic split across chunks", () => {
+		const logged = forward([slog("DEBUG") + "panic: boom\n\ngorout", "ine 1 [running]:\nmain.main()\r\n", "\tmain.go:5"]);
+		expect(logged.join("\n")).toBe("panic: boom\ngoroutine 1 [running]:\nmain.main()\n\tmain.go:5");
+	});
+	it("defaults packaged daemons to info and source runs to trace unless a level is set", () => {
+		expect(defaultDaemonLogLevel({ isPackaged: true, env: {} })).toBe("info");
+		expect(defaultDaemonLogLevel({ isPackaged: false, env: {} })).toBe("trace");
+		expect(defaultDaemonLogLevel({ isPackaged: true, env: { AO_LOG_LEVEL: "debug" } })).toBeUndefined();
+		expect(defaultDaemonLogLevel({ isPackaged: true, env: {}, shellEnv: { AO_LOG_LEVEL: "warn" } })).toBeUndefined();
 	});
 });
