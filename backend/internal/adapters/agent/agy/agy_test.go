@@ -13,6 +13,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -605,4 +606,14 @@ func TestNativeConversationExistsModeScoped(t *testing.T) {
 func TestErrorOriginStack(t *testing.T) {
 	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
 	errorstest.RequireOriginStack(t, err, "adapters/agent/agy")
+}
+
+func TestWindowsFallbackIncludesNativeInstallerPath(t *testing.T) {
+	want := filepath.Join("agy", "bin", "agy.exe")
+	for _, candidate := range agyBinarySpec.WinPaths {
+		if candidate.Base == binaryutil.WinLocalAppData && filepath.Join(candidate.Parts...) == want {
+			return
+		}
+	}
+	t.Fatalf("WinPaths missing %%LOCALAPPDATA%%\\%s", want)
 }

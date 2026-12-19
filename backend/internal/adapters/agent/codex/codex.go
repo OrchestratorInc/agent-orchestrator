@@ -282,8 +282,18 @@ func (p *Plugin) NativeConversationExists(
 	if resolved, err := filepath.EvalSymlinks(sessionsDir); err == nil {
 		sessionsDir = resolved
 	}
-	err := filepath.WalkDir(sessionsDir, func(_ string, entry fs.DirEntry, walkErr error) error {
+	var deniedErr error
+	err := filepath.WalkDir(sessionsDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			// An unreadable descendant must not hide a readable rollout in a
+			// sibling folder; remember it and keep walking. Root errors and
+			// non-permission errors keep their existing behavior.
+			if path != sessionsDir && errors.Is(walkErr, fs.ErrPermission) {
+				if deniedErr == nil {
+					deniedErr = walkErr
+				}
+				return nil
+			}
 			return walkErr
 		}
 		if err := ctx.Err(); err != nil {
@@ -307,6 +317,10 @@ func (p *Plugin) NativeConversationExists(
 	}
 	if err != nil {
 		return false, errors.Errorf("codex: inspect rollout root %s: %w", sessionsDir, err)
+	}
+	if !found && deniedErr != nil {
+		// Incomplete scan with no match: inconclusive, not "absent".
+		return false, errors.Errorf("codex: inspect rollout root %s: %w", sessionsDir, deniedErr)
 	}
 	return found, nil
 }
