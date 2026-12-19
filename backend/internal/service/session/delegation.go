@@ -139,7 +139,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	// The worker spawn is the commit point. Background title
 	// generation must never hold the new-task response open. A promptless worker
 	// stays idle with its provisional title until the user supplies instructions.
-	if (prompt != "" || len(in.Attachments) > 0) && project.Kind.WithDefault() == domain.ProjectKindScratch && !worker.ClientRequestCommitted {
+	if (prompt != "" || len(in.Attachments) > 0) && project.Kind.WithDefault() == domain.ProjectKindScratch {
 		s.refineSessionTitleInBackground(worker.ID, delegatedTaskDisplayName(domain.WithoutRelayHeader(in.Brief)), in)
 	}
 	return DelegateTaskOutcome{WorkerID: worker.ID}, nil
