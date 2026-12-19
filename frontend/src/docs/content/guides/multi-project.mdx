@@ -29,7 +29,7 @@ Scratch projects use plain directories managed by Orchestrator. For work without
 
 ## Give each project its own roles
 
-Open each project's settings (its row menu → **Project settings**). **Agents** sets the worker, orchestrator, and reviewer agents and their models; **Scripts** holds setup and cleanup steps; **General** holds the automatic review default. Set worker and orchestrator rules with `ao project set-config`. Select the global **Default session interface** in **Settings → General**; override it per task. Project configuration is typed and independent; changing one project does not set global YAML defaults for the others.
+Open each project's settings (its row menu → **Project settings**). **Agents** sets the worker, orchestrator, and reviewer agents and their models; **Scripts** holds setup and cleanup steps; **General** holds the automatic review default. Set worker and orchestrator rules with `ao project set-config`. Select the global **Default session interface** in **Settings → General**. From the CLI, `ao spawn --mode chat|tui` overrides it for one session; if Chat cannot start, New task offers **Create as Terminal UI**. Project configuration is typed and independent; changing one project does not set global YAML defaults for the others.
 
 ## Spawn in the right project
 
