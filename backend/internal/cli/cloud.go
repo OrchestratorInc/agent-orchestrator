@@ -94,16 +94,24 @@ const cloudReasonMaxRunes = 140
 func newCloudCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cloud",
-		Short: "Check whether Orchestrator Cloud would help, and suggest it to the user",
-		Long: `Check whether this computer is strained and moving work to Orchestrator
-Cloud would help, and ask the desktop app to suggest it to the user.
+		Short: "Start Orchestrator Cloud standalone agents, manage cloud sessions, or suggest cloud",
+		Long: `Work with Orchestrator Cloud from the terminal.
 
-The app decides: it applies the user's switch, snoozes and caps, and the user
-chooses. Run these from inside an AO session.`,
-		Example: `  ao cloud advise --json --workers 6
+login, logout, whoami, org, agent and session sign in to Orchestrator Cloud
+with a code you approve on any device, start standalone agents and manage
+cloud sessions. They need no desktop app or daemon.
+
+advise and suggest check whether this computer is strained and moving work to
+Orchestrator Cloud would help, and ask the desktop app to suggest it to the
+user. The app decides: it applies the user's switch, snoozes and caps, and the
+user chooses. Run those from inside an AO session.`,
+		Example: `  ao cloud login
+  ao cloud agent spawn --harness claude-code "Summarize the latest Go release notes"
+  ao cloud advise --json --workers 6
   ao cloud suggest --reason "6 parallel workers on a Mac at 86% memory" --workers 6`,
 	}
 	cmd.AddCommand(newCloudAdviseCommand(ctx), newCloudSuggestCommand(ctx))
+	addCloudCLICommands(ctx, cmd)
 	return cmd
 }
 
