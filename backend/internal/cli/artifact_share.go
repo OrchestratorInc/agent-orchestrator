@@ -655,13 +655,20 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 			return shareResult{}, err
 		}
 		files := []map[string]string{}
-		found, skipped := sharepage.Files(file, html)
+		found, skipped, scriptPaths := sharepage.Scan(file, html)
 		for _, skip := range skipped {
 			leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
 		}
+		report := sharepage.NewGuessReport(scriptPaths)
 		for index, used := range found {
 			artifact, ok := byPath[used.Relative]
+			if used.Guessed && !ok {
+				continue
+			}
+			report.Found(used)
 			switch {
+			case used.Video:
+				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipVideo+")")
 			case index >= sharepage.MaxLookups || len(files) >= sharepage.MaxFiles:
 				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipLimit+")")
 			case !ok:
@@ -673,6 +680,9 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 				versions[used.Relative] = artifact.SHA256
 				files = append(files, map[string]string{"path": used.Served, "artifactPath": used.Relative, "sha256": artifact.SHA256})
 			}
+		}
+		for _, skip := range report.Skipped() {
+			leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
 		}
 		body["files"] = files
 	}

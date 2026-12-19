@@ -368,7 +368,9 @@ export type CloudSharePageFileSkipReason =
 	/** From a known CDN, past the most files a page copies. */
 	| "library_limit"
 	/** From a known CDN, on a page in a cloud session: not copied there yet. */
-	| "cloud_session";
+	| "cloud_session"
+	/** A path a script builds, shown as "icons/…", that no file was found for. */
+	| "script_path";
 
 /** One file a shared page uses that was left out: the reference as the page writes it, and why. */
 export interface CloudSharePageFileSkip {

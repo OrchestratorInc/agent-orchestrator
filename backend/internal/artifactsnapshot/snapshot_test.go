@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -125,7 +127,7 @@ func TestPreparePageFiles(t *testing.T) {
 			t.Errorf("%s artifact path = %q", f.Path, f.ArtifactPath)
 		}
 	}
-	want := []string{"img/bg.png", "icon.png", "img/chart.png", "img/chart@2x.png"}
+	want := []string{"img/bg.png", "icon.png", "img/chart.png", "img/chart@2x.png", "scripted.png"}
 	if len(served) != len(want) {
 		t.Fatalf("files = %v, want %v", served, want)
 	}
@@ -506,5 +508,34 @@ func TestIdleSnapshotsAreSweptWithoutARequest(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "snapshots", view.ID)); !os.IsNotExist(err) {
 		t.Fatalf("snapshot dir still there: %v", err)
+	}
+}
+
+func TestPrepareReportsGuessesThatCannotGo(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "artifacts", "s1")
+	var names strings.Builder
+	for i := range sharepage.MaxFiles + 1 {
+		name := fmt.Sprintf("p%d.jpg", i)
+		fmt.Fprintf(&names, "%q,", name)
+		write(t, filepath.Join(artifacts, "site", "photos", name), "p")
+	}
+	write(t, filepath.Join(artifacts, "site", "clips", "a.mp4"), "v")
+	write(t, filepath.Join(artifacts, "site", "index.html"), "<script>const all = ["+names.String()+"]; i.src = `photos/${x}`; const n = 'a.mp4'; v.src = 'clips/' + n; w.src = 'gone/' + n;</script>")
+
+	view, err := New(filepath.Join(root, "snapshots")).Prepare(context.Background(), "s1", artifacts, "site/index.html")
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if len(view.Files) != sharepage.MaxFiles {
+		t.Errorf("files = %d, want %d", len(view.Files), sharepage.MaxFiles)
+	}
+	got := map[string]string{}
+	for _, skip := range view.Skipped {
+		got[skip.Reference] = skip.Reason
+	}
+	want := map[string]string{fmt.Sprintf("photos/p%d.jpg", sharepage.MaxFiles): sharepage.SkipLimit, "clips/a.mp4": sharepage.SkipVideo, "gone/…": sharepage.SkipScriptPath}
+	if !maps.Equal(got, want) {
+		t.Errorf("skipped = %v, want %v", got, want)
 	}
 }

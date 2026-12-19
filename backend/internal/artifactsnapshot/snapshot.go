@@ -283,41 +283,67 @@ func (s *Store) fill(ctx context.Context, snap *snapshot, artifactDir, relPath s
 }
 
 func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, page string) error {
-	lookups, skipped := sharepage.Files(snap.path, page)
+	lookups, skipped, scriptPaths := sharepage.Scan(snap.path, page)
 	snap.versions = map[string]string{}
 	total := snap.main.size
+	report := sharepage.NewGuessReport(scriptPaths)
+	leave := func(lookup sharepage.File, reason string) {
+		if !lookup.Guessed {
+			report.Found(lookup)
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: reason})
+		}
+	}
 	for index, lookup := range lookups {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if index >= sharepage.MaxLookups || len(snap.pageFiles) >= sharepage.MaxFiles {
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipLimit})
+		full := len(snap.pageFiles) >= sharepage.MaxFiles
+		if index >= sharepage.MaxLookups || (full && !lookup.Guessed) {
+			leave(lookup, sharepage.SkipLimit)
+			if lookup.Guessed {
+				report.Cut(lookup)
+			}
 			continue
 		}
 		relative, source, info, err := resolve(realRoot, lookup.Relative)
 		switch {
+		case lookup.Guessed && errors.Is(err, ErrChanged):
+			continue
 		case errors.Is(err, ErrNotFound):
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipMissing})
-			snap.versions[lookup.Relative] = ""
+			leave(lookup, sharepage.SkipMissing)
+			if !lookup.Guessed {
+				snap.versions[lookup.Relative] = ""
+			}
 			continue
 		case errors.Is(err, ErrInvalid):
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipOutside})
+			leave(lookup, sharepage.SkipOutside)
 			continue
 		case err != nil:
 			return err
 		}
 		// A symlink in the page's folder may lead out of it: only what is in it goes.
-		if !sharepage.InFolder(snap.path, relative) {
+		if !sharepage.InFolder(snap.path, relative) || (lookup.Guessed && !sharepage.GuessedType(relative)) {
 			_ = source.Close()
-			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipOutside})
+			leave(lookup, sharepage.SkipOutside)
 			continue
 		}
-		if total+info.Size() > MaxSnapshotBytes {
+		report.Found(lookup)
+		if lookup.Video {
+			_ = source.Close()
+			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipVideo})
+			continue
+		}
+		if full || total+info.Size() > MaxSnapshotBytes {
 			_ = source.Close()
 			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: sharepage.SkipLimit})
 			continue
 		}
-		copied, err := copyInto(ctx, source, info, filepath.Join(snap.dir, fmt.Sprint(len(snap.pageFiles)+1)))
+		target := filepath.Join(snap.dir, fmt.Sprint(len(snap.pageFiles)+1))
+		copied, err := copyInto(ctx, source, info, target)
+		if lookup.Guessed && errors.Is(err, ErrChanged) {
+			_ = os.Remove(target)
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -327,6 +353,7 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 		total += copied.size
 		snap.pageFiles = append(snap.pageFiles, copied)
 	}
+	skipped = append(skipped, report.Skipped()...)
 	snap.skipped = skipped
 	return nil
 }

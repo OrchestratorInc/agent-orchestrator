@@ -26176,6 +26176,7 @@ components:
           - limit
           - svg_use
           - video
+          - script_path
           type: string
         reference:
           description: The reference as the page writes it.
