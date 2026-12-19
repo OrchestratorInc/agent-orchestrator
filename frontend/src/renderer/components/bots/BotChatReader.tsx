@@ -1,6 +1,7 @@
-import { type DragEvent, type ReactNode, useEffect } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { botChatItems } from "../../lib/bot-chat";
+import { botBubbleColorVar } from "../../lib/bot-palette";
 import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
@@ -77,7 +78,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 					{/* Every message goes straight to the bot: none waits in a queue. */}
 					<SendsDirectly.Provider value>
 						{/* Text here can be selected, but nothing is picked up and dragged: not a selection, a link or a worker's card. A row made to be dragged, such as a queued message, still is. */}
-						<div className="contents" data-testid="bot-chat-no-drag" onDragStart={keepInPlace}>
+						<div className="contents" data-testid="bot-chat-no-drag" data-bot-bubbles={style === "bubbles" && botBubbleColorVar(bot.color) ? "" : undefined} style={{ "--bot-bubble": botBubbleColorVar(bot.color) } as CSSProperties} onDragStart={keepInPlace}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
 							<CloudSessionChatSurface key={home.id} session={home} {...chat} />
