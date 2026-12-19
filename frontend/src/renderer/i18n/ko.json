@@ -3017,6 +3017,8 @@
 	"shell.harnessUpdate.updatingMany_one": "에이전트 {{count}}개 업데이트 중",
 	"shell.harnessUpdate.updatingMany_other": "에이전트 {{count}}개 업데이트 중",
 	"shell.harnessUpdate.waiting": "대기 중",
+	"shell.harnessUpdate.installingNow": "설치 중",
+	"shell.harnessUpdate.updatingNow": "업데이트 중",
 	"shell.harnessUpdate.updated": "{{agent}} 업데이트됨",
 	"shell.harnessUpdate.failed": "{{agent}} 업데이트 실패",
 	"shell.harnessUpdate.open": "에이전트 설정에서 {{agent}} 열기",

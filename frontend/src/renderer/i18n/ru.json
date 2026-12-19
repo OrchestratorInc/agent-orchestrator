@@ -3567,6 +3567,8 @@
 	"shell.harnessUpdate.updatingMany_many": "Обновление {{count}} агентов",
 	"shell.harnessUpdate.updatingMany_other": "Обновление {{count}} агента",
 	"shell.harnessUpdate.waiting": "Ожидание",
+	"shell.harnessUpdate.installingNow": "Установка",
+	"shell.harnessUpdate.updatingNow": "Обновление",
 	"shell.harnessUpdate.updated": "{{agent}} обновлён",
 	"shell.harnessUpdate.failed": "Сбой обновления {{agent}}",
 	"shell.harnessUpdate.open": "Открыть {{agent}} в настройках агентов",

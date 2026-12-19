@@ -3078,6 +3078,8 @@
 	"shell.harnessUpdate.updatingMany_other": "Actualizando {{count}} agentes",
 	"shell.harnessUpdate.updatingMany_many": "Actualizando {{count}} agentes",
 	"shell.harnessUpdate.waiting": "En espera",
+	"shell.harnessUpdate.installingNow": "Instalando",
+	"shell.harnessUpdate.updatingNow": "Actualizando",
 	"shell.harnessUpdate.updated": "{{agent}} actualizado",
 	"shell.harnessUpdate.failed": "Error al actualizar {{agent}}",
 	"shell.harnessUpdate.open": "Abrir {{agent}} en la configuración de Agentes",

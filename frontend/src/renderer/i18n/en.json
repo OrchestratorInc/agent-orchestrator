@@ -3557,6 +3557,8 @@
 	"shell.harnessUpdate.updatingMany_one": "Updating {{count}} agent",
 	"shell.harnessUpdate.updatingMany_other": "Updating {{count}} agents",
 	"shell.harnessUpdate.waiting": "Waiting",
+	"shell.harnessUpdate.installingNow": "Installing",
+	"shell.harnessUpdate.updatingNow": "Updating",
 	"shell.harnessUpdate.updated": "{{agent}} updated",
 	"shell.harnessUpdate.failed": "{{agent}} update failed",
 	"shell.harnessUpdate.open": "Open {{agent}} in Agents settings",

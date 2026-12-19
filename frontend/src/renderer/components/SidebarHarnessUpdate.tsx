@@ -18,10 +18,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type AgentJob = InstallJob & { target: AgentId };
 
+export type HarnessUpdateItem = { agentId: AgentId; percent?: number; waiting: boolean; installing: boolean };
+
 export type HarnessUpdateStrip =
 	| {
 		kind: "active";
 		agents: AgentId[];
+		items: HarnessUpdateItem[];
 		current: AgentJob;
 		percent?: number;
 		waiting: boolean;
@@ -47,6 +50,7 @@ export function harnessUpdateStrip(
 		return {
 			kind: "active",
 			agents: active.map((job) => job.target),
+			items: [current, ...active.filter((job) => job !== current)].map((job) => ({ agentId: job.target, percent: installPercent(job), waiting: isWaitingForIdleJob(job), installing: !installed.has(job.target) })),
 			current,
 			percent: installPercent(current),
 			waiting: isWaitingForIdleJob(current),
@@ -112,21 +116,58 @@ function StripProgress({ percent, waiting, className }: { percent?: number; wait
 	return <ProgressRing className={cn(className, !waiting && "animate-spin motion-reduce:animate-none")} percent={waiting ? 0 : 25} />;
 }
 
-function StripMark({ strip }: { strip: NonNullable<HarnessUpdateStrip> }) {
+const STACKED_AGENTS = 3;
+
+function StripMark({ strip, stacked }: { strip: NonNullable<HarnessUpdateStrip>; stacked: boolean }) {
 	const agentId = strip.kind === "active" ? strip.current.target : strip.outcome.agentId;
+	const queued = stacked && strip.kind === "active" ? strip.items.slice(1).map((item) => item.agentId) : [];
+	const shown = queued.slice(0, STACKED_AGENTS - 1);
 	return (
-		<span className="relative z-[1] grid size-5 place-items-center">
-			{strip.kind === "active" ? <StripProgress className="absolute inset-0 size-5" percent={strip.percent} waiting={strip.waiting} /> : null}
-			<AgentAvatar className="size-icon-xs" decorative provider={agentId} />
-			{strip.kind === "active" ? null : (
-				<span
-					aria-hidden="true"
+		<span className="relative z-[1] flex items-center">
+			<span className="relative z-[3] grid size-5 place-items-center">
+				{strip.kind === "active" ? <StripProgress className="absolute inset-0 size-5" percent={strip.percent} waiting={strip.waiting} /> : null}
+				<AgentAvatar className="size-icon-xs" decorative provider={agentId} />
+				{strip.kind === "active" ? null : (
+					<span
+						aria-hidden="true"
+						className={cn(
+							"absolute -top-0.5 -right-1 size-1.5 rounded-full ring-2 ring-sidebar",
+							strip.kind === "failed" ? "bg-destructive" : "bg-success",
+						)}
+					/>
+				)}
+			</span>
+			{shown.map((queuedId, index) => (
+				<AgentAvatar
 					className={cn(
-						"absolute -top-0.5 -right-1 size-1.5 rounded-full ring-2 ring-sidebar",
-						strip.kind === "failed" ? "bg-destructive" : "bg-success",
+						"relative -ml-1 size-icon-xs [filter:drop-shadow(0_0_1px_var(--color-sidebar))_drop-shadow(0_0_1px_var(--color-sidebar))]",
+						index === 0 ? "z-[2]" : "z-[1]",
 					)}
+					decorative
+					key={queuedId}
+					provider={queuedId}
 				/>
-			)}
+			))}
+			{queued.length > shown.length ? <span className="ml-0.5 text-caption tabular-nums text-passive">+{queued.length - shown.length}</span> : null}
+		</span>
+	);
+}
+
+function StripTooltip({ strip, title, note }: { strip: NonNullable<HarnessUpdateStrip>; title: string; note: string | null }) {
+	const { t } = useTranslation();
+	if (strip.kind !== "active" || strip.items.length < 2) return <>{note ? `${title} · ${note}` : title}</>;
+	return (
+		<span className="flex flex-col gap-1">
+			<span className="font-medium">{title}</span>
+			{strip.items.map((item) => (
+				<span className="flex items-center gap-1.5" key={item.agentId}>
+					<AgentAvatar className="size-icon-xs" decorative provider={item.agentId} />
+					<span className="flex-1">{agentLabel(item.agentId)}</span>
+					<span className="tabular-nums">
+						{item.waiting ? t("shell.harnessUpdate.waiting") : item.percent !== undefined ? `${item.percent}%` : t(item.installing ? "shell.harnessUpdate.installingNow" : "shell.harnessUpdate.updatingNow")}
+					</span>
+				</span>
+			))}
 		</span>
 	);
 }
@@ -161,12 +202,12 @@ function SidebarHarnessUpdateButtonView({ strip, tabIndex, placement, onOpen }: 
 							type="button"
 						>
 							<NavRowHighlight />
-							<StripMark strip={strip} />
+							<StripMark stacked={false} strip={strip} />
 						</Pressable>
 					) : (
 						<Button
 							aria-label={label}
-							className="size-7.5 text-sidebar-foreground"
+							className="h-7.5 min-w-7.5 px-1 text-sidebar-foreground"
 							data-testid={testId}
 							onClick={onOpen}
 							size="none"
@@ -174,11 +215,11 @@ function SidebarHarnessUpdateButtonView({ strip, tabIndex, placement, onOpen }: 
 							type="button"
 							variant="quiet"
 						>
-							<StripMark strip={strip} />
+							<StripMark stacked strip={strip} />
 						</Button>
 					)}
 				</TooltipTrigger>
-				<TooltipContent side={placement === "rail" ? "right" : "top"}>{note ? `${title} · ${note}` : title}</TooltipContent>
+				<TooltipContent side={placement === "rail" ? "right" : "top"}><StripTooltip note={note} strip={strip} title={title} /></TooltipContent>
 			</Tooltip>
 		</>
 	);

@@ -3017,6 +3017,8 @@
 	"shell.harnessUpdate.updatingMany_one": "{{count}} 件のエージェントを更新中",
 	"shell.harnessUpdate.updatingMany_other": "{{count}} 件のエージェントを更新中",
 	"shell.harnessUpdate.waiting": "待機中",
+	"shell.harnessUpdate.installingNow": "インストール中",
+	"shell.harnessUpdate.updatingNow": "更新中",
 	"shell.harnessUpdate.updated": "{{agent}} を更新しました",
 	"shell.harnessUpdate.failed": "{{agent}} の更新に失敗",
 	"shell.harnessUpdate.open": "エージェント設定で {{agent}} を開く",

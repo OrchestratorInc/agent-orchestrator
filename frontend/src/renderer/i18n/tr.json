@@ -3518,6 +3518,8 @@
 	"shell.harnessUpdate.updatingMany_one": "{{count}} ajan güncelleniyor",
 	"shell.harnessUpdate.updatingMany_other": "{{count}} ajan güncelleniyor",
 	"shell.harnessUpdate.waiting": "Bekliyor",
+	"shell.harnessUpdate.installingNow": "Kuruluyor",
+	"shell.harnessUpdate.updatingNow": "Güncelleniyor",
 	"shell.harnessUpdate.updated": "{{agent}} güncellendi",
 	"shell.harnessUpdate.failed": "{{agent}} güncellemesi başarısız oldu",
 	"shell.harnessUpdate.open": "Ajanlar ayarlarında aç: {{agent}}",

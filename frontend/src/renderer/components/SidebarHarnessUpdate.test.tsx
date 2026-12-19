@@ -104,6 +104,25 @@ describe("sidebar harness update strip", () => {
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "claude-code" }));
 	});
 
+	it("stacks the first three agents in the queue, counts the rest, and lists each one's progress on hover", async () => {
+		jobs = [
+			job("codex", "waiting_for_idle", { startedAt: "2026-12-18T10:00:00Z" }),
+			job("claude-code", "installing", { startedAt: "2026-12-18T10:01:00Z", progress: { phase: "downloading", percent: 45 } }),
+			job("cursor", "running", { startedAt: "2026-12-18T10:02:00Z" }),
+			job("opencode-v2", "waiting_for_idle", { startedAt: "2026-12-18T10:03:00Z" }),
+			job("aider", "waiting_for_idle", { startedAt: "2026-12-18T10:04:00Z" }),
+		];
+		mount();
+		const strip = await screen.findByTestId("sidebar-harness-update-active");
+		expect(strip).toHaveTextContent("+2");
+		const tooltip = await tooltipFor(strip);
+		expect(tooltip).toHaveTextContent("Updating 5 agents");
+		expect(tooltip).toHaveTextContent("CodexWaiting");
+		expect(tooltip).toHaveTextContent("Claude Code45%");
+		expect(tooltip).toHaveTextContent("CursorInstalling");
+		expect(tooltip.textContent?.indexOf("Claude Code")).toBeLessThan(tooltip.textContent!.indexOf("Codex"));
+	});
+
 	it("says Waiting while an update waits for idle sessions", async () => {
 		jobs = [job("codex", "waiting_for_idle")];
 		mount();
