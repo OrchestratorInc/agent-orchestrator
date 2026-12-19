@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -385,3 +386,27 @@ func TestClaudeEffortFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudePermissionArgsDowngradesBypassForRoot(t *testing.T) {
+	old := geteuid
+	t.Cleanup(func() { geteuid = old })
+
+	geteuid = func() int { return 0 }
+	if got, want := ClaudePermissionArgs(PermissionBypassPermissions), []string{"--permission-mode", "acceptEdits"}; !slices.Equal(got, want) {
+		t.Errorf("root bypass args = %v, want %v", got, want)
+	}
+	if got, want := ClaudePermissionArgs(PermissionAuto), []string{"--permission-mode", "auto"}; !slices.Equal(got, want) {
+		t.Errorf("root auto args = %v, want %v", got, want)
+	}
+	cmd, err := BuildLaunchCommand(LaunchConfig{Harness: HarnessClaudeCode, Binary: "claude", Permission: PermissionBypassPermissions})
+	if err != nil || slices.Contains(cmd, "bypassPermissions") {
+		t.Errorf("root launch = %v, %v; want no bypassPermissions", cmd, err)
+	}
+
+	geteuid = func() int { return 1000 }
+	if got, want := ClaudePermissionArgs(PermissionBypassPermissions), []string{"--permission-mode", "bypassPermissions"}; !slices.Equal(got, want) {
+		t.Errorf("non-root bypass args = %v, want %v", got, want)
+	}
+}
+
+func init() { geteuid = func() int { return 1000 } }

@@ -547,6 +547,18 @@ func TestClaudeSessionModeUsesAdapterModeIDs(t *testing.T) {
 	}
 }
 
+func TestClaudeSessionModeDowngradesBypassForRoot(t *testing.T) {
+	old := runningAsRoot
+	runningAsRoot = func() bool { return true }
+	t.Cleanup(func() { runningAsRoot = old })
+	if got := claudeSessionMode(ports.PermissionModeBypassPermissions); got != "acceptEdits" {
+		t.Errorf("root bypass mode = %q, want acceptEdits", got)
+	}
+	if got := claudeSessionMode(ports.PermissionModeAuto); got != "auto" {
+		t.Errorf("root auto mode = %q, want auto", got)
+	}
+}
+
 func TestClaudeSessionOptionsUseACPConfigIDs(t *testing.T) {
 	got := claudeSessionOptions(ports.ChatTurnSettings{Model: "sonnet", Effort: "high"})
 	want := []acpdriver.SessionOption{{ID: "model", Value: "sonnet"}, {ID: "effort", Value: "high"}}

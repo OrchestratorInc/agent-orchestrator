@@ -31,6 +31,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
 const minimumNodeMajor = 22
@@ -635,8 +636,15 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 
 const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
+var runningAsRoot = agentruntime.RunningAsRoot
+
 func claudeSessionMode(permission ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(permission) {
+	permission = ports.NormalizePermissionMode(permission)
+	if permission == ports.PermissionModeBypassPermissions && runningAsRoot() {
+		slog.Warn(agentruntime.ClaudeRootDowngradeNotice)
+		permission = ports.PermissionModeAcceptEdits
+	}
+	switch permission {
 	case ports.PermissionModeAcceptEdits:
 		return "acceptEdits"
 	case ports.PermissionModeAuto:
