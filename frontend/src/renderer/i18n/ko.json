@@ -7588,6 +7588,7 @@
 	"projectBots.create.cloudUpgrade": "현재 Orchestrator Cloud 요금제에는 오케스트레이터가 포함되어 있지 않습니다.",
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud에 연결할 수 없습니다. 다시 시도해 주세요.",
 	"projectBots.objectives.writeOwn": "직접 목표 작성",
+	"projectBots.objectives.scratch": "처음부터 만들기",
 	"projectBots.objectives.tooLong": "목표가 너무 깁니다. 계속하려면 줄여 주세요.",
 	"projectBots.create.cloneFromUrl": "URL에서 복제",
 	"projectBots.create.changeFolder": "폴더 변경",

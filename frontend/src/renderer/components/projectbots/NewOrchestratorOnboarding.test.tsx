@@ -99,13 +99,14 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("heading", { name: "What should this orchestrator work toward?" })).toBeInTheDocument();
 		const objectives = screen.getByRole("radiogroup", { name: "Objective" });
 		expect(within(objectives).getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
+			expect.stringContaining("Start from scratch"),
 			expect.stringContaining("PR Reviewer"),
 			expect.stringContaining("QA Engineer"),
 			expect.stringContaining("Security Engineer"),
 		]);
-		// Nothing is picked until the user picks, and Continue waits for it.
-		expect(within(objectives).getAllByRole("radio").map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
-		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+		// It starts from scratch, where writing an objective is optional.
+		expect(within(objectives).getAllByRole("radio").map((radio) => radio.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
+		expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 		await userEvent.click(within(objectives).getByRole("radio", { name: /QA Engineer/ }));
 		// The pick previews on the left by name.
 		expect(screen.getByRole("heading", { name: "QA Engineer" })).toBeInTheDocument();
@@ -129,12 +130,12 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
 	});
 
-	it("takes an objective written in its own box, and names it Orchestrator N", async () => {
+	it("starts from scratch with an optional objective of its own, and names it Orchestrator N", async () => {
 		renderOnboarding();
-		await userEvent.click(screen.getByRole("textbox", { name: "Write your own objective" }));
-		// Focusing the box picks it over the ready objectives, and it needs words before Continue.
-		expect(screen.getByRole("radio", { name: /PR Reviewer/ })).toHaveAttribute("aria-checked", "false");
-		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+		// The box shows only while Start from scratch is picked.
+		await userEvent.click(screen.getByRole("radio", { name: /PR Reviewer/ }));
+		expect(screen.queryByRole("textbox", { name: "Write your own objective" })).toBeNull();
+		await userEvent.click(screen.getByRole("radio", { name: /Start from scratch/ }));
 		await userEvent.type(screen.getByRole("textbox", { name: "Write your own objective" }), "Ship the docs site");
 		// The preview shows what it will work toward as it is written.
 		expect(screen.getByText("Ship the docs site", { selector: "[data-onboarding-preview] h3" })).toBeInTheDocument();
@@ -145,6 +146,14 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "Ship the docs site" });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, []);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { later: true }, done: true });
+	});
+
+	it("makes one from scratch with no objective when the box is left empty", async () => {
+		renderOnboarding();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "" });
 	});
 
 	it("keeps an edited name, and the picked repos, through Back", async () => {

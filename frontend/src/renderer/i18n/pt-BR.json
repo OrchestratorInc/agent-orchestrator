@@ -7839,6 +7839,7 @@
 	"projectBots.create.cloudUpgrade": "Seu plano do Orchestrator Cloud não inclui orquestradores.",
 	"projectBots.create.cloudLoadFailed": "Não foi possível acessar o Orchestrator Cloud. Tente novamente.",
 	"projectBots.objectives.writeOwn": "Escreva seu próprio objetivo",
+	"projectBots.objectives.scratch": "Começar do zero",
 	"projectBots.objectives.tooLong": "Este objetivo é longo demais. Encurte-o para continuar.",
 	"projectBots.create.cloneFromUrl": "Clonar de URL",
 	"projectBots.create.changeFolder": "Alterar pasta",

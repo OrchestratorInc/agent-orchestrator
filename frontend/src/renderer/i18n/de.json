@@ -7588,6 +7588,7 @@
 	"projectBots.create.cloudUpgrade": "Dein Orchestrator-Cloud-Tarif enthält keine Orchestratoren.",
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud ist nicht erreichbar. Versuche es erneut.",
 	"projectBots.objectives.writeOwn": "Eigenes Ziel schreiben",
+	"projectBots.objectives.scratch": "Ohne Vorlage beginnen",
 	"projectBots.objectives.tooLong": "Dieses Ziel ist zu lang. Kürze es, um fortzufahren.",
 	"projectBots.create.cloneFromUrl": "Von URL klonen",
 	"projectBots.create.changeFolder": "Ordner ändern",
