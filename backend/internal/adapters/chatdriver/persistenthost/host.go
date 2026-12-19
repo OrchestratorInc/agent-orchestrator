@@ -177,6 +177,8 @@ type ACPState struct {
 	// before it forwards the notification to the agent, so a controller sends
 	// it only when this is set.
 	KeepsClientState bool `json:"keepsClientState,omitempty"`
+	// ReplacesPendingResult says the host supports atomic ACPReplacePendingResultMetaKey handoffs.
+	ReplacesPendingResult bool `json:"replacesPendingResult,omitempty"`
 	// ClientState is the latest state a controller asked the host to keep for
 	// SessionID: what it learned from the agent's frames and needs to read
 	// later ones, such as the subagents the agent announced.

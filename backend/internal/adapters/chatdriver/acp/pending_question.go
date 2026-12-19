@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -171,12 +172,14 @@ func (c *conversation) runPendingQuestionFallback(
 	if c.pendingQuestion != nil && c.pendingQuestion.toolCallID == toolCallID {
 		c.pendingQuestion = nil
 	}
-	if cancelErr != nil && c.questionContinuation != nil && c.questionContinuation.turnID == turnID {
-		c.questionContinuation = nil
-	}
 	c.mu.Unlock()
 	if cancelErr != nil {
 		c.log.Warn("ACP pending question fallback failed to cancel hung prompt", "turn", turnID, "err", cancelErr)
+		c.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventError,
+			ProviderTurnID: turnID,
+			Err:            errors.Errorf("cancel pending ask_question: %w", cancelErr),
+		})
 	}
 }
 
@@ -190,18 +193,18 @@ func (c *conversation) runQuestionContinuation(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	promptCtx, promptCancel := context.WithCancel(ctx)
-	defer promptCancel()
 
 	c.mu.Lock()
 	interrupted := c.closed || c.detaching || c.elicitationActive || c.activeTurn != turnID ||
 		(c.interrupt != nil && c.interrupt.turnID == turnID)
-	if !interrupted {
-		c.continuationCancel = promptCancel
-	}
+	replacesPending := c.proc != nil && c.proc.acpState != nil && c.proc.acpState.ReplacesPendingResult
 	c.mu.Unlock()
 	if interrupted {
-		c.finishTurnPrompt(turnID, 0, acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil)
+		resp := acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}
+		if eventID != "" {
+			resp.Meta = map[string]any{persistenthost.ACPEventIDMetaKey: eventID}
+		}
+		c.finishTurnPrompt(turnID, 0, resp, nil)
 		return
 	}
 
@@ -212,19 +215,21 @@ func (c *conversation) runQuestionContinuation(
 		Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock(promptText)},
 	}
 	if eventID != "" && c.proc != nil && c.proc.terminate != nil {
-		req.Meta = map[string]any{persistenthost.ACPReplacePendingResultMetaKey: eventID}
+		if replacesPending {
+			req.Meta = map[string]any{persistenthost.ACPReplacePendingResultMetaKey: eventID}
+		} else {
+			ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err := c.conn.NotifyExtension(ackCtx, persistenthost.ACPPromptAckMethod, map[string]string{
+				"eventId": eventID,
+			})
+			ackCancel()
+			if err != nil {
+				c.finishTurnPrompt(turnID, 0, acpsdk.PromptResponse{}, errors.Errorf("acknowledge cancelled question prompt: %w", err))
+				return
+			}
+		}
 	}
-	resp, err := c.conn.Prompt(promptCtx, req)
-
-	c.mu.Lock()
-	c.continuationCancel = nil
-	stopped := c.interrupt != nil && c.interrupt.turnID == turnID
-	c.mu.Unlock()
-	if stopped && promptCtx.Err() != nil {
-		cancelCtx, cancelTimeout := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = c.conn.Cancel(cancelCtx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
-		cancelTimeout()
-	}
+	resp, err := c.conn.Prompt(ctx, req)
 	if c.promptReturned != nil {
 		c.promptReturned(0)
 	}
