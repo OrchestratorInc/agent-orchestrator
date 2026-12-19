@@ -104,7 +104,7 @@ describe("NewOrchestratorOnboarding", () => {
 			expect.stringContaining("QA Engineer"),
 			expect.stringContaining("Security Engineer"),
 		]);
-		// It starts from scratch, where writing an objective is optional.
+		// It starts from scratch; the objective is written, or a template's edited, on the next step.
 		expect(within(objectives).getAllByRole("radio").map((radio) => radio.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
 		expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 		await userEvent.click(within(objectives).getByRole("radio", { name: /QA Engineer/ }));
@@ -113,8 +113,9 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 
 		expect(screen.getByRole("heading", { name: "Meet your orchestrator" })).toBeInTheDocument();
-		// Named after the objective until the name is edited.
+		// Named after the template until the name is edited, with its objective ready to edit.
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("QA Engineer");
+		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue(expect.stringContaining(QA_TEXT));
 		expect(screen.getByText("Hi, I'm QA Engineer.")).toBeInTheDocument();
 		await next();
 
@@ -130,22 +131,39 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
 	});
 
-	it("starts from scratch with an optional objective of its own, and names it Orchestrator N", async () => {
+	it("starts from scratch, takes an objective written on the next step, and names it Orchestrator N", async () => {
 		renderOnboarding();
-		// The box shows only while Start from scratch is picked.
-		await userEvent.click(screen.getByRole("radio", { name: /PR Reviewer/ }));
-		expect(screen.queryByRole("textbox", { name: "Write your own objective" })).toBeNull();
-		await userEvent.click(screen.getByRole("radio", { name: /Start from scratch/ }));
-		await userEvent.type(screen.getByRole("textbox", { name: "Write your own objective" }), "Ship the docs site");
-		// The preview shows what it will work toward as it is written.
-		expect(screen.getByText("Ship the docs site", { selector: "[data-onboarding-preview] h3" })).toBeInTheDocument();
+		expect(screen.getByText("Start from scratch", { selector: "[data-onboarding-preview] h3" })).toBeInTheDocument();
 		await next();
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Orchestrator 3");
+		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("");
+		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "Ship the docs site");
 		await next();
 		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "Ship the docs site" });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, []);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { later: true }, done: true });
+	});
+
+	it("fills the objective from a template, keeps an edit through Back, and starts over on another template", async () => {
+		await start();
+		await next();
+		const objective = () => screen.getByRole("textbox", { name: "Objective" });
+		expect(objective()).toHaveValue(expect.stringContaining("Keep my PR review queue clear."));
+		await userEvent.clear(objective());
+		await userEvent.type(objective(), "Review only the API PRs");
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		await next();
+		expect(objective()).toHaveValue("Review only the API PRs");
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		await userEvent.click(screen.getByRole("radio", { name: /QA Engineer/ }));
+		await next();
+		expect(objective()).toHaveValue(expect.stringContaining(QA_TEXT));
+		await userEvent.clear(objective());
+		await userEvent.type(objective(), "Test the checkout flow");
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: "Test the checkout flow" });
 	});
 
 	it("makes one from scratch with no objective when the box is left empty", async () => {

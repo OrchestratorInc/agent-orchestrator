@@ -17,6 +17,7 @@ import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Textarea } from "../ui/textarea";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
 import { OnboardingBack, OnboardingDialog, type OnboardingStep, PreviewMascot, RadioDot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
@@ -86,30 +87,17 @@ function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective
 	);
 }
 
-/** First in the list and picked to begin with: no ready objective, and an optional box to write one. */
-function ScratchRow({ checked, value, onChange }: { checked: boolean; value: string; onChange: (value: string) => void }) {
+/** First in the list and picked to begin with: no template, the objective is written on the next step. */
+function ScratchRow({ checked }: { checked: boolean }) {
 	const { t } = useTranslation();
 	return (
-		<div className={cn("rounded-lg ring-inset", rowState(checked))}>
-			<RadioGroupPrimitive.Item value="own" className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60")} data-objective="own">
-				<span aria-hidden="true" className="flex h-8 w-9.5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-					<PencilLine className="size-icon-sm" />
-				</span>
-				<span className="min-w-0 flex-1 truncate text-control font-medium text-foreground">{t("projectBots.objectives.scratch")}</span>
-				<RadioDot checked={checked} />
-			</RadioGroupPrimitive.Item>
-			{checked ? (
-				<textarea
-					aria-label={t("projectBots.objectives.writeOwn")}
-					placeholder={t("projectBots.objectives.writeOwn")}
-					value={value}
-					maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
-					rows={2}
-					onChange={(event) => onChange(event.target.value)}
-					className="block w-full resize-none bg-transparent pr-3 pb-2.5 pl-15.5 text-control text-foreground outline-none placeholder:text-muted-foreground"
-				/>
-			) : null}
-		</div>
+		<RadioGroupPrimitive.Item value="own" className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective="own">
+			<span aria-hidden="true" className="flex h-8 w-9.5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+				<PencilLine className="size-icon-sm" />
+			</span>
+			<span className="min-w-0 flex-1 truncate text-control font-medium text-foreground">{t("projectBots.objectives.scratch")}</span>
+			<RadioDot checked={checked} />
+		</RadioGroupPrimitive.Item>
 	);
 }
 
@@ -150,11 +138,13 @@ export function NewOrchestratorOnboarding() {
 	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
 	const addRepos = useAddNewOrchestratorRepos(cloudOrgId);
 	const [step, setStep] = useState<OnboardingStep>("objective");
-	// Starts from scratch: no ready objective, and writing one is optional.
+	// The first step picks a template, Start from scratch to begin with; the next step edits its objective.
 	const [objectiveId, setObjectiveId] = useState<OrchestratorObjectiveId>("own");
-	const [written, setWritten] = useState("");
 	const objective = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === objectiveId);
-	const objectiveText = objective ? t(objective.text) : written.trim();
+	// The template's objective until it is edited; picking another template starts over from that one's.
+	const [edited, setEdited] = useState<string>();
+	const objectiveValue = edited ?? (objective ? t(objective.text) : "");
+	const objectiveText = objectiveValue.trim();
 	// The daemon caps an objective in UTF-8 bytes, which maxLength (UTF-16 units) does not.
 	const objectiveTooLong = new TextEncoder().encode(objectiveText).length > ORCHESTRATOR_OBJECTIVE_MAX_LENGTH;
 
@@ -170,11 +160,12 @@ export function NewOrchestratorOnboarding() {
 	const [color, setColor] = useState<BotColor>(freeColor);
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
-	// A ready objective brings its own bot; writing one's own starts from the next free colour and the Bandleader.
+	// A template brings its own bot; from scratch starts from the next free colour and the Bandleader.
 	const pickObjective = (id: OrchestratorObjectiveId) => {
 		if (id === objectiveId) return;
 		const ready = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === id);
 		setObjectiveId(id);
+		setEdited(undefined);
 		setColor(ready?.color ?? freeColor);
 		setCharacter(ready?.character ?? DEFAULT_BOT_CHARACTER);
 	};
@@ -227,7 +218,7 @@ export function NewOrchestratorOnboarding() {
 	}
 
 	const toRepos = () => {
-		if (shownName.trim()) setStep("repos");
+		if (shownName.trim() && !objectiveTooLong) setStep("repos");
 	};
 	if (step === "character") {
 		return (
@@ -239,7 +230,7 @@ export function NewOrchestratorOnboarding() {
 				footer={
 					<>
 						<OnboardingBack onClick={() => setStep("objective")} />
-						<Button variant="primary" disabled={!shownName.trim()} onClick={toRepos}>
+						<Button variant="primary" disabled={!shownName.trim() || objectiveTooLong} onClick={toRepos}>
 							{t("bots.setup.continue")}
 						</Button>
 					</>
@@ -256,9 +247,21 @@ export function NewOrchestratorOnboarding() {
 						if (event.key === "Enter") toRepos();
 					}}
 				/>
-				<p className="mt-5 mb-2 text-sm font-medium text-foreground">{t("bots.character")}</p>
+				<Label htmlFor="new-orchestrator-objective" className="mt-4 mb-2">{t("projectBots.objective.title")}</Label>
+				<Textarea
+					id="new-orchestrator-objective"
+					value={objectiveValue}
+					placeholder={t("projectBots.objectives.writeOwn")}
+					maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
+					rows={4}
+					aria-invalid={objectiveTooLong || undefined}
+					onChange={(event) => setEdited(event.target.value)}
+					className="min-h-0 resize-none"
+				/>
+				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
+				<p className="mt-4 mb-2 text-sm font-medium text-foreground">{t("bots.character")}</p>
 				<CharacterGrid color={color} value={character} onChange={setCharacter} />
-				<p className="mt-5 mb-2.5 text-sm font-medium text-foreground">{t("bots.color")}</p>
+				<p className="mt-4 mb-2.5 text-sm font-medium text-foreground">{t("bots.color")}</p>
 				<BotColorPicker value={color} onChange={setColor} />
 			</OnboardingDialog>
 		);
@@ -268,12 +271,12 @@ export function NewOrchestratorOnboarding() {
 		<OnboardingDialog
 			step="objective"
 			preview={
-				<ObjectivePreview title={objective ? t(objective.title) : objectiveText || t("projectBots.objectives.scratch")} look={look} />
+				<ObjectivePreview title={t(objective ? objective.title : "projectBots.objectives.scratch")} look={look} />
 			}
 			heading={t("projectBots.objective.placeholder")}
 			onClose={close}
 			footer={
-				<Button variant="primary" className="ml-auto" disabled={objectiveTooLong} onClick={() => setStep("character")}>
+				<Button variant="primary" className="ml-auto" onClick={() => setStep("character")}>
 					{t("bots.setup.continue")}
 				</Button>
 			}
@@ -284,10 +287,9 @@ export function NewOrchestratorOnboarding() {
 				aria-label={t("projectBots.objective.title")}
 				className="flex flex-col gap-1"
 			>
-				<ScratchRow checked={objectiveId === "own"} value={written} onChange={setWritten} />
+				<ScratchRow checked={objectiveId === "own"} />
 				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} />)}
 			</RadioGroupPrimitive.Root>
-			{objectiveTooLong ? <p role="alert" className="mt-2 px-3 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 		</OnboardingDialog>
 	);
 }
