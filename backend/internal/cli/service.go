@@ -654,11 +654,15 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 	if err != nil {
 		return serviceStatus{}, err
 	}
-	servePID, err := c.waitServiceAttached(ctx, spec, cfg, opts.timeout)
+	budget := c.readyBudget(opts.timeout)
+	servePID, err := c.waitServiceAttached(ctx, spec, cfg, budget)
 	if err != nil {
 		return serviceStatus{}, fmt.Errorf("service installed, but %w", err)
 	}
-	if _, err := c.waitServeReady(ctx, cfg, 0, nil, opts.timeout, false, nil); err != nil {
+	if !c.deps.Now().Before(budget.deadline) {
+		return serviceStatus{}, fmt.Errorf("service installed, but daemon did not become ready within %s; check it with `ao service status`", opts.timeout)
+	}
+	if _, err := c.waitServeReady(ctx, cfg, 0, nil, budget, false, nil); err != nil {
 		return serviceStatus{}, fmt.Errorf("service installed, but %w", err)
 	}
 	// Ready must mean supervised: the attached serve is still running after
@@ -725,22 +729,21 @@ func (c *commandContext) systemdUnitFragment(ctx context.Context, spec serviceSp
 // waitServiceAttached waits until the service's serve has started running or
 // watching a daemon, so a command run right after install (such as `ao stop`)
 // reaches it and is not mistaken for a missing daemon.
-func (c *commandContext) waitServiceAttached(ctx context.Context, spec serviceSpec, cfg config.Config, timeout time.Duration) (int, error) {
-	deadline := c.deps.Now().Add(timeout)
-	for {
-		if pid := c.servicePID(ctx, spec); pid > 0 {
+func (c *commandContext) waitServiceAttached(ctx context.Context, spec serviceSpec, cfg config.Config, budget readyBudget) (int, error) {
+	attachCtx, cancel := context.WithTimeout(ctx, budget.deadline.Sub(c.deps.Now()))
+	defer cancel()
+	for c.deps.Now().Before(budget.deadline) {
+		if pid := c.servicePID(attachCtx, spec); pid > 0 {
 			if _, err := os.Stat(serveAttachMarker(canonicalPath(cfg.RunFilePath), pid)); err == nil {
 				return pid, nil
 			}
 		}
-		if !c.deps.Now().Before(deadline) {
-			return 0, fmt.Errorf("the service did not start within %s; check it with `ao service status`", timeout)
-		}
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		c.deps.Sleep(250 * time.Millisecond)
+		c.deps.Sleep(min(250*time.Millisecond, budget.deadline.Sub(c.deps.Now())))
 	}
+	return 0, fmt.Errorf("the service did not start within %s; check it with `ao service status`", budget.timeout)
 }
 
 // selfHostedServiceNames are the user services scripts/setup-self-hosted.sh

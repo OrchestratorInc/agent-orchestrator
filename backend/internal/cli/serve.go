@@ -178,7 +178,7 @@ func (c *commandContext) serve(ctx context.Context, out, errOut io.Writer, opts 
 		close(childDone) // before the wait can see the exit
 		exited <- e
 	}()
-	res, err := c.waitServeReady(ctx, cfg, child.PID, exited, opts.timeout, false, nil)
+	res, err := c.waitServeReady(ctx, cfg, child.PID, exited, c.readyBudget(opts.timeout), false, nil)
 	if res != nil && res.PID != child.PID {
 		// A concurrent serve won the start. Our child is waiting on the
 		// data-dir lock and would take over the moment the winner stops,
@@ -229,7 +229,7 @@ func (c *commandContext) existingDaemon(ctx context.Context, errOut io.Writer, c
 		return &res, nil
 	case stateNotReady:
 		// Ours, alive and still booting: wait for it instead of starting another.
-		res, err := c.waitServeReady(ctx, cfg, 0, nil, opts.timeout, true, &st)
+		res, err := c.waitServeReady(ctx, cfg, 0, nil, c.readyBudget(opts.timeout), true, &st)
 		if res != nil && opts.port != 0 && opts.port != res.Port {
 			_, _ = fmt.Fprintf(errOut, "warning: a daemon is already serving on port %d; --port %d was ignored\n", res.Port, opts.port)
 		}
@@ -583,12 +583,21 @@ func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid
 	}
 }
 
+type readyBudget struct {
+	deadline time.Time
+	timeout  time.Duration
+}
+
+func (c *commandContext) readyBudget(timeout time.Duration) readyBudget {
+	return readyBudget{deadline: c.deps.Now().Add(timeout), timeout: timeout}
+}
+
 // waitServeReady polls the run file and /readyz until a daemon for this data
 // dir is ready. wantPID, when set, is the daemon this command started; exited
 // reports that child ending early. seen, when set, is the daemon already observed booting, so
 // a stop right after that observation is reported as a stop.
-func (c *commandContext) waitServeReady(ctx context.Context, cfg config.Config, wantPID int, exited <-chan error, timeout time.Duration, reused bool, seen *daemonStatus) (*serveResult, error) {
-	deadline := c.deps.Now().Add(timeout)
+func (c *commandContext) waitServeReady(ctx context.Context, cfg config.Config, wantPID int, exited <-chan error, budget readyBudget, reused bool, seen *daemonStatus) (*serveResult, error) {
+	deadline := budget.deadline
 	logPath := filepath.Join(cfg.DataDir, "daemon.log")
 	var last daemonStatus
 	for {
@@ -640,7 +649,7 @@ func (c *commandContext) waitServeReady(ctx context.Context, cfg config.Config, 
 			if last.Error != "" {
 				detail += ": " + last.Error
 			}
-			return nil, fmt.Errorf("daemon did not become ready within %s (last state %s); see %s", timeout, detail, logPath)
+			return nil, fmt.Errorf("daemon did not become ready within %s (last state %s); see %s", budget.timeout, detail, logPath)
 		}
 		c.deps.Sleep(min(200*time.Millisecond, deadline.Sub(c.deps.Now())))
 	}
