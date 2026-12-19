@@ -40,18 +40,19 @@ type Visibility = "private" | "public";
  * Adding one folder to a bot that already exists (side panel, composer tray):
  * a ready folder is saved at once; one that isn't gets a setup card
  * (`element`) and is saved once it's set up. `saveRepos` saves the bot's
- * whole repo list, by folder.
+ * whole repo list, by folder. An aborted `signal` stops the add up to the save.
  */
 export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Promise<unknown>): {
-	add: (path: string) => Promise<void>;
+	add: (path: string, signal?: AbortSignal) => Promise<void>;
 	settingUp: boolean;
 	element: ReactNode;
 } {
 	const hostId = useOptionalBotOps()?.host?.id;
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
-	const add = async (path: string) => {
+	const add = async (path: string, signal?: AbortSignal) => {
 		setToSetUp(undefined);
 		const check = await checkBotRepo(path, hostId);
+		if (signal?.aborted) return;
 		if (check.ready) await saveRepos([...bot.repos.map((repo) => repo.path), path]);
 		else setToSetUp([{ path, check }]);
 	};

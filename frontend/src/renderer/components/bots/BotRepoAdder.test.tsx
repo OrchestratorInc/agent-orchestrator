@@ -7,10 +7,10 @@ const { chooseDirectory, cloneHost, picker } = vi.hoisted(() => ({ chooseDirecto
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory } } }));
 vi.mock("../../hooks/usePreparedClone", () => ({ usePreparedClone: (hostId?: string) => cloneHost(hostId) ?? ({ cancel: vi.fn(), prepare: vi.fn(), cleanup: vi.fn(), checkDestination: vi.fn() }) }));
 vi.mock("../CloneRepositoryDialog", () => ({
-	default: ({ open, error, onContinue, onCancel }: { open: boolean; error: string | null; onContinue: (selection: object) => void; onCancel: () => void }) => open ? (
+	default: ({ open, disabled, error, onContinue, onCancel }: { open: boolean; disabled: boolean; error: string | null; onContinue: (selection: object) => void; onCancel: () => void }) => open ? (
 		<div>
 			{error ? <p role="alert">{error}</p> : null}
-			<button type="button" onClick={() => onContinue({ remoteUrl: "https://github.com/acme/api.git", destinationParent: "/srv" })}>clone</button>
+			<button type="button" disabled={disabled} onClick={() => onContinue({ remoteUrl: "https://github.com/acme/api.git", destinationParent: "/srv" })}>clone</button>
 			<button type="button" onClick={onCancel}>cancel clone</button>
 		</div>
 	) : null,
@@ -54,6 +54,8 @@ describe("BotRepoAdder", () => {
 		await openClone();
 		await waitFor(() => expect(cleanup).toHaveBeenCalled());
 		await userEvent.click(screen.getByRole("button", { name: "cancel clone" }));
+		// The dialog is free again at once, before the hand-over settles.
+		expect(screen.getByRole("button", { name: "clone" })).toBeEnabled();
 		await act(async () => handOver());
 		expect(onAdd).not.toHaveBeenCalled();
 	});
@@ -67,7 +69,7 @@ describe("BotRepoAdder", () => {
 		await openClone();
 		await screen.findByRole("alert");
 		await userEvent.click(screen.getByRole("button", { name: "clone" }));
-		await waitFor(() => expect(onAdd).toHaveBeenCalledWith("/srv/api"));
+		await waitFor(() => expect(onAdd).toHaveBeenCalledWith("/srv/api", expect.any(AbortSignal)));
 		expect(prepare).toHaveBeenCalledTimes(1);
 	});
 
