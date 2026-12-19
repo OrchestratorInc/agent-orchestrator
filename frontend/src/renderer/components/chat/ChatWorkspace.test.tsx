@@ -2159,7 +2159,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("starts the next message apart from a failed bot turn's error, not joined to the person's message above it", () => {
 		const at = "2026-08-11T10:01:00Z";
-		const message = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "user" as const, origin: "human" as const, text, createdAt: at });
+		const message = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "user" as const, origin: "human" as const, text, streaming: false, createdAt: at });
 		render(
 			<BubbleReplies.Provider value>
 				<ChatWorkspace
@@ -2167,7 +2167,7 @@ describe("ChatWorkspace timeline", () => {
 						...chatFixtureEmpty,
 						latestSequence: 2,
 						turns: [
-							{ id: "failed", state: "failed", error: "The model refused the request.", requestedAt: at, startedAt: at, completedAt: at },
+							{ id: "failed", state: "failed", errorMessage: "The model refused the request.", requestedAt: at, startedAt: at, completedAt: at },
 							{ id: "next", state: "running", requestedAt: at, startedAt: at },
 						],
 						items: [message("m1", "failed", 1, "First ask"), message("m2", "next", 2, "Second ask")],

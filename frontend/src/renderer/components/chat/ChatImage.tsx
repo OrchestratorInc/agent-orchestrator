@@ -13,7 +13,7 @@
  */
 
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
 import { Copy, Download } from "@/components/app-icons";
@@ -130,6 +130,7 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 	const inAttachmentRow = useContext(InAttachmentRow);
 	const inLink = useContext(InLink);
 	const [open, setOpen] = useState(false);
+	const focusBeforePress = useRef<HTMLElement | null>(null);
 	// The failed URL rather than a boolean: a new URL deserves its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const rawUrl = typeof src === "string" ? src : undefined;
@@ -173,7 +174,14 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 		<>
 			<ChatImageMenu url={url} label={label}>
 				<Pressable
-					onClick={() => setOpen(true)}
+					onMouseDown={(event) => {
+						if (event.button === 0) focusBeforePress.current = document.activeElement as HTMLElement | null;
+					}}
+					onClick={(event) => {
+						if (event.detail > 0) focusBeforePress.current?.focus({ preventScroll: true });
+						focusBeforePress.current = null;
+						setOpen(true);
+					}}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
 					className={cn(
 						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",

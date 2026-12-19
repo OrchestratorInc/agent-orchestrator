@@ -4408,6 +4408,7 @@ export function Timeline({
 	const spacerTakesResize = useRef(false);
 	// Set once syncStreamedGrowth exists, for the virtualizer's onChange to call.
 	const followVirtualHeight = useRef<() => void>(() => {});
+	const syncVirtualLayoutToDom = useRef<(instance: Virtualizer<HTMLDivElement, Element>) => void>(() => {});
 	const spacerTakes = useCallback((takes: boolean) => {
 		spacerTakesResize.current = takes && (promptSpacer.current?.offsetHeight ?? 0) > 0;
 		if (spacerTakesResize.current) queueMicrotask(() => { spacerTakesResize.current = false; });
@@ -5638,9 +5639,12 @@ export function Timeline({
 		getScrollElement: () => scroller.current,
 		getItemKey: virtualItemKey,
 		estimateSize: () => estimatedTurnHeight,
-		onChange: () => followVirtualHeight.current(),
+		onChange: (instance) => {
+			followVirtualHeight.current();
+			syncVirtualLayoutToDom.current(instance);
+		},
 		gap: turnGap,
-		overscan: 2,
+		overscan: 4,
 		scrollMargin: virtualScrollMargin,
 		initialRect: { width: 768, height: CHAT_INITIAL_VIEWPORT_HEIGHT },
 		initialOffset: () => virtualized
@@ -5711,6 +5715,12 @@ export function Timeline({
 			if (!instance.scrollElement) return;
 			// A resize restores its anchor after the new row positions reach the DOM.
 			if (viewportResize.current) return;
+			if (adjustments !== 0 && !spacerTakesResize.current && virtualized && virtualContent.current) {
+				const total = instance.getTotalSize();
+				if (total > renderedVirtualHeight.current) {
+					virtualContent.current.style.height = `${total}px`;
+				}
+			}
 			// While our smooth glide is in flight, writing the virtualizer's offset would
 			// abort it and land at a stale spot (its offset lags the animation). A plain
 			// write re-aims the glide at the new end instead. A size change above the view
@@ -5732,9 +5742,13 @@ export function Timeline({
 			// the view holds still instead of sliding the wrong way and snapping back.
 			// The next scroll event re-syncs the virtualizer's offset.
 			if (spacerTakesResize.current && adjustments !== 0) return;
-			instance.scrollElement.scrollTop = offset + adjustments;
+			const nextScrollTop = adjustments !== 0 && instance.scrollOffset !== null
+				? Math.max(0, instance.scrollElement.scrollTop + adjustments)
+				: offset + adjustments;
+			instance.scrollElement.scrollTop = nextScrollTop;
 			// Anchoring writes are ours; they must never read as the reader leaving the end.
 			markWritten(instance.scrollElement.scrollTop);
+			lastScrollTop.current = instance.scrollElement.scrollTop;
 		},
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range);
@@ -5761,7 +5775,15 @@ export function Timeline({
 			return added ? indexes.sort((a, b) => a - b) : indexes;
 		},
 	});
-	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = virtualized ? undefined : () => false;
+	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = virtualized
+		? (item, _delta, instance) => {
+			const scrollOffset = instance.scrollElement
+				? instance.scrollElement.scrollTop
+				: (instance.scrollOffset ?? 0) + instance.scrollAdjustments;
+			if (!instance.itemSizeCache.has(item.key)) return item.start < scrollOffset;
+			return item.end <= scrollOffset;
+		}
+		: () => false;
 	const virtualRows = virtualizer.getVirtualItems();
 	const virtualHeight = virtualizer.getTotalSize();
 	useEffect(() => {
@@ -6311,6 +6333,21 @@ export function Timeline({
 		node.scrollTop = Math.min(top, Math.max(0, node.scrollHeight - node.clientHeight));
 		markWritten(node.scrollTop);
 		lastScrollTop.current = node.scrollTop;
+	};
+	syncVirtualLayoutToDom.current = (instance) => {
+		const content = virtualContent.current;
+		const node = scroller.current;
+		if (!virtualized || !content || viewportResize.current || (node && notRendered(node))) return;
+		const total = instance.getTotalSize();
+		if (content.style.height !== `${total}px`) content.style.height = `${total}px`;
+		renderedVirtualHeight.current = total;
+		for (const item of instance.getVirtualItems()) {
+			const element = instance.elementsCache.get(item.key);
+			if (element instanceof HTMLElement) {
+				const nextTransform = `translateY(${item.start - virtualScrollMargin}px)`;
+				if (element.style.transform !== nextTransform) element.style.transform = nextTransform;
+			}
+		}
 	};
 
 	// Keeps a settled turn's row still under a reader who scrolled up, while its rows

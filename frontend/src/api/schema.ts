@@ -12179,6 +12179,10 @@ export interface components {
             projectName?: string;
         };
         OrchestratorRoutine: {
+            /**
+             * @deprecated
+             * @description Deprecated and ignored. A routine whose scheduled time was missed always runs once when Orchestrator is back.
+             */
             catchUp?: string;
             /** Format: date-time */
             createdAt?: string;
@@ -12998,10 +13002,17 @@ export interface components {
             sessionId: string;
         };
         RoutineResponse: {
+            /**
+             * @deprecated
+             * @description Deprecated and ignored; always next. A routine whose scheduled time was missed always runs once when Orchestrator is back.
+             */
             catchUp: string;
             id: string;
             instruction: string;
-            /** @enum {string} */
+            /**
+             * @description What the last due run did. missed is only on runs recorded by older versions, which skipped a run past its catch-up window.
+             * @enum {string}
+             */
             lastResult?: "woke" | "skipped_unchanged" | "held_paused" | "failed" | "missed";
             /** Format: date-time */
             lastRunAt?: null | string;
@@ -19473,6 +19484,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -19526,6 +19546,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19592,6 +19621,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -19642,6 +19680,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19705,6 +19752,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19844,6 +19900,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
