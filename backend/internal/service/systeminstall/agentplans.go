@@ -84,7 +84,8 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 	case TargetOpencode:
 		switch s.goos {
 		case "windows":
-			plans = []Plan{s.planWinget(target, "SST.opencode")}
+			// winget dropped SST.opencode in November 2026, so npm is the way on Windows.
+			plans = []Plan{s.planNPM(target, "opencode-ai@latest")}
 		case "darwin":
 			plans = []Plan{s.planBrew(target, "anomalyco/tap/opencode"), s.planNPM(target, "opencode-ai@latest"), s.planShellInstaller(target, "https://opencode.ai/install", "bash")}
 		case "linux":

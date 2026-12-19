@@ -2156,7 +2156,8 @@ func versionAtLeast(got, minimum [3]int) bool {
 
 func (s *Service) planOpencode() Plan {
 	if s.goos == "windows" {
-		return s.planWinget(TargetOpencode, "SST.opencode")
+		// winget dropped SST.opencode in November 2026.
+		return s.planNPM(TargetOpencode, "opencode-ai@latest")
 	}
 	return Plan{
 		Target: TargetOpencode, Unsupported: true, Method: "manual",
