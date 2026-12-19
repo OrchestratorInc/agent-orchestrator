@@ -35,9 +35,9 @@ body {
 }
 
 /* On a wide screen the header and sidebar sit on the chrome and the page
-   reads in a panel inset from the window, as the app's center panel is. The
-   window still scrolls: the frame is a fixed outline whose outer shadow, in
-   the chrome colour, hides content as it scrolls past the panel's edges. */
+   reads in a panel one step lighter, flush to the window's edges. The frame
+   is a fixed hairline between sidebar and page; the page scrolls under the
+   translucent header. */
 @media (min-width: 64rem) {
   html,
   body {
@@ -57,7 +57,6 @@ body {
     left: var(--sidebar-width);
     z-index: 40;
     border-inline-start: 1px solid var(--border);
-    box-shadow: 0 0 0 100vmax var(--chrome);
     pointer-events: none;
   }
 }
@@ -69,6 +68,7 @@ body {
 /* One focus ring for every control: the brand blue, 2px, just outside. */
 :is(
     .docs-icon-button,
+    .docs-social,
     .docs-cta,
     .docs-pill,
     .docs-button,
@@ -101,7 +101,10 @@ body {
   z-index: 50;
   height: var(--header-height);
   border-bottom: 1px solid transparent;
-  background: var(--header);
+  /* Translucent, so the page blurs as it scrolls under, as on the landing site. */
+  background: color-mix(in oklab, var(--header) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
   transition: border-color var(--duration-moderate) var(--ease-out);
 }
 
@@ -234,7 +237,40 @@ body {
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
+  gap: 6px;
   transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+/* GitHub with its star count, and Discord: quiet icon links before Download. */
+.docs-community {
+  display: none;
+  align-items: center;
+}
+
+@media (min-width: 40rem) {
+  .docs-community {
+    display: flex;
+  }
+}
+
+.docs-social {
+  display: inline-flex;
+  height: 32px;
+  min-width: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-inline: 7px;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  font-size: 14px;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.docs-social:hover {
+  background: var(--hover);
+  color: var(--foreground);
 }
 
 .docs-cta:hover {
@@ -1214,8 +1250,8 @@ a.docs-card:hover {
   border-radius: var(--radius-control);
   background: rgb(10 12 14 / 0.42);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   transform: translateX(-50%);
 }
 

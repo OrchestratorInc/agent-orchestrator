@@ -12,7 +12,8 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useState
 import { navLabel } from "@/i18n/ui-messages";
 import { COMPANY } from "@/lib/constants";
 import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavPage, type NavTab, type TabId } from "@/lib/nav";
-import { ArrowUpRight, ChevronDown, ChevronRight, Close, Ellipsis, Menu, Moon, Sun } from "./icons";
+import { compactCount } from "@/lib/github-stars";
+import { AppleMark, ArrowUpRight, ChevronDown, ChevronRight, Close, DiscordMark, Ellipsis, GitHubMark, LinuxMark, Menu, Moon, Sun, WindowsMark } from "./icons";
 import { LanguageSelect, LanguageSelectText } from "./language-select";
 
 type NavContextValue = { tabs: NavTab[]; pathname: string };
@@ -92,10 +93,6 @@ function MoreMenu() {
         <Ellipsis className="size-[18px]" />
       </PopoverTrigger>
       <PopoverContent align="end" className="docs-menu w-auto min-w-52">
-        <a href={COMPANY.GITHUB_URL} target="_blank" rel="noreferrer noopener" className="docs-menu-item">
-          GitHub
-          <ArrowUpRight className="ms-auto" />
-        </a>
         <a href={COMPANY.MARKETING_URL} target="_blank" rel="noreferrer noopener" className="docs-menu-item">
           {i18n._(msg`Main site`)}
           <ArrowUpRight className="ms-auto" />
@@ -112,6 +109,36 @@ function MoreMenu() {
   );
 }
 
+type Platform = "apple" | "windows" | "linux";
+
+/** The visitor's desktop OS, for the Download button's mark. macOS until the browser says otherwise. */
+function usePlatform(): Platform {
+  const [platform, setPlatform] = useState<Platform>("apple");
+  useEffect(() => {
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    const name = (nav.userAgentData?.platform || nav.platform || nav.userAgent).toLowerCase();
+    if (name.includes("win")) setPlatform("windows");
+    else if (name.includes("linux") && !name.includes("android")) setPlatform("linux");
+  }, []);
+  return platform;
+}
+
+const PLATFORM_MARK = { apple: AppleMark, windows: WindowsMark, linux: LinuxMark } as const;
+
+function Community({ stars }: { stars?: number }) {
+  return (
+    <div className="docs-community">
+      <a href={COMPANY.GITHUB_URL} target="_blank" rel="noreferrer noopener" className="docs-social" aria-label="GitHub">
+        <GitHubMark className="size-[18px]" />
+        {stars !== undefined && <span className="tabular-nums">{compactCount(stars)}</span>}
+      </a>
+      <a href={COMPANY.DISCORD_URL} target="_blank" rel="noreferrer noopener" className="docs-social" aria-label="Discord">
+        <DiscordMark className="size-[18px]" />
+      </a>
+    </div>
+  );
+}
+
 function Logo({ homeUrl }: { homeUrl: string }) {
   return (
     <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} Docs`}>
@@ -123,8 +150,9 @@ function Logo({ homeUrl }: { homeUrl: string }) {
   );
 }
 
-function Header({ homeUrl, onMenu }: { homeUrl: string; onMenu: () => void }) {
+function Header({ homeUrl, stars, onMenu }: { homeUrl: string; stars?: number; onMenu: () => void }) {
   const { i18n } = useLingui();
+  const Mark = PLATFORM_MARK[usePlatform()];
   const { tabs, pathname } = useNav();
   const active = locate(tabs, pathname).tab;
   const [scrolled, setScrolled] = useState(false);
@@ -148,12 +176,15 @@ function Header({ homeUrl, onMenu }: { homeUrl: string; onMenu: () => void }) {
           ))}
         </nav>
         <div className="docs-header-actions">
+          <Community stars={stars} />
           <Link href="/installation" className="docs-cta">
+            <Mark className="size-4" />
             {i18n._(msg({ message: "Download", context: "header" }))}
           </Link>
           <MoreMenu />
         </div>
         <div className="docs-header-mobile">
+          <Community stars={stars} />
           <button type="button" className="docs-icon-button" onClick={onMenu} aria-label={i18n._(msg({ message: "Toggle menu", context: "mobile menu" }))}>
             <Menu className="size-5" />
           </button>
@@ -278,7 +309,7 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
-export function DocsShell({ tree, homeUrl, children }: { tree: PageTree.Root; homeUrl: string; children: ReactNode }) {
+export function DocsShell({ tree, homeUrl, stars, children }: { tree: PageTree.Root; homeUrl: string; stars?: number; children: ReactNode }) {
   const { i18n } = useLingui();
   const pathname = usePathname();
   const overview = i18n._(msg({ message: "Overview", context: "sidebar" }));
@@ -289,7 +320,7 @@ export function DocsShell({ tree, homeUrl, children }: { tree: PageTree.Root; ho
 
   return (
     <NavContext.Provider value={value}>
-      <Header homeUrl={homeUrl} onMenu={() => setMenuOpen((open) => !open)} />
+      <Header homeUrl={homeUrl} stars={stars} onMenu={() => setMenuOpen((open) => !open)} />
       <MobileMenu open={menuOpen} onClose={() => setMenuOpen(false)} />
       <div className="docs-frame">
         <aside className="docs-sidebar" aria-label={tabLabel(i18n, active.id)}>
