@@ -2,7 +2,6 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot } from "../../hooks/useBots";
 import type { BotSetupRecord } from "../../lib/bot-setup";
 
 const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
@@ -12,13 +11,7 @@ const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
 	state: { bots: [] as unknown[], workspaces: [] as unknown[] },
 }));
 
-vi.mock("../../hooks/useBots", async (importOriginal) => ({
-	botRepoInputs: (await importOriginal<typeof import("../../hooks/useBots")>()).botRepoInputs,
-	useBots: () => ({ data: state.bots }),
-	useReplaceBotRepos: () => ({ mutateAsync: replaceRepos, isPending: false }),
-	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
-	useBotSessions: () => ({ data: [] }),
-}));
+
 vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
 	checkRepo,
@@ -47,10 +40,11 @@ vi.mock("./BotRepoSetup", () => ({
 
 import { TooltipProvider } from "../ui/tooltip";
 import { BubbleReplies } from "../chat/ChatTimelineItems";
-import { BotOpsProvider, StandaloneBotOpsProvider, useStandaloneBotOps } from "./bot-ops";
+import type { BotView } from "./bot-ops";
+import { TestBotOps } from "./bot-ops.test-utils";
 import { BotSetup, BotSetupReady } from "./BotSetup";
 
-const bot: Bot = {
+const bot: BotView & Record<string, unknown> = {
 	id: "b1",
 	name: "Bot 2",
 	color: "blue",
@@ -65,16 +59,15 @@ const bot: Bot = {
 const usedRepo = (path: string, name: string, addedAt: string) => ({ id: path, name, path, addedAt, setup: {} });
 
 let latest: BotSetupRecord = {};
-function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; withBot?: Bot }) {
+function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; withBot?: BotView }) {
 	const [record, setRecord] = useState<BotSetupRecord>(initial);
 	latest = record;
-	return <TooltipProvider><StandaloneBotOpsProvider bot={withBot}><BotSetup bot={withBot} record={record} onRecord={setRecord} /></StandaloneBotOpsProvider></TooltipProvider>;
+	return <TooltipProvider><TestBotOps bot={withBot} saveRepos={replaceRepos} recentRepos={(state.bots as BotView[]).flatMap((other) => other.repos)}><BotSetup bot={withBot} record={record} onRecord={setRecord} /></TestBotOps></TooltipProvider>;
 }
 
 /** The bot's operations as a self-hosted orchestrator's on Box B. */
 function OnBoxB({ children }: { children: ReactNode }) {
-	const ops = useStandaloneBotOps(bot);
-	return <BotOpsProvider ops={{ ...ops, host: { id: "box-b", label: "Box B" } }}>{children}</BotOpsProvider>;
+	return <TestBotOps bot={bot} saveRepos={replaceRepos} host={{ id: "box-b", label: "Box B" }}>{children}</TestBotOps>;
 }
 function HostHarness() {
 	const [record, setRecord] = useState<BotSetupRecord>({});
@@ -145,7 +138,7 @@ describe("BotSetup", () => {
 			{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] },
 			{ id: "self", name: "Self", path: "/src/self", kind: "local", sessions: [] },
 		];
-		render(<Harness withBot={{ ...bot, id: "self", orchestrator: true } as Bot} />);
+		render(<Harness withBot={{ ...bot, id: "self" }} />);
 		const choices = within(reposCard()).getAllByRole("button").map((button) => button.textContent);
 		expect(choices).toContain("Bapi");
 		expect(choices.some((choice) => choice?.includes("Self"))).toBe(false);

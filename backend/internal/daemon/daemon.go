@@ -1052,14 +1052,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
-	botSvc, err := wireBots(store, sessionSvc, sessMgr, log)
-	if err != nil {
-		return err
-	}
-	botDeletes, err := wireBotDeletes(ctx, botSvc, cfg.DataDir, log)
-	if err != nil {
-		return err
-	}
 	reportCoordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
@@ -1086,13 +1078,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
 	chatSvc.SetReportCoordinator(reportCoordinator)
-	// The user's messages to a bot reach it on current repo copies and a
-	// current REPOS.md, as an invocation does.
-	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
-	if !ok {
-		return errors.New("wire bots: session manager lacks bot home sync")
-	}
-	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
 	if !ok {
@@ -1476,9 +1461,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			log.Warn("refresh REPOS.md on boot", "error", err)
 		}
 	}()
-	// Bot deletes left from the last run kill sessions; they wait for the
-	// reconcile above so they never race it.
-	botDeletes.Resume()
 	agentSvc.WarmCodexAccounts()
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
 	lcStack.automationDone = automationDone
@@ -1665,8 +1647,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Directories:        fsbrowsersvc.New(),
 		ShellTerminals:     shellTermSvc,
 		PaneTerminals:      shellTermSvc,
-		Bots:               botDeletes,
-		BotFolders:         botSvc,
 		RepoSetup:          reposetup.New(reposetup.Deps{}),
 		Connectors:         connectorSvc,
 		AgentAuth:          agentAuthSvc,
