@@ -626,8 +626,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(toggle).toHaveTextContent("Show less");
 	});
 
-	it("pauses and resumes a bot's routine from the switch beside its row", () => {
-		const onRoutinePaused = vi.fn();
+	it("shows a paused routine as Paused, with no switch", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				botRoutines={[
@@ -636,23 +635,14 @@ describe("SessionQuickDetailsPanel", () => {
 				]}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
-				onRoutinePaused={onRoutinePaused}
 				orchestrator
-				routinePausing={["r2"]}
 				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
 				subagentsAvailable={false}
 			/>,
 		);
 
-		const [on, off] = screen.getAllByRole("switch");
-		expect(on).toBeChecked();
-		expect(off).not.toBeChecked();
-		expect(off).toBeDisabled();
 		expect(screen.getAllByTestId("quick-details-bot-routine")[1]).toHaveTextContent("Paused");
-		fireEvent.click(on!);
-		expect(onRoutinePaused).toHaveBeenLastCalledWith("r1", true);
-		// The switch is not inside the row's button.
-		expect(on!.closest("[data-quick-details-row]")).toBeNull();
+		expect(screen.queryByRole("switch")).toBeNull();
 	});
 
 	it("lists three of a bot's sessions and three of its routines until Show more is pressed", () => {

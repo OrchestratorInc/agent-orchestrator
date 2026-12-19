@@ -14,10 +14,7 @@ import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, ques
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
-/**
- * The question a bot's chat draws as a card in the timeline, in place of the
- * dock above the composer: its activity id and how to answer it.
- */
+/** The open question a bot's chat draws as a timeline card instead of the dock. */
 export const BotQuestion = createContext<{
 	id: string;
 	harness?: string;
@@ -36,11 +33,7 @@ type CardQuestion = {
 	required: boolean;
 };
 
-/**
- * The questions of a form, when every one is a choice a card can draw; otherwise the dock asks.
- * To "ask" a field beside a question must be its typed answer; to "show" a finished form, any
- * such field is drawn as written under the question.
- */
+/** A form's questions when a card can draw every one; undefined leaves it to the dock. */
 export function cardQuestions(activity: ConversationActivity, harness?: string, use: "ask" | "show" = "ask"): CardQuestion[] | undefined {
 	if (activity.detail?.inputMode === "url") return undefined;
 	const schema = activity.detail?.schema;
@@ -55,10 +48,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 		if (!question) return undefined;
 		const options = enumOptions(question[1]);
 		if (options.length === 0) return undefined;
-		// "Something else" stands in for the pick only when the field is marked as the
-		// question's typed answer, as the daemon reads it. A field asked alongside the
-		// question is an answer of its own, so the dock asks the whole form. A card
-		// shows only a written answer there; any other kind keeps the dock's history.
+		// Asking, the field must be marked as the question's typed answer (as the daemon reads it).
 		if (other && (other[1].type !== "string" || (use === "ask" && otherAnswers.get(question[0]) !== other[0]))) return undefined;
 		questions.push({
 			name: question[0],
@@ -74,13 +64,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 
 const blank = (value: unknown) => value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 
-/**
- * A bot's question, asked in the chat as a card in the bot's bubble: one question
- * at a time, each option a row, then "Something else" for an answer of the person's own.
- * Picking an option answers at once; a question that takes several picks has
- * Continue. One card goes through the questions in place, with Back to return to
- * the one before; once all are sent they read as answered cards in the history.
- */
+/** A bot's question as a card: one question at a time, options as rows, then "Something else". */
 export function BotQuestionCard({ activity, harness, onResolve, superseded = false }: { activity: ConversationActivity; harness?: string; onResolve?: Resolve; superseded?: boolean }) {
 	const { t } = useTranslation();
 	const questions = useMemo(() => cardQuestions(activity, harness) ?? [], [activity, harness]);
@@ -97,8 +81,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 	const disabled = sending || !requestId || !onResolve;
 	const question = questions[step];
 	if (!question) return null;
-	// Once a message is sent after it, the question is not answered here any more: the card is as it was left,
-	// every option greyed out and none to pick, with only Back and Next to look through the questions.
+	// A message sent after it ends answering here: the card stays as left, read-only.
 	if (superseded) return <AnsweredQuestions activity={activity} harness={harness} content={values} ending="" open />;
 
 	async function send(action: InputAction, content?: Record<string, unknown>) {
@@ -262,7 +245,7 @@ function OptionRow({ checked, disabled, label, description, quiet, role, onPick 
 			data-question-option=""
 			data-checked={checked ? "" : undefined}
 		>
-			{/* A question that takes several picks shows a box on every row, ticked or not, so it reads as multiple choice before anything is picked. One choice reads by its tint alone (aria-checked says it to a screen reader). */}
+			{/* Multiple choice shows a box on every row; one choice reads by its tint alone. */}
 			{role === "checkbox" ? <PickBox checked={Boolean(checked)} /> : null}
 			<OptionText label={label} description={description} tone={quiet ? "quiet" : "normal"} />
 		</Pressable>
@@ -312,10 +295,7 @@ function OptionText({ label, description, tone }: { label: string; description?:
 	);
 }
 
-/**
- * A question card with the hover actions a reply's bubble has: Copy, and the
- * time it was asked, on its right.
- */
+/** A question card with a reply bubble's hover actions: Copy and the time. */
 function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: string; children: ReactElement }) {
 	return (
 		<div className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
@@ -331,10 +311,7 @@ function CardRow({ copy, createdAt, children }: { copy: string; createdAt?: stri
 	);
 }
 
-/**
- * A question as it copies: the question, then every option as a checklist item,
- * ticked when picked, with an answer written instead as one more ticked item.
- */
+/** A question as Markdown: the prompt, then every option as a checklist item, ticked when picked. */
 function questionAsChecklist(prompt: string, options: CardQuestion["options"], picks: CardPicks, ending?: string): string {
 	const items = [
 		...options.map((option) => `- [${picks.picked.includes(option.value) ? "x" : " "}] ${plainOption(option.label)}`),
@@ -365,10 +342,7 @@ function cardPicks(question: CardQuestion, content: Record<string, unknown> | un
 	return { picked, written };
 }
 
-/**
- * A question once it is answered or closed: the same card, every option still
- * listed, the pick ticked and the rest dimmed; or, with no pick, how it ended.
- */
+/** An answered or closed question: every option listed, the pick ticked, or how it ended. */
 export function AnsweredCard({ prompt, options, picks, ending, createdAt, multi = false, copy, footer }: {
 	prompt: string;
 	options: CardQuestion["options"];
@@ -412,12 +386,7 @@ function AnsweredRow({ label, picked, ticked }: { label: string; picked: boolean
 	);
 }
 
-/**
- * A question history in a bot's chat. One question is one card; several are one
- * card that steps through them (dots, Back and Next), each with every option
- * still listed and its pick marked. A form that ended unanswered was seen up to
- * its first question, so that card alone says how it ended.
- */
+/** A bot chat's question history: one card that steps through the form's questions. */
 export function AnsweredQuestions({ activity, harness, content, ending, open = false }: {
 	activity: ConversationActivity;
 	harness?: string;
