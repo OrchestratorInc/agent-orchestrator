@@ -133,6 +133,44 @@ describe("BotQuestionCard", () => {
 		expect(screen.queryByRole("textbox", { name: "Something else" })).toBeNull();
 	});
 
+	it("keeps text still being typed when going Back and returning", () => {
+		const other = (id: string) => ({ type: "string", title: "Other", _meta: custom(id) });
+		render(<BotQuestionCard activity={asked({ question_0: repo, question_0_custom: other("question_0"), question_1: { ...repo, description: "And then?" }, question_1_custom: other("question_1") })} onResolve={vi.fn()} />);
+		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
+		fireEvent.click(screen.getByText("Something else"));
+		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "half typed" } });
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
+		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("half typed");
+	});
+
+	it("keeps the question's own line breaks", () => {
+		render(<BotQuestionCard activity={asked({ question_0: { ...repo, description: "Pick one:\nA) keep\nB) drop" } })} onResolve={vi.fn()} />);
+		expect(screen.getByTestId("bot-question-card").querySelector(".whitespace-pre-wrap")).toHaveTextContent("Pick one:");
+	});
+
+	it("dismisses a required question from Skip", () => {
+		const onResolve = vi.fn().mockResolvedValue(undefined);
+		render(<BotQuestionCard activity={asked({ question_0: repo }, ["question_0"])} onResolve={onResolve} />);
+		fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+		expect(onResolve).toHaveBeenCalledWith("req-1", "cancel", undefined);
+	});
+
+	it("picks by number, opens Something else on 0 and keeps focus in the card on the next question", () => {
+		const onResolve = vi.fn();
+		const other = (id: string) => ({ type: "string", title: "Other", _meta: custom(id) });
+		render(<BotQuestionCard activity={asked({ question_0: repo, question_1: { ...repo, description: "And then?" }, question_1_custom: other("question_1") })} onResolve={onResolve} />);
+		const first = screen.getByRole("radio", { name: /alpha/ });
+		first.focus();
+		fireEvent.keyDown(first, { key: "2" });
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		expect(screen.getByTestId("bot-question-card")).toContainElement(document.activeElement as HTMLElement);
+		fireEvent.keyDown(document.activeElement!, { key: "0" });
+		expect(screen.getByRole("textbox", { name: "Something else" })).toBeInTheDocument();
+		fireEvent.keyDown(screen.getByRole("textbox", { name: "Something else" }), { key: "1" });
+		expect(onResolve).not.toHaveBeenCalled();
+	});
+
 	it("forgets the question's draft once it is answered", async () => {
 		const onResolve = vi.fn().mockResolvedValue(undefined);
 		render(<BotQuestionCard activity={asked({ question_0: repo })} onResolve={onResolve} />);

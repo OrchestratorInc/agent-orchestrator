@@ -4071,7 +4071,8 @@ const CHAT_ESTIMATED_TURN_HEIGHT = 600;
  * history that has not been measured mounts too few turns to fill the view, and each one
  * measured on the way up shrinks the chat by hundreds of pixels under the reader.
  */
-const CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT = 200;
+// Off the 1/64px layout grid, so no measured row equals it and goes uncached.
+const CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT = 200.3;
 const CHAT_TURN_GAP = 18;
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
@@ -9071,6 +9072,13 @@ function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
 	return undefined;
 }
 
+/** Whether a turn ends with the bot's outcome bubble, such as a failure with no reply. */
+function endsOnOutcome(group: TimelineGroup) {
+	const outcome = group.outcome;
+	if (!outcome || outcome.state === "completed" || group.accountSwitched) return false;
+	return outcome.state !== "interrupted" || Boolean(outcome.sessionEnded || outcome.stoppedBy || outcome.error);
+}
+
 /**
  * The room above a turn in a bubbles chat. A turn that carries on from the one above sits
  * as close as bubbles in one turn do: 2px from the same side (the person's message right
@@ -9081,7 +9089,7 @@ function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
 function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean): { gap: number; joined: boolean } {
 	if (!above) return { gap: 0, joined: false };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP, joined: false };
-	const last = above.items.map(bubbleSide).findLast(Boolean);
+	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
 	const first = group.items.map(bubbleSide).find(Boolean);
 	if (!last || !first) return { gap: CHAT_TURN_GAP, joined: false };
 	if (first === "user" && last === "user") return { gap: 2, joined: true };

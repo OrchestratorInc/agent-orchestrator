@@ -1,4 +1,4 @@
-import { createContext, useEffect, useMemo, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
+import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -88,6 +88,16 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 		[activity.id, values, step, otherField, draft],
 	);
 	const disabled = sending || !requestId || !onResolve;
+	const groupRef = useRef<HTMLDivElement>(null);
+	const shownStep = useRef(step);
+	// Changing question unmounts the focused row, dropping focus out of the card: put it on the new question.
+	useEffect(() => {
+		if (shownStep.current === step) return;
+		shownStep.current = step;
+		const group = groupRef.current;
+		if (!group || group.contains(document.activeElement)) return;
+		(group.querySelector<HTMLElement>("[data-question-option][data-checked]") ?? group.querySelector<HTMLElement>("[data-question-option]"))?.focus();
+	}, [step]);
 	const question = questions[step];
 	if (!question) return null;
 
@@ -154,10 +164,34 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 		return next;
 	}
 
-	// Back to the question before: what was answered stays, so it opens with that pick.
+	// What is answered so far, with any text still being typed under "Something else".
+	function withDraft() {
+		if (!question!.other || draft === undefined) return values;
+		if (question!.multi) return withWritten();
+		return draft.trim() ? withAnswer(question!.other, draft.trim()) : values;
+	}
+
+	// Back to the question before: what was answered stays, typed text included, so it opens as left.
 	function back() {
 		setError(undefined);
-		goTo(Math.max(step - 1, 0), values);
+		const kept = withDraft();
+		setValues(kept);
+		goTo(Math.max(step - 1, 0), kept);
+	}
+
+	// 1-9 pick the matching option and 0 opens "Something else", as in the dock; typing in the box is left alone.
+	function pickByNumber(event: KeyboardEvent<HTMLDivElement>) {
+		if (disabled || event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLInputElement || !/^[0-9]$/.test(event.key)) return;
+		if (event.key === "0") {
+			if (!question!.other) return;
+			event.preventDefault();
+			setDraft((current) => current ?? "");
+			return;
+		}
+		const option = question!.options[Number(event.key) - 1];
+		if (!option) return;
+		event.preventDefault();
+		pick(option.value);
 	}
 
 	function pick(value: string) {
@@ -192,8 +226,8 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-bot-question="">
 			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
-			<div role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card">
-				<ChatMarkdown safeOrigin text={question.prompt} className="break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
+			<div ref={groupRef} role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card" onKeyDown={pickByNumber}>
+				<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
 				{question.options.map((option) => (
 					<OptionRow
 						key={option.value}
@@ -230,29 +264,26 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 					)
 				) : null}
 				{error ? <p role="alert" className="px-1.5 pb-1 text-xs text-destructive">{error}</p> : null}
-				{questions.length > 1 || step > 0 || !question.required || question.multi ? (
-					// Where the question stands on the left; Back, Skip and the next step on the right.
-					<div className="flex items-center justify-between gap-3 pt-2">
-						<span className="pl-1.5"><PagerDots total={questions.length} at={step} /></span>
-						<div className="flex items-center gap-1.5">
-							{step > 0 ? (
-								<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={sending} onClick={back}>
-									{t("bots.question.back")}
-								</Button>
-							) : null}
-							{question.required ? null : (
-								<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={disabled} onClick={() => answer(withAnswer(undefined, undefined))}>
-									{t("bots.question.skip")}
-								</Button>
-							)}
-							{question.multi ? (
-								<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || (blank(values[question.name]) && !draft?.trim())} loading={sending} onClick={() => answer(question.other ? withWritten() : values)}>
-									{t("bots.question.continue")}
-								</Button>
-							) : null}
-						</div>
+				{/* Where the question stands on the left; Back, Skip and the next step on the right. */}
+				<div className="flex items-center justify-between gap-3 pt-2">
+					<span className="pl-1.5"><PagerDots total={questions.length} at={step} /></span>
+					<div className="flex items-center gap-1.5">
+						{step > 0 ? (
+							<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={sending} onClick={back}>
+								{t("bots.question.back")}
+							</Button>
+						) : null}
+						{/* A required question can't be left blank, so its Skip dismisses the question, like the dock's close. */}
+						<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={disabled} onClick={() => (question.required ? void send("cancel") : answer(withAnswer(undefined, undefined)))}>
+							{t("bots.question.skip")}
+						</Button>
+						{question.multi ? (
+							<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || (blank(values[question.name]) && !draft?.trim())} loading={sending} onClick={() => answer(question.other ? withWritten() : values)}>
+								{t("bots.question.continue")}
+							</Button>
+						) : null}
 					</div>
-				) : null}
+				</div>
 			</div>
 			</CardRow>
 		</div>
@@ -392,7 +423,7 @@ export function AnsweredCard({ prompt, options, picks, ending, createdAt, multi 
 	return (
 		<CardRow copy={copy ?? questionAsChecklist(prompt, options, picks, ending)} createdAt={createdAt}>
 		<div className="chat-question-card flex flex-col gap-1 p-1.5" data-history-question="" data-testid="bot-question-answered">
-			<ChatMarkdown safeOrigin text={prompt} className="break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
+			<ChatMarkdown safeOrigin text={prompt} className="whitespace-pre-wrap break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
 			{picks.picked.length === 0 && picks.written.length === 0 && ending ? <p className="px-1.5 pb-1 text-sm text-muted-foreground" data-history-ending="">{ending}</p> : (
 				<>
 					{/* An option is matched by its value; "(Recommended)" only helped while choosing. */}
