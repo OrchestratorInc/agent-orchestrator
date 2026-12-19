@@ -235,6 +235,7 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 		// Answered, then progress: nothing to choose, and old words don't count.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nSelected OpenAI\nWaiting for authorization...\n", "waiting"},
 		{"Paste your API key:\nValidating key\nWaiting for authorization...\nStill working\n", "waiting"},
+		{"Paste your API key:\n> OpenAI\n", "menu"},
 		// Typed but not yet submitted: still the prompt, so Enter stays on offer.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\n", "menu"},
 		{"Select a provider\n1) Anthropic\n2) OpenAI\n(Use number keys, Enter to confirm)\n", "menu"},

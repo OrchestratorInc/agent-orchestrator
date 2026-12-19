@@ -1257,7 +1257,7 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		}
 		return "terminal_required", "", nil, nil
 	}
-	if nativeFollowUpPrompt.MatchString(strings.Join(lastTextLines(lines, 2), "\n")) {
+	if newest := lastTextLines(lines, 1); len(newest) > 0 && nativeFollowUpPrompt.MatchString(newest[0]) {
 		return "terminal_required", "", nil, nil
 	}
 	screen := lines[max(0, len(lines)-nativeScreenLines):]
