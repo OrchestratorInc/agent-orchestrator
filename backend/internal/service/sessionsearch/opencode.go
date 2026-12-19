@@ -8,28 +8,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// OpenCode keeps its history in its own SQLite database rather than a JSONL
-// transcript, so it is read as a second native source shape: the database is
-// opened strictly read-only and queried by session id.
-//
-// Two schemas exist in the wild. Older OpenCode v1 builds store one row per
-// message in `message(session_id, data)`. Newer v1 builds and all v2 builds use
-// `session_message(session_id, type, seq, data)`, where `type` is already
-// `user`/`assistant`/`idle`. The reader probes which one the file has rather
-// than assuming a version.
-
-// openCodeStore is the read-only handle to one OpenCode database.
+// openCodeStore reads OpenCode session schemas without modifying their database.
 type openCodeStore struct {
-	db   *sql.DB
-	path string
+	db    *sql.DB
+	path  string
+	v2    bool
+	mixed bool
 }
 
 // openOpenCodeStore opens an OpenCode database read-only. The DSN carries
@@ -55,7 +47,21 @@ func openOpenCodeStore(ctx context.Context, path string) (*openCodeStore, error)
 	// One connection: this reader is sequential, and a pool would hold open
 	// handles on a provider-owned file.
 	db.SetMaxOpenConns(1)
-	return &openCodeStore{db: db, path: path}, nil
+	store := &openCodeStore{db: db, path: path}
+	store.v2, err = store.hasTable(ctx, "session_v2")
+	if err != nil {
+		store.close()
+		return nil, err
+	}
+	// Imported stores can contain both schemas with different session IDs.
+	if store.v2 {
+		store.mixed, err = store.hasTable(ctx, "session")
+		if err != nil {
+			store.close()
+			return nil, err
+		}
+	}
+	return store, nil
 }
 
 func (s *openCodeStore) close() {
@@ -65,49 +71,84 @@ func (s *openCodeStore) close() {
 	_ = s.db.Close()
 }
 
-// resolveSession finds the provider's own session row for an AO session.
-//
-// AO's session id and OpenCode's are different identifiers: AO mints
-// "{projectId}-{num}", while OpenCode mints its own id. The provider id AO
-// recorded for the session (agent_session_id) is used when OpenCode still has
-// it. Otherwise the two are matched on the workspace directory, and when
-// several provider sessions share it the most recently updated one wins.
+// resolveSession prefers the recorded provider ID, with directory fallback only when unambiguous.
 func (s *openCodeStore) resolveSession(ctx context.Context, nativeID, workspacePath string) (string, bool, error) {
-	var id string
-	// The provider session the AO session recorded is the one it ran, even when
-	// other AO sessions share its directory (a project root, a restart in place).
-	if nativeID = strings.TrimSpace(nativeID); nativeID != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT id FROM session WHERE id = ?`, nativeID).Scan(&id)
-		if err == nil {
-			return id, true, nil
+	const byDirectory = `
+WHERE directory = ?
+ORDER BY COALESCE(time_updated, time_created, 0) DESC
+LIMIT 1`
+	lookup := func(query, argument string) (string, error) {
+		var id string
+		err := s.db.QueryRowContext(ctx, query, argument).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return "", false, err
+		return id, err
+	}
+	if nativeID = strings.TrimSpace(nativeID); nativeID != "" {
+		if s.v2 {
+			id, err := lookup(`SELECT id FROM session_v2 WHERE id = ?`, nativeID)
+			if id != "" || err != nil {
+				return id, true, err
+			}
+		}
+		if !s.v2 || s.mixed {
+			id, err := lookup(`SELECT id FROM session WHERE id = ?`, nativeID)
+			if id != "" || err != nil {
+				return id, false, err
+			}
+		}
+		// A missing ID in a mixed store must not select another transcript.
+		if s.mixed {
+			return "", false, nil
 		}
 	}
 	if strings.TrimSpace(workspacePath) == "" {
 		return "", false, nil
 	}
-	err := s.db.QueryRowContext(ctx, `
-SELECT id FROM session
-WHERE directory = ?
-ORDER BY COALESCE(time_updated, time_created, 0) DESC
-LIMIT 1`, workspacePath).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+	if s.v2 {
+		id, err := lookup(`SELECT id FROM session_v2`+byDirectory, workspacePath)
+		if id != "" || err != nil || !s.mixed {
+			return id, true, err
+		}
 	}
-	if err != nil {
-		return "", false, err
-	}
-	return id, true, nil
+	id, err := lookup(`SELECT id FROM session`+byDirectory, workspacePath)
+	return id, false, err
 }
 
-// messages reads one session's messages, in order. It returns the searchable
-// units and a cursor: the highest seq (session_message) or row count (message)
-// it saw, which is what the incremental pass compares against, the latest
-// update time it saw, and the rows at or below the cursor it read again
-// because they changed (session_message only).
-func (s *openCodeStore) messages(ctx context.Context, sessionID string, afterSeq, afterUpdated int64) (openCodeRead, error) {
+// messages reads the resolved session from its authoritative schema.
+func (s *openCodeStore) messages(ctx context.Context, sessionID string, v2 bool, afterSeq, afterUpdated, previousCount int64) (openCodeRead, error) {
+	if v2 {
+		return s.v2Messages(ctx, sessionID, afterSeq, afterUpdated, previousCount)
+	}
+	if s.mixed {
+		// Full snapshots reconcile deletions and moves between legacy layouts.
+		hasMessage, err := s.hasTable(ctx, "message")
+		if err != nil {
+			return openCodeRead{}, err
+		}
+		var snapshot openCodeRead
+		if hasMessage {
+			lines, highest, err := s.legacyMessages(ctx, sessionID)
+			snapshot = openCodeRead{lines: lines, cursor: highest, fullSnapshot: true}
+			if highest > 0 || err != nil {
+				return snapshot, err
+			}
+		}
+		hasSessionMessage, err := s.hasTable(ctx, "session_message")
+		if err != nil {
+			return openCodeRead{}, err
+		}
+		if hasSessionMessage {
+			read, err := s.sessionMessages(ctx, sessionID, -1, 0)
+			read.fullSnapshot = true
+			return read, err
+		}
+		if hasMessage {
+			return snapshot, nil
+		}
+		return openCodeRead{}, errors.Errorf("opencode store has no message table")
+	}
 	if ok, err := s.hasTable(ctx, "session_message"); err != nil {
 		return openCodeRead{}, err
 	} else if ok {
@@ -117,7 +158,7 @@ func (s *openCodeStore) messages(ctx context.Context, sessionID string, afterSeq
 		return openCodeRead{}, err
 	} else if ok {
 		lines, highest, err := s.legacyMessages(ctx, sessionID)
-		return openCodeRead{lines: lines, cursor: highest}, err
+		return openCodeRead{lines: lines, cursor: highest, fullSnapshot: true}, err
 	}
 	return openCodeRead{}, errors.Errorf("opencode store has no message table")
 }
@@ -130,6 +171,9 @@ type openCodeRead struct {
 	// revisited are rows at or below the previous cursor read again because
 	// they changed: their earlier documents are replaced, not added to.
 	revisited []int64
+	// fullSnapshot is true only when this read enumerates every indexed row.
+	fullSnapshot bool
+	messageCount int64 // v2 only: provider rows through cursor, including unindexed kinds
 }
 
 func (s *openCodeStore) hasTable(ctx context.Context, name string) (bool, error) {
@@ -173,7 +217,7 @@ ORDER BY seq`, sessionID, afterSeq, afterUpdated, afterUpdated)
 		if seq <= afterSeq {
 			read.revisited = append(read.revisited, seq)
 		}
-		if kind != "user" && kind != "assistant" {
+		if kind != "user" && kind != "assistant" && kind != "shell" {
 			continue
 		}
 		at := time.UnixMilli(created).UTC()
@@ -185,13 +229,114 @@ ORDER BY seq`, sessionID, afterSeq, afterUpdated, afterUpdated)
 	return read, rows.Err()
 }
 
+// v2Messages replays changed messages when either message or part timestamps advance.
+func (s *openCodeStore) v2Messages(ctx context.Context, sessionID string, afterSeq, afterUpdated, previousCount int64) (openCodeRead, error) {
+	// Compare the indexed prefix in the same snapshot to detect reverted rows.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return openCodeRead{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var prefixCount, messageCount int64
+	if err := tx.QueryRowContext(ctx, `
+SELECT COUNT(*) FILTER (WHERE seq <= ?2), COUNT(*)
+FROM session_message WHERE session_id = ?1`, sessionID, afterSeq).Scan(&prefixCount, &messageCount); err != nil {
+		return openCodeRead{}, err
+	}
+	fullSnapshot := prefixCount != previousCount
+	if fullSnapshot {
+		afterSeq, afterUpdated = -1, 0
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+WITH changed AS (
+    SELECT m.id, m.session_id, m.seq, m.type, m.data, m.time_created, m.time_updated
+    FROM session_message AS m
+    WHERE m.session_id = ?1 AND (m.seq > ?2 OR (?3 > 0 AND (
+        m.time_updated >= ?3 OR EXISTS (
+            SELECT 1 FROM session_part AS p
+            WHERE p.session_id = m.session_id AND p.message_id = m.id AND p.time_updated >= ?3
+        )
+    )))
+)
+SELECT m.seq, m.type, m.data, COALESCE(m.time_created, 0), COALESCE(m.time_updated, 0), p.data, p.time_updated
+FROM changed AS m
+LEFT JOIN session_part AS p ON p.session_id = m.session_id AND p.message_id = m.id
+ORDER BY m.seq, p.ordinal`, sessionID, afterSeq, afterUpdated)
+	if err != nil {
+		return openCodeRead{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	read := openCodeRead{cursor: afterSeq, updated: afterUpdated, fullSnapshot: fullSnapshot, messageCount: messageCount}
+	var message struct {
+		seq, created int64
+		kind, data   string
+		parts        []string
+	}
+	haveMessage := false
+	flush := func() {
+		if !haveMessage {
+			return
+		}
+		at := time.UnixMilli(message.created).UTC()
+		for ordinal, unit := range openCodeMessageUnits(message.kind, message.data, message.parts...) {
+			unit.at, unit.offset, unit.ordinal = at, message.seq, ordinal
+			read.lines = append(read.lines, unit)
+		}
+	}
+	for rows.Next() {
+		var seq, created, updated int64
+		var kind, data string
+		var part sql.NullString
+		var partUpdated sql.NullInt64
+		if err := rows.Scan(&seq, &kind, &data, &created, &updated, &part, &partUpdated); err != nil {
+			return openCodeRead{}, err
+		}
+		if !haveMessage || seq != message.seq {
+			flush()
+			message.seq, message.created, message.kind, message.data = seq, created, kind, data
+			message.parts = message.parts[:0]
+			haveMessage = true
+			if seq <= afterSeq {
+				read.revisited = append(read.revisited, seq)
+			}
+		}
+		read.cursor, read.updated = max(read.cursor, seq), max(read.updated, updated, partUpdated.Int64)
+		if part.Valid {
+			message.parts = append(message.parts, part.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return openCodeRead{}, err
+	}
+	flush()
+	return read, nil
+}
+
 // legacyMessages reads the older schema, whose rows carry their own ordering.
 func (s *openCodeStore) legacyMessages(ctx context.Context, sessionID string) ([]nativeLine, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id, data, COALESCE(time_created, 0)
+	query := `
+SELECT id, data, COALESCE(time_created, 0), ''
 FROM message
 WHERE session_id = ?
-ORDER BY COALESCE(time_created, 0), id`, sessionID)
+ORDER BY COALESCE(time_created, 0), id`
+	hasParts, err := s.hasTable(ctx, "part")
+	if err != nil {
+		return nil, 0, err
+	}
+	if hasParts {
+		query = `
+SELECT m.id, m.data, COALESCE(m.time_created, 0),
+    (SELECT json_group_array(data) FROM (
+        SELECT p.data FROM part p
+        WHERE p.session_id = m.session_id AND p.message_id = m.id
+        ORDER BY p.id
+    ))
+FROM message m
+WHERE m.session_id = ?
+ORDER BY COALESCE(m.time_created, 0), m.id`
+	}
+	rows, err := s.db.QueryContext(ctx, query, sessionID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -199,13 +344,13 @@ ORDER BY COALESCE(time_created, 0), id`, sessionID)
 	var lines []nativeLine
 	var ordinal int64
 	for rows.Next() {
-		var id, data string
+		var id, data, parts string
 		var created int64
-		if err := rows.Scan(&id, &data, &created); err != nil {
+		if err := rows.Scan(&id, &data, &created, &parts); err != nil {
 			return nil, 0, err
 		}
 		ordinal++
-		role, text := openCodeLegacyMessage(data)
+		role, text := openCodeLegacyMessage(data, parts)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
@@ -227,16 +372,32 @@ ORDER BY COALESCE(time_created, 0), id`, sessionID)
 // not prose. Each part is its own unit, with the kind AO Chat gives the same
 // thing: a command and its output, a file change with its path, a tool call,
 // or prose. Reasoning parts are not indexed (coverage.go).
-func openCodeMessageUnits(role, data string) []nativeLine {
+func openCodeMessageUnits(role, data string, parts ...string) []nativeLine {
+	switch role {
+	case "shell":
+		var shell struct {
+			Command string `json:"command"`
+			Output  struct {
+				Text string `json:"output"`
+			} `json:"output"`
+		}
+		if json.Unmarshal([]byte(data), &shell) != nil || strings.TrimSpace(shell.Command) == "" {
+			return nil
+		}
+		return []nativeLine{{kind: domain.SessionSearchKindCommand, text: toolText("shell", shell.Command, shell.Output.Text)}}
+	case "user", "assistant":
+	default:
+		return nil
+	}
+	type messagePart struct {
+		Type  string          `json:"type"`
+		Text  string          `json:"text"`
+		Name  string          `json:"name"`
+		State openCodeToolRun `json:"state"`
+	}
 	var payload struct {
-		Text    string          `json:"text"`
-		Files   json.RawMessage `json:"files"`
-		Content []struct {
-			Type  string          `json:"type"`
-			Text  string          `json:"text"`
-			Name  string          `json:"name"`
-			State openCodeToolRun `json:"state"`
-		} `json:"content"`
+		Text    string        `json:"text"`
+		Content []messagePart `json:"content"`
 	}
 	if json.Unmarshal([]byte(data), &payload) != nil {
 		return nil
@@ -249,7 +410,29 @@ func openCodeMessageUnits(role, data string) []nativeLine {
 	if strings.TrimSpace(payload.Text) != "" {
 		units = append(units, nativeLine{kind: proseKind, text: payload.Text})
 	}
+	content := make([]messagePart, 0, len(parts)+len(payload.Content))
+	storedText := make(map[string]int)
+	for _, data := range parts {
+		var part messagePart
+		if json.Unmarshal([]byte(data), &part) != nil {
+			continue
+		}
+		if role == "user" && part.Type == "text" && part.Text == payload.Text {
+			continue
+		}
+		if role == "assistant" && part.Type == "text" {
+			storedText[part.Text]++
+		}
+		content = append(content, part)
+	}
 	for _, part := range payload.Content {
+		if role == "assistant" && part.Type == "text" && storedText[part.Text] > 0 {
+			storedText[part.Text]--
+			continue
+		}
+		content = append(content, part)
+	}
+	for _, part := range content {
 		switch part.Type {
 		case "text":
 			if strings.TrimSpace(part.Text) != "" {
@@ -303,19 +486,36 @@ func openCodeToolUnit(name string, run openCodeToolRun) (nativeLine, bool) {
 }
 
 // openCodeLegacyMessage extracts the role and text from a legacy message row.
-func openCodeLegacyMessage(data string) (role, text string) {
+func openCodeLegacyMessage(data string, storedParts ...string) (role, text string) {
+	type textPart struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
 	var payload struct {
-		Role    string `json:"role"`
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
+		Role    string     `json:"role"`
+		Content []textPart `json:"content"`
 	}
 	if json.Unmarshal([]byte(data), &payload) != nil {
 		return "", ""
 	}
+	content := payload.Content
+	if len(storedParts) > 0 && storedParts[0] != "" {
+		var parts []string
+		if json.Unmarshal([]byte(storedParts[0]), &parts) == nil && len(parts) > 0 {
+			textParts := make([]textPart, 0, len(parts))
+			for _, raw := range parts {
+				var part textPart
+				if json.Unmarshal([]byte(raw), &part) == nil && part.Type == "text" && strings.TrimSpace(part.Text) != "" {
+					textParts = append(textParts, part)
+				}
+			}
+			if len(textParts) > 0 {
+				content = textParts
+			}
+		}
+	}
 	var builder strings.Builder
-	for _, part := range payload.Content {
+	for _, part := range content {
 		if part.Type != "text" || strings.TrimSpace(part.Text) == "" {
 			continue
 		}
@@ -363,7 +563,7 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 		s.log.Warn("session search source read failed", "source", sourceKey, "error", err)
 		return false
 	}
-	providerID, found, resolveErr := store.resolveSession(ctx, target.NativeSessionID, target.WorkspacePath)
+	providerID, v2, resolveErr := store.resolveSession(ctx, target.NativeSessionID, target.WorkspacePath)
 	if resolveErr != nil {
 		s.recordSourceError(ctx, sourceKey, domain.SessionSearchSourceNative, target, resolveErr)
 		return false
@@ -372,12 +572,28 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	// older reader, or from another provider session (a recorded id replacing a
 	// directory match, say), is read again from the start, and what it indexed
 	// from the other session is dropped.
-	fingerprint := nativeFormat + ":" + providerID
+	found := providerID != ""
+	var fingerprint string
+	switch {
+	case v2:
+		fingerprint = nativeFormat + "+opencode-v2-parts4:" + providerID
+	case store.mixed:
+		fingerprint = nativeFormat + "+opencode-v1-mixed-shell:" + providerID
+	default:
+		fingerprint = nativeFormat + "+opencode-v1-shell:" + providerID
+	}
 	// FileMtime holds the latest row update read (see sessionMessages).
-	cursor, updated := int64(0), int64(0)
+	// Start before the first valid sequence, including seq 0.
+	cursor, updated, previousCount := int64(-1), int64(0), int64(-1)
 	if hadPrevious && previous.Path == path && previous.Fingerprint == fingerprint {
 		cursor, updated = previous.CursorValue, previous.FileMtime
-	} else if hadPrevious && found {
+		if v2 {
+			// Invalid stamps force a full snapshot before incremental reads.
+			if count, err := strconv.ParseInt(previous.Stamp, 10, 64); err == nil && count >= 0 {
+				previousCount = count
+			}
+		}
+	} else if hadPrevious && (found || (store.mixed && previous.Fingerprint != "")) {
 		if err := s.store.DeleteSessionSearchDocsForSource(ctx, sourceKey); err != nil {
 			s.log.Warn("session search reset failed", "source", sourceKey, "error", err)
 			return false
@@ -399,7 +615,7 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 		})
 		return false
 	}
-	read, err := store.messages(ctx, providerID, cursor, updated)
+	read, err := store.messages(ctx, providerID, v2, cursor, updated, previousCount)
 	if err != nil {
 		s.recordSourceError(ctx, sourceKey, domain.SessionSearchSourceNative, target, err)
 		return false
@@ -419,9 +635,8 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	if title, ok := s.sessionTitleDoc(sourceKey, target); ok {
 		docs = append(docs, title)
 	}
-	// A transcript is read forward from its cursor, so its documents only grow:
-	// nothing is deleted here, and unchanged ones (the title) are not rewritten.
-	if _, err := s.writeChanged(ctx, sourceKey, docs, false); err != nil {
+	// Only a full snapshot can prune documents absent from the read.
+	if _, err := s.writeChanged(ctx, sourceKey, docs, read.fullSnapshot); err != nil {
 		s.recordSourceError(ctx, sourceKey, domain.SessionSearchSourceNative, target, err)
 		return false
 	}
@@ -443,6 +658,9 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 		DocCount:    count,
 		State:       domain.SessionSearchSourceActive,
 		UpdatedAt:   now,
+	}
+	if v2 {
+		source.Stamp = strconv.FormatInt(read.messageCount, 10)
 	}
 	if err := s.store.UpsertSessionSearchSource(ctx, source); err != nil {
 		s.log.Warn("session search source update failed", "source", sourceKey, "error", err)
