@@ -296,6 +296,14 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 	if !deps.enabled(ctx) {
 		return true, nil
 	}
+	// The move takes over from the resume scheduled as the prompt failed: a
+	// move that fails schedules it again, and one a person cancels leaves it off.
+	if source.UsageLimit.AutoResume {
+		if err := s.SetTurnAutoResume(ctx, h.sessionID, source.ID, false); err != nil {
+			return s.giveUpAfter(h, err)
+		}
+		source.UsageLimit.AutoResume = false
+	}
 	transition, err := deps.mover.StartAccountTransition(ctx, h.sessionID, target, domain.SessionInterfaceTransitionDrain)
 	if err != nil {
 		return s.stayOnAccount(ctx, h, source, "could not start the move: "+err.Error())

@@ -99,6 +99,7 @@ type Service struct {
 	sides              *sideManager
 	wakeChat           func(context.Context, domain.SessionID) error
 	resumeAgent        func(context.Context, domain.SessionID) error
+	autoResumeAgent    func(context.Context, domain.SessionID) error
 	coldSwitchLaunch   ColdSwitchLauncher
 	hibernationEnabled func() bool
 	// versionRefresh reports whether open sessions move to a newly installed
@@ -118,16 +119,18 @@ type Service struct {
 	viewClosedAt          map[domain.SessionID]time.Time
 	// drafts holds, per session, the expiry of the app's report that its
 	// composer has unsent text (see SetComposerDraft).
-	draftMu            sync.Mutex
-	drafts             map[domain.SessionID]composerDraft
-	draftGen           uint64
-	draftCleared       func(domain.SessionID)
-	wakeMu             sync.Mutex
-	waking             map[domain.SessionID]int
-	wakeRuns           map[domain.SessionID]*wakeRun
-	backgroundWakes    map[domain.SessionID]bool
-	autoResumeMu       sync.Mutex
-	autoResumeRetryAt  map[string]time.Time
+	draftMu           sync.Mutex
+	drafts            map[domain.SessionID]composerDraft
+	draftGen          uint64
+	draftCleared      func(domain.SessionID)
+	wakeMu            sync.Mutex
+	waking            map[domain.SessionID]int
+	wakeRuns          map[domain.SessionID]*wakeRun
+	backgroundWakes   map[domain.SessionID]bool
+	autoResumeMu      sync.Mutex
+	autoResumeRetryAt map[string]time.Time
+	// autoResumeLimited counts resumes a usage limit still refused, per armed turn.
+	autoResumeLimited  map[string]int
 	autoResumeInFlight map[string]bool
 	autoResumeScanning bool
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's

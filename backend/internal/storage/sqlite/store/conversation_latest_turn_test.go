@@ -123,8 +123,8 @@ func TestListFailedLatestTurnsReadsLatestTurnError(t *testing.T) {
 		if _, ok := got["missing"]; ok {
 			t.Fatal("a session without a conversation reported a failed turn")
 		}
-		message, ok := got[session.ID]
-		return message, ok
+		failure, ok := got[session.ID]
+		return failure.Error, ok
 	}
 	if _, ok := failed(); ok {
 		t.Fatal("empty conversation reported a failed turn")
@@ -183,7 +183,7 @@ func TestListFailedLatestTurnsFollowsTheActiveBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.ListFailedLatestTurns(ctx, []domain.SessionID{session.ID})
-	if err != nil || got[session.ID] != "model_not_found" {
+	if err != nil || got[session.ID].Error != "model_not_found" {
 		t.Fatalf("failed turn on the active branch = %v, %v", got, err)
 	}
 	activateTestBranch(t, s, session, conversation, rootBranch, "thread-root", "generation-root-2")
@@ -191,8 +191,8 @@ func TestListFailedLatestTurnsFollowsTheActiveBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if message, ok := got[session.ID]; ok {
-		t.Fatalf("a failed turn on an inactive branch was reported: %q", message)
+	if failure, ok := got[session.ID]; ok {
+		t.Fatalf("a failed turn on an inactive branch was reported: %q", failure.Error)
 	}
 }
 

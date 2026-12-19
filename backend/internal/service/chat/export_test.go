@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // SetNativeHistoryLoadAttemptLimit shortens the per-attempt provider load bound
@@ -20,6 +22,17 @@ func SetRenderMeasureTimeout(timeout time.Duration) (restore func()) {
 	renderMeasureTimeout = timeout
 	return func() { renderMeasureTimeout = previous }
 }
+
+// HoldProviderSwitch takes the session's provider switch lock, as a switch in
+// progress does, and returns its release.
+func (s *Service) HoldProviderSwitch(id domain.SessionID) func() {
+	unlock, _ := s.tryLockProviderSwitch(id)
+	return unlock
+}
+
+// SettleEvents waits until the projector finished every provider event it
+// already took, including the work it does after a projection commits.
+func (c *Controller) SettleEvents(ctx context.Context) { c.flushDeltas(ctx) }
 
 // WaitRenderMeasures waits for the background measures PublishRender started.
 func (s *Service) WaitRenderMeasures() { s.renderMeasures.Wait() }
