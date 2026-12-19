@@ -70,10 +70,11 @@ To recreate a bot as a project:
 
 ## What happens to existing bot sessions
 
-Bot sessions are kept as ordinary standalone workers, so no conversation is
-lost. Sessions whose folders still exist under `<data>/bots/<bot>/<session>`
-restore from there; clean-terminated workers whose folders were already removed
-cannot rebuild their checkouts and fail restore explicitly.
+Bot sessions are archived as standalone workers (`is_terminated = 1`), so they
+do not appear in the active sidebar while keeping every conversation in Archive.
+Sessions whose folders still exist under `<data>/bots/<bot>/<session>` can
+still be restored from Archive; clean-terminated workers whose folders were
+already removed cannot rebuild their checkouts and fail restore explicitly.
 
 When you delete a retained bot session with workspace cleanup:
 
