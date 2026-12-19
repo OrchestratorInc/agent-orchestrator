@@ -52,6 +52,7 @@ import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, OrchestratorMessageDetail, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
+import { daemonTurnIds } from "./background-turns";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
@@ -2869,6 +2870,8 @@ export function CloudSessionChatSurface({
 		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
 		[itemFilter, snapshot],
 	);
+	// Read before the filter drops the prompts that mark them.
+	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot.items) : undefined), [itemFilter, snapshot]);
 	// A turn that just failed may be the control plane refusing the agent's login,
 	// which it records on the connection: read the connections again to know.
 	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
@@ -3925,6 +3928,7 @@ export function CloudSessionChatSurface({
 			resumeError={retryError}
 			sessionRole={session.kind}
 			orchestratorV2={cloud?.orchestratorV2 === true}
+			wakeTurnIds={wakeTurnIds}
 			{...(welcomeHeading !== undefined ? { welcomeHeading } : {})}
 			welcomeLead={welcomeLead}
 			welcomePrompts={welcomePrompts}

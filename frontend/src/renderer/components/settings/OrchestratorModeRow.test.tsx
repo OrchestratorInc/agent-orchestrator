@@ -12,7 +12,7 @@ vi.mock("../../hooks/useOrchestratorMode", () => ({
 	useOrchestratorMode: () => state.mode,
 	useUpdateOrchestratorMode: () => ({ save: state.save, saving: false, error: undefined }),
 }));
-vi.mock("../../hooks/useCloudOrchestratorMode", () => ({ useSwitchMyCloudProjects: () => ({ switchMine: state.switchMine, failed: false }) }));
+vi.mock("../../hooks/useCloudOrchestratorMode", () => ({ useSwitchMyCloudProjects: () => state.switchMine }));
 vi.mock("../projectbots/ProjectBotsSidebar", () => ({ useLeaveSettingsForOrchestrator: () => leave }));
 
 import { OrchestratorModeRow } from "./OrchestratorModeRow";

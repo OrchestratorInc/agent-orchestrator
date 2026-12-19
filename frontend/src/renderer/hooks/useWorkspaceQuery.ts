@@ -1340,6 +1340,15 @@ function isCloudNotFound(error: unknown): boolean {
 	return error instanceof CloudCpError && error.status === 404;
 }
 
+/** Whether the Cloud projects, the person's own or shared with them, are still being read for the first time. */
+export function useCloudWorkspacesLoading(enabled = true): boolean {
+	const { loading } = useCloudCp(enabled);
+	const org = useCloudOrg(enabled);
+	const own = useCloudProjectsQuery({ enabled });
+	const shared = useSharedCloudWorkspacesQuery({ enabled });
+	return enabled && (loading || org.isLoading || own.isLoading || shared.isLoading);
+}
+
 export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	const local = useQuery({ ...workspaceQueryOptions, subscribed: options.subscribed, enabled: options.enabled });
 	const includeCloud = options.includeCloud !== false;

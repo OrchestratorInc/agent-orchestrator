@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { type OrchestratorTarget, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
-import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { type BotCharacter, type BotColor, botLookToken, isBotColor, parseBotLook } from "../../lib/bot-palette";
 import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
@@ -28,10 +28,13 @@ export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | 
 export function useProjectWorkspace(projectId: string, hostId?: string): { workspace?: WorkspaceSummary; loading: boolean } {
 	const local = useWorkspaceQuery({ enabled: !hostId });
 	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) });
+	const cloudLoading = useCloudWorkspacesLoading(!hostId);
 	const list = hostId ? remote.data : local.data;
+	const workspace = list?.find((item) => item.id === projectId);
 	return {
-		workspace: list?.find((workspace) => workspace.id === projectId),
-		loading: hostId ? remote.isLoading : local.isLoading,
+		workspace,
+		// The Cloud projects arrive after this machine's: one not found yet may be among them.
+		loading: hostId ? remote.isLoading : local.isLoading || (!workspace && cloudLoading),
 	};
 }
 

@@ -4941,6 +4941,27 @@ describe("CloudSessionChatSurface opening brief", () => {
 });
 
 
+describe("CloudSessionChatSurface in Orchestrator V2", () => {
+	it("names the wake turns whose prompts its filter drops, so the chat hides their raw replies", async () => {
+		const event = (sequence: number, type: string, payload: object) => ({ sequence, type, sessionId: "session-1", createdAt: "2026-11-02T00:00:01Z", payload });
+		cloudMocks.chatProps.mockClear();
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [
+			event(1, "chat.user_message", { text: "Hi", turnId: "mine", authorUserId: "user-1" }),
+			event(2, "chat.user_message", { text: "Why you woke: CI", turnId: "wake", origin: "automation" }),
+			event(3, "chat.assistant_delta", { turnId: "wake", itemId: "a", text: "CI is green." }),
+		], hasMore: false, nextAfter: 3 });
+		const orchestrator = { ...session, kind: "orchestrator", cloud: { orgId: "org-1", permissionMode: "trusted", orchestratorV2: true } } as WorkspaceSession;
+		const { botChatItems } = await import("../../lib/bot-chat");
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<CloudSessionChatSurface session={orchestrator} itemFilter={botChatItems} />
+		</QueryClientProvider>);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect([...props().wakeTurnIds]).toEqual(["wake"]));
+		expect(props().snapshot.items.map((item: { turnId?: string; role?: string }) => [item.turnId, item.role])).toEqual([["mine", "user"], ["wake", "assistant"]]);
+	});
+});
+
 describe("CloudSessionChatSurface palette jump", () => {
 	const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
 	const sessionA = { ...session, id: "session-a", cloud: { orgId: "org-1" } } satisfies WorkspaceSession;

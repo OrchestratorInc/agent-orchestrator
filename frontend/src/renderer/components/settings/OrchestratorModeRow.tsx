@@ -20,10 +20,10 @@ export function OrchestratorModeRow() {
 	const mode = useOrchestratorMode();
 	const { save: saveMode, saving, error } = useUpdateOrchestratorMode();
 	// The Cloud projects this person made follow the switch, for everyone in them.
-	const { switchMine, failed: cloudFailed } = useSwitchMyCloudProjects();
+	const switchMine = useSwitchMyCloudProjects();
 	const save = async (next: OrchestratorMode) => {
 		const saved = await saveMode(next);
-		if (saved) void switchMine(next);
+		if (saved) switchMine(next);
 		return saved;
 	};
 	const update = (next: OrchestratorMode) => void save(next);
@@ -45,8 +45,8 @@ export function OrchestratorModeRow() {
 		<SettingsRow
 			label={t("settings.orchestratorMode")}
 			description={
-				<span className={cn((error || cloudFailed) && "text-error")} role={error || cloudFailed ? "alert" : undefined}>
-					{error ? t("settings.orchestratorModeSaveFailed") : cloudFailed ? t("settings.orchestratorModeCloudFailed") : t("settings.orchestratorModeHint")}
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.orchestratorModeSaveFailed") : t("settings.orchestratorModeHint")}
 				</span>
 			}
 		>

@@ -80,20 +80,22 @@ describe("useProjectBotOps: pausing routines", () => {
 
 describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
 	const target = { cloudOrgId: "org-1" };
+	const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const away = here === "Asia/Tokyo" ? "Europe/Paris" : "Asia/Tokyo";
 	const inCloud = { ...workspace, kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2" } as unknown as WorkspaceSummary;
 
 	beforeEach(() => {
 		cloud.listProjectRoutines.mockReset().mockResolvedValue({
 			routines: [
-				{ id: "a", name: "Brief", scheduleText: "Every day at 9:00 am", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, paused: false },
-				{ id: "b", name: "Away", scheduleText: "Every day at 9:00 am", timezone: "Antarctica/Troll", paused: false },
+				{ id: "a", name: "Brief", scheduleText: "Every day at 9:00 am", timezone: here, paused: false },
+				{ id: "b", name: "Away", scheduleText: "Every day at 9:00 am", timezone: away, paused: false },
 			],
 		});
 	});
 
 	it("reads and pauses them in Cloud, naming a time zone that is not this computer's", async () => {
 		const { result } = show(inCloud, target);
-		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", "Every day at 9:00 am (Antarctica/Troll)"]));
+		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", `Every day at 9:00 am (${away})`]));
 		act(() => result.current.setPaused!("a", true));
 		await waitFor(() => expect(cloud.pauseProjectRoutine).toHaveBeenCalledWith("org-1", "proj", "a", true));
 	});
