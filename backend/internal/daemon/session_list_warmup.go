@@ -23,7 +23,8 @@ const sessionListWarmupTimeout = 10 * time.Second
 // across the file (about 0.9 s against 0.1 s warm), so reading the same pages
 // now, during the half second of boot, moves that wait off the launch.
 //
-// Reads only: results are discarded, and the artifact folders are only listed
+// The caller waits for the store reads before closing the store. Reads only:
+// results are discarded, and the artifact folders are only listed
 // (sessionartifacts.Observe), never versioned, so nothing the list would record
 // is recorded here.
 func warmSessionListReads(ctx context.Context, store *sqlite.Store, dataDir string, log *slog.Logger) {
@@ -56,13 +57,18 @@ func warmSessionListReads(ctx context.Context, store *sqlite.Store, dataDir stri
 		if err != nil {
 			return
 		}
-		for _, rec := range recs {
-			if ctx.Err() != nil {
-				return
+		// The folder walk never touches the store, so it is not joined: a
+		// stalled filesystem call cannot hold up shutdown. It stops at the
+		// next folder once ctx ends.
+		go func() {
+			for _, rec := range recs {
+				if ctx.Err() != nil {
+					return
+				}
+				dir := cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(dataDir, rec.ID))
+				_, _ = sessionartifacts.Observe(ctx, dir, sessionartifacts.RegisteredPaths(rows[rec.ID]))
 			}
-			dir := cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(dataDir, rec.ID))
-			_, _ = sessionartifacts.Observe(ctx, dir, sessionartifacts.RegisteredPaths(rows[rec.ID]))
-		}
+		}()
 	})
 	wg.Wait()
 	log.Debug("session list reads warmed", "sessions", len(ids), "duration_ms", time.Since(start).Milliseconds(), "cancelled", ctx.Err() != nil)
