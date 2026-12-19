@@ -16,14 +16,16 @@ describe("sanitizePerformanceProperties", () => {
 	it("keeps the main-process launch steps and whether the server was reused", () => {
 		expect(sanitizePerformanceProperties("ao.launches.timed", {
 			launch_kind: "first",
+			to_module_loaded_ms: 140.6,
 			to_app_ready_ms: 310.2,
+			to_renderer_loaded_ms: 2_210,
 			to_window_shown_ms: 2_480,
 			to_shell_env_ms: 640.4,
 			to_server_spawn_ms: 950,
 			to_server_ready_ms: 18_400,
 			server_reused: false,
 			server_pid: 4321,
-		})).toEqual({ launch_kind: "first", to_app_ready_ms: 310, to_window_shown_ms: 2_480, to_shell_env_ms: 640, to_server_spawn_ms: 950, to_server_ready_ms: 18_400, server_reused: false });
+		})).toEqual({ launch_kind: "first", to_module_loaded_ms: 141, to_app_ready_ms: 310, to_renderer_loaded_ms: 2_210, to_window_shown_ms: 2_480, to_shell_env_ms: 640, to_server_spawn_ms: 950, to_server_ready_ms: 18_400, server_reused: false });
 		expect(sanitizePerformanceProperties("ao.launches.timed", { launch_kind: "cold", server_reused: "yes" })).toEqual({ launch_kind: "cold" });
 	});
 

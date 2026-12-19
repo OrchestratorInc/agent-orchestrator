@@ -42,14 +42,16 @@ describe("launch timings", () => {
 	});
 
 	it("reports the first run on a data directory with main's launch steps", async () => {
-		telemetry.launchSteps = async () => ({ appReadyMs: 300, windowShownMs: 2_500, shellEnvMs: 450, serverSpawnMs: 900, serverReadyMs: 18_000, serverReused: false });
+		telemetry.launchSteps = async () => ({ moduleLoadedMs: 120, appReadyMs: 300, rendererLoadedMs: 2_300, windowShownMs: 2_500, shellEnvMs: 450, serverSpawnMs: 900, serverReadyMs: 18_000, serverReused: false });
 		const launch = await loadLaunchTelemetry();
 		setVisibility("visible");
 		launch.markLaunchUsable();
 
 		expect(await launch.launchProperties({ ...start, firstRun: true }, "1.2.3")).toMatchObject({
 			launch_kind: "first",
+			to_module_loaded_ms: 120,
 			to_app_ready_ms: 300,
+			to_renderer_loaded_ms: 2_300,
 			to_window_shown_ms: 2_500,
 			to_shell_env_ms: 450,
 			to_server_spawn_ms: 900,

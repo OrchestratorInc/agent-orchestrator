@@ -1577,7 +1577,9 @@ Properties on `ao.launches.timed`:
   "launch timing" line ends at. A cold launch starts when the app process
   starts; a warm one when the window is requested.
 - A `first` or `cold` launch also sends the app's steps on the way, in ms
-  from the app process starting: `to_app_ready_ms` (Electron ready),
+  from the app process starting: `to_module_loaded_ms` (the main process's
+  code finished loading), `to_app_ready_ms` (Electron ready),
+  `to_renderer_loaded_ms` (the window's page finished loading),
   `to_window_shown_ms`, `to_shell_env_ms` (the login-shell environment probe
   the daemon spawn waits on settled), `to_server_spawn_ms` (the daemon process started) and
   `to_server_ready_ms` (the daemon's API answered). `server_reused` is true

@@ -4429,7 +4429,9 @@ ipcMain.handle("telemetry:launchSteps", (event): LaunchSteps | null => {
 	const spawned = marks.daemonSpawned;
 	const ready = marks.daemonReady;
 	return {
+		moduleLoadedMs: marks.moduleLoaded,
 		appReadyMs: marks.appReady,
+		rendererLoadedMs: marks.rendererLoaded,
 		windowShownMs: marks.windowShown,
 		shellEnvMs: marks.shellEnvReady ?? marks.shellEnvFirstProbe,
 		serverSpawnMs: spawned,
