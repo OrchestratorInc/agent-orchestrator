@@ -3,13 +3,12 @@ package stakpak
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -112,10 +111,10 @@ func applyPermissionMode(workspace string, mode ports.PermissionMode) error {
 			return nil
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("stakpak: remove AO tool policy: %w", err)
+			return errors.Errorf("stakpak: remove AO tool policy: %w", err)
 		}
 		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("stakpak: remove AO tool policy marker: %w", err)
+			return errors.Errorf("stakpak: remove AO tool policy marker: %w", err)
 		}
 		return nil
 	}
@@ -127,21 +126,21 @@ func applyPermissionMode(workspace string, mode ports.PermissionMode) error {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("stakpak: create %s: %w", policyDir, err)
+		return errors.Errorf("stakpak: create %s: %w", policyDir, err)
 	}
 	// Keep the session footprint out of git even when Stakpak's own
 	// .gitignore update is turned off.
 	ignore := filepath.Join(dir, ".gitignore")
 	if _, err := os.Stat(ignore); errors.Is(err, os.ErrNotExist) {
 		if err := hookutil.AtomicWriteFile(ignore, []byte(policyIgnored), 0o600); err != nil {
-			return fmt.Errorf("stakpak: write %s: %w", ignore, err)
+			return errors.Errorf("stakpak: write %s: %w", ignore, err)
 		}
 	}
 	// Claim ownership before writing the policy, so a policy AO wrote is never
 	// left without its marker, where a later launch would keep it as the
 	// user's.
 	if err := hookutil.AtomicWriteFile(marker, []byte(string(ports.NormalizePermissionMode(mode))+"\n"), 0o600); err != nil {
-		return fmt.Errorf("stakpak: write tool policy marker: %w", err)
+		return errors.Errorf("stakpak: write tool policy marker: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(path, append(data, '\n'), 0o600); err != nil {
 		if fileErr != nil {
@@ -149,7 +148,7 @@ func applyPermissionMode(workspace string, mode ports.PermissionMode) error {
 			// file the user writes as AO's.
 			_ = os.Remove(marker)
 		}
-		return fmt.Errorf("stakpak: write tool policy: %w", err)
+		return errors.Errorf("stakpak: write tool policy: %w", err)
 	}
 	return nil
 }

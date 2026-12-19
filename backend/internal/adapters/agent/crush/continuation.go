@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/url"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite" // read-only native session probes
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 

@@ -2,12 +2,11 @@ package runtimeselect
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -70,8 +69,8 @@ func (r *hybridRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (po
 	fallback, fallbackErr := r.legacy.Create(ctx, cfg)
 	if fallbackErr != nil {
 		return ports.RuntimeHandle{}, errors.Join(
-			fmt.Errorf("%s direct PTY host: %w", r.platform, err),
-			fmt.Errorf("%s tmux fallback: %w", r.platform, fallbackErr),
+			errors.Errorf("%s direct PTY host: %w", r.platform, err),
+			errors.Errorf("%s tmux fallback: %w", r.platform, fallbackErr),
 		)
 	}
 	return fallback, nil
@@ -193,7 +192,7 @@ func (r *hybridRuntime) Restart(ctx context.Context, handle ports.RuntimeHandle,
 	if backend == r.legacy {
 		restarter, ok := r.legacy.(ports.RuntimeRestarter)
 		if !ok {
-			return ports.RuntimeHandle{}, fmt.Errorf("%s legacy runtime does not support restart", r.platform)
+			return ports.RuntimeHandle{}, errors.Errorf("%s legacy runtime does not support restart", r.platform)
 		}
 		return restarter.Restart(ctx, raw, cfg)
 	}
@@ -209,7 +208,7 @@ func (r *hybridRuntime) BoundedProcessRoots(ctx context.Context, handle ports.Ru
 	backend, raw := r.route(handle)
 	inspector, ok := backend.(ports.RuntimeProcessRootBoundInspector)
 	if !ok {
-		return nil, fmt.Errorf("%s runtime cannot bound its process roots", r.platform)
+		return nil, errors.Errorf("%s runtime cannot bound its process roots", r.platform)
 	}
 	return inspector.BoundedProcessRoots(ctx, raw)
 }

@@ -364,6 +364,8 @@ describe("optimistic message delivery", () => {
 		);
 		const field = await startSend(pending.onSend, "original request");
 		await typeInLexicalEditor(field, "/");
+		// Into Skills first: a bare slash opens on the tree's top level.
+		if (menuState === "selected") fireEvent.keyDown(field, { key: "ArrowRight" });
 		fireEvent.keyDown(field, { key: menuState === "selected" ? "ArrowDown" : "Escape" });
 		if (menuState === "selected") {
 			expect(screen.getByRole("option", { name: /^Beta/ })).toHaveAttribute("aria-selected", "true");

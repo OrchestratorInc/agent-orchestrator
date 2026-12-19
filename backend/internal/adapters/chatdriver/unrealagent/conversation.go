@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -15,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -82,7 +81,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	}
 	effort := strings.TrimSpace(msg.Settings.Effort)
 	if effort != "" && normalizeEffort(effort) != effort {
-		return ports.ChatTurnRef{}, fmt.Errorf("unsupported Unreal Agent effort %q", effort)
+		return ports.ChatTurnRef{}, errors.Errorf("unsupported Unreal Agent effort %q", effort)
 	}
 	turnID := strings.TrimSpace(msg.ClientMessageID)
 	if turnID == "" {
@@ -166,7 +165,7 @@ func (c *conversation) pump() {
 			if decodeErr := json.Unmarshal(line, &incoming); decodeErr != nil {
 				c.log.Warn("discarding invalid Unreal Agent frame", "error", decodeErr)
 			} else if incoming.Version != protocolVersion {
-				versionErr := fmt.Errorf("unreal agent protocol version %d is incompatible with Orchestrator version %d", incoming.Version, protocolVersion)
+				versionErr := errors.Errorf("unreal agent protocol version %d is incompatible with Orchestrator version %d", incoming.Version, protocolVersion)
 				if !readyDelivered {
 					c.ready <- versionErr
 				}

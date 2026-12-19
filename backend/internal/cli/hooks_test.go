@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -236,7 +237,7 @@ func assertActivityRequest(t *testing.T, got, want setActivityAPIRequest) {
 		t.Fatal("hook omitted the agent that sent it")
 	}
 	got.Harness = ""
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("body = %+v, want %+v", got, want)
 	}
 }
@@ -1644,7 +1645,7 @@ func TestHooks_ClineTaskStartCarriesAgentSessionID(t *testing.T) {
 	}
 	req.ObservedAt = time.Time{}
 	want := setActivityAPIRequest{State: "active", Event: "session-start", AgentSessionID: "cline-session-123", Harness: "cline"}
-	if req != want {
+	if !reflect.DeepEqual(req, want) {
 		t.Errorf("body = %+v, want %+v", req, want)
 	}
 }

@@ -30,7 +30,6 @@ import {
 	planPill,
 	plansApply,
 	planUsageBanner,
-	projectedWeeklyLimitAt,
 	runningSlots,
 	type MeterTone,
 	type PlanUsageBanner,
@@ -38,14 +37,12 @@ import {
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { ConfirmDialog } from "../ConfirmDialog";
 
 const DISMISSED_STORAGE_KEY = "ao.cloudPlanUsage.dismissed";
 const CHART_RANGES = [7, 30] as const;
 type ChartRange = (typeof CHART_RANGES)[number];
 
-/** Amber, filled: upgrading is the fix. */
-const CAUTION_FILLED = "border-transparent bg-caution text-caution-foreground hover:bg-caution/90 dark:bg-caution dark:hover:bg-caution/90";
 /** Amber, outlined: upgrading is one fix among free ones. */
 const CAUTION_OUTLINE = "border-caution/60 text-caution hover:bg-caution/10 dark:hover:bg-caution/10";
 
@@ -82,6 +79,10 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 	const shownBanner = banner && !(dismissKey && dismissed.includes(dismissKey)) ? banner : null;
 	const weeklyFull = banner?.kind === "weeklyReached";
 	const resetsLeft = usage ? Math.max(0, usage.manualResetsAllowed - usage.manualResetsUsed) : 0;
+	// Admins may spend a manual reset any time there is usage to clear. At the weekly
+	// limit the red banner offers it instead; a failed payment comes first.
+	const headerReset = canManage && metered && resetsLeft > 0 && Boolean(usage && (usage.weeklyUsedMinutes > 0 || usage.windowUsedMinutes > 0))
+		&& banner?.kind !== "weeklyReached" && banner?.kind !== "payment";
 
 	const openUpgrade = () => useUiStore.getState().openGlobalSettings("billing");
 	const run = async (name: string, action: () => Promise<void>) => {
@@ -110,15 +111,24 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 		<section aria-label={t("usage.plan.region")} className={className}>
 			<div className="mb-4 flex min-h-control-md items-center gap-2">
 				<span className="truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">{planPill(summary, t, locale)}</span>
-				{shownBanner === null ? (
-					<Button type="button" size="sm" variant="outline" className="ms-auto" onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
+				{headerReset || shownBanner === null ? (
+					<div className="ms-auto flex items-center gap-2">
+						{headerReset ? (
+							<Button type="button" size="sm" variant="ghost" disabled={pending !== null} onClick={() => setConfirmReset(true)}>
+								{t("usage.plan.resetNow", { left: resetsLeft })}
+							</Button>
+						) : null}
+						{shownBanner === null ? (
+							<Button type="button" size="sm" variant="outline" onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
+						) : null}
+					</div>
 				) : null}
 			</div>
 			{shownBanner ? (
 				<Banner
 					banner={shownBanner}
 					tone={isRedBanner(shownBanner) ? "red" : "amber"}
-					text={bannerText(shownBanner, summary, daily.data?.days ?? [], now, t, locale)}
+					text={bannerText(shownBanner, summary, now, t, locale)}
 					onDismiss={dismissKey ? () => dismiss(dismissKey) : undefined}
 					t={t}
 				>
@@ -140,8 +150,6 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 						</>
 					) : shownBanner.kind === "windowReached" ? (
 						<Button type="button" size="sm" variant="outline" onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
-					) : shownBanner.kind === "weeklyHigh" ? (
-						<Button type="button" size="sm" variant="outline" className={CAUTION_FILLED} onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
 					) : shownBanner.kind === "slotsFull" ? (
 						<>
 							<Button type="button" size="sm" variant="ghost" onClick={() => void navigate({ to: "/sessions" })}>{t("usage.plan.archive")}</Button>
@@ -187,22 +195,16 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 					<p className="mt-3 text-pretty text-xs text-muted-foreground">{t("settings.billing.usageNote")}</p>
 				</>
 			) : null}
-			<Dialog open={confirmReset} onOpenChange={(open) => { if (pending !== "reset") setConfirmReset(open); }}>
-				<DialogContent showCloseButton={false}>
-					<DialogHeader>
-						<DialogTitle>{t("settings.billing.resetConfirmTitle")}</DialogTitle>
-						<DialogDescription>{t("settings.billing.resetConfirmBody")}</DialogDescription>
-					</DialogHeader>
-					{actionError ? <p role="alert" className="text-xs text-destructive">{actionError}</p> : null}
-					<DialogFooter>
-						<Button variant="ghost" size="sm" disabled={pending === "reset"} onClick={() => setConfirmReset(false)}>{t("settings.billing.cancel")}</Button>
-						<Button size="sm" disabled={pending === "reset"} onClick={() => void reset()}>
-							{pending === "reset" ? spinner : null}
-							{t("settings.billing.resetConfirm")}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			<ConfirmDialog
+				open={confirmReset}
+				onOpenChange={setConfirmReset}
+				title={t("settings.billing.resetConfirmTitle")}
+				description={t("settings.billing.resetConfirmBody")}
+				confirmLabel={t("settings.billing.resetConfirm")}
+				busy={pending === "reset"}
+				error={actionError}
+				onConfirm={() => void reset()}
+			/>
 		</section>
 	);
 }
@@ -239,7 +241,7 @@ function Banner({ banner, tone, text, onDismiss, children, t }: {
 	);
 }
 
-function bannerText(banner: PlanUsageBanner, summary: CloudCpBillingSummary, days: readonly CloudCpDailySessionHours[], now: Date, t: TFunction, locale: string): string {
+function bannerText(banner: PlanUsageBanner, summary: CloudCpBillingSummary, now: Date, t: TFunction, locale: string): string {
 	const usage = summary.usage;
 	switch (banner.kind) {
 		case "payment":
@@ -248,21 +250,8 @@ function bannerText(banner: PlanUsageBanner, summary: CloudCpBillingSummary, day
 			return t("usage.plan.banner.weeklyReached", { date: usage?.weeklyResetsAt ? formatWeekdayTime(usage.weeklyResetsAt, locale) : "—" });
 		case "windowReached":
 			return t("usage.plan.banner.windowReached", { resets: usage?.windowResetsAt ? formatRelative(usage.windowResetsAt, t, now.getTime()) : t("settings.billing.resetsNow") });
-		case "weeklyHigh": {
-			const at = usage ? projectedWeeklyLimitAt(usage, days, now) : null;
-			const next = at
-				? t("usage.plan.banner.pace", { date: formatWeekdayTime(at, locale) })
-				: t("usage.plan.banner.resets", { date: usage?.weeklyResetsAt ? formatWeekdayTime(usage.weeklyResetsAt, locale) : "—" });
-			return `${t("usage.plan.banner.weeklyHigh", { percent: banner.percent })} ${next}`;
-		}
 		case "slotsFull":
 			return t("usage.plan.banner.slotsFull", { slots: banner.slots });
-		case "windowHigh":
-			return t("usage.plan.banner.windowHigh", {
-				percent: banner.percent,
-				hours: usage?.windowHours ?? 0,
-				resets: usage?.windowResetsAt ? formatRelative(usage.windowResetsAt, t, now.getTime()) : t("settings.billing.resetsNow"),
-			});
 	}
 }
 
@@ -354,7 +343,7 @@ function DailyChart({ days, failed, range, onRange, budgetHours, t, locale }: {
 								return (
 									<div key={day.date} data-testid="plan-day" data-over={over ? "true" : undefined} className="relative flex h-full min-w-0 flex-1 justify-center">
 										{!dense && day.sessionHours > 0 ? (
-											<span className="absolute text-[10px] tabular-nums text-muted-foreground" style={{ bottom: `calc(${height}% + 2px)` }}>{formatHours(day.sessionHours * 60)}</span>
+											<span className="absolute text-caption tabular-nums text-muted-foreground" style={{ bottom: `calc(${height}% + 2px)` }}>{formatHours(day.sessionHours * 60)}</span>
 										) : null}
 										<div
 											className={cn("absolute bottom-0 w-full max-w-8 rounded-t-sm", over ? "bg-caution" : "bg-[var(--chart-1)]", today && "opacity-55")}
@@ -370,7 +359,7 @@ function DailyChart({ days, failed, range, onRange, budgetHours, t, locale }: {
 							const today = index === days.length - 1;
 							const shown = !dense || today || (days.length - 1 - index) % 7 === 0;
 							return (
-								<span key={day.date} className="min-w-0 flex-1 truncate text-center text-[10px] text-muted-foreground">
+								<span key={day.date} className="min-w-0 flex-1 truncate text-center text-caption text-muted-foreground">
 									{shown ? (today ? t("usage.plan.today") : dayLabel(day.date, dense, locale)) : null}
 								</span>
 							);

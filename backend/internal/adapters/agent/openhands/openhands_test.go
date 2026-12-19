@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -402,4 +403,21 @@ func TestOpenHandsEnvironmentOverrideFollowsTheSessionEnvironment(t *testing.T) 
 	if want := []string{"openhands", "--resume", "id"}; err != nil || !ok || !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore with the key blanked = %q, %v, %v; want %q", cmd, ok, err, want)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	workspace := t.TempDir()
+	path := hooksPath(workspace)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace})
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) {
+		t.Fatalf("JSON cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/openhands")
 }

@@ -103,6 +103,17 @@ describe("NewTaskNavigator", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/new", search: { project: "proj-1", host: undefined }, replace: true });
 	});
 
+	it("tells an open new chat page to start fresh, since a request for the page it shows changes no URL", () => {
+		route.onNewChat = true;
+		renderNavigator();
+		const before = useUiStore.getState().newChatResetNonce;
+		act(() => useUiStore.getState().requestNewTask("proj-1"));
+		expect(useUiStore.getState().newChatResetNonce).toBe(before + 1);
+		// A Coder project keeps its dialog and leaves the page as it is.
+		act(() => useUiStore.getState().requestNewTask("coder-1"));
+		expect(useUiStore.getState().newChatResetNonce).toBe(before + 1);
+	});
+
 	it("starts another Cloud standalone agent for a new task beside one, never a second session in it", () => {
 		renderNavigator();
 		act(() => useUiStore.getState().requestNewTask("agent-1"));
