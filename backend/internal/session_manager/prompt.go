@@ -301,7 +301,8 @@ type orchestratorScope struct {
 	// says where those IDs come from, and sessionsOwner names whose local
 	// sessions a worker moved to the cloud leaves.
 	linkOwner, linkIDs, sessionsOwner string
-	// noProjectLinks leaves out the project board and settings links, which V2 orchestrators do not have.
+	// noProjectLinks leaves out the Automations page and the project board and settings links: V2 orchestrators
+	// have no project pages and schedule recurring work with routines, not automations.
 	noProjectLinks bool
 	// workersStopThemselves drops asking a finished worker to stop its monitors: V2 workers stop them on their own.
 	workersStopThemselves bool
@@ -371,7 +372,7 @@ func (s orchestratorScope) placeLinks() string {
 	if s.noProjectLinks {
 		return ""
 	}
-	return ", `ao://projects/{project-id}` (its board), or `ao://projects/{project-id}/settings`"
+	return ", `ao://automations`, `ao://projects/{project-id}` (its board), or `ao://projects/{project-id}/settings`"
 }
 
 func orchestratorPromptText(s orchestratorScope) string {
@@ -467,7 +468,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - Only link a local artifact if a worker attached it to a report or `+"`"+`ao artifact ls <session> --json`+"`"+` shows `+"`"+`registered: true`+"`"+` for that file. Use `+"`"+`ao://sessions/{project-id}/{session-id}/artifacts/{path}`+"`"+`, where `+"`"+`{session-id}`+"`"+` owns that directory (`+"`"+`artifacts/{session-id}/`+"`"+` under the Orchestrator data directory) and `+"`"+`{path}`+"`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
 `+s.linkIDs+`
 - Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
-- To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+`, `+"`"+`ao://automations`+"`"+``+s.placeLinks()+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
+- To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+``+s.placeLinks()+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
 - These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
 
 `, "{project-id}", s.linkOwner))

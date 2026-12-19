@@ -148,6 +148,11 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("Audit usage");
 	});
 
+	it("shows no state on a bot chat's worker card, only its name", () => {
+		renderOrchestrator([automation("t1", 1, "Check current usage."), spawnRecord(), startedReply], vi.fn(), worker({ status: "working" }), "worker", "completed", undefined, undefined, true);
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent(/^Audit usage$/);
+	});
+
 	it("names a worker the session list does not have from its spawn record", () => {
 		const record = { ...spawnRecord(), detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288", displayName: "Audit usage", harness: "codex", href: "ao://sessions/proj/proj-288" } };
 		renderOrchestrator([automation("t1", 1, "Check current usage."), record, startedReply]);
@@ -1570,6 +1575,19 @@ describe("the V1 → V2 marker", () => {
 		// Above the line the V1 reply keeps its look; below it the reply is a bubble.
 		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
 		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("puts a time over the person's messages below the line only, not over the orchestrator's history above it", () => {
+		const said = (turnId: string, minute: number, text: string): ConversationMessage => ({ ...automation(turnId, minute, text), id: `${turnId}-ask`, origin: "human" });
+		renderBotChat([
+			{ ...said("t1", 1, "resolve conflicts here"), sequence: 1 }, { ...reply("t1", 1, "On it."), sequence: 3 },
+			marker,
+			{ ...said("t2", 30, "run this locally"), sequence: 11 }, { ...reply("t2", 30, "Running it."), sequence: 12 },
+		]);
+		const stamps = [...document.querySelectorAll("[data-message-time-stamp]")];
+		expect(stamps).toHaveLength(1);
+		const line = screen.getByRole("separator", { name: "Switched to Juno" });
+		expect(line.compareDocumentPosition(stamps[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it("keeps the bot's chat as it was once Orchestrator V2 is off, with a line where it switched back", () => {

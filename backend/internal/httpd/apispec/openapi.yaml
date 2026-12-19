@@ -3396,6 +3396,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3438,6 +3444,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3479,6 +3491,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3523,6 +3541,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3573,6 +3597,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -3685,6 +3715,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -7223,6 +7259,70 @@ paths:
       summary: Report how pairing a phone over Wireless debugging is going
       tags:
       - devices
+  /api/v1/dictation:
+    get:
+      operationId: getDictation
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DictationStatus'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List local dictation models and installation progress
+      tags:
+      - dictation
+    post:
+      operationId: changeDictation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DictationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DictationStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Install, select or delete a local speech model
+      tags:
+      - dictation
+  /api/v1/dictation/stream:
+    get:
+      operationId: streamDictation
+      responses:
+        "101":
+          description: Switching Protocols
+      summary: Stream 16 kHz mono float32 audio to local dictation over WebSocket
+      tags:
+      - dictation
   /api/v1/endpoints:
     get:
       operationId: getEndpoints
@@ -23299,6 +23399,43 @@ paths:
       summary: Choose which models one harness's pickers offer
       tags:
       - settings
+  /api/v1/settings/notifications-revamp:
+    patch:
+      operationId: updateNotificationsRevamp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNotificationsRevampRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mirror the app's Notifications revamp switch
+      tags:
+      - settings
   /api/v1/settings/orchestrator-mode:
     patch:
       operationId: updateOrchestratorMode
@@ -25175,6 +25312,8 @@ components:
           - codex
           - agy
           type: string
+        refreshing:
+          type: boolean
         sameLoginAs:
           type: string
         signedIn:
@@ -32743,6 +32882,85 @@ components:
       - platform
       - booted
       type: object
+    DictationModel:
+      properties:
+        available:
+          type: boolean
+        description:
+          type: string
+        downloadBytes:
+          format: int64
+          type: integer
+        id:
+          type: string
+        installed:
+          type: boolean
+        languages:
+          items:
+            type: string
+          type: array
+        license:
+          type: string
+        name:
+          type: string
+        unavailableReason:
+          type: string
+      required:
+      - id
+      - name
+      - downloadBytes
+      - installed
+      - available
+      type: object
+    DictationRequest:
+      properties:
+        action:
+          enum:
+          - install
+          - select
+          - delete
+          - cancel
+          type: string
+        model:
+          type: string
+      required:
+      - action
+      type: object
+    DictationStatus:
+      properties:
+        error:
+          type: string
+        installing:
+          type: string
+        models:
+          items:
+            $ref: '#/components/schemas/DictationModel'
+          type: array
+        preparing:
+          type: boolean
+        progressDone:
+          format: int64
+          type: integer
+        progressTotal:
+          format: int64
+          type: integer
+        recording:
+          type: boolean
+        selected:
+          type: string
+        stage:
+          type: string
+      required:
+      - selected
+      - models
+      - installing
+      - stage
+      - progressDone
+      - progressTotal
+      - error
+      - recording
+      - preparing
+      type: object
     DomainActivity:
       properties:
         lastActivityAt:
@@ -35087,6 +35305,7 @@ components:
           - review_completed
           - review_changes_requested
           - orchestrator_message
+          - turn_finished
           type: string
       required:
       - id
@@ -35220,6 +35439,9 @@ components:
     OrchestratorRoutine:
       properties:
         catchUp:
+          deprecated: true
+          description: Deprecated and ignored. A routine whose scheduled time was
+            missed always runs once when Orchestrator is back.
           type: string
         createdAt:
           format: date-time
@@ -37264,12 +37486,17 @@ components:
     RoutineResponse:
       properties:
         catchUp:
+          deprecated: true
+          description: Deprecated and ignored; always next. A routine whose scheduled
+            time was missed always runs once when Orchestrator is back.
           type: string
         id:
           type: string
         instruction:
           type: string
         lastResult:
+          description: What the last due run did. missed is only on runs recorded
+            by older versions, which skipped a run past its catch-up window.
           enum:
           - woke
           - skipped_unchanged
@@ -39641,6 +39868,12 @@ components:
           type: object
         localEnabled:
           type: boolean
+        notificationsRevamp:
+          description: 'Developer mode: the app''s Notifications revamp preview is
+            on. The app keeps it in step with its own switch. While it is off the
+            daemon records no notification when a session finishes replying to the
+            user.'
+          type: boolean
         orchestratorMode:
           description: 'Which interface the app shows over the same projects: v1 (projects)
             or v2 (bots). The daemon behaves the same in both. A host whose settings
@@ -39678,6 +39911,7 @@ components:
       - skillSharing
       - canvas
       - botsExperience
+      - notificationsRevamp
       - orchestratorMode
       - archiveOnMerge
       - sessionRetentionDays
@@ -41449,6 +41683,15 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateNotificationsRevampRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateOrchestratorModeRequest:
       properties:

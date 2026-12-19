@@ -170,3 +170,19 @@ func TestRetentionKeepsTheLatestReportOfAnOpenSession(t *testing.T) {
 		t.Fatalf("kept older=%v closed=%v, want both deleted", f.exists(older.ID), f.exists(gone.ID))
 	}
 }
+
+func TestRetentionRunsFromTheHealthLoopInV1(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	old := f.delivered(worker, "old")
+	f.delivered(worker, "latest")
+	f.now = f.now.Add(61 * 24 * time.Hour)
+	h := f.healthLoop(domain.OrchestratorModeV1)
+	h.AddAnyModeTickHook(NewRetention(f.store, f.coordinator.Exclusive, nil, nil))
+	if err := h.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(old.ID) {
+		t.Fatal("a V1 health pass kept a delivered report older than 60 days")
+	}
+}

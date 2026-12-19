@@ -7,8 +7,8 @@ import { nextArtifactRequestKey } from "../../lib/artifact-requests";
 import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
-import { inspectorIsOpen, type InspectorView, useUiStore } from "../../stores/ui-store";
-import { sessionIsActive, type WorkspaceSession } from "../../types/workspace";
+import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
+import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import type { ArtifactOpenRequest } from "../SessionArtifactsView";
 import { SessionFileExplorer } from "../SessionFileExplorer";
@@ -121,7 +121,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		openView("artifacts");
 	};
 
-	const quickDetailsWanted = enabled && quickDetailsOpen && !setupActive;
+	// A card with only the bot's name says nothing: it shows once there is something to list.
+	const cardHasRows = botSessions.length > 0 || Boolean(botRoutines?.length)
+		|| Boolean(home && (sessionDeliverables(home).length > 0 || home.artifactFiles?.length));
+	const quickDetailsWanted = enabled && quickDetailsOpen && !setupActive && cardHasRows;
 	const quickDetailsShown = quickDetailsWanted && !panelOpen;
 	const closeQuickDetails = () => useUiStore.getState().setQuickDetailsOpen(false);
 
@@ -131,7 +134,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	return {
 		enabled: true as const,
 		// Beside the panel toggle while the rail is closed, as on a session's page.
-		trigger: panelOpen || setupActive ? null : (
+		trigger: panelOpen || setupActive || !cardHasRows ? null : (
 			<SessionQuickDetailsTrigger isOpen={quickDetailsShown} onToggle={() => useUiStore.getState().toggleQuickDetails(uiKey, { closeInspector: true })} />
 		),
 		// For the chat's column: a docked card makes room beside it (styles.css).
@@ -168,10 +171,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					session={home}
 					botSessions={botSessions}
 					botRoutines={botRoutines}
-					onRoutinePaused={routines?.setPaused}
-					routinePausing={routines?.pausing}
 					onOpenSession={openSession}
-					subagentsAvailable={subagentsAvailable}
+					subagentsAvailable={false}
 				/>
 			</SessionQuickDetailsFloatingPanel>
 		),
@@ -223,7 +224,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	const browserView = useBrowserView({
 		sessionId: uiKey,
 		origin: hostId ? { hostId, sessionId: home.id, proxyBase: remoteBase ?? "" } : undefined,
-		active: panelOpen && view === "browser",
+		active: panelOpen && isBrowserInspectorView(view),
 		poppedOut: false,
 		previewUnavailable,
 		sessionEnded: !sessionIsActive(home),

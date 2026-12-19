@@ -547,7 +547,23 @@ const codexFastServiceTier = "priority"
 
 // SendTurn delivers one message to the provider.
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
-	if strings.TrimSpace(msg.Text) == "" {
+	input := make([]any, 0, 1+len(msg.Content))
+	if strings.TrimSpace(msg.Text) != "" {
+		input = append(input, map[string]any{"type": "text", "text": msg.Text})
+	}
+	for _, item := range msg.Content {
+		if item.Type != "image" {
+			continue
+		}
+		if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
+			return ports.ChatTurnRef{}, errors.New("image content requires data and image MIME type")
+		}
+		input = append(input, map[string]any{
+			"type": "image",
+			"url":  "data:" + item.MIMEType + ";base64," + item.Data,
+		})
+	}
+	if len(input) == 0 {
 		// There is no keystroke concept here: an empty message is a caller bug,
 		// not a way to nudge the agent.
 		return ports.ChatTurnRef{}, errors.New("chat message text is empty")
@@ -558,7 +574,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 
 	params := map[string]any{
 		"threadId": c.threadID,
-		"input":    []any{map[string]any{"type": "text", "text": msg.Text}},
+		"input":    input,
 	}
 	if msg.ClientMessageID != "" {
 		// The provider's own idempotency handle: a retry carrying the same id

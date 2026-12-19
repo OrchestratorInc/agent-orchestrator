@@ -302,6 +302,8 @@
 	/* Buttons, inputs and select triggers. */
 	--radius-control: var(--radius-md);
 	--radius-panel: calc(var(--radius) * 1.4);
+	/* A chat message's bubble and the cards beside it (a bot's question, its setup). A question card's rows are --radius-md and sit 6px in from its edge, so the card is that plus the 6px. */
+	--radius-chat-bubble: calc(var(--radius-md) + 6px);
 	--radius-full: 999px; /* pills, avatars, status dots */
 	--radius-swatch: 2px; /* board lane squares: square-reading, not a dot */
 

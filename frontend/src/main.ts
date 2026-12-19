@@ -3954,6 +3954,28 @@ ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false)
 ipcMain.handle("window:isMaximized", () => mainWindow?.isMaximized() ?? false);
 ipcMain.handle("window:isFocused", () => mainWindow?.isFocused() ?? true);
 
+const windowDragOffsets = new Map<number, { dx: number; dy: number }>();
+const resolveDragWindow = (sender: WebContents): BaseWindow | null => BrowserWindow.fromWebContents(sender) ?? mainWindow;
+ipcMain.on("window:dragStart", (event) => {
+	const win = resolveDragWindow(event.sender);
+	if (!win || win.isDestroyed() || win.isFullScreen()) return;
+	const cursor = screen.getCursorScreenPoint();
+	const [x, y] = win.getPosition();
+	windowDragOffsets.set(win.id, { dx: x - cursor.x, dy: y - cursor.y });
+});
+ipcMain.on("window:dragMove", (event) => {
+	const win = resolveDragWindow(event.sender);
+	if (!win || win.isDestroyed() || win.isFullScreen()) return;
+	const offset = windowDragOffsets.get(win.id);
+	if (!offset) return;
+	const cursor = screen.getCursorScreenPoint();
+	win.setPosition(Math.round(cursor.x + offset.dx), Math.round(cursor.y + offset.dy), false);
+});
+ipcMain.on("window:dragEnd", (event) => {
+	const win = resolveDragWindow(event.sender);
+	if (win) windowDragOffsets.delete(win.id);
+});
+
 // Drive Electron's nativeTheme from the app's theme preference so embedded
 // preview WebContentsViews (which follow prefers-color-scheme) flip in step with
 // the shell. The three preference values map 1:1 onto themeSource; "system" keeps
