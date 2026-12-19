@@ -41,6 +41,7 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
+	OwnedCriteria   []string
 	// BotID binds the spawn to a local bot. Callers never choose it: the bot
 	// service sets it for a bot's home session, and Spawn derives it from a
 	// bot-owned parent session for everything a bot starts.

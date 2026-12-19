@@ -1518,6 +1518,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	id := rec.ID
+	if rec.ParentSessionID != "" {
+		if objStore, ok := m.store.(sessionObjectiveStore); ok {
+			_, _ = objStore.InheritSessionObjective(ctx, rec.ParentSessionID, id, cfg.OwnedCriteria, m.clock())
+		}
+	}
 	if m.agentAccounts != nil || cfg.AgentAccountID != "" {
 		err := ports.ErrAgentAccountUnknown
 		if m.agentAccounts != nil {
@@ -8078,6 +8083,11 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputRoutine {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, routineWorkerPrompt)
+	}
+	if objStore, ok := m.store.(sessionObjectiveStore); ok {
+		if obj, found, err := objStore.GetSessionObjective(ctx, sessionID); err == nil && found {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, sessionObjectivePrompt(obj))
+		}
 	}
 	cfg.TimeZone = userTimeZone(ctx, m.dataDir)
 	return buildSystemPromptText(cfg), nil

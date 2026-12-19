@@ -573,6 +573,17 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	if id := stringArg(args, "requestId"); id != "" {
 		body["clientRequestId"] = id
 	}
+	if owned, ok := args["ownedCriteria"].([]any); ok && len(owned) > 0 {
+		ids := make([]string, 0, len(owned))
+		for _, item := range owned {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				ids = append(ids, strings.TrimSpace(s))
+			}
+		}
+		if len(ids) > 0 {
+			body["ownedCriteria"] = ids
+		}
+	}
 	// A bot's session has no project: like `ao spawn` there, the daemon starts
 	// the bot's worker from the calling session.
 	if body["projectId"] == nil && os.Getenv(sessionenv.EnvBotID) == "" {
