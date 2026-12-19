@@ -96,6 +96,7 @@ func museAuthJSON(path string) (ports.AgentAuthStatus, domain.AgentAccountIdenti
 		Providers struct {
 			Meta struct {
 				Mechanism    string `json:"mechanism"`
+				Storage      string `json:"storage"`
 				AccessToken  string `json:"access_token"`
 				APIKey       string `json:"api_key"`
 				UserEmail    string `json:"user_email"`
@@ -109,7 +110,12 @@ func museAuthJSON(path string) (ports.AgentAuthStatus, domain.AgentAccountIdenti
 	meta := auth.Providers.Meta
 	switch strings.ToLower(strings.TrimSpace(meta.Mechanism)) {
 	case "oauth":
-		if strings.TrimSpace(meta.AccessToken) != "" {
+		// Muse 1.5+ keeps the OAuth token in the OS keychain and leaves only
+		// "storage":"keychain" plus the account in auth.json, so a keychain
+		// login with a recorded account counts as signed in.
+		keychainLogin := strings.EqualFold(strings.TrimSpace(meta.Storage), "keychain") &&
+			(strings.TrimSpace(meta.UserEmail) != "" || strings.TrimSpace(meta.UserFullName) != "")
+		if strings.TrimSpace(meta.AccessToken) != "" || keychainLogin {
 			return ports.AgentAuthStatusAuthorized, domain.AgentAccountIdentity{Email: meta.UserEmail, Name: meta.UserFullName, Method: domain.AgentAccountMethodAccount}, true, nil
 		}
 		return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, false, nil

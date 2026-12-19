@@ -63,6 +63,30 @@ func TestMuseAuthJSONStatusOAuthRequiresAccessToken(t *testing.T) {
 	}
 }
 
+func TestMuseAuthJSONStatusAcceptsKeychainOAuthLogin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	writeMuseAuthFixture(t, path, `{"schema_version":1,"providers":{"meta":{"mechanism":"oauth","obtained_via":"device_code","storage":"keychain","user_email":"dev@example.com","user_full_name":"Dev"}}}`)
+	status, identity, ok, err := museAuthJSON(path)
+	if err != nil || !ok || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("status = (%q, %v, %v), want (authorized, true, nil)", status, ok, err)
+	}
+	if identity.Email != "dev@example.com" {
+		t.Fatalf("identity email = %q, want dev@example.com", identity.Email)
+	}
+}
+
+func TestMuseAuthJSONStatusKeychainOAuthRequiresAccount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	writeMuseAuthFixture(t, path, `{"providers":{"meta":{"mechanism":"oauth","storage":"keychain"}}}`)
+	status, ok, err := museAuthJSONStatus(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok || status != ports.AgentAuthStatusUnknown {
+		t.Fatalf("status = (%q, %v), want (%q, false)", status, ok, ports.AgentAuthStatusUnknown)
+	}
+}
+
 func TestMuseAuthJSONStatusSupportsStoredMetaAPIKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "auth.json")
 	writeMuseAuthFixture(t, path, `{"providers":{"meta":{"mechanism":"api_key","api_key":"fixture-api-key"}}}`)
