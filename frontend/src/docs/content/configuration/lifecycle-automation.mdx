@@ -34,7 +34,7 @@ ao automation update <automation-id> --enabled=false
 
 Choose one schedule format: a five-field cron expression or an RRULE, a calendar recurrence rule. Set the time zone with an IANA name, such as `America/New_York`.
 
-Cron accepts numeric minute and hour fields, `*` for day and month, and supported weekday choices. It does not accept arbitrary ranges or steps. RRULE does not accept `COUNT` or `UNTIL`, or intervals faster than one minute.
+Cron accepts a number, a comma list of numbers such as `0,30`, `*`, or a step `*/N` in the minute and hour fields, `*` for day and month, and weekday numbers, lists and ranges such as `1-5`. Steps follow the clock: `*/15 * * * *` runs at minutes 0, 15, 30 and 45 of every hour, and `0 */2 * * *` runs at every even hour. Cron does not accept ranges in minute or hour, offset steps such as `5/15`, or steps in the day, month or weekday fields. RRULE does not accept `COUNT` or `UNTIL`, or intervals faster than one minute.
 
 The **Automations** page offers three template cards with editable starter prompts:
 
