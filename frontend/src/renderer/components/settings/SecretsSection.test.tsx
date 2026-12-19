@@ -1,0 +1,178 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { appI18n } from "../../i18n";
+import { CloudCpError, type CloudCpSecret } from "../../lib/cloud-cp";
+import { TooltipProvider } from "../ui/tooltip";
+import { SecretsSection } from "./SecretsSection";
+import { visibleGlobalSettings } from "./settingsCatalog";
+
+const mocks = vi.hoisted(() => ({
+	listSecrets: vi.fn(),
+	createSecret: vi.fn(),
+	updateSecret: vi.fn(),
+	deleteSecret: vi.fn(),
+}));
+
+vi.mock("../../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({
+		client: { listSecrets: mocks.listSecrets, createSecret: mocks.createSecret, updateSecret: mocks.updateSecret, deleteSecret: mocks.deleteSecret },
+		ready: true,
+		baseUrl: "https://cp.test",
+		userId: "user-1",
+	}),
+}));
+
+const secret = (over: Partial<CloudCpSecret> = {}): CloudCpSecret => ({
+	name: "STRIPE_KEY",
+	scope: "project",
+	mode: "proxy",
+	hosts: ["api.stripe.com"],
+	methods: [],
+	injection: { kind: "header", header: "Authorization", template: "Bearer {value}" },
+	rateLimitPerMinute: 60,
+	placeholder: "ao-secret://STRIPE_KEY",
+	hint: "cdef",
+	updatedAt: "2026-12-01T00:00:00Z",
+	valueUpdatedAt: "2026-12-01T00:00:00Z",
+	...over,
+});
+
+function renderSection() {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const tree = (orgId: string) => (
+		<QueryClientProvider client={queryClient}>
+			<TooltipProvider>
+				<SecretsSection orgId={orgId} scope={{ projectId: "p1" }} />
+			</TooltipProvider>
+		</QueryClientProvider>
+	);
+	const { rerender } = render(tree("org-1"));
+	return { switchOrg: (orgId: string) => rerender(tree(orgId)) };
+}
+
+describe("SecretsSection", () => {
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		vi.clearAllMocks();
+	});
+
+	it("lists names, hosts and the hint, and is listed only when the control plane offers secrets", async () => {
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: false });
+		renderSection();
+		const row = await screen.findByTestId("secret");
+		expect(row).toHaveTextContent("STRIPE_KEY");
+		expect(row).toHaveTextContent("api.stripe.com · …cdef");
+		expect(screen.queryByRole("button", { name: "Add secret" })).not.toBeInTheDocument();
+		const ids = (secrets: boolean) => visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false, secrets }).map((item) => item.id);
+		expect(ids(true)).toContain("secrets");
+		expect(ids(false)).not.toContain("secrets");
+	});
+
+	it("adds a proxy secret with its hosts and sends a value on edit only when one is typed", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		mocks.createSecret.mockResolvedValue(secret({ name: "NEW_KEY" }));
+		mocks.updateSecret.mockResolvedValue(secret());
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Add secret" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.type(within(dialog).getByLabelText("Name"), "new_key");
+		await user.type(within(dialog).getByLabelText("Value"), "s3cret");
+		await user.type(within(dialog).getByLabelText("Allowed hosts"), "API.example.com, *.example.org");
+		await user.click(within(dialog).getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(mocks.createSecret).toHaveBeenCalledWith("org-1", { projectId: "p1" }, {
+			name: "NEW_KEY",
+			value: "s3cret",
+			mode: "proxy",
+			hosts: ["api.example.com", "*.example.org"],
+			methods: [],
+			injection: { kind: "header", header: "Authorization", template: "Bearer {value}" },
+			file: false,
+			rateLimitPerMinute: 60,
+		}));
+
+		await user.click(screen.getByRole("button", { name: "Edit STRIPE_KEY" }));
+		const edit = await screen.findByRole("dialog");
+		await user.click(within(edit).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
+		expect(mocks.updateSecret.mock.calls[0][3]).toBe("2026-12-01T00:00:00Z");
+		expect(mocks.updateSecret.mock.calls[0][4]).not.toHaveProperty("value");
+	});
+
+	it("drops a pending remove or edit when the organization changes", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		const { switchOrg } = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Remove STRIPE_KEY" }));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		switchOrg("org-2");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		switchOrg("org-3");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(mocks.deleteSecret).not.toHaveBeenCalled();
+		expect(mocks.updateSecret).not.toHaveBeenCalled();
+	});
+
+	it("leaves a dialog opened in the new organization open when an old save finishes", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		let finish: (value: unknown) => void = () => {};
+		mocks.updateSecret.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+		const { switchOrg } = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledWith("org-1", { projectId: "p1" }, "STRIPE_KEY", "2026-12-01T00:00:00Z", expect.anything()));
+		switchOrg("org-2");
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		await act(async () => finish(secret()));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("removes with the revision it loaded and says so when the secret changed since", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		mocks.deleteSecret.mockRejectedValue(new CloudCpError("The secret changed.", { status: 412, code: "PRECONDITION_FAILED" }));
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Remove STRIPE_KEY" }));
+		await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(mocks.deleteSecret).toHaveBeenCalledWith("org-1", { projectId: "p1" }, "STRIPE_KEY", "2026-12-01T00:00:00Z"));
+		expect(await screen.findByText(/Someone changed or removed this secret since you opened it/)).toBeInTheDocument();
+		await waitFor(() => expect(mocks.listSecrets).toHaveBeenCalledTimes(2));
+	});
+
+	it("keeps the line breaks of a machine secret's value, such as a key file", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [], editable: true });
+		mocks.createSecret.mockResolvedValue(secret({ name: "DEPLOY_KEY", mode: "machine", hosts: [] }));
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Add secret" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.type(within(dialog).getByLabelText("Name"), "DEPLOY_KEY");
+		await user.click(within(dialog).getByRole("button", { name: "Where it goes" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Written to the machine" }));
+		expect(within(dialog).getByText("Sessions get the value in DEPLOY_KEY, or in ~/.ao-secrets/DEPLOY_KEY as a file.")).toBeInTheDocument();
+		const key = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----\n";
+		fireEvent.change(within(dialog).getByLabelText("Value"), { target: { value: key } });
+		await user.click(within(dialog).getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(mocks.createSecret).toHaveBeenCalledTimes(1));
+		expect(mocks.createSecret.mock.calls[0][2]).toMatchObject({ name: "DEPLOY_KEY", mode: "machine", value: key });
+	});
+
+	it("warns that a machine secret can be read by the agent", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret({ name: "DB_PASSWORD", mode: "machine", hosts: [] })], editable: true });
+		renderSection();
+		expect(await screen.findByTestId("secret")).toHaveTextContent("Written to the machine");
+		await user.click(screen.getByRole("button", { name: "Edit DB_PASSWORD" }));
+		expect(await screen.findByRole("note")).toHaveTextContent("The agent and anyone using the session can read this value.");
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		await user.click(await screen.findByRole("button", { name: "Remove DB_PASSWORD" }));
+		expect(await screen.findByText(/Sessions already running keep the value written to their machine/)).toBeInTheDocument();
+	});
+});

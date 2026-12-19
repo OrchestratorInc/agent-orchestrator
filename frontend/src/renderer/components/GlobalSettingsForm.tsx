@@ -15,6 +15,7 @@ export function GlobalSettingsForm({
 	teams = "none",
 	notifications = false,
 	apiKeys = false,
+	secrets = false,
 	focusAgentId,
 	hostId,
 	harnessView,
@@ -37,6 +38,7 @@ export function GlobalSettingsForm({
 	notifications?: boolean;
 	/** Signed in to a Cloud org, where any member makes API keys (SettingsDialog reads the offering). */
 	apiKeys?: boolean;
+	secrets?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -50,7 +52,7 @@ export function GlobalSettingsForm({
 	const dictation = useUiStore((state) => state.developerMode && state.dictation);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const all = section === "all";
-	const context = { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, focusAgentId, hostId, harnessView, onHarnessViewChange, startLogin, showDiagnostics, singlePage: !all };
+	const context = { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, focusAgentId, hostId, harnessView, onHarnessViewChange, startLogin, showDiagnostics, singlePage: !all };
 	const items = globalSettingsItemsFor(section, context);
 	// On a single page the pane's title names it; SettingsSection hides only a
 	// heading that would repeat that title, so other section headings show.
