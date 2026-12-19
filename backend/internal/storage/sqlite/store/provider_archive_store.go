@@ -92,24 +92,24 @@ func (s *Store) SweepProviderArchive(ctx context.Context, settledBefore time.Tim
 			`SELECT swept_through_id FROM conversation_provider_event_sweep WHERE id = 1`).Scan(&cursor); err != nil {
 			return errors.Errorf("read sweep cursor: %w", err)
 		}
-		end := cursor + ProviderArchiveSweepBatch
-		var recent sql.NullInt64
-		if err := db.QueryRowContext(ctx, `SELECT MIN(id) FROM conversation_provider_events
-WHERE id > ?1 AND id <= ?2 AND received_at >= ?3`, cursor, end, settledBefore).Scan(&recent); err != nil {
-			return errors.Errorf("find unsettled archive rows: %w", err)
-		}
-		if recent.Valid {
-			end = recent.Int64 - 1
-			out.Done = true
-		}
 		var last sql.NullInt64
-		if err := db.QueryRowContext(ctx,
-			`SELECT MAX(id) FROM conversation_provider_events WHERE id > ?1 AND id <= ?2`, cursor, end).Scan(&last); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT MAX(id) FROM (
+    SELECT id FROM conversation_provider_events WHERE id > ?1 ORDER BY id LIMIT ?2)`,
+			cursor, ProviderArchiveSweepBatch).Scan(&last); err != nil {
 			return errors.Errorf("read archive batch: %w", err)
 		}
 		if !last.Valid {
 			out.Done = true
 			return nil
+		}
+		var recent sql.NullInt64
+		if err := db.QueryRowContext(ctx, `SELECT MIN(id) FROM conversation_provider_events
+WHERE id > ?1 AND id <= ?2 AND received_at >= ?3`, cursor, last.Int64, settledBefore).Scan(&recent); err != nil {
+			return errors.Errorf("find unsettled archive rows: %w", err)
+		}
+		if recent.Valid {
+			last.Int64 = recent.Int64 - 1
+			out.Done = true
 		}
 		out.Scanned = last.Int64 - cursor
 		if _, err := db.ExecContext(ctx, sweepQueries[0], cursor, last.Int64); err != nil {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 type archivedEvent struct {
@@ -174,5 +175,30 @@ func TestFailedSessionDeleteKeepsReplayKeys(t *testing.T) {
 	}
 	if n := countRows(t, raw, `SELECT COUNT(*) FROM conversation_provider_event_keys`); n != 0 {
 		t.Fatalf("%d replay keys outlived their session", n)
+	}
+}
+
+func TestProviderArchiveSweepCrossesCompactedGaps(t *testing.T) {
+	s, session, conversation, dbPath := guardedConversationFixture(t)
+	ctx := context.Background()
+	archiveTurnEvent(t, s, conversation, session, "start", "turn.started", "t1", "", histClock, nil)
+	raw := openRawDB(t, filepath.Dir(dbPath))
+	if _, err := raw.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = seq + ? WHERE name = 'conversation_provider_events'`,
+		2*store.ProviderArchiveSweepBatch); err != nil {
+		t.Fatal(err)
+	}
+	archiveTurnEvent(t, s, conversation, session, "after-gap", "message.delta", "t2", "m2", histClock, nil)
+
+	for range 5 {
+		batch, err := s.SweepProviderArchive(ctx, histClock.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if batch.Done {
+			break
+		}
+	}
+	if archive, total := archiveByEventID(t, s, conversation); total != 1 || archive["after-gap"].method != "" {
+		t.Fatalf("archive = %+v, want the row after the gap compacted", archive)
 	}
 }
