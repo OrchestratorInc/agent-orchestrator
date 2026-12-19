@@ -76,7 +76,7 @@ export function ArtifactPageFeedback({
 	const target = annotation.targets.find((item) => item.surface !== "review" && item.path === path && item.side === "file" && item.line == null && item.quote == null && item.element == null);
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
-			{target && !noFeedback ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
+			{target && !noFeedback ? <div data-artifact-comment-ui=""><FileAnnotationComposer annotation={annotation} target={target} /></div> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
 			{local ? <LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} /> : null}
 			{local ? <LocalUnplacedNote queue={queue} /> : null}

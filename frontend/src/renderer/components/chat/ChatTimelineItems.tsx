@@ -17,7 +17,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -162,7 +162,8 @@ import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
-import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { BubbleCopyMenu } from "./BubbleCopyMenu";
+import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
 import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
@@ -954,7 +955,6 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
  */
 /** How a turn ended, as the bot says it in a bubbles chat. A state not listed keeps the row's own words. */
 const BUBBLE_OUTCOME_COPY: Partial<Record<keyof typeof TURN_OUTCOME_COPY, string>> = {
-	interrupted: "You stopped me before I finished.",
 	failed: "I ran into a problem and could not finish.",
 };
 
@@ -986,8 +986,8 @@ export function TurnOutcome({
 	usageLimit?: ConversationUsageLimit;
 } & TurnActionsProps) {
 	const bubble = useContext(BubbleReplies);
-	const face = useContext(LiveWorkingMarkOverride);
-	const leadReply = useContext(BubbleLeadReply);
+	// No Stop in a bot's chat: an interrupted turn shows only when something else says why.
+	if (bubble && state === "interrupted" && !sessionEnded && !stoppedBy && !error) return null;
 	// A usage limit has its own notice, whose resume action stands in for Retry. The
 	// turn still closes on the shared row, so copy and undo stay where they always are.
 	if (state === "failed" && usageLimit) {
@@ -1063,10 +1063,6 @@ export function TurnOutcome({
 		const said = visibleError ?? (stoppedGracefully || endedWithSession || stoppedByPerson ? label : BUBBLE_OUTCOME_COPY[state] ?? label);
 		return (
 			<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
-				{face !== undefined ? (
-					// The face sits beside the response's first bubble: here only when the turn said nothing else.
-					<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
-				) : null}
 				<div className="flex min-w-0 flex-1 flex-col gap-1.5">
 					<div className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere", state !== "failed" && "text-muted-foreground")}>
 						{linkifiedProviderErrorText(said)}
@@ -1499,54 +1495,15 @@ export const TurnActionsCopyOnly = createContext(false);
  */
 export const BubbleReplies = createContext(false);
 
-/**
- * In a bubbles chat, the reply that opens its turn's response. It carries the
- * chat's face (LiveWorkingMarkOverride) beside its bubble; the turn's later
- * bubbles line up under it without one, so a response shows one face.
- */
-export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
 /** The reply the "New messages" line sits above: the first that arrived while the reader was away. */
 export const FirstNewMessage = createContext<string | undefined>(undefined);
 /** The user's messages that show the time above them (a chat drawn as bubbles). */
 export const TimeStampedMessages = createContext<ReadonlySet<string>>(new Set());
-/** The turns no agent has started on yet: queued, or running with no agent on them. */
-export const UnstartedTurns = createContext<ReadonlySet<string>>(new Set());
 
-/** How long "Delivered" shows at least. Short: a quick reply must not land before "Read" does. */
-const DELIVERED_MIN_MS = 300;
-/** How long "Read" takes to show and go (the chat-receipt-read animation). */
-const READ_SHOWN_MS = 1800;
-
-/**
- * Under a message just sent in a chat drawn as bubbles: "Delivered" until the
- * agent starts on it, then "Read", which goes after a moment.
- */
-function MessageReceipt({ read }: { read: boolean }) {
-	const { t } = useTranslation();
-	const [phase, setPhase] = useState<"delivered" | "read" | "gone">("delivered");
-	const [settled, setSettled] = useState(false);
-	useEffect(() => {
-		const timer = window.setTimeout(() => setSettled(true), DELIVERED_MIN_MS);
-		return () => window.clearTimeout(timer);
-	}, []);
-	useEffect(() => {
-		if (phase === "delivered" && read && settled) setPhase("read");
-		if (phase !== "read") return;
-		const timer = window.setTimeout(() => setPhase("gone"), READ_SHOWN_MS);
-		return () => window.clearTimeout(timer);
-	}, [phase, read, settled]);
-	if (phase === "gone") return null;
-	return (
-		<span
-			key={phase}
-			className={cn("pointer-events-none absolute right-1 top-full pt-1 text-caption text-passive", phase === "read" ? "chat-receipt-read" : "chat-receipt-wait")}
-			data-message-delivered={phase === "delivered" ? "" : undefined}
-			data-message-read={phase === "read" ? "" : undefined}
-		>
-			{t(phase === "read" ? "chat.read" : "chat.delivered")}
-		</span>
-	);
+/** A bubble with its right-click Copy menu (BubbleCopyMenu), or as it is when there is no text to copy. */
+function BubbleMenu({ text, children }: { text: string | undefined; children: ReactElement }) {
+	return text ? <BubbleCopyMenu text={text}>{children}</BubbleCopyMenu> : children;
 }
 
 /** How long a bot's typing bubble stays away between one task and the next. */
@@ -1561,19 +1518,24 @@ const TYPING_STEADY_MS = 1200;
  * It is away while the bot has nothing under way to show (`idle`), steps away
  * when a message of the bot's lands (`replies` grows), and for a beat when one
  * task ends and the next starts, as someone typing stops and starts again.
+ * `gone`: a message of the bot's has landed since it was last there. It gives
+ * up its room, so the message takes its place and does not push it down.
  */
-function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): boolean {
+function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): { here: boolean; gone: boolean } {
 	const [dipping, setDipping] = useState(false);
+	const [replied, setReplied] = useState(false);
 	const lastTask = useRef(taskId);
 	const lastReplies = useRef(replies);
 	const steadySince = useRef(Date.now());
 	// The dip's own timer: what the bot does next must not cut it short or leave it hanging.
 	const timer = useRef<number | undefined>(undefined);
-	useEffect(() => {
+	// Before paint: the frame the message lands in must not show the bubble under it.
+	useLayoutEffect(() => {
 		const sent = replies > lastReplies.current;
 		const next = Boolean(taskId) && taskId !== lastTask.current && lastTask.current !== undefined;
 		lastReplies.current = replies;
 		if (taskId) lastTask.current = taskId;
+		if (sent) setReplied(true);
 		// A message landing always shows; a change of task only once the bubble has been steady.
 		if (idle || !(sent || (next && timer.current === undefined && Date.now() - steadySince.current >= TYPING_STEADY_MS))) return;
 		setDipping(true);
@@ -1588,7 +1550,11 @@ function useTypingPresence(taskId: string | undefined, replies: number, idle: bo
 	useEffect(() => {
 		if (!idle) steadySince.current = Date.now();
 	}, [idle]);
-	return !idle && !dipping;
+	const here = !idle && !dipping;
+	useEffect(() => {
+		if (here) setReplied(false);
+	}, [here]);
+	return { here, gone: !here && replied };
 }
 
 
@@ -1671,16 +1637,18 @@ export function formatMessageTimestamp(iso: string, now = new Date()): string {
 /** The user's bubble. A queued one reads as not-yet-sent rather than as sent-and-ignored. */
 export function humanBubbleClass(queued?: boolean): string {
 	return cn(
-		"cursor-chat-human-message w-fit max-w-[min(78%,560px)]",
+		"cursor-chat-human-message w-fit max-w-[min(78%,560px)] break-words",
 		CHAT_BUBBLE_SHAPE,
 		queued ? "border border-dashed border-border-strong bg-transparent text-muted-foreground" : "bg-raised text-foreground",
 	);
 }
 
-export function MessageTimestamp({ createdAt }: { createdAt: string }) {
+/** The time a message was sent. `timeOnly` leaves the day out, for a chat whose day stamps already say it. */
+export function MessageTimestamp({ createdAt, timeOnly }: { createdAt: string; timeOnly?: boolean }) {
+	const text = timeOnly ? formatTime(createdAt) : formatMessageTimestamp(createdAt);
 	return (
-		<span className="shrink-0 px-0.5 text-caption tabular-nums text-passive" aria-label={`Sent ${formatMessageTimestamp(createdAt)}`}>
-			{formatMessageTimestamp(createdAt)}
+		<span className="shrink-0 px-0.5 text-caption tabular-nums text-passive" aria-label={`Sent ${text}`}>
+			{text}
 		</span>
 	);
 }
@@ -1848,16 +1816,12 @@ export function HumanMessage({
 	const actionRowClass = cn("flex h-7 items-center gap-1", status ? "-mt-0.5" : "mt-1");
 	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
 	const bubbleChat = useContext(BubbleReplies);
-	const timeStamped = useContext(TimeStampedMessages).has(message.id) && !queued;
-	// A message just sent says "Delivered", then "Read" once the agent starts on it.
-	const delivered = bubbleChat && animateIn && !queued && !editing;
-	const receipt = useRef(false);
-	if (delivered) receipt.current = true;
-	const unstarted = useContext(UnstartedTurns);
-	const read = Boolean(message.turnId) && !unstarted.has(message.turnId!);
+	// Only a turn drawn as bubbles: a bot's chat keeps the orchestrator's history above its switch line as it was.
+	const stamps = useContext(TimeStampedMessages);
+	const timeStamped = bubbleChat && stamps.has(message.id) && !queued;
 	const messageActions = (
 		<>
-			<MessageTimestamp createdAt={message.createdAt} />
+			<MessageTimestamp createdAt={message.createdAt} timeOnly={bubbleChat} />
 			{onEdit && onEditStart && message.turnId ? (
 				<Button
 					type="button"
@@ -1882,6 +1846,9 @@ export function HumanMessage({
 	return (
 		<div
 			className="group/message relative flex flex-col items-end gap-1"
+			// Messages in a row read as one group (styles.css); one under a day stamp starts its own.
+			data-bubble-user={besideBubble ? "" : undefined}
+			data-bubble-starts={besideBubble && !timeStamped && !carried && !message.authorName ? "" : undefined}
 			data-chat-message-id={!queued && !editing ? message.id : undefined}
 			data-chat-focus-id={message.id}
 			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
@@ -1975,11 +1942,13 @@ export function HumanMessage({
 								{messageActions}
 							</div>
 						) : null}
+						<BubbleMenu text={besideBubble ? visibleMessageText : undefined}>
 						<div
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
 							data-queued={queued ? "" : undefined}
 							className={cn(humanBubbleClass(queued), animateIn && "chat-human-message-enter")}
+							ref={besideBubble ? tightBubbleRef : undefined}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>
 								{body ? (
@@ -1992,11 +1961,11 @@ export function HumanMessage({
 								) : null}
 							</CollapsibleHumanBody>
 						</div>
+						</BubbleMenu>
 						</div>
 					) : null}
 				</>
 			)}
-			{receipt.current && !queued && !editing ? <MessageReceipt read={read} /> : null}
 			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
@@ -2246,12 +2215,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 }) {
 	const visibleText = useSmoothStreamingText(message);
 	const bubble = useContext(BubbleReplies);
-	// A bubbles chat with a face of its own keeps a slot beside every bubble, filled on the response's first.
-	const face = useContext(LiveWorkingMarkOverride);
-	const leadReply = useContext(BubbleLeadReply);
 	const firstNew = useContext(FirstNewMessage) === message.id;
 	const { t } = useTranslation();
-	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
 	// Always the same tree, so a reply that splits while it streams keeps the bubbles it already drew.
@@ -2273,9 +2238,15 @@ export const AssistantMessage = memo(function AssistantMessage({
 	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
 	const rowCopy = copyReady && !bubble;
 	const showActions = rowCopy || rollbackReady || retryReady;
+	// Replies in a row read as one group: a reply that opens or closes on a text
+	// bubble joins the reply beside it (styles.css closes the gap and the corners).
+	const startsOnBubble = bubbleParts?.[0]?.kind === "text" && !firstNew;
+	const endsOnBubble = bubbleParts?.at(-1)?.kind === "text" && artifactLinks.length === 0 && !beforeActions && !showActions;
 	return (
 		<div
 			className="group/message relative"
+			data-bubble-starts={startsOnBubble ? "" : undefined}
+			data-bubble-ends={endsOnBubble ? "" : undefined}
 			data-chat-streaming-output={renderingStreaming ? "" : undefined}
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
@@ -2291,46 +2262,49 @@ export const AssistantMessage = memo(function AssistantMessage({
 					<span aria-hidden="true" className="h-px flex-1 bg-border" />
 				</div>
 			) : null}
-			<div className={faceSlot ? "flex items-start gap-2" : "contents"}>
-			{faceSlot ? (
-				<span className="flex w-5 shrink-0 justify-center self-end" data-bubble-face={leadReply === message.id ? "" : undefined}>
-					{leadReply === message.id ? face : null}
-				</span>
-			) : null}
-			<div className={faceSlot ? "min-w-0 flex-1" : "contents"}>
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
 			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
 			{bubbleParts ? (
-				// A long reply reads as several small bubbles, and a table as a box of its own.
+				// A long reply reads as several small bubbles, and a table as a bubble of its own.
 				// One body still holds them all, so find and comments read it as one message.
-				<div data-chat-message-body="" data-bubble-parts="" className="flex min-w-0 flex-1 flex-col gap-2.5">
+				<div data-chat-message-body="" data-bubble-parts="" className="flex min-w-0 flex-1 flex-col gap-1">
 					{bubbleParts.map((part, index) => {
 						const lines = part.kind === "command" ? commandLines(part.text) : part.kind === "code" ? shortCodeLines(part.text) : [];
 						const cards = lines.length > 0 ? lines : undefined;
+						// Bubbles that meet tighten the corners where they join (styles.css).
+						const inBubble = (at: number) => bubbleParts[at]?.kind === "text" || bubbleParts[at]?.kind === "table";
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
 						// A part that appears while the reply is being written grows in; one read from history is just there.
-						<div key={part.start} className="group/part flex min-w-0 items-center gap-1">
+						<div key={part.start} className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
 									{cards.map((line, at) => <ReplyCodeCard key={at} line={line} plain={part.kind !== "command"} />)}
 								</div>
 							) : (
+							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
 							<div
 								data-bubble-part={part.kind}
-								className={part.kind === "text" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
+								// Text still arriving keeps its own width; it fits its lines once it is all there.
+								ref={part.kind === "text" && !(renderingStreaming && index === bubbleParts.length - 1) ? tightBubbleRef : undefined}
+								data-bubble-streaming={renderingStreaming && index === bubbleParts.length - 1 ? "" : undefined}
+								data-bubble-join-above={inBubble(index) && inBubble(index - 1) ? "" : undefined}
+								data-bubble-join-below={inBubble(index) && inBubble(index + 1) ? "" : undefined}
+								// A table sits in a bubble like any text, so it reads as something the bot said.
+								className={part.kind === "text" || part.kind === "table" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
 							>
 								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
 							</div>
+							</BubbleMenu>
 							)}
 							{copyReady ? (
 								<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
 									<div className="size-7 shrink-0">
 										<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
 									</div>
-									<MessageTimestamp createdAt={message.createdAt} />
+									<MessageTimestamp createdAt={message.createdAt} timeOnly />
 								</div>
 							) : null}
 						</div>
@@ -2360,8 +2334,6 @@ export const AssistantMessage = memo(function AssistantMessage({
 					timestamp={bubble && copyReady ? undefined : message.createdAt}
 				/>
 			) : null}
-			</div>
-			</div>
 		</div>
 	);
 });
@@ -2583,14 +2555,15 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// it only waits on something else, the bubble is away.
 	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
 	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
-	const typing = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
-	// A bot's bubbles chat says what it is doing in a bubble beside its face, and
+	const { here: typing, gone: typingGone } = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
+	// A bot's bubbles chat says what it is doing in a bubble beside its face (the only place the face shows), and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
 			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns. */}
-				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""}>
+				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns.
+				    Once a message of the bot's lands, the message takes its place instead. */}
+				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""} hidden={typingGone || undefined}>
 					<BotWorkingBubble away={!typing} face={markOverride} label={said} phrase={phrase} />
 				</div>
 			</div>
@@ -5109,8 +5082,6 @@ function ReauthRow({ activity }: { activity: ConversationActivity }) {
  * back needs to see that this arrived mid-turn, since it explains why the agent
  * changed course without a new exchange starting.
  */
-/** How recent a steered message must be, when its row first draws, to count as just sent. */
-const STEER_RECEIPT_FRESH_MS = 5000;
 
 export function SteerMessage({
 	activity,
@@ -5123,10 +5094,8 @@ export function SteerMessage({
 	apiBaseUrl?: string | null;
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 }) {
-	// A bubbles chat sends every message straight in, so "Steered" marks nothing there:
-	// a message just sent shows Delivered and Read like any other, and one from history shows neither.
+	// A bubbles chat sends every message straight in, so "Steered" marks nothing there.
 	const bubbleChat = useContext(BubbleReplies);
-	const [justSent] = useState(() => Date.now() - Date.parse(activity.createdAt) < STEER_RECEIPT_FRESH_MS);
 	const annotations = steerAnnotations(activity.detail?.content);
 	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
 	// Artifact comments steered with the text are drawn as their own line, above it.
@@ -5180,8 +5149,16 @@ export function SteerMessage({
 				/>
 		</>
 	);
+	// A steer shown as a bubble: no aside box, no artifact-comment line, none from another session or an automation.
+	const steerBubble = bubbleChat && !aside && !carried && !automationSteer && !senderSessionId;
 	return (
-		<div className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
+		<div
+			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")}
+			// Drawn as a user bubble, so it joins the user messages around it (styles.css).
+			data-bubble-user={steerBubble ? "" : undefined}
+			data-bubble-starts={steerBubble ? "" : undefined}
+			data-chat-focus-id={activity.id}
+		>
 			{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={activity.createdAt} key={`${index}:${batch.path}`} />) : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
@@ -5237,19 +5214,19 @@ export function SteerMessage({
 							</div>
 						</div>
 					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && remainingContent.length === 0) ? (
-						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="">
+						<BubbleMenu text={bubbleChat ? body : undefined}>
+						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
 									<UserMarkdown text={body} renderText={renderText} />
 								</div>
 							) : null}
 						</div>
+						</BubbleMenu>
 					) : null}
 				</>
 			)}
-			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? (
-				justSent ? <MessageReceipt read /> : null
-			) : (
+			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? null : (
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
@@ -5844,7 +5821,6 @@ export function TurnChangedFiles({
 }) {
 	const { t } = useTranslation();
 	const bubbleReplies = useContext(BubbleReplies);
-	const face = useContext(LiveWorkingMarkOverride);
 	const [expanded, setExpanded] = useState(false);
 	const openFileDefault = useChatFileDefaultOpen();
 	const pathHints = useMemo(() => turnPathHints(items), [items]);
@@ -5856,8 +5832,7 @@ export function TurnChangedFiles({
 				type="button"
 				onClick={onReview}
 				disabled={!onReview}
-				// Under the bubbles, past the face's column.
-				className={cn("flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-interactive-hover", face !== undefined && "ml-7")}
+				className="flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-interactive-hover"
 				data-turn-changes=""
 			>
 				<GitCommitHorizontal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />

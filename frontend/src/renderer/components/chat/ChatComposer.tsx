@@ -166,6 +166,7 @@ import {
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
 import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerTileRemove } from "./ComposerAttachmentTile";
+import { MediaGalleryProvider } from "../MediaViewer";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
 import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
@@ -3624,7 +3625,8 @@ export const ChatComposer = memo(function ChatComposer({
 					>
 						{contextChip}
 						{(staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 ? (
-							<ul className="contents" aria-label="Attached files">
+							<MediaGalleryProvider>
+								<ul className="contents" aria-label="Attached files">
 								{stripAttachments.map(({ file, path, preview, mediaUrl }) => {
 									const bytes = "bytes" in file ? file.bytes : undefined;
 									const removeLabel = `Remove ${file.name}`;
@@ -3706,7 +3708,8 @@ export const ChatComposer = memo(function ChatComposer({
 								{artifactPreviews.map((row, index) => (
 									<ComposerArtifactTile key={`preview:${row.sessionId}:${row.path}:${index}`} row={row} status={`Attaching ${row.name}`} />
 								))}
-							</ul>
+								</ul>
+							</MediaGalleryProvider>
 						) : null}
 						{pendingCanvasComments.length > 0 ? (
 							<ul className="contents" aria-label="Canvas comments">

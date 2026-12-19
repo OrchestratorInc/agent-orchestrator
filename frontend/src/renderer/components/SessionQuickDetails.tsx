@@ -78,7 +78,6 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/contex
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
-import { Switch } from "./ui/switch";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
 export const QUICK_DETAILS_DOCK_MIN_WIDTH_PX = 940;
@@ -129,10 +128,6 @@ export type SessionQuickDetailsProps = {
 	onOpenSession?: (sessionId: string) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
 	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
-	/** Pauses or resumes one routine from its row's switch; absent, the rows have no switch. */
-	onRoutinePaused?: (routineId: string, paused: boolean) => void;
-	/** The routines whose pause is being saved. */
-	routinePausing?: readonly string[];
 };
 
 /**
@@ -228,8 +223,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	botSessions,
 	onOpenSession,
 	botRoutines,
-	onRoutinePaused,
-	routinePausing,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
 	const copyToClipboard = useCopyToClipboard();
@@ -508,8 +501,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
-			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves. */}
-			{connectorsRef ? <div ref={connectorsRef} className="empty:h-7" /> : null}
+			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
+			    a bot's card holds none, so its name sits right above its rows. */}
+			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} /> : null}
 
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
@@ -650,26 +644,15 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							testId="quick-details-link-routines"
 						/>
 						{(routinesExpanded ? botRoutines : botRoutines.slice(0, BOT_ROUTINE_LIMIT)).map((routine) => (
-							// The switch sits beside the row, not in it: the row is itself a button.
-							<div className="flex min-w-0 items-center gap-2" key={routine.id}>
-								<QuickRow
-									icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-									label={routine.name}
-									meta={routine.paused ? t("projectBots.routines.paused") : routine.scheduleText}
-									muted={routine.paused}
-									onClick={() => jumpTo("summary")}
-									testId="quick-details-bot-routine"
-								/>
-								{onRoutinePaused ? (
-									<Switch
-										aria-label={t("projectBots.routines.toggle", { name: routine.name })}
-										checked={!routine.paused}
-										className="mr-2"
-										disabled={routinePausing?.includes(routine.id)}
-										onCheckedChange={(on) => onRoutinePaused(routine.id, !on)}
-									/>
-								) : null}
-							</div>
+							<QuickRow
+								icon={<Clock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+								key={routine.id}
+								label={routine.name}
+								meta={routine.paused ? t("projectBots.routines.paused") : routine.scheduleText}
+								muted={routine.paused}
+								onClick={() => jumpTo("summary")}
+								testId="quick-details-bot-routine"
+							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
 							<button

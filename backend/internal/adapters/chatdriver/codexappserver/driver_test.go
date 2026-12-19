@@ -524,6 +524,42 @@ func TestSendTurnRejectsEmptyText(t *testing.T) {
 	}
 }
 
+func TestSendTurnForwardsImageContent(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	if !conv.Capabilities().Has(ports.ChatCapabilityImages) {
+		t.Fatal("codex conversation should advertise ChatCapabilityImages")
+	}
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "fix issue pr",
+		Content: []ports.ChatContent{
+			{Type: "image", Data: "aGk=", MIMEType: "image/png"},
+		},
+	}); err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params struct {
+		Input []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+			URL  string `json:"url"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(sent.Params, &params); err != nil {
+		t.Fatalf("turn/start params: %v", err)
+	}
+	if len(params.Input) != 2 || params.Input[0].Type != "text" || params.Input[0].Text != "fix issue pr" ||
+		params.Input[1].Type != "image" || params.Input[1].URL != "data:image/png;base64,aGk=" {
+		t.Fatalf("input = %+v", params.Input)
+	}
+}
+
 // The whole approval design in one test: the provider blocks on a server->client
 // request, AO surfaces it with the provider's own decision list, and the user's
 // choice is what unblocks the turn.

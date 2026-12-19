@@ -372,7 +372,7 @@ export function ArtifactActionsMenu({
 				) : menuTrigger}
 				<DropdownMenuContent
 					align={iconOnly ? "end" : "start"}
-					className="min-w-44"
+					className="min-w-menu-trigger"
 					data-browser-native-overlay="true"
 					// Focus goes to the share panel, not back to the trigger, which would close it.
 					onCloseAutoFocus={(event) => {

@@ -23262,6 +23262,43 @@ paths:
       summary: Choose which models one harness's pickers offer
       tags:
       - settings
+  /api/v1/settings/notifications-revamp:
+    patch:
+      operationId: updateNotificationsRevamp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNotificationsRevampRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mirror the app's Notifications revamp switch
+      tags:
+      - settings
   /api/v1/settings/orchestrator-mode:
     patch:
       operationId: updateOrchestratorMode
@@ -34983,6 +35020,7 @@ components:
           - review_completed
           - review_changes_requested
           - orchestrator_message
+          - turn_finished
           type: string
       required:
       - id
@@ -39489,6 +39527,12 @@ components:
           type: object
         localEnabled:
           type: boolean
+        notificationsRevamp:
+          description: 'Developer mode: the app''s Notifications revamp preview is
+            on. The app keeps it in step with its own switch. While it is off the
+            daemon records no notification when a session finishes replying to the
+            user.'
+          type: boolean
         orchestratorMode:
           description: 'Which interface the app shows over the same projects: v1 (projects)
             or v2 (bots). The daemon behaves the same in both. A host whose settings
@@ -39526,6 +39570,7 @@ components:
       - skillSharing
       - canvas
       - botsExperience
+      - notificationsRevamp
       - orchestratorMode
       - archiveOnMerge
       - sessionRetentionDays
@@ -41297,6 +41342,15 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateNotificationsRevampRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateOrchestratorModeRequest:
       properties:

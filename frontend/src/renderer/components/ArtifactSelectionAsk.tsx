@@ -215,6 +215,7 @@ export function ArtifactSelectionAsk({
 		<div
 			// The Add to chat box of an unpublished file has its own width and look.
 			className={annotation.add ? "z-overlay" : "z-overlay w-96 max-w-[calc(100vw-1rem)] [&_form]:shadow-lg"}
+			data-artifact-comment-ui=""
 			ref={popoverRef}
 			// Above the full-screen artifact, which shares the overlay layer.
 			style={{ left: 0, position: "fixed", top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
