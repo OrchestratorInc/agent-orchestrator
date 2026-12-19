@@ -169,3 +169,9 @@ func hostFileBusy(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
 		errors.Is(err, windows.ERROR_ACCESS_DENIED)
 }
+
+// ponytail: Windows does not list hosts, so a host that lost its descriptor
+// keeps running there; list them by command line if Windows users hit it.
+func listHostProcesses(string) ([]hostProcess, error) { return nil, nil }
+
+func stopHostTree(hostProcess) error { return nil }
