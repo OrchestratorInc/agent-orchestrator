@@ -12,6 +12,7 @@ import { useCloudSessionsQuery } from "./useWorkspaceQuery";
 // test uses its own organization, so no ETag or stream carries over.
 const cp = vi.hoisted(() => ({
 	orgId: "org-0",
+	userId: "u-1",
 	version: 1,
 	items: [] as Record<string, unknown>[],
 	hint: undefined as string | undefined,
@@ -33,7 +34,7 @@ vi.mock("./useCloudCp", async () => {
 		return new Response(body, { status: 200, headers: { ...headers, "Content-Type": "application/json" } });
 	};
 	const client = createCloudCpClient({ baseUrl: "https://cp.test", getToken: async () => "token", fetchImpl });
-	return { useCloudCp: () => ({ client, ready: true, baseUrl: "https://cp.test", userId: "u-1" }) };
+	return { useCloudCp: () => ({ client, ready: true, baseUrl: "https://cp.test", userId: cp.userId }) };
 });
 vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: cp.orgId }, ready: true }) }));
 
@@ -46,6 +47,8 @@ const HOUR = 60 * MINUTE;
 // without the route; "failing" answers 503.
 const stream = {
 	mode: "up" as "up" | "missing" | "failing",
+	/** How long after connecting the control plane sends the current version. */
+	connectDelayMs: 0,
 	opens: 0,
 	closes: 0,
 	listener: undefined as ((event: CloudCpStreamEvent) => void) | undefined,
@@ -98,11 +101,13 @@ beforeEach(() => {
 	// No jitter: the fallback read comes every 60 s exactly.
 	vi.spyOn(Math, "random").mockReturnValue(0.5);
 	cp.orgId = `org-${++orgCounter}`;
+	cp.userId = "u-1";
 	cp.version = 1;
 	cp.items = [session("s-1")];
 	cp.hint = undefined;
 	cp.reads = [];
 	stream.mode = "up";
+	stream.connectDelayMs = 0;
 	stream.opens = 0;
 	stream.closes = 0;
 	stream.listener = undefined;
@@ -115,7 +120,7 @@ beforeEach(() => {
 	vi.spyOn(aoBridge.cloudCp, "onStreamEvent").mockImplementation((_id, listener) => {
 		stream.listener = listener;
 		// The control plane sends the current version on connect.
-		setTimeout(() => send(`v${cp.version}`), 0);
+		setTimeout(() => send(`v${cp.version}`), stream.connectDelayMs);
 		return () => {
 			if (stream.listener === listener) stream.listener = undefined;
 		};
@@ -205,6 +210,34 @@ describe("the cloud session list follows the organization's stream", () => {
 		await mount();
 		expect(stream.opens).toBe(1);
 		expect(await readsDuring(HOUR)).toBe(0);
+		// An hour on, the cached list is still current: a new view reads nothing.
+		const settledAgain = cp.reads.length;
+		await mount();
+		expect(cp.reads.length).toBe(settledAgain);
+	});
+
+	it("does not read for the version the stream opened with when a read started after it opened", async () => {
+		stream.connectDelayMs = 2 * SECOND;
+		const { result } = renderHook(() => useCloudSessionsQuery(), { wrapper });
+		await advance(500);
+		await act(async () => {
+			await result.current.refetch();
+		});
+		const before = cp.reads.length;
+		await advance(5 * SECOND);
+		expect(cp.reads.length).toBe(before);
+	});
+
+	it("never sends one person's ETag with another person's read", async () => {
+		const first = await mount();
+		expect(cp.reads[0]).toBeNull();
+		first.unmount();
+		// Signing out clears the cache; someone else signs in to the same organization.
+		queryClient.clear();
+		cp.userId = "u-2";
+		const before = cp.reads.length;
+		await mount();
+		expect(cp.reads[before]).toBeNull();
 	});
 
 	it("reads every 60 s while the stream fails, and retries the stream with backoff", async () => {
