@@ -18,9 +18,11 @@ import {
 	GitPullRequestArrow,
 	GitPullRequestClosed,
 	LoaderCircle,
+	LogOut,
 	MessageSquareDiff,
 	MessageSquareDot,
 	MessageSquare,
+	UserPlus,
 	X,
 } from "@/components/app-icons";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -2246,6 +2248,10 @@ function notificationIcon(type: string) {
 		case "automation_run_failed":
 		case "automation_run_skipped":
 			return CalendarClock;
+		case "share_left":
+			return LogOut;
+		case "share_reinvited":
+			return UserPlus;
 		default:
 			return Bell;
 	}

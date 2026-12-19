@@ -913,6 +913,14 @@ describe("mentions and the personal inbox", () => {
 		expect(onForbidden).not.toHaveBeenCalled();
 	});
 
+	it("does not treat a refused reinvite as a stale organization", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ error: "forbidden", message: "No", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.reinviteTeamMember("org", "team", "member")).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
+
 	it("sends an explicit zero limit for the threads view, and none when left out", async () => {
 		const { client, calls } = recording({ items: [] });
 		await client.listMyCommentThreads({ status: "open", limit: 0 });
