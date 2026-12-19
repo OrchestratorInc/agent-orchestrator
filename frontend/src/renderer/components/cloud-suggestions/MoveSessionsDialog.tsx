@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Check, Circle, CircleAlert, Loader2 } from "@/components/app-icons";
+import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { useSessionMove, type MoveAccess, type SessionMove } from "../../hooks/useSessionMove";
 import { workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
@@ -13,8 +13,10 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { MoveCloudAccess } from "../MoveCloudAccess";
+import { fitnessBlocks, MoveAnyway, MoveStaysHere, type MoveFitness } from "../MoveStaysHere";
 import { MoveWarnings } from "../MoveWarnings";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -40,6 +42,17 @@ interface RowState {
 	completeFailed?: boolean;
 	/** Moved, but leaving something behind it said would move (MoveResult.warnings). */
 	warned?: boolean;
+	/** What the session needs from this computer, which stays here. */
+	fitness?: MoveFitness;
+}
+
+/**
+ * A row starts chosen when nothing was found that it needs from this computer
+ * (or its check is not known to this app) and its suggestion did not leave it
+ * to the person.
+ */
+function chosenByDefault(fitness: MoveFitness | undefined, leftToPerson: boolean): boolean {
+	return !leftToPerson && (!fitness || fitness.verdict === "ok");
 }
 
 function rowStatus(move: SessionMove): RowStatus {
@@ -74,6 +87,9 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const [rows, setRows] = useState<Record<string, RowState>>({});
 	const [running, setRunning] = useState(false);
 	const [finished, setFinished] = useState(false);
+	// Rows the person ticked or cleared; the rest follow chosenByDefault.
+	const [picked, setPicked] = useState<Record<string, boolean>>({});
+	const [moveAnyway, setMoveAnyway] = useState(false);
 	// The suggestion counts as accepted once, at the first move that lands; Try again does not count it again.
 	const accepted = useRef(false);
 
@@ -83,13 +99,24 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			const previous = current[id];
 			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld &&
 				previous.access === state.access && previous.repo === state.repo && previous.completeFailed === state.completeFailed &&
-				previous.warned === state.warned) return current;
+				previous.warned === state.warned && previous.fitness === state.fitness) return current;
 			return { ...current, [id]: state };
 		});
 	}, []);
 
-	const states = sessions.map((session) => rows[session.id]);
-	const ready = sessions.filter((session) => rows[session.id]?.status === "ready" || rows[session.id]?.status === "failed");
+	// The suggestion's split stands in until each row's own check is read.
+	const review = new Set(request.suggestion?.reviewSessionIds ?? []);
+	const kept = new Set(request.suggestion?.keptSessionIds ?? []);
+	const verdict = (id: string) => rows[id]?.fitness?.verdict ?? (review.has(id) ? "warn" : kept.has(id) ? "block" : undefined);
+	const chosen = (id: string) => picked[id] ?? chosenByDefault(rows[id]?.fitness, review.has(id) || kept.has(id));
+	const offered = sessions.filter((session) => verdict(session.id) !== "block");
+	const staying = sessions.filter((session) => verdict(session.id) === "block");
+	const chosenSessions = sessions.filter((session) => chosen(session.id));
+	const unticked = offered.some((session) => verdict(session.id) === "warn" && !chosen(session.id));
+	const states = chosenSessions.map((session) => rows[session.id]);
+	const ready = chosenSessions.filter((session) => rows[session.id]?.status === "ready" || rows[session.id]?.status === "failed");
+	// A chosen session that needs this computer moves only on an explicit Move anyway.
+	const needsMoveAnyway = ready.some((session) => rows[session.id]?.status === "ready" && fitnessBlocks(rows[session.id]?.fitness));
 	const checking = states.some((state) => !state || state.status === "checking");
 	const movedCount = states.filter((state) => state?.status === "moved").length;
 	const failedCount = states.filter((state) => state?.status === "failed").length;
@@ -106,6 +133,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 
 	const start = async () => {
 		setRunning(true);
+		const warnTicked = chosenSessions.filter((session) => verdict(session.id) === "warn").length;
 		let moved = movedCount;
 		// A session that runs in Cloud but whose copy here could not be finished:
 		// the dialog stays open to say so (as the single move does), and the
@@ -135,7 +163,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		if (moved > 0 && suggestion && !accepted.current) {
 			accepted.current = true;
 			const store = useCloudSuggestionsStore.getState();
-			emitSuggestionEvent("accepted", suggestion, request.surface, store.signals, { result: moved === total ? "moved" : "partial" });
+			emitSuggestionEvent("accepted", suggestion, request.surface, store.signals, { result: moved === total ? "moved" : "partial", warnTicked });
 			store.answer(suggestion, "accepted", Date.now(), 0);
 		}
 		if (moved === total && !incomplete && !access) {
@@ -143,6 +171,16 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			showGlobalToast(t("cloudSuggest.batch.done", { count: moved }), undefined, { tone: "success" });
 		}
 	};
+
+	const row = (session: WorkspaceSession) => (
+		<BatchMoveRow
+			key={session.id}
+			session={session}
+			onState={register}
+			chosen={chosen(session.id)}
+			onChosen={running ? undefined : (value) => setPicked((current) => ({ ...current, [session.id]: value }))}
+		/>
+	);
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && !running && close()}>
@@ -155,23 +193,34 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 				onInteractOutside={(event) => running && event.preventDefault()}
 			>
 				<div className={cn(settingsDialogHeaderClass, "py-4")}>
-					<DialogTitle>{t("cloudSuggest.batch.title", { count: sessions.length })}</DialogTitle>
+					<DialogTitle>{chosenSessions.length > 0 ? t("cloudSuggest.batch.title", { count: chosenSessions.length }) : t("cloudSuggest.batch.titleChoose")}</DialogTitle>
 				</div>
 				<div className={cn(settingsDialogBodyClass, "gap-3 pt-4")}>
 					{/* Kept after a partial batch: the sessions still waiting on it can move once it is done. */}
 					{access && !running ? <MoveCloudAccess access={access} repos={accessRepos} /> : null}
-					<ul className="flex flex-col divide-y divide-border" aria-label={t("cloudSuggest.batch.sessions")}>
-						{sessions.map((session) => (
-							<BatchMoveRow key={session.id} session={session} onState={register} />
-						))}
-					</ul>
+					{offered.length > 0 ? (
+						<ul className="flex flex-col divide-y divide-border" aria-label={t("cloudSuggest.batch.sessions")}>
+							{offered.map(row)}
+						</ul>
+					) : null}
+					{staying.length > 0 ? (
+						<div className="flex flex-col gap-1" data-testid="move-sessions-staying">
+							<p className="text-sm font-medium text-settings-label">{t("move.fitness.title")}</p>
+							<ul className="flex flex-col divide-y divide-border" aria-label={t("move.fitness.title")}>
+								{staying.map(row)}
+							</ul>
+						</div>
+					) : null}
 					{!finished ? (
 						<>
+							{unticked ? <p className="text-sm text-settings-muted">{t("cloudSuggest.batch.reviewHint")}</p> : null}
 							<p className="text-sm text-settings-muted">
 								{anyChanges ? t("cloudSuggest.batch.consequence") : t("cloudSuggest.batch.consequenceClean")}
 							</p>
 							{anyUntracked ? <p className="text-sm text-warning">{t("move.untrackedNote")}</p> : null}
 							{anyWithheld ? <p className="text-sm text-settings-muted">{t("cloudSuggest.batch.withheld")}</p> : null}
+							<p className="text-sm text-muted-foreground">{t("cloudSuggest.batch.worktreeRemoved")}</p>
+							{needsMoveAnyway ? <MoveAnyway several checked={moveAnyway} onCheckedChange={setMoveAnyway} /> : null}
 						</>
 					) : failedCount > 0 ? (
 						<p role="alert" className="text-sm text-settings-label">
@@ -189,7 +238,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 							<Button type="button" variant="secondary" onClick={close} disabled={running}>
 								{finished ? t("cloudSuggest.batch.close") : t("confirm.cancel")}
 							</Button>
-							<Button loading={running} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={checking || ready.length === 0} data-testid="move-sessions-submit">
+							<Button loading={running} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={checking || ready.length === 0 || (needsMoveAnyway && !moveAnyway)} data-testid="move-sessions-submit">
 								{/* The title says how many; the button says what it does, as the single move does. */}
 								{failedCount > 0 ? t("move.retry") : t("move.submit")}
 							</Button>
@@ -207,8 +256,18 @@ function resolveSessions(workspaces: readonly WorkspaceSummary[] | undefined, id
 	return ids.map((id) => byId.get(id)).filter((session): session is WorkspaceSession => session !== undefined && canMoveToCloud(session));
 }
 
-/** One session in the batch: its branch, what it would push, and how its move went. */
-function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState: (id: string, move: SessionMove, state: RowState) => void }) {
+/**
+ * One session in the batch: its branch, what it would push, what stays on
+ * this computer, and how its move went. Before it moves, its box says
+ * whether it is one of the sessions to move.
+ */
+function BatchMoveRow({ session, onState, chosen, onChosen }: {
+	session: WorkspaceSession;
+	onState: (id: string, move: SessionMove, state: RowState) => void;
+	chosen: boolean;
+	/** Undefined while the batch is moving. */
+	onChosen?: (chosen: boolean) => void;
+}) {
 	const { t } = useTranslation();
 	const move = useSessionMove(session);
 	const status = rowStatus(move);
@@ -219,8 +278,9 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 	const repo = move.repo ? move.repo.split("/").slice(1).join("/") : undefined;
 	const completeFailed = Boolean(move.result?.completeError);
 	const warned = (move.result?.warnings?.length ?? 0) > 0;
+	const fitness = move.fitness;
 	useEffect(() => {
-		onState(session.id, move, { status, changes, untracked, withheld, access, repo, completeFailed, warned });
+		onState(session.id, move, { status, changes, untracked, withheld, access, repo, completeFailed, warned, fitness });
 	});
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	const detail =
@@ -245,21 +305,22 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 								.filter(Boolean)
 								.join(" · ");
 	return (
-		<li className="flex items-start gap-2.5 py-2 text-sm" data-move-row={session.id} data-move-status={status}>
-			<span className="mt-0.5 grid size-icon-sm shrink-0 place-items-center" aria-hidden="true">
-				{status === "checking" || status === "moving" ? (
-					<Loader2 className="size-icon-sm animate-spin text-muted-foreground" />
-				) : status === "moved" ? (
-					<Check className="size-icon-sm text-success" />
-				) : status === "failed" ? (
-					<CircleAlert className="size-icon-sm text-destructive" />
-				) : status === "unavailable" ? (
-					<CircleAlert className="size-icon-sm text-muted-foreground" />
-				) : (
-					// Ready: a hollow muted ring holds the status slot until the move starts.
-					<Circle className="size-icon-sm text-passive" />
-				)}
-			</span>
+		<li className="flex items-start gap-2.5 py-2 text-sm" data-move-row={session.id} data-move-status={status} data-move-chosen={chosen}>
+			{status === "ready" ? (
+				<span className="mt-0.5 grid shrink-0 place-items-center">
+					<Checkbox aria-label={t("cloudSuggest.batch.include", { title: session.title })} checked={chosen} disabled={!onChosen} onCheckedChange={(value) => onChosen?.(value === true)} />
+				</span>
+			) : (
+				<span className="mt-0.5 grid size-icon-sm shrink-0 place-items-center" aria-hidden="true">
+					{status === "checking" || status === "moving" ? (
+						<Loader2 className="size-icon-sm animate-spin text-muted-foreground" />
+					) : status === "moved" ? (
+						<Check className="size-icon-sm text-success" />
+					) : (
+						<CircleAlert className={cn("size-icon-sm", status === "failed" ? "text-destructive" : "text-muted-foreground")} />
+					)}
+				</span>
+			)}
 			<span className="min-w-0 flex-1">
 				<span className="block truncate text-settings-label">{session.title}</span>
 				<span
@@ -268,7 +329,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 				>
 					{detail}
 				</span>
-				{status === "moved" ? <MoveWarnings warnings={move.result?.warnings} /> : null}
+				{status === "moved" ? <MoveWarnings warnings={move.result?.warnings} /> : <MoveStaysHere compact fitness={fitness} />}
 			</span>
 			{move.branch ? <span className="min-w-0 max-w-[40%] shrink truncate font-mono text-xs text-settings-muted">{move.branch}</span> : null}
 		</li>

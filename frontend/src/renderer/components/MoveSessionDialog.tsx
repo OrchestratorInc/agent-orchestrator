@@ -14,6 +14,7 @@ import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost,
 import { apiErrorException } from "../lib/api-error-exception";
 import { unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore } from "../lib/move-finish";
 import { MoveWarnings } from "./MoveWarnings";
+import { fitnessNeedsMoveAnyway, MoveAnyway, MoveStaysHere } from "./MoveStaysHere";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
@@ -64,7 +65,12 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, carriesTranscript } = move;
+	const { step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, fitness, carriesTranscript } = move;
+	// A session that needs this computer moves only on an explicit Move anyway.
+	const [moveAnyway, setMoveAnyway] = useState(false);
+	const suggested = useUiStore((state) => state.moveSessionSuggested);
+	const needsMoveAnyway = fitnessNeedsMoveAnyway(fitness, suggested);
+	const awaitsMoveAnyway = step === undefined && needsMoveAnyway && !moveAnyway;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -159,14 +165,18 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 						access && !signedOut && !loading ? (
 							<MoveCloudAccess access={access} repos={repoName ? [repoName] : []} />
 						) : ready && !saved ? (
-							<MoveNotes
-								agentWorking={agentWorking}
-								changes={changes.length}
-								untracked={untracked.map((change) => change.path)}
-								withheld={withheld}
-								tooLarge={transcript?.unavailable === "too_large"}
-								sidecarTooLarge={carriesTranscript && transcript?.sidecarUnavailable === "too_large"}
-							/>
+							<>
+								<MoveNotes
+									agentWorking={agentWorking}
+									changes={changes.length}
+									untracked={untracked.map((change) => change.path)}
+									withheld={withheld}
+									tooLarge={transcript?.unavailable === "too_large"}
+									sidecarTooLarge={carriesTranscript && transcript?.sidecarUnavailable === "too_large"}
+								/>
+								<MoveStaysHere fitness={fitness} />
+								{needsMoveAnyway ? <MoveAnyway checked={moveAnyway} onCheckedChange={setMoveAnyway} /> : null}
+							</>
 						) : null
 					) : (
 						<MoveStepList
@@ -233,7 +243,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 											{t("move.choosePlan")}
 										</Button>
 									) : null}
-									<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!target}>
+									<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!target || awaitsMoveAnyway}>
 										{error ? t("move.retry") : t("move.submit")}
 									</Button>
 								</>

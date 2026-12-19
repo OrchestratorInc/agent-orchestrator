@@ -30,6 +30,9 @@ function SuggestionCard({ suggestion }: { suggestion: CloudSuggestion }) {
 		>
 			<p className="text-sm font-medium leading-[1.4] text-foreground">{copy.title}</p>
 			<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{copy.reason}</p>
+			<p className="mt-1 text-xs leading-snug text-muted-foreground" data-testid="cloud-suggestion-stays">
+				{t("cloudSuggest.staysHere")}
+			</p>
 			{copy.price ? (
 				<p className="mt-1 text-xs tabular-nums text-muted-foreground" data-testid="cloud-suggestion-price">
 					{copy.price}

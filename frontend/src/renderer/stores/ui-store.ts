@@ -533,7 +533,9 @@ export type UiState = {
 	updateInstallPromptOpen: boolean;
 	/** The session the Move dialog is open for; null when it is closed. */
 	moveSessionTarget: WorkspaceSession | null;
-	openMoveSession: (session: WorkspaceSession) => void;
+	/** The Move dialog was opened from a cloud suggestion, not by the person. */
+	moveSessionSuggested: boolean;
+	openMoveSession: (session: WorkspaceSession, options?: { suggested?: boolean }) => void;
 	closeMoveSession: () => void;
 	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
 	leaveShareTarget: LeaveShareTarget | null;
@@ -1191,12 +1193,13 @@ export const useUiStore = create<UiState>((set, get) => ({
 	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
-	openMoveSession: (session) => {
+	moveSessionSuggested: false,
+	openMoveSession: (session, options) => {
 		// Any move, from any surface, counts as trying Cloud on this project.
 		markCloudTried(session.workspaceId);
-		set({ moveSessionTarget: session });
+		set({ moveSessionTarget: session, moveSessionSuggested: options?.suggested === true });
 	},
-	closeMoveSession: () => set({ moveSessionTarget: null }),
+	closeMoveSession: () => set({ moveSessionTarget: null, moveSessionSuggested: false }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
 	closeLeaveShare: () => set({ leaveShareTarget: null }),

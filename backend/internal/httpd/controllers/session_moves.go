@@ -3,6 +3,8 @@ package controllers
 import (
 	"context"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -10,11 +12,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
 // SessionMover moves sessions between this machine and AO Cloud.
 type SessionMover interface {
 	PreviewMove(ctx context.Context, id domain.SessionID) (sessionsvc.MovePreview, error)
+	MoveFitness(ctx context.Context, id domain.SessionID) (sessionsvc.MoveFitness, error)
+	MoveFitnessBatch(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]sessionsvc.MoveFitness
 	ExportMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveExportInput) (sessionsvc.MoveExport, error)
 	MoveTranscript(ctx context.Context, id domain.SessionID) (sessionsvc.MoveTranscript, error)
 	ImportMove(ctx context.Context, in sessionsvc.MoveImportInput) (sessionsvc.MoveImportOutcome, error)
@@ -40,6 +45,8 @@ type SessionMovesController struct {
 // Register mounts the session move routes.
 func (c *SessionMovesController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/move/preview", c.preview)
+	r.Get("/sessions/{sessionId}/move/fitness", c.fitness)
+	r.Post("/sessions/move/fitness", c.fitnessBatch)
 	r.Post("/sessions/{sessionId}/move/export", c.export)
 	r.Get("/sessions/{sessionId}/move/transcript", c.transcript)
 	r.Get("/sessions/move/targets", c.targets)
@@ -62,10 +69,76 @@ func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request)
 	for _, ch := range out.Changes {
 		changes = append(changes, MoveChange{Path: ch.Path, Status: moveChangeStatus(ch.Status), Untracked: ch.Untracked})
 	}
+	fitness := moveFitnessView(out.Fitness)
 	envelope.WriteJSON(w, http.StatusOK, MovePreviewResponse{
 		Branch: out.Branch, DefaultBranch: out.DefaultBranch, Changes: changes, Withheld: out.Withheld,
 		Transcript: MoveTranscriptInfo{Bytes: out.Transcript.Bytes, Subagents: out.Transcript.Subagents, Unavailable: out.Transcript.Unavailable, SidecarUnavailable: out.Transcript.SidecarUnavailable},
+		Fitness:    &fitness,
 	})
+}
+
+func (c *SessionMovesController) fitness(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/move/fitness")
+		return
+	}
+	out, err := c.Svc.MoveFitness(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, moveFitnessView(out))
+}
+
+func (c *SessionMovesController) fitnessBatch(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/move/fitness")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxMoveRequestBodyBytes)
+	var in MoveFitnessBatchRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeInvalidJSON(w, r)
+		return
+	}
+	if len(in.SessionIDs) == 0 || len(in.SessionIDs) > sessionsvc.MoveFitnessBatchMax {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "MOVE_FITNESS_INVALID", "sessionIds must name 1 to 100 sessions", nil)
+		return
+	}
+	ids := make([]domain.SessionID, 0, len(in.SessionIDs))
+	for _, id := range in.SessionIDs {
+		if !slices.Contains(ids, domain.SessionID(id)) {
+			ids = append(ids, domain.SessionID(id))
+		}
+	}
+	results := c.Svc.MoveFitnessBatch(r.Context(), ids)
+	out := MoveFitnessBatchResponse{Sessions: make([]MoveFitnessSessionView, 0, len(ids))}
+	for _, id := range ids {
+		out.Sessions = append(out.Sessions, MoveFitnessSessionView{SessionID: string(id), Fitness: moveFitnessView(results[id])})
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
+// moveFitnessView is a check as the app reads it; a session missing from a
+// batch's results is unknown.
+func moveFitnessView(f sessionsvc.MoveFitness) MoveFitnessView {
+	view := MoveFitnessView{Verdict: string(f.Verdict), Touches: f.Touches, Findings: make([]MoveFitnessFinding, 0, len(f.Findings))}
+	if view.Verdict == "" {
+		view.Verdict = string(sessionmove.FitnessUnknown)
+	}
+	if !f.CheckedAt.IsZero() {
+		view.CheckedAt = f.CheckedAt.UTC().Format(time.RFC3339)
+	}
+	for _, finding := range f.Findings {
+		evidence := make([]MoveFitnessEvidence, 0, len(finding.Evidence))
+		for _, e := range finding.Evidence {
+			evidence = append(evidence, MoveFitnessEvidence{Source: string(e.Source), Sample: e.Sample})
+		}
+		view.Findings = append(view.Findings, MoveFitnessFinding{
+			Code: finding.Code, Severity: string(finding.Severity), Summary: finding.Summary, Evidence: evidence, Remedy: finding.Remedy,
+		})
+	}
+	return view
 }
 
 func (c *SessionMovesController) transcript(w http.ResponseWriter, r *http.Request) {

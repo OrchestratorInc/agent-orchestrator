@@ -3,6 +3,7 @@
 // the suggestions they produce. See README.md in this folder for how to add a
 // signal provider or a rule.
 
+import type { components } from "../../../api/schema";
 import type { FreeCloudState } from "../cloud-free";
 import type { CloudSuggestionsConfig } from "./config";
 
@@ -18,6 +19,23 @@ export type CloudSuggestionSurface =
 	| "lid_setting";
 
 export const CLOUD_SUGGESTION_SURFACES: readonly CloudSuggestionSurface[] = ["orchestrator_chat", "session_list", "session_banner", "lid_setting"];
+
+/** Whether a session can continue in Orchestrator Cloud without this computer, as the daemon checks it. */
+export type FitnessVerdict = "ok" | "warn" | "block" | "unknown";
+
+/** One thing a session needs from this computer, as the daemon found it. */
+export type FitnessFinding = components["schemas"]["MoveFitnessFinding"];
+
+/** Why a session needs this computer, by the scanner's reason code. */
+export type FitnessReason = FitnessFinding["code"];
+
+export interface SessionFitness {
+	verdict: FitnessVerdict;
+	/** Places outside its worktree, and local services, the session used. */
+	touches: number;
+	/** Most severe first; the first one's code is the session's reason. */
+	findings?: readonly FitnessFinding[];
+}
 
 /** What a local session looks like to the engine: durable facts only. */
 export interface SessionFact {
@@ -36,6 +54,8 @@ export interface SessionFact {
 	moving: boolean;
 	/** Owned by another computer's daemon (a remote host). */
 	remoteHost: boolean;
+	/** Checked for local workers only; undefined until checked, which counts as unknown. */
+	fitness?: SessionFitness;
 }
 
 export interface ProjectFact {
@@ -172,8 +192,17 @@ export interface CloudSuggestion {
 	 */
 	subjectSessionId?: string;
 	projectId?: string;
-	/** Sessions that accepting moves to Orchestrator Cloud. */
+	/** Sessions that accepting offers to move to Orchestrator Cloud; those in reviewSessionIds move only once the person ticks them. */
 	targetSessionIds: string[];
+	/**
+	 * Set by the local dependency gate. Targets with something to keep on this
+	 * computer (warn): listed, never pre-selected.
+	 */
+	reviewSessionIds?: string[];
+	/** Workers the rule proposed that would break in the cloud (block): the move dialog lists them as staying here. */
+	keptSessionIds?: string[];
+	/** agent_requested only: workers its card would have named that it leaves here, since it moves only fit ones. */
+	heldSessionIds?: string[];
 	/** Workers the plan starts (shown as "Run N in cloud"); defaults to the target count. */
 	workers?: number;
 	reason: SuggestionReason;
@@ -182,7 +211,7 @@ export interface CloudSuggestion {
 	/**
 	 * Set for agent_requested: when the agent asked and how many workers it
 	 * named. A request leaves the daemon's pending list once shown, so an open
-	 * card keeps following the workers it is about from these.
+	 * card is rebuilt from these, with the workers it showed with.
 	 */
 	requestedAt?: number;
 	requestedWorkers?: number;

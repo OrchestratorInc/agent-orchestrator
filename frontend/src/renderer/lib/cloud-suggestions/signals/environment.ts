@@ -2,7 +2,13 @@ import type { PublicFreeCloudOffer } from "../../cloud-free";
 import type { CloudCpBillingSummary, CloudCpOffering } from "../../cloud-cp/types";
 import type { WorkspaceSummary } from "../../../types/workspace";
 import type { SystemLoadReading } from "../../../../shared/system-load";
-import type { AgentSuggestionRequest, FreeCloudSignal, SignalId, SignalSnapshot, SignalValues, SuggestionHistory } from "../types";
+import type { AgentSuggestionRequest, FreeCloudSignal, SessionFitness, SignalId, SignalSnapshot, SignalValues, SuggestionHistory } from "../types";
+
+/** A worker to check, and what changes when its check may have: a turn starting or ending. */
+export interface FitnessQuery {
+	id: string;
+	stamp: string;
+}
 
 /** A Battery API reading (navigator.getBattery). */
 export interface BatteryReading {
@@ -28,6 +34,12 @@ export interface SignalEnvironment {
 	projectRepos: Readonly<Record<string, string>>;
 	/** Sessions a move to Orchestrator Cloud is running for in this app right now. */
 	movingSessionIds: ReadonlySet<string>;
+	/**
+	 * Daemon: whether each local worker can run in Orchestrator Cloud, in one
+	 * batched read that reuses what it read (lib/cloud-suggestions/fitness.ts).
+	 * Absent while nothing could show; every worker is then unchecked.
+	 */
+	readFitness?: (workers: readonly FitnessQuery[], now: number) => Promise<ReadonlyMap<string, SessionFitness>>;
 	/** Daemon: the lid-closed keep-awake setting; undefined while unknown. */
 	lidClosedKeepAwake?: boolean;
 	cloud: {

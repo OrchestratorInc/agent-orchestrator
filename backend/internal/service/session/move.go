@@ -194,6 +194,8 @@ type MovePreview struct {
 	// Withheld lists the secret environment files that stay on this computer.
 	Withheld   []string
 	Transcript MoveTranscriptInfo
+	// Fitness is what the session needs from this computer, which stays here.
+	Fitness MoveFitness
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation.
@@ -255,7 +257,11 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePre
 	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
-	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project)}, nil
+	fitness, err := s.moveFitness(ctx, rec)
+	if err != nil {
+		fitness = s.unknownFitness()
+	}
+	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project), Fitness: fitness}, nil
 }
 
 // moveSource loads a session that can move to AO Cloud and its project.

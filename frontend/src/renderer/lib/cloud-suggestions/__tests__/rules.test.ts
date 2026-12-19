@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { agentRequestedRule, AGENT_REQUEST_LOOKBACK_MS } from "../rules/agent-requested";
 import { lidClosedRule } from "../rules/lid-closed";
 import { longTaskLowBatteryRule } from "../rules/long-task-low-battery";
-import { parallelSessionsRule } from "../rules/parallel-sessions";
+import { PARALLEL_SESSIONS_MAX_MOVE, parallelSessionsRule } from "../rules/parallel-sessions";
 import { planWorkersStrainRule } from "../rules/plan-workers-strain";
 import { CLOUD_SUGGESTION_RULES } from "../rules/registry";
 import { OPEN_SUGGESTION_TTL_MS } from "../history";
@@ -67,11 +67,34 @@ describe("parallel_sessions", () => {
 		expect(run(parallelSessionsRule, signals({ sessions: workers(4), runningLocalSessions: 4 }))).toEqual([]);
 	});
 
-	it("offers half the running workers, longest-running first", () => {
+	it("offers half the running workers, newest first", () => {
 		const [out] = run(parallelSessionsRule, signals({ sessions: workers(6), runningLocalSessions: 6 }));
 		expect(out).toMatchObject({ ruleId: "parallel_sessions", surface: "session_list", reason: { runningSessions: 6 } });
 		expect(out.subjectSessionId).toBeUndefined();
-		expect(out.targetSessionIds).toEqual(["w6", "w5", "w4"]);
+		expect(out.targetSessionIds).toEqual(["w1", "w2", "w3"]);
+		expect(run(parallelSessionsRule, signals({ sessions: workers(5), runningLocalSessions: 5 }))[0].targetSessionIds).toEqual(["w1", "w2", "w3"]);
+	});
+
+	it("moves at most three workers in one click, however many run", () => {
+		const [out] = run(parallelSessionsRule, signals({ sessions: workers(12), runningLocalSessions: 12 }));
+		expect(out.targetSessionIds).toHaveLength(PARALLEL_SESSIONS_MAX_MOVE);
+		expect(out.reason.runningSessions).toBe(12);
+	});
+
+	it("picks the workers that can run in the cloud, the least tied to this computer first", () => {
+		const sessions = [
+			session({ id: "long-block", startedAt: NOW - 300 * MIN, fitness: { verdict: "block", touches: 6 } }),
+			session({ id: "long-warn", startedAt: NOW - 200 * MIN, fitness: { verdict: "warn", touches: 1 } }),
+			session({ id: "unchecked", startedAt: NOW - 150 * MIN, fitness: undefined }),
+			session({ id: "fit-old", startedAt: NOW - 100 * MIN }),
+			session({ id: "fit-busy", startedAt: NOW, fitness: { verdict: "ok", touches: 2 } }),
+			session({ id: "fit-new", startedAt: NOW - MIN }),
+		];
+		const [out] = run(parallelSessionsRule, signals({ sessions, runningLocalSessions: 6 }));
+		expect(out.targetSessionIds).toEqual(["fit-new", "fit-old", "fit-busy"]);
+		// With fewer fit workers than it offers, the rest are the next least tied; the gates leave warn ones unticked and drop unchecked ones.
+		const [few] = run(parallelSessionsRule, signals({ sessions: sessions.filter((s) => !s.id.startsWith("fit-") || s.id === "fit-old"), runningLocalSessions: 6 }));
+		expect(few.targetSessionIds).toEqual(["fit-old", "long-warn", "unchecked"]);
 	});
 
 	it("never offers orchestrators, remote, cloud or moving sessions", () => {
@@ -175,15 +198,20 @@ describe("agent_requested", () => {
 		expect(run(agentRequestedRule, signals({ sessions, agentRequests: [{ ...request, sessionId: "zz" }] }))).toEqual([]);
 	});
 
-	it("keeps an open card following the workers once the request has left the daemon's pending list", () => {
-		// Shown when the first worker started; the daemon then stops listing the request.
+	it("keeps an open card to the workers it showed with, once the request has left the daemon's pending list", () => {
+		// Shown with the first worker; the daemon then stops listing the request.
 		const first = [orchestrator, session({ id: "w1", startedAt: NOW - 30_000 })];
 		const [shown] = run(agentRequestedRule, signals({ sessions: first, agentRequests: [request] }));
 		expect(shown).toMatchObject({ targetSessionIds: ["w1"], requestedAt: request.requestedAt, requestedWorkers: 3 });
 		const history = { shown: { "session:o1": 1 }, handledRequests: [], open: { "agent_requested:o1:r1": { suggestion: shown, openedAt: NOW } } };
+		// Workers the agent starts after the card showed, for other work, are never taken in.
 		const all = [...first, session({ id: "w2", startedAt: NOW - 20_000 }), session({ id: "w3", startedAt: NOW - 10_000 })];
 		const [later] = run(agentRequestedRule, signals({ sessions: all, agentRequests: [], history }));
-		expect(later).toMatchObject({ requestId: "r1", targetSessionIds: ["w1", "w2", "w3"], workers: 3, reason: { agentText: "6 parallel workers" } });
+		expect(later).toMatchObject({ requestId: "r1", targetSessionIds: ["w1"], workers: 1, reason: { agentText: "6 parallel workers" } });
+		// Nor while the daemon still lists the request.
+		expect(run(agentRequestedRule, signals({ sessions: all, agentRequests: [request], history }))[0].targetSessionIds).toEqual(["w1"]);
+		// A worker of the card that stopped drops off it.
+		expect(run(agentRequestedRule, signals({ sessions: [orchestrator, session({ id: "w1", running: false }), ...all.slice(2)], agentRequests: [], history }))).toEqual([]);
 		// Answered: nothing comes back.
 		expect(run(agentRequestedRule, signals({ sessions: all, agentRequests: [], history: { ...history, handledRequests: ["r1"] } }))).toEqual([]);
 		// Left unanswered past the open card's lifetime: it is not rebuilt, so a

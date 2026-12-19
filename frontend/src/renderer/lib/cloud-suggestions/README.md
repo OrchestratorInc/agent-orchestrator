@@ -23,9 +23,21 @@ signals/*  ->  readSignals()  ->  rules/*  ->  gates.ts  ->  engine.ts  ->  stor
   or null. Each declares its signals, priority and surface.
 - **Gates** (`gates.ts`): applied to every rule's output alike: the user's
   switch, Cloud offered, snooze, remote hosts, sessions already in cloud,
-  GitHub remote, a session to move, the per-session cap, and never while the
-  subject session is mid-turn. Not signed in is not a gate: accepting signs in
-  first, then continues into the move.
+  GitHub remote, local dependency, a session to move, the per-session cap,
+  and never while the subject session is mid-turn. Not signed in is not a
+  gate: accepting signs in first, then continues into the move.
+- **Fitness** (`fitness.ts`): the daemon checks each local worker for what it
+  needs from this computer (files outside its repository it ran, wrote or
+  was told about, local keys, services and schedules; `POST
+  /api/v1/sessions/move/fitness`). The sessions signal reads it in one batch,
+  only for workers with no current check (none yet, a turn started or ended,
+  or older than five minutes). The local dependency gate ticks only workers
+  checked `ok`. A `warn` worker (something stays here that it may need) is
+  listed for the person to tick, never pre-selected (`reviewSessionIds`); a
+  `block` worker is not offered and the move dialog lists it as staying here
+  (`keptSessionIds`); one not checked yet is left out. `agent_requested`, the
+  orchestrator's own card, moves only `ok` workers and holds the rest
+  (`heldSessionIds`).
 - **Engine** (`engine.ts`): runs rules and gates and picks one suggestion per
   place; a suggestion already on screen keeps its place until answered.
 - **Store** (`store.ts`, `history.ts`): what is on screen, the signals behind

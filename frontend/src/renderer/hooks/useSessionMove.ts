@@ -251,6 +251,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	// Secret environment files the move leaves on this computer.
 	const withheld = preview.data?.withheld ?? [];
 	const transcript = preview.data?.transcript;
+	// What the session needs from this computer, which stays here.
+	const fitness = preview.data?.fitness;
 	// Cloud resumes the agent's conversation; without it the session starts from the handoff note.
 	const carriesTranscript =
 		offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) && Boolean(transcript && !transcript.unavailable && transcript.bytes > 0);
@@ -327,7 +329,7 @@ export function useSessionMove(session: WorkspaceSession) {
 
 	return {
 		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
-		target, changes, withheld, transcript, carriesTranscript, start,
+		target, changes, withheld, transcript, fitness, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};

@@ -5,6 +5,7 @@ import type { CloudSuggestion, ProjectFact, SessionFact, SignalSnapshot } from "
 export const NOW = Date.UTC(2026, 11, 4, 12, 0, 0);
 export const MIN = 60_000;
 
+/** A session every gate passes: a worker the daemon checked and found nothing in that needs this computer. */
 export function session(overrides: Partial<SessionFact> & { id: string }): SessionFact {
 	return {
 		projectId: "p1",
@@ -15,6 +16,7 @@ export function session(overrides: Partial<SessionFact> & { id: string }): Sessi
 		inCloud: false,
 		moving: false,
 		remoteHost: false,
+		fitness: { verdict: "ok", touches: 0 },
 		...overrides,
 	};
 }

@@ -12,8 +12,8 @@ import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { DEFAULT_CLOUD_SUGGESTIONS_CONFIG } from "./config";
-import { emitSuggestionEvent } from "./emit";
-import { instanceKey, needsSignIn } from "./gates";
+import { emitHeldWorkers, emitSuggestionEvent } from "./emit";
+import { instanceKey, needsSignIn, suggestionSessionIds } from "./gates";
 import { useCloudSuggestionsStore, type SuggestionAnswer } from "./store";
 import type { CloudSuggestion, CloudSuggestionSurface } from "./types";
 
@@ -41,7 +41,10 @@ export function useMarkShown(suggestion: CloudSuggestion | null, surface: CloudS
 	useEffect(() => {
 		if (!suggestion) return;
 		const store = useCloudSuggestionsStore.getState();
-		if (store.markShown(suggestion, Date.now())) emitSuggestionEvent("shown", suggestion, surface, store.signals);
+		if (store.markShown(suggestion, Date.now())) {
+			emitSuggestionEvent("shown", suggestion, surface, store.signals);
+			emitHeldWorkers(suggestion.ruleId, suggestion.heldSessionIds, store.signals, "shown");
+		}
 		// Keyed by the instance: a refreshed copy of the same suggestion is not a new showing.
 	}, [key, surface]);
 }
@@ -65,14 +68,15 @@ export function movableSessions(queryClient: QueryClient, ids: readonly string[]
 /**
  * Starts the Move to Orchestrator Cloud flow for these sessions: the move
  * dialog for one, the dialog that moves several together for more. Returns
- * how many it opened the flow for.
+ * how many it opened the flow for. From a suggestion, a session with
+ * something to keep here moves only on the person's explicit choice.
  */
 export function openMoveFlow(queryClient: QueryClient, ids: readonly string[], surface: AcceptSurface, suggestion?: CloudSuggestion): number {
 	const sessions = movableSessions(queryClient, ids);
 	const store = useCloudSuggestionsStore.getState();
 	if (sessions.length === 0) return 0;
 	if (sessions.length === 1) {
-		useUiStore.getState().openMoveSession(sessions[0]);
+		useUiStore.getState().openMoveSession(sessions[0], { suggested: suggestion !== undefined });
 		if (suggestion) store.setPendingMove({ key: instanceKey(suggestion), suggestion, surface, sessionIds: [sessions[0].id], startedAt: Date.now() });
 		return 1;
 	}
@@ -127,12 +131,12 @@ export function useSuggestionActions(suggestion: CloudSuggestion | null, surface
 		if (needsSignIn(store.signals)) {
 			const startedAt = Date.now();
 			const key = instanceKey(suggestion);
-			store.setSigningIn({ key, surface, startedAt, sessionIds: [...suggestion.targetSessionIds], suggestion });
+			store.setSigningIn({ key, surface, startedAt, sessionIds: suggestionSessionIds(suggestion), suggestion });
 			noteSignInSource("cloud_suggestion");
 			startSignIn(key, startedAt);
 			return;
 		}
-		openMoveFlow(queryClient, suggestion.targetSessionIds, surface, suggestion);
+		openMoveFlow(queryClient, suggestionSessionIds(suggestion), surface, suggestion);
 	}, [queryClient, suggestion, surface]);
 
 	return {

@@ -464,6 +464,7 @@ Your job is to coordinate work, not to perform implementation. `)
 
 - Before you start several workers at once, or one long task, run ` + "`ao cloud advise --json --workers <N>`" + ` (` + "`--workers 0`" + ` for one long task). It reports this computer's memory, power and running sessions, and whether a suggestion would show.
 - Start the work as planned whatever advise returns. Only when it returns ` + "`\"recommend\": true`" + `, also run ` + "`ao cloud suggest --reason \"<why, one short sentence>\" --workers <N>`" + `. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and ` + "`ao cloud advise`" + ` shows their answer as ` + "`lastRequest.outcome`" + `.
+- Do not suggest or offload work that needs this computer: work that runs or writes files outside the repository, uses keys or credentials stored only on this computer, talks to local services or devices, or must leave files on this computer. Keep that work local and do not run ` + "`ao cloud suggest`" + ` for it. The app also checks each worker and never offers one that needs this computer (` + "`blockedBy: local_dependency`" + `).
 - Never move sessions to the cloud yourself, never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it. A worker the human moves to Orchestrator Cloud continues there and leaves ` + s.sessionsOwner + ` local sessions.
 
 `)

@@ -14,9 +14,10 @@ import { useFreeCloud, usePublicFreeCloud } from "../../lib/cloud-free";
 import { useCloudSession } from "../../lib/cloud-session";
 import { cloudSuggestionsConfigFor } from "../../lib/cloud-suggestions/config";
 import { agentRequestsQueryKey, fetchAgentRequests, reportRequestOutcome, reportState } from "../../lib/cloud-suggestions/daemon";
-import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
+import { emitHeldWorkers, emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { evaluateSuggestions } from "../../lib/cloud-suggestions/engine";
-import { instanceKey, type GateId } from "../../lib/cloud-suggestions/gates";
+import { createFitnessReader, type FitnessReader } from "../../lib/cloud-suggestions/fitness";
+import { instanceKey, suggestionSessionIds, type GateId } from "../../lib/cloud-suggestions/gates";
 import { historyScope, USER_ENABLED_KEY, historyStorageKey, loadUserEnabled } from "../../lib/cloud-suggestions/history";
 import { openMoveFlow } from "../../lib/cloud-suggestions/hooks";
 import { buildStateReport } from "../../lib/cloud-suggestions/report";
@@ -53,9 +54,11 @@ const SIGN_IN_ABANDONED_AFTER_FOCUS_MS = 8_000;
  * outranked) keep the request until it shows or expires. Cloud being
  * unavailable, a remote host in view and an unknown GitHub remote can each be
  * passing (settings, the offering or a project's details still loading, a page
- * left open), so they wait: a request that never clears them expires.
+ * left open), so they wait: a request that never clears them expires. So do
+ * workers not checked yet (fitness_unknown); workers that need this computer
+ * (local_dependency) are refused.
  */
-const FINAL_GATES = new Set<GateId | string>(["user_switch_off", "snoozed", "session_cap", "in_cloud"]);
+const FINAL_GATES = new Set<GateId | string>(["user_switch_off", "snoozed", "session_cap", "in_cloud", "local_dependency"]);
 
 type BatteryManagerLike = { level: number; charging: boolean };
 
@@ -199,8 +202,12 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	// suggestion could be about: the reading then only feeds advise, which
 	// answers blocked or not applicable without it.
 	const readsLoad = !idle && anyLocalRunning && cloudSuggestionsConfigFor(offering.org?.offering, signedIn).enabled;
+	// What each worker needs from this computer, read by the cycle below in one
+	// batch when something could show; unread, no worker passes the gate.
+	const fitness = useRef<FitnessReader>(undefined);
+	fitness.current ??= createFitnessReader();
 	const env: SignalEnvironment = {
-		...(readsLoad ? { readSystemLoad, readBattery } : {}),
+		...(readsLoad ? { readSystemLoad, readBattery, readFitness: fitness.current } : {}),
 		workspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey),
 		projectRepos,
 		movingSessionIds,
@@ -261,7 +268,10 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 				if (open.suggestion.requestId && requestIds.has(open.suggestion.requestId)) store.answer(open.suggestion, "dismissed", now, 0);
 			}
 			useCloudSuggestionsStore.getState().markRequestsHandled([...requestIds]);
-			for (const decision of refused) void reportRequestOutcome(decision.requestId as string, "blocked", decision.blockedBy);
+			for (const decision of refused) {
+				void reportRequestOutcome(decision.requestId as string, "blocked", decision.blockedBy);
+				emitHeldWorkers(decision.ruleId, decision.held, signals, "refused");
+			}
 		}
 
 		const report = buildStateReport(signals, evaluation.config, now, evaluation.visible, store.appShown);
@@ -366,7 +376,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		const suggestion =
 			store.visible.find((candidate) => instanceKey(candidate) === signingIn.key) ?? store.history.open[signingIn.key]?.suggestion ?? signingIn.suggestion;
 		store.setSigningIn(undefined);
-		const ids = suggestion?.targetSessionIds ?? signingIn.sessionIds;
+		const ids = suggestion ? suggestionSessionIds(suggestion) : signingIn.sessionIds;
 		if (ids) openMoveFlow(queryClient, ids, signingIn.surface, suggestion);
 	}, [signedIn, signingIn, queryClient]);
 
@@ -383,7 +393,11 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 			);
 			const done = pendingMove.sessionIds.filter((id) => moved.has(id));
 			if (done.length > 0) {
-				emitSuggestionEvent("accepted", pendingMove.suggestion, pendingMove.surface, store.signals, { result: done.length === pendingMove.sessionIds.length ? "moved" : "partial" });
+				const review = new Set(pendingMove.suggestion.reviewSessionIds ?? []);
+				emitSuggestionEvent("accepted", pendingMove.suggestion, pendingMove.surface, store.signals, {
+					result: done.length === pendingMove.sessionIds.length ? "moved" : "partial",
+					warnTicked: done.filter((id) => review.has(id)).length,
+				});
 				store.answer(pendingMove.suggestion, "accepted", Date.now(), 0);
 				store.setPendingMove(undefined);
 				return;

@@ -9,11 +9,14 @@ import {
 	hasSessionsGate,
 	inCloudGate,
 	instanceKey,
+	localDependencyGate,
 	midTurnGate,
 	needsSignIn,
+	preselectedTargets,
 	remoteHostGate,
 	sessionCapGate,
 	snoozeGate,
+	suggestionSessionIds,
 	userSwitchGate,
 	type GateContext,
 } from "../gates";
@@ -101,6 +104,77 @@ describe("gates", () => {
 		expect(githubRemoteGate.check(suggestion({ targetSessionIds: ["w2"] }), ctx(signals({ sessions: twoProjects, projects, config: config({ requireGithubRemote: false }) })))).toEqual({ pass: true });
 	});
 
+	const checked = [
+		session({ id: "o1", kind: "orchestrator", fitness: undefined }),
+		session({ id: "ok" }),
+		session({ id: "warn", fitness: { verdict: "warn", touches: 1 } }),
+		session({ id: "block", fitness: { verdict: "block", touches: 3 } }),
+		session({ id: "unchecked", fitness: undefined }),
+		session({ id: "unknown", fitness: { verdict: "unknown", touches: 0 } }),
+	];
+
+	it("local dependency: fit workers are ticked, warn ones left for the person to tick, block ones stay here, unchecked ones wait", () => {
+		const snapshot = signals({ sessions: checked });
+		expect(localDependencyGate.check(suggestion({ targetSessionIds: ["ok", "warn", "block", "unchecked"] }), ctx(snapshot))).toEqual({
+			pass: true,
+			targets: ["ok", "warn"],
+			split: { review: ["warn"], kept: ["block"], held: [] },
+		});
+		expect(localDependencyGate.check(suggestion({ targetSessionIds: ["ok"] }), ctx(snapshot))).toEqual({ pass: true });
+		// Something to keep here is the person's call: the suggestion may show, with nothing ticked.
+		expect(localDependencyGate.check(suggestion({ targetSessionIds: ["warn", "block"] }), ctx(snapshot))).toEqual({
+			pass: true,
+			targets: ["warn"],
+			split: { review: ["warn"], kept: ["block"], held: [] },
+		});
+		// A worker that would break is never offered.
+		expect(localDependencyGate.check(suggestion({ targetSessionIds: ["block"] }), ctx(snapshot))).toEqual({ pass: false, gate: "local_dependency" });
+		// Not checked yet, or a check that could not be read: never moved, and the request waits for the check.
+		expect(localDependencyGate.check(suggestion({ targetSessionIds: ["block", "unchecked"] }), ctx(snapshot))).toEqual({ pass: false, gate: "fitness_unknown" });
+		expect(localDependencyGate.check(suggestion({ targetSessionIds: ["unknown"] }), ctx(snapshot))).toEqual({ pass: false, gate: "fitness_unknown" });
+		// advise's probe about an orchestrator, which never moves.
+		expect(localDependencyGate.check(suggestion({ subjectSessionId: "o1", targetSessionIds: ["o1"] }), ctx(snapshot))).toEqual({ pass: true });
+	});
+
+	it("local dependency: the orchestrator's own card moves only fit workers and holds the rest", () => {
+		const snapshot = signals({ sessions: checked });
+		const agent = (targetSessionIds: string[]) => suggestion({ ruleId: "agent_requested", targetSessionIds });
+		expect(localDependencyGate.check(agent(["ok", "warn", "block", "unchecked"]), ctx(snapshot))).toEqual({
+			pass: true,
+			targets: ["ok"],
+			split: { review: [], kept: [], held: ["warn", "block"] },
+		});
+		expect(localDependencyGate.check(agent(["warn", "block"]), ctx(snapshot))).toEqual({ pass: false, gate: "local_dependency", held: ["warn", "block"] });
+		expect(localDependencyGate.check(agent(["warn", "unchecked"]), ctx(snapshot))).toEqual({ pass: false, gate: "fitness_unknown", held: ["warn"] });
+	});
+
+	it("carries what the person decides and what stays here on the suggestion that passes, recomputed on every pass", () => {
+		const snapshot = signals({ sessions: [...checked, session({ id: "warn-stopped", running: false, fitness: { verdict: "warn", touches: 1 } })] });
+		const result = applyGates(suggestion({ ruleId: "lid_closed", subjectSessionId: undefined, targetSessionIds: ["ok", "warn", "warn-stopped", "block"], workers: 4 }), ctx(snapshot));
+		expect(result).toEqual({
+			pass: true,
+			suggestion: expect.objectContaining({ targetSessionIds: ["ok", "warn"], reviewSessionIds: ["warn"], keptSessionIds: ["block"], workers: 2 }),
+		});
+		if (!result.pass) return;
+		expect(preselectedTargets(result.suggestion)).toEqual(["ok"]);
+		expect(suggestionSessionIds(result.suggestion)).toEqual(["ok", "warn", "block"]);
+		// An open card is gated again from what its rule proposed: a worker checked ok since is ticked, and what stays here still does.
+		const now = signals({ sessions: checked.map((s) => (s.id === "warn" ? { ...s, fitness: { verdict: "ok" as const, touches: 0 } } : s)) });
+		const again = applyGates(result.suggestion, ctx(now));
+		expect(again.pass && again.suggestion.targetSessionIds).toEqual(["ok", "warn"]);
+		expect(again.pass && again.suggestion.reviewSessionIds).toBeUndefined();
+		expect(again.pass && again.suggestion.keptSessionIds).toEqual(["block"]);
+		expect(applyGates(suggestion({ ruleId: "agent_requested", targetSessionIds: ["warn", "block"] }), ctx(snapshot))).toEqual({ pass: false, gate: "local_dependency", held: ["warn", "block"] });
+	});
+
+	it("applies the local dependency gate to every rule's suggestion and recounts the workers", () => {
+		const checked = [session({ id: "o1", kind: "orchestrator" }), session({ id: "w1", fitness: { verdict: "block", touches: 2 } }), session({ id: "w2" })];
+		for (const ruleId of ["agent_requested", "plan_workers_strain", "long_task_low_battery", "parallel_sessions", "lid_closed"]) {
+			const result = applyGates(suggestion({ ruleId, subjectSessionId: undefined, workers: 2 }), ctx(signals({ sessions: checked })));
+			expect(result).toEqual({ pass: true, suggestion: expect.objectContaining({ targetSessionIds: ["w2"], workers: 1 }) });
+		}
+	});
+
 	it("needs at least one session to move", () => {
 		expect(hasSessionsGate.check(suggestion({ targetSessionIds: [] }), ctx(signals()))).toEqual({ pass: false, gate: "no_sessions" });
 	});
@@ -114,7 +188,7 @@ describe("gates", () => {
 	it("reports the first gate that refuses", () => {
 		const snapshot = signals({ userEnabled: false, history: { shown: {}, handledRequests: [], open: {}, snoozedUntil: NOW + 1 }, sessions });
 		expect(applyGates(suggestion(), ctx(snapshot))).toEqual({ pass: false, gate: "user_switch_off" });
-		expect(GATES.map((gate) => gate.id)).toEqual(["user_switch_off", "cloud_unavailable", "snoozed", "remote_host", "in_cloud", "no_github_remote", "no_sessions", "session_cap", "mid_turn"]);
+		expect(GATES.map((gate) => gate.id)).toEqual(["user_switch_off", "cloud_unavailable", "snoozed", "remote_host", "in_cloud", "no_github_remote", "local_dependency", "no_sessions", "session_cap", "mid_turn"]);
 	});
 
 	it("keys instances and caps", () => {
