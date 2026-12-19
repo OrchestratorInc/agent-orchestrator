@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1210,6 +1211,17 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.RequestedOutput == domain.RequestedOutputArtifact && m.artifactDir("") == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", ErrArtifactOutputUnavailable)
 	}
+	// A request may leave out its parent or name another session. The session
+	// that sent it is the parent when it acts for a V2 orchestrator.
+	if from := domain.SessionID(caller.From(ctx)); from != "" && from != cfg.ParentSessionID {
+		v2, err := m.actsForV2Orchestrator(ctx, from)
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+		}
+		if v2 {
+			cfg.ParentSessionID = from
+		}
+	}
 	if cfg.ClientRequestID != "" {
 		existing, found, err := m.store.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
 		if err != nil {
@@ -1273,17 +1285,29 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
 		parentHarness, parentPermission, isOrchestrator, sameProject, parentFound := parent.harness, parent.permission, parent.isOrchestrator, parent.sameProject, parent.found
-		if !parentFound || isOrchestrator {
-			// An AO_SESSION_ID this daemon does not know (another data dir) is
-			// ignored, and an orchestrator stands for its project, so the
-			// sessions it starts sit at the project's top level: neither is
-			// recorded as the parent.
-			cfg.ParentSessionID = ""
+		// A V2 orchestrator runs with permissions bypassed; the workers it or
+		// its subagents start run in Auto unless the project says otherwise.
+		// Unreal Agent runs only bypassed, so it starts only when the user made it
+		// the worker agent or allowed bypass, and then keeps the spawner's ceiling.
+		v2Worker := false
+		if cfg.Kind == domain.KindWorker {
+			if v2Worker, err = m.actsForV2Orchestrator(ctx, cfg.ParentSessionID); err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+			}
+		}
+		if v2Worker && resolvedHarness == domain.HarnessUnreal {
+			if project.Config.Worker.Harness != domain.HarnessUnreal && projectPermission != ports.PermissionModeBypassPermissions {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s runs only with permissions bypassed, which the user has not allowed here",
+					ErrSpawnPermissionExceedsPolicy, resolvedHarness)
+			}
+			v2Worker = false
 		}
 		if sameProject {
 			// Compared by what each mode allows: Codex's default is full access.
 			ceiling := domain.PortablePermissionMode(resolvedHarness, projectPermission)
-			if ceiling == "" && isOrchestrator {
+			if ceiling == "" && v2Worker {
+				ceiling = ports.PermissionModeAuto
+			} else if ceiling == "" && isOrchestrator {
 				ceiling = domain.PortablePermissionMode(parentHarness, parentPermission)
 				if ceiling == "" {
 					ceiling = ports.PermissionModeAuto
@@ -1293,11 +1317,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if requested == "" && resolvedHarness == domain.HarnessUnreal {
 				requested = ports.PermissionModeBypassPermissions
 			}
-			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
+			if isOrchestrator && !v2Worker && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
 				cfg.AgentConfig.Permissions = parentPermission
 				if requested == "" {
 					requested = parentPermission
 				}
+			}
+			if isOrchestrator && v2Worker && requested == "" && projectPermission == "" && appPermissions != "" &&
+				permissionRank(domain.PortablePermissionMode(resolvedHarness, appPermissions)) < permissionRank(ceiling) {
+				cfg.AgentConfig.Permissions = appPermissions
 			}
 			if requested != "" && ceiling != "" {
 				mode := domain.PortablePermissionMode(resolvedHarness, requested)
@@ -1308,9 +1336,17 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		inheritsOrchestrator = sameProject && isOrchestrator
 		if !inheritsOrchestrator {
-			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions); err != nil {
+			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions, v2Worker && projectPermission == ""); err != nil {
 				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
+		}
+		if !parentFound || isOrchestrator {
+			// An AO_SESSION_ID this daemon does not know (another data dir) is
+			// ignored, and an orchestrator stands for its project, so the
+			// sessions it starts sit at the project's top level: neither is
+			// recorded as the parent. Cleared only now, because the permission
+			// checks above still need the session that asked.
+			cfg.ParentSessionID = ""
 		}
 	}
 	if cfg.AgentConfig.Permissions == "" && !inheritsOrchestrator {
@@ -2571,8 +2607,12 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	if err != nil {
 		return spawnParent{}, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
-	if conversation.Settings.ApprovalMode != "" {
-		return spawnParent{harness: parent.Harness, permission: conversation.Settings.ApprovalMode, isOrchestrator: true, sameProject: true, found: true}, nil
+	mode, err := m.savedApprovalMode(ctx, conversation)
+	if err != nil {
+		return spawnParent{}, err
+	}
+	if mode != "" {
+		return spawnParent{harness: parent.Harness, permission: mode, isOrchestrator: true, sameProject: true, found: true}, nil
 	}
 	return spawnParent{harness: parent.Harness, permission: parent.Metadata.Permissions, isOrchestrator: true, sameProject: true, found: true}, nil
 }

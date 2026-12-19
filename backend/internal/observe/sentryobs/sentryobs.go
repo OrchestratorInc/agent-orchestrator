@@ -228,6 +228,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECT_ROOT_CREATE_FAILED":                {},
 	"PROJECT_ROOT_UNAVAILABLE":                  {},
 	"ORCHESTRATOR_ENSURE_CHAT_FAILED":           {},
+	"ORCHESTRATOR_MODE_UNREADABLE":              {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
 	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
