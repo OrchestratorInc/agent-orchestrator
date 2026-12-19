@@ -124,9 +124,13 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 	var rows *chatRowsPusher
 	if req := parseChatRowsRequest(r); req != nil && c.ChatPages != nil {
 		rows = newChatRowsPusher(c.ChatPages, req)
-		if revoked := c.CredentialRevoked; revoked != nil {
-			credential := requestscope.CredentialFrom(r.Context())
-			rows.revoked = func() bool { return revoked(credential) }
+		credential := requestscope.CredentialFrom(r.Context())
+		reqCtx := r.Context()
+		rows.revoked = func() bool {
+			if !requestscope.CredentialStillAccepted(reqCtx) {
+				return true
+			}
+			return c.CredentialRevoked != nil && c.CredentialRevoked(credential)
 		}
 		ready, err := json.Marshal(rows.ready())
 		if err != nil {
