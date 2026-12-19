@@ -630,6 +630,7 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 // AO's existing confined all-files read model.
 func (s *Service) SearchWorkspaceFiles(ctx context.Context, id domain.SessionID, query, cursor string, limit int) (WorkspaceFileSearch, error) {
 	query = strings.TrimSpace(query)
+	query = strings.TrimPrefix(strings.TrimPrefix(query, "./"), `.\`)
 	if query == "" {
 		return WorkspaceFileSearch{}, apierr.Invalid("WORKSPACE_SEARCH_QUERY_REQUIRED", "query is required", nil)
 	}
