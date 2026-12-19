@@ -504,11 +504,11 @@ func (m *Manager) runInterfaceTransition(
 	accountStarting := false
 	var sourceRuntimeHandle ports.RuntimeHandle
 	fail := func(code string, cause error) {
-		if sourcePrepared && !sourceStopped {
-			m.abortSourceHandoff(transition)
-		}
 		if m.transitionBackgroundContext().Err() != nil {
 			return
+		}
+		if sourcePrepared && !sourceStopped {
+			m.abortSourceHandoff(transition)
 		}
 		if errors.Is(cause, context.Canceled) && !sourceStopped {
 			_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionCancelled,
