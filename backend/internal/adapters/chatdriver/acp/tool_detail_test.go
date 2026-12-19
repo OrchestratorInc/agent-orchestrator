@@ -372,3 +372,120 @@ func TestACPToolDetailCapsPatchWithLongPath(t *testing.T) {
 		}
 	}
 }
+
+func TestACPToolDetailExtractsWebSearchActionQueryAndURLs(t *testing.T) {
+	tool := &toolState{
+		id: "ws-1", kind: acpsdk.ToolKindFetch, status: acpsdk.ToolCallStatusCompleted,
+		title:    "Web search:",
+		rawInput: map[string]any{"backend": true, "variant": "WebSearch"},
+		rawOutput: map[string]any{
+			"action": map[string]any{
+				"type":  "search",
+				"query": "Go slices",
+				"sources": []any{
+					map[string]any{"url": "https://go.dev/blog/slices-intro"},
+					map[string]any{"url": "HTTPS://go.dev/blog/slices-intro"},
+					map[string]any{"url": "HTTPS://pkg.go.dev/slices"},
+					map[string]any{"url": "javascript:alert(1)"},
+				},
+			},
+		},
+	}
+	var detail struct {
+		Query   string                   `json:"query"`
+		Content []acpsdk.ToolCallContent `json:"content"`
+	}
+	if err := json.Unmarshal((&conversation{}).toolEvent("turn-1", tool, true).Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Query != "Go slices" {
+		t.Fatalf("query = %q, want %q", detail.Query, "Go slices")
+	}
+	wantText := "https://go.dev/blog/slices-intro\nHTTPS://pkg.go.dev/slices"
+	if len(detail.Content) != 1 || detail.Content[0].Content == nil || detail.Content[0].Content.Content.Text == nil ||
+		detail.Content[0].Content.Content.Text.Text != wantText {
+		t.Fatalf("content = %#v, want %q", detail.Content, wantText)
+	}
+
+	// Provider-supplied content is preserved when already present.
+	tool.content = []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("provider summary"))}
+	if err := json.Unmarshal((&conversation{}).toolEvent("turn-1", tool, true).Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Content) != 1 || detail.Content[0].Content.Content.Text.Text != "provider summary" {
+		t.Fatalf("provider content was overwritten: %#v", detail.Content)
+	}
+}
+
+func TestACPToolDetailOnlyExtractsTypedWebSearchActions(t *testing.T) {
+	for name, tool := range map[string]*toolState{
+		"missing action type": {
+			kind: acpsdk.ToolKindFetch,
+			rawOutput: map[string]any{"action": map[string]any{
+				"query": "not a web search",
+				"url":   "https://app.test",
+			}},
+		},
+		"page action": {
+			kind: acpsdk.ToolKindFetch,
+			rawOutput: map[string]any{"action": map[string]any{
+				"type": "open_page",
+				"url":  "https://go.dev/blog",
+			}},
+		},
+		"command tool": {
+			kind: acpsdk.ToolKindExecute,
+			rawOutput: map[string]any{"action": map[string]any{
+				"type":  "search",
+				"query": "not a web search",
+				"url":   "https://app.test",
+			}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var detail map[string]any
+			if err := json.Unmarshal((&conversation{}).toolEvent("turn-1", tool, true).Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := detail["query"]; ok {
+				t.Fatalf("unexpected query in detail: %#v", detail["query"])
+			}
+			if detail["content"] != nil {
+				t.Fatalf("content was synthesized: %#v", detail["content"])
+			}
+		})
+	}
+}
+
+func TestACPToolDetailCapsWebSearchQueryAndSourceURLs(t *testing.T) {
+	longQuery := strings.Repeat("q", maxWebSearchQueryBytes+10)
+	longURL := "https://example.test/" + strings.Repeat("a", maxWebSearchURLBytes)
+	tool := &toolState{
+		kind: acpsdk.ToolKindFetch,
+		rawOutput: map[string]any{"action": map[string]any{
+			"type":  "search",
+			"query": longQuery,
+			"sources": []any{
+				map[string]any{"url": longURL},
+				map[string]any{"url": "https://go.dev/blog"},
+			},
+		}},
+	}
+	var detail struct {
+		Query   string                   `json:"query"`
+		Content []acpsdk.ToolCallContent `json:"content"`
+	}
+	if err := json.Unmarshal((&conversation{}).toolEvent("turn-1", tool, true).Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	suffix := detail.Query
+	if len(suffix) > 3 {
+		suffix = suffix[len(suffix)-3:]
+	}
+	if len(detail.Query) > maxWebSearchQueryBytes || !strings.HasSuffix(detail.Query, "...") {
+		t.Fatalf("query length=%d suffix=%q; want a capped query ending in ellipsis", len(detail.Query), suffix)
+	}
+	if len(detail.Content) != 1 || detail.Content[0].Content.Content.Text.Text != "https://go.dev/blog" {
+		t.Fatalf("content = %#v; want only the bounded URL", detail.Content)
+	}
+}
