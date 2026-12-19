@@ -129,14 +129,15 @@ func lanControlBlock(next http.Handler) http.Handler {
 // A paired phone can inspect the same saved steps as the desktop. Match just
 // these two GETs before the control prefix block; see ADR 0010. The shared
 // folder holds calls made outside any session and is never part of a phone's
-// session inspector. This check is a fast refusal only: the service refuses
+// session inspector, under any spelling Windows resolves to it ("shared.").
+// This check is a fast refusal only: the service refuses
 // the shared folder for LAN reads however its name is spelled.
 var computerUseRead = regexp.MustCompile(`^/api/v1/computer-use/sessions/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(timeline|screenshots/[A-Za-z0-9][A-Za-z0-9._-]*[.](png|jpg|gif|webp))$`)
 
 func isLANControlBlockedRequest(method, path string) bool {
 	if isLANControlBlockedPath(path) {
 		if method == http.MethodGet {
-			if match := computerUseRead.FindStringSubmatch(path); len(match) > 1 && !strings.EqualFold(match[1], "shared") {
+			if match := computerUseRead.FindStringSubmatch(path); len(match) > 1 && !strings.EqualFold(strings.TrimRight(match[1], "."), "shared") {
 				return false
 			}
 		}

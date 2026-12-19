@@ -735,6 +735,10 @@ func TestLANComputerUseSessionReadsRequirePairing(t *testing.T) {
 		{"GET", session + "screenshots/a/b.png", true, 404},
 		{"GET", session + "timeline/extra", true, 404},
 		{"GET", "/api/v1/computer-use/sessions/Shared/timeline", true, 404},
+		// Windows drops trailing dots, so these name the shared folder too.
+		{"GET", "/api/v1/computer-use/sessions/shared./timeline", true, 404},
+		{"GET", "/api/v1/computer-use/sessions/SHARED../screenshots/shot.png", true, 404},
+		{"GET", "/api/v1/computer-use/sessions/ao.1/timeline", true, 204},
 		{"GET", "/api/v1/computer-use/status", true, 404},
 		{"POST", "/api/v1/computer-use/call", true, 404},
 	} {
