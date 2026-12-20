@@ -436,6 +436,9 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	}
 	// Changing the model the reviewer inherits from the worker allows a fresh try.
 	store.project.Config.Worker = domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-5.5"}}
+	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code == "trigger_paused" {
+		t.Fatalf("decision after inherited model change = %+v, want the pause no longer shown", d)
+	}
 	if sweep(); trigger.calls != triggerFailureLimit+2 {
 		t.Fatalf("after inherited model change: calls %d, want a fresh attempt", trigger.calls)
 	}
