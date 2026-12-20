@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -1718,5 +1719,92 @@ func TestDoctorIncludesCodexSQLiteCheck(t *testing.T) {
 	check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex-sqlite")
 	if check.Level != doctorPass || !strings.Contains(check.Message, "healthy") {
 		t.Fatalf("codex-sqlite check = %+v, want PASS healthy", check)
+	}
+}
+
+func TestCodexSQLiteURIEscapesPath(t *testing.T) {
+	uri := codexSQLiteURI(filepath.Join("tmp", "codex?backup", "state.sqlite"))
+	if strings.Contains(uri, "?backup") || !strings.Contains(uri, "%3F") {
+		t.Fatalf("URI = %q, want the ? escaped as part of the path", uri)
+	}
+	if !strings.HasPrefix(uri, "file:") || !strings.Contains(uri, "mode=ro") {
+		t.Fatalf("URI = %q, want a read-only file URI", uri)
+	}
+}
+
+func TestDoctorCodexSQLiteDoesNotWriteSource(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src.sqlite")
+	db, err := sql.Open("sqlite", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state_5.sqlite")
+	for _, suffix := range []string{"", "-wal"} {
+		data, err := os.ReadFile(src + suffix)
+		if err != nil {
+			t.Fatalf("read %s: %v", suffix, err)
+		}
+		if err := os.WriteFile(path+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string][]byte{}
+	for _, suffix := range []string{"", "-wal"} {
+		data, err := os.ReadFile(path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[suffix] = data
+	}
+
+	state, detail := codexSQLiteState(context.Background(), path)
+	if state != codexSQLiteHealthy {
+		t.Fatalf("state = %v (%s), want healthy", state, detail)
+	}
+	// A read-only connection may create the transient -shm shared index, but
+	// the database and its WAL must stay byte-for-byte unchanged.
+	for _, suffix := range []string{"", "-wal"} {
+		after, err := os.ReadFile(path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before[suffix], after) {
+			t.Fatalf("%s changed during the check", suffix)
+		}
+	}
+}
+
+func TestQuarantineCodexSQLiteAvoidsCompanionCollision(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state_5.sqlite")
+	for _, suffix := range []string{"", "-wal"} {
+		if err := os.WriteFile(path+suffix, []byte(suffix), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	earlier := path + ".malformed-20261221-wal"
+	if err := os.WriteFile(earlier, []byte("earlier"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	target, err := quarantineCodexSQLite(path, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := path + ".malformed-20261221-2"; target != want {
+		t.Fatalf("target = %q, want %q", target, want)
+	}
+	if data, err := os.ReadFile(earlier); err != nil || string(data) != "earlier" {
+		t.Fatalf("the earlier companion was overwritten: %q %v", data, err)
 	}
 }

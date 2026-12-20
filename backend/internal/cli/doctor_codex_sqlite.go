@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,19 +159,15 @@ const (
 )
 
 // codexSQLiteState runs PRAGMA quick_check, which scans for the page and index
-// errors a damaged database reports. It opens read-write with query_only: a
-// read-only connection cannot open a WAL database whose -shm file is absent.
+// errors a damaged database reports. The connection is read-only so the
+// diagnostic never checkpoints or otherwise writes the database or its WAL;
+// SQLite may still create the transient -shm shared index WAL locking needs.
 func codexSQLiteState(ctx context.Context, path string) (codexSQLiteCondition, string) {
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", codexSQLiteURI(path))
 	if err != nil {
 		return codexSQLiteUnreadable, err.Error()
 	}
 	defer func() { _ = db.Close() }()
-	for _, pragma := range []string{"PRAGMA busy_timeout = 2000", "PRAGMA query_only = 1"} {
-		if _, err := db.ExecContext(ctx, pragma); err != nil {
-			return codexSQLiteUnreadable, err.Error()
-		}
-	}
 	rows, err := db.QueryContext(ctx, "PRAGMA quick_check")
 	if err != nil {
 		return codexSQLiteFailure(err)
@@ -198,6 +195,22 @@ func codexSQLiteState(ctx context.Context, path string) (codexSQLiteCondition, s
 	return codexSQLiteMalformed, strings.Join(problems, "; ")
 }
 
+// codexSQLiteURI is the escaped SQLite file URI for path, opened read-only with
+// a busy timeout. A plain path is not enough: the driver reads text after "?"
+// as DSN parameters, so a path containing one would open another file.
+func codexSQLiteURI(path string) string {
+	slash := filepath.ToSlash(path)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	u := url.URL{Scheme: "file", Path: slash}
+	q := url.Values{}
+	q.Set("mode", "ro")
+	q.Add("_pragma", "busy_timeout(2000)")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 func codexSQLiteFailure(err error) (codexSQLiteCondition, string) {
 	detail := err.Error()
 	lower := strings.ToLower(detail)
@@ -208,6 +221,23 @@ func codexSQLiteFailure(err error) (codexSQLiteCondition, string) {
 		return codexSQLiteMalformed, detail
 	}
 	return codexSQLiteUnreadable, detail
+}
+
+// quarantineTargetFree reports whether base and every companion destination
+// are unused. An interrupted quarantine can leave a companion behind without
+// the main file, so all of them count as taken.
+func quarantineTargetFree(base string) (bool, error) {
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		_, err := os.Lstat(base + suffix)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return false, err
+		default:
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // quarantineCodexSQLite renames a malformed database and its SQLite companion
@@ -223,12 +253,20 @@ func quarantineCodexSQLite(path string, now time.Time) (string, error) {
 		return "", errors.New("not a regular file")
 	}
 	date := now.UTC().Format("20060102")
-	base := path + ".malformed-" + date
-	for n := 2; ; n++ {
-		if _, err := os.Lstat(base); errors.Is(err, fs.ErrNotExist) {
+	var base string
+	for n := 1; ; n++ {
+		candidate := path + ".malformed-" + date
+		if n > 1 {
+			candidate = fmt.Sprintf("%s.malformed-%s-%d", path, date, n)
+		}
+		free, err := quarantineTargetFree(candidate)
+		if err != nil {
+			return "", err
+		}
+		if free {
+			base = candidate
 			break
 		}
-		base = fmt.Sprintf("%s.malformed-%s-%d", path, date, n)
 	}
 	moved := make([][2]string, 0, 4)
 	undo := func() {
