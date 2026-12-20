@@ -5,7 +5,7 @@ description: How to run the ao CLI, the commands agents and scripts use most, th
 
 The `ao` CLI talks to the local Orchestrator daemon. The desktop app runs that daemon for you; on a server or in a terminal-only setup, `ao serve` runs it without the app (`ao setup` starts it when needed). Commands that work on projects and sessions need a running daemon. `ao status` inspects the daemon even when it is stopped, and `ao doctor` checks the local environment without one. Run `ao <command> --help` for the flags of your installed version, or see the [command reference](/cli/commands) for every command.
 
-**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and, for a Chat orchestrator, `ao task wait <task-id> --until done` waits for its result (`ao task status <task-id>` checks once, and works for a Terminal UI orchestrator too). Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
+**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and, for a Chat orchestrator, `ao task wait <task-id> --until done` waits for its result (`ao task status <task-id>` checks once; for a Terminal UI orchestrator it can only judge the task when the agent records turns, and otherwise reads `starting` or unconfirmed, so check the session with `ao session get`). Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
 
 ## Run the CLI
 

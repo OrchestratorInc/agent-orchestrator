@@ -27,7 +27,7 @@ const AGENT_QUICKSTART = [
   "ao task wait <task-id> --until done --json                   # Chat orchestrator: wait for the result; reply holds the final answer (Terminal UI: poll ao task status)",
   "```",
   "",
-  "Exit codes shared by the commands: 0 done, 1 failed, 2 usage error, 3 a person must act, 4 still going when the wait ended (do not start it again), 5 refused by the token limit or an invalid token, 10 (ao setup) a person must act first, 65 a newer Orchestrator already migrated the database, 75 another Orchestrator process holds the data directory. With --json (refused by ao mcp, ao update, ao triage and ao completion), a failure prints {\"error\": {...}} on stderr; follow its hint before retrying. A worker's PR is in `ao session get <id> --json` under session.prs[].url. `ao <command> --help` is authoritative for the installed version.",
+  "Exit codes shared by the commands: 0 done, 1 failed, 2 usage error, 3 a person must act, 4 still going when the wait ended (do not start it again), 5 refused by the token limit or an invalid token, 10 (ao setup) a person must act first, 65 a newer Orchestrator already migrated the database, 75 another Orchestrator process holds the data directory. With --json (refused by ao mcp, ao update, ao triage, ao completion and ao help, and by ao task, ao service and ao artifact without a subcommand), a failure prints {\"error\": {...}} on stderr; follow its hint before retrying. A worker's PR is in `ao session get <id> --json` under session.prs[].url. `ao <command> --help` is authoritative for the installed version.",
 ];
 
 /** The page coding agents follow to install and drive Orchestrator; linked near the top of llms.txt. */

@@ -8,7 +8,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 
 `ao` is a thin CLI over the local Orchestrator daemon. Every command is `ao <command> --help` for the authoritative flag list.
 
-**Start here** when asked to set Orchestrator up or to hand it work: `ao setup --json` (one command to ready: daemon, agent, GitHub, project; exit `10` lists what a person must do in `next_actions`), then `ao task start "<brief>" --wait --json` (hands the task to the project's orchestrator and confirms it started), then `ao task wait <task-id> --until done --json` to wait for its result (or `ao task status <task-id> --json` to check once). Use `ao spawn` and `ao send` only for what these don't cover.
+**Start here** when asked to set Orchestrator up or to hand it work: `ao setup --json` (one command to ready: daemon, agent, GitHub, project; exit `10` lists what a person must do in `next_actions`), then `ao task start "<brief>" --wait --json` (hands the task to the project's orchestrator and confirms it started), then, for a Chat orchestrator, `ao task wait <task-id> --until done --json` to wait for its result (it exits `2` for a terminal (TUI) task or on Orchestrator Cloud; use `ao task status <task-id> --json` to check once). Use `ao spawn` and `ao send` only for what these don't cover.
 
 | Command | What it does | When to use | Details |
 |---|---|---|---|
