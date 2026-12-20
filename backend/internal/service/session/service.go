@@ -1233,6 +1233,8 @@ func (s *Service) spawnOrchestratorLocked(
 			return newestSession(existing), nil
 		}
 	}
+	// The first orchestrator of a project made in the New orchestrator pop-up opens its chat itself.
+	greet := !clean && s.wantsOrchestratorGreeting(ctx, projectID, project)
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,
@@ -1248,6 +1250,9 @@ func (s *Service) spawnOrchestratorLocked(
 	}
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
+	}
+	if greet {
+		s.greetOrchestrator(ctx, projectID, project, sess.ID)
 	}
 	return sess, nil
 }
