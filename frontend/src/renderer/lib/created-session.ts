@@ -16,6 +16,22 @@ const SINGLE_READ_DEADLINE_MS = 1_000;
 
 const remoteSessionsKey = (hostId: string) => [...workspaceQueryKeyForHost(hostId), "sessions"];
 
+const pendingCorrectiveRefresh = new WeakMap<QueryClient, Set<string>>();
+
+const correctiveRefreshHostKey = (hostId?: string) => hostId ?? "";
+
+const markCorrectiveRefresh = (queryClient: QueryClient, hostId?: string): void => {
+	let hosts = pendingCorrectiveRefresh.get(queryClient);
+	if (!hosts) {
+		hosts = new Set();
+		pendingCorrectiveRefresh.set(queryClient, hosts);
+	}
+	hosts.add(correctiveRefreshHostKey(hostId));
+};
+
+const consumeCorrectiveRefresh = (queryClient: QueryClient, hostId?: string): boolean =>
+	pendingCorrectiveRefresh.get(queryClient)?.delete(correctiveRefreshHostKey(hostId)) ?? false;
+
 const isMoreProgressedProvisionState = (
 	existing: { provisionState?: SessionView["provisionState"] } | undefined,
 	incoming: { provisionState?: SessionView["provisionState"] },
@@ -54,8 +70,10 @@ export async function publishCreatedSession(
 		const queryKey = hostId ? remoteSessionsKey(hostId) : workspaceQueryKeyForHost();
 		if (!queryClient.getQueryData(queryKey)) return;
 		if (isMoreProgressedProvisionState(existingCachedSession(queryClient, queryKey, created, hostId), created)) return;
+		const hadInFlightListRead = queryClient.isFetching({ queryKey }) > 0;
 		// A list read already in flight may predate the session and would drop it again.
 		await queryClient.cancelQueries({ queryKey });
+		if (hadInFlightListRead) markCorrectiveRefresh(queryClient, hostId);
 		if (hostId) {
 			queryClient.setQueryData<SessionView[]>(queryKey, (current) => {
 				if (!current) return current;
@@ -88,12 +106,14 @@ export async function publishCreatedSession(
 }
 
 export async function refreshAfterCreate(queryClient: QueryClient, sessionId: string, hostId?: string): Promise<void> {
+	const needsCorrectiveRefresh = consumeCorrectiveRefresh(queryClient, hostId);
 	const viewList = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId));
 	const viewListed = viewList?.some((workspace) => workspace.sessions.some((session) => session.id === sessionId));
 	const listed = hostId
 		? queryClient.getQueryData<SessionView[]>(remoteSessionsKey(hostId))?.some((session) => session.id === sessionId) &&
 			(!viewList || viewListed)
 		: viewListed;
-	if (listed) return;
-	await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+	if (listed && !needsCorrectiveRefresh) return;
+	const refreshed = queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+	if (!listed) await refreshed;
 }

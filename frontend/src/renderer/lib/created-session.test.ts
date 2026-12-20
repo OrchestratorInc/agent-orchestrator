@@ -62,11 +62,42 @@ describe("publishCreatedSession", () => {
 
 	it("does not invalidate or wait for the list read when the session is already listed", async () => {
 		queryClient.setQueryData(workspaceQueryKey, [project]);
-		await publishCreatedSession(queryClient, "proj-1", undefined, session("proj-1", "proj") as never);
+		await publishCreatedSession(queryClient, "proj-1", undefined, session("proj-1", "proj", { provisionState: "provisioning" }) as never);
 		const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => undefined));
 
 		await refreshAfterCreate(queryClient, "proj-1");
 		expect(invalidate).not.toHaveBeenCalled();
+	});
+
+	it("runs a corrective background refresh when publishing cancels an in-flight list read", async () => {
+		queryClient.setQueryData(workspaceQueryKey, [project]);
+		const inFlight = queryClient
+			.fetchQuery({
+				queryKey: workspaceQueryKey,
+				queryFn: ({ signal }) =>
+					new Promise<WorkspaceSummary[]>((_resolve, reject) => {
+						signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+					}),
+			})
+			.catch(() => undefined);
+		expect(queryClient.isFetching({ queryKey: workspaceQueryKey })).toBe(1);
+
+		await publishCreatedSession(
+			queryClient,
+			"proj-1",
+			undefined,
+			session("proj-1", "proj", { provisionState: "provisioning" }) as never,
+		);
+		await inFlight;
+		expect(listed()?.[0].sessions.map((item) => item.id)).toEqual(["proj-1"]);
+
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => undefined));
+		await refreshAfterCreate(queryClient, "proj-1");
+		expect(invalidate).toHaveBeenCalledTimes(1);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
+
+		await refreshAfterCreate(queryClient, "proj-1");
+		expect(invalidate).toHaveBeenCalledTimes(1);
 	});
 
 	it("waits for the list read while a remote session view's list is stale", async () => {
