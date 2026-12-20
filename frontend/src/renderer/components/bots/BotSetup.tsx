@@ -37,7 +37,7 @@ import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folde
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 /** A question, open or answered, as a card in the bot's message. */
-const CARD_CLASS = "w-full max-w-[35rem] rounded-2xl bg-card px-1.5 pb-1.5 ring-1 ring-border";
+const CARD_CLASS = "w-full max-w-[35rem] rounded-(--radius-chat-bubble) bg-card px-1.5 pb-1.5 ring-1 ring-border";
 
 /** A choice's letter, filled in the bot's colour once picked. */
 function LetterBadge({ letter, color, picked, children }: { letter?: string; color: string; picked?: boolean; children?: ReactNode }) {
@@ -136,8 +136,7 @@ export function BotSetupRecords({ bot, record, onChange, disabled }: {
 	const answered = setupSteps(record).filter((step) => record[step]);
 	if (answered.length === 0) return null;
 	return (
-		// In a bubbles chat the answers sit under the bubbles, past the face beside them.
-		<ol aria-label={t("bots.setup.answers")} className={cn("flex flex-col gap-3.5", bubble && "pl-7")}>
+		<ol aria-label={t("bots.setup.answers")} className={cn("flex flex-col", setupGap(bubble))}>
 			{answered.map((step) => (
 				<SetupRecord key={step} bot={bot} record={record} step={step} disabled={disabled} onChange={onChange ? () => onChange(step) : undefined} />
 			))}
@@ -182,7 +181,7 @@ function ChoiceBody({ letter, choice, color }: { letter: string; choice: Choice;
 
 const choiceClass = (active: boolean) =>
 	cn(
-		"flex min-h-10 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-lg px-2.5 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
+		"flex min-h-10 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-md px-2.5 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
 		// A picked row keeps no fill of its own: only its letter fills.
 		"aria-pressed:before:opacity-0 aria-pressed:hover:before:opacity-100 aria-pressed:before:bg-interactive-hover",
 		active && "bg-accent/50",
@@ -372,13 +371,8 @@ function createdLabel(iso: string, language: string): string {
 /** One thing the bot says in its setup: a bubble like its replies in a bubbles chat, otherwise its face and the words. */
 function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode; "data-setup-ready"?: string }) {
 	if (useContext(BubbleReplies)) {
-		// Each setup line is a response of its own, so each has the face, as the bot's replies do.
-		return (
-			<div className="flex items-start gap-2" {...rest}>
-				<span className="flex w-5 shrink-0 justify-center self-end"><BotMascot color={bot.color} size="sm" /></span>
-				<p className={REPLY_BUBBLE_CLASS}>{children}</p>
-			</div>
-		);
+		// The face shows only beside the thinking bubble, so a setup line is the bubble alone.
+		return <p className={REPLY_BUBBLE_CLASS} {...rest}>{children}</p>;
 	}
 	return (
 		<p className="flex items-center gap-2.5 text-sm text-foreground" {...rest}>
@@ -388,13 +382,23 @@ function BotLine({ bot, children, ...rest }: { bot: BotView; children: ReactNode
 	);
 }
 
-/** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello. */
-export function BotSetupGreeting({ bot }: { bot: BotView }) {
+/** In a bubbles chat the setup is one run of the bot's messages, so its pieces sit 2px apart, as its replies' bubbles do. */
+function setupGap(bubble: boolean) {
+	return bubble ? "gap-0.5" : "gap-3.5";
+}
+
+/** The setup's greeting, answers and the rest, one under the other; bubbles next to each other join as one group (styles.css). */
+export function BotSetupStack({ children, ...rest }: { children: ReactNode; "data-bot-setup"?: string }) {
+	return <div className={cn("flex flex-col", setupGap(useContext(BubbleReplies)))} data-bot-setup-stack="" {...rest}>{children}</div>;
+}
+
+/** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello (`plain`: the hello alone, once the onboarding asked its repos). */
+export function BotSetupGreeting({ bot, plain }: { bot: BotView; plain?: boolean }) {
 	const { t, i18n } = useTranslation();
 	return (
 		<>
 			<p className="self-center text-xs tabular-nums text-muted-foreground">{bot.createdAt ? createdLabel(bot.createdAt, i18n.language) : null}</p>
-			<BotLine bot={bot}>{t("bots.setup.intro", { name: bot.name })}</BotLine>
+			<BotLine bot={bot}>{plain ? t("bots.setup.hello", { name: bot.name }) : t("bots.setup.intro", { name: bot.name })}</BotLine>
 		</>
 	);
 }
@@ -453,7 +457,6 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	addRepoRef?: { current: (url: string) => void };
 }) {
 	const { t } = useTranslation();
-	const bubble = useContext(BubbleReplies);
 	const ops = useBotOps();
 	const { data: workspaces = [] } = useWorkspaceQuery();
 	const [error, setError] = useState<string>();
@@ -689,11 +692,10 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-3.5" data-bot-setup="">
+		<BotSetupStack data-bot-setup="">
 			<BotSetupGreeting bot={bot} />
 			<BotSetupRecords bot={bot} record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
-			{/* In a bubbles chat the question sits under the bubbles, past the face beside them. */}
-			<div className={bubble ? "pl-7" : "contents"}>
+			<div className="contents">
 			{cloning.flow ? (
 				<div className="flex flex-col gap-3.5">{cloning.body}</div>
 			) : step === "repos" && toSetUp ? (
@@ -731,7 +733,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 			</div>
 			{cloning.status}
 			{sources ? null : adding.elements}
-		</div>
+		</BotSetupStack>
 	);
 }
 
