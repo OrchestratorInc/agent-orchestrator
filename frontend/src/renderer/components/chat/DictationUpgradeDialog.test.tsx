@@ -357,3 +357,14 @@ it("recommends Whisper for a language the other picks do not speak", async () =>
 		setDictationLanguage(null);
 	}
 });
+
+it("offers the lightweight TinyASR pack in the first-use chooser", async () => {
+	const lightweight = { id: "tinyasr/en-ru-uk", installed: false, available: true, downloadBytes: 33400935 };
+	api.GET.mockResolvedValue({ data: { ...initial, models: [native, model, lightweight] } });
+	render(<Harness />);
+	await userEvent.click(screen.getByText("Dictate"));
+	expect(await screen.findByRole("button", { name: "Use TinyASR" })).toBeEnabled();
+	expect(screen.getByRole("dialog")).toHaveTextContent("TinyASR");
+	expect(screen.getByRole("dialog")).toHaveTextContent("Lightweight");
+	expect(screen.getByRole("dialog")).toHaveTextContent("33 MB");
+});

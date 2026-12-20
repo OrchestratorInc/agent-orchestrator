@@ -56,6 +56,8 @@
 	"dictation.upgrade.description": "你可以稍后在设置中更改。",
 	"dictation.upgrade.native": "使用 macOS 听写",
 	"dictation.upgrade.recommended": "推荐",
+	"dictation.upgrade.lightweight": "轻量",
+	"dictation.upgrade.useLightweight": "使用轻量模型",
 	"dictation.upgrade.nativeName": "macOS 听写",
 	"dictation.upgrade.nativeDetail": "系统内置，无需下载模型。",
 	"dictation.upgrade.download": "下载 {{size}} MB",

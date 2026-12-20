@@ -56,6 +56,8 @@
 	"dictation.upgrade.description": "나중에 설정에서 변경할 수 있습니다.",
 	"dictation.upgrade.native": "macOS 받아쓰기 사용",
 	"dictation.upgrade.recommended": "추천",
+	"dictation.upgrade.lightweight": "가벼움",
+	"dictation.upgrade.useLightweight": "가벼운 모델 사용",
 	"dictation.upgrade.nativeName": "macOS 받아쓰기",
 	"dictation.upgrade.nativeDetail": "내장 기능입니다. 모델 다운로드가 필요 없습니다.",
 	"dictation.upgrade.download": "{{size}}MB 다운로드",

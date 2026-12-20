@@ -6657,6 +6657,8 @@
 	"dictation.upgrade.description": "Bunu daha sonra Ayarlar'dan değiştirebilirsiniz.",
 	"dictation.upgrade.native": "macOS dikte özelliğini kullan",
 	"dictation.upgrade.recommended": "Önerilen",
+	"dictation.upgrade.lightweight": "Hafif",
+	"dictation.upgrade.useLightweight": "Hafif modeli kullan",
 	"dictation.upgrade.nativeName": "macOS dikte",
 	"dictation.upgrade.nativeDetail": "Yerleşik. Model indirmesi yok.",
 	"dictation.upgrade.download": "{{size}} MB indirme",

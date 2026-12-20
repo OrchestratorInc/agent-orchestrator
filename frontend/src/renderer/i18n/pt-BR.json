@@ -57,6 +57,8 @@
 	"dictation.upgrade.description": "Você pode alterar isso depois em Configurações.",
 	"dictation.upgrade.native": "Usar ditado do macOS",
 	"dictation.upgrade.recommended": "Recomendado",
+	"dictation.upgrade.lightweight": "Leve",
+	"dictation.upgrade.useLightweight": "Usar modelo leve",
 	"dictation.upgrade.nativeName": "Ditado do macOS",
 	"dictation.upgrade.nativeDetail": "Integrado. Sem download de modelo.",
 	"dictation.upgrade.download": "Download de {{size}} MB",

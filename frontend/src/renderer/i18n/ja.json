@@ -56,6 +56,8 @@
 	"dictation.upgrade.description": "後から設定で変更できます。",
 	"dictation.upgrade.native": "macOSの音声入力を使う",
 	"dictation.upgrade.recommended": "おすすめ",
+	"dictation.upgrade.lightweight": "軽量",
+	"dictation.upgrade.useLightweight": "軽量モデルを使う",
 	"dictation.upgrade.nativeName": "macOS の音声入力",
 	"dictation.upgrade.nativeDetail": "内蔵機能。モデルのダウンロードは不要です。",
 	"dictation.upgrade.download": "{{size}} MB のダウンロード",

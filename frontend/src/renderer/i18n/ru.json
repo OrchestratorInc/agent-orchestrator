@@ -58,6 +58,8 @@
 	"dictation.upgrade.description": "Это можно изменить позже в настройках.",
 	"dictation.upgrade.native": "Использовать диктовку macOS",
 	"dictation.upgrade.recommended": "Рекомендуется",
+	"dictation.upgrade.lightweight": "Лёгкий",
+	"dictation.upgrade.useLightweight": "Использовать лёгкую модель",
 	"dictation.upgrade.nativeName": "Диктовка macOS",
 	"dictation.upgrade.nativeDetail": "Встроенная функция. Скачивать модель не нужно.",
 	"dictation.upgrade.download": "Загрузка {{size}} МБ",
