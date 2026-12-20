@@ -317,6 +317,7 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"LINK_PREVIEW_NOT_FOUND",
 	// The move banner's poll while the agent has not asked to move.
 	"NO_MOVE_REQUEST",
+	"REMOTE_ACCESS_OFF",
 	// The suggestion hook retries or drops these on its own.
 	"CHAT_PROMPT_SUGGESTION_STALE",
 	"CHAT_PROMPT_SUGGESTION_BUSY",
@@ -336,6 +337,13 @@ const EXPECTED_OPERATION_CODES = new Map<string, ReadonlySet<string>>([
 	["POST /api/v1/sessions/:id/resume-agent", RESUME_STATE_CODES],
 	["POST /:id/api/v1/sessions/:id/resume-agent", RESUME_STATE_CODES],
 ]);
+
+function expectedApiErrorCode(operation: string, code?: string): boolean {
+	if (!code) return false;
+	if (EXPECTED_API_ERROR_CODES.has(code) || EXPECTED_OPERATION_CODES.get(operation)?.has(code)) return true;
+	// A connected computer's routes normalize to /:id/...; an older host lacks some of them.
+	return code === "ROUTE_NOT_FOUND" && operation.slice(operation.indexOf(" ") + 1).startsWith("/:id/");
+}
 
 // Conversation probes that 409 while the chat controller is not ready.
 // Exact normalized operations only, so a later 409 on another skills or
@@ -394,7 +402,7 @@ async function reportResponseError(operation: string, response: Response): Promi
 	} catch {
 		// Non-JSON or empty body: fall back to status-only classification.
 	}
-	if (!(code && (EXPECTED_API_ERROR_CODES.has(code) || EXPECTED_OPERATION_CODES.get(operation)?.has(code))) && !expectedProbeConflict(operation, response.status)) reportApiError(
+	if (!expectedApiErrorCode(operation, code) && !expectedProbeConflict(operation, response.status)) reportApiError(
 		operation,
 		response.status >= 500 ? "http_5xx" : "http_4xx",
 		response.status,
