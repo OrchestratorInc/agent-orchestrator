@@ -1478,6 +1478,8 @@ export function useBrowserView({
 		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded, showTabNotice],
 	);
 
+	const cloudSessionRef = useRef(cloudSession);
+	cloudSessionRef.current = cloudSession;
 	const openCloudBrowser = useCallback(async () => {
 		const id = viewIdRef.current;
 		if (!hasNativeBrowser || !id || !cloudAgentBrowser) return false;
@@ -1491,7 +1493,7 @@ export function useBrowserView({
 		const url = await aoBridge.cloudCp
 			.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId, true)
 			.catch(() => "");
-		if (viewIdRef.current !== id) return true;
+		if (viewIdRef.current !== id || !cloudSessionRef.current) return true;
 		if (!url) return false;
 		const state = await window.ao!.browser.openTab({ viewId: id, url, show: true });
 		if (viewIdRef.current !== id) return true;

@@ -80,7 +80,7 @@ import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
 import { useLendHosts } from "../hooks/useLendHosts";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
@@ -766,14 +766,21 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
-	const [signinsVersion, setSigninsVersion] = useState(0);
+	const queryClient = useQueryClient();
+	const refreshSignins = useCallback(() => void queryClient.invalidateQueries({ queryKey: ["cloud-browser-signins"] }), [queryClient]);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const [cloudBrowserPending, setCloudBrowserPending] = useState(false);
-	useEffect(() => setCloudBrowserPending(false), [session?.id]);
+	const cloudBrowserRun = useRef(0);
+	useEffect(() => {
+		cloudBrowserRun.current += 1;
+		setCloudBrowserPending(false);
+	}, [session?.id]);
 	const showCloudBrowser = useCallback(async () => {
 		if (!openCloudBrowser) return;
+		const run = ++cloudBrowserRun.current;
 		setCloudBrowserPending(true);
 		const opened = await openCloudBrowser().catch(() => false);
+		if (run !== cloudBrowserRun.current) return;
 		setCloudBrowserPending(false);
 		if (!opened) showGlobalToast(t("browser.cloudBrowserUnavailable"), undefined, { tone: "error", placement: "top-center" });
 	}, [openCloudBrowser, showGlobalToast, t]);
@@ -796,7 +803,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		const project = session?.workspaceName;
 		try {
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
-			setSigninsVersion((version) => version + 1);
+			refreshSignins();
 			const done = t("browser.signins.cleared", { project });
 			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
 		} catch (reason) {
@@ -1481,7 +1488,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					onAgentTab={onAgentTab}
 					onSendSignins={signinsTarget ? () => setSigninsOpen(true) : undefined}
 					signinsTarget={signinsTarget}
-					signinsVersion={signinsVersion}
 				/>
 			) : null}
 			{lentTo ? (
@@ -1838,7 +1844,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<CloudSigninsDialog
 						onOpenChange={setSigninsOpen}
 						onSent={(sites, failed) => {
-							setSigninsVersion((version) => version + 1);
+							refreshSignins();
 							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
 							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
 						}}
@@ -2087,17 +2093,15 @@ function CloudSessionTabLocation({
 	onAgentTab,
 	onSendSignins,
 	signinsTarget,
-	signinsVersion,
 }: {
 	onAgentTab: boolean;
 	onSendSignins?: () => void;
 	signinsTarget: { orgId: string; projectId: string } | null;
-	signinsVersion: number;
 }) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl } = useCloudCp(onAgentTab && Boolean(signinsTarget));
 	const signins = useQuery({
-		queryKey: ["cloud-browser-signins", baseUrl, signinsTarget?.orgId, signinsTarget?.projectId, signinsVersion],
+		queryKey: ["cloud-browser-signins", baseUrl, signinsTarget?.orgId, signinsTarget?.projectId],
 		enabled: ready && onAgentTab && Boolean(signinsTarget),
 		retry: false,
 		queryFn: ({ signal }) => client.getBrowserSignins(signinsTarget!.orgId, signinsTarget!.projectId, { signal }),
