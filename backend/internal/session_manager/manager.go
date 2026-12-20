@@ -2165,7 +2165,8 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 // offer an explicitly requested level and ErrModelCapabilitiesUnavailable when
 // the catalog cannot confirm the launch. Unsupported inherited Pi, Prime
 // Agent, or OMP effort is cleared. Terminals leave unconfirmed inherited levels to the
-// CLI; chat clears them.
+// CLI; chat clears them. A saved project or role model or effort the installed
+// agent refuses falls back to the agent's default instead of failing the start.
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
 	if err != nil && cfg.Fork != nil && cfg.AgentConfig.Model != "" && errors.Is(err, ErrUnsupportedModel) {
@@ -2177,12 +2178,23 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 		cfg.AgentConfig.Model = ""
 		return m.resolveAgentConfigOnce(ctx, cfg, project)
 	}
-	if err != nil && unattendedSpawn(cfg) && errors.Is(err, ports.ErrUnsupportedEffort) {
-		// An agent, a schedule or tracker intake asked for (or inherited from
-		// the project or role) a level this harness or model does not offer.
-		// Nobody is there to pick another one, and every retry fails the same
-		// way, so start on the model's default level instead. A person still
-		// gets the error: the picker only offers supported levels.
+	inheritedModel := strings.TrimSpace(cfg.AgentConfig.Model) == ""
+	if err != nil && inheritedModel && errors.Is(err, ErrUnsupportedModel) {
+		dropped := effectiveAgentConfig(cfg.Harness, cfg.Kind, project).Model
+		if m.logger != nil {
+			m.logger.Warn("spawn: saved model is not supported by the installed agent; using the agent's default model",
+				"harness", cfg.Harness, "model", dropped, "error", err)
+		}
+		project = withoutSavedModel(project, cfg.Kind)
+		resolved, err = m.resolveAgentConfigOnce(ctx, cfg, project)
+	}
+	inheritedEffort := !cfg.EffortOverride && strings.TrimSpace(cfg.AgentConfig.Effort) == ""
+	if err != nil && (inheritedEffort || unattendedSpawn(cfg)) && errors.Is(err, ports.ErrUnsupportedEffort) {
+		// A level saved in the project or role settings, or one an agent, a
+		// schedule or tracker intake asked for, that this harness or model does
+		// not offer. Start on the model's default level instead of failing every
+		// launch. A person's explicit pick still gets the error: the picker only
+		// offers supported levels.
 		dropped := cfg.AgentConfig.Effort
 		if !cfg.EffortOverride && strings.TrimSpace(dropped) == "" {
 			dropped = effectiveAgentConfig(cfg.Harness, cfg.Kind, project).Effort
@@ -3471,6 +3483,16 @@ func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.Session
 		return "", "", err
 	}
 	return resolved.Model, resolved.Effort, nil
+}
+
+func withoutSavedModel(cfg domain.ProjectConfig, kind domain.SessionKind) domain.ProjectConfig {
+	cfg.AgentConfig.Model = ""
+	if kind == domain.KindOrchestrator {
+		cfg.Orchestrator.AgentConfig.Model = ""
+	} else {
+		cfg.Worker.AgentConfig.Model = ""
+	}
+	return cfg
 }
 
 func roleOverride(kind domain.SessionKind, cfg domain.ProjectConfig) domain.RoleOverride {

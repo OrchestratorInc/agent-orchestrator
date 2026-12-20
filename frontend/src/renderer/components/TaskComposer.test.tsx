@@ -386,17 +386,26 @@ describe("TaskComposer", () => {
 		expect(h.post).toHaveBeenCalledTimes(1);
 		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Available");
 	});
-	it("offers the agent default after a stale saved effort is rejected without another spawn", async () => {
+	it("starts on the agent default and says so when a stale saved effort is rejected", async () => {
 		h.get.mockImplementation(async (path: string) => path.includes("/models")
 			? { data: { agent: "codex", selectionMode: "catalog", models: [{ id: "gpt-test", label: "GPT Test", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" }], allowCustom: true } }
 			: { data: { status: "ok", project: { config: { worker: { agent: "codex", agentConfig: { model: "gpt-test", effort: "retired" } } } } } });
-		h.post.mockResolvedValueOnce({ error: { code: "UNSUPPORTED_EFFORT", message: "unsupported" } });
-		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		h.post.mockResolvedValueOnce({ error: { code: "UNSUPPORTED_EFFORT", message: "unsupported" } })
+			.mockResolvedValue({ data: { workerId: "sess-default" } });
+		const onCreated = vi.fn();
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={onCreated} /></Wrap>);
 		await screen.findByRole("button", { name: "Effort" });
 		fireEvent.click(startTask());
-		expect(await screen.findByText("The saved effort is unavailable. The agent default is selected. Review it and start again.")).toBeInTheDocument();
-		expect(h.post).toHaveBeenCalledTimes(1);
-		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Low");
+		await waitFor(() => expect(onCreated).toHaveBeenCalled());
+		expect(h.post).toHaveBeenCalledTimes(2);
+		const refusedEffort = h.post.mock.calls[0][1].body.effort as string;
+		expect(refusedEffort).toBeTruthy();
+		expect(h.post.mock.calls[1][1].body).not.toHaveProperty("effort");
+		expect(h.post.mock.calls[1][1].body.clientRequestId).not.toBe(h.post.mock.calls[0][1].body.clientRequestId);
+		expect(useUiStore.getState().globalToast).toEqual(expect.objectContaining({
+			title: "Started on Codex's default effort",
+			body: `The saved ${refusedEffort.charAt(0).toUpperCase()}${refusedEffort.slice(1)} effort isn't available for this model in the installed Codex.`,
+		}));
 	});
 	it("keeps an explicit effort choice when the daemon rejects it", async () => {
 		h.get.mockImplementation(async (path: string) => path.includes("/models")

@@ -567,6 +567,23 @@ func TestResolveAgentConfigRejectsModelNeedingNewerClaudeCode(t *testing.T) {
 	if !errors.Is(err, ErrUnsupportedModel) {
 		t.Fatalf("error = %v, want ErrUnsupportedModel", err)
 	}
+
+	// The same model saved in the project or role settings starts on the
+	// agent's default model and level instead of failing every launch.
+	m.modelCatalog = tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "claude-fable-5-1", RequiresVersion: "3.0.0", UnavailableReason: "Requires Claude Code 3.0.0 or newer"},
+		{ID: "claude-opus-5", IsDefault: true, Efforts: []string{"low", "medium", "high"}},
+	}}}
+	saved := domain.ProjectConfig{
+		AgentConfig: domain.AgentConfig{Model: "claude-fable-5-1"},
+		Worker:      domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "claude-fable-5-1", Effort: "max"}},
+	}
+	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+	}, saved)
+	if err != nil || resolved.Model != "" || resolved.Effort != "" {
+		t.Fatalf("saved model needing a newer Claude Code = %#v, %v; want the agent's default model and level", resolved, err)
+	}
 }
 
 func TestResolveChatAgentConfigValidatesClaudeEffort(t *testing.T) {
@@ -651,7 +668,8 @@ func TestResolveAgentConfigUnattendedEffortFallsBack(t *testing.T) {
 
 	// An unattended start that sends no effort but inherits one the model
 	// does not offer (tracker intake on a project tuned for another model)
-	// also starts on the default; the same project still refuses a person.
+	// also starts on the default, for a person's start as well: the level is a
+	// saved setting nobody picked for this launch.
 	claude := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "claude-opus-5", IsDefault: true, Efforts: []string{"low", "medium", "high"}},
 	}}}}
@@ -663,12 +681,8 @@ func TestResolveAgentConfigUnattendedEffortFallsBack(t *testing.T) {
 		cfg.ProjectID, cfg.Kind, cfg.Harness = "p", domain.KindWorker, domain.HarnessClaudeCode
 		cfg.AgentConfig = ports.AgentConfig{Model: "claude-opus-5"}
 		resolved, err := claude.resolveAgentConfig(context.Background(), cfg, inherits)
-		if cfg.CreatedBy == domain.SessionCreatedByAutomation {
-			if err != nil || resolved.Effort != "" || resolved.Model != "claude-opus-5" {
-				t.Fatalf("intake with inherited unsupported effort = %#v, %v; want the model with its default level", resolved, err)
-			}
-		} else if !errors.Is(err, ports.ErrUnsupportedEffort) {
-			t.Fatalf("person with inherited unsupported effort: error = %v, want ErrUnsupportedEffort", err)
+		if err != nil || resolved.Effort != "" || resolved.Model != "claude-opus-5" {
+			t.Fatalf("%+v with inherited unsupported effort = %#v, %v; want the model with its default level", cfg, resolved, err)
 		}
 	}
 
