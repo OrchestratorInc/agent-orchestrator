@@ -90,6 +90,12 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 		return RollbackPreview{}, errors.Errorf("%w: turn %s is not in this session's conversation",
 			domain.ErrNoConversationTurn, turnID)
 	}
+	s.mu.Lock()
+	ctrl := s.controllers[id]
+	s.mu.Unlock()
+	if ctrl != nil {
+		ctrl.waitSnapshot(ctx)
+	}
 	restore, unavailable, err := planFileRestore(ctx, record.Metadata.WorkspacePath, id, turnID)
 	if err != nil {
 		return RollbackPreview{}, err
@@ -102,6 +108,7 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 // confirmed. What it overwrites is saved under a ref first, so it outlives the
 // rollback, and a failed write is undone before this returns.
 func (c *Controller) restoreFiles(ctx context.Context, turnID, planID string) (filesnapshot.Restore, error) {
+	c.waitSnapshot(ctx)
 	restore, unavailable, err := planFileRestore(ctx, c.workspacePath, c.sessionID, turnID)
 	if err != nil {
 		return filesnapshot.Restore{}, err
@@ -150,6 +157,74 @@ func planFileRestore(ctx context.Context, workspace string, session domain.Sessi
 		return restore, "", errors.Errorf("plan file restore for %s: %w", turnID, err)
 	}
 	return restore, "", nil
+}
+
+func (c *Controller) startSnapshotFiles(ctx context.Context, turnIDs []string) {
+	rollsBack := ports.SupportsRollback(c.conv)
+	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
+	needArtifacts := turnArtifactSnapshot.Load() != nil && forForks
+	needFiles := (rollsBack || forForks) && c.workspacePath != "" && c.reviewID == ""
+	if !needArtifacts && !needFiles {
+		return
+	}
+	c.waitSnapshot(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	done := make(chan struct{})
+	snapCtx, snapCancel := context.WithCancel(context.WithoutCancel(ctx))
+	c.mu.Lock()
+	c.snapshotDone = done
+	c.snapshotCancel = snapCancel
+	c.mu.Unlock()
+	go func() {
+		defer func() {
+			snapCancel()
+			c.mu.Lock()
+			if c.snapshotDone == done {
+				c.snapshotDone = nil
+				c.snapshotCancel = nil
+			}
+			c.mu.Unlock()
+			close(done)
+		}()
+		c.snapshotFiles(snapCtx, turnIDs)
+	}()
+}
+
+func (c *Controller) waitSnapshot(ctx context.Context) {
+	c.mu.Lock()
+	done := c.snapshotDone
+	c.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (c *Controller) cancelSnapshot() {
+	c.mu.Lock()
+	cancel := c.snapshotCancel
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *Controller) cancelAndWaitSnapshot() {
+	c.mu.Lock()
+	cancel := c.snapshotCancel
+	done := c.snapshotDone
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 // snapshotFiles records the worktree before turns reach the provider, so rolling
@@ -263,10 +338,13 @@ func sendReceivedAt(ctx context.Context, fallback time.Time) time.Time {
 // logSlowDispatch reports a send that took longer than slowDispatchThreshold,
 // from when the service took it to the dispatch's exit. Wall-clock times on
 // purpose: c.now is the injectable clock.
-func (c *Controller) logSlowDispatch(turnID string, received, started, prepared, snapshotted, sent, ended time.Time, sendErr error) {
+func (c *Controller) logSlowDispatch(turnID string, received, started, prepared, snapshotted, sent, ended time.Time, deferredSnapshotWait time.Duration, sendErr error) {
 	attrs := slowDispatchAttrs(received, started, prepared, snapshotted, sent, ended, sendErr)
 	if attrs == nil {
 		return
+	}
+	if deferredSnapshotWait > 0 {
+		attrs = append(attrs, "deferred_snapshot_wait_ms", deferredSnapshotWait.Milliseconds())
 	}
 	c.log.Warn("chat dispatch slow: the turn took long to reach the agent",
 		append([]any{"session", c.sessionID, "turn", turnID}, attrs...)...)
@@ -276,8 +354,7 @@ func (c *Controller) logSlowDispatch(turnID string, received, started, prepared,
 // slowDispatchThreshold. received is when the service took the send and started
 // when its dispatch began: accept_ms is the time between (session checks, the
 // wait for the send lock, recording the message). prepared, snapshotted and sent
-// mark the end of AO's bookkeeping, the snapshots, and the agent accepting the
-// prompt; a stage the dispatch never reached is zero and its duration is left out.
+// mark the end of AO's bookkeeping, its pre-send snapshot work, and SendTurn; a stage the dispatch never reached is zero and its duration is left out.
 func slowDispatchAttrs(received, started, prepared, snapshotted, sent, ended time.Time, sendErr error) []any {
 	total := ended.Sub(received)
 	if total < slowDispatchThreshold {

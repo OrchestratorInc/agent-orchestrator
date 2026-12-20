@@ -28,6 +28,7 @@ import type { CloudCpCreditLedger,
 	CloudCpOffering,
 	CloudCpAgentProvider,
 	CloudCpAddAgentAccountRequest,
+	CloudCpUpdateAgentAccountRequest,
 	CloudCpAgentAccountResponse,
 	CloudCpAgentAccountsResponse,
 	CloudCpAgentAccountTokenUsageResponse,
@@ -148,6 +149,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionChatSettings,
 	CloudCpSharedSessionParticipants,
 	CloudCpMergeRequest,
+	CloudCpPullRequestDetails,
 	CloudCpCreateShareLinkRequest,
 	CloudCpShareLink,
 	CloudCpSharedProject,
@@ -640,6 +642,14 @@ export interface CloudCpClient {
 	mergePullRequest(orgId: string, sessionId: string, number: number, prUrl: string, expectedHeadSha: string, options?: CloudCpRequestOptions): Promise<{ status: string }>;
 	/** Ask a shared project's owner to merge a pull request this person may not merge. */
 	requestPullRequestMerge(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
+	/** A pull request's details in local AO's shapes: description, labels, requested reviewers, commits, conversation, every check and review thread. */
+	getPullRequestDetails(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<CloudCpPullRequestDetails>;
+	/** Posts a comment, or a reply in a review thread, as the person. */
+	postPullRequestComment(orgId: string, sessionId: string, number: number, input: { prUrl: string; body: string; threadId?: string }, options?: CloudCpRequestOptions): Promise<unknown>;
+	resolvePullRequestThread(orgId: string, sessionId: string, number: number, threadId: string, prUrl: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
+	/** Marks ready, converts to draft, closes or reopens a pull request as the person. */
+	changePullRequestState(orgId: string, sessionId: string, number: number, input: { prUrl: string; action: "ready" | "draft" | "close" | "reopen" }, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
+	mergeSessionPullRequest(orgId: string, sessionId: string, number: number, input: { prUrl: string; expectedHeadSha: string; method?: "merge" | "squash" | "rebase" }, options?: CloudCpRequestOptions): Promise<{ status: string }>;
 	/** A project's merge requests: all for its owner, a guest's own for them. */
 	listProjectMergeRequests(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ mergeRequests: CloudCpMergeRequest[] }>;
 	/** Merge a requested pull request as its owner. */
@@ -790,6 +800,7 @@ export interface CloudCpClient {
 		pending?: boolean;
 	}>;
 	decideChatApproval(orgId: string, sessionId: string, requestId: string, decisionId: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
+	resolveChatInput(orgId: string, sessionId: string, requestId: string, answer: { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
 	/** Takes a shared session's composer lease, or renews it when already held. */
 	acquireComposer(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
 	/** Extends a held grant; `typing` reports a keystroke since the last renewal. */
@@ -938,7 +949,8 @@ export interface CloudCpClient {
 	listAgentAccountLimits(query?: { refresh?: boolean }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountLimitsResponse>;
 	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
 	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	renameAgentAccount(accountId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
+	/** Sends color only when given: a control plane from before account colors refuses it. 409 AGENT_ACCOUNT_COLOR_TAKEN: another account of the agent uses it. */
+	updateAgentAccount(accountId: string, change: CloudCpUpdateAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	/** 409 AGENT_ACCOUNT_IN_USE: a live session runs on it. */
 	removeAgentAccount(accountId: string, options?: CloudCpRequestOptions): Promise<void>;
 	makeAgentAccountDefault(accountId: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
@@ -1588,6 +1600,16 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests`, {
 				signal: o?.signal,
 			}),
+		getPullRequestDetails: (orgId, sessionId, number, prUrl, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/details`, { query: { prUrl }, signal: o?.signal }),
+		postPullRequestComment: (orgId, sessionId, number, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/comments`, { body: input, resourceForbidden: true, signal: o?.signal }),
+		resolvePullRequestThread: (orgId, sessionId, number, threadId, prUrl, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/threads/${seg(threadId)}/resolve`, { body: { prUrl }, resourceForbidden: true, signal: o?.signal }),
+		changePullRequestState: (orgId, sessionId, number, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/state`, { body: input, resourceForbidden: true, signal: o?.signal }),
+		mergeSessionPullRequest: (orgId, sessionId, number, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/merge`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		requestPullRequestMerge: (orgId, sessionId, number, prUrl, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${seg(String(number))}/merge-requests`, {
 				body: { prUrl }, signal: o?.signal,
@@ -1804,6 +1826,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/approvals/${seg(requestId)}/decide`, {
 				body: { decisionId }, signal: o?.signal,
 			}),
+		resolveChatInput: (orgId, sessionId, requestId, answer, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/inputs/${seg(requestId)}/resolve`, {
+				body: answer, resourceForbidden: true, signal: o?.signal,
+			}),
 		acquireComposer: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/acquire`, { signal: o?.signal }),
 		renewComposer: (orgId, sessionId, epoch, typing, o) =>
@@ -1960,8 +1986,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		listAgentAccountLimits: (query, o) =>
 			requestJson("GET", "/me/agent-accounts/limits", { query: query?.refresh ? { refresh: "true" } : undefined, signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
-		renameAgentAccount: (accountId, name, o) =>
-			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: { name }, signal: o?.signal }),
+		updateAgentAccount: (accountId, change, o) =>
+			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: change, signal: o?.signal }),
 		removeAgentAccount: (accountId, o) => requestVoid("DELETE", `/me/agent-accounts/${seg(accountId)}`, { signal: o?.signal }),
 		makeAgentAccountDefault: (accountId, o) =>
 			requestJson("POST", `/me/agent-accounts/${seg(accountId)}/default`, { signal: o?.signal }),

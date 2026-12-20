@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -124,26 +125,194 @@ type Restore struct {
 	PlanID string
 }
 
+type cleanSnapshotKey struct {
+	top  string
+	head string
+}
+
+var (
+	cleanSnapshotsMu sync.Mutex
+	cleanSnapshots   = map[cleanSnapshotKey]string{}
+)
+
+type captureTarget struct {
+	top       string
+	realIndex string
+	head      string
+	headTree  string
+	detached  bool
+}
+
 // Capture records the workspace's files and points every ref at the snapshot. It
 // refuses with ErrTooLarge, recording nothing, when the untracked files are past
 // the limits above.
 func Capture(ctx context.Context, workspace string, refs ...string) error {
+	target, err := resolveCapture(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	if !target.detached && target.headTree != "" {
+		indexBefore, indexBeforeErr := os.Stat(target.realIndex)
+		var statusOut, assumeOut string
+		var statusErr, assumeErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			statusOut, statusErr = git(ctx, target.top, nil, nil,
+				"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames")
+		}()
+		go func() {
+			defer wg.Done()
+			assumeOut, assumeErr = git(ctx, target.top, nil, nil, "ls-files", "-v", "-z")
+		}()
+		wg.Wait()
+		indexAfter, indexAfterErr := os.Stat(target.realIndex)
+		indexUnchanged := indexBeforeErr == nil && indexAfterErr == nil &&
+			os.SameFile(indexBefore, indexAfter) &&
+			indexBefore.Size() == indexAfter.Size() &&
+			indexBefore.ModTime().Equal(indexAfter.ModTime())
+		var assumeMarked []string
+		if assumeErr == nil && indexUnchanged {
+			assumeMarked = assumeUnchangedPaths(assumeOut)
+		}
+		statusOID, dirty, hasUntracked := parseStatusV2(statusOut)
+		if statusErr == nil && !dirty && statusOID == target.head && assumeErr == nil && indexUnchanged && len(assumeMarked) == 0 {
+			if headNow, headErr := git(ctx, target.top, nil, nil, "rev-parse", "--verify", "HEAD"); headErr == nil && headNow == target.head {
+				key := cleanSnapshotKey{top: target.top, head: target.head}
+				cleanSnapshotsMu.Lock()
+				cached := cleanSnapshots[key]
+				cleanSnapshotsMu.Unlock()
+				if cached != "" {
+					if err := updateRefs(ctx, target.top, cached, refs...); err == nil {
+						return nil
+					}
+				}
+				snapshot, err := recordSnapshot(ctx, target.top, target.head, state{worktree: target.headTree, index: target.headTree}, refs...)
+				if err != nil {
+					return err
+				}
+				cleanSnapshotsMu.Lock()
+				if len(cleanSnapshots) >= 256 {
+					clear(cleanSnapshots)
+				}
+				cleanSnapshots[key] = snapshot
+				cleanSnapshotsMu.Unlock()
+				return nil
+			}
+		}
+		if statusErr != nil || hasUntracked {
+			if err := checkUntracked(ctx, target.top); err != nil {
+				return err
+			}
+		}
+		current, err := captureWith(ctx, target.top, target.realIndex, nil, assumeMarked, assumeErr == nil && indexUnchanged)
+		if err != nil {
+			return err
+		}
+		return record(ctx, target.top, target.head, current, refs...)
+	}
+	if err := checkUntracked(ctx, target.top); err != nil {
+		return err
+	}
+	current, err := captureWith(ctx, target.top, target.realIndex, nil, nil, false)
+	if err != nil {
+		return err
+	}
+	return record(ctx, target.top, target.head, current, refs...)
+}
+
+func resolveCapture(ctx context.Context, workspace string) (captureTarget, error) {
+	var target captureTarget
+	if _, earlier := ctx.Value(storeKey{}).(string); earlier {
+		target.top = filepath.Clean(workspace)
+		target.detached = true
+	} else if store, ok := activeStore(workspace); ok {
+		if err := ensureStore(ctx, store); err != nil {
+			return captureTarget{}, err
+		}
+		target.top = filepath.Clean(workspace)
+		target.detached = true
+	}
+	if target.detached {
+		out, err := git(ctx, target.top, nil, nil, "rev-parse", "--git-path", "index", "HEAD^{commit}")
+		if err == nil {
+			if lines := strings.Split(out, "\n"); len(lines) == 2 && lines[0] != "" && lines[1] != "" {
+				idx := lines[0]
+				if !filepath.IsAbs(idx) {
+					idx = filepath.Join(target.top, idx)
+				}
+				target.realIndex = idx
+				target.head = lines[1]
+				return target, nil
+			}
+		}
+		head, err := git(ctx, target.top, nil, nil, "rev-parse", "--verify", "HEAD")
+		target.head = head
+		return target, err
+	}
+	out, err := git(ctx, workspace, nil, nil, "rev-parse", "--show-toplevel", "--git-path", "index", "HEAD^{commit}", "HEAD^{tree}")
+	if err == nil {
+		if lines := strings.Split(out, "\n"); len(lines) == 4 && lines[0] != "" && lines[1] != "" && lines[2] != "" && lines[3] != "" {
+			top := filepath.Clean(lines[0])
+			topInfo, topErr := os.Stat(top)
+			workspaceInfo, wsErr := os.Stat(workspace)
+			if topErr != nil {
+				return captureTarget{}, errors.Errorf("%w: %w", ErrNotRepository, topErr)
+			}
+			if wsErr != nil {
+				return captureTarget{}, errors.Errorf("%w: %w", ErrNotRepository, wsErr)
+			}
+			if !os.SameFile(topInfo, workspaceInfo) {
+				return captureTarget{}, errors.Errorf("%w: %s is inside the repository at %s", ErrNotRepository, workspace, top)
+			}
+			idx := lines[1]
+			if !filepath.IsAbs(idx) {
+				idx = filepath.Join(top, idx)
+			}
+			return captureTarget{
+				top:       top,
+				realIndex: idx,
+				head:      lines[2],
+				headTree:  lines[3],
+			}, nil
+		}
+	}
 	top, err := toplevel(ctx, workspace)
 	if err != nil {
-		return err
+		return captureTarget{}, err
 	}
 	head, err := git(ctx, top, nil, nil, "rev-parse", "--verify", "HEAD")
-	if err != nil {
-		return err
+	return captureTarget{top: top, head: head}, err
+}
+
+func parseStatusV2(out string) (oid string, dirty, hasUntracked bool) {
+	for _, entry := range strings.Split(out, "\x00") {
+		if entry == "" {
+			continue
+		}
+		if strings.HasPrefix(entry, "# ") {
+			if rest, ok := strings.CutPrefix(entry, "# branch.oid "); ok {
+				oid = rest
+			}
+			continue
+		}
+		dirty = true
+		if strings.HasPrefix(entry, "? ") {
+			hasUntracked = true
+		}
 	}
-	if err := checkUntracked(ctx, top); err != nil {
-		return err
+	return oid, dirty, hasUntracked
+}
+
+func assumeUnchangedPaths(out string) []string {
+	var marked []string
+	for _, entry := range strings.Split(out, "\x00") {
+		if len(entry) > 2 && entry[0] >= 'a' && entry[0] <= 'z' {
+			marked = append(marked, entry[2:])
+		}
 	}
-	current, err := capture(ctx, top, nil)
-	if err != nil {
-		return err
-	}
-	return record(ctx, top, head, current, refs...)
+	return marked
 }
 
 // Save records the worktree and index as Plan found them under ref, before Apply
@@ -155,23 +324,38 @@ func (r Restore) Save(ctx context.Context, ref string) error {
 // record writes files as a commit shaped like git stash's on top of head and
 // points every ref at it.
 func record(ctx context.Context, top, head string, files state, refs ...string) error {
+	_, err := recordSnapshot(ctx, top, head, files, refs...)
+	return err
+}
+
+func recordSnapshot(ctx context.Context, top, head string, files state, refs ...string) (string, error) {
 	identity := []string{
 		"GIT_AUTHOR_NAME=Agent Orchestrator", "GIT_AUTHOR_EMAIL=agent-orchestrator@localhost",
 		"GIT_COMMITTER_NAME=Agent Orchestrator", "GIT_COMMITTER_EMAIL=agent-orchestrator@localhost",
 	}
 	index, err := git(ctx, top, identity, nil, "commit-tree", files.index, "-p", head, "-m", "ao file snapshot index")
 	if err != nil {
-		return err
+		return "", err
 	}
 	snapshot, err := git(ctx, top, identity, nil, "commit-tree", files.worktree, "-p", head, "-p", index, "-m", snapshotSubject+top)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if err := updateRefs(ctx, top, snapshot, refs...); err != nil {
+		return "", err
+	}
+	return snapshot, nil
+}
+
+func updateRefs(ctx context.Context, top, snapshot string, refs ...string) error {
+	if len(refs) == 0 {
+		return nil
 	}
 	var updates strings.Builder
 	for _, ref := range refs {
 		fmt.Fprintf(&updates, "update %s %s\n", ref, snapshot)
 	}
-	_, err = git(ctx, top, nil, strings.NewReader(updates.String()), "update-ref", "--stdin")
+	_, err := git(ctx, top, nil, strings.NewReader(updates.String()), "update-ref", "--stdin")
 	return err
 }
 
@@ -421,12 +605,19 @@ func (r Restore) write(ctx context.Context, to state, write, remove []string) er
 // real index, so files whose stat data git already holds are not re-read. The
 // worktree tree leaves out ignored files other than those under ignored.
 func capture(ctx context.Context, top string, ignored []string) (state, error) {
-	realIndex, err := git(ctx, top, nil, nil, "rev-parse", "--git-path", "index")
-	if err != nil {
-		return state{}, err
-	}
-	if !filepath.IsAbs(realIndex) {
-		realIndex = filepath.Join(top, realIndex)
+	return captureWith(ctx, top, "", ignored, nil, false)
+}
+
+func captureWith(ctx context.Context, top, realIndex string, ignored, assumeMarked []string, assumeKnown bool) (state, error) {
+	var err error
+	if realIndex == "" {
+		realIndex, err = git(ctx, top, nil, nil, "rev-parse", "--git-path", "index")
+		if err != nil {
+			return state{}, err
+		}
+		if !filepath.IsAbs(realIndex) {
+			realIndex = filepath.Join(top, realIndex)
+		}
 	}
 	dir, err := os.MkdirTemp("", "ao-file-snapshot-*")
 	if err != nil {
@@ -442,7 +633,13 @@ func capture(ctx context.Context, top string, ignored []string) (state, error) {
 	if out.index, err = git(ctx, top, env, nil, "write-tree"); err != nil {
 		return state{}, err
 	}
-	if err := clearAssumeUnchanged(ctx, top, env); err != nil {
+	if assumeKnown {
+		if len(assumeMarked) > 0 {
+			if _, err := git(ctx, top, env, nulList(assumeMarked), "update-index", "--no-assume-unchanged", "-z", "--stdin"); err != nil {
+				return state{}, err
+			}
+		}
+	} else if err := clearAssumeUnchanged(ctx, top, env); err != nil {
 		return state{}, err
 	}
 	if _, err := git(ctx, top, env, nil, append([]string{"add", "--all"}, detachedPathspec(ctx, top)...)...); err != nil {
@@ -468,13 +665,7 @@ func clearAssumeUnchanged(ctx context.Context, top string, env []string) error {
 	if err != nil {
 		return err
 	}
-	var marked []string
-	for _, entry := range strings.Split(out, "\x00") {
-		// "<tag> <path>"; a lowercase tag marks the entry assume-unchanged.
-		if len(entry) > 2 && entry[0] >= 'a' && entry[0] <= 'z' {
-			marked = append(marked, entry[2:])
-		}
-	}
+	marked := assumeUnchangedPaths(out)
 	if len(marked) == 0 {
 		return nil
 	}

@@ -18,7 +18,10 @@ ao://sessions/{project-id}/{session-id}
 - Treat the project ID and session ID as separate URL path segments. Encode
   either ID with URL percent encoding if it contains characters that are not
   safe in one segment.
-- To link a file in a session's artifact directory for the human, append
+- Link the original local file only if a worker attached it to a report or
+  `ao artifact ls <session> --json` shows `"registered": true` for that file.
+  Keep it in the owning session. For a cloud-only file, name its cloud
+  session and file. To link a qualifying local file, append
   `/artifacts/{path}`, where `{path}` is relative to that directory and each
   segment is percent-encoded: `ao://sessions/{project-id}/{session-id}/artifacts/{path}`.
   Opening it navigates to the session and opens the artifact.
@@ -390,6 +393,7 @@ note of the work so far, on `--model` and `--effort` if given and on its
 defaults otherwise. Leave the agent out, or name the one already running, to
 change only `--model`, `--effort`, or `--permission`: a Chat agent takes them
 from its next turn, and a Terminal UI agent restarts on its own conversation.
+In Orchestrator V2, a session cannot give one `bypass-permissions`: ask the user.
 The daemon checks a model and effort against the agent's model list before
 anything stops. A model it does not list only warns on agents that take custom
 models (Claude Code, Codex). A running Chat agent only takes a model from its

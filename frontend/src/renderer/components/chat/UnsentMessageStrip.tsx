@@ -98,7 +98,7 @@ export function UnsentMessageStrip(props:
 						>
 							<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform duration-normal motion-reduce:transition-none", expanded && "rotate-180")} />
 						</Button>
-						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} title={hint} className="gap-1.5">
+						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} className="gap-1.5">
 							<RotateCw aria-hidden="true" className="size-icon-sm shrink-0" />
 							{t("chat.unsent.retry")}
 						</Button>
