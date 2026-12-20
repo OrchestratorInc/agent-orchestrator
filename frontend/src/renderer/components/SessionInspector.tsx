@@ -2727,6 +2727,42 @@ function resolveDefaultReviewerHarness(config: ProjectConfig | undefined, worker
 	return WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
 }
 
+const AUTO_REVIEW_IDLE_THRESHOLD_MS = 60_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS = 1_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS = 10_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_MAX_ATTEMPTS = 2;
+
+function idleThresholdFollowUpDelayMs(
+	lastActivityAt: string | undefined,
+	evaluatedAt: string | undefined,
+	attempt: number,
+	nowMs: number,
+): number {
+	if (attempt > 0) return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
+	const lastActivityMs = lastActivityAt ? Date.parse(lastActivityAt) : Number.NaN;
+	const evaluatedAtMs = evaluatedAt ? Date.parse(evaluatedAt) : Number.NaN;
+	if (Number.isFinite(lastActivityMs)) {
+		const clientRemainingMs = lastActivityMs + AUTO_REVIEW_IDLE_THRESHOLD_MS - nowMs;
+		if (clientRemainingMs > 0 && clientRemainingMs <= AUTO_REVIEW_IDLE_THRESHOLD_MS) {
+			return clientRemainingMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+		}
+		if (Number.isFinite(evaluatedAtMs)) {
+			const daemonRemainingMs = lastActivityMs + AUTO_REVIEW_IDLE_THRESHOLD_MS - evaluatedAtMs;
+			if (daemonRemainingMs > 0 && daemonRemainingMs <= AUTO_REVIEW_IDLE_THRESHOLD_MS) {
+				return daemonRemainingMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+			}
+		}
+		return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
+	}
+	if (Number.isFinite(evaluatedAtMs)) {
+		const remainingMs = evaluatedAtMs + AUTO_REVIEW_IDLE_THRESHOLD_MS - nowMs;
+		if (remainingMs > 0 && remainingMs <= AUTO_REVIEW_IDLE_THRESHOLD_MS) {
+			return remainingMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+		}
+	}
+	return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
+}
+
 function ReviewsSection({
 	session,
 	hostId,
@@ -2976,6 +3012,43 @@ function LocalReviewsSection({
 			prev.scmPrHeads !== scmPrHeads;
 		if (sessionChanged || scmHeadsChanged) void refetchReviews();
 	}, [refetchReviews, reviewerOwnerKey, reviewsEnabled, scmPrHeads, sessionReviewKey]);
+	const autoReviewDecisionCode = reviewsQuery.data?.autoReviewDecision?.code;
+	const autoReviewDecisionEvaluatedAt = reviewsQuery.data?.autoReviewDecision?.evaluatedAt ?? "";
+	const lastActivityAt = session.activity?.lastActivityAt ?? "";
+	const idleThresholdFollowUp = useRef({ key: "", attempts: 0 });
+	useEffect(() => {
+		if (!reviewsEnabled || !autoReviewEnabled || autoReviewDecisionCode !== "idle_threshold_not_met") {
+			idleThresholdFollowUp.current = { key: "", attempts: 0 };
+			return;
+		}
+		if (reviewsQuery.isFetching) return;
+		const key = `${reviewerOwnerKey}\n${lastActivityAt}`;
+		if (idleThresholdFollowUp.current.key !== key) {
+			idleThresholdFollowUp.current = { key, attempts: 0 };
+		}
+		if (idleThresholdFollowUp.current.attempts >= AUTO_REVIEW_IDLE_FOLLOWUP_MAX_ATTEMPTS) return;
+		const delayMs = idleThresholdFollowUpDelayMs(
+			lastActivityAt,
+			autoReviewDecisionEvaluatedAt,
+			idleThresholdFollowUp.current.attempts,
+			Date.now(),
+		);
+		const timer = window.setTimeout(() => {
+			idleThresholdFollowUp.current.attempts += 1;
+			void refetchReviews();
+		}, delayMs);
+		return () => window.clearTimeout(timer);
+	}, [
+		autoReviewDecisionCode,
+		autoReviewDecisionEvaluatedAt,
+		autoReviewEnabled,
+		lastActivityAt,
+		refetchReviews,
+		reviewerOwnerKey,
+		reviewsEnabled,
+		reviewsQuery.dataUpdatedAt,
+		reviewsQuery.isFetching,
+	]);
 	const prSummaries = sessionPRDisplaySummaries(session, scmSummary.data?.prs);
 	const openProviderPRs = prSummaries.filter((pr) => pr.state === "open" || pr.state === "draft");
 	// Review now, from the controls or a PR's reviewer list: a commit already
