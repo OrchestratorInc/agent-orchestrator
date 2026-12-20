@@ -812,6 +812,58 @@ func TestHeldQueueWaitsForResumeIntake(t *testing.T) {
 	assertQueuedThenSent(t, target.sentTexts(), msg.Text)
 }
 
+func TestResumeKeepsItsDestinationBehindAQueuedSwitch(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := t.Context()
+	limited, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "original task", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: limited.ProviderTurnID})
+	queued, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, QueueWhenBusy: true, IdempotencyKey: "other"},
+		ports.ChatUserMessage{Text: "for Claude", ClientMessageID: "other", Origin: domain.MessageOriginHuman})
+	if err != nil || queued.Turn.State != domain.TurnStateQueued {
+		t.Fatalf("queue the earlier switch: %+v, %v", queued, err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: limited.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failedTurnSnapshot(t, h, limited.ID)
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCode, IdempotencyKey: "resume", ResumeTurnID: limited.ID}
+	if _, err := h.svc.SwitchProviderAndSend(ctx, testSession, request,
+		ports.ChatUserMessage{Text: "continue", ClientMessageID: "resume", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The earlier pick runs first. Only OpenCode may receive the saved task.
+	waitForSend := func(want domain.AgentHarness) *fakeConversation {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			rec, ok, err := h.st.GetSession(ctx, testSession)
+			if err != nil || !ok || rec.Harness != want {
+				continue
+			}
+			driver.mu.Lock()
+			conv := driver.fresh
+			driver.mu.Unlock()
+			if conv.sendCallCount() > 0 {
+				return conv
+			}
+		}
+		t.Fatalf("no send to %s", want)
+		return nil
+	}
+	claude := waitForSend(domain.HarnessClaudeCode)
+	if got := claude.sentTexts(); !slices.Equal(got, []string{"for Claude"}) {
+		t.Fatalf("Claude received %q", got)
+	}
+	completeFakeProviderTurn(claude, "provider-turn-301")
+	openCode := waitForSend(request.TargetHarness)
+	if got := openCode.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "original task") {
+		t.Fatalf("OpenCode received %q", got)
+	}
+}
+
 func TestSwitchAfterDaemonDetachReleasesTheHeldQueue(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := t.Context()
