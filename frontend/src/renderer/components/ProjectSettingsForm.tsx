@@ -288,7 +288,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			} catch (error) {
 				if (!(error instanceof OrchestratorBusyError)) throw error;
 				if (!await askToStopOrchestrator(values.orchestratorAgent)) {
-					return persist({ ...values, ...orchestratorChoice(baseline), orchestratorPermissions: values.orchestratorPermissions || baseline.orchestratorPermissions }, baseline);
+					return persist({ ...values, ...orchestratorChoice(baseline) }, baseline);
 				}
 				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId, true);
 			}
