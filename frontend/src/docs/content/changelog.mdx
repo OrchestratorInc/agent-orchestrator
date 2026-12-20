@@ -5,21 +5,40 @@ description: What changed in recent Orchestrator releases, with links to the ful
 
 Read the [Orchestrator changelog](https://orchestrator.inc/changelog/) for product updates. For version numbers, downloads, and every pull request in a release, see the [GitHub releases](https://github.com/OrchestratorInc/agent-orchestrator/releases). `ao version` prints the version you have.
 
+## v0.16.2
+
+Released 19 December 2026. [Release notes](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.2).
+
+- **Proactive orchestrators (Orchestrator V2).** An orchestrator wakes for its workers' reports, follow-ups and scheduled routines, and can be paused. The project fields `doneReports`, `silentWorkers`, `paused`, `routines`, `digest` and `retention` set how, and `ao routine` manages routines. See [Configuration fields](/configuration/projects#configuration-fields).
+- **More for agents and scripts.** `ao task wait --until done` waits until a Chat orchestrator's task and its workers have finished and prints the final reply as `reply`. Most commands take `--json`, a failure's JSON lists the closest commands or flags as `suggestions`, and `ao update` updates a CLI-only install. See [Use Orchestrator from your coding agent](/agent-setup).
+- **Move work between computers.** Move a session to another computer from its menu or with `ao session move`; `ao project move` moves a project and its issue intake.
+- **Chat for every harness**, through each agent's ACP interface or Orchestrator's headless bridge. A subagent can run on any installed agent.
+- **Worker sessions archive once their pull requests merge**, unless you turn that off in **Settings → General**.
+- **Notifications.** **Settings → Notifications → Manage notifications** chooses which kinds of alerts you get, and from which machines.
+- **Devices.** The **Device** tab shows Android phones connected by USB or paired over Wi-Fi.
+- On Windows, closing the window keeps Orchestrator running in the system tray.
+
 ## v0.16.1
 
-Released 17 December 2026. A maintenance release of v0.16.0 with no new features. [Release notes](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.1).
+Released 17 December 2026. A two-page first-run setup for new installs of v0.16.0. [Release notes](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.1).
 
 ## v0.16.0
 
 Released 12 December 2026. [Release notes](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.0).
 
-- **Agents and scripts drive Orchestrator from the CLI.** `ao setup` goes from installed to ready in one command, `ao task start`, `status` and `wait` hand off a task and report through exit codes whether it started, and `ao serve` with `ao service install` runs the daemon without the desktop app. See [Use Orchestrator from your coding agent](/agent-setup).
+- **`ao setup` goes from installed to ready in one command.** It starts the daemon, checks the agent and GitHub, and registers the project. See [Use Orchestrator from your coding agent](/agent-setup).
 - **Devices.** Sessions can open an iOS Simulator or Android Emulator (`ao device`), shown in the inspector's **Device** tab and on the phone.
 - **Reviews and pull requests.** The Reviews tab lists one comment list per PR; checks, comments and approvals show as one strip; a PR's queued review comments and failing CI show as one line in chat.
 - **Chat.** Skills in the composer's `/` menu, `@` for context, files dropped anywhere in the window are attached, and forks of standalone agents at any turn.
 - **Accounts and usage.** The Usage page is visible without Developer Mode, each agent account gets its own name and color, and Claude Code and Codex can use a custom API endpoint.
 - **Automations** can start when an outside service calls their address, and can run in Orchestrator Cloud.
 - **Browser.** `ao browser batch` runs a multi-step browser task in one call, and risky agent browser actions ask first.
+
+## v0.15.10
+
+Released 6 December 2026. [Release notes](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.15.10).
+
+- **Agents and scripts drive Orchestrator from the CLI.** `ao task start`, `status` and `wait` hand off a task and report through exit codes whether it started, and `ao serve` with `ao service install` runs the daemon without the desktop app. See [Run the CLI](/cli#run-the-cli).
 - More importers: sessions from Prime, CodeWhale, Crush, Memcode, OpenHands, Kilo Code, Droid, Kimi Code, Agy and DeepSeek.
 
 ## v0.15.0

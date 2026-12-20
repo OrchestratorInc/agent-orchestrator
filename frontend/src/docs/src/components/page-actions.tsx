@@ -138,7 +138,7 @@ export function PageToc({ toc }: { toc: TableOfContents }) {
 export function ArticleFooter({ modified, sourceUrl }: { modified: string; sourceUrl: string }) {
   const { i18n } = useLingui();
   const { previous, next } = usePageNeighbours();
-  const date = new Intl.DateTimeFormat(i18n.locale, { dateStyle: "long" }).format(new Date(modified));
+  const date = new Intl.DateTimeFormat(i18n.locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(modified));
   return (
     <footer className="docs-article-footer not-prose">
       <div className="docs-footer-meta">
