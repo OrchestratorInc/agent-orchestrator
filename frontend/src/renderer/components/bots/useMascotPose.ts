@@ -10,6 +10,7 @@ const blink: Frame[] = [
 	[50, { eyes: "half" }],
 ];
 const play: Frame[] = Array.from({ length: 47 }, (_, i): Frame => [37.5, { play: (i + 1) / 48 }]);
+const activeFrames: Frame[] = [...play, ...blink, ...play, [240, { eyes: "smile" }]];
 const sequence: Frame[] = [
 	[480, rest],
 	...blink,
@@ -89,7 +90,7 @@ function follow(el: SVGSVGElement, sidebar: boolean, point: Pointer): Pose {
 	return { turn: yaw < 0 ? 13 : yaw > 0 ? 12 : 0, pitch, dx: Math.round(x / scale), dy: pitch ? 0 : Math.round(y / scale) };
 }
 
-export function useMascotPose(sidebar: boolean, preview: boolean) {
+export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean) {
 	const ref = useRef<SVGSVGElement>(null);
 	const working = useContext(WorkingMascot);
 	const [pose, setPose] = useState<Pose>(rest);
@@ -97,6 +98,7 @@ export function useMascotPose(sidebar: boolean, preview: boolean) {
 		const el = ref.current;
 		if (!el || !window.matchMedia || (!working && !sidebar && !preview)) return;
 		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+		let visible = true;
 		let timer: number | undefined;
 		let unsubscribe: (() => void) | undefined;
 		function stop() {
@@ -106,17 +108,21 @@ export function useMascotPose(sidebar: boolean, preview: boolean) {
 		}
 		const start = () => {
 			stop();
-			if (reduced.matches || document.hidden) {
+			if (reduced.matches || document.hidden || !visible) {
 				setPose(rest);
 				return;
 			}
 			if (working === "paused") return;
+			let gaze = rest;
+			let current = rest;
+			const frames = busy ? activeFrames : sequence;
 			const idle = () => {
 				let index = 0;
 				const next = () => {
-					const [duration, frame] = sequence[index];
-					setPose(frame);
-					index = (index + 1) % sequence.length;
+					const [duration, frame] = frames[index];
+					current = frame;
+					setPose(gaze === rest ? frame : { ...frame, ...gaze });
+					index = (index + 1) % frames.length;
 					timer = window.setTimeout(next, duration);
 				};
 				next();
@@ -128,12 +134,16 @@ export function useMascotPose(sidebar: boolean, preview: boolean) {
 			setPose(rest);
 			if (!sidebar && el.getBoundingClientRect().height < 32) return;
 			const animate = !sidebar && !!el.closest("[data-bot-panel]");
-			if (animate) idle();
-			let previous = rest;
+			if (animate || busy) idle();
+
 			unsubscribe = subscribe((point) => {
 				const frame = follow(el, sidebar, point);
-				if (frame.turn === previous.turn && frame.pitch === previous.pitch && frame.dx === previous.dx && frame.dy === previous.dy) return;
-				previous = frame;
+				if (frame.turn === gaze.turn && frame.pitch === gaze.pitch && frame.dx === gaze.dx && frame.dy === gaze.dy) return;
+				gaze = frame;
+				if (busy) {
+					setPose({ ...current, ...gaze });
+					return;
+				}
 				if (animate) {
 					window.clearTimeout(timer);
 					if (frame === rest) {
@@ -144,14 +154,24 @@ export function useMascotPose(sidebar: boolean, preview: boolean) {
 				setPose(frame);
 			});
 		};
+		const observer =
+			busy && typeof IntersectionObserver !== "undefined"
+				? new IntersectionObserver(([entry]) => {
+						if (visible === entry.isIntersecting) return;
+						visible = entry.isIntersecting;
+						start();
+					})
+				: undefined;
+		observer?.observe(el);
 		start();
 		reduced.addEventListener("change", start);
 		document.addEventListener("visibilitychange", start);
 		return () => {
 			stop();
+			observer?.disconnect();
 			reduced.removeEventListener("change", start);
 			document.removeEventListener("visibilitychange", start);
 		};
-	}, [sidebar, preview, working]);
+	}, [sidebar, preview, working, busy]);
 	return { ref, pose };
 }

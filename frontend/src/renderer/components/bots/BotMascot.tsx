@@ -23,6 +23,7 @@ export interface BotMascotProps {
 	baton?: boolean;
 	size?: BotMascotSize;
 	sidebar?: boolean;
+	working?: boolean;
 	className?: string;
 	/** An accessible name. Without one the mascot is decorative. */
 	label?: string;
@@ -34,7 +35,16 @@ export interface BotMascotProps {
  * Shared by every bot surface (chat header, panel, onboarding, sidebar, board),
  * so a bot looks the same everywhere.
  */
-export function BotMascot({ color, character, baton = true, sidebar = false, size = "md", className, label }: BotMascotProps) {
+export function BotMascot({
+	color,
+	character,
+	baton = true,
+	sidebar = false,
+	working = false,
+	size = "md",
+	className,
+	label,
+}: BotMascotProps) {
 	const look = parseBotLook(color);
 	const who = character ?? look.character;
 	const base = botColorVar(color);
@@ -45,7 +55,7 @@ export function BotMascot({ color, character, baton = true, sidebar = false, siz
 		H: `color-mix(in oklch, ${base} 65%, white)`,
 		D: `color-mix(in oklch, ${base} 68%, black)`,
 	};
-	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm");
+	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working);
 	const runs = mascotRuns(who, baton, pose);
 	return (
 		<svg
