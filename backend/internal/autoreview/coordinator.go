@@ -343,6 +343,13 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 		}
 		code := eval.reasonCode
 		if eval.eligible {
+			if paused := c.pausedTriggerLocked(id, eval.triggerKey); paused != nil {
+				d := pausedDecision(paused, c.clock())
+				c.generation++
+				c.decisions[id] = recordedDecision{decision: d, fingerprint: eval.fingerprint, generation: c.generation}
+				c.mu.Unlock()
+				return d, true, nil
+			}
 			code = "eligible_pending_sweep"
 		}
 		if hasRec && rec.fingerprint == eval.fingerprint && rec.decision.Code == code && !rec.decision.EvaluatedAt.IsZero() {
@@ -390,6 +397,10 @@ func (c *Coordinator) pruneDecisions(live map[domain.SessionID]struct{}) {
 func (c *Coordinator) pausedTrigger(id domain.SessionID, key string) *triggerStreak {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.pausedTriggerLocked(id, key)
+}
+
+func (c *Coordinator) pausedTriggerLocked(id domain.SessionID, key string) *triggerStreak {
 	streak := c.failures[id]
 	if streak == nil || streak.key != key || streak.pausedAt.IsZero() {
 		return nil
