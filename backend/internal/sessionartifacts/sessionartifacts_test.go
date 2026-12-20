@@ -176,6 +176,10 @@ func TestList_SkipsUnreadableSubdirInsteadOfFailing(t *testing.T) {
 	if len(files) != 1 || files[0].Path != "ok.md" {
 		t.Fatalf("files = %+v, want only ok.md", files)
 	}
+	// A move counts what it leaves behind, so it hears of the folder.
+	if all, err := ListAll(context.Background(), dir); err != nil || len(all) != 2 || all[0].Path != "locked" {
+		t.Fatalf("ListAll = %+v, %v; want the locked folder too", all, err)
+	}
 }
 
 func TestList_BoundsTraversalOfEmptyDirectories(t *testing.T) {

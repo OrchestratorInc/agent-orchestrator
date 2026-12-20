@@ -74,6 +74,21 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 		}
 	};
 
+	const finish = (target: MoveTarget, result: MoveResult) => {
+		clearMove(key);
+		const title = t("moveSession.toastDone", { host: target.label });
+		const summary = [...(result.resumed ? [] : [t("moveSession.summaryBody")]), ...result.warnings].join(" ") || undefined;
+		// What the move left behind stays on screen until it is read.
+		const stay = result.warnings.length > 0 ? { durationMs: 0, dismissible: true } : {};
+		// Watching the session: follow it there. Elsewhere: a toast that can open it.
+		if (moveShown(key)) {
+			open(target, result.sessionId);
+			showGlobalToast(title, summary, { tone: "success", ...stay });
+		} else {
+			showGlobalToast(title, summary ?? session.title, { tone: "success", action: { label: t("moveSession.open"), run: () => open(target, result.sessionId) }, ...stay });
+		}
+	};
+
 	const start = (target: MoveTarget, options: { afterTurn?: boolean; stopTurn?: boolean } = {}) => {
 		const from = connected(sourceLabel(), source);
 		const to = from && connected(target.label, () => destination(target));
@@ -88,18 +103,7 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 					if (!moveShown(key)) showGlobalToast(t("moveSession.toastFailed", { title: session.title }), result.commitError, "error");
 					return;
 				}
-				clearMove(key);
-				const title = t("moveSession.toastDone", { host: target.label });
-				const summary = [...(result.resumed ? [] : [t("moveSession.summaryBody")]), ...result.warnings].join(" ") || undefined;
-				// What the move left behind stays on screen until it is read.
-				const stay = result.warnings.length > 0 ? { durationMs: 0, dismissible: true } : {};
-				// Watching the session: follow it there. Elsewhere: a toast that can open it.
-				if (moveShown(key)) {
-					open(target, result.sessionId);
-					showGlobalToast(title, summary, { tone: "success", ...stay });
-				} else {
-					showGlobalToast(title, summary ?? session.title, { tone: "success", action: { label: t("moveSession.open"), run: () => open(target, result.sessionId) }, ...stay });
-				}
+				finish(target, result);
 			},
 			onFail: (error) => {
 				refresh(target.hostId);
@@ -142,9 +146,8 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 				useMoveStore.setState((state) => ({ moves: { ...state.moves, [key]: { ...state.moves[key], result: { ...result, commitError } } } }));
 				return;
 			}
-			clearMove(key);
 			refresh(picked.hostId);
-			open(picked, result.sessionId);
+			finish(picked, result);
 		},
 		keepHere: async (transferId: string | undefined, picked = target()) => {
 			if (!transferId || !picked) {

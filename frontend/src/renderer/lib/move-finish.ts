@@ -231,8 +231,8 @@ export interface UnsettledMove {
 	/** The createSession idempotency key; the move id when absent. */
 	key?: string;
 	pushed?: MovePushed;
-	/** The artifact files the request does not carry. */
-	artifactsLeft?: MoveArtifacts;
+	/** The artifact files that stay on this computer. */
+	artifacts?: MoveArtifacts;
 	/** A Cloud project this move created. */
 	projectId?: string;
 	/** The Orchestrator Cloud account that made the move. */

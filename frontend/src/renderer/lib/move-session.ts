@@ -151,6 +151,8 @@ export interface MoveCloudRequest {
 	key?: string;
 	pushed?: MovePushed;
 	createUnsettled?: boolean;
+	/** The artifact files current does not carry, for an attempt that does not export again. */
+	artifacts?: MoveArtifacts;
 	/**
 	 * Whether the agent here was running when this move first stopped it. A
 	 * rollback starts it again only then: an agent that had already exited
@@ -160,8 +162,6 @@ export interface MoveCloudRequest {
 	agentWasRunning?: boolean;
 	/** The id the artifact files upload under: kept across tries, so a retry sends only what is missing. */
 	artifactImportId?: string;
-	/** The artifact files current does not carry. */
-	artifactsLeft?: MoveArtifacts;
 }
 
 /** Cloud refused a move's export because it could not save the latest conversation. */
@@ -228,7 +228,7 @@ export interface MoveDeps {
 	 * keep it past a quit: a relaunch then finishes this move under the same
 	 * key instead of starting a second Cloud session.
 	 */
-	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed; artifactsLeft?: MoveArtifacts }) => void;
+	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed; artifacts?: MoveArtifacts }) => void;
 	/**
 	 * Uploads the agent's conversation, gzipped, under importId for the Cloud
 	 * session to resume. Unset when Cloud cannot resume it, which leaves the
@@ -303,7 +303,7 @@ export async function moveSession(
 	const settle = "The agent here stays stopped; Try again finishes the move.";
 	// Said after the move: what the conversation upload could not carry.
 	let warnings: MoveWarning[] = [];
-	let artifacts = input.artifacts;
+	let artifacts = state.artifacts ?? input.artifacts;
 	// While a create of this move may have made the Cloud session, the agent here
 	// must not resume: both could then work on the branch.
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
@@ -351,7 +351,7 @@ export async function moveSession(
 		let cloudSessionId: string | undefined;
 		let failure: unknown;
 		const key = state.key ?? moveId;
-		deps.onCreate?.({ request, key, pushed, ...(state.artifactsLeft ? { artifactsLeft: state.artifactsLeft } : {}) });
+		deps.onCreate?.({ request, key, pushed, artifacts });
 		for (let attempt = 0; attempt < 2 && cloudSessionId === undefined; attempt++) {
 			try {
 				cloudSessionId = (await deps.cloud.createSession(target.orgId, request, { idempotencyKey: key })).session.id;
@@ -368,7 +368,7 @@ export async function moveSession(
 				// then, under a fresh key.
 				state.current = undefined;
 				state.key = crypto.randomUUID();
-				state.artifactsLeft = undefined;
+				state.artifacts = undefined;
 				// Expired or already used: the files upload again under another id.
 				if (errorCode(failure) === "artifact_import_not_found") state.artifactImportId = undefined;
 				return rollback("import", failure, "Could not start the session in the cloud", pushed);
@@ -397,7 +397,6 @@ export async function moveSession(
 		} catch (error) {
 			completeError = apiErrorMessage(error, "Could not mark the session as moved");
 		}
-		artifacts = state.artifactsLeft ?? artifacts;
 		const left: MoveWarning[] = artifacts?.files ? [...warnings, { kind: "artifacts", ...artifacts }] : warnings;
 		return {
 			projectId: request.projectId,
@@ -440,16 +439,19 @@ export async function moveSession(
 	artifacts = exported.data.artifacts ?? artifacts;
 	// Not a reason to stop the move: what does not arrive stays here and is named.
 	let artifactImportId: string | undefined;
-	if (deps.uploadArtifacts && artifacts?.files && !state.current) {
-		deps.onStep?.("artifacts");
-		state.artifactImportId ??= crypto.randomUUID();
-		try {
-			const uploaded = await deps.uploadArtifacts(state.artifactImportId);
-			artifactImportId = uploaded.importId;
-			state.artifactsLeft = leftArtifacts(uploaded.left);
-		} catch {
-			state.artifactsLeft = artifacts;
+	if (!state.current) {
+		if (deps.uploadArtifacts && artifacts?.files) {
+			deps.onStep?.("artifacts");
+			state.artifactImportId ??= crypto.randomUUID();
+			try {
+				const uploaded = await deps.uploadArtifacts(state.artifactImportId);
+				artifactImportId = uploaded.importId;
+				artifacts = leftArtifacts(uploaded.left);
+			} catch {
+				// Nothing is known to have arrived, so all of them stay.
+			}
 		}
+		state.artifacts = artifacts;
 	}
 	deps.onStep?.("import");
 	const sameAgent = target.harness === cloudHarness(m.harness);
@@ -811,15 +813,15 @@ export async function moveSessionHere(
 	const notPlaced = new Set(imported.data.artifactsMissing ?? []);
 	const artifactsLeft = leftArtifacts([...downloaded.left, ...artifactFiles.filter((file) => notPlaced.has(file.path))]);
 	const artifactsUnconfirmed = exported.artifacts?.complete === false;
-	const moved = {
+	const moved: MoveHereResult = {
 		projectId,
 		sessionId: imported.data.session.id,
 		conversation: exported.transcript ? "transcript" : "note",
 		warnings: imported.data.warnings ?? [],
 		...(exported.moveId ? { exportMoveId: exported.moveId } : {}),
 		...(artifactsLeft.files > 0 ? { artifactsLeft } : {}),
-		...(artifactsUnconfirmed ? { artifactsUnconfirmed: true } : {}),
-	} as const;
+		...(artifactsUnconfirmed ? { artifactsUnconfirmed } : {}),
+	};
 	// The Cloud session holds the only full copy of a conversation that did not
 	// all move here, or that Cloud's preview listed and its export left out.
 	const conversationMissing = Boolean(input.expectTranscript && !exported.transcript);

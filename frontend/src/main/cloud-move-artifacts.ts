@@ -10,6 +10,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import type { IpcMain } from "electron";
 import type {
 	CloudMoveArtifactFile,
 	MoveArtifactFile,
@@ -495,10 +496,7 @@ export interface MoveArtifactsSender {
 export const MOVE_ARTIFACTS_PROGRESS_CHANNEL = "cloudMove:artifactsProgress";
 
 export function registerCloudMoveArtifactsIpc(
-	ipcMain: {
-		handle(channel: string, handler: (event: never, input: unknown) => unknown): void;
-		on(channel: string, listener: (event: never, input: unknown) => void): void;
-	},
+	ipcMain: Pick<IpcMain, "handle" | "on">,
 	deps: MoveArtifactsDeps & { trustedSender: (sender: unknown) => boolean },
 ): void {
 	const transfers = createMoveArtifacts(deps);
