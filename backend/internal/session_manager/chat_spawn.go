@@ -543,17 +543,17 @@ func (m *Manager) defaultPermissions(ctx context.Context, harness domain.AgentHa
 	return m.defaults.DefaultPermissions(ctx, harness)
 }
 
-// resolveSessionMode applies startSessionMode with the daemon-owned default,
-// read here, at spawn time, so changing the preference affects only sessions
-// created afterwards. An existing session changes only through an explicit,
-// capability-gated interface transition; it is never re-resolved from the
-// default.
 // ResolveSessionMode is the mode a new session of kind starts in when the
 // caller asks for requested.
 func (m *Manager) ResolveSessionMode(ctx context.Context, kind domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
 	return m.resolveSessionMode(ctx, kind, requested)
 }
 
+// resolveSessionMode applies startSessionMode with the daemon-owned default,
+// read here, at spawn time, so changing the preference affects only sessions
+// created afterwards. An existing session changes only through an explicit,
+// capability-gated interface transition; it is never re-resolved from the
+// default.
 func (m *Manager) resolveSessionMode(ctx context.Context, kind domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
 	if m.chatOnlyOrchestrator(ctx, kind) {
 		return domain.SessionModeChat
