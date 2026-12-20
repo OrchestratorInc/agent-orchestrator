@@ -10,6 +10,7 @@
  * line the way a messaging app previews a chat: no routing marker, no
  * Markdown, HTML or link targets, only its first sentence.
  */
+import { stagedAttachmentParts } from "../components/chat/messageAttachments";
 import { findBlocks } from "./chat-find";
 
 export type PreviewableMessage = {
@@ -55,6 +56,16 @@ function withoutDigestMarker(text: string): string {
 	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length).trimStart() : text;
 }
 
+/**
+ * The text the daemon stores for a send that had attachments and no words
+ * (`chatUserMessage` in the conversations controller). Only read as such
+ * when the message does carry attachments.
+ */
+const GENERATED_ATTACHMENT_TEXT = /^(?:Attached \d+ item\(s\) for context|Use the attached \d+ (?:annotation|chat excerpt)\(s\) as context)$/;
+
+/** Enough of the source for a one-line preview; it bounds the parse and cleanup of a very long message. */
+const PREVIEW_SOURCE_LIMIT = 2000;
+
 // A URL ends before trailing punctuation, so "at https://x.dev/." keeps its full stop.
 const URL_PATTERN = /\b[a-z][a-z\d+.-]*:\/\/[^\s<>"'()[\]]*[^\s<>"'()[\].,;:!?]/gi;
 // A sentence ends at . ! ? or … (and any closing quote or bracket) before the next one's capital or digit.
@@ -94,10 +105,24 @@ function firstSentence(text: string): string {
  * sentence. A lead-in ending in ":" runs on into what follows it.
  */
 export function messagePreviewText(text: string): string {
-	const blocks = findBlocks(withoutDigestMarker(text), true).map(plainBlock).filter((block) => HAS_WORDS.test(block));
+	const blocks: string[] = [];
+	for (const block of findBlocks(withoutDigestMarker(text).slice(0, PREVIEW_SOURCE_LIMIT), true)) {
+		const plain = plainBlock(block);
+		if (!HAS_WORDS.test(plain)) continue;
+		blocks.push(plain);
+		if (blocks.length === 2) break;
+	}
 	if (blocks.length === 0) return "";
 	const first = firstSentence(blocks[0]);
 	return first === blocks[0] && first.endsWith(":") && blocks.length > 1 ? firstSentence(`${first} ${blocks[1]}`) : first;
+}
+
+/** A message's own words: no attachment list AO appended, and nothing for the daemon's stand-in for a wordless send. */
+function authoredText(message: PreviewableMessage): { text: string; attachments: boolean } {
+	const { body, attachments } = stagedAttachmentParts(message.text);
+	const hasContent = Boolean(message.content?.length);
+	const text = hasContent && GENERATED_ATTACHMENT_TEXT.test(body.trim()) ? "" : body;
+	return { text, attachments: hasContent || attachments.length > 0 };
 }
 
 export function latestBotMessagePreview(messages: readonly PreviewableMessage[]): BotMessagePreview | undefined {
@@ -107,12 +132,13 @@ export function latestBotMessagePreview(messages: readonly PreviewableMessage[])
 		if (!latest || message.sequence > latest.sequence) latest = message;
 	}
 	if (!latest) return undefined;
-	const text = messagePreviewText(latest.text);
+	const authored = authoredText(latest);
+	const text = messagePreviewText(authored.text);
 	return {
 		text,
 		at: latest.createdAt,
 		fromUser: latest.role === "user",
-		...(text === "" && latest.content?.length ? { attachmentsOnly: true } : {}),
+		...(text === "" && authored.attachments ? { attachmentsOnly: true } : {}),
 	};
 }
 

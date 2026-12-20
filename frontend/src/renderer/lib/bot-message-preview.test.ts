@@ -54,6 +54,22 @@ describe("latestBotMessagePreview", () => {
 		])).toEqual({ text: "", at: "2026-12-01T10:00:02Z", fromUser: true, attachmentsOnly: true });
 	});
 
+	it("labels a wordless send by the daemon's stand-in text, and only with attachments", () => {
+		const generated = "Attached 1 item(s) for context";
+		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: generated, content: [{ type: "image" }] })]))
+			.toMatchObject({ text: "", attachmentsOnly: true });
+		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: generated })])?.text).toBe(generated);
+		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: "Fix this crop", content: [{ type: "image" }] })])?.text)
+			.toBe("Fix this crop");
+	});
+
+	it("leaves out the attachment list AO appends to a send", () => {
+		const list = "Attached files (read these files in the workspace):\n- .ao/attachments/attachment-abc.png";
+		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: `Fix this crop\n\n${list}` })])?.text).toBe("Fix this crop");
+		expect(latestBotMessagePreview([message({ sequence: 1, role: "user", origin: "human", text: list })]))
+			.toMatchObject({ text: "", attachmentsOnly: true });
+	});
+
 	it("is undefined for an empty chat", () => {
 		expect(latestBotMessagePreview([])).toBeUndefined();
 	});
@@ -88,6 +104,11 @@ describe("messagePreviewText", () => {
 		expect(messagePreviewText("<!-- ao:meta -->\nAll <b>green</b> now.")).toBe("All green now.");
 		expect(messagePreviewText("![screenshot](shot.png)\n\nHere is the page.")).toBe("Here is the page.");
 		expect(messagePreviewText("![screenshot](shot.png)")).toBe("");
+	});
+
+	it("reads only the start of a very long message", () => {
+		expect(messagePreviewText(`Short lead. ${"A.".repeat(20000)}`)).toBe("Short lead.");
+		expect(messagePreviewText("```\n" + "<a".repeat(20000) + "\n```").length).toBeLessThanOrEqual(2000);
 	});
 
 	it("keeps only the first sentence", () => {
