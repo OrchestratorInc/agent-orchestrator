@@ -122,17 +122,9 @@ const beatOf = (phase: number, beats: number) => Math.floor(phase * beats) % bea
 export const PLAIN_FIGURE: Figure = { pieces: [], rest: (t) => hands(t), play: () => {} };
 
 export const FIGURES: Record<BotCharacter, Figure> = {
+	// The bandleader is known by its baton alone.
 	conductor: {
-		pieces: [
-			{
-				at: [50, 67, 31],
-				flat: true,
-				shapes: [
-					{ path: "M43 63 L50 67 L43 71Z M57 63 L50 67 L57 71Z", fill: "K", stroke: "K", width: 2.4 },
-					{ circle: [50, 67, 2.6], fill: "K" },
-				],
-			},
-		],
+		pieces: [],
 		r: [{ path: "M0 0 L0 -24", stroke: "W", width: 2.6 }],
 		rest: (t) => hands(t, [15, 62, 0, 0], [85, 60, 0, 0.5]),
 		play: (phase, t, kick) => {
